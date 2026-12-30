@@ -316,11 +316,12 @@ tools clips studio judge <video>   # a second look at every sentence: does the p
   tools clips studio voice learn <recording> --name Alice --written-consent --way codes
   tools clips studio voice list                                  # with the name that a video takes, and where the voice is kept
   tools clips studio voice forget <id>                           # to the trash, so it can be undone for a while
+  tools clips studio voice files --remove                        # what only learning needs; your voices stay and speak
   tools clips studio voice service elevenlabs --on               # a second way to learn, off until you turn it on
   ```
 
   Only a person can learn a voice. `--way fingerprint` (the default, 43 MB) takes the sound of the voice; `codes`
-  (5.2 GB) takes it as it speaks in the recording. A video takes it with `studio set`:
+  (5.2 GB, which can go again afterwards) takes it as it speaks in the recording. A video takes it with `studio set`:
   `{"voice": {"accountId": "this-mac", "provider": "zonos3", "model": "zonos3-mini", "name": "<id>"}}`. The program
   that learns and speaks is built by `scripts/native/zonos3-build.sh`. A voice that is gone is an error with its name,
   and no other voice takes its place.

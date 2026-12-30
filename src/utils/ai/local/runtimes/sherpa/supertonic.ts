@@ -1,5 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { unlink } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { formatBytes } from "@genesiscz/utils/format";
@@ -7,8 +6,8 @@ import { clipsVoiceModelCommand } from "@genesiscz/utils/genesis-tools/tools/sys
 import { SafeJSON } from "@genesiscz/utils/json";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { aiDataDir } from "../../../config/paths";
+import { hasModelFile, loadModelFiles, type ModelFile, type ModelLoad, totalBytes } from "../../artifacts/model-files";
 import type { ArtifactFetcher } from "../../artifacts/sources/url";
-import { ArtifactStore } from "../../artifacts/store";
 
 /**
  * Supertonic 3, the full model, through the Supertonic engine of sherpa-onnx. Licence: OpenRAIL-M (the file LICENSE
@@ -20,13 +19,7 @@ import { ArtifactStore } from "../../artifacts/store";
 const SOURCE =
     "https://huggingface.co/supertone-oss-archive/supertonic-3/resolve/aafc6e32416a594460b32413efc49d7fe4ce6d46";
 
-export interface SupertonicFile {
-    path: string;
-    bytes: number;
-    sha256: string;
-}
-
-export const SUPERTONIC_FILES: readonly SupertonicFile[] = [
+export const SUPERTONIC_FILES: readonly ModelFile[] = [
     {
         path: "LICENSE",
         bytes: 15_007,
@@ -107,7 +100,7 @@ export interface SupertonicSherpa {
 export interface SupertonicOptions {
     /** The folder of the model. Asked at each use, because a test or a sandbox moves the home. */
     dir?: () => string;
-    files?: readonly SupertonicFile[];
+    files?: readonly ModelFile[];
     sherpa?: () => SupertonicSherpa;
     fetcher?: ArtifactFetcher;
 }
@@ -115,12 +108,7 @@ export interface SupertonicOptions {
 export interface SupertonicModel {
     /** Whether every file is there with its size. The checksum is checked once, by the download. */
     present(): boolean;
-    load(input?: {
-        signal?: AbortSignal;
-        onFile?: (file: SupertonicFile, place: number, of: number) => void;
-        /** Bytes that are on this Mac or have arrived, out of all bytes of the model. It moves inside the large file. */
-        onBytes?: (done: number, total: number) => void;
-    }): Promise<void>;
+    load(input?: ModelLoad): Promise<void>;
     speak(input: {
         text: string;
         voice: string;
@@ -178,7 +166,7 @@ export function createSupertonic(options: SupertonicOptions = {}): SupertonicMod
 
     const present = (): boolean => {
         const dir = dirOf();
-        return files.every(({ path, bytes }) => statSync(join(dir, path), { throwIfNoEntry: false })?.size === bytes);
+        return files.every((file) => hasModelFile(dir, file));
     };
 
     const start = (): Promise<SupertonicTts> => {
@@ -207,56 +195,15 @@ export function createSupertonic(options: SupertonicOptions = {}): SupertonicMod
     return {
         present,
 
-        async load({ signal, onFile, onBytes }: Parameters<SupertonicModel["load"]>[0] = {}) {
-            const total = files.reduce((sum, { bytes }) => sum + bytes, 0);
-            let done = 0;
-            const ask: ArtifactFetcher =
-                options.fetcher ??
-                ((url) => {
-                    const limit = AbortSignal.timeout(FILE_TIMEOUT_MS);
-                    return fetch(url, { signal: signal ? AbortSignal.any([signal, limit]) : limit });
-                });
-            const fetcher: ArtifactFetcher = async (url) => {
-                const answer = await ask(url);
-
-                if (!onBytes || !(answer instanceof Response) || !answer.body) {
-                    return answer;
-                }
-
-                let arrived = 0;
-                const counted = new TransformStream<Uint8Array, Uint8Array>({
-                    transform(chunk, controller) {
-                        arrived += chunk.byteLength;
-                        onBytes(Math.min(total, done + arrived), total);
-                        controller.enqueue(chunk);
-                    },
-                });
-                return new Response(answer.body.pipeThrough(counted), {
-                    status: answer.status,
-                    headers: answer.headers,
-                });
-            };
-            const dir = dirOf();
-            const store = new ArtifactStore({ root: dir, fetcher });
-
-            for (const [place, file] of files.entries()) {
-                signal?.throwIfAborted();
-                onFile?.(file, place, files.length);
-                const path = join(dir, file.path);
-                const size = statSync(path, { throwIfNoEntry: false })?.size;
-
-                // The store keeps any file that is there, so a cut one has to go first.
-                if (size !== undefined && size !== file.bytes) {
-                    await unlink(path);
-                }
-
-                await store.ensure([
-                    { source: "url", locator: `${SOURCE}/${file.path}`, file: path, sha256: file.sha256 },
-                ]);
-                done += file.bytes;
-                onBytes?.(done, total);
-            }
-        },
+        load: (input) =>
+            loadModelFiles({
+                ...input,
+                dir: dirOf(),
+                source: SOURCE,
+                files,
+                fileTimeoutMs: FILE_TIMEOUT_MS,
+                fetcher: options.fetcher,
+            }),
 
         async speak({ text, voice, language }) {
             const voices: readonly string[] = SUPERTONIC_VOICES;
@@ -271,7 +218,7 @@ export function createSupertonic(options: SupertonicOptions = {}): SupertonicMod
             }
 
             if (!present()) {
-                const size = formatBytes(files.reduce((sum, { bytes }) => sum + bytes, 0));
+                const size = formatBytes(totalBytes(files));
                 throw new Error(
                     `The voice model Supertonic 3 is not on this Mac yet. It is ${size}. Load it with: ${clipsVoiceModelCommand()}`
                 );

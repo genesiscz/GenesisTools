@@ -1093,8 +1093,10 @@
         "missing": { "bytes": 5583346368, "size": "5.2 GB" },
         "why": null
       }
-    ]
+    ],
+    "learningFiles": null
   },
+  "studio.removeLearningFiles": {},
   "studio.learnVoice": {
     "jobId": "job-learn"
   },

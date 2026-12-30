@@ -1,9 +1,10 @@
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
-import { createZonos3Store, type Zonos3File, type Zonos3Set, type Zonos3Store } from "../files";
+import type { ModelFile } from "../../../artifacts/model-files";
+import { createZonos3Store, type Zonos3Set, type Zonos3Store } from "../files";
 
-const file = (path: string): Zonos3File => ({ path, bytes: path.length, sha256: "" });
+const file = (path: string): ModelFile => ({ path, bytes: path.length, sha256: "" });
 
-export const FAKE_SETS: Record<Zonos3Set, Zonos3File[]> = {
+export const FAKE_SETS: Record<Zonos3Set, ModelFile[]> = {
     speak: [file("backbone-ptq.gguf"), file("zac-keep2.gguf")],
     fingerprint: [file("spk-encoder.gguf")],
     codes: [file("zac-encoder.gguf"), file("ssl-teacher.gguf")],

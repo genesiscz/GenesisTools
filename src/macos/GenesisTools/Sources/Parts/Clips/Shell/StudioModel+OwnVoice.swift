@@ -27,6 +27,14 @@ extension StudioModel {
     /// The name of the voice that is being learned.
     var learningName: String? { ownAsked ?? ownRunning?.target.url }
 
+    /// What is done now, and how far a load is.
+    var makingWords: String? {
+        guard let name = learningName else { return nil }
+        let share = ownRunning?.progress.map { ", \(Int($0 * 100)) %" } ?? ""
+        let step = ownRunning?.message.map { " \($0)\(share)." } ?? ""
+        return "Making the voice \(name).\(step)"
+    }
+
     var canMakeVoice: Bool {
         guard let draft = ownDraft, draft.file != nil, draft.consent != nil, let chosen = draft.chosen, chosen.why == nil else { return false }
         return !draft.name.trimmingCharacters(in: .whitespaces).isEmpty && learningName == nil && canLearnVoices
@@ -49,7 +57,8 @@ extension StudioModel {
         let span = HubPerf.begin("clips.studio.ownVoice", awaits: true)
         defer { span.end() }
         do {
-            ownWays = try await backend.call(ClipsAPI.StudioOwnVoice.self, .init()).ways
+            let answer = try await backend.call(ClipsAPI.StudioOwnVoice.self, .init())
+            (ownWays, ownFiles) = (answer.ways, answer.learningFiles)
             ownDraft?.ways = ownWays
             // The way that was chosen may be turned off by now.
             if let draft = ownDraft, draft.chosen == nil, let first = ownWays.first { ownDraft?.way = first.id }
@@ -125,11 +134,30 @@ extension StudioModel {
         ownJob = nil
         if job.state == .failed {
             notMade(ClipsFailure(sentence: job.message ?? "The voice could not be made.", detail: job.details ?? ""))
-            Task { await readOwnVoice() }
         } else if job.state == .done {
             ownMade = job.result?.voice
             ownDraft = nil
             Task { await readVoices() }
+        }
+        // Its files may be here now, also after a stop.
+        Task { await readOwnVoice() }
+    }
+
+    var canRemoveLearningFiles: Bool { ownFiles != nil && learningName == nil && can(ClipsAPI.StudioRemoveLearningFiles.name) }
+
+    /// The learned voices stay and speak; the next voice loads the files again.
+    func removeLearningFiles() {
+        guard canRemoveLearningFiles else { return }
+        HubMainBusy.measure("clips.studio.removeLearningFiles")
+        Task {
+            do {
+                let span = HubPerf.begin("clips.studio.removeLearningFiles", awaits: true)
+                defer { span.end() }
+                _ = try await backend.call(ClipsAPI.StudioRemoveLearningFiles.self, .init())
+                await readOwnVoice()
+            } catch {
+                say(error, of: ClipsAPI.StudioRemoveLearningFiles.name)
+            }
         }
     }
 
@@ -162,8 +190,8 @@ extension ClipsAPI {
     enum StudioOwnVoice: ClipsMethod {
         static let name = "studio.ownVoice"
         typealias Params = None
+        struct Size: Decodable, Equatable { let bytes: Double; let size: String }
         struct Way: Decodable, Equatable, Identifiable {
-            struct Missing: Decodable, Equatable { let bytes: Double; let size: String }
             let id: String
             let title: String
             let note: String?
@@ -171,11 +199,15 @@ extension ClipsAPI {
             let hint: String
             /// The site that gets the recording; nil when it stays on this Mac.
             let sendsTo: String?
-            let missing: Missing?
+            let missing: Size?
             /// Why this way cannot learn here.
             let why: String?
         }
-        struct Result: Decodable { let ways: [Way] }
+        struct Result: Decodable {
+            let ways: [Way]
+            /// What is loaded only to learn; nil when nothing is.
+            let learningFiles: Size?
+        }
     }
 
     /// The consent of a person and his yes to the size. Only the key of the sheet sends it.
@@ -183,6 +215,12 @@ extension ClipsAPI {
         static let name = "studio.learnVoice"
         struct Params: Encodable { let recording: String; let name: String; let language: String; let way: String; let consent: String; let sendsTo: String?; let loadsBytes: Int; var confirmed = true }
         struct Result: Decodable { let jobId: String }
+    }
+
+    enum StudioRemoveLearningFiles: ClipsMethod {
+        static let name = "studio.removeLearningFiles"
+        struct Params: Encodable { var confirmed = true }
+        struct Result: Decodable {}
     }
 
     enum StudioForgetVoice: ClipsMethod {

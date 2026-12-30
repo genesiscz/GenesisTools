@@ -251,3 +251,7 @@ export function clipsVoiceListCommand(): string {
 export function clipsVoiceForgetCommand(id: string): string {
     return toolCommand("clips", "studio", "voice", "forget", id, "--yes");
 }
+
+export function clipsVoiceFilesCommand(): string {
+    return toolCommand("clips studio voice files --remove --yes");
+}

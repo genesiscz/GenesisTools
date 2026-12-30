@@ -651,8 +651,8 @@ final class ClipsStudioTests: ClipsWindowCase {
 
     // MARK: A voice of his own
 
-    private func learnJob(_ state: String, message: Any = NSNull(), details: Any = NSNull(), result: Any = NSNull()) throws -> ClipsJob {
-        let fields: [String: Any] = ["id": "job-learn", "kind": "voice.learn", "label": "Making the voice Alice", "progress": NSNull(), "state": state,
+    private func learnJob(_ state: String, message: Any = NSNull(), progress: Any = NSNull(), details: Any = NSNull(), result: Any = NSNull()) throws -> ClipsJob {
+        let fields: [String: Any] = ["id": "job-learn", "kind": "voice.learn", "label": "Making the voice Alice", "progress": progress, "state": state,
                                      "message": message, "details": details, "target": ["url": "Alice"], "result": result]
         return try JSONDecoder().decode(ClipsJob.self, from: JSONSerialization.data(withJSONObject: fields))
     }
@@ -770,6 +770,30 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertEqual(backend.names("studio.forgetVoice").first?["id"] as? String, "alice-0a1b2c", "its own id, not the one at the service")
     }
 
+    func testALoadSaysHowFarItIsAndItsFilesCanGo() async throws {
+        let (model, backend) = try await openStudio { backend in
+            backend.answer("studio.ownVoice", self.waysWithAService.merging(["learningFiles": ["bytes": 5_628_732_096, "size": "5.2 GB"]]) { $1 })
+        }
+        try await until("the files") { model.ownFiles != nil }
+        XCTAssertTrue(model.canRemoveLearningFiles)
+        try await filled(model)
+        model.makeVoice()
+        try await until("the job") { model.ownRunning != nil }
+        XCTAssertFalse(model.canRemoveLearningFiles, "not while a voice is made with them")
+        model.hear(try learnJob("running", message: "Loading 5.2 GB", progress: 0.456))
+        XCTAssertEqual(model.makingWords, "Making the voice Alice. Loading 5.2 GB, 45 %.")
+        model.hear(try learnJob("running", message: "Reading the recording"))
+        XCTAssertEqual(model.makingWords, "Making the voice Alice. Reading the recording.")
+        model.hear(try learnJob("cancelled"))
+        XCTAssertNil(model.makingWords)
+
+        backend.answer("studio.ownVoice", waysWithAService)
+        backend.answer("studio.removeLearningFiles", [:])
+        model.removeLearningFiles()
+        try await until("they are gone") { model.ownFiles == nil }
+        XCTAssertEqual(backend.names("studio.removeLearningFiles").first?["confirmed"] as? Bool, true)
+    }
+
     func testAWayThatCannotLearnHereSaysWhyAndKeepsTheKeyOff() async throws {
         let (model, backend) = try await openStudio { backend in
             var ways = self.waysWithAService["ways"] as? [[String: Any]] ?? []
@@ -836,7 +860,7 @@ final class ClipsStudioTests: ClipsWindowCase {
                 }
                 if name == "sheet-service" { studio.ownDraft?.way = "elevenlabs" }
                 if name == "sheet-failed" { studio.hear(try learnJob("failed", message: "The recording is too short. It has to be at least 5 seconds long.", details: "3.1 s of speech")) }
-                if name == "sheet-working" || name == "line-making" { studio.hear(try learnJob("running")) }
+                if name == "sheet-working" || name == "line-making" { studio.hear(try learnJob("running", message: "Loading 5.2 GB", progress: 0.45)) }
                 if name == "line-ready" { studio.hear(try learnJob("done", result: ["voice": madeVoice])) }
                 if name.hasPrefix("line") { studio.ownDraft = nil }
                 let page = ZStack {

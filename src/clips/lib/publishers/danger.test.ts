@@ -314,6 +314,7 @@ describe("who can send", () => {
                 },
             },
             { method: "studio.forgetVoice", params: { id: "alice-0a1b2c", confirmed: true } },
+            { method: "studio.removeLearningFiles", params: { confirmed: true } },
             { method: "studio.verdict", params: { videoId: "cloud", scene: "s1", holds: true, confirmed: true } },
             { method: "who.set", params: { job: "pictures", choice: "acc_a/xai/a", confirmed: true } },
             { method: "who.limit", params: { usd: 100, confirmed: true } },

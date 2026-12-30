@@ -1,3 +1,4 @@
+import type { ModelLoad } from "@genesiscz/utils/ai/local/artifacts/model-files";
 import { createElevenLabsLearner } from "@genesiscz/utils/ai/providers/elevenlabs/learner";
 import type { VoiceLearner } from "@genesiscz/utils/ai/voices/types";
 
@@ -71,11 +72,15 @@ export function fakeLearner({ quick = 45_000_000, exact = 5_600_000_000 } = {}) 
             };
         },
         files: {
-            async load(way = "codes") {
+            async load(way = "codes", { onBytes }: ModelLoad = {}) {
                 state.loads.push(way);
+                onBytes?.(1, 2);
                 state.loaded.add(way);
             },
-            async remove() {},
+            bytesHere: () => (state.loaded.has("codes") ? exact : 0) + (state.loaded.has("fingerprint") ? quick : 0),
+            async remove() {
+                state.loaded.clear();
+            },
         },
         async learn({ recording, way = "codes", signal }) {
             await state.gate?.(signal);

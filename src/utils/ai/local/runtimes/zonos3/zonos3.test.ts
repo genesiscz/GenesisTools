@@ -210,11 +210,14 @@ describe("the files and arrays of ZONOS3", () => {
         expect(loaded.missingBytes("fingerprint")).toBe(6);
 
         for (const set of ["speak", "fingerprint", "codes"] as const) {
-            await loaded.load(set);
-            expect(loaded.missingBytes(set)).toBe(0);
+            const said: number[] = [];
+            await loaded.load(set, { onBytes: (done, total) => said.push(done / total) });
+            expect([loaded.missingBytes(set), said.at(-1)]).toEqual([0, 1]);
         }
 
+        expect(loaded.learningBytes()).toBe(12);
         loaded.removeLearningFiles();
+        expect(loaded.learningBytes()).toBe(0);
         expect(readdirSync(folder)).toEqual(["a.gguf"]);
     });
 });

@@ -1,5 +1,6 @@
 import type { AIProviderType } from "@genesiscz/utils/config/ai.types";
 import { z } from "zod";
+import type { ModelLoad } from "../local/artifacts/model-files";
 
 /** The services that learn a voice. A new one is one file, one row in `learners.ts` and one name here. */
 export const LEARNED_VOICE_PROVIDERS = ["zonos3", "elevenlabs"] as const;
@@ -70,12 +71,11 @@ export interface RecordingLimits {
 
 /** The files that a way of learning needs on this Mac and that can go again afterwards. */
 export interface VoiceLearnerFiles {
-    load(
-        way?: string,
-        input?: { signal?: AbortSignal; onFile?: (file: { path: string }, place: number, of: number) => void }
-    ): Promise<void>;
+    load(way?: string, input?: ModelLoad): Promise<void>;
+    /** What `remove` would free now. */
+    bytesHere(): number;
     /** Takes away only the files that learning needs, never those that speak. */
-    remove(way?: string): Promise<void>;
+    remove(): Promise<void>;
 }
 
 export interface VoiceLearner {

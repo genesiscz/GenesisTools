@@ -81,6 +81,8 @@ final class StudioModel {
     var ownFailure: ClipsFailure?
     /// The ways to learn a voice, as the service said them last. The sheet opens with them, so no row comes later.
     var ownWays: [ClipsAPI.StudioOwnVoice.Way] = []
+    /// What is loaded only to learn a voice. It can go again.
+    var ownFiles: ClipsAPI.StudioOwnVoice.Size?
 
     // What is made (StudioModel+Make).
     var bill: ClipsAPI.StudioMake.Bill?

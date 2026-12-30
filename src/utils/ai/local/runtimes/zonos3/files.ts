@@ -1,9 +1,16 @@
-import { existsSync, statSync } from "node:fs";
-import { unlink } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { aiDataDir } from "../../../config/paths";
 import { trashVoiceFiles } from "../../../voices/trash";
-import { type ArtifactFetcher, UrlSource } from "../../artifacts/sources/url";
+import {
+    bytesOnDisk,
+    hasModelFile,
+    loadModelFiles,
+    type ModelFile,
+    type ModelLoad,
+    totalBytes,
+} from "../../artifacts/model-files";
+import type { ArtifactFetcher } from "../../artifacts/sources/url";
 
 /**
  * ZONOS3-Mini: the files of one pinned revision (Apache 2.0, read 2026-12-30), and the programs that
@@ -14,15 +21,10 @@ const SOURCE = "https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/8843977b1f3340
 
 export const ZONOS3_MODEL = "zonos3-mini";
 
-export interface Zonos3File {
-    path: string;
-    bytes: number;
-    sha256: string;
-}
-
 export type Zonos3Set = "speak" | "fingerprint" | "codes";
+export type Zonos3LearningSet = Exclude<Zonos3Set, "speak">;
 
-export const ZONOS3_FILES: Readonly<Record<Zonos3Set, readonly Zonos3File[]>> = {
+export const ZONOS3_FILES: Readonly<Record<Zonos3Set, readonly ModelFile[]>> = {
     speak: [
         {
             path: "backbone-ptq.gguf",
@@ -67,7 +69,7 @@ const FILE_TIMEOUT_MS = 3 * 60 * 60_000;
 export interface Zonos3FilesOptions {
     /** The folder of the model. Asked at each use, because a test or a sandbox moves the home. */
     dir?: () => string;
-    sets?: Readonly<Record<Zonos3Set, readonly Zonos3File[]>>;
+    sets?: Readonly<Record<Zonos3Set, readonly ModelFile[]>>;
     /** The command of a program, or null when it is not built. A test names its fake here. */
     command?: (program: Zonos3Program) => string[] | null;
     fetcher?: ArtifactFetcher;
@@ -79,21 +81,19 @@ export interface Zonos3Store {
     command(program: Zonos3Program): string[] | null;
     /** The bytes that are not here with their size. The checksum is checked once, by the download. */
     missingBytes(set: Zonos3Set): number;
-    load(
-        set: Zonos3Set,
-        input?: { signal?: AbortSignal; onFile?: (file: Zonos3File, place: number, of: number) => void }
-    ): Promise<void>;
+    load(set: Zonos3Set, input?: ModelLoad): Promise<void>;
+    /** What only learning needs, as it is on the disk now. */
+    learningBytes(sets?: readonly Zonos3LearningSet[]): number;
     /** Takes away the files that only learning needs. The two that speak stay. */
-    removeLearningFiles(sets?: readonly Exclude<Zonos3Set, "speak">[]): void;
+    removeLearningFiles(sets?: readonly Zonos3LearningSet[]): void;
 }
 
-export const totalBytes = (files: readonly Zonos3File[]): number => files.reduce((sum, { bytes }) => sum + bytes, 0);
+const LEARNING: readonly Zonos3LearningSet[] = ["fingerprint", "codes"];
 
 export function createZonos3Store(options: Zonos3FilesOptions = {}): Zonos3Store {
     const dir = options.dir ?? (() => aiDataDir("local-models", ZONOS3_MODEL));
     const sets = options.sets ?? ZONOS3_FILES;
     const path = (file: string) => join(dir(), file);
-    const here = (file: Zonos3File) => statSync(path(file.path), { throwIfNoEntry: false })?.size === file.bytes;
     const command =
         options.command ??
         ((program: Zonos3Program) => {
@@ -105,39 +105,21 @@ export function createZonos3Store(options: Zonos3FilesOptions = {}): Zonos3Store
         dir,
         path,
         command,
-        missingBytes: (set) => totalBytes(sets[set].filter((file) => !here(file))),
+        missingBytes: (set) => totalBytes(sets[set].filter((file) => !hasModelFile(dir(), file))),
+        learningBytes: (which = LEARNING) =>
+            which.flatMap((set) => sets[set]).reduce((sum, file) => sum + bytesOnDisk(dir(), file), 0),
 
-        async load(set, { signal, onFile }: NonNullable<Parameters<Zonos3Store["load"]>[1]> = {}) {
-            for (const [place, file] of sets[set].entries()) {
-                signal?.throwIfAborted();
-                onFile?.(file, place, sets[set].length);
+        load: (set, input) =>
+            loadModelFiles({
+                ...input,
+                dir: dir(),
+                source: SOURCE,
+                files: sets[set],
+                fileTimeoutMs: FILE_TIMEOUT_MS,
+                fetcher: options.fetcher,
+            }),
 
-                if (here(file)) {
-                    continue;
-                }
-
-                // The source keeps any file that is there, so a cut one has to go first.
-                if (existsSync(path(file.path))) {
-                    await unlink(path(file.path));
-                }
-
-                const fetcher: ArtifactFetcher =
-                    options.fetcher ??
-                    ((url) => {
-                        const limit = AbortSignal.timeout(FILE_TIMEOUT_MS);
-                        return fetch(url, { signal: signal ? AbortSignal.any([signal, limit]) : limit });
-                    });
-                const source = new UrlSource({ fetcher, maxDownloadBytes: file.bytes });
-                await source.ensure({
-                    source: "url",
-                    locator: `${SOURCE}/${file.path}`,
-                    file: path(file.path),
-                    sha256: file.sha256,
-                });
-            }
-        },
-
-        removeLearningFiles(which = ["fingerprint", "codes"]) {
+        removeLearningFiles(which = LEARNING) {
             const files = which.flatMap((set) => sets[set].map((file) => path(file.path)));
             trashVoiceFiles(files, "ai-zonos3-learning-files");
         },

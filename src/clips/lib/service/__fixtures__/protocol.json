@@ -17229,8 +17229,15 @@
                         "missing": { "bytes": 5583346368, "size": "5.2 GB" },
                         "why": null
                     }
-                ]
+                ],
+                "learningFiles": { "bytes": 45385728, "size": "43.3 MB" }
             }
+        },
+        "studio.removeLearningFiles": {
+            "params": {
+                "confirmed": true
+            },
+            "result": {}
         },
         "studio.learnVoice": {
             "params": {

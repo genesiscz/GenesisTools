@@ -18,9 +18,11 @@ import { quietMac } from "../service/test-service";
 import { needsOf } from "./needs";
 import {
     learnedVoiceProblem,
+    learningFiles,
     mayLearn,
     ownVoiceLanguage,
     ownVoiceState,
+    removeLearningFiles,
     voiceLabel,
     withoutRecording,
 } from "./own-voice";
@@ -146,6 +148,27 @@ describe("what a learned voice needs and how it is named", () => {
         await expect(mayLearn({ recording, way: "fingerprint", loadsBytes: 1e12, learner })).rejects.toThrow(
             "not on this Mac yet"
         );
+    });
+
+    test("a load says how far it is, and its files can go while the voice stays", async () => {
+        const { learner, state } = fakeLearner();
+        const learnerOf = () => learner;
+        const said: string[] = [];
+        expect(learningFiles(learnerOf)).toBeNull();
+        await learnInTerminal({
+            recording,
+            flags: { ...flags, way: "codes" },
+            ask: async () => true,
+            agent: null,
+            learner,
+            say: (line) => said.push(line),
+        });
+        expect(said.slice(0, 2)).toEqual(["Loading 5.2 GB", "Loading 5.2 GB, 50 %"]);
+        expect(learningFiles(learnerOf)?.size).toBe("5.2 GB");
+
+        await removeLearningFiles(learnerOf);
+        expect([learningFiles(learnerOf), state.loaded.size]).toEqual([null, 0]);
+        expect(listLearnedVoices().map(({ name }) => name)).toEqual(["Alice"]);
     });
 
     test("more to load than the person saw is refused", async () => {
@@ -401,7 +424,7 @@ describe("learning a voice as a job of the service", () => {
     });
 
     test("a stop in the middle makes no voice", async () => {
-        const { queue, state, learn } = service();
+        const { queue, state, learn, handlers } = service();
         let began = false;
         state.gate = (signal) =>
             new Promise((_, reject) => {
@@ -411,6 +434,8 @@ describe("learning a voice as a job of the service", () => {
         queue.open();
         const { jobId } = await learn();
         await until("it begins", () => began);
+        await expect(handlers["studio.removeLearningFiles"]({ confirmed: true })).rejects.toThrow("is being made");
+        expect(state.loaded.size).toBe(1);
         queue.cancel(jobId);
         await until("it ended", () => queue.idle());
         expect(queue.list()).toMatchObject([{ state: "cancelled" }]);

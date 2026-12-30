@@ -236,6 +236,13 @@ export const studioMethods = [
         effect: "destructive",
     }),
     defineMethod({
+        name: "studio.removeLearningFiles",
+        params: z.object({ confirmed: z.literal(true) }).strict(),
+        result: z.object({}),
+        doc: "Takes away the files that only learning a voice needs (`learningFiles` of studio.ownVoice), to the trash of tools rm. The learned voices stay and speak, and the next voice loads the files again. It is refused while a voice is made. An agent must never send it.",
+        effect: "destructive",
+    }),
+    defineMethod({
         name: "studio.again",
         params: z.object({ videoId: id, scene: id, part: id }).strict(),
         result: job,

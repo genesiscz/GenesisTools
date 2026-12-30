@@ -183,6 +183,7 @@ export const ONLY_STUDIO_METHODS = [
     "studio.new",
     "studio.ownVoice",
     "studio.pick",
+    "studio.removeLearningFiles",
     "studio.set",
     "studio.source",
     "studio.still",

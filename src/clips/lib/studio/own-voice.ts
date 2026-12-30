@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, extname, join, resolve } from "node:path";
+import { everyPercent } from "@genesiscz/utils/ai/local/artifacts/model-files";
 import type { PersonConsent } from "@genesiscz/utils/ai/voices/consent";
 import { learnVoice } from "@genesiscz/utils/ai/voices/learn";
 import { voiceLearner, voiceLearners } from "@genesiscz/utils/ai/voices/learners";
@@ -74,6 +75,8 @@ export const ownVoiceStateSchema = z.object({
             why: z.string().nullable(),
         })
     ),
+    /** What the ways of this Mac have loaded only to learn. It can go, and the next voice loads it again. */
+    learningFiles: z.object({ bytes: z.number(), size: z.string() }).nullable(),
 });
 export type OwnVoiceState = z.infer<typeof ownVoiceStateSchema>;
 
@@ -104,11 +107,21 @@ export async function ownVoiceState(learnerOf: LearnerOf = voiceLearner): Promis
             };
         })
     );
-    return { ways };
+    return { ways, learningFiles: learningFiles(learnerOf) };
 }
 
 /** The drivers that keep their voices on this Mac. A service keeps its own, beside voices that nobody learned here. */
 const localLearners = () => voiceLearners().filter(({ sendsTo }) => !sendsTo);
+
+export function learningFiles(learnerOf: LearnerOf = voiceLearner): OwnVoiceState["learningFiles"] {
+    const bytes = localLearners().reduce((sum, { provider }) => sum + (learnerOf(provider).files?.bytesHere() ?? 0), 0);
+    return bytes > 0 ? { bytes, size: formatBytes(bytes) } : null;
+}
+
+/** To the trash of tools rm. The learned voices stay and speak. */
+export async function removeLearningFiles(learnerOf: LearnerOf = voiceLearner): Promise<void> {
+    await Promise.all(localLearners().map(({ provider }) => learnerOf(provider).files?.remove()));
+}
 
 /** The drivers whose learned voices cannot work here, because their program is not on this Mac. */
 export async function blockedLearners(): Promise<ReadonlySet<string>> {
@@ -223,8 +236,12 @@ export async function learnOwnVoice(input: LearnOwnVoice): Promise<LearnedVoice>
         const bytes = await mayLearn(input);
 
         if (bytes > 0) {
-            progress?.(null, `Loading ${formatBytes(bytes)}`);
-            await learner.files?.load(WAYS[way].way, { signal });
+            const words = `Loading ${formatBytes(bytes)}`;
+            progress?.(null, words);
+            await learner.files?.load(WAYS[way].way, {
+                signal,
+                onBytes: everyPercent((share) => progress?.(share, words)),
+            });
         }
 
         const link = join(unnamed, `recording${extname(recording)}`);

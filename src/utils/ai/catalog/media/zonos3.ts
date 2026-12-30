@@ -1,4 +1,5 @@
-import { totalBytes, ZONOS3_FILES, ZONOS3_MODEL } from "../../local/runtimes/zonos3/files";
+import { totalBytes } from "../../local/artifacts/model-files";
+import { ZONOS3_FILES, ZONOS3_MODEL } from "../../local/runtimes/zonos3/files";
 import type { MediaOffer } from "./types";
 
 /**

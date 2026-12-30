@@ -1,3 +1,4 @@
+import { everyPercent } from "@genesiscz/utils/ai/local/artifacts/model-files";
 import { openOrders } from "@genesiscz/utils/ai/media/drive";
 import { finishOrder } from "@genesiscz/utils/ai/media/make";
 import { billItem, type MediaOrder, type OrderState } from "@genesiscz/utils/ai/media/order";
@@ -28,6 +29,7 @@ import {
     mayLearn,
     ownVoiceLanguage,
     ownVoiceState,
+    removeLearningFiles,
 } from "../studio/own-voice";
 import { acceptExtras, giveVerdict, pickTake, type ScriptChange, setScript } from "../studio/script";
 import { addFact, addSource, type LoadPage, loadPage } from "../studio/sources";
@@ -37,7 +39,7 @@ import type { StudioVideo } from "../studio/types";
 import { downloadOf, offersWithModel } from "../studio/voice-model";
 import { studioVoices } from "../studio/voices";
 import type { HandlerContext } from "./handlers";
-import type { SavedJob } from "./job-store";
+import { isOpen, type SavedJob } from "./job-store";
 import type { JobQueue } from "./jobs";
 import { type Changed, CLIPS_ERRORS } from "./protocol";
 import type { learnVoiceParams } from "./studio-protocol";
@@ -206,19 +208,7 @@ export function studioHandlers({
             throw new Error(`The voice model ${provider}/${model} has nothing to load`);
         }
 
-        // One line for each percent is enough: the file arrives in many thousands of pieces.
-        let shown = -1;
-        await download.load({
-            signal,
-            onBytes: (done, total) => {
-                const percent = Math.floor((done / total) * 100);
-
-                if (percent !== shown) {
-                    shown = percent;
-                    progress(done / total);
-                }
-            },
-        });
+        await download.load({ signal, onBytes: everyPercent((share) => progress(share)) });
         changed({ what: "studio", id: null });
         return {};
     });
@@ -410,6 +400,16 @@ export function studioHandlers({
         "studio.forgetVoice": ({ id }: { id: string; confirmed: true }) =>
             answered(async () => {
                 await forgetVoice(id, deps.learner(getLearnedVoice(id).provider));
+                changed({ what: "studio", id: null });
+                return {};
+            }),
+        "studio.removeLearningFiles": (_: { confirmed: true }) =>
+            answered(async () => {
+                if (jobs.list().some((job) => job.kind === "voice.learn" && isOpen({ job }))) {
+                    throw new Error("A voice is being made with these files. Wait until it is ready, or stop it.");
+                }
+
+                await removeLearningFiles(deps.learner);
                 changed({ what: "studio", id: null });
                 return {};
             }),

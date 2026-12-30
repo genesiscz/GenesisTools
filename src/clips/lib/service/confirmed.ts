@@ -44,6 +44,8 @@ const CONFIRMED_BY_PERSON: Partial<Record<ClipsMethod, (params: Record<string, u
     // Whose voice it is and that a program may learn it, and the end of such a voice.
     "studio.learnVoice": (params) => params.confirmed === true,
     "studio.forgetVoice": (params) => params.confirmed === true,
+    // The next voice would load up to 5 GB again.
+    "studio.removeLearningFiles": (params) => params.confirmed === true,
     "studio.verdict": () => true,
     "studio.accept": () => true,
     // Who does a kind of work when that costs something, and how much the app may spend.

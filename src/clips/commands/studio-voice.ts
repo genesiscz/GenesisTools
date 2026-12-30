@@ -9,17 +9,23 @@ import { isInteractive } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { agentHere, refuseWithoutPerson } from "@genesiscz/utils/cli/person";
 import { formatBytes } from "@genesiscz/utils/format";
-import { clipsVoiceForgetCommand, clipsVoiceModelCommand } from "@genesiscz/utils/genesis-tools/tools/system";
+import {
+    clipsVoiceFilesCommand,
+    clipsVoiceForgetCommand,
+    clipsVoiceModelCommand,
+} from "@genesiscz/utils/genesis-tools/tools/system";
 import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import { createBoxTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 import {
     learnerOfWay,
+    learningFiles,
     learnOwnVoice,
     mayLearn,
     OWN_VOICE_LANGUAGES,
     OWN_VOICE_WAYS,
+    removeLearningFiles,
     spokenName,
 } from "../lib/studio/own-voice";
 import { downloadAnswer, missingModel, offersWithModel } from "../lib/studio/voice-model";
@@ -35,6 +41,59 @@ function learnQuestion(written: boolean, bytes: number, { sendsTo, title }: Voic
         ? [`The recording is sent to ${sendsTo}, and the voice stays there until you forget it.`]
         : [];
     return [whose, ...loads, ...sends].join(" ");
+}
+
+/** Asks the person. An agent, and a run with nobody at the terminal, read what to ask and what to run after a yes. */
+async function saidYes({
+    yes,
+    what,
+    after,
+    question,
+    command,
+}: {
+    yes: boolean;
+    what: string;
+    /** What happens with it after the yes. */
+    after?: string;
+    question: string;
+    command: string;
+}): Promise<boolean> {
+    const agent = agentHere() !== null;
+    const answer = downloadAnswer({ yes, isAgent: agent, isTty: isInteractive() });
+
+    if (answer === "ask") {
+        return p.confirm({ message: question, initialValue: false });
+    }
+
+    if (answer === "refuse") {
+        const text = [`${what} needs a yes of the person.`, after, `Ask, and only then run: ${command}`]
+            .filter(Boolean)
+            .join(" ");
+        process.exitCode = 1;
+
+        if (agent) {
+            outputAgentInstructions({ text, severity: "error", stop: true });
+        } else {
+            out.log.error(text);
+        }
+
+        return false;
+    }
+
+    return true;
+}
+
+/** Each new line once: a load says every tenth part of it. */
+function newLines(say: (line: string) => void): (share: number | null, words: string) => void {
+    let last = "";
+    return (share, words) => {
+        const line = share === null ? words : `${words}, ${Math.floor(share * 10) * 10} %`;
+
+        if (line !== last) {
+            last = line;
+            say(line);
+        }
+    };
 }
 
 export interface LearnFlags {
@@ -94,7 +153,7 @@ export async function learnInTerminal({
         loadsBytes,
         signal,
         learner,
-        progress: (_, words) => say(words),
+        progress: newLines(say),
     });
 }
 
@@ -162,32 +221,53 @@ export function registerOwnVoice(studio: Command): void {
             const how = held
                 ? `It is deleted at ${voiceLearner(provider).title}, and that cannot be undone.`
                 : "It goes to the trash, so it can be undone for a while.";
-            const agent = agentHere() !== null;
-            const answer = downloadAnswer({ yes: Boolean(flags.yes), isAgent: agent, isTty: isInteractive() });
+            const isSure = await saidYes({
+                yes: Boolean(flags.yes),
+                what: `Forgetting the voice "${name}"`,
+                after: how,
+                question: `Forget the voice "${name}"? ${how}`,
+                command: clipsVoiceForgetCommand(id),
+            });
 
-            if (answer === "refuse") {
-                const hint = clipsVoiceForgetCommand(id);
-                const text = `Forgetting the voice "${name}" needs a yes of the person. ${how} Ask, and only then run: ${hint}`;
-                process.exitCode = 1;
-
-                if (agent) {
-                    outputAgentInstructions({ text, severity: "error", stop: true });
-                } else {
-                    out.log.error(text);
-                }
-
-                return;
-            }
-
-            if (
-                answer === "ask" &&
-                !(await p.confirm({ message: `Forget the voice "${name}"? ${how}`, initialValue: false }))
-            ) {
+            if (!isSure) {
                 return;
             }
 
             await forgetVoice(id);
             out.println(`The voice "${name}" is forgotten.`);
+        });
+
+    voice
+        .command("files")
+        .description("what is loaded only to learn a voice; it can go, and the next voice loads it again")
+        .option("--remove", "to the trash; the learned voices stay and speak")
+        .option("--yes", "without the question; an agent gives this only after the person said yes")
+        .action(async (flags: { remove?: boolean; yes?: boolean }) => {
+            const files = learningFiles();
+
+            if (!files) {
+                out.println("Nothing is loaded that only learning needs.");
+                return;
+            }
+
+            if (!flags.remove) {
+                out.println(`The files that only learning needs take ${files.size}. Take them away with --remove.`);
+                return;
+            }
+
+            const after = "They go to the trash, so it can be undone for a while. The learned voices stay.";
+            const isSure = await saidYes({
+                yes: Boolean(flags.yes),
+                what: `Removing ${files.size} of files for learning`,
+                after,
+                question: `Remove the files for learning (${files.size})? ${after}`,
+                command: clipsVoiceFilesCommand(),
+            });
+
+            if (isSure) {
+                await removeLearningFiles();
+                out.println(`The files for learning are gone (${files.size}).`);
+            }
         });
 
     voice
@@ -241,27 +321,14 @@ export function registerVoiceModel(studio: Command): void {
                 }
 
                 out.println(`${offer.title} (${voices}) is not on this Mac yet. It is ${missing.size}.`);
-                const agent = agentHere() !== null;
-                const answer = downloadAnswer({ yes: Boolean(flags.yes), isAgent: agent, isTty: isInteractive() });
+                const isSure = await saidYes({
+                    yes: Boolean(flags.yes),
+                    what: `Loading ${missing.size}`,
+                    question: `Load ${missing.size} now?`,
+                    command: `${clipsVoiceModelCommand()} --yes`,
+                });
 
-                if (answer === "refuse") {
-                    const hint = `${clipsVoiceModelCommand()} --yes`;
-                    const text = `Loading ${missing.size} needs a yes of the person. Ask, and only then run: ${hint}`;
-                    process.exitCode = 1;
-
-                    if (agent) {
-                        outputAgentInstructions({ text, severity: "error", stop: true });
-                    } else {
-                        out.log.error(text);
-                    }
-
-                    continue;
-                }
-
-                if (
-                    answer === "ask" &&
-                    !(await p.confirm({ message: `Load ${missing.size} now?`, initialValue: false }))
-                ) {
+                if (!isSure) {
                     continue;
                 }
 

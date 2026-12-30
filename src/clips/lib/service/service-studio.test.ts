@@ -321,6 +321,9 @@ describe("the clips service on its socket: the subjects that stand alone", () =>
             const made = await settled(learned.jobId);
             expect(made.state).toBe("done");
             expect(made.result?.voice).toMatchObject({ title: "Alice, ZONOS3-Mini", group: "own" });
+            expect((await call("studio.ownVoice", {})).learningFiles?.size).toBe("42.9 MB");
+            await call("studio.removeLearningFiles", { confirmed: true });
+            expect((await call("studio.ownVoice", {})).learningFiles).toBeNull();
             await call("studio.forgetVoice", { id: made.result?.voice?.voice.name ?? "", confirmed: true });
             expect((await call("studio.voices", { language: "cs" })).voices.map(({ group }) => group)).not.toContain(
                 "own"

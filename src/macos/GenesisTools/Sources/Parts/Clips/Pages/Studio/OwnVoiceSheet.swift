@@ -49,8 +49,7 @@ struct OwnVoiceSheet: View {
     private var problem: String? { draft.failure?.sentence ?? draft.chosen?.why }
 
     private var line: String {
-        if let making = model.learningName { return ["Making the voice \(making).", model.ownRunning?.message].compactMap { $0 }.joined(separator: " ") }
-        return problem ?? draft.chosen?.hint ?? ""
+        model.makingWords ?? problem ?? draft.chosen?.hint ?? ""
     }
 
     private var file: some View {
