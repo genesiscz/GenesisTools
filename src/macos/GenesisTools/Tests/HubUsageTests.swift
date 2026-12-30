@@ -1,8 +1,10 @@
 import GenesisKitTestSupport
+import os
 import SwiftUI
 import Vision
 import XCTest
 @testable import GenesisKit
+@testable import GenesisToolsHost
 @testable import GenesisToolsHub
 
 /// The Usage mode's request flags and places, the spend bars, and the forecast chip keyed by provider and account.
@@ -29,6 +31,147 @@ final class HubUsageTests: XCTestCase {
         XCTAssertEqual(HubUsagePlace(section: .limits, session: HubUsageSessionRef(id: "s-1", harness: nil)).selection, "limits")
         XCTAssertNil(HubUsagePlace(selection: "nope"))
         XCTAssertEqual(HubRequest(["--usage-session", "s-1", "--usage-harness", "codex"]).usageHarness, "codex")
+    }
+
+    // MARK: - The Tools section
+
+    private static let callsJSON = """
+    {"schema":"usage.calls@1","generatedAt":"2026-03-02T15:00:00.000Z","selector":{"accounts":[]},
+     "warnings":[{"code":"sessions-under-spend","message":"The sessions of Claude Code, Codex and Grok are not listed here. They stand under Spend."}],
+     "data":{"rows":[
+       {"tool":"clips","use":"script","accountId":"acc_work","accountName":"work","provider":"anthropic-sub","costs":"plan",
+        "calls":9,"tokens":13070,"costUsd":0.05,"unpriced":0,"runs":2,"lastAt":"2026-03-02T14:00:00.000Z"},
+       {"tool":"ask","use":null,"accountId":"acc_paid","accountName":"personal","provider":"openai","costs":"money",
+        "calls":1,"tokens":500,"costUsd":0.2,"unpriced":0,"runs":0,"lastAt":"2026-03-02T13:00:00.000Z"}],
+      "runs":[{"run":"r1","tool":"clips","use":"script","about":"It writes the script of the cloud video.","accountNames":["work"],
+        "at":"2026-03-02T14:00:00.000Z","calls":5,"tokens":9000,"costUsd":0.03,"unpriced":0}],
+      "total":{"calls":10,"tokens":13570,"costUsd":0.25,"unpriced":0}}}
+    """
+
+    @MainActor
+    func testTheToolsSectionReadsTheCallsDoorAndItsLinkSelectsTheTool() async throws {
+        let args = try XCTUnwrap(HubLink.arguments(fromLink: "genesis-tools://hub?usage-section=calls&usage-tool=clips"))
+        let request = HubRequest(args)
+        XCTAssertEqual(request.launchMode, .usage)
+        XCTAssertTrue(request.problems.isEmpty, "\(request.problems)")
+        XCTAssertEqual(HubRequest(["--usage-tool", "clips"]).launchMode, .usage, "a tool alone opens the mode")
+
+        let asked = OSAllocatedUnfairLock(initialState: [[String]]())
+        let model = HubUsageModel(preferences: try Self.scratchPreferences(), client: UsageClient { argv in
+            asked.withLock { $0.append(argv) }
+            guard argv.contains("calls") else { return Data("{}".utf8) }
+            return Data(Self.callsJSON.utf8)
+        })
+        model.open(request)
+        XCTAssertEqual(model.section, .calls)
+        XCTAssertEqual(model.callsTool, "clips")
+        model.activate()
+        try await wait { model.calls != nil }
+        let argv = try XCTUnwrap(asked.withLock { $0.first { $0.contains("calls") } })
+        XCTAssertEqual(Array(argv.prefix(3)), ["ai", "usage", "calls"])
+        XCTAssertEqual(Self.value(after: "--runs", in: argv), "200")
+        XCTAssertEqual(model.calls?.data.rows.map(\.tool), ["clips", "ask"])
+        XCTAssertNil(model.calls?.data.rows.last?.use)
+
+        model.open(HubRequest(["--usage-section", "calls"]))
+        XCTAssertEqual(model.callsTool, "clips", "a link without a tool keeps the filter")
+    }
+
+    @MainActor
+    func testTheToolFiltersKeepTheTotalInStepAndKeepPaidMoneyApartFromAPlan() throws {
+        let data = try UsageClient.decodeEnvelope(Data(Self.callsJSON.utf8), as: UsageCallsData.self, door: .calls(.week)).data
+        let all = UsageCallsSelection(data, tool: nil, account: nil)
+        XCTAssertEqual(all.total.tokens, 13570)
+        XCTAssertEqual(all.totalCost, "\(UsageFormat.usd(0.2)) + in your plan, \(UsageFormat.usd(0.05)) at list price")
+        let clips = UsageCallsSelection(data, tool: "clips", account: nil)
+        XCTAssertEqual(clips.rows.map(\.tool), ["clips"])
+        XCTAssertEqual(clips.total.calls, 9)
+        XCTAssertEqual(clips.runs.count, 1)
+        XCTAssertTrue(UsageCallsSelection(data, tool: nil, account: "acc_paid").runs.isEmpty)
+        XCTAssertEqual(UsageCallsSelection.cost(0.05, costs: "money", calls: 1, unpriced: 0), UsageFormat.usd(0.05))
+        XCTAssertEqual(UsageCallsSelection.cost(0, costs: "plan", calls: 2, unpriced: 2), "no price known")
+    }
+
+    @MainActor
+    func testAFailedCallsReadStaysInItsSectionAndTheWarningsOfTheOtherSectionsDoNotShowIt() async throws {
+        let model = HubUsageModel(preferences: try Self.scratchPreferences(), client: UsageClient { argv in
+            guard argv.contains("calls") else { return Data("{}".utf8) }
+            throw UsageClientError.schema(expected: "usage.calls", got: "usage.limits@1")
+        })
+        model.section = .calls
+        model.activate()
+        try await wait { model.errors[.calls] != nil }
+        XCTAssertTrue(model.errors[.calls]?.contains("tools ai usage calls") == true)
+        XCTAssertTrue(model.sectionErrors.isEmpty, "the section draws its own failure")
+        XCTAssertTrue(model.warnings.isEmpty)
+    }
+
+    /// The narrowest the window gets leaves 520 points beside the rail.
+    @MainActor
+    func testTheRangesKeepTheirWordsInTheNarrowestHeader() throws {
+        // 420 is under that: there the ranges hold only because they never give way.
+        for width in [420.0, 520.0] {
+            let view = UsageHeaderRow(symbol: "wrench.and.screwdriver", title: "Tools",
+                                      subtitle: "Which tool of GenesisTools used which AI account, and for what",
+                                      range: .constant(UsageRange.day)) {
+                Text("read 20 sec. ago").font(.system(size: 11)).lineLimit(1).layoutPriority(-1)
+                Color.clear.frame(width: 56, height: 20)
+            }
+            .padding(.horizontal, 16)
+            .frame(width: width, height: 28)
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 3
+            let image = try XCTUnwrap(renderer.cgImage)
+            if let folder = ProcessInfo.processInfo.environment["USAGE_SNAPSHOT_DIR"] {
+                let url = URL(fileURLWithPath: folder).appendingPathComponent("hub-usage-header-\(Int(width)).png")
+                let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+                CGImageDestinationAddImage(destination, image, nil)
+                XCTAssertTrue(CGImageDestinationFinalize(destination))
+            }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            try recognizeText(in: image, with: request)
+            let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+            for word in ["6 h", "24 h", "7 d", "30 d"] {
+                XCTAssertTrue(text.contains(word), "\(word) at \(width): \(text)")
+            }
+        }
+    }
+
+    /// The table as it draws, with its words for a plan and for money. `USAGE_SNAPSHOT_DIR=<folder>` also writes it.
+    @MainActor
+    func testTheToolsSectionDrawsItsRowsAndRuns() async throws {
+        let model = HubUsageModel(preferences: try Self.scratchPreferences(), client: UsageClient { argv in
+            argv.contains("calls") ? Data(Self.callsJSON.utf8) : Data("{}".utf8)
+        })
+        model.section = .calls
+        model.activate()
+        try await wait { model.calls != nil }
+        let view = UsageCallsSection(usage: model)
+            .frame(width: 900)
+            .padding(12)
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        let image = try XCTUnwrap(renderer.cgImage)
+        if let folder = ProcessInfo.processInfo.environment["USAGE_SNAPSHOT_DIR"] {
+            let url = URL(fileURLWithPath: folder).appendingPathComponent("hub-usage-tools.png")
+            let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, image, nil)
+            XCTAssertTrue(CGImageDestinationFinalize(destination))
+        }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try recognizeText(in: image, with: request)
+        let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+        XCTAssertTrue(text.contains("in your plan"), text)
+        XCTAssertTrue(text.lowercased().contains("13.1k"), text)
+        XCTAssertTrue(text.contains("cloud video"), text)
     }
 
     /// Two providers each with an account called "work": the session's provider picks its own windows.
