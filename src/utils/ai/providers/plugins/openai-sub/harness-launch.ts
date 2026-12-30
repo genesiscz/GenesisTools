@@ -8,6 +8,7 @@ export const codexLaunch: LaunchRecipe = {
     // `tools codex cmux` has focus and send but no open-session: the hub types the resume argv into the pane.
     cmuxOpenSession: false,
     quitQuestion: null,
+    exitQuestion: null,
     resumeArgv: (sessionId, options) => {
         if (!options.account) {
             return ["codex", "resume", sessionId];

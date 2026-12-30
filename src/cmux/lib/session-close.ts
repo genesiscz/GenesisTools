@@ -362,6 +362,8 @@ export interface CloseOptions {
     killTmux?: boolean;
     dryRun?: boolean;
     graceMs: number;
+    /** Runs at each check while the agent still quits: a restart answers the question an agent asks before it exits. */
+    whileQuitting?: () => Promise<void>;
 }
 
 const EXIT_POLL_MS = 500;
@@ -717,6 +719,7 @@ async function closeTarget(input: {
         const deadline = io.now() + options.graceMs;
 
         while (io.now() < deadline && (await io.agentRunning(record))) {
+            await options.whileQuitting?.();
             await io.sleep(Math.min(EXIT_POLL_MS, Math.max(0, deadline - io.now())));
         }
 

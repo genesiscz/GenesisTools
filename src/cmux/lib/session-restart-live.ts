@@ -9,7 +9,7 @@ import { pickSessionAccount, sessionAgent } from "./session-agents";
 import { liveSessionCloseIO } from "./session-close-live";
 import type { RestartIO, RunningItem } from "./session-restart";
 import type { SessionStore } from "./session-store";
-import { sessionTerminal } from "./session-terminal";
+import { runShellLine, sessionTerminal } from "./session-terminal";
 import {
     agentProcessOnTty,
     agentSessionOnTty,
@@ -67,7 +67,9 @@ export function liveSessionRestartIO(store: SessionStore): RestartIO {
 
             const read = prompt.read(screen);
 
-            return read ? { kind: "read", text: read.text } : { kind: "unread", reason: "the screen shows no prompt" };
+            return read
+                ? { kind: "read", text: read.text, pasteMark: prompt.pasteMark?.test(read.text) === true }
+                : { kind: "unread", reason: "the screen shows no prompt" };
         },
         keepsDraft: (agent) => harnessDriver(agent).parts.prompt.supported,
         async clearDraft(subject) {
@@ -116,16 +118,24 @@ export function liveSessionRestartIO(store: SessionStore): RestartIO {
                 return null;
             }
 
-            // The last one the launcher printed: an answered question stays on the screen above the next one.
+            // Questions of earlier starts stand above it: the driver's pattern matches an open one only.
             const tail = screen.trimEnd().split("\n").slice(-QUESTION_LINES).join("\n");
 
             return question.shows.test(tail) ? question.decline : null;
+        },
+        async exitQuestion(subject) {
+            const question = harnessDriver(subject.agent).parts.launch.exitQuestion;
+            const screen = question ? await sessionTerminal(subject).read(QUESTION_LINES) : null;
+
+            return question && screen !== null && question.shows.test(screen)
+                ? { accept: question.accept, decline: question.decline, items: question.items(screen) }
+                : null;
         },
         pressKey: (subject, key) => sessionTerminal(subject).write({ keys: [key] }),
         shellReady: async (subject) => shellReadyOnTty(subject.tty),
         agentPid: async (subject) => agentProcessOnTty(subject.tty, subject.agent)?.pid ?? null,
         runningSession: async (subject) => agentSessionOnTty(subject.tty, subject.agent),
-        typeLine: (subject, line) => sessionTerminal(subject).write({ keys: [{ text: line }, "enter"] }),
+        typeLine: (subject, line) => runShellLine({ terminal: sessionTerminal(subject), line }),
         notePlannedQuit(subject) {
             const notedAt = notePlannedQuit(subject.agent, subject.sessionId);
 
