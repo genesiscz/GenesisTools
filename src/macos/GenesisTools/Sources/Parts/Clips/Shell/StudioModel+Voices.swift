@@ -80,7 +80,7 @@ extension StudioModel {
         HubMainBusy.measure("clips.studio.openVoices")
         opensVoices = true
         openVoicesWindow { [weak self] error in
-            self?.tell("The Voices window did not open: \(error.localizedDescription)", true)
+            self?.tell(.init(ClipsFailure(sentence: "The Voices window did not open.", detail: "\(error.localizedDescription)\n\(error)")))
         }
     }
 

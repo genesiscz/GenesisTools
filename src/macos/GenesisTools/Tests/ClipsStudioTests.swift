@@ -21,7 +21,7 @@ final class ClipsStudioTests: ClipsWindowCase {
         let backend = try backend ?? StudioFake(file: Self.file)
         prepare(backend)
         let model = StudioModel(backend: backend, player: ClipsPlayer(defaults: defaults, silent: true), defaults: defaults, voices: StudioVoices(silent: true))
-        model.tell = { [weak self] words, _ in self?.told.append(words) }
+        model.tell = { [weak self] in self?.told.append($0.text) }
         await model.read()
         model.open("venuse")
         try await until("the video") { !model.rows.isEmpty }
@@ -638,11 +638,12 @@ final class ClipsStudioTests: ClipsWindowCase {
         try await until("the voices are read again") { reads() > before }
         XCTAssertEqual(opened, 1)
 
-        var said: String?
-        model.tell = { words, _ in said = words }
+        var said: ClipsWindowModel.Notice?
+        model.tell = { said = $0 }
         model.openVoicesWindow = { $0(CocoaError(.executableNotLoadable)) }
         model.openVoices()
-        XCTAssertTrue(said?.hasPrefix("The Voices window did not open: ") == true)
+        XCTAssertEqual(said?.text, "The Voices window did not open.")
+        XCTAssertTrue(said?.detail?.isEmpty == false, "why it did not open is behind the notice")
     }
 
     /// Pictures of the page in its states, for CLIPS_VOICE_PICTURES=<folder>. Nothing is on the screen.

@@ -43,7 +43,7 @@ extension StudioModel {
     }
 
     func edit(_ id: String?) {
-        guard can(ClipsAPI.StudioSet.name) else { return tell("Changing a sentence needs the next update of GenesisTools.", true) }
+        guard can(ClipsAPI.StudioSet.name) else { return tell(.init(.newerService("Changing a sentence"))) }
         guard let id else {
             HubMainBusy.measure("clips.studio.newSentence")
             return draft = Draft(scene: nil, say: "")
@@ -170,7 +170,7 @@ extension StudioModel {
 
     private func call<M: ClipsMethod>(_ method: M.Type, _ params: @escaping (String) -> M.Params) where M.Result == ClipsStudio {
         guard let id = openId else { return }
-        guard can(M.name) else { return tell("This needs the next update of GenesisTools.", true) }
+        guard can(M.name) else { return tell(.init(.newerService("This"))) }
         Task {
             // The words that are on screen are the ones that the answer is about.
             await settled()
