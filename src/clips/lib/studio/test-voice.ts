@@ -1,4 +1,42 @@
+import { createElevenLabsLearner } from "@genesiscz/utils/ai/providers/elevenlabs/learner";
 import type { VoiceLearner } from "@genesiscz/utils/ai/voices/types";
+
+/** The real driver of ElevenLabs with a site that is played here. It writes down each request, and none leaves this Mac. */
+export function playedElevenLabs() {
+    const asked: string[] = [];
+    const answers: Record<string, unknown> = {
+        "GET /v1/user/subscription": { can_use_instant_voice_cloning: true, voice_slots_used: 1, voice_limit: 10 },
+        "POST /v1/voices/add": { voice_id: "v_new", requires_verification: false },
+        "DELETE /v1/voices/v_new": { status: "ok" },
+    };
+    const learner = createElevenLabsLearner({
+        accounts: async () => [
+            {
+                id: "acc_voice",
+                name: "voice",
+                provider: "elevenlabs",
+                enabled: true,
+                billing: { mode: "metered" },
+                useEnvApiKey: false,
+                credentials: {},
+            },
+        ],
+        site: async () => ({
+            fetch: async (path, init) => {
+                const request = `${init?.method ?? "GET"} ${path}`;
+                asked.push(request);
+
+                if (!(request in answers)) {
+                    throw new Error(`The played site has no answer for ${request}`);
+                }
+
+                return Response.json(answers[request]);
+            },
+        }),
+        mp3: async () => new Uint8Array([1]),
+    });
+    return { learner, asked };
+}
 
 /**
  * A learner for tests: it loads nothing and runs no program. A real recording goes through ffmpeg before it gets here, as

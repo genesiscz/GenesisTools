@@ -16,6 +16,7 @@ import { type HandEdit, keepHandEdit, moveHandEdit, questionOf } from "./hand-ed
 import { FPS } from "./layout";
 import { contentOf, madeFile, noteMade, type Part } from "./made-files";
 import type { Need, OrderDoor } from "./needs";
+import { usedVoice } from "./post-rules";
 import { checkFiles, plansOf, type SaidScene, saidScenes, transcriptOf } from "./said-scenes";
 import { scriptKey } from "./script-key";
 import { type RenderedShot, renderShot, type ShotPlan, shotKey } from "./shots";
@@ -79,7 +80,7 @@ interface Prepared {
 /** The voices that this movie speaks with, from the orders that made them. An own recording is none of a service. */
 function voicesIn(needs: readonly Need[]): UsedVoice[] {
     const orders = needs.flatMap(({ part, order }) => (part === "voice" && order ? [order] : []));
-    const all = orders.map(({ provider, model, ask }) => ({ provider, model, name: ask.voice ?? "" }));
+    const all = orders.map(({ provider, model, ask }) => usedVoice({ provider, model, name: ask.voice ?? "" }));
     const nameOf = (voice: UsedVoice) => [voice.provider, voice.model, voice.name].join("/");
     return [...new Map(all.map((voice) => [nameOf(voice), voice])).values()];
 }

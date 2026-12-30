@@ -90,6 +90,12 @@ final class WhoModel {
         send { [backend] in try await backend.call(ClipsAPI.WhoLimit.self, .init(usd: usd, confirmed: true)) }
     }
 
+    /// Nothing is sent to the service by this: it only becomes a way to learn a voice.
+    func turn(_ service: ClipsWho.VoiceService, on: Bool) {
+        guard service.on != on else { return }
+        send { [backend] in try await backend.call(ClipsAPI.WhoVoiceService.self, .init(provider: service.provider, on: on)) }
+    }
+
     private func send(_ call: @escaping () async throws -> ClipsWho) {
         HubMainBusy.measure("clips.who.set")
         problem = nil

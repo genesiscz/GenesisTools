@@ -19,16 +19,20 @@ struct OwnVoiceSheet: View {
                     OwnVoiceRow(title: way.title, note: way.note, trailing: way.missing?.size, isOn: draft.way == way.id) { model.ownDraft?.way = way.id }
                 }
             }
-            // The rows come with the answer of the service, so their place is kept before it.
-            .frame(height: 100, alignment: .top)
+            // The rows come with the answer of the service, so the place of the two of this Mac is kept before it.
+            .frame(height: 100 + CGFloat(max(0, draft.ways.count - 2)) * 52, alignment: .top)
             .disabled(isWorking)
             VStack(spacing: 4) {
                 OwnVoiceRow(title: "This is my own voice.", isOn: draft.consent == "own-voice") { model.ownDraft?.consent = "own-voice" }
                 OwnVoiceRow(title: "Somebody else speaks, and I have the written consent.", isOn: draft.consent == "written-consent") { model.ownDraft?.consent = "written-consent" }
             }
             .disabled(isWorking)
-            Text(verbatim: line).font(ClipsFont.read(12.5)).monospacedDigit().foregroundStyle(skin(problem == nil ? .second : .text))
-                .lineLimit(2).frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34, alignment: .topLeading)
+            HStack(alignment: .top, spacing: 12) {
+                Text(verbatim: line).font(ClipsFont.read(12.5)).monospacedDigit().foregroundStyle(skin(problem == nil ? .second : .text)).lineLimit(2)
+                Spacer(minLength: 0)
+                if let detail = draft.failure?.detail, !detail.isEmpty, !isWorking { DetailKey(text: detail) }
+            }
+            .frame(height: 34, alignment: .top)
         } keys: {
             if isWorking {
                 Button("Stop") { model.stopOwnVoice() }.disabled(model.ownRunning == nil)
@@ -42,11 +46,11 @@ struct OwnVoiceSheet: View {
 
     private var name: Binding<String> { Binding(get: { draft.name }, set: { model.ownDraft?.name = $0 }) }
 
-    private var problem: String? { draft.failure ?? draft.blocked }
+    private var problem: String? { draft.failure?.sentence ?? draft.chosen?.why }
 
     private var line: String {
         if let making = model.learningName { return ["Making the voice \(making).", model.ownRunning?.message].compactMap { $0 }.joined(separator: " ") }
-        return problem ?? "20 to 30 seconds in a quiet room, without music. The recording is not kept."
+        return problem ?? draft.chosen?.hint ?? ""
     }
 
     private var file: some View {

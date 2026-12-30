@@ -1,8 +1,10 @@
 import { zonos3Learner } from "../local/runtimes/zonos3/learner";
+import { elevenLabsLearner } from "../providers/elevenlabs/learner";
 import type { LearnedVoiceProvider, VoiceLearner } from "./types";
 
 const LEARNERS: Record<LearnedVoiceProvider, () => VoiceLearner> = {
     zonos3: () => zonos3Learner,
+    elevenlabs: () => elevenLabsLearner,
 };
 
 export const voiceLearner = (provider: LearnedVoiceProvider): VoiceLearner => LEARNERS[provider]();

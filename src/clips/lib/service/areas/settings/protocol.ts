@@ -1,5 +1,7 @@
+import { LEARNED_VOICE_PROVIDERS } from "@genesiscz/utils/ai/voices/types";
 import { defineMethod } from "@genesiscz/utils/api-descriptor";
 import { z } from "zod";
+import { voiceServiceSchema } from "../../../studio/voice-services";
 
 /** The page "Who does what": one row for each kind of work, in the order of the page. */
 export const WHO_JOBS = ["words", "look", "titles", "script", "voice", "pictures", "motion"] as const;
@@ -43,7 +45,12 @@ export const spendSchema = z.object({
     since: z.string().nullable(),
 });
 
-const who = z.object({ rows: z.array(whoRowSchema), spend: spendSchema });
+const who = z.object({
+    rows: z.array(whoRowSchema),
+    spend: spendSchema,
+    /** The services that can learn a voice from a recording that is sent to them. Each one is off until he turns it on. */
+    voiceServices: z.array(voiceServiceSchema),
+});
 
 /** Files of one kind that belong to one streamer. */
 export const diskPartSchema = z.object({
@@ -93,6 +100,13 @@ export const settingsMethods = [
         params: z.object({ usd: z.number().min(0).max(1000), confirmed: z.literal(true) }).strict(),
         result: who,
         doc: "What the app may spend from now on. Only a person changes it, and each payment is still asked for on its own.",
+        effect: "reversible",
+    }),
+    defineMethod({
+        name: "who.voiceService",
+        params: z.object({ provider: z.enum(LEARNED_VOICE_PROVIDERS), on: z.boolean() }).strict(),
+        result: who,
+        doc: "Turns a service on or off that learns a voice from a recording. Nothing is sent by this. Only a person changes it.",
         effect: "reversible",
     }),
     defineMethod({

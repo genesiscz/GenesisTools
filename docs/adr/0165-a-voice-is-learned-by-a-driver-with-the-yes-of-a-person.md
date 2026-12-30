@@ -30,12 +30,20 @@ service. The words are his: "maybe have it like drivers again".
 5. **Each take is measured against its words** and made again up to three times. The best one is taken with a note when
    none fits, so a broken take is never silent.
 6. **A video with such a voice says that the voice is made by AI**, as it does for the other synthetic voices.
+7. **A service that learns is the second driver, and it is off until a person turns it on.** The first one is ElevenLabs.
+   The consent then names the site that gets the recording (`sendsTo`), and the driver refuses one that names another
+   site or none. The recording is sent once. A stop after that deletes the voice at the service again.
+8. **A voice at a service has the same folder as one of this Mac**, with `held`: the account and the id that the service
+   gave it. A video names it by those, so it is spoken and paid like each other voice of that account. To forget it
+   deletes it at the service first; when that fails, the folder stays, so nothing is left there that nobody knows of.
 
 Main disadvantage: the program is built from its source on the Mac that uses it, which needs Xcode tools and some minutes.
 A ready file for other people is a separate decision, because it brings the licence texts of its parts with it.
 
 ## Considered
 
+- **Turn the service on as soon as an account of it is there.** Rejected: an account that reads texts aloud is no yes to
+  send somebody's voice away.
 - **Learning as one more function of the speech engine.** Rejected: most engines cannot learn, and each caller would ask
   which ones can.
 - **The Python server of the model.** Rejected: several gigabytes of packages for the same sound.

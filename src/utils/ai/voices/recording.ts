@@ -3,10 +3,10 @@ import { createReadStream, existsSync, readFileSync, writeFileSync } from "node:
 import { join } from "node:path";
 import { pcm16, wavOfPcm16 } from "@genesiscz/utils/audio/wav";
 import { boundedCommand } from "@genesiscz/utils/process/bounded-command";
+import type { RecordingLimits } from "./types";
 
 export const RECORDING_RATE = 44_100;
-export const RECORDING_MIN_SEC = 5;
-export const RECORDING_MAX_SEC = 30;
+const LIMITS: RecordingLimits = { min: 5, max: 30, best: "15 to 30 s" };
 /** A recording that starts later than this is refused as one with nobody speaking. */
 const READ_AT_MOST_SEC = 600;
 /** What is quieter than this, against the loudest moment, is no speech. */
@@ -14,7 +14,7 @@ const SILENT_SHARE = 0.012;
 const KEEP_SEC = 0.05;
 
 export interface PreparedRecording {
-    /** A WAV file: mono, 16 bit, from the first speech on, at most 30 s. */
+    /** A WAV file: mono, 16 bit, from the first speech on, cut at the longest length of the limits. */
     path: string;
     seconds: number;
     /** Of the file that was given, not of the prepared one. */
@@ -36,10 +36,12 @@ async function sha256Of(path: string): Promise<string> {
 export async function prepareRecording({
     path,
     into,
+    limits = LIMITS,
     signal,
 }: {
     path: string;
     into: string;
+    limits?: RecordingLimits;
     signal?: AbortSignal;
 }): Promise<PreparedRecording> {
     if (!existsSync(path)) {
@@ -89,12 +91,12 @@ export async function prepareRecording({
 
     const from = Math.max(0, first - Math.round(KEEP_SEC * RECORDING_RATE));
     const last = Math.min(samples.length, samples.findLastIndex(speaks) + Math.round(KEEP_SEC * RECORDING_RATE));
-    const to = Math.min(last, from + RECORDING_MAX_SEC * RECORDING_RATE);
+    const to = Math.min(last, from + limits.max * RECORDING_RATE);
     const seconds = (to - from) / RECORDING_RATE;
 
-    if (seconds < RECORDING_MIN_SEC) {
+    if (seconds < limits.min) {
         throw new Error(
-            `This recording has ${seconds.toFixed(1)} s of speech. A voice needs at least ${RECORDING_MIN_SEC} s, and 15 to ${RECORDING_MAX_SEC} s is best.`
+            `This recording has ${seconds.toFixed(1)} s of speech. A voice needs at least ${limits.min} s, and ${limits.best} is best.`
         );
     }
 

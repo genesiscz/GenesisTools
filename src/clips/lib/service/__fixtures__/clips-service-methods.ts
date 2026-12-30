@@ -194,6 +194,7 @@ export const ONLY_STUDIO_METHODS = [
     "who.get",
     "who.limit",
     "who.set",
+    "who.voiceService",
     "work.get",
     "work.list",
 ] as const;

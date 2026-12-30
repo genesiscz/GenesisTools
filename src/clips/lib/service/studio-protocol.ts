@@ -3,7 +3,7 @@ import { defineMethod } from "@genesiscz/utils/api-descriptor";
 import { z } from "zod";
 import { UNTIL } from "../studio/needs";
 import { needRowSchema, studioDetailSchema } from "../studio/overview";
-import { OWN_VOICE_LANGUAGES, OWN_VOICE_WAYS, ownVoiceStateSchema } from "../studio/own-voice";
+import { OWN_VOICE_WAYS, ownVoiceStateSchema } from "../studio/own-voice";
 import { scriptChangeSchema } from "../studio/script";
 import { foundSchema, LICENCES, seriesSchema } from "../studio/types";
 import { studioVoiceSchema } from "../studio/voices";
@@ -19,9 +19,12 @@ export const learnVoiceParams = z
         /** The path of the recording. It stands in no log and in no saved job. */
         recording: z.string().min(1),
         name: z.string().trim().min(1, "Give the voice a name.").max(60, "Give the voice a shorter name."),
-        language: z.enum(OWN_VOICE_LANGUAGES),
+        /** The language of the video. One that no way speaks is refused in words, not by this shape. */
+        language: z.string().min(2),
         way: z.enum(OWN_VOICE_WAYS),
         consent: z.enum(CONSENT_KINDS),
+        /** The site that the window named beside the consent. A way that sends the recording anywhere else is refused. */
+        sendsTo: z.string().min(1).optional(),
         /** The bytes to load that the person saw. More than that is refused. */
         loadsBytes: z.number().int().nonnegative(),
         /** Comes only from a click of a person in the window. */
@@ -215,7 +218,7 @@ export const studioMethods = [
         name: "studio.ownVoice",
         params: z.object({}).strict(),
         result: ownVoiceStateSchema,
-        doc: "The ways to learn a voice from a recording, what each one has to load first, and why nothing can be learned here when that is so.",
+        doc: "The ways to learn a voice from a recording: what each one has to load first, where it sends the recording, and why it cannot learn here when that is so. A service is among them only after a person turned it on.",
         effect: "read",
     }),
     defineMethod({
@@ -229,7 +232,7 @@ export const studioMethods = [
         name: "studio.forgetVoice",
         params: z.object({ id, confirmed: z.literal(true) }).strict(),
         result: z.object({}),
-        doc: "Ends a learned voice. Its folder goes to the trash of tools rm, so it can be undone for a while. An agent must never send it.",
+        doc: "Ends a learned voice (`learned.id` of studio.voices). Its folder goes to the trash of tools rm, so it can be undone for a while; a voice that a service holds is deleted there for good. An agent must never send it.",
         effect: "destructive",
     }),
     defineMethod({

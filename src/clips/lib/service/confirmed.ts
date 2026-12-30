@@ -49,6 +49,8 @@ const CONFIRMED_BY_PERSON: Partial<Record<ClipsMethod, (params: Record<string, u
     // Who does a kind of work when that costs something, and how much the app may spend.
     "who.set": (params) => params.confirmed === true,
     "who.limit": () => true,
+    // A recording of a person may then be sent to that service.
+    "who.voiceService": () => true,
     "studio.build": (params) => params.confirmed === true,
     "compilation.build": (params) => params.confirmed === true,
     "compilation.export": (params) => params.confirmed === true,

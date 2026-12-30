@@ -19,7 +19,7 @@ extension StudioModel {
         case making(name: String)
         /// A new voice that nothing speaks with yet.
         case made(name: String)
-        case notMade(String)
+        case notMade(ClipsFailure)
     }
 
     var voiceChoice: ClipsStudio.VoiceChoice? {
@@ -67,6 +67,7 @@ extension StudioModel {
             voicesFailure = ClipsService.failure(error, of: ClipsAPI.StudioVoiceList.name)
             return
         }
+        if canLearnVoices, ownWays.isEmpty { await readOwnVoice() }
         // A window that opens while a model loads or a voice is made shows how far it is.
         guard canLearnVoices || voiceChoices.contains(where: { $0.missing != nil }), can(ClipsAPI.Jobs.name) else { return }
         do {

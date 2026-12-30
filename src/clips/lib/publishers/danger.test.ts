@@ -317,6 +317,7 @@ describe("who can send", () => {
             { method: "studio.verdict", params: { videoId: "cloud", scene: "s1", holds: true, confirmed: true } },
             { method: "who.set", params: { job: "pictures", choice: "acc_a/xai/a", confirmed: true } },
             { method: "who.limit", params: { usd: 100, confirmed: true } },
+            { method: "who.voiceService", params: { provider: "elevenlabs", on: true } },
             { method: "clip.movie.find", params: { clipId: CLIP_ID, path: "/invented/other.mp4" } },
         ];
         const script = join(import.meta.dir, "__fixtures__", "agent-client.ts");

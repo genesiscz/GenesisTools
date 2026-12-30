@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -47,12 +47,18 @@ export function saveVoice(voice: LearnedVoice, files: readonly { name: string; b
     const staged = join(voicesDir(), `.new-${record.id}`);
     mkdirSync(staged, { recursive: true, mode: 0o700 });
 
-    for (const { name, bytes } of files) {
-        writeFileSync(join(staged, name), bytes, { mode: 0o600 });
-    }
+    try {
+        for (const { name, bytes } of files) {
+            writeFileSync(join(staged, name), bytes, { mode: 0o600 });
+        }
 
-    writeFileSync(join(staged, RECORD), SafeJSON.stringify(record, null, 2), { mode: 0o600 });
-    renameSync(staged, voiceDir(record.id));
+        writeFileSync(join(staged, RECORD), SafeJSON.stringify(record, null, 2), { mode: 0o600 });
+        renameSync(staged, voiceDir(record.id));
+    } catch (error) {
+        // What was learned from a voice never stays where nobody sees it.
+        rmSync(staged, { recursive: true, force: true });
+        throw error;
+    }
 }
 
 export function listLearnedVoices(): LearnedVoice[] {

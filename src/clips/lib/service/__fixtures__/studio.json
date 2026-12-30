@@ -1060,14 +1060,16 @@
         "title": "Woman, Supertonic 3",
         "group": "post",
         "note": "A post says that the voice is made by AI.",
-        "missing": { "bytes": 398960003, "size": "380.5 MB", "model": "Supertonic 3" }
+        "missing": { "bytes": 398960003, "size": "380.5 MB", "model": "Supertonic 3" },
+        "learned": null
       },
       {
         "voice": { "accountId": "this-mac", "provider": "supertonic", "model": "supertonic-3", "name": "M1" },
         "title": "Man, Supertonic 3",
         "group": "post",
         "note": "A post says that the voice is made by AI.",
-        "missing": { "bytes": 398960003, "size": "380.5 MB", "model": "Supertonic 3" }
+        "missing": { "bytes": 398960003, "size": "380.5 MB", "model": "Supertonic 3" },
+        "learned": null
       }
     ]
   },
@@ -1077,17 +1079,21 @@
         "id": "fingerprint",
         "title": "Quick: the sound of the voice",
         "note": null,
-        "missing": { "bytes": 45385728, "size": "43.3 MB" }
+        "hint": "20 to 30 seconds in a quiet room, without music. The recording is not kept.",
+        "sendsTo": null,
+        "missing": { "bytes": 45385728, "size": "43.3 MB" },
+        "why": null
       },
       {
         "id": "codes",
         "title": "Exact: the voice as it speaks in the recording",
         "note": "The files can go again afterwards.",
-        "missing": { "bytes": 5583346368, "size": "5.2 GB" }
+        "hint": "20 to 30 seconds in a quiet room, without music. The recording is not kept.",
+        "sendsTo": null,
+        "missing": { "bytes": 5583346368, "size": "5.2 GB" },
+        "why": null
       }
-    ],
-    "ready": true,
-    "why": null
+    ]
   },
   "studio.learnVoice": {
     "jobId": "job-learn"

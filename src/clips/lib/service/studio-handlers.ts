@@ -3,9 +3,10 @@ import { finishOrder } from "@genesiscz/utils/ai/media/make";
 import { billItem, type MediaOrder, type OrderState } from "@genesiscz/utils/ai/media/order";
 import { endYes, giveYes, stopOrder } from "@genesiscz/utils/ai/media/person";
 import { readOrder } from "@genesiscz/utils/ai/media/store";
-import { personConsent } from "@genesiscz/utils/ai/voices/consent";
+import { assertPersonConsent, personConsent } from "@genesiscz/utils/ai/voices/consent";
 import { forgetVoice } from "@genesiscz/utils/ai/voices/learn";
-import type { VoiceLearner } from "@genesiscz/utils/ai/voices/types";
+import { voiceLearner } from "@genesiscz/utils/ai/voices/learners";
+import { getLearnedVoice } from "@genesiscz/utils/ai/voices/store";
 import { logger } from "@genesiscz/utils/logger";
 import { RpcError } from "@genesiscz/utils/rpc/errors";
 import { z } from "zod";
@@ -19,7 +20,15 @@ import { freeParts, needOf, nextTake } from "../studio/make";
 import { billOf, type Need, type OrderDoor, UNTIL, type Until } from "../studio/needs";
 import { endGoneOrders, GONE, isWanted, placeOf } from "../studio/orders";
 import { needRow, studioDetail } from "../studio/overview";
-import { learnKey, learnOwnVoice, mayLearn, ownVoiceLearner, ownVoiceState } from "../studio/own-voice";
+import {
+    type LearnerOf,
+    learnerOfWay,
+    learnKey,
+    learnOwnVoice,
+    mayLearn,
+    ownVoiceLanguage,
+    ownVoiceState,
+} from "../studio/own-voice";
 import { acceptExtras, giveVerdict, pickTake, type ScriptChange, setScript } from "../studio/script";
 import { addFact, addSource, type LoadPage, loadPage } from "../studio/sources";
 import { stillOfShot } from "../studio/stills";
@@ -42,9 +51,9 @@ export interface StudioDeps {
     /** The model of a voice that has to be on this Mac first. */
     download: typeof downloadOf;
     /** What learns a voice from a recording. */
-    learner(): VoiceLearner;
+    learner: LearnerOf;
 }
-export const LIVE_STUDIO: StudioDeps = { openDoor, loadPage, download: downloadOf, learner: ownVoiceLearner };
+export const LIVE_STUDIO: StudioDeps = { openDoor, loadPage, download: downloadOf, learner: voiceLearner };
 
 async function answered<T>(work: () => Promise<T>): Promise<T> {
     try {
@@ -360,15 +369,17 @@ export function studioHandlers({
                 });
                 return { jobId: job.id };
             }),
-        "studio.ownVoice": () => answered(() => ownVoiceState(deps.learner())),
+        "studio.ownVoice": () => answered(() => ownVoiceState(deps.learner)),
         "studio.learnVoice": (params: LearnParams, { by }: HandlerContext) =>
             answered(async () => {
                 const actor = by();
                 // The gate before this handler refused everybody but a person in the window.
                 const agent = actor.kind === "agent" ? (actor.name ?? "an agent") : null;
-                const consent = personConsent({ kind: params.consent, agent });
-                const { recording, name, language, way, loadsBytes } = params;
-                const learner = deps.learner();
+                const consent = personConsent({ kind: params.consent, sendsTo: params.sendsTo, agent });
+                const { recording, name, way, loadsBytes } = params;
+                const language = ownVoiceLanguage(params.language);
+                const learner = learnerOfWay(way, deps.learner);
+                assertPersonConsent(consent, learner.sendsTo);
                 await mayLearn({ recording, way, loadsBytes, learner });
                 const job = jobs.add({
                     kind: "voice.learn",
@@ -391,14 +402,14 @@ export function studioHandlers({
                         });
                         changed({ what: "studio", id: null });
                         const rows = await studioVoices({ language, find: deps.download });
-                        return { voice: rows.find((row) => row.voice.name === voice.id) };
+                        return { voice: rows.find((row) => row.learned?.id === voice.id) };
                     },
                 });
                 return { jobId: job.id };
             }),
         "studio.forgetVoice": ({ id }: { id: string; confirmed: true }) =>
             answered(async () => {
-                await forgetVoice(id);
+                await forgetVoice(id, deps.learner(getLearnedVoice(id).provider));
                 changed({ what: "studio", id: null });
                 return {};
             }),

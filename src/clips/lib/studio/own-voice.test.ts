@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { mediaOffers } from "@genesiscz/utils/ai/catalog/media";
+import { forgetVoice } from "@genesiscz/utils/ai/voices/learn";
 import { listLearnedVoices } from "@genesiscz/utils/ai/voices/store";
+import type { VoiceLearner } from "@genesiscz/utils/ai/voices/types";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { learnInTerminal } from "../../commands/studio-voice";
@@ -13,12 +16,20 @@ import type { Job } from "../service/protocol";
 import { studioHandlers } from "../service/studio-handlers";
 import { quietMac } from "../service/test-service";
 import { needsOf } from "./needs";
-import { learnedVoiceProblem, mayLearn, ownVoiceState, voiceLabel, withoutRecording } from "./own-voice";
-import { madeByAiOf } from "./post-rules";
+import {
+    learnedVoiceProblem,
+    mayLearn,
+    ownVoiceLanguage,
+    ownVoiceState,
+    voiceLabel,
+    withoutRecording,
+} from "./own-voice";
+import { madeByAiOf, usedVoice, voiceLines } from "./post-rules";
 import { setScript } from "./script";
 import { newVideo, readVideo } from "./store";
 import { fakeDoor, sentence, speechFile } from "./test-video";
-import { fakeLearner } from "./test-voice";
+import { fakeLearner, playedElevenLabs } from "./test-voice";
+import { turnVoiceService } from "./voice-services";
 import { studioVoices } from "./voices";
 
 const home = process.env.GENESIS_TOOLS_HOME ?? "";
@@ -104,19 +115,32 @@ describe("a voice of his own at the terminal", () => {
 });
 
 describe("what a learned voice needs and how it is named", () => {
+    test("a language that no way speaks is refused in words", () => {
+        expect(["cs", "cs-CZ", "sk", "en-US"].map(ownVoiceLanguage)).toEqual(["cs", "cs", "sk", "en"]);
+        expect(() => ownVoiceLanguage("de")).toThrow(
+            "A voice can be made for Czech, Slovak and English, not for German."
+        );
+    });
+
     test("the quick way stands first, and a missing program is said without a command", async () => {
         const { learner, state } = fakeLearner();
-        const free = await ownVoiceState(learner);
+        const service = playedElevenLabs().learner;
+        const learnerOf = (provider: string) => (provider === "zonos3" ? learner : service);
+        const free = await ownVoiceState(learnerOf);
         expect(free.ways.map(({ id, missing }) => [id, missing?.size])).toEqual([
             ["fingerprint", "42.9 MB"],
             ["codes", "5.2 GB"],
         ]);
-        expect([free.ready, free.why]).toEqual([true, null]);
+        expect(free.ways.map(({ why, sendsTo }) => [why, sendsTo])).toEqual([
+            [null, null],
+            [null, null],
+        ]);
+        expect(free.ways[0]?.hint).toBe("20 to 30 seconds in a quiet room, without music. The recording is not kept.");
 
         state.blocked = true;
-        const blocked = await ownVoiceState(learner);
-        expect([blocked.ready, blocked.why]).toEqual([
-            false,
+        const blocked = await ownVoiceState(learnerOf);
+        expect(blocked.ways.map(({ why }) => why)).toEqual([
+            "The program that learns a voice is not on this Mac yet.",
             "The program that learns a voice is not on this Mac yet.",
         ]);
         await expect(mayLearn({ recording, way: "fingerprint", loadsBytes: 1e12, learner })).rejects.toThrow(
@@ -187,8 +211,80 @@ describe("what a learned voice needs and how it is named", () => {
     });
 });
 
+describe("a service that learns the voice", () => {
+    const sent = { ...flags, way: "elevenlabs" };
+    const quiet = { recording, agent: null, say: () => {} };
+    const learnerOf = (service: VoiceLearner) => (provider: string) =>
+        provider === "elevenlabs" ? service : fakeLearner().learner;
+
+    test("it is off at first: no way names it, and nothing asks or sends", async () => {
+        const { learner, asked } = playedElevenLabs();
+        const ways = async () => (await ownVoiceState(learnerOf(learner))).ways.map(({ id }) => id);
+        const ask = async () => true;
+        expect(await ways()).toEqual(["fingerprint", "codes"]);
+        await expect(learnInTerminal({ ...quiet, recording, flags: sent, ask, learner })).rejects.toThrow(
+            "ElevenLabs is off"
+        );
+
+        turnVoiceService("elevenlabs", true);
+        expect(await ways()).toEqual(["fingerprint", "codes", "elevenlabs"]);
+        turnVoiceService("elevenlabs", false);
+        expect(await ways()).toEqual(["fingerprint", "codes"]);
+        expect(asked).toEqual([]);
+        expect(() => turnVoiceService("zonos3", true)).toThrow("nothing to turn on");
+    });
+
+    test("the question names the site, and a no sends nothing", async () => {
+        turnVoiceService("elevenlabs", true);
+        const { learner, asked } = playedElevenLabs();
+        const questions: string[] = [];
+        const ask = async (question: string) => questions.push(question) < 1;
+        expect(await learnInTerminal({ ...quiet, recording, flags: sent, ask, learner })).toBeNull();
+        expect(questions).toEqual([
+            "Is this your own voice, and may ElevenLabs learn it? The recording is sent to elevenlabs.io, and the voice stays there until you forget it.",
+        ]);
+        expect([asked, listLearnedVoices()]).toEqual([[], []]);
+    });
+
+    test("a held voice is a row with its price and its name, and a post says that AI made it, also when it is gone", async () => {
+        turnVoiceService("elevenlabs", true);
+        const { learner } = playedElevenLabs();
+        const voice = await learnInTerminal({ ...quiet, recording, flags: sent, ask: async () => true, learner });
+        const rows = async () =>
+            (await studioVoices({ language: "cs-CZ", find: () => undefined })).filter(({ group }) => group === "own");
+        const [row] = await rows();
+        expect(row).toEqual({
+            voice: { accountId: "acc_voice", provider: "elevenlabs", model: "eleven_v4", name: "v_new" },
+            title: "Alice, ElevenLabs v4",
+            group: "own",
+            note: "It costs $0.08 for 1000 letters. A post says that the voice is made by AI.",
+            missing: null,
+            learned: { id: voice?.id ?? "", heldAt: "ElevenLabs" },
+        });
+        expect(voiceLabel("elevenlabs", "v_new")).toBe("Alice");
+        // A voice of the service that nobody learned here is a normal voice, and not one that is gone.
+        expect([
+            voiceLabel("elevenlabs", "v_site"),
+            learnedVoiceProblem({ provider: "elevenlabs", name: "v_site" }, new Set()),
+        ]).toEqual(["v_site", null]);
+
+        const lineOf = (name: string, learned = false) => {
+            const used = { provider: "elevenlabs", model: "eleven_v4", name };
+            return voiceLines("cs", [learned ? { ...used, learned: true as const } : usedVoice(used)], mediaOffers());
+        };
+        expect(lineOf("v_new")).toEqual(["Hlas vytvořila umělá inteligence."]);
+        expect(lineOf("v_site")).toEqual([]);
+
+        turnVoiceService("elevenlabs", false);
+        expect(await rows()).toHaveLength(1);
+        await forgetVoice(voice?.id ?? "", learner);
+        expect(await rows()).toEqual([]);
+        expect(lineOf("v_new", true)).toEqual(["Hlas vytvořila umělá inteligence."]);
+    });
+});
+
 describe("learning a voice as a job of the service", () => {
-    function service() {
+    function service(site?: VoiceLearner) {
         const { learner, state } = fakeLearner();
         const results: Job[] = [];
         const queue = new JobQueue({
@@ -201,7 +297,7 @@ describe("learning a voice as a job of the service", () => {
             openDoor: async () => fakeDoor(join(folder, "made")),
             loadPage,
             download: () => undefined,
-            learner: () => learner,
+            learner: (provider: string) => (site && provider === "elevenlabs" ? site : learner),
         };
         const handlers = studioHandlers({ jobs: queue, changed: () => undefined, deps });
         const context = { by: () => person, signal: new AbortController().signal };
@@ -267,6 +363,40 @@ describe("learning a voice as a job of the service", () => {
         const id = job.result?.voice?.voice.name ?? "";
         await handlers["studio.forgetVoice"]({ id, confirmed: true });
         expect(listLearnedVoices()).toEqual([]);
+        queue.close();
+    });
+
+    test("a recording goes to a service only when the window named that site, and forgetting deletes the voice there", async () => {
+        turnVoiceService("elevenlabs", true);
+        const { learner, asked } = playedElevenLabs();
+        const { queue, handlers, context } = service(learner);
+        const learn = (sendsTo?: string) =>
+            handlers["studio.learnVoice"](
+                {
+                    recording,
+                    name: "Alice",
+                    language: "cs",
+                    way: "elevenlabs",
+                    consent: "own-voice",
+                    loadsBytes: 0,
+                    confirmed: true,
+                    ...(sendsTo ? { sendsTo } : {}),
+                },
+                context
+            );
+        queue.open();
+        await expect(learn()).rejects.toThrow("The recording goes to elevenlabs.io");
+        await expect(learn("example.com")).rejects.toThrow("The recording goes to elevenlabs.io");
+        expect([queue.list(), asked]).toEqual([[], []]);
+
+        await learn("elevenlabs.io");
+        await until("it ended", () => queue.idle());
+        const learned = queue.list()[0]?.result?.voice?.learned;
+        expect(learned?.heldAt).toBe("ElevenLabs");
+        expect(asked).toEqual(["GET /v1/user/subscription", "POST /v1/voices/add"]);
+        expect(jobFiles()).not.toContain("alice-says-it");
+        await handlers["studio.forgetVoice"]({ id: learned?.id ?? "", confirmed: true });
+        expect([asked.at(-1), listLearnedVoices()]).toEqual(["DELETE /v1/voices/v_new", []]);
         queue.close();
     });
 

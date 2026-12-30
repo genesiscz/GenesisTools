@@ -2,8 +2,8 @@ import AVFoundation
 import Foundation
 import UniformTypeIdentifiers
 
-/// A voice of his own, learned from a recording on this Mac. The sheet asks whose voice it is; the service learns it as a
-/// job that goes on when the sheet or the video is closed. The path of the recording goes to the service and nowhere else.
+/// A voice of his own, learned from a recording. The sheet asks whose voice it is; the Clips service learns it as a job that
+/// goes on when the sheet or the video is closed. The path of the recording goes to that service and nowhere else.
 extension StudioModel {
     /// What a person has put into the sheet.
     struct OwnVoiceDraft: Equatable {
@@ -14,9 +14,7 @@ extension StudioModel {
         /// "own-voice" or "written-consent". Nothing is chosen until he says it.
         var consent: String?
         var ways: [ClipsAPI.StudioOwnVoice.Way] = []
-        /// Why nothing can be learned here.
-        var blocked: String?
-        var failure: String?
+        var failure: ClipsFailure?
 
         var chosen: ClipsAPI.StudioOwnVoice.Way? { ways.first { $0.id == way } }
     }
@@ -30,19 +28,20 @@ extension StudioModel {
     var learningName: String? { ownAsked ?? ownRunning?.target.url }
 
     var canMakeVoice: Bool {
-        guard let draft = ownDraft, draft.file != nil, draft.consent != nil, draft.blocked == nil, draft.chosen != nil else { return false }
+        guard let draft = ownDraft, draft.file != nil, draft.consent != nil, let chosen = draft.chosen, chosen.why == nil else { return false }
         return !draft.name.trimmingCharacters(in: .whitespaces).isEmpty && learningName == nil && canLearnVoices
     }
 
-    /// The key says what it loads, when something has to be loaded.
+    /// The key says that the recording leaves this Mac, or what it loads, when that is so.
     var makeVoiceTitle: String {
-        ownDraft?.chosen?.missing.map { "Load \($0.size) and make the voice" } ?? "Make the voice"
+        if ownDraft?.chosen?.sendsTo != nil { return "Send and make the voice" }
+        return ownDraft?.chosen?.missing.map { "Load \($0.size) and make the voice" } ?? "Make the voice"
     }
 
     func openOwnVoice() {
         guard canLearnVoices else { return tell("A voice from a recording needs the next update of GenesisTools.", true) }
         HubMainBusy.measure("clips.studio.ownVoice")
-        (ownDraft, ownFailure) = (OwnVoiceDraft(), nil)
+        (ownDraft, ownFailure) = (OwnVoiceDraft(ways: ownWays), nil)
         Task { await readOwnVoice() }
     }
 
@@ -50,11 +49,12 @@ extension StudioModel {
         let span = HubPerf.begin("clips.studio.ownVoice", awaits: true)
         defer { span.end() }
         do {
-            let state = try await backend.call(ClipsAPI.StudioOwnVoice.self, .init())
-            ownDraft?.ways = state.ways
-            ownDraft?.blocked = state.ready ? nil : state.why
+            ownWays = try await backend.call(ClipsAPI.StudioOwnVoice.self, .init()).ways
+            ownDraft?.ways = ownWays
+            // The way that was chosen may be turned off by now.
+            if let draft = ownDraft, draft.chosen == nil, let first = ownWays.first { ownDraft?.way = first.id }
         } catch {
-            ownDraft?.failure = ClipsService.failure(error, of: ClipsAPI.StudioOwnVoice.name).sentence
+            ownDraft?.failure = ClipsService.failure(error, of: ClipsAPI.StudioOwnVoice.name)
         }
     }
 
@@ -63,7 +63,7 @@ extension StudioModel {
         guard learningName == nil, ownDraft != nil else { return }
         let type = UTType(filenameExtension: url.pathExtension)
         guard url.isFileURL, type?.conforms(to: .audio) == true || type?.conforms(to: .movie) == true else {
-            ownDraft?.failure = "“\(url.lastPathComponent)” is not a recording."
+            ownDraft?.failure = ClipsFailure(sentence: "“\(url.lastPathComponent)” is not a recording.")
             return
         }
         ownDraft?.file = url
@@ -75,13 +75,13 @@ extension StudioModel {
         }
     }
 
-    /// Only the key of the sheet calls this: his consent and the size that the key shows go with it.
+    /// Only the key of the sheet calls this: his consent, the site and the size that he read go with it.
     func makeVoice() {
         guard canMakeVoice, let draft = ownDraft, let file = draft.file, let consent = draft.consent, let way = draft.chosen else { return }
         let name = draft.name.trimmingCharacters(in: .whitespaces)
         let params = ClipsAPI.StudioLearnVoice.Params(
             recording: file.path, name: name, language: String(language.prefix { $0 != "-" }), way: way.id, consent: consent,
-            loadsBytes: Int(way.missing?.bytes ?? 0))
+            sendsTo: way.sendsTo, loadsBytes: Int(way.missing?.bytes ?? 0))
         (ownAsked, ownMade, ownFailure) = (name, nil, nil)
         ownDraft?.failure = nil
         HubMainBusy.measure("clips.studio.learnVoice")
@@ -96,13 +96,17 @@ extension StudioModel {
                                       target: .init(vodId: nil, clipId: nil, url: name), result: nil)
                 }
             } catch {
-                let sentence = ClipsService.failure(error, of: ClipsAPI.StudioLearnVoice.name).sentence
-                if ownDraft != nil { ownDraft?.failure = sentence } else { ownFailure = sentence }
+                notMade(ClipsService.failure(error, of: ClipsAPI.StudioLearnVoice.name))
                 // What has to be loaded may be another size now.
                 await readOwnVoice()
             }
             ownAsked = nil
         }
+    }
+
+    /// Said where he is: in the sheet, or on the line under the voice when the sheet is closed.
+    private func notMade(_ failure: ClipsFailure) {
+        if ownDraft != nil { ownDraft?.failure = failure } else { ownFailure = failure }
     }
 
     func stopOwnVoice() {
@@ -120,8 +124,7 @@ extension StudioModel {
         ended.insert(job.id)
         ownJob = nil
         if job.state == .failed {
-            let sentence = job.message ?? "The voice could not be made."
-            if ownDraft != nil { ownDraft?.failure = sentence } else { ownFailure = sentence }
+            notMade(ClipsFailure(sentence: job.message ?? "The voice could not be made.", detail: job.details ?? ""))
             Task { await readOwnVoice() }
         } else if job.state == .done {
             ownMade = job.result?.voice
@@ -145,7 +148,7 @@ extension StudioModel {
             do {
                 let span = HubPerf.begin("clips.studio.forgetVoice", awaits: true)
                 defer { span.end() }
-                _ = try await backend.call(ClipsAPI.StudioForgetVoice.self, .init(id: choice.voice.name))
+                _ = try await backend.call(ClipsAPI.StudioForgetVoice.self, .init(id: choice.learned?.id ?? choice.voice.name))
                 if ownMade?.voice == choice.voice { ownMade = nil }
                 await readVideo()
             } catch {
@@ -164,15 +167,21 @@ extension ClipsAPI {
             let id: String
             let title: String
             let note: String?
+            /// What a good recording is, and where it goes.
+            let hint: String
+            /// The site that gets the recording; nil when it stays on this Mac.
+            let sendsTo: String?
             let missing: Missing?
+            /// Why this way cannot learn here.
+            let why: String?
         }
-        struct Result: Decodable { let ways: [Way]; let ready: Bool; let why: String? }
+        struct Result: Decodable { let ways: [Way] }
     }
 
     /// The consent of a person and his yes to the size. Only the key of the sheet sends it.
     enum StudioLearnVoice: ClipsMethod {
         static let name = "studio.learnVoice"
-        struct Params: Encodable { let recording: String; let name: String; let language: String; let way: String; let consent: String; let loadsBytes: Int; var confirmed = true }
+        struct Params: Encodable { let recording: String; let name: String; let language: String; let way: String; let consent: String; let sendsTo: String?; let loadsBytes: Int; var confirmed = true }
         struct Result: Decodable { let jobId: String }
     }
 

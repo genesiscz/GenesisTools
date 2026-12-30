@@ -7,6 +7,8 @@ export interface PersonConsent {
     readonly by: "person";
     readonly kind: ConsentKind;
     readonly at: string;
+    /** The site that the question named. Absent: the person was told that nothing leaves this Mac. */
+    readonly sendsTo?: string;
 }
 
 const given = new WeakSet<PersonConsent>();
@@ -17,10 +19,12 @@ const given = new WeakSet<PersonConsent>();
  */
 export function personConsent({
     kind,
+    sendsTo,
     agent = agentHere(),
     now = new Date(),
 }: {
     kind: ConsentKind;
+    sendsTo?: string;
     agent?: string | null;
     now?: Date;
 }): PersonConsent {
@@ -32,14 +36,22 @@ export function personConsent({
         });
     }
 
-    const consent: PersonConsent = { by: "person", kind, at: now.toISOString() };
+    const consent: PersonConsent = { by: "person", kind, at: now.toISOString(), ...(sendsTo ? { sendsTo } : {}) };
     given.add(consent);
     return consent;
 }
 
-/** Refuses an object that was written by hand. */
-export function assertPersonConsent(consent: PersonConsent): void {
+/** Refuses an object that was written by hand, and a yes that named another place for the recording. */
+export function assertPersonConsent(consent: PersonConsent, sendsTo?: string): void {
     if (!given.has(consent)) {
         throw new Error("A voice is learned only with the consent of a person");
+    }
+
+    if (consent.sendsTo !== sendsTo) {
+        throw new Error(
+            sendsTo
+                ? `The recording goes to ${sendsTo}, and the person was not asked about that`
+                : `The person said yes to ${consent.sendsTo}, and this voice is learned on this Mac`
+        );
     }
 }

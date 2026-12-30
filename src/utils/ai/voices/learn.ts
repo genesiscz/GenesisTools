@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { logger } from "@genesiscz/utils/logger";
 import { assertPersonConsent, type PersonConsent } from "./consent";
 import { voiceLearner } from "./learners";
 import { prepareRecording } from "./recording";
@@ -30,7 +31,7 @@ export async function learnVoice({
     progress?(share: number | null, words: string): void;
     learner?: VoiceLearner;
 }): Promise<LearnedVoice> {
-    assertPersonConsent(consent);
+    assertPersonConsent(consent, learner.sendsTo);
     const needs = await learner.needs(way);
 
     if (!needs.ready) {
@@ -41,9 +42,8 @@ export async function learnVoice({
 
     try {
         progress?.(null, "Reading the recording");
-        const prepared = await prepareRecording({ path: recording, into: work, signal });
-        const parts = await learner.learn({ recording: prepared.path, language, way, signal, progress });
-        signal?.throwIfAborted();
+        const prepared = await prepareRecording({ path: recording, into: work, limits: learner.limits, signal });
+        const parts = await learner.learn({ recording: prepared.path, name, language, way, signal, progress });
         const voice: LearnedVoice = {
             version: 1,
             id: newVoiceId(name),
@@ -54,13 +54,39 @@ export async function learnVoice({
             language,
             learnedAt: new Date().toISOString(),
             recording: { sha256: prepared.sha256, seconds: prepared.originalSeconds },
-            consent: { by: consent.by, kind: consent.kind, at: consent.at },
+            consent: { ...consent },
+            ...(parts.held ? { held: parts.held } : {}),
         };
-        saveVoice(voice, parts.files);
+
+        try {
+            signal?.throwIfAborted();
+            saveVoice(voice, parts.files);
+        } catch (error) {
+            // No record here means that nobody could ever delete it at the service.
+            await endAtService(voice, learner);
+            throw error;
+        }
+
         return voice;
     } finally {
         // It holds the speech of a person, and the recording is not kept.
         rmSync(work, { recursive: true, force: true });
+    }
+}
+
+async function endAtService(voice: LearnedVoice, learner: VoiceLearner): Promise<void> {
+    if (!voice.held) {
+        return;
+    }
+
+    try {
+        await learner.forget?.(voice);
+    } catch (error) {
+        logger.warn({ error, provider: voice.provider }, "[voices] a voice without a record stays at its service");
+        throw new Error(
+            `The voice was made at ${learner.title} but not saved here, and it could not be deleted there. Delete "${voice.name}" on its site.`,
+            { cause: error }
+        );
     }
 }
 

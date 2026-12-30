@@ -56,6 +56,9 @@ struct ClipsStudio: Decodable, Equatable {
         let note: String?
         /// The model that is not on this Mac yet.
         let missing: Missing?
+        /// A voice made from a recording: its own id, and the service that holds it, if one does.
+        struct Learned: Decodable, Equatable { let id: String; let heldAt: String? }
+        var learned: Learned?
 
         func names(_ other: Voice) -> Bool { voice.provider == other.provider && voice.model == other.model && voice.name == other.name }
     }

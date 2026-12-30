@@ -464,6 +464,10 @@ describe("the clips service on its socket: the subjects that stand alone", () =>
         expect(spend.limitUsd).toBe(0);
         await expect(call("who.set", { job: "words", choice: null })).rejects.toThrow("Somebody has to do this");
         expect((await call("who.limit", { usd: 2, confirmed: true })).spend.limitUsd).toBe(2);
+        const service = { provider: "elevenlabs" as const, on: true };
+        expect((await call("who.voiceService", service)).voiceServices).toMatchObject([
+            { provider: "elevenlabs", site: "elevenlabs.io", on: true },
+        ]);
         expect((await call("disk.get", {})).streamers.map(({ streamer }) => streamer)).toContain("streamer-a");
         await expect(call("clip.add", { url: "https://kick.com/streamer-a" })).rejects.toThrow("This is a channel");
         rmSync(clip.movie);

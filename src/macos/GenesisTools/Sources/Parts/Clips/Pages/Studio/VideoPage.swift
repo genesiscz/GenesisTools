@@ -161,7 +161,7 @@ private struct VoiceMenu: View {
             Button("Cancel", role: .cancel) {}
             Button("Forget it", role: .destructive) { model.forgetVoice(choice) }
         } message: { choice in
-            Text(verbatim: "\(choice.title) goes to the trash, so it can be undone for a while.")
+            Text(verbatim: choice.learned?.heldAt.map { "\(choice.title) is deleted at \($0), and that cannot be undone." } ?? "\(choice.title) goes to the trash, so it can be undone for a while.")
         }
     }
 
@@ -215,7 +215,9 @@ private struct VoiceLinePart: View {
             case .loading: Button("Stop") { model.stopVoice() }.buttonStyle(.clipsKey()).fixedSize().disabled(model.voiceJob == nil).instantTooltip("Stop the load")
             case .making: Button("Stop") { model.stopOwnVoice() }.buttonStyle(.clipsKey()).fixedSize().disabled(model.ownRunning == nil).instantTooltip("Stop making the voice")
             case .made: Button("Use it") { model.useMadeVoice() }.buttonStyle(.clipsKey()).fixedSize().instantTooltip("The video speaks with this voice")
-            case .notMade: Button("Dismiss") { model.ownFailure = nil }.buttonStyle(.clipsKey()).fixedSize()
+            case .notMade(let failure):
+                details(failure)
+                Button("Dismiss") { model.ownFailure = nil }.buttonStyle(.clipsKey()).fixedSize()
             case .tryOnly, .note, .unusable: EmptyView()
             }
         }
@@ -229,7 +231,8 @@ private struct VoiceLinePart: View {
 
     private var words: String {
         switch line {
-        case .tryOnly(let words), .note(let words), .unusable(let words), .notMade(let words): words
+        case .tryOnly(let words), .note(let words), .unusable(let words): words
+        case .notMade(let failure): failure.sentence
         case .making(let name): "Making the voice \(name)."
         case .made(let name): "The voice \(name) is ready."
         case .missing(let name, let size, let failure): failure.map { "\($0.sentence) \(name) takes \(size)." } ?? "\(name) is not on this Mac yet. It loads once and takes \(size)."

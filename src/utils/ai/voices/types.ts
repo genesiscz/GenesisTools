@@ -2,7 +2,8 @@ import type { AIProviderType } from "@genesiscz/utils/config/ai.types";
 import { z } from "zod";
 
 /** The services that learn a voice. A new one is one file, one row in `learners.ts` and one name here. */
-export type LearnedVoiceProvider = "zonos3";
+export const LEARNED_VOICE_PROVIDERS = ["zonos3", "elevenlabs"] as const;
+export type LearnedVoiceProvider = (typeof LEARNED_VOICE_PROVIDERS)[number];
 
 /** The folder name of a learned voice. It goes into paths, so it has no dots and no separators. */
 export const LEARNED_VOICE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -15,14 +16,22 @@ export const learnedVoiceSchema = z.object({
     version: z.literal(1),
     id: z.string().regex(LEARNED_VOICE_ID),
     name: z.string().min(1),
-    provider: z.enum(["zonos3"]),
+    provider: z.enum(LEARNED_VOICE_PROVIDERS),
     model: z.string(),
     /** How the service learned it: one of `VoiceLearner.ways`. */
     way: z.string(),
     language: z.string(),
     learnedAt: z.string(),
     recording: z.object({ sha256: z.string(), seconds: z.number() }),
-    consent: z.object({ by: z.literal("person"), kind: z.enum(CONSENT_KINDS), at: z.string() }),
+    consent: z.object({
+        by: z.literal("person"),
+        kind: z.enum(CONSENT_KINDS),
+        at: z.string(),
+        /** Where the recording was sent, as the person read it in the question. Absent: it stayed on this Mac. */
+        sendsTo: z.string().optional(),
+    }),
+    /** A voice that a service holds: nothing of it is on this Mac, and it speaks only through this account. */
+    held: z.object({ accountId: z.string(), voiceId: z.string() }).optional(),
 });
 export type LearnedVoice = z.infer<typeof learnedVoiceSchema>;
 
@@ -48,6 +57,15 @@ export interface LearnedParts {
     model: string;
     way: string;
     files: readonly { name: string; bytes: Uint8Array }[];
+    held?: LearnedVoice["held"];
+}
+
+/** Seconds of speech. */
+export interface RecordingLimits {
+    min: number;
+    max: number;
+    /** For a person: "15 to 30 s". */
+    best: string;
 }
 
 /** The files that a way of learning needs on this Mac and that can go again afterwards. */
@@ -65,11 +83,17 @@ export interface VoiceLearner {
     readonly title: string;
     /** The first one is taken when none is named. */
     readonly ways: readonly VoiceWay[];
+    /** The site that gets the recording. Absent: nothing leaves this Mac. The question to the person has to name it. */
+    readonly sendsTo?: string;
+    /** Absent: the limits of `prepareRecording`. */
+    readonly limits?: RecordingLimits;
     /** What stands in the way now, and what it costs. Nothing is loaded or sent by asking. */
     needs(way?: string): Promise<VoiceNeeds>;
     /** `recording` is a prepared file: see `prepareRecording`. Consent is asked above this, by `learnVoice`. */
     learn(input: {
         recording: string;
+        /** For the list of a service that holds the voice. */
+        name: string;
         language: string;
         way?: string;
         signal?: AbortSignal;

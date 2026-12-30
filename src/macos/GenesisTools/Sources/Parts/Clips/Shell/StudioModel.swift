@@ -78,7 +78,9 @@ final class StudioModel {
     var ownAsked: String?
     /// A voice that is ready and that nobody has chosen yet.
     var ownMade: ClipsStudio.VoiceChoice?
-    var ownFailure: String?
+    var ownFailure: ClipsFailure?
+    /// The ways to learn a voice, as the service said them last. The sheet opens with them, so no row comes later.
+    var ownWays: [ClipsAPI.StudioOwnVoice.Way] = []
 
     // What is made (StudioModel+Make).
     var bill: ClipsAPI.StudioMake.Bill?

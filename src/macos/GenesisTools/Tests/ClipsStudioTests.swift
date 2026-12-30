@@ -651,15 +651,24 @@ final class ClipsStudioTests: ClipsWindowCase {
 
     // MARK: A voice of his own
 
-    private func learnJob(_ state: String, message: Any = NSNull(), result: Any = NSNull()) throws -> ClipsJob {
+    private func learnJob(_ state: String, message: Any = NSNull(), details: Any = NSNull(), result: Any = NSNull()) throws -> ClipsJob {
         let fields: [String: Any] = ["id": "job-learn", "kind": "voice.learn", "label": "Making the voice Alice", "progress": NSNull(), "state": state,
-                                     "message": message, "target": ["url": "Alice"], "result": result]
+                                     "message": message, "details": details, "target": ["url": "Alice"], "result": result]
         return try JSONDecoder().decode(ClipsJob.self, from: JSONSerialization.data(withJSONObject: fields))
     }
 
     private var madeVoice: [String: Any] {
         ["voice": ["accountId": "this-mac", "provider": "zonos3", "model": "zonos3-mini", "name": "alice-0a1b2c"], "title": "Alice, ZONOS3-Mini",
-         "group": "own", "note": NSNull(), "missing": NSNull()]
+         "group": "own", "note": NSNull(), "missing": NSNull(), "learned": ["id": "alice-0a1b2c", "heldAt": NSNull()]]
+    }
+
+    /// The ways with a service that a person turned on.
+    private var waysWithAService: [String: Any] {
+        let hint = "1 to 2 minutes in a quiet room, without music. The recording is sent to elevenlabs.io."
+        let here: [[String: Any]] = [("fingerprint", "Quick: the sound of the voice"), ("codes", "Exact: the voice as it speaks in the recording")].map {
+            ["id": $0.0, "title": $0.1, "note": NSNull(), "hint": "20 to 30 seconds in a quiet room, without music. The recording is not kept.", "sendsTo": NSNull(), "missing": NSNull(), "why": NSNull()]
+        }
+        return ["ways": here + [["id": "elevenlabs", "title": "ElevenLabs: learned at the service", "note": "Takes one of the voices of your plan there.", "hint": hint, "sendsTo": "elevenlabs.io", "missing": NSNull(), "why": NSNull()]]]
     }
 
     /// The sheet with its ways, a recording, a name and a yes to whose voice it is.
@@ -679,7 +688,7 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertFalse(model.canMakeVoice)
         model.takeRecording(URL(fileURLWithPath: "/invented/notes.txt"))
         XCTAssertNil(model.ownDraft?.file)
-        XCTAssertEqual(model.ownDraft?.failure, "“notes.txt” is not a recording.")
+        XCTAssertEqual(model.ownDraft?.failure?.sentence, "“notes.txt” is not a recording.")
         model.takeRecording(URL(fileURLWithPath: "/invented/talk.wav"))
         XCTAssertNil(model.ownDraft?.failure)
         model.ownDraft?.name = " Alice "
@@ -702,6 +711,7 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertEqual(backend.names("studio.learnVoice").count, 1)
         XCTAssertEqual([asked["recording"] as? String, asked["name"] as? String, asked["way"] as? String, asked["consent"] as? String],
                        ["/invented/talk.wav", "Alice", "fingerprint", "written-consent"])
+        XCTAssertNil(asked["sendsTo"], "nothing leaves this Mac")
         XCTAssertEqual(asked["loadsBytes"] as? Int, 45_385_728)
         XCTAssertEqual(asked["confirmed"] as? Bool, true)
 
@@ -729,11 +739,51 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertNotNil(model.ownDraft, "the sheet keeps what he typed")
         XCTAssertNil(model.ownDraft?.failure)
 
-        model.hear(try learnJob("failed", message: "The voice could not be made."))
-        XCTAssertEqual(model.ownDraft?.failure, "The voice could not be made.")
+        let failure = ClipsFailure(sentence: "The voice could not be made.", detail: "zonos3 ended with 1")
+        model.hear(try learnJob("failed", message: failure.sentence, details: failure.detail))
+        XCTAssertEqual(model.ownDraft?.failure, failure)
         model.ownDraft = nil
-        model.hear(try learnJob("failed", message: "The voice could not be made."))
-        XCTAssertEqual(model.voiceLine, .notMade("The voice could not be made."))
+        model.hear(try learnJob("failed", message: failure.sentence, details: failure.detail))
+        XCTAssertEqual(model.voiceLine, .notMade(failure))
+    }
+
+    func testARecordingGoesToAServiceOnlyWithTheSiteThatHeRead() async throws {
+        let (model, backend) = try await openStudio { backend in backend.answer("studio.ownVoice", self.waysWithAService) }
+        try await until("the ways are known before the sheet opens") { model.ownWays.count == 3 }
+        try await filled(model)
+        XCTAssertEqual(model.ownDraft?.way, "fingerprint", "this Mac stands first")
+        XCTAssertEqual(model.makeVoiceTitle, "Make the voice")
+        model.ownDraft?.way = "elevenlabs"
+        XCTAssertEqual(model.makeVoiceTitle, "Send and make the voice")
+        XCTAssertEqual(model.ownDraft?.chosen?.hint, "1 to 2 minutes in a quiet room, without music. The recording is sent to elevenlabs.io.")
+        XCTAssertTrue(backend.names("studio.learnVoice").isEmpty)
+        model.makeVoice()
+        try await until("the job") { model.ownRunning != nil }
+        let asked = try XCTUnwrap(backend.names("studio.learnVoice").first)
+        XCTAssertEqual([asked["way"] as? String, asked["sendsTo"] as? String], ["elevenlabs", "elevenlabs.io"])
+
+        var held = madeVoice
+        held["learned"] = ["id": "alice-0a1b2c", "heldAt": "ElevenLabs"]
+        held["voice"] = ["accountId": "acc_voice", "provider": "elevenlabs", "model": "eleven_v4", "name": "v_new"]
+        model.forgetVoice(try JSONDecoder().decode(ClipsStudio.VoiceChoice.self, from: JSONSerialization.data(withJSONObject: held)))
+        try await until("the call") { !backend.names("studio.forgetVoice").isEmpty }
+        XCTAssertEqual(backend.names("studio.forgetVoice").first?["id"] as? String, "alice-0a1b2c", "its own id, not the one at the service")
+    }
+
+    func testAWayThatCannotLearnHereSaysWhyAndKeepsTheKeyOff() async throws {
+        let (model, backend) = try await openStudio { backend in
+            var ways = self.waysWithAService["ways"] as? [[String: Any]] ?? []
+            ways[0]["why"] = "The program that learns a voice is not on this Mac yet."
+            backend.answer("studio.ownVoice", ["ways": ways])
+        }
+        try await filled(model)
+        XCTAssertFalse(model.canMakeVoice)
+        model.ownDraft?.way = "elevenlabs"
+        XCTAssertTrue(model.canMakeVoice, "one way that cannot learn does not stop the others")
+
+        backend.answer("studio.ownVoice", ["ways": Array((self.waysWithAService["ways"] as? [[String: Any]] ?? []).prefix(2))])
+        await model.readOwnVoice()
+        XCTAssertEqual(model.ownDraft?.way, "fingerprint", "a service that was turned off is not chosen any more")
     }
 
     func testAGoneVoiceIsSaidOnceAndNothingIsMadeWithAnother() async throws {
@@ -762,15 +812,19 @@ final class ClipsStudioTests: ClipsWindowCase {
     /// Pictures of the sheet and of the line under the voice, for CLIPS_VOICE_PICTURES=<folder>. Nothing is on the screen.
     func testPicturesOfTheVoiceSheet() async throws {
         guard let folder = ProcessInfo.processInfo.environment["CLIPS_VOICE_PICTURES"] else { throw XCTSkip("pictures, for CLIPS_VOICE_PICTURES=<folder>") }
-        for name in ["sheet-empty", "sheet-filled", "sheet-working", "line-making", "line-ready"] {
+        for name in ["sheet-empty", "sheet-filled", "sheet-service", "sheet-failed", "sheet-working", "line-making", "line-ready"] {
             for size in [NSSize(width: 1440, height: 900), NSSize(width: 1100, height: 720)] {
                 let backend = try fixture()
-                backend.pages = try PagesFixture(file: Self.file)
+                var answers = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.file)) as? [String: Any])
+                if name == "sheet-service" { answers["studio.ownVoice"] = waysWithAService }
+                let pages = URL(fileURLWithPath: folder).appendingPathComponent("\(name).json")
+                try JSONSerialization.data(withJSONObject: answers).write(to: pages)
+                backend.pages = try PagesFixture(file: pages)
                 let shell = ShellModel(work: ClipsWindowModel(backend: backend, player: ClipsPlayer(defaults: defaults, silent: true), defaults: defaults))
                 shell.start()
                 shell.go(.studio)
                 shell.studio.open("venuse")
-                try await until("the video") { !shell.studio.rows.isEmpty }
+                try await until("the video") { !shell.studio.rows.isEmpty && !shell.studio.ownWays.isEmpty }
                 let studio = shell.studio
                 studio.openOwnVoice()
                 try await until("the ways") { studio.ownDraft?.ways.isEmpty == false }
@@ -780,6 +834,8 @@ final class ClipsStudioTests: ClipsWindowCase {
                     studio.ownDraft?.name = "Alice"
                     studio.ownDraft?.consent = "own-voice"
                 }
+                if name == "sheet-service" { studio.ownDraft?.way = "elevenlabs" }
+                if name == "sheet-failed" { studio.hear(try learnJob("failed", message: "The recording is too short. It has to be at least 5 seconds long.", details: "3.1 s of speech")) }
                 if name == "sheet-working" || name == "line-making" { studio.hear(try learnJob("running")) }
                 if name == "line-ready" { studio.hear(try learnJob("done", result: ["voice": madeVoice])) }
                 if name.hasPrefix("line") { studio.ownDraft = nil }
@@ -800,6 +856,20 @@ final class ClipsStudioTests: ClipsWindowCase {
                 try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name)-\(Int(size.width)).png"))
             }
         }
+
+        let backend = try fixture()
+        backend.pages = try PagesFixture(file: Self.file)
+        let settings = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../src/clips/lib/service/areas/settings/fixture.json").standardizedFileURL
+        backend.pages?.add(try PagesFixture(file: settings))
+        let shell = ShellModel(work: ClipsWindowModel(backend: backend, player: ClipsPlayer(defaults: defaults, silent: true), defaults: defaults))
+        let window = QuietWindow(AnyView(SettingsView(shell: shell, tab: .who)), size: NSSize(width: 1000, height: 1100))
+        defer { window.close() }
+        window.window.appearance = NSAppearance(named: .darkAqua)
+        await window.settle(3)
+        let view = try XCTUnwrap(window.window.contentView)
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder).appendingPathComponent("settings-who.png"))
     }
 
     func testTheOpenVideoKeepsItsLayoutAtEachSize() async throws {

@@ -1,6 +1,6 @@
 import type { MediaOffer, VoiceTerms } from "@genesiscz/utils/ai/catalog/media/types";
 import { hasYes, passagesOf, standingSources } from "./check";
-import { voiceLabel } from "./own-voice";
+import { learnedVoice, voiceLabel } from "./own-voice";
 import { factsUsedBy } from "./proof";
 import { scriptKey } from "./script-key";
 import { picturesOf } from "./shots";
@@ -16,11 +16,18 @@ const AI_VOICE_LINE: Readonly<Record<string, string>> = {
 };
 const NO_ROW: VoiceTerms = { publish: false, why: "Nobody has written down what this voice allows." };
 
+/** A voice as a movie keeps it. */
+export const usedVoice = ({ provider, model, name }: Omit<UsedVoice, "learned">): UsedVoice => ({
+    provider,
+    model,
+    name,
+    ...(learnedVoice(provider, name) ? { learned: true as const } : {}),
+});
+
 /** The voices that are heard: those of the last build, else those that the script asks for, and those in its music. */
 export function voicesOf(video: StudioVideo): UsedVoice[] {
     const { built, series, scenes } = video;
-    const { provider, model, name } = series.voice;
-    const spoken = built?.voices ?? (scenes.every((scene) => scene.spoken) ? [] : [{ provider, model, name }]);
+    const spoken = built?.voices ?? (scenes.every((scene) => scene.spoken) ? [] : [usedVoice(series.voice)]);
     return [...spoken, ...usedFound(video).flatMap(({ voices }) => voices)];
 }
 
@@ -46,7 +53,9 @@ const usedFound = ({ scenes, music, found }: StudioVideo): StudioVideo["found"] 
 export function voiceLines(language: string, voices: readonly UsedVoice[], offers: readonly MediaOffer[]): string[] {
     const said = AI_VOICE_LINE[language.slice(0, 2)] ?? AI_VOICE_LINE.en ?? "";
     const lines = termsOf(voices, offers).flatMap(({ sayMadeByAi, credit }) => [sayMadeByAi ? said : "", credit ?? ""]);
-    return [...new Set(lines.filter(Boolean))];
+    // It sounds like a person who did not say it, whatever the terms of its service ask for.
+    const learned = voices.some((voice) => voice.learned) ? [said] : [];
+    return [...new Set([...learned, ...lines].filter(Boolean))];
 }
 
 /** A voice that may not be published stops every movie in which it is heard. */

@@ -140,6 +140,26 @@ final class ClipsReaderTests: ClipsWindowCase {
         try await until("the plan") { recording.reading.state == .unwritten(workSec: 1740) }
     }
 
+    func testAServiceThatLearnsAVoiceIsOffUntilHeTurnsItOn() async throws {
+        let backend = try fixture()
+        let service: [String: Any] = ["provider": "elevenlabs", "title": "ElevenLabs", "site": "elevenlabs.io", "on": false, "why": NSNull()]
+        let absent = service.merging(["provider": "other", "title": "Other", "why": "There is no account of it on this Mac."]) { _, new in new }
+        let who: [String: Any] = ["rows": [Any](), "spend": ["limitUsd": 0, "usedUsd": 0, "since": NSNull()]]
+        backend.pages = try pages([
+            "who.get": who.merging(["voiceServices": [service, absent]]) { _, new in new },
+            "who.voiceService": who.merging(["voiceServices": [service.merging(["on": true]) { _, new in new }]]) { _, new in new },
+        ])
+        let model = WhoModel(backend: backend)
+        await model.read()
+        let offered = try XCTUnwrap(model.who.value?.offeredVoiceServices)
+        XCTAssertEqual(offered.map(\.provider), ["elevenlabs"], "a service without an account is not named")
+        model.turn(offered[0], on: false)
+        model.turn(offered[0], on: true)
+        try await until("the answer") { model.who.value?.voiceServices?.first?.on == true }
+        XCTAssertEqual(backend.calls.filter { $0 == "who.voiceService" }.count, 1)
+        XCTAssertEqual(backend.asked["who.voiceService"]?["on"] as? Bool, true)
+    }
+
     func testAWholeStreamSettingThatCannotBeReadSaysSo() async throws {
         let backend = try fixture()
         backend.pages = try pages(["who.get": [String: Any](), "words.settings.get": ["wholeStream": "button"]])
