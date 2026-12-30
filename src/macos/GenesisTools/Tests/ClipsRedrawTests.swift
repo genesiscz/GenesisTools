@@ -90,6 +90,9 @@ extension ClipsShellTests {
             try await Task.sleep(for: .milliseconds(300))
             let window = hosted(ScrollView { CaptionLines(model: model) }, width: 420, height: 2000)
             defer { window.close() }
+            // The lines after the first twelve come in a later pass, on a busy Mac in the middle of the measurement.
+            try await until("the whole list") { BuildTurns.shared.isDone }
+            _ = RenderProbe.take()
             model.element = lines[1].ref
             draw()
             XCTAssertLessThanOrEqual(RenderProbe.take()["clips.captionRow"] ?? 0, 2, "of \(lines.count) lines")

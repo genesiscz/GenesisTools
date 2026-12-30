@@ -216,7 +216,7 @@ final class ClipsKeysTests: ClipsWindowCase {
     /// Every slider of the pages that are this window's own.
     func testEveryInspectorSliderOfTheClipsPagesHasANumber() async throws {
         let (model, _, text) = try await openText()
-        var without: Set<String> = [], typed = 0
+        var without: Set<String> = [], typed = 0, counted = 0
         defer { SliderAudit.saw = nil }
         func walk(_ name: String) {
             SliderAudit.saw = { number, range in
@@ -239,8 +239,15 @@ final class ClipsKeysTests: ClipsWindowCase {
         }
         for proposal in model.proposals {
             model.pick(proposal: proposal.id)
+            let before = typed
             walk(proposal.effect)
+            // An effect of another tool (a layout, the captions) has its values on the page of that tool.
+            guard model.tool == .effects, proposal.apart != true else { continue }
+            let numbers = (proposal.params ?? []).filter { $0.kind == .number && !model.waits($0, in: proposal) }.count
+            XCTAssertGreaterThanOrEqual(typed - before, numbers, "a number of \(proposal.effect) has no slider")
+            counted += numbers
         }
+        XCTAssertGreaterThan(counted, 1, "the fixture has effects with numbers")
         model.choose(text.ref)
         _ = try await shelf(model, text.id)
         walk("text")
