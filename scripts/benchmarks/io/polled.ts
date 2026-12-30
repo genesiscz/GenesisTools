@@ -40,7 +40,7 @@ import {
 } from "@app/benchmark/lib";
 import { runTool } from "@genesiscz/utils/cli";
 import { out } from "@genesiscz/utils/logger";
-import { nativeHomePath } from "@genesiscz/utils/providers/session-paths";
+import { defaultNativeHome, nativeHomePath } from "@genesiscz/utils/providers/session-paths";
 import { createBoxTable } from "@genesiscz/utils/table";
 import { Command } from "commander";
 
@@ -103,7 +103,7 @@ function cloneTree(from: string, to: string): void {
 /** An empty home that holds only this session. */
 function homeWith(transcript: string): { home: string; session: Session } {
     const home = mkdtempSync(join(tmpdir(), "gt-polled-"));
-    const project = join(home, ".claude", "projects", "-bench-app");
+    const project = join(defaultNativeHome("claude", home), "projects", "-bench-app");
     mkdirSync(project, { recursive: true });
     const id = basename(transcript, ".jsonl");
     const file = join(project, `${id}.jsonl`);
@@ -121,9 +121,9 @@ function environment(home: string): Record<string, string | undefined> {
         ...process.env,
         HOME: home,
         GENESIS_TOOLS_HOME: join(home, "gt"),
-        CLAUDE_CONFIG_DIR: join(home, ".claude"),
-        CODEX_HOME: join(home, ".codex"),
-        GROK_HOME: join(home, ".grok"),
+        CLAUDE_CONFIG_DIR: defaultNativeHome("claude", home),
+        CODEX_HOME: defaultNativeHome("codex", home),
+        GROK_HOME: defaultNativeHome("grok", home),
         GENESIS_HUB_SERVER: "0",
         GENESIS_TOOLS_NO_APP: "1",
     };
