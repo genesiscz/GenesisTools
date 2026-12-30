@@ -84,8 +84,8 @@ extension FixtureBackend {
             }
         case "effect.defaults", "look.defaults", "clip.ahead": return Row()
         case "clip.redo":
-            guard let next = redone.popLast() else { return nil }
-            if let now = entry("clips", id) as? Row { before.append(now) }
+            guard let next = redone[id]?.popLast() else { return nil }
+            if let now = entry("clips", id) as? Row { before[id, default: []].append(now) }
             put(whole: next, clip: id)
             return detail(id)
         case "clip.words", "clip.words.set", "clip.words.replace": return words(method, asked, clip: id)
@@ -123,16 +123,16 @@ extension FixtureBackend {
 
     /// The last change taken back; nil when there is none.
     func takeBack(_ id: String) -> [String: Any]? {
-        guard let last = before.popLast() else { return nil }
-        if let now = entry("clips", id) as? Row { redone.append(now) }
+        guard let last = before[id]?.popLast() else { return nil }
+        if let now = entry("clips", id) as? Row { redone[id, default: []].append(now) }
         put(whole: last, clip: id)
         return detail(id)
     }
 
     /// What proposal.set does to an accepted effect, or an effect that comes in, is a change of the edit too.
     func remember(_ id: String) {
-        if let now = entry("clips", id) as? Row { before.append(now) }
-        redone = []
+        if let now = entry("clips", id) as? Row { before[id, default: []].append(now) }
+        redone[id] = nil
     }
 
     func change(_ id: String, _ make: (inout [String: Any]) -> Void) -> [String: Any]? {

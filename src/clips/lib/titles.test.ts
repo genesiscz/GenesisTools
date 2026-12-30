@@ -5,19 +5,29 @@ import { join } from "node:path";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import { aiDataDir } from "@genesiscz/utils/ai/config/paths";
+import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
+import { AiUseStopped } from "@genesiscz/utils/ai/consent/open";
+import type { ResolvedTarget } from "@genesiscz/utils/ai/core/types";
+import { queryUsage } from "@genesiscz/utils/ai/usage/query";
 import { SafeJSON } from "@genesiscz/utils/json";
+import type { NotificationEvent } from "@genesiscz/utils/notifications/types";
 import { projectPathFor, wholeProject, writeProject } from "@genesiscz/utils/recording-editor/project";
-import { generateText } from "ai";
+import { VaultKeyDeniedError } from "@genesiscz/utils/security/keyring/app-gate";
+import { APICallError, generateText } from "ai";
+import { MockLanguageModelV4 } from "ai/test";
+import { z } from "zod";
+import { heldForLimit } from "./ai-uses";
 import { saveClip } from "./clip";
 import { acceptProposals, proposeForMovie } from "./clip-proposals";
 import { hookText } from "./effects/hook-text";
 import { saveFacts } from "./facts";
 import { transcriptPathFor } from "./paths";
 import { postCaption } from "./post-caption";
+import { HeldError } from "./service/job-runners";
 import { setProfilesDir } from "./settings";
 import { contextWith, factsWith, heads, SOURCE, WEBCAM } from "./test-facts";
 import { BadAnswerError, makeTitles, type TitleDoor, withoutViewers } from "./titles";
-import { atLowEffort, onlyAnthropic, titleAccount } from "./titles-door";
+import { atLowEffort, onlyAnthropic, openTitleDoor, titleAccount } from "./titles-door";
 
 const home = process.env.GENESIS_TOOLS_HOME;
 let folder = "";
@@ -284,5 +294,118 @@ describe("hook text and caption", () => {
             "Prasklé sklo v troubě\n\nStreamerA: https://kick.com/streamer-a\n\n@streamera #streamera"
         );
         expect(result.notes).toEqual([]);
+    });
+});
+
+/** A dialog, two accounts and a model that are all invented; no credential and no network. */
+function inventedAccounts(answer: "done" | "declined", bind: (name: string) => void = () => undefined) {
+    const binds: string[] = [];
+    const notices: NotificationEvent[] = [];
+    const refusing = new Set<string>(["work"]);
+    const accounts = ["work", "personal"].map(
+        (name) =>
+            ({
+                id: `acc_${name}`,
+                name,
+                provider: "anthropic-sub",
+                enabled: true,
+                billing: { mode: "subscription" },
+            }) as AccountEntry
+    );
+    const model = (name: string) =>
+        new MockLanguageModelV4({
+            doGenerate: async () => {
+                if (refusing.has(name)) {
+                    const at = { url: "https://api.anthropic.com", requestBodyValues: {} };
+                    throw new APICallError({ message: "limit", statusCode: 429, ...at });
+                }
+
+                return {
+                    content: [{ type: "text", text: '{"word":"glass"}' }],
+                    finishReason: { unified: "stop", raw: "end_turn" },
+                    usage: {
+                        inputTokens: { total: 46, noCache: 36, cacheRead: 0, cacheWrite: 10 },
+                        outputTokens: { total: 4, text: 4, reasoning: 0 },
+                    },
+                    warnings: [],
+                };
+            },
+        });
+    const deps = {
+        accounts: async () => accounts,
+        target: async (account: AccountEntry, id: string) =>
+            ({
+                account,
+                model: { id },
+                via: "test",
+                plugin: {
+                    id: "anthropic-sub",
+                    kind: "subscription",
+                    bind: async () => {
+                        binds.push(account.name);
+                        bind(account.name);
+                        return { language: () => model(account.name) };
+                    },
+                },
+            }) as unknown as ResolvedTarget,
+        snapshots: async () => [],
+        ask: async (request: { id: string }) => ({
+            id: request.id,
+            status: answer,
+            reason: null,
+            via: "app-window" as const,
+            picked: ["acc_work", "acc_personal"],
+            remember: "1h",
+        }),
+        notify: async (event: NotificationEvent) => {
+            notices.push(event);
+        },
+    };
+    return { binds, notices, deps };
+}
+
+const word = { system: "Name one word.", prompt: "A word.", schema: z.object({ word: z.string() }) };
+const asked = { use: "titles" as const, about: "It writes a title.", counted: null, asker: "person" as const };
+
+describe("the account of the titles", () => {
+    test("binds nothing before the yes", async () => {
+        const { binds, deps } = inventedAccounts("declined");
+
+        await expect(openTitleDoor({ ...asked, deps })).rejects.toBeInstanceOf(AiUseStopped);
+        expect(binds).toEqual([]);
+    });
+
+    test("goes to the next account after a 429, tags the call and tells the tokens", async () => {
+        const { binds, notices, deps } = inventedAccounts("done");
+        const door = await openTitleDoor({ ...asked, deps });
+
+        expect((await door.ask(word)).object).toEqual({ word: "glass" });
+        await door.close?.();
+        expect(binds).toEqual(["work", "personal"]);
+        const { events } = queryUsage({ from: "2026-01-01T00:00:00.000Z", to: "2100-01-01T00:00:00.000Z" });
+        expect(events.map((event) => [event.accountId, event.meta?.use, typeof event.meta?.run])).toEqual([
+            ["acc_personal", "titles", "string"],
+        ]);
+        expect(notices).toHaveLength(1);
+        expect(notices[0].message).toContain("50 tokens");
+    });
+
+    test("stops at a refused vault and tries no other account", async () => {
+        const { binds, deps } = inventedAccounts("done", () => {
+            throw new VaultKeyDeniedError("clips", "denied in the approval window");
+        });
+        const door = await openTitleDoor({ ...asked, deps });
+
+        await expect(door.ask(word)).rejects.toBeInstanceOf(VaultKeyDeniedError);
+        expect(binds).toEqual(["work"]);
+    });
+
+    test("holds a job of the app until the limit ends, and fails a person's job", () => {
+        const until = new Date("2026-12-30T10:00:00.000Z");
+        const stopped = new Error("no answer", { cause: new AiUseStopped("limit", "At its limit.", until) });
+        const by = (kind: "app" | "person") => ({ kind, name: null, session: null });
+
+        expect(heldForLimit(stopped, by("app"))).toBeInstanceOf(HeldError);
+        expect(heldForLimit(stopped, by("person"))).toBe(stopped);
     });
 });

@@ -22,7 +22,12 @@ export interface EffectChange {
 
 /** What the flags of the command say. "--on" is the usual way of an effect, so it takes "--always" back too. */
 export function changeByFlags(id: string | undefined, { always, ...flags }: EffectChange & { always?: boolean }): void {
-    const comes = always ? "always" : flags.on && !flags.off ? "when-it-fits" : undefined;
+    // Checked here: what is translated below no longer shows what was typed.
+    if ((flags.on || always) && flags.off) {
+        throw new Error(`Give ${flags.on ? "--on" : "--always"} or --off, not both`);
+    }
+
+    const comes = always ? "always" : flags.on ? "when-it-fits" : undefined;
     changeEffects(id, comes ? { ...flags, on: undefined, comes } : flags);
 }
 

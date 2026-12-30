@@ -115,9 +115,16 @@ struct WeekBoard: View {
         return day
     }
 
+    /// The day under a point of the week, or nil when the point is beside it.
+    static func day(at x: CGFloat, width: CGFloat) -> Int? {
+        // `Int` rounds towards zero, so a point left of the week would else be the first day.
+        guard x >= 0 else { return nil }
+        let index = Int(x / (width + 8))
+        return index < 7 ? index : nil
+    }
+
     private func time(at point: CGPoint, width: CGFloat, height: CGFloat) -> Date? {
-        let index = Int(point.x / (width + 8))
-        guard (0..<7).contains(index), point.y > 0, point.y < height else { return nil }
+        guard let index = Self.day(at: point.x, width: width), point.y > 0, point.y < height else { return nil }
         // A low day has no room for hours, so it takes the one that it shows.
         if invites { return Self.offer(on: date(index)) }
         let share = max(0, min(1, (point.y - 60 - 40) / max(1, height - 40 - 122))), half = ((Self.first + share * (24 - Self.first)) * 2).rounded() / 2

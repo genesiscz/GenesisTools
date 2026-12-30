@@ -10,7 +10,7 @@ import { listPosts, readPost, savePost } from "./post-record";
 import { whenOf } from "./post-words";
 import { finishByHand, forgetPost, startPost } from "./posting";
 import { recordPublished } from "./publications";
-import { CHANNEL_ID, CLIP_ID, fakePosting, openTestHome, type TestPosting } from "./test-posting";
+import { CHANNEL_ID, CLIP_ID, fakePosting, openTestHome, SMALL_PART_BYTES, type TestPosting } from "./test-posting";
 
 // What a person reads about a post that went out, that a site keeps silent about, or that he sends once more.
 
@@ -26,7 +26,8 @@ beforeAll(() => {
 
 beforeEach(() => {
     home.empty();
-    posting = fakePosting();
+    // openAccount makes a film of two parts of this size.
+    posting = fakePosting({}, undefined, undefined, SMALL_PART_BYTES);
 });
 
 afterAll(() => home.close());
@@ -55,24 +56,30 @@ describe("when a post went out", () => {
         const asked = await openAccount(posting, "x");
         await click({ ...asked, at: new Date(now() + 60 * MIN).toISOString() });
         posting.mac.later = 71 * MIN;
-        const sent = now();
+        const sent = [now()];
         await minute();
+        sent.push(now());
         posting.mac.later = 300 * MIN;
         const later = new Date(now()).toISOString();
         const place = { clipId: CLIP_ID, channelId: CHANNEL_ID, platform: "x" as const, url: null };
         recordPublished({ ...place, submitted: true, now: later });
-        expect(row().title).toBe(`Out since ${whenOf(sent, now())}.`);
+        // The clock may pass a minute while the post goes out.
+        expect(sent.map((at) => `Out since ${whenOf(at, now())}.`)).toContain(row().title);
         expect(readPost(CLIP_ID, "x")?.submittedAt).toBe(later);
     });
 
     test("is not claimed when the app only found it public, or when somebody wrote it down", async () => {
         const asked = await openAccount(posting, "tiktok");
+        const seen = [now()];
         await click({ ...asked, settings: { way: "direct", privacy: "PUBLIC_TO_EVERYONE" } });
-        expect(row().title).toBe(`Out. The app saw it at ${whenOf(now(), now())}.`);
+        seen.push(now());
+        expect(seen.map((at) => `Out. The app saw it at ${whenOf(at, now())}.`)).toContain(row().title);
         home.empty();
         await click({ ...(await openAccount(posting, "tiktok")), publisher: "manual" });
+        const written = [now()];
         await finishByHand(CLIP_ID, "tiktok", null);
-        expect(row().title).toBe(`Out. That was written down at ${whenOf(now(), now())}.`);
+        written.push(now());
+        expect(written.map((at) => `Out. That was written down at ${whenOf(at, now())}.`)).toContain(row().title);
         const { out: _, ...older } = readPost(CLIP_ID, "tiktok") ?? {};
         home.empty();
         await openAccount(posting, "tiktok");

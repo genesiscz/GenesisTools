@@ -7,6 +7,7 @@ import { setPaused } from "./auto";
 import type { Actor } from "./decision";
 import { clipsDir } from "./paths";
 import type { Work } from "./service/areas/job/protocol";
+import { stopPost, TOO_LATE_TO_STOP } from "./service/areas/post-plan/handlers";
 import { isOpen, JobStore } from "./service/job-store";
 import { workLine, workRows } from "./service/job-work";
 import { JobQueue } from "./service/jobs";
@@ -138,7 +139,14 @@ export async function stopOneJob(id: string): Promise<WorkItem> {
     });
     const store = new JobStore(clipsDir("jobs"));
 
-    if (!live) {
+    // No service runs, so this writes the file itself, and by the same rule: a post that may be out is not "cancelled".
+    const left = live ? null : store.read(id);
+
+    if (left && isOpen(left)) {
+        if (!stopPost(left.job)) {
+            throw new Error(TOO_LATE_TO_STOP);
+        }
+
         store.change(id, ({ job }) => ({
             job: { ...job, state: "cancelled", progress: null, message: "Cancelled before it started" },
         }));

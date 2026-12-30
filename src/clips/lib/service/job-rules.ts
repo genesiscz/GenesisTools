@@ -34,6 +34,8 @@ export const JOB_RULES: Readonly<Record<JobKind, JobRule>> = {
     "recording.chat": { lane: "wait", afterStop: "resume" },
     // It only waits for the model, and each finished piece is kept.
     "recording.read": { lane: "wait", afterStop: "resume" },
+    // Each written part is kept, so it goes on. It works the Mac for long, so it holds his yes.
+    "recording.transcribe": { lane: "heavy", afterStop: "resume", needsYes: "transcribe" },
     "clip.ahead": { ...cut, idle: true },
     "captions.preview": step,
     "audience.preview": step,

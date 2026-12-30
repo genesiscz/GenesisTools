@@ -23,6 +23,9 @@ struct WhoSettings: View {
 
     /// What the app does itself when no account shall do it. So nobody is missing there.
     private static let alone = ["pictures": "The app draws them.", "motion": "The app moves its drawings."]
+    static let byItselfWords = "By itself: only at the hours and on the power that At night allows"
+    /// The hub's page of which accounts each tool may use, in turn.
+    static let turnPage = UsageSettingsPages.accountsPageID
     /// The one line that adds a Claude plan to GenesisTools.
     static let adds = "tools claude login"
 
@@ -61,6 +64,8 @@ struct WhoSettings: View {
                 Text(verbatim: known?.title ?? row.job.capitalized).font(ClipsFont.name(15)).foregroundStyle(skin(.text))
                 Text(verbatim: Self.says(row)).font(ClipsFont.read(12.5)).foregroundStyle(skin(.second)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 if row.job == "titles", row.now == nil, showsHow { how.padding(.top, 6) }
+                if row.job == "titles" { turns.padding(.top, 6) }
+                if row.job == "words", let mode = model.wholeStream { wholeStreams(mode).padding(.top, 6) }
             }
             Spacer(minLength: 12)
             if let price = row.now?.price ?? (Self.alone[row.job] == nil ? nil : "free") { Text(verbatim: price).font(ClipsFont.read(13)).monospacedDigit().foregroundStyle(skin(.second)).fixedSize() }
@@ -68,6 +73,30 @@ struct WhoSettings: View {
         }
         .frame(minHeight: 58)
         .accessibilityElement(children: .contain)
+    }
+
+    private var turns: some View {
+        Button("Ask me, and in turn") { FeatureSettingsLaunch.open(pageID: Self.turnPage) }
+            .buttonStyle(.clipsKey(.plain, .small))
+            .instantTooltip("Which accounts GenesisTools may use, and in which order")
+    }
+
+    private func wholeStreams(_ mode: String) -> some View {
+        let names = [(ClipsWordsSettings.button, "When I press"), (ClipsWordsSettings.byItself, "By itself")]
+        let name = names.first { $0.0 == mode }?.1 ?? mode
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text("A whole stream without words:").font(ClipsFont.read(12.5)).foregroundStyle(skin(.text))
+                MenuButton(style: .clipsKey(.plain, .small), items: {
+                    names.map { value, title in MenuButtonItem.action(title, checked: value == mode) { model.setWholeStream(value) } }
+                }) {
+                    KeyLabel(title: name, symbol: "chevron.down")
+                }
+                .accessibilityLabel("Who writes down a whole stream")
+                .accessibilityValue(name)
+            }
+            Text(verbatim: Self.byItselfWords).font(ClipsFont.read(12)).foregroundStyle(skin(.second)).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     /// The line under a kind of work: what is missing, what comes with the one who does it, or when it happens.

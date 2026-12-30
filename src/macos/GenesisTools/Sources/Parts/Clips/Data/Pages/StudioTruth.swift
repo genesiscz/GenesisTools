@@ -255,8 +255,11 @@ extension StudioRow {
 
     /// The sentence with the number of the page in the place of the wrong one, in its words and in what they claim.
     static func fixed(_ scene: StudioScene, _ fix: Fix, _ language: String) -> StudioScene {
+        /// The wrong number inside the claim, when the text holds the claim; else its first place.
         let put = { (text: String) -> String in
-            guard let wrong = StudioNumbers.found(in: text, language).first(where: { $0.value == fix.wrong }) else { return text }
+            let found = StudioNumbers.found(in: text, language).filter { $0.value == fix.wrong }
+            let claim = text.range(of: fix.part)
+            guard let wrong = found.first(where: { number in claim.map { $0.lowerBound <= number.range.lowerBound && number.range.upperBound <= $0.upperBound } ?? false }) ?? found.first else { return text }
             return text.replacingCharacters(in: wrong.range, with: StudioNumbers.written(fix.right, language))
         }
         let say = put(scene.say)

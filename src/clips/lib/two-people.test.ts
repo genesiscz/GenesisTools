@@ -66,6 +66,22 @@ describe("two people in the picture", () => {
         expect(followTalker([frame]).get(1)).toBeCloseTo(0.435, 3);
     });
 
+    test("each frame hears the mouths of the two seconds around it, as a search of all frames did", () => {
+        const facts = twoFacts((at) => ({ left: at % 3 < 1.4, right: at % 5 > 2 }));
+        facts.facts = facts.facts.filter((fact) => fact.kind !== "head" || Math.round(fact.atSec * 5) % 7 !== 3);
+        const frames = twoPeople(facts, 0.316);
+        const spread = (values: number[]) => {
+            const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+            return Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length);
+        };
+
+        for (const frame of frames) {
+            const near = frames.filter((other) => Math.abs(other.atSec - frame.atSec) <= 1);
+            expect(frame.talk.left).toBe(spread(near.map((other) => other.left.mouthOpen ?? 0)));
+            expect(frame.talk.right).toBe(spread(near.map((other) => other.right.mouthOpen ?? 0)));
+        }
+    });
+
     test("two who fit into the crop are both kept in it", () => {
         const near = twoFacts(() => ({ left: false, right: false }));
         near.facts = near.facts.map((fact) =>

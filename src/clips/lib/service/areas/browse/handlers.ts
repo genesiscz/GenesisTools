@@ -13,6 +13,7 @@ import { watchChannel } from "../../../browse/watch";
 import { readCandidates } from "../../../candidates";
 import { type Clip, clipRows } from "../../../clip";
 import { changeCompilation, startCompilation } from "../../../compilation/edit-plan";
+import { readCompilation } from "../../../compilation/store";
 import { cutCandidate } from "../../../cut";
 import { type Actor, actorSchema } from "../../../decision";
 import { addRangeCandidate } from "../../../range-candidate";
@@ -131,8 +132,9 @@ export function browseHandlers({
         prepare: prepareClip,
         startVideo: async (clipIds, { title, format }) =>
             startCompilation({ clipIds, format, ...(title ? { title } : {}) }).id,
-        addToVideo: async (video, clipIds) => {
-            await changeCompilation(video, { op: "add", clipIds });
+        addToVideo: async (video, clipIds, before) => {
+            const at = readCompilation(video).entries.findIndex(({ clipId }) => clipId === before);
+            await changeCompilation(video, { op: "add", clipIds, ...(at >= 0 ? { at } : {}) });
             changed({ what: "compilation", id: video });
         },
         changed: () => changed({ what: "clip", id: null }),

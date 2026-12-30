@@ -60,11 +60,16 @@ final class FrameSampler {
         }
     }
 
+    /// When the next frame may be taken. It keeps the grid; after a gap in the movie it starts again one step after the frame.
+    static func after(_ nextSec: Double, taken at: Double, step: Double) -> Double {
+        at >= nextSec + step - 0.002 ? at + step : nextSec + step
+    }
+
     func next() throws -> SampledFrame? {
         while let sample = output.copyNextSampleBuffer() {
             let time = CMSampleBufferGetPresentationTimeStamp(sample), at = time.seconds
             guard at.isFinite, at >= nextSec - 0.002, let pixels = CMSampleBufferGetImageBuffer(sample) else { continue }
-            nextSec = max(nextSec + step, at)
+            nextSec = Self.after(nextSec, taken: at, step: step)
             count += 1
             return SampledFrame(time: time, pixels: pixels)
         }

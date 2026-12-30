@@ -194,6 +194,20 @@ A re-login merges onto the account of the same name and keeps its long-lived tok
 When the browser proves a different identity than the account already stores, the write needs a confirmation in a TTY
 and is refused in a pipe.
 
+### `ai consent`: which tool may use an AI account
+
+A tool that spends one of your accounts for its own work asks first, in one shared dialog. These commands show what you
+said yes to and take it back. No command gives a yes.
+
+```bash
+tools ai consent list [--json]                  # each tool and kind of work, with the accounts and the end
+tools ai consent revoke clips script            # take back one kind of work; without it, the whole tool
+tools ai consent pool clips work personal       # the accounts of a tool, in the order of their turn (a person only)
+tools ai consent notice each-run|background|off # when a use is told (a person only)
+```
+
+The answers are in `~/.genesis-tools/ai/consent.json`, account ids only. `tools ai usage calls` shows what was used.
+
 ### `ai gate`: hand a token to another app after approval
 
 Another process (for example `tools say`, or an editor extension with no key in its environment) asks the gate for an

@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { applyEdit } from "@app/recorder/lib/movie-client";
+import { applyEdit, undoLastEdit } from "@app/recorder/lib/movie-client";
 import { mediaOffers } from "@genesiscz/utils/ai/catalog/media";
 import { rememberVoice } from "@genesiscz/utils/ai/media/voice-prints";
 import { addClip } from "../add";
@@ -253,6 +253,13 @@ describe.skipIf(!here)("what a movie is", () => {
         };
         await expect(exported()).rejects.toThrow("changed the edit while it was exported");
         expect((await look()).why).toEqual([]);
+
+        // The same words stand in the edit at the end as at the start, and the export still drew something else.
+        meanwhile = async () => {
+            await applyEdit(movie, [{ op: "text", from: 0.6, to: 0.9, text: "6000 t", x: 0.5, y: 0.3 }]);
+            await undoLastEdit(movie);
+        };
+        await expect(exported()).rejects.toThrow("changed the edit while it was exported");
     }, 90_000);
 
     test("the voice of a program is no recording of a person, whoever says so", async () => {

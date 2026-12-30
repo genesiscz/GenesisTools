@@ -2,7 +2,7 @@ import type { RpcHandlers } from "@genesiscz/utils/api-descriptor";
 import { z } from "zod";
 import type { RenderStill } from "../../../clip-still";
 import { showClippers, showsClippers } from "../../../clipper";
-import { buildCompilation, clipIdOf, layPlan, planBuild } from "../../../compilation/build";
+import { buildCompilation, clipIdOf, isCovered, layPlan, planBuild } from "../../../compilation/build";
 import { cardStill } from "../../../compilation/card-still";
 import { clipMovie } from "../../../compilation/clip-movie";
 import { changeCompilation, redoCompilation, startCompilation, undoCompilation } from "../../../compilation/edit-plan";
@@ -120,11 +120,12 @@ export function compilationHandlers({
                 told(id);
                 return { compilations: (await list()).compilations };
             }),
-        "compilation.build": ({ id, quality, confirmed }, { by }) =>
+        "compilation.build": ({ id, quality, confirmed, seen }, { by }) =>
             answered(async () => {
                 const { clipId, ask } = await planBuild(id, quality);
 
-                if (ask && !confirmed) {
+                // His yes is for what stood on his screen. What would go now and was not there is asked about again.
+                if (ask && !(confirmed && seen && isCovered(ask, seen))) {
                     return { status: "confirm" as const, ...ask };
                 }
 
@@ -138,17 +139,17 @@ export function compilationHandlers({
                         quality,
                         confirmed: confirmed ?? false,
                         // The job asks again when more would go than what was on the screen with the yes.
-                        ...(confirmed ? { approved: { lost: ask?.lost ?? [], touched: ask?.touched ?? [] } } : {}),
+                        ...(confirmed ? { approved: seen ?? { lost: [], touched: [] } } : {}),
                     } satisfies z.infer<typeof buildParams>,
                     by: by(),
                 });
                 return { status: "started" as const, jobId: job.id };
             }),
-        "compilation.export": ({ id, confirmed }, { by }) =>
+        "compilation.export": ({ id, confirmed, seen }, { by }) =>
             answered(async () => {
                 const { clipId, ask } = await planBuild(id, "full");
 
-                if (ask && !confirmed) {
+                if (ask && !(confirmed && seen && isCovered(ask, seen))) {
                     return { status: "confirm" as const, ...ask };
                 }
 
@@ -160,7 +161,7 @@ export function compilationHandlers({
                     params: {
                         id,
                         confirmed: confirmed ?? false,
-                        ...(confirmed ? { approved: { lost: ask?.lost ?? [], touched: ask?.touched ?? [] } } : {}),
+                        ...(confirmed ? { approved: seen ?? { lost: [], touched: [] } } : {}),
                     } satisfies z.infer<typeof jobParams>,
                     by: by(),
                 });

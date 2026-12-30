@@ -55,7 +55,9 @@ extension ShellModel {
 
     func putOff(_ ask: ClipsAsk) {
         putOff.insert(ask.key)
-        work.defaults.set(Array(putOff.suffix(60)), forKey: Self.putOffKey)
+        // A set has no order, so the order of the saved list says which ones are the newest.
+        let saved = (work.defaults.stringArray(forKey: Self.putOffKey) ?? []).filter { $0 != ask.key }
+        work.defaults.set(Array((saved + [ask.key]).suffix(60)), forKey: Self.putOffKey)
     }
 
     static func savedPutOff(_ defaults: UserDefaults) -> Set<String> { Set(defaults.stringArray(forKey: putOffKey) ?? []) }

@@ -26,7 +26,11 @@ export function wordMatcher(extra: Record<string, string[]> = {}, never: readonl
     const off = new Set(never.map(foldChat));
     const lists = Object.values(words.lists);
     const tokens = REACTION_KINDS.map((kind) => {
-        const own = (extra[kind] ?? []).map((word) => foldChat(word).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+        // Switched off words are literal text, so they are taken out before the escape for the pattern.
+        const own = (extra[kind] ?? [])
+            .map(foldChat)
+            .filter((word) => !off.has(word))
+            .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
         const sources = [...lists.flatMap((list) => list[kind]).map(foldChat), ...own];
         return {
             kind,

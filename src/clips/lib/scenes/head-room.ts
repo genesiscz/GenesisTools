@@ -2,6 +2,7 @@ import { clamp, middleOf, place, type Size } from "../crop";
 import { type Box, type FactsFile, factsOf } from "../facts";
 import { stillIn } from "../game-view";
 import {
+    ABOVE_FACE,
     acrossOf,
     CUT,
     cutBy,
@@ -11,6 +12,7 @@ import {
     personsIn,
     placeForAll,
     reachOfAll,
+    TOP_NEAR_SEC,
     withinCamera,
 } from "./persons";
 
@@ -63,15 +65,12 @@ export function isTooWide({
     return usualWidth(headsIn(facts, span, box)) > MOST * shown || (reach?.width ?? 0) > shown;
 }
 
-/** Without a cut-out: hair and a cap end this far above the face, in heights of the face. */
-const ABOVE = 0.7;
-
 /** Where the heads end above, with everything on them, the highest first. */
 function topsIn(facts: FactsFile, span: { fromSec: number; toSec: number }, box: Box): number[] {
     const isNow = ({ atSec }: { atSec: number }) => atSec >= span.fromSec && atSec <= span.toSec;
     const tops = factsOf(facts, "matte").flatMap((fact) => fact.tops.filter(isNow).map(({ y }) => y));
     const known = tops.filter((y) => y >= box.y && y <= box.y + box.height);
-    const guessed = headsOfCamera(facts, span, box).map((head) => head.box.y - ABOVE * head.box.height);
+    const guessed = headsOfCamera(facts, span, box).map((head) => head.box.y - ABOVE_FACE * head.box.height);
     return (known.length > 0 ? known : guessed).sort((a, b) => a - b);
 }
 
@@ -175,14 +174,11 @@ function ovalsIn(facts: FactsFile, span: { fromSec: number; toSec: number }, box
     return headsOfCamera(facts, span, box).map((head) => {
         const { x, width } = acrossOf(head);
         const near = tops.filter(({ atSec }) => Math.abs(atSec - head.atSec) <= TOP_NEAR_SEC);
-        const top = near.length > 0 ? Math.min(...near.map(({ y }) => y)) : head.box.y - ABOVE * head.box.height;
+        const top = near.length > 0 ? Math.min(...near.map(({ y }) => y)) : head.box.y - ABOVE_FACE * head.box.height;
         const chin = head.box.y + head.box.height;
         return { x, y: (top + chin) / 2, wide: width / 2, tall: (chin - top) / 2 };
     });
 }
-
-/** The cut-out and the faces are read at the same pace, but not in the same frames. */
-const TOP_NEAR_SEC = 0.15;
 
 function touches({ x, y, wide, tall }: Oval, piece: Box): boolean {
     const nearX = clamp(x, piece.x, piece.x + piece.width);

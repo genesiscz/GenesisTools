@@ -80,6 +80,23 @@ export const recordingMethods = <J extends z.ZodType>(job: J) =>
             effect: "reversible",
         }),
         defineMethod({
+            name: "recording.transcribe",
+            params: z.object({ vodId: id, confirmed: z.literal(true).optional() }).strict(),
+            result: z.discriminatedUnion("status", [
+                z.object({ status: z.literal("present") }),
+                z.object({
+                    status: z.literal("confirm"),
+                    soundSec: z.number(),
+                    workSec: z.number(),
+                    say: z.string(),
+                }),
+                z.object({ status: z.literal("started"), job }),
+            ]),
+            doc: "This Mac writes down what is said in the whole recording, for free and in parts of half an hour, only with confirmed: true, which a person gives. Without it the call says how long that takes. A stop loses at most one part, and the same call goes on. Twitch and Kick only.",
+            effect: "reversible",
+            reaches: ["user"],
+        }),
+        defineMethod({
             name: "recording.words",
             params: z.object({ vodId: id }).strict(),
             result: recordingWordsSchema,

@@ -58,7 +58,10 @@ public struct InspectorNumberField: View {
     /// The number in what was typed, or nil when there is none.
     public nonisolated static func read(_ typed: String) -> Double? {
         // The minus of the words ("−100 %") is no hyphen, and without it a field that only loses the keyboard would turn the sign.
-        Double(typed.replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: "\u{2212}", with: "-").filter { ($0.isASCII && $0.isNumber) || $0 == "." || $0 == "-" })
+        let text = typed.replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: "\u{2212}", with: "-")
+        // One number with words around it ("60 %", "1.4 s"). Digits of two numbers are never joined: "1:30" is not 130.
+        guard let found = text.wholeMatch(of: #/[^0-9.\-]*(-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))[^0-9]*/#) else { return nil }
+        return Double(found.1)
     }
 }
 

@@ -54,7 +54,8 @@ package enum AppParts {
     /// or nil when the face may start.
     static func stagingRefusal(face flag: String, facesEnabled: Bool) -> String? {
         guard NativeStaging.refuses([flag], facesEnabled: facesEnabled) else { return nil }
-        return NativeStaging.settingsFaces.contains(flag) ? "Settings are in staging" : "The widget is in staging"
+        if NativeStaging.settingsFaces.contains(flag) { return "Settings are in staging" }
+        return flag == NativeStaging.clipsFace ? "Clips is in staging" : "The widget is in staging"
     }
 
     /// Before a click opens something of `part` that has no face of its own (Clicky's settings pages): true when this

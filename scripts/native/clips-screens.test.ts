@@ -17,7 +17,17 @@ const runs: Run[] = STEPS.flatMap((step) => ("runs" in step ? step.runs : []));
 
 describe("the table of the bench", () => {
     test("shows the other side of a scenario that this side skipped or does not have", () => {
-        const row = { steps: 1, p50: 1, p95: 7.5, max: 8, over33: 0, bodiesPerStep: 1 };
+        const row = {
+            steps: 1,
+            p50: 1,
+            p95: 5,
+            max: 8,
+            over33: 0,
+            passP50: 7.5,
+            passMax: 9,
+            passCpuP50: 6,
+            bodiesPerStep: 1,
+        };
         const here = new Map([["open", "skipped: no clip"]]);
         const there = new Map([
             ["open", row],

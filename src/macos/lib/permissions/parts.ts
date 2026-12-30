@@ -47,6 +47,13 @@ export interface AppPart {
     bundleSteps: readonly AppBundleStep[];
     /** Parts a build with this one makes too (Package.swift `requires`); never a code dependency. */
     requires?: readonly string[];
+    /**
+     * Not out yet: the part runs only on a Mac whose owner turned the staged faces on (`scripts/native/staging.ts on`,
+     * `NativeStaging` in Swift), and no launcher builds it anywhere else.
+     */
+    staging?: true;
+    /** The part is younger than the list of parts in the manifest, so a build from before that list never has it. */
+    afterPartsList?: true;
     summary: string;
 }
 
@@ -82,6 +89,7 @@ const PARTS = [
         faces: [{ flag: "--widget", window: true, reopen: "widget", quit: { name: "Widget", order: 10 } }],
         bundleSteps: [],
         requires: ["features"],
+        staging: true,
         summary: "the agent widget (staging)",
     },
     {
@@ -90,6 +98,7 @@ const PARTS = [
         faces: [],
         bundleSteps: ["clicky-library"],
         requires: ["features"],
+        staging: true,
         summary: "Clicky, the keyboard sounds (staging)",
     },
     {
@@ -125,7 +134,9 @@ const PARTS = [
         ],
         // Its list of fonts shows each name in its own letters.
         bundleSteps: ["text-fonts"],
-        summary: `the Clips window, and the sensors of ${toolCommand("clips")}: webcam box, heads, text, sounds and beats of a clip`,
+        staging: true,
+        afterPartsList: true,
+        summary: `the Clips window, and the sensors of ${toolCommand("clips")}: webcam box, heads, text, sounds and beats of a clip (staging)`,
     },
 ] as const satisfies readonly AppPart[];
 
@@ -204,7 +215,9 @@ export function installedParts(manifest: { parts?: readonly string[] } | undefin
     }
 
     if (!manifest.parts) {
-        return [...ALL_PART_IDS].sort();
+        return APP_PARTS.filter((part) => !part.afterPartsList)
+            .map((part) => part.id)
+            .sort();
     }
 
     // The manifest may come from a build of another checkout with a part this one does not know: keep the known ones
@@ -236,6 +249,11 @@ export function partsForBuild(choice: PartsChoice): string[] {
     const wanted = normalizeParts(choice.exactly ?? [...choice.installed, ...(choice.add ?? [])]);
     const required = wanted.flatMap((id) => APP_PARTS.find((part) => part.id === id)?.requires ?? []);
     return normalizeParts([...wanted, ...required]);
+}
+
+/** Whether a part is not out yet, so that it runs and is built only where its owner turned the staged faces on. */
+export function isStagedPart(id: string): boolean {
+    return APP_PARTS.some((part) => part.id === id && part.staging === true);
 }
 
 /** The part that serves a face flag (`--hub` → `hub`), or undefined for a host face. */

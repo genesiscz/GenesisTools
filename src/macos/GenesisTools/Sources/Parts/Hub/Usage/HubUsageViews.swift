@@ -181,6 +181,7 @@ struct UsageMain: View {
             case "b": UsageSettingsSketchLimitsB(usage: usage, settings: preferences.settings)
             default: UsageLimitsSection(usage: usage, settings: preferences.settings)
             }
+        case .calls: UsageCallsSection(usage: usage)
         case .spend: UsageSpendSection(usage: usage, settings: preferences.settings)
         case .waste: UsageWasteSection(usage: usage)
         case .attribution: UsageAttributionSection(usage: usage)
@@ -192,32 +193,22 @@ struct UsageMain: View {
     }
 
     /// The ranges apply to the sections that read a span; the others read their own (since the reset, the cycle).
-    private var showsRange: Bool { [.limits, .spend, .waste].contains(usage.section) }
+    private var showsRange: Bool { [.limits, .calls, .spend, .waste].contains(usage.section) }
 
     private var header: some View {
         TitlebarHeader {
-            HStack(spacing: 10) {
-                Group {
-                    Image(systemName: usage.section.symbol).foregroundColor(ReviewPalette.renamed)
-                    Text(usage.section.title).font(.system(size: 14, weight: .semibold))
-                    Text(verbatim: subtitle)
-                        .font(.system(size: 11.5))
-                        .foregroundColor(ReviewPalette.dim)
-                        .lineLimit(1)
-                }
-                .titlebarLabel()
-                Spacer()
-                if showsRange {
-                    UsageSegments(options: UsageRange.allCases, selection: preferences.binding(\.range), title: \.title,
-                                  tooltip: { "Show the last \($0.title)" })
-                }
+            UsageHeaderRow(symbol: usage.section.symbol, title: usage.section.title, subtitle: subtitle,
+                           range: showsRange ? preferences.binding(\.range) : nil) {
                 if usage.sectionLoading {
                     RefreshingMark(showingCache: false, what: "usage")
                 } else {
                     LiveAgo(date: usage.builtAt) { "read \($0)" }
                         .font(.system(size: 11))
                         .foregroundColor(ReviewPalette.dim)
+                        .lineLimit(1)
                         .titlebarLabel()
+                        // It gives way before the title and the ranges do.
+                        .layoutPriority(-1)
                 }
                 IconButton(systemName: "arrow.clockwise", tooltip: "Read this section's usage again") { usage.reload() }
                 IconButton(systemName: "slider.horizontal.3", tooltip: "Usage chart settings: range, line shape, forecast, markers") {
@@ -234,6 +225,39 @@ struct UsageMain: View {
             let accounts = usage.table.rows.count
             return accounts == 0 ? "" : Plural.count(accounts, "account")
         default: return usage.section.detail
+        }
+    }
+}
+
+/// The title bar row of the Usage mode. With too little room the sentence after the title is cut first, then the age of
+/// the reading; the ranges keep their words (at 1200 points they all showed "…", 2026-12-29).
+struct UsageHeaderRow<Trailing: View>: View {
+    let symbol: String
+    let title: String
+    let subtitle: String
+    /// nil for a section that reads its own span.
+    let range: Binding<UsageRange>?
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Group {
+                Image(systemName: symbol).foregroundColor(ReviewPalette.renamed)
+                Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1).fixedSize()
+                Text(verbatim: subtitle)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(ReviewPalette.dim)
+                    .lineLimit(1)
+                    .layoutPriority(-2)
+            }
+            .titlebarLabel()
+            Spacer(minLength: 0)
+            if let range {
+                UsageSegments(options: UsageRange.allCases, selection: range, title: \.title,
+                              tooltip: { "Show the last \($0.title)" })
+                    .fixedSize()
+            }
+            trailing
         }
     }
 }

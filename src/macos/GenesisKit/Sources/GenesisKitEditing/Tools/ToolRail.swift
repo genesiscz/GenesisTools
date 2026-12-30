@@ -74,7 +74,7 @@ private struct ToolSign: View, Equatable {
     @Environment(\.editorSkin) private var skin
     @State private var isPointed = false
 
-    static func == (a: ToolSign, b: ToolSign) -> Bool { a.name == b.name && a.key == b.key && a.isOn == b.isOn && a.badge == b.badge && a.height == b.height }
+    static func == (a: ToolSign, b: ToolSign) -> Bool { a.id == b.id && a.name == b.name && a.key == b.key && a.isOn == b.isOn && a.badge == b.badge && a.height == b.height }
 
     var body: some View {
         let _ = RenderProbe.hit("kit.toolSign")

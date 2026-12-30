@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { appStatus, buildApp } from "@app/macos/lib/permissions/app";
-import { partForFace } from "@app/macos/lib/permissions/parts";
+import { isStagedPart, partForFace } from "@app/macos/lib/permissions/parts";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
+import { readStagingMarker } from "@genesiscz/utils/macos/native-inbox";
 
 const { log } = logger.scoped("part-readiness");
 
@@ -16,6 +17,8 @@ export interface FaceBuildProgress {
 export interface FaceDeps {
     /** The installed app: whether it is built, whether its Swift sources changed since, and the parts it links. */
     status(): { built: boolean; stale: boolean; parts: readonly string[] };
+    /** Whether the owner of this Mac turned the staged faces on. Asked only for a part that is in staging. */
+    stagedFacesOn(): boolean;
     /** Builds the app with the installed parts plus this one. */
     build(part: string, progress: FaceBuildProgress): Promise<void>;
     open(args: string[]): { status: number | null; stderr: string };
@@ -26,6 +29,7 @@ const OPEN_TIMEOUT_MS = 15_000;
 
 export const LIVE_FACE_DEPS: FaceDeps = {
     status: () => appStatus(),
+    stagedFacesOn: () => process.platform === "darwin" && readStagingMarker(),
     build: async (part, progress) => {
         await buildApp({ ...progress, parts: { add: [part] } });
     },
@@ -76,12 +80,27 @@ function notReadyReason(part: string, policy: FaceReadyPolicy, deps: FaceDeps): 
     return policy.check?.();
 }
 
+/** How a Mac gets a part that is not out yet; its owner does it by hand, and no launcher does it for him. */
+const STAGING_COMMAND = "bun scripts/native/staging.ts on";
+
 /**
  * Whether the installed app can serve this face as it is, without building. A synchronous caller (the REPL's movie
  * calls) refuses with the sentence; `ensureFaceReady` builds instead when its policy allows.
  */
 export function faceReadiness(face: string, policy: FaceReadyPolicy, deps: FaceDeps = LIVE_FACE_DEPS): FaceReadiness {
     const { part, command } = faceSubject(face);
+
+    if (isStagedPart(part) && !deps.stagedFacesOn()) {
+        const staged = `The ${part} part of GenesisTools.app is in staging and is off on this Mac`;
+        log.debug({ face, part }, "part readiness: in staging");
+        return {
+            ready: false,
+            reason: staged,
+            command: STAGING_COMMAND,
+            sentence: `${staged}, so nothing was started. Turn it on: ${STAGING_COMMAND}`,
+        };
+    }
+
     const reason = notReadyReason(part, policy, deps);
 
     if (!reason) {
@@ -95,6 +114,7 @@ export function faceReadiness(face: string, policy: FaceReadyPolicy, deps: FaceD
 /**
  * Makes sure the installed app can serve this face: the part comes from the face table (`partForFace`), a build that
  * is missing, stale or without the part is rebuilt with it when the policy allows, else the refusal says the command.
+ * A part in staging is never built from here while the staged faces are off.
  */
 export async function ensureFaceReady(
     face: string,
@@ -103,11 +123,12 @@ export async function ensureFaceReady(
 ): Promise<FaceReadiness> {
     const readiness = faceReadiness(face, policy, deps);
 
-    if (readiness.ready || policy.build === "refuse") {
+    const { part } = faceSubject(face);
+
+    if (readiness.ready || policy.build === "refuse" || (isStagedPart(part) && !deps.stagedFacesOn())) {
         return readiness;
     }
 
-    const { part } = faceSubject(face);
     policy.onStep?.(`${readiness.reason}: building it with the ${part} part (about a minute on a cold build)`);
     log.info({ face, part, reason: readiness.reason }, "part readiness: building the app with the part");
     await deps.build(part, { onStep: policy.onStep, onProgress: policy.onProgress });

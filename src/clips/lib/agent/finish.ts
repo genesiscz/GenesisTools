@@ -1,4 +1,4 @@
-import { constants, copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { requireRecorderPart, runFaceProcess } from "@app/recorder/lib/library";
 import { probeVideo } from "@genesiscz/utils/video/probe";
@@ -71,6 +71,37 @@ export interface ExportOptions extends CaptionOptions {
 
 const captionPathOf = (movie: string) => movie.replace(/\.mp4$/, ".txt");
 
+/** Puts the movie and its caption where they belong, as one: an export that failed leaves no half of itself. */
+export function putExport({
+    made,
+    target,
+    words,
+    caption,
+    replace,
+}: {
+    made: string;
+    target: string | null;
+    words: string;
+    caption: string;
+    replace: boolean;
+}): void {
+    // A file that came up while the movie rendered stays too.
+    if (target) {
+        copyFileSync(made, target, replace ? 0 : constants.COPYFILE_EXCL);
+    }
+
+    try {
+        writeFileSync(words, `${caption}\n`, { flag: target && !replace ? "wx" : "w" });
+    } catch (error) {
+        // Only the movie that this export wrote: it would refuse the next try.
+        if (target && !replace) {
+            unlinkSync(target);
+        }
+
+        throw error;
+    }
+}
+
 /** Renders the finished clip in full size and puts it with its caption into a folder. */
 export async function finishClip(clip: Clip, options: ExportOptions = {}) {
     const { to, name, replace = false, channel, platform } = options;
@@ -116,13 +147,11 @@ export async function finishClip(clip: Clip, options: ExportOptions = {}) {
     const movie = target ?? made;
     const words = captionPathOf(movie);
 
-    if (target && to) {
+    if (to) {
         mkdirSync(to, { recursive: true });
-        // A file that came up while the movie rendered stays too.
-        copyFileSync(made, target, replace ? 0 : constants.COPYFILE_EXCL);
     }
 
-    writeFileSync(words, `${caption}\n`, { flag: target && !replace ? "wx" : "w" });
+    putExport({ made, target, words, caption, replace });
     const facts = await probeVideo({ input: movie, hdr: "allow", signal });
     const rules = channel
         ? await checkMovie({ movie: made, channel: channelOf(channel), platform: platform ?? null, caption, signal })

@@ -44,11 +44,25 @@ public struct BenchEntry: Codable, Equatable, Sendable {
     public var busyMs: BenchStats?
     /// The longest single pass of the run loop, which is the worst stall a person felt.
     public var longestPassMs: Double?
+    /// The longest pass of each step, so p50 is what an act of this kind usually feels like.
+    public var passMs: BenchStats?
+    /// The same passes without their waits: what the main thread computed in them.
+    public var passCpuMs: BenchStats?
+    /// The longest passes with their step, and what each of them drew.
+    public var worst: [BenchPass]?
     /// The bodies that were drawn while the scenario ran (RenderProbe), on the first entry of the scenario.
     public var bodies: [String: Int]?
     /// Other numbers per step, such as the time until the picture was there.
     public var series: [String: BenchStats]?
     public var values: [String: Double]?
+}
+
+/// One long pass of a step.
+public struct BenchPass: Codable, Equatable, Sendable {
+    public var step: Int
+    /// What the step did, when the bench says it: the tool that was opened.
+    public var act: String?
+    public var pass: MainBusy.Meter.Pass
 }
 
 public struct BenchReport: Codable, Equatable, Sendable {
@@ -64,6 +78,9 @@ public final class BenchScenario {
     private struct Group {
         var busy: [Double] = []
         var longest = 0.0
+        var pass: [Double] = []
+        var passCpu: [Double] = []
+        var long: [BenchPass] = []
         var series: [String: [Double]] = [:]
         var skipped: String?
     }
@@ -74,24 +91,29 @@ public final class BenchScenario {
     private var values: [String: Double] = [:]
     private let bodiesAtStart = RenderProbe.snapshot()
 
+    /// A pass shorter than half a frame of 60 Hz is nothing to look at.
+    private static let looksAt = 8.0
+    private static let worstKept = 40
+
     init(name: String) {
         self.name = name
     }
 
     /// One act, then the run loop runs for `delay` before the next one.
     public func step(_ group: String = "", delay: TimeInterval = 0.008, _ action: () -> Void) async {
-        let meter = MainBusy.Meter()
+        let meter = MainBusy.Meter(keeps: Self.looksAt)
         meter.start()
         action()
         try? await Task.sleep(for: .seconds(delay))
-        record(group, meter.stop())
+        record(group, meter.stop(), meter.long)
     }
 
     /// One act that loads something: the step lasts until `ready` answers yes and the main thread rests again.
-    /// When `cap` passed first, the step is counted and the series `notReady` says so. Returns the busy time.
+    /// When `cap` passed first, the step is counted and the series `notReady` says so. `named`: what this step does, for its
+    /// long passes. Returns the busy time.
     @discardableResult
-    public func settle(_ group: String = "", cap: TimeInterval = 8, until ready: @MainActor () -> Bool = { true }, _ action: () -> Void) async -> Double {
-        let meter = MainBusy.Meter()
+    public func settle(_ group: String = "", named act: String? = nil, cap: TimeInterval = 8, until ready: @MainActor () -> Bool = { true }, _ action: () -> Void) async -> Double {
+        let meter = MainBusy.Meter(keeps: Self.looksAt)
         let began = ContinuousClock.now
         meter.start()
         action()
@@ -114,7 +136,7 @@ public final class BenchScenario {
             last = now
         }
         let reading = meter.stop()
-        record(group, reading)
+        record(group, reading, meter.long, act)
         return reading.busyMs
     }
 
@@ -131,10 +153,15 @@ public final class BenchScenario {
         edit(group) { $0.skipped = why }
     }
 
-    private func record(_ group: String, _ reading: MainBusy.Meter.Reading) {
-        edit(group) {
-            $0.busy.append(reading.busyMs)
-            $0.longest = Swift.max($0.longest, reading.longestMs)
+    private func record(_ group: String, _ reading: MainBusy.Meter.Reading, _ long: [MainBusy.Meter.Pass], _ act: String? = nil) {
+        edit(group) { group in
+            let step = group.busy.count
+            group.busy.append(reading.busyMs)
+            group.longest = Swift.max(group.longest, reading.longestMs)
+            group.pass.append(reading.longestMs)
+            // A step without a long pass computed at most what its longest pass lasted.
+            group.passCpu.append(long.max { $0.ms < $1.ms }?.cpuMs ?? reading.longestMs)
+            group.long = Array((group.long + long.map { BenchPass(step: step, act: act, pass: $0) }).sorted { $0.pass.ms > $1.pass.ms }.prefix(Self.worstKept))
         }
     }
 
@@ -161,6 +188,9 @@ public final class BenchScenario {
                               skipped: measured ? nil : group.skipped ?? "no step ran",
                               busyMs: measured ? BenchStats.of(group.busy) : nil,
                               longestPassMs: measured ? (group.longest * 10).rounded() / 10 : nil,
+                              passMs: measured ? BenchStats.of(group.pass) : nil,
+                              passCpuMs: measured ? BenchStats.of(group.passCpu) : nil,
+                              worst: group.long.isEmpty ? nil : group.long,
                               bodies: index == 0 && RenderProbe.enabled ? bodies : nil,
                               series: group.series.isEmpty ? nil : group.series.mapValues(BenchStats.of),
                               values: index == 0 && !values.isEmpty ? values : nil)
@@ -213,7 +243,8 @@ public final class BenchRun {
         guard wants(name), !isDone else { return }
         if began.duration(to: .now) > .seconds(budget) {
             report.scenarios.append(BenchEntry(name: name, steps: 0, skipped: "out of time (\(Int(budget)) s)"))
-            return write()
+            write()
+            return
         }
         let scenario = BenchScenario(name: name)
         current = scenario
@@ -233,18 +264,26 @@ public final class BenchRun {
             report.scenarios += current.entries()
         }
         report.partial = outOfTime
-        write()
+        let isWritten = write()
         atEnd()
-        exit(outOfTime ? 3 : 0)
+        exit(Self.exitCode(isWritten: isWritten, outOfTime: outOfTime))
     }
 
-    private func write() {
+    /// A run without its report did not succeed (74: EX_IOERR). The writes in between may fail without ending the run.
+    nonisolated static func exitCode(isWritten: Bool, outOfTime: Bool) -> Int32 { !isWritten ? 74 : outOfTime ? 3 : 0 }
+
+    @discardableResult
+    private func write() -> Bool { Self.write(report, to: output) }
+
+    nonisolated static func write(_ report: BenchReport, to output: URL) -> Bool {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {
             try encoder.encode(report).write(to: output, options: .atomic)
+            return true
         } catch {
             FileHandle.standardError.write(Data("bench: the report was not written: \(error.localizedDescription)\n".utf8))
+            return false
         }
     }
 

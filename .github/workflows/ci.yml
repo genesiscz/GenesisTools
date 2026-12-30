@@ -73,16 +73,18 @@ jobs:
           # tree on two runners. 15m is set from the SLOW end plus margin, and still catches a
           # real stall, because a hang does not finish at any budget. Do not re-derive this
           # from one green run.
-          # ubuntu, measured again on 2026-12-29: 15 of 16 runs of #974 were killed at 5m. In run 52554473839 the
-          # four workers were busy to the end (1180 s of work in 2004 files, the largest file 26 s) and about 480
-          # files had not started, so a full run needs about 370 s. 7m is that plus about 50 s.
-          inc='{"os":"ubuntu-latest","testTimeout":7}'
+          # ubuntu, measured again on 2026-12-29: 15 of 16 runs of #974 were killed at 5m, and a full run was
+          # killed at 7m too (run 52621982887: 1553 s of work in 2161 files, the four workers busy to the end).
+          # The suite has outgrown one runner, so two of them share its files (`--shard`, scripts/test-args.ts):
+          # about 200 s each, and the few files of the serial phase run on the first one. When a part comes near
+          # its 7m, add a part and not a minute.
+          inc='{"os":"ubuntu-latest","testTimeout":7,"shard":1,"shards":2}, {"os":"ubuntu-latest","testTimeout":7,"shard":2,"shards":2}'
           win=false
           # A boolean input arrives as the string "true"/"false"; anything else is not a yes.
           if [ "$EVENT" = "workflow_dispatch" ] && [ "$DISPATCH_WINDOWS" = "true" ]; then win=true; fi
           labels_lc=$(printf '%s' "$PR_LABELS" | tr '[:upper:]' '[:lower:]')
           case "$labels_lc" in *'"windows"'*) win=true ;; esac
-          if [ "$win" = "true" ]; then inc="$inc, {\"os\":\"windows-latest\",\"testTimeout\":15}"; fi
+          if [ "$win" = "true" ]; then inc="$inc, {\"os\":\"windows-latest\",\"testTimeout\":15,\"shard\":1,\"shards\":1}"; fi
           echo "matrix={\"include\":[$inc]}" >> "$GITHUB_OUTPUT"
           echo "Selected matrix include: [$inc] (windows opted-in: $win)"
 
@@ -191,6 +193,7 @@ jobs:
           # vs 34371404874/34371445859; reverting the toon bump changed nothing).
           # A CI VM is discarded after the job, so there is no orphan to guard against.
           TEST_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TEST_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
           GENESIS_TOOLS_TEST_ALLOW_ORPHAN_WORKERS: "1"
           # DevDashboard ships its own runners (bun for the mobile units, WDIO for
           # the Appium specs, vitest for the cloud). bun's discovery swallows all
@@ -275,7 +278,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: discovery-logs-${{ runner.os }}
+          name: discovery-logs-${{ runner.os }}-${{ matrix.shard }}
           path: |
             install-${{ runner.os }}.log
             test-${{ runner.os }}.log

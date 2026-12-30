@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, renameSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { computeEdit, openProject } from "@app/recorder/lib/edit";
 import { exportAnswerSchema, exportArgv, type FaceRun, faceAnswer } from "@app/recorder/lib/library";
@@ -74,11 +74,20 @@ export function spansOf(project: EditProject): PreviewSpan[] {
     });
 }
 
-/** The played part around a proposal. A replay plays a stretch twice, and both belong to the part. */
-function partAround(proposal: Proposal, project: EditProject): EditProject {
-    const wanted = Math.max(0, proposal.atSec * 1e6 - AROUND_US);
-    const from = outputTimeOf(project, wanted) ?? 0;
-    const length = playedUs(project, wanted, proposal.toSec * 1e6 + AROUND_US);
+/**
+ * The played part around a proposal. A replay plays a stretch twice, and both belong to the part. When its lead-in was cut
+ * out, the part starts where the clip goes on after that cut.
+ */
+export function partAround({ atSec, toSec }: Pick<Proposal, "atSec" | "toSec">, project: EditProject): EditProject {
+    if (playedUs(project, atSec * 1e6, Math.max(toSec, atSec + 0.1) * 1e6) === 0) {
+        throw new Error("This stands in a part that was cut out of the clip, so nothing of it can be seen.");
+    }
+
+    const until = toSec * 1e6 + AROUND_US;
+    const wanted = Math.max(0, atSec * 1e6 - AROUND_US);
+    const next = Math.min(...project.clips.map(({ fromUs }) => fromUs).filter((fromUs) => fromUs > wanted));
+    const from = outputTimeOf(project, wanted) ?? outputTimeOf(project, next) ?? 0;
+    const length = playedUs(project, wanted, until);
     return partOf(project, from, Math.min(outputDurationUs(project), from + length));
 }
 
@@ -175,7 +184,9 @@ export async function renderPreview(
             throw new Error(answer.error ?? "the picture of the clip could not be drawn");
         }
 
-        // The player may still show the old file; a rename leaves it the one it opened.
+        // The player may still show the old file; a rename leaves it the one it opened. The old key goes first, so a run
+        // that ends before the new one is written never passes the new picture for the old edit.
+        rmSync(plan.saved, { force: true });
         renameSync(fresh, plan.movie);
         writeJsonFile(plan.saved, savedSchema, { version: 1, key: plan.key, spans: plan.spans });
     } finally {

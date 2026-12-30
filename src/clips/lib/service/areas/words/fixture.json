@@ -1,5 +1,7 @@
 {
     "methods": {
+        "words.settings.get": { "params": {}, "result": { "wholeStream": "button" } },
+        "words.settings.set": { "params": { "wholeStream": "by-itself" }, "result": { "wholeStream": "by-itself" } },
         "clip.words": {
             "params": { "clipId": "clip-1" },
             "result": {

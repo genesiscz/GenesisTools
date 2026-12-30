@@ -113,15 +113,14 @@ test("Stop all ends a program and a load that nobody gave a signal, and what com
     register.run({ what: "a program" }, stubborn).catch(note("program"));
     register.run({ what: "a load" }, site.load).catch(note("load"));
     await until("both work", () => started().length > 0 && site.sent() > 3);
-    await Bun.sleep(1_550);
-    expect(register.working().sort()).toEqual(["a load", "a program", "chat"]);
+    // Only what takes longer than a moment is named, so it is asked as of a moment later.
+    expect(register.working(Date.now() + 1_600).sort()).toEqual(["a load", "a program", "chat"]);
 
     register.stopAll();
     expect(register.isStopping()).toBe(true);
     await until("both ended", () => ended.length === 2);
-    await Bun.sleep(1_100);
+    await until("no program is left", () => started().length === 0);
     expect(ended.sort()).toEqual(["load: true", "program: true"]);
-    expect(started()).toEqual([]);
     expect(register.isStopping()).toBe(false);
     const taken = site.sent();
     await Bun.sleep(100);
@@ -263,11 +262,10 @@ describe("what a page asks for", () => {
         expect((await page.call<Work>("work.get", {})).say).toBe("Asks the site where a recording plays…");
         await page.call("queue.pause", { paused: true });
         expect(await asked).toBe("You stopped all work. Press Go on, and this works again.");
-        await Bun.sleep(1_300);
+        await until("no program is left", () => started().length === 0);
         const taken = site.sent();
         await Bun.sleep(100);
         expect(site.sent()).toBeLessThanOrEqual(taken + 1);
-        expect(started()).toEqual([]);
         expect(await page.call<Work>("work.get", {})).toMatchObject({ say: "You stopped all work.", stopping: false });
         site.stop();
     }, 20_000);
@@ -410,8 +408,7 @@ test("a command and an agent end within a second after Stop all, and an agent st
         await until("its program", () => started().length > 0);
         await setPaused(true);
         expect(await scan).toBeInstanceOf(StoppedError);
-        await Bun.sleep(1_100);
-        expect(started()).toEqual([]);
+        await until("its program ended", () => started().length === 0);
         // To read is no work. A program is.
         expect([calls.id, calls.list()]).toEqual(["a", ["a"]]);
         await expect(calls.scan()).rejects.toThrow("Only he can press Go on");

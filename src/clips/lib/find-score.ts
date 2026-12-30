@@ -258,7 +258,7 @@ function mergeHits(hits: readonly Hit[], toSec: number): Moment[] {
 
         return {
             fromSec: Math.max(0, Math.round(from)),
-            toSec: Math.min(Math.round(toSec), Math.round(to)),
+            toSec: Math.min(toSec, Math.round(to)),
             peakSec: Math.round(best.atSec + WINDOW_SEC / 2),
             kind: best.kind,
             score: Math.round(best.score * 10) / 10,

@@ -130,6 +130,10 @@ tools clips list
 
 ## The window
 
+The window and the scan are in staging, as Clicky and the widget: the app refuses them, and nothing builds the part `clips`,
+until the owner of a Mac turns the staged faces on (`bun scripts/native/staging.ts on`) and builds the part by its name
+(`tools macos permissions build --add-part clips`).
+
 ```bash
 tools clips open    # the Clips window of the installed GenesisTools.app; it starts the service it talks to
 ```

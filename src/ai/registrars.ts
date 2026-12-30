@@ -23,6 +23,7 @@ export const AI_REGISTRARS: LazyRegistrar[] = [
     },
     { names: ["cmux"], load: async () => (await import("./commands/cmux")).registerCmuxCommands },
     { names: ["config"], load: async () => (await import("./commands/config")).registerConfigCommands },
+    { names: ["consent"], load: async () => (await import("./commands/consent")).registerConsentCommands },
     { names: ["gate"], load: async () => (await import("./commands/gate")).registerGateCommands },
     { names: ["media"], load: async () => (await import("./commands/media")).registerMediaCommands },
     {
@@ -43,6 +44,7 @@ export const AI_REGISTRARS: LazyRegistrar[] = [
                 { registerAiUsageSessionsCommand },
                 { registerUsageDaemonCommands },
                 { registerAiUsageEventsCommand },
+                { registerAiUsageCallsCommand },
                 { registerAiUsageAlertsCommand },
                 { registerAiUsageAttributionCommands, registerAiUsageDriftCommand },
                 { registerAiUsageBudgetsCommands },
@@ -54,6 +56,7 @@ export const AI_REGISTRARS: LazyRegistrar[] = [
                 import("./commands/usage/sessions"),
                 import("./commands/usage/daemon"),
                 import("./commands/usage/events"),
+                import("./commands/usage/calls"),
                 import("./commands/usage/alerts"),
                 import("./commands/usage/attribution"),
                 import("./commands/usage/budgets"),
@@ -70,6 +73,7 @@ export const AI_REGISTRARS: LazyRegistrar[] = [
                 registerAiUsageSessionsCommand(usageCmd);
                 registerUsageDaemonCommands(usageCmd);
                 registerAiUsageEventsCommand(usageCmd);
+                registerAiUsageCallsCommand(usageCmd);
                 registerAiUsageAlertsCommand(usageCmd);
                 registerAiUsageBudgetsCommands(usageCmd);
                 registerAiUsageDigestCommand(usageCmd);

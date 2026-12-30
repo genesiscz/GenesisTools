@@ -138,7 +138,15 @@ export const LIVE_PREPARE: PrepareDeps = {
     },
     async titles(clip, signal) {
         const { movie, durationSec } = clip;
-        return (await makeTitles({ movie, clip, durationSec, door: () => openTitleDoor(), signal })).file;
+        const door = () =>
+            openTitleDoor({
+                use: "titles",
+                about: `It writes three hooks and a title for "${clip.title}".`,
+                counted: null,
+                asker: "background",
+                signal,
+            });
+        return (await makeTitles({ movie, clip, durationSec, door, signal })).file;
     },
     async preview(clip, atSec, signal) {
         const plan = await planPreview(clip);

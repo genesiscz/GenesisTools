@@ -22,9 +22,15 @@ public struct ToolColumn: View {
         if let open, let tool = table[open] {
             HStack(spacing: 0) {
                 ToolRail(table, open: open, context: context)
-                tool.page(context)
-                    .environment(\.toolList, listStands == .page ? tool.list?(context) : nil)
-                    .id(open)
+                // The sign answers at once. The page and the desk follow one pass after the other, and the ones of before stand
+                // until then.
+                SwapsInTurn(ToolShown(tool: open, isRead: context.isRead), place: ToolTurn.page, isAtOnce: !context.isRead) {
+                    if context.isRead {
+                        tool.page(context).environment(\.toolList, listStands == .page ? tool.list?(context) : nil)
+                    } else {
+                        ToolPage(open) { EmptyView() } chosen: { EmptyView() }
+                    }
+                }
                     .padding(.vertical, ToolLayout.edge)
                     .padding(.trailing, ToolLayout.edge)
                     .accessibilityElement(children: .contain)
@@ -35,6 +41,23 @@ public struct ToolColumn: View {
             ToolOverview(table, context: context)
         }
     }
+}
+
+/// What a page or a desk is made for. Another one is built anew, and nothing of the one before goes over to it.
+struct ToolShown: Hashable {
+    let tool: EditorToolID?
+    let isRead: Bool
+}
+
+/// Which part of an editor is built first.
+public enum ToolTurn {
+    static let page = 0, desk = 1
+    /// For the timeline of the window.
+    public static let timeline = 2
+    /// The parts of a page or a list that stand under its first ones.
+    public static let below = 3
+    /// What needs the whole page or list, such as a place to scroll to.
+    public static let whole = 4
 }
 
 /// The groups of the tools with the room between two of them.

@@ -34,7 +34,7 @@ package enum NativePreview {
     }
 }
 
-/// The widget and the feature settings face (Clicky, dictation and Focus run in it) are in staging. They run in the Preview bundles, and in the normal app only on a machine whose
+/// The widget, the feature settings face (Clicky, dictation and Focus run in it) and the Clips window are in staging. They run in the Preview bundles, and in the normal app only on a machine whose
 /// owner turned them on with `bun scripts/native/staging.ts on` (the defaults key below). A normal install never has it.
 package enum NativeStaging {
     static let defaultsKey = "GenesisToolsStagingFaces"
@@ -43,15 +43,19 @@ package enum NativeStaging {
     /// The feature settings face under both its names (`--clicky` is the old one).
     static let settingsFaces: Set<String> = ["--features", "--clicky"]
 
+    /// The Clips window. Its pictures and its bench are drawn off screen and end by themselves, so they run anywhere.
+    static let clipsFace = "--clips"
+
     /// Whether these arguments start a staged face this app may not run. The exceptions are the off-screen Settings
     /// runs, a snapshot (`--features --page <id> --snapshot <png>`, one page drawn, then exit) and a headless run
     /// (`--features --page <id> --headless`): neither starts Clicky nor Flow. The widget has no such mode, so
     /// `--widget --snapshot` is refused like any widget launch.
     /// `--snapshot` with no path after it is refused too: the face would read no snapshot path and start for real.
     static func refuses(_ arguments: [String], facesEnabled: Bool) -> Bool {
-        guard !facesEnabled, let face = arguments.first, face == "--widget" || settingsFaces.contains(face) else {
+        guard !facesEnabled, let face = arguments.first, face == "--widget" || face == clipsFace || settingsFaces.contains(face) else {
             return false
         }
+        if face == clipsFace { return snapshotPath(arguments) == nil && !arguments.contains("--bench") }
         // `--features --headless` (scripts/native/settings-v2.ts) is the same off-screen Settings without a picture.
         return !(settingsFaces.contains(face) && (snapshotPath(arguments) != nil || arguments.contains("--headless")))
     }

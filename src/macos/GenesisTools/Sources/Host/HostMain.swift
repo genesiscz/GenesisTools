@@ -50,7 +50,7 @@ package func runHost() -> Never {
         AppParts.run(face: firstArgument, Array(arguments.dropFirst()))
     }
 
-    // The widget and the feature settings face are in staging: the Preview bundles run them, and the normal app only after
+    // The widget, the feature settings face and the Clips window are in staging: the Preview bundles run them, and the normal app only after
     // `bun scripts/native/staging.ts on` on this machine (NativeStaging), so a normal install or `tools update` never does.
     if NativeStaging.refuses(arguments, facesEnabled: NativeStaging.facesEnabled) {
         FileHandle.standardError.write(Data(

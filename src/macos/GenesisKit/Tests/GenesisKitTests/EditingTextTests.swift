@@ -85,6 +85,9 @@ final class EditingTextTests: XCTestCase {
         XCTAssertEqual(InspectorNumberField.read("-60 %"), -60)
         XCTAssertEqual(InspectorNumberField.read("−100 %"), -100, "the minus that the words of a control write")
         XCTAssertNil(InspectorNumberField.read("auto"))
+        XCTAssertEqual(InspectorNumberField.read("2.5×"), 2.5)
+        XCTAssertNil(InspectorNumberField.read("1:30"), "two numbers are not one")
+        XCTAssertNil(InspectorNumberField.read("12 34"))
     }
 
     func testAColourGoesBothWays() {

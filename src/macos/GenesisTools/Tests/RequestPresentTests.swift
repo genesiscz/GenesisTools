@@ -16,7 +16,12 @@ final class RequestPresentTests: XCTestCase {
         let rows = try JSONSerialization.jsonObject(with: Data(contentsOf: fixtureURL)) as? [[String: Any]] ?? []
         let row = try XCTUnwrap(rows.first { $0["method"] as? String == "request.present" })
         let params = try XCTUnwrap(row["params"], "request.present: the fixture has no params")
-        return try JSONDecoder().decode(RequestPresentParams.self, from: JSONSerialization.data(withJSONObject: params))
+        var request = try JSONDecoder().decode(RequestPresentParams.self, from: JSONSerialization.data(withJSONObject: params))
+        // The fixture fills every field; a plain request says nothing about its own look.
+        request.footnote = nil
+        request.picture = nil
+        request.pictureAccent = nil
+        return request
     }
     func testAllGeneratedWireFixturesDecode() throws {
         let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.fixtureURL)) as? [[String: Any]])
@@ -65,6 +70,95 @@ final class RequestPresentTests: XCTestCase {
         model.onAllow = { _ in allows += 1 }
         model.allow(); model.allow(); model.deny()
         XCTAssertEqual(allows, 1)
+    }
+
+    /// The fixture's request with the words of `notice`, a question as the CLI sends it.
+    static func question(_ notice: [String: Any]) throws -> RequestPresentParams {
+        let rows = try JSONSerialization.jsonObject(with: Data(contentsOf: fixtureURL)) as? [[String: Any]] ?? []
+        var params = try XCTUnwrap(rows.first { $0["method"] as? String == "request.present" }?["params"] as? [String: Any])
+        for key in ["actions", "footnote", "picture", "pictureAccent"] { params[key] = nil }
+        params.merge(notice) { _, new in new }
+        let fixtureKind = (rows.first { $0["method"] as? String == "request.present" }?["params"] as? [String: Any])?["kind"]
+        params["kind"] = fixtureKind
+        return try JSONDecoder().decode(RequestPresentParams.self, from: JSONSerialization.data(withJSONObject: params))
+    }
+
+    private static let accountQuestion: [String: Any] = [
+        "id": "q1", "title": "Clips wants to use your Claude account", "reason": "It writes a script.",
+        "buttons": ["confirm": "Use it", "decline": "Not now"],
+        "rows": [["id": "acc_work", "title": "work", "ticked": true], ["id": "acc_side", "title": "personal", "ticked": false]],
+        "remember": [["id": "once", "title": "Just this once"], ["id": "2h", "title": "For 2 hours"]],
+    ]
+
+    func testAnAccountQuestionStartsWithItsTicksAndAnswersWithTheChosenTime() throws {
+        let panel = FakeRequestPanel()
+        let presenter = RequestPresenter(panel: panel, clock: ManualClock().clock, activate: {}, actionContext: FakeActions().context)
+        var results: [RequestPresentResult] = []
+        presenter.enqueue(try Self.question(Self.accountQuestion)) { results.append($0) }
+        let model = try XCTUnwrap(panel.shown.last)
+        XCTAssertEqual(model.selected, ["acc_work"], "a row with ticked false starts empty")
+        XCTAssertEqual(model.rememberChoices.map(\.title), ["Just this once", "For 2 hours"])
+        XCTAssertNil(model.summary)
+
+        model.setSelected(id: "acc_work", false)
+        XCTAssertEqual(model.summary, "Choose an account")
+        model.allow()
+        XCTAssertTrue(results.isEmpty, "with no tick there is nothing to use")
+
+        // The button was never pressed, so the model did not latch for real use; a fresh question answers.
+        presenter.end("q1", reason: "test")
+        results = []
+        presenter.enqueue(try Self.question(Self.accountQuestion)) { results.append($0) }
+        let again = try XCTUnwrap(panel.shown.last)
+        again.setSelected(id: "acc_side", true)
+        again.rememberIndex = 1
+        again.allow()
+        XCTAssertEqual(results.first?.picked, ["acc_work", "acc_side"])
+        XCTAssertEqual(results.first?.remember, "2h")
+    }
+
+    func testARequestThatSaysNothingAboutItsLookKeepsTheWindowAsItWas() throws {
+        let check = ApprovalCheck(id: "a", title: "A")
+        XCTAssertNil(check.dimmed)
+        XCTAssertTrue(check.isDimmed(selected: false), "an unticked row is dimmed, as before")
+        XCTAssertFalse(check.isDimmed(selected: true))
+
+        let model = RequestWindowContent.build(try Self.question(Self.accountQuestion))
+        XCTAssertEqual(model.checks.map(\.dimmed), [nil, nil])
+        XCTAssertEqual(model.footnote, "Use it answers for the ticked rows and Not now for none; the window itself saves and runs nothing else.")
+        XCTAssertNil(model.picture, "the app's own icon")
+        XCTAssertNil(model.pictureAccent)
+    }
+
+    func testARequestSaysWhichRowsCanBeUsedWhatTheTicksMeanAndItsPicture() throws {
+        var notice = Self.accountQuestion
+        notice["rows"] = [["id": "acc_work", "title": "work", "ticked": false, "available": false],
+                          ["id": "acc_side", "title": "personal", "ticked": false, "available": true]]
+        notice["footnote"] = ""
+        notice["picture"] = "person.crop.circle"
+        notice["pictureAccent"] = "sparkles"
+        let model = RequestWindowContent.build(try Self.question(notice))
+        XCTAssertEqual(model.checks.map { $0.isDimmed(selected: false) }, [true, false])
+        XCTAssertEqual(model.footnote, "")
+        XCTAssertEqual(model.picture, "person.crop.circle")
+        XCTAssertEqual(model.pictureAccent, "sparkles")
+
+        notice["footnote"] = "The ticked accounts are used in turn."
+        XCTAssertEqual(RequestWindowContent.build(try Self.question(notice)).footnote, "The ticked accounts are used in turn.")
+    }
+
+    func testAQuestionWithNoTickAtAllSaysSoAtOnceAndNotNowSendsNoTime() throws {
+        var notice = Self.accountQuestion
+        notice["rows"] = [["id": "acc_paid", "title": "paid key", "ticked": false]]
+        let panel = FakeRequestPanel()
+        let presenter = RequestPresenter(panel: panel, clock: ManualClock().clock, activate: {}, actionContext: FakeActions().context)
+        var results: [RequestPresentResult] = []
+        presenter.enqueue(try Self.question(notice)) { results.append($0) }
+        let model = try XCTUnwrap(panel.shown.last)
+        XCTAssertTrue(model.selected.isEmpty)
+        XCTAssertEqual(model.summary, "Choose an account")
+        model.deny()
+        XCTAssertNil(results.first?.remember)
     }
 
     func testGeneratedNullArmTakesOnlyNull() throws {

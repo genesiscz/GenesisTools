@@ -63,31 +63,36 @@ struct ShellView: View {
             if let recording = shell.recording, recording.isInFront {
                 MomentStage(shell: shell, model: recording, clip: layout.clip).frame(width: layout.stage, height: layout.size.height)
             } else if hasStage {
-                StagePane(shell: shell, clip: layout.clip, card: stageCard, keys: { card in
-                    if card.gone != nil {
-                        GoneKeys(shell: shell, card: card)
-                    } else if !card.isShown {
-                        UnmadeKeys(shell: shell, card: card)
-                    } else if shell.recording != nil {
-                        ClipKeys(shell: shell, card: card, width: layout.clip.width)
-                    } else if shell.place == .studio {
-                        StudioKeys(shell: shell)
-                    } else if shell.place == .posting, shell.pickedClip == nil, let post = shell.posting.card {
-                        PostKeys(shell: shell, post: post, width: layout.clip.width)
-                    } else if shell.place == .looks {
-                        TryKeys(shell: shell, card: card)
-                    } else if case .streamer = shell.place, shell.person?.tab == .moments {
-                        WalkKeys(shell: shell)
-                    } else { ClipKeys(shell: shell, card: card, width: layout.clip.width) }
-                }, over: {
-                    if shell.place == .looks, shell.recording == nil {
-                        if let movie = shell.looks.previewMovie { LoopingMovie(url: movie, middle: 0.5) }
-                        if shell.looks.tab == .effects { EffectOnStage(shell: shell, seen: shell.looks.seen) }
-                    }
-                })
-                .frame(width: layout.stage, height: layout.size.height)
+                // The way back from the editor builds the whole window. The page that a person goes back to comes first.
+                BuiltInTurn(place: 0) { stage(layout) } waiting: { stageCard.map { shell.choices.skin($0.reason, .room) } ?? shell.choices.skin(.window) }
+                    .frame(width: layout.stage, height: layout.size.height)
             } else if hasRoom { CompilationRoom(shell: shell, layout: layout) }
         }
+    }
+
+    private func stage(_ layout: ShellLayout) -> some View {
+        StagePane(shell: shell, clip: layout.clip, card: stageCard, keys: { card in
+            if card.gone != nil {
+                GoneKeys(shell: shell, card: card)
+            } else if !card.isShown {
+                UnmadeKeys(shell: shell, card: card)
+            } else if shell.recording != nil {
+                ClipKeys(shell: shell, card: card, width: layout.clip.width)
+            } else if shell.place == .studio {
+                StudioKeys(shell: shell)
+            } else if shell.place == .posting, shell.pickedClip == nil, let post = shell.posting.card {
+                PostKeys(shell: shell, post: post, width: layout.clip.width)
+            } else if shell.place == .looks {
+                TryKeys(shell: shell, card: card)
+            } else if case .streamer = shell.place, shell.person?.tab == .moments {
+                WalkKeys(shell: shell)
+            } else { ClipKeys(shell: shell, card: card, width: layout.clip.width) }
+        }, over: {
+            if shell.place == .looks, shell.recording == nil {
+                if let movie = shell.looks.previewMovie { LoopingMovie(url: movie, middle: 0.5) }
+                if shell.looks.tab == .effects { EffectOnStage(shell: shell, seen: shell.looks.seen) }
+            }
+        })
     }
 
     /// A video of clips has a room of its own at the right, in its own shape.

@@ -249,6 +249,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0156 | [A level for the viewers is worked out from single words, and a hand is saved](0156-a-level-is-worked-out-and-a-hand-is-saved.md) | Accepted | 2026-12-28 | The owner saw words that were hidden by themselves and wanted each of them on the timeline, and one setting for who may watch |
 | 0155 | [One Undo over a clip and its shapes](0155-one-undo-over-a-clip-and-its-shapes.md) | Accepted | 2026-12-28 | A clip opened from a wide video was edited upright, and a cut there had no step in the wide editor |
 | 0151 | [Notes and transitions are data in the edit](0151-notes-and-transitions-are-data-in-the-edit.md) | Accepted | 2026-12-28 | The owner showed the note he likes, and the editor could draw neither its bar nor its two sizes of letters |
+| 0164 | [A tool asks before it uses an AI account, and the yes holds for one kind of work](0164-a-tool-asks-before-it-uses-an-ai-account.md) | Accepted | 2026-12-30 | The owner wants to choose the account and how long his yes holds, and one yes for all work would cover five hours of reading |
 
 ## Agent hooks
 

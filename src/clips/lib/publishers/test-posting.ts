@@ -87,16 +87,25 @@ export interface SharedWorld {
 const readVault = (path: string): Record<string, string> =>
     existsSync(path) ? SafeJSON.parse(readFileSync(path, "utf8"), { strict: true }) : {};
 
-export function fakePosting(file: Partial<ClipFile> = {}, world?: SharedWorld, remote?: string): TestPosting {
+/** The part of an upload in the tests that play many posts: a film of two parts is then a few thousand bytes, not 20 MB. */
+export const SMALL_PART_BYTES = 1000;
+
+export function fakePosting(
+    file: Partial<ClipFile> = {},
+    world?: SharedWorld,
+    remote?: string,
+    /** Unset: the part sizes of the real sites. */
+    partBytes?: number
+): TestPosting {
     const sites = new FakeSites(remote);
     const mac = new FakeMac();
     const secrets = new Map<string, string>();
     const deps: PostingDeps = {
         publishers: [
-            createTikTok(sites.tiktokEndpoints),
+            createTikTok(sites.tiktokEndpoints, partBytes),
             createInstagram(sites.instagramEndpoints, 0),
-            createYouTube(sites.youtubeEndpoints),
-            createX(sites.xEndpoints, 0),
+            createYouTube(sites.youtubeEndpoints, partBytes),
+            createX(sites.xEndpoints, 0, partBytes),
             createManual(),
         ],
         http: async (ask) => {

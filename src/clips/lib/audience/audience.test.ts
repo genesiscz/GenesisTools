@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { openProject } from "@app/recorder/lib/edit";
 import { applyEdit } from "@app/recorder/lib/movie-client";
+import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import {
     type EditOp,
@@ -78,6 +79,7 @@ import { keepYourSound, yourSoundPath } from "./your-sounds";
 
 const FOLDER = mkdtempSync(join(tmpdir(), "clips-audience-"));
 const TONE = join(FOLDER, "tone.mp4");
+const before = env.tools.getHome();
 let count = 0;
 let movie = "";
 
@@ -109,11 +111,15 @@ beforeAll(async () => {
         ],
     });
 });
-afterAll(() => rmSync(FOLDER, { recursive: true, force: true }));
+afterAll(() => {
+    env.testing.set("GENESIS_TOOLS_HOME", before);
+    rmSync(FOLDER, { recursive: true, force: true });
+});
 
 beforeEach(() => {
-    process.env.GENESIS_TOOLS_HOME = join(FOLDER, `home-${count++}`);
-    const folder = join(process.env.GENESIS_TOOLS_HOME, "clip");
+    const home = join(FOLDER, `home-${count++}`);
+    env.testing.set("GENESIS_TOOLS_HOME", home);
+    const folder = join(home, "clip");
     mkdirSync(folder, { recursive: true });
     movie = join(folder, "movie.mp4");
     // Without ffmpeg there is no sound, and the tests that need none run all the same.

@@ -184,8 +184,11 @@ export class BrowseSources {
 
     /** The movie of one clip that the pointer rests on. */
     async play(site: BrowseSite, id: string, signal?: AbortSignal): Promise<string> {
-        const clip = this.shown.get(`${site}:${id}`) ?? (await this.providers[site].fetchClip(id, signal));
-        return this.urls.get(`${site} ${id}`, async () => (await this.providers[site].clipMedia({ clip, signal })).url);
+        // The site is asked about the clip only when no address of it is kept.
+        return this.urls.get(`${site} ${id}`, async () => {
+            const clip = this.shown.get(`${site}:${id}`) ?? (await this.providers[site].fetchClip(id, signal));
+            return (await this.providers[site].clipMedia({ clip, signal })).url;
+        });
     }
 
     /** The streams of a channel, newest first. Whether a site keeps one closed is asked for one at a time (`locked`). */

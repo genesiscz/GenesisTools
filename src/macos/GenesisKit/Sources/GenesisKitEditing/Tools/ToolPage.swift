@@ -37,7 +37,7 @@ public struct ToolPage<Ready: View, Chosen: View>: View {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 0) {
                         ToolExtra("head")
-                        chosen
+                        PartsInTurns(atOnce: 1, place: ToolTurn.below) { chosen }
                         if let list { list }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

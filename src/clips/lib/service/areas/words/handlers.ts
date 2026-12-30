@@ -5,11 +5,18 @@ import { onClip } from "../../../clip-line";
 import { looseWords } from "../../../loose-words";
 import { piecesOf } from "../../../pieces";
 import { correctWords, lineFix, replaceFix } from "../../../recorrect";
+import { setWholeStreamWords, wholeStreamWords } from "../../../settings";
 import { plainWarnings } from "../../plain-warnings";
 import type { clipsApi } from "../../protocol";
 import { type DoorParts, type Shape, shapeDoors } from "../../shape-doors";
 
-type WordsMethod = "clip.words" | "clip.words.loose" | "clip.words.set" | "clip.words.replace";
+type WordsMethod =
+    | "clip.words"
+    | "clip.words.loose"
+    | "clip.words.set"
+    | "clip.words.replace"
+    | "words.settings.get"
+    | "words.settings.set";
 
 export function wordsHandlers(parts: DoorParts): Pick<RpcHandlers<typeof clipsApi, object>, WordsMethod> {
     const { clipOf, changed } = parts;
@@ -35,6 +42,11 @@ export function wordsHandlers(parts: DoorParts): Pick<RpcHandlers<typeof clipsAp
     };
 
     return {
+        "words.settings.get": async () => ({ wholeStream: await wholeStreamWords() }),
+        "words.settings.set": async ({ wholeStream }) => {
+            await setWholeStreamWords(wholeStream);
+            return { wholeStream };
+        },
         "clip.words": ({ clipId }) => linesOf(clipOf(clipId).movie),
         "clip.words.loose": async ({ clipId, pauseSec }) => {
             const { movie, language } = clipOf(clipId);

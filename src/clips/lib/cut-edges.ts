@@ -183,7 +183,10 @@ export function snapCut({
     const spare = words && words.length > 0 && levels ? pauseCuts(levels) : [];
     // A reaction after the end counts only when it starts at once, so another loud part later is not swallowed.
     const calm = reactionEnd(toSec - REACTION_BEFORE_SEC, levels);
-    const wanted = calm > toSec - AFTER_REACTION_SEC ? calm + AFTER_REACTION_SEC : toSec;
+    const reacted = calm > toSec - AFTER_REACTION_SEC;
+    const wanted = reacted ? calm + AFTER_REACTION_SEC : toSec;
+    // No clean cut before the end of the reaction, as far as the range may reach it.
+    const heard = reacted && calm <= within.toSec ? calm : -Infinity;
     const startNear = {
         atSec: fromSec,
         from: Math.max(within.fromSec, fromSec - START.before),
@@ -191,7 +194,7 @@ export function snapCut({
     };
     const endNear = {
         atSec: wanted,
-        from: Math.max(wanted - END.before, fromSec + 1),
+        from: Math.max(wanted - END.before, fromSec + 1, heard),
         to: Math.min(within.toSec, wanted + END.after),
     };
     const found = best(cuts, (cut) => cut.startSec, startNear) ?? best(spare, (cut) => cut.startSec, startNear);

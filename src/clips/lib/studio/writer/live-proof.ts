@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
+import { askerHere } from "../../ai-uses";
 import { openDoor } from "../door";
 import { stillOfShot } from "../stills";
 import { listVideos, newVideo, readVideo } from "../store";
@@ -66,7 +67,11 @@ interface PairResult extends Judged {
 }
 
 async function pairs(folder: string, askVault: boolean, deps: WriterDeps) {
-    const door = await deps.openModel(null, { askAgain: askVault });
+    const door = await deps.openModel(null, {
+        askAgain: askVault,
+        about: "It measures the writer and the judge on made-up pairs.",
+        asker: askerHere(),
+    });
     const resultsPath = join(folder, "judge-set-results.json");
     // The pairs of a run that stopped are not asked again. Another folder measures anew.
     const results: PairResult[] = existsSync(resultsPath)
@@ -88,6 +93,7 @@ async function pairs(folder: string, askVault: boolean, deps: WriterDeps) {
         out.println(`  ${id}  ${judged.grade}`);
     }
 
+    await door.close?.();
     return {
         pairs: results.length,
         wrongSaysIt: results.filter(({ holds, grade }) => !holds && grade === "says-it").map(({ id }) => id),

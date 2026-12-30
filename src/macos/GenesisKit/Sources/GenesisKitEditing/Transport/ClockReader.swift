@@ -28,6 +28,7 @@ public final class ClockWatch<Value: Equatable> {
     private func look(_ asked: Int) {
         guard asked == turn, let read else { return }
         let now = withObservationTracking { read() } onChange: { [weak self] in
+            // lint-rules-ignore: the next look reads the value anew, so a change before that turn is seen there; one look a turn is wanted
             DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.look(asked) } }
         }
         guard value != now else { return }

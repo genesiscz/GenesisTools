@@ -24,6 +24,7 @@ import { readFacts, saveFacts } from "./facts";
 import { type LoadLonger, loadAhead, longerPiece, readAhead, takeAhead } from "./longer-movie";
 import { faceEditPath, transcriptPathFor } from "./paths";
 import { cutOps, edgeOps, joinOps, piecesOf, splitOps } from "./pieces";
+import { partAround } from "./preview";
 import { type Proposal, readProposals, saveProposals } from "./proposals";
 import { shiftedId, shiftTimes } from "./shift-times";
 import { followMove, moveInto, trimClip, trimOps, trimState } from "./trim";
@@ -33,6 +34,29 @@ const whole = (seconds: number): EditProject =>
 const applyOps = (project: EditProject, ops: readonly EditOp[]) =>
     ops.reduce((edit, op) => applyOp(edit, op, {}), project);
 const kept = (project: EditProject) => project.clips.map((part) => [part.fromUs / 1e6, part.toUs / 1e6]);
+
+describe("the part of a clip that a preview of one effect plays", () => {
+    const cut = applyOps(whole(30), [{ op: "cut", from: 10, to: 16 }]);
+
+    test("starts a second before the effect, on the clock of the movie", () => {
+        expect(kept(partAround({ atSec: 5, toSec: 7 }, cut))).toEqual([[4, 8]]);
+        expect(kept(partAround({ atSec: 9, toSec: 18 }, cut))).toEqual([
+            [8, 10],
+            [16, 19],
+        ]);
+    });
+
+    test("starts after the cut that took the second before it away, and not at the start of the clip", () => {
+        expect(kept(partAround({ atSec: 16.5, toSec: 18 }, cut))).toEqual([[16, 19]]);
+    });
+
+    test("is refused in words when nothing of the effect plays", () => {
+        expect(() => partAround({ atSec: 12, toSec: 14 }, cut)).toThrow(
+            "stands in a part that was cut out of the clip"
+        );
+        expect(() => partAround({ atSec: 12, toSec: 12 }, cut)).toThrow("cut out of the clip");
+    });
+});
 
 describe("the ends of a clip inside its movie", () => {
     test("go in and out again, and a cut in the middle stays", () => {

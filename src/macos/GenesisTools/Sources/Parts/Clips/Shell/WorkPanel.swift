@@ -205,7 +205,7 @@ private struct WorkFace: View {
         case "ask": "questionmark"
         case "clip.cut", "clip.movie", "clip.quality", "clip.ahead", "recording.open": "arrow.down"
         case "recording.measure", "clip.scan", "clip.point", "clip.pair": "eye.fill"
-        case "clip.transcribe": "mic.fill"
+        case "clip.transcribe", "recording.transcribe": "mic.fill"
         case "clip.titles", "clip.notes": "text.quote"
         case "clip.export", "clip.preview": "film.fill"
         case "publisher.connect": "key.fill"

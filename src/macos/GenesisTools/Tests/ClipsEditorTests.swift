@@ -7,6 +7,27 @@ import XCTest
 /// The page of one clip: its measures, its keys and the small pictures of its timeline.
 @MainActor
 final class ClipsEditorTests: ClipsWindowCase {
+    func testAWordThatMovedInAListOfTheSameLengthIsStillFound() {
+        XCTAssertEqual(SameWords.places(of: ["a", "b", "c", "d", "e"], in: ["a", "c", "d", "x", "e"]), [0...0, nil, 1...1, 2...2, 4...4])
+    }
+
+    func testThePointerOnTheVideoBarNeverGoesBackInTimeAndTheWeekEndsAtItsSides() {
+        let parts = [VideoBar.Part(id: "a", from: 0, seconds: 10, tint: .streamer(0)), VideoBar.Part(id: "b", from: 10, seconds: 10, tint: .streamer(1))]
+        let seconds = stride(from: 0.0, through: 203, by: 0.5).map { VideoBar.second(at: $0, parts: parts, scale: 10, gap: 3, seconds: 20) }
+        XCTAssertEqual(seconds, seconds.sorted())
+        XCTAssertEqual(VideoBar.second(at: 101.5, parts: parts, scale: 10, gap: 3, seconds: 20), 10, "between two parts stands the second one's start")
+        XCTAssertNil(WeekBoard.day(at: -5, width: 100))
+        XCTAssertEqual(WeekBoard.day(at: 0, width: 100), 0)
+        XCTAssertEqual(WeekBoard.day(at: 750, width: 100), 6)
+        XCTAssertNil(WeekBoard.day(at: 760, width: 100))
+    }
+
+    func testARuleThatOnlyAPersonCanCheckIsNotDone() {
+        XCTAssertEqual(ProgramRules.standing(["ok", "look"]), "1 to look at")
+        XCTAssertEqual(ProgramRules.standing(["look", "missing"]), "1 missing")
+        XCTAssertEqual(ProgramRules.standing(["ok"]), "All done")
+    }
+
     /// The arrow keys wait for the hands to rest; by then another clip can be open.
     func testArrowKeysOfOneClipDoNotMoveAnElementOfTheNext() async throws {
         let backend = try fixture(), model = try await openWindow(backend, clip: "the-bridge")

@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
@@ -24,7 +24,16 @@ import { linesOfTwin, oneShift, placeOnce, twinParts } from "./twin";
 import { findTwins, likelyUploads, type TwinDeps } from "./uploads";
 import { momentsOfWords, wordWindows } from "./word-moments";
 
-env.testing.set("GENESIS_TOOLS_HOME", mkdtempSync(join(tmpdir(), "clips-reader-")));
+const home = mkdtempSync(join(tmpdir(), "clips-reader-"));
+
+beforeAll(() => {
+    env.testing.set("GENESIS_TOOLS_HOME", home);
+});
+
+afterAll(() => {
+    env.testing.unset("GENESIS_TOOLS_HOME");
+    rmSync(home, { recursive: true, force: true });
+});
 
 /** Lines of invented talk, one every four seconds; `at` puts another text at a second. */
 function talk(durationSec: number, at: Record<number, string> = {}): TrackLine[] {
@@ -204,6 +213,33 @@ describe("the same evening on YouTube", () => {
         const named = video("named123456", "Sestřih", 6000);
         const { uploads } = await findTwins({ vod, levels: evening, named }, deps);
         expect(uploads.map(({ id }) => id)).toEqual(["whole123456", "named123456"]);
+    });
+
+    test("a named probe keeps what was known when it fails, and is no look for uploads", async () => {
+        let works = true;
+        let listed = 0;
+        const deps: TwinDeps = {
+            pages: async () => ["@streamer-a"],
+            list: async () => {
+                listed++;
+                return [];
+            },
+            hear: async ({ fromSec = 0, toSec = 2000 }) => {
+                if (!works) {
+                    throw new Error("no sound");
+                }
+
+                return louder(evening.slice(300 + fromSec, 300 + toSec));
+            },
+        };
+        const vod = { id: "kick-lost", streamer: "streamer-a", startedAt: "2026-12-23T19:00:00Z", durationSec: 6000 };
+        const named = video("named123456", "Sestřih", 2000);
+        const first = await findTwins({ vod, levels: evening, named }, deps);
+        works = false;
+        const second = await findTwins({ vod, levels: evening, named }, deps);
+        expect(second.uploads).toEqual(first.uploads);
+        await findTwins({ vod, levels: evening }, deps);
+        expect(listed).toBe(1);
     });
 });
 

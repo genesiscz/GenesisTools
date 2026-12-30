@@ -188,6 +188,24 @@ function subtitleLayers({ project }: Evidence, group: readonly CutLine[]): EditO
     });
 }
 
+/** The lines of a group in the runs in which they are seen, apart where a second or more lies between them. */
+function sightings(group: readonly CutLine[]): CutLine[][] {
+    const runs: Array<{ toSec: number; lines: CutLine[] }> = [];
+
+    for (const line of [...group].sort((a, b) => a.fromSec - b.fromSec)) {
+        const last = runs.at(-1);
+
+        if (last && line.fromSec - last.toSec < 1) {
+            last.toSec = Math.max(last.toSec, line.toSec);
+            last.lines.push(line);
+        } else {
+            runs.push({ toSec: line.toSec, lines: [line] });
+        }
+    }
+
+    return runs.map(({ lines }) => lines);
+}
+
 function repairOf(evidence: Evidence, group: readonly CutLine[], subtitles: boolean): Repair {
     const steady = steadyRepair(evidence);
     const lengthSec = evidence.project.source.durationUs / 1e6;
@@ -200,12 +218,17 @@ function repairOf(evidence: Evidence, group: readonly CutLine[], subtitles: bool
         return { say: "lays the whole subtitle lines over the cut ones", ops: subtitleLayers(evidence, group) };
     }
 
-    const from = Math.max(0, Math.min(...group.map((line) => line.fromSec)) - 0.5);
-    const to = Math.min(lengthSec, Math.max(...group.map((line) => line.toSec)) + 0.5);
-    const rect = around(group, { x: 0.006, y: 0.006 });
     return {
         say: "blurs what is left of the line",
-        ops: [{ op: "redact", from, to, rect, style: "blur", label: "cut line" }],
+        // One blur for each time that the line is there, so what stands between two sightings stays sharp.
+        ops: sightings(group).map((lines) => ({
+            op: "redact",
+            from: Math.max(0, Math.min(...lines.map((line) => line.fromSec)) - 0.5),
+            to: Math.min(lengthSec, Math.max(...lines.map((line) => line.toSec)) + 0.5),
+            rect: around(lines, { x: 0.006, y: 0.006 }),
+            style: "blur",
+            label: "cut line",
+        })),
     };
 }
 

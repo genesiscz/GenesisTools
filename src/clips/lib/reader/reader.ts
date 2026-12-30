@@ -123,6 +123,20 @@ const MOST_COMPARED = 40;
  * stop loses nothing and nobody pays twice.
  */
 export async function readRecordingWords(input: ReadInput): Promise<Reading> {
+    const opened: TitleDoor[] = [];
+    const open = async () => {
+        opened[0] ??= await input.door();
+        return opened[0];
+    };
+
+    try {
+        return await readWith(input, open);
+    } finally {
+        await opened[0]?.close?.();
+    }
+}
+
+async function readWith(input: ReadInput, open: () => Promise<TitleDoor>): Promise<Reading> {
     const { vodId, lines, signal } = input;
     const system = readSystem(input.language);
     const pieces = piecesOf(lines, input);
@@ -130,11 +144,6 @@ export async function readRecordingWords(input: ReadInput): Promise<Reading> {
     // What another set of rules found is not taken again. What it cost stays counted.
     const saved = kept && kept.rules !== READER_VERSION ? { ...kept, pieces: [], moments: null } : kept;
     const known = new Map((saved?.pieces ?? []).map((piece) => [piece.mark, piece]));
-    let door: TitleDoor | null = null;
-    const open = async () => {
-        door ??= await input.door();
-        return door;
-    };
     let state: Reading = {
         version: 1,
         rules: READER_VERSION,

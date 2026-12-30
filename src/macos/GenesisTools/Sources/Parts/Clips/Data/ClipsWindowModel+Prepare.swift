@@ -2,9 +2,11 @@ import Foundation
 
 // The preparation of clips from a recording or a folder, and the way to the text of a post.
 extension ClipsWindowModel {
-    /// The preparation to tell about: the one that runs, else the newest one that waits for a person.
+    /// The preparation to tell about: the one that runs, else the newest one when it did not end well, else one that waits for a yes.
     var prepareRun: ClipsPrepareRun? {
-        prepareRuns.first { $0.state == .running } ?? prepareRuns.first.flatMap { $0.state != .finished || $0.words != nil ? $0 : nil }
+        prepareRuns.first { $0.state == .running }
+            ?? prepareRuns.first.flatMap { $0.state != .finished || $0.words != nil ? $0 : nil }
+            ?? prepareRuns.first { $0.words != nil }
     }
 
     func heard(_ run: ClipsPrepareRun) {

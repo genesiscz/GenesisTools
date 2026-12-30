@@ -47,6 +47,8 @@ export const requestEventSchema = z.discriminatedUnion("type", [
         method: z.enum(["click", "touch-id", "password", "terminal"]),
         /** The rows the person left ticked (a request with `rows`); absent covers every row. */
         picked: z.array(z.string()).optional(),
+        /** The chosen "how long" (a request with `remember`). */
+        remember: z.string().optional(),
     }),
     // `reason`: why a surface settled it (not a person's note, not command output); missing in older journals.
     z.object({
@@ -134,6 +136,7 @@ function step(fold: Fold, entry: RequestEvent): void {
                 elevation: entry.elevation,
                 method: entry.method,
                 ...(entry.picked ? { picked: entry.picked } : {}),
+                ...(entry.remember ? { remember: entry.remember } : {}),
             };
             break;
         case "started":
@@ -263,7 +266,12 @@ export interface RequestJournal {
         id: string,
         status: "done" | "failed" | "declined" | "obsolete" | "unreachable",
         reason?: string | null,
-        detail?: { via?: string; method?: "click" | "terminal" | "touch-id" | "password"; picked?: string[] }
+        detail?: {
+            via?: string;
+            method?: "click" | "terminal" | "touch-id" | "password";
+            picked?: string[];
+            remember?: string;
+        }
     ): Promise<RequestOutcome>;
     withdraw(id: string): Promise<RequestOutcome>;
     /**
@@ -656,6 +664,7 @@ export function createRequestJournal(
                         elevation: null,
                         method: detail.method ?? "click",
                         ...(detail.picked ? { picked: detail.picked } : {}),
+                        ...(detail.remember ? { remember: detail.remember } : {}),
                     };
                     // An acceptance whose finish was lost is completed, never accepted a second time.
                     writeEvents(id, [

@@ -21,6 +21,8 @@ export interface RankedAccount {
     accountId: string;
     accountName: string;
     tier: RankTier;
+    /** Set when the account can do no work at all: its plan is gone, or its login is dead. Absent otherwise. */
+    unusable?: "plan" | "login";
     /** 100 minus the long window's percent (weekly; monthly for Grok). */
     longHeadroomPct: number;
     sessionHeadroomPct: number;
@@ -74,6 +76,7 @@ function rankOne(snapshot: AccountUsageSnapshot, sessions: number, now: number):
         return {
             ...base,
             tier: "no-data",
+            ...(snapshot.needsLogin ? { unusable: "login" as const } : {}),
             longHeadroomPct: 0,
             sessionHeadroomPct: 0,
             why: snapshot.needsLogin

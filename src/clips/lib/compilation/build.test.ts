@@ -29,7 +29,7 @@ import { JobQueue } from "../service/jobs";
 import { quietMac } from "../service/test-service";
 import { readyToPaint } from "../studio/paint/canvas";
 import { factsWith, speech } from "../test-facts";
-import { WorkAsks } from "./ask";
+import { WorkAsks, type WorkQuestion } from "./ask";
 import { type BuildRequest, buildCompilation, masterOf, movieOf, settled } from "./build";
 import { cardStill } from "./card-still";
 import { clipMovie } from "./clip-movie";
@@ -234,6 +234,31 @@ describe.skipIf(!here)("the build of a compilation", () => {
         expect(placeOf(id, "Look here")).toBeNull();
         expect(outputDurationUs(master(id).edit)).toBe(5e6);
         expect(b).not.toBe(c);
+    });
+
+    test("a yes over the socket goes with the lists that were on the screen", async () => {
+        const { id, entries } = newCompilation({ title: "Screen", format: "16x9", clipIds: ids });
+        const [a] = entries.map((entry) => entry.id);
+        await build(id);
+        byHand(id, free("Seen", 0.2, 1));
+        await changeCompilation(id, { op: "remove", entry: a });
+        const jobs = new JobQueue({ store: new JobStore(clipsDir("jobs")), mac: quietMac.read });
+        const handlers = compilationHandlers({
+            ...{ jobs, renderMovie: fakeRender, changed: () => undefined },
+            renderStill: async () => ({ width: 640, height: 360 }),
+        });
+        const press = (more: object) =>
+            (handlers["compilation.build"] as (params: object, context: object) => Promise<WorkQuestion>)(
+                { id, quality: "draft", ...more },
+                { signal, by: () => ({ kind: "person" as const, name: null, session: null }) }
+            );
+        const asked = await press({});
+        expect(asked).toMatchObject({ status: "confirm" });
+        expect(await press({ confirmed: true })).toMatchObject({ status: "confirm" });
+        expect(await press({ confirmed: true, seen: { lost: [], touched: [] } })).toMatchObject({ status: "confirm" });
+        const seen = { lost: asked.lost, touched: asked.touched };
+        expect(await press({ confirmed: true, seen })).toMatchObject({ status: "started" });
+        jobs.close();
     });
 
     test("a yes counts only for what the person saw, not for what they did while the parts were rendered", async () => {
@@ -628,6 +653,11 @@ describe("a clip in another shape", () => {
         const { id } = newCompilation({ title: "Strict", format: "16x9", clipIds: ids });
         const { path } = await exportCompilation({ id, deps, signal, atLeast: "every-app" });
         expect(path).toContain("/exports/every-app/");
+        // The renderer got the edit that silences the word, not only another name for the file.
+        const silenced = rendered.flatMap(({ edit }) =>
+            (edit.audio.lanes ?? []).flatMap((lane) => lane.mutedRanges ?? [])
+        );
+        expect(silenced.length).toBeGreaterThan(0);
     });
 
     test("a clip that is gone starts where the last one before it that plays has ended", async () => {

@@ -18,6 +18,11 @@ final class ReadingModel {
         case reads(ClipsJob?)
         case isDone
         case failed(ClipsFailure)
+        /// Nobody wrote his words down, and this Mac can, in about `workSec` seconds of work.
+        case unwritten(workSec: Double)
+        /// This Mac writes them down; nil until the service has named its job.
+        case writes(ClipsJob?)
+        case writeFailed(ClipsFailure)
     }
 
     private let vod: String
@@ -42,12 +47,52 @@ final class ReadingModel {
         if answer == nil { state = .asking }
         do {
             let read = try await backend.call(ClipsAPI.ReadRecording.self, .init(vodId: vod))
-            // His click was quicker than this answer.
+            // His click was quicker than this answer, or news of the job that writes the words.
             if case .reads = state { return }
+            if case .writes = state { return }
             take(read)
+            if read.words.from == nil, read.job?.isOpen != true { await askToWrite() }
         } catch {
             // Without an answer the page is as it was before there was a reader.
             if answer == nil { state = .nothing }
+        }
+    }
+
+    /// What writing the words down would take. A service that refuses (a video of YouTube) leaves the page as it was.
+    private func askToWrite() async {
+        guard backend.methods.contains(ClipsAPI.TranscribeRecording.name) else { return }
+        guard let plan = try? await backend.call(ClipsAPI.TranscribeRecording.self, .init(vodId: vod)),
+              plan.status == .confirm, let workSec = plan.workSec else { return }
+        // A job that runs already (the page was closed and opened again) shows as it runs, not as a key.
+        let jobs = (try? await backend.call(ClipsAPI.Jobs.self, .init()).jobs) ?? []
+        if case .writes = state { return }
+        if let running = jobs.first(where: { $0.isOpen && $0.kind == ClipsAPI.TranscribeRecording.name && $0.target.vodId == vod }) {
+            state = .writes(running)
+        } else {
+            state = .unwritten(workSec: workSec)
+        }
+    }
+
+    /// Only the key that stands beside the minutes calls this: the press is the yes.
+    func write() {
+        if case .writes = state { return }
+        HubMainBusy.measure("clips.reading.write")
+        state = .writes(nil)
+        Task {
+            do {
+                let span = HubPerf.begin("clips.reading.write", vod, awaits: true)
+                defer { span.end() }
+                let answer = try await backend.call(ClipsAPI.TranscribeRecording.self, .init(vodId: vod, confirmed: true))
+                // News of the job may have moved the page on already.
+                guard case .writes = state else { return }
+                if let job = answer.job, job.isOpen {
+                    state = .writes(job)
+                } else {
+                    isAsked = false
+                    state = .asking
+                    await ask()
+                }
+            } catch { state = .writeFailed(ClipsService.failure(error, of: ClipsAPI.TranscribeRecording.name)) }
         }
     }
 
@@ -67,6 +112,7 @@ final class ReadingModel {
 
     /// The reading as the service tells it. True when it is over and the moments have to be read again.
     func hear(_ job: ClipsJob) -> Bool {
+        if job.kind == ClipsAPI.TranscribeRecording.name, job.target.vodId == vod { return hearWriting(job) }
         guard job.kind == ClipsAPI.ReadRecording.name, job.target.vodId == vod else { return false }
         if job.isOpen {
             state = .reads(job)
@@ -79,6 +125,23 @@ final class ReadingModel {
             isAsked = true
             return false
         }
+        state = .asking
+        return true
+    }
+
+    /// True when the words are there now, or the job was stopped: the page asks again what it can offer.
+    private func hearWriting(_ job: ClipsJob) -> Bool {
+        if job.isOpen {
+            state = .writes(job)
+            return false
+        }
+        if job.state == .failed {
+            let told = PlainWords.failed(job)
+            state = .writeFailed(ClipsFailure(sentence: told.sentence, detail: told.detail ?? ""))
+            isAsked = true
+            return false
+        }
+        isAsked = false
         state = .asking
         return true
     }

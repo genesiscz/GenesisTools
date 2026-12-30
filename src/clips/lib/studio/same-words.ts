@@ -121,6 +121,15 @@ const SPOKEN_SIGNS = new Set([
     "je",
     "%",
 ]);
+/** The operators that have a name of their own. A hyphen has none: it is read as "to" and in other ways. */
+const OPERATORS: ReadonlyArray<ReadonlySet<string>> = [
+    new Set(["plus", "+"]),
+    new Set(["times", "krát"]),
+    new Set(["equals", "=", "rovná"]),
+    new Set(["lomeno"]),
+];
+const operatorsIn = (words: readonly string[]) =>
+    OPERATORS.flatMap((names, at) => (words.some((word) => names.has(word)) ? [at] : [])).join();
 /** One of them for the other one turns a sentence around, however alike they look. */
 const TURNING: Record<NumberLanguage, readonly string[]> = {
     en: "up down over under above below before after more less most least first last only all some many few with without into from to in out on off possible impossible".split(
@@ -287,7 +296,14 @@ function wordFault({ written, spoken }: Stretch, say: string, language: NumberLa
     const [read, heard] = [wordsOf(written), wordsOf(spoken)];
 
     if (isSign(read)) {
-        return isSign(heard) ? null : `The voice says more than is written: "${shown(spoken)}"`;
+        if (!isSign(heard)) {
+            return `The voice says more than is written: "${shown(spoken)}"`;
+        }
+
+        const [shownAs, saidAs] = [operatorsIn(read), operatorsIn(heard)];
+        return shownAs && saidAs && shownAs !== saidAs
+            ? `The voice says other words: "${read.join(" ")}" is written, and it says "${heard.join(" ")}"`
+            : null;
     }
 
     if (isSign(heard)) {

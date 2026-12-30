@@ -122,7 +122,6 @@ struct ParamControl: View {
                                          move: { handle.move(.number($0)) }, settle: { handle.settle(.number($0)) })
         number.stepsFrom = param.range.lowerBound
         number.shownTimes = param.unit == "percent" ? 100 : 1
-        number.isTyped = true
         return number
     }
 

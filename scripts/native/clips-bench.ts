@@ -7,7 +7,8 @@
  *   bun scripts/native/clips-bench.ts --out <dir> --app <GenesisTools.app> --compare <other GenesisTools.app>
  *
  * Without --app or --binary it starts the installed app through its launcher. With --compare the two sides run in turns,
- * so both meet the same load of the Mac, and the table shows the difference.
+ * so both meet the same load of the Mac, and the table shows the difference. "pass" is the longest single pass of the run
+ * loop of a step, which is the pause a person feels, and "pass cpu" is what the main thread computed in it.
  */
 import { existsSync, mkdirSync } from "node:fs";
 import { loadavg } from "node:os";
@@ -35,6 +36,9 @@ interface Entry {
     steps: number;
     skipped?: string;
     busyMs?: Stats;
+    /** The longest pass of the run loop of each step, and what the main thread computed in it. */
+    passMs?: Stats;
+    passCpuMs?: Stats;
     bodies?: Record<string, number>;
 }
 
@@ -62,6 +66,9 @@ interface Row {
     p95: number;
     max: number;
     over33: number;
+    passP50: number;
+    passMax: number;
+    passCpuP50: number;
     bodiesPerStep: number;
 }
 
@@ -157,6 +164,9 @@ function summarize(reports: Report[]): Map<string, Row | string> {
             p95: median(stats.map((stat) => stat.p95)),
             max: Math.max(...stats.map((stat) => stat.max)),
             over33: median(stats.map((stat) => stat.over33)),
+            passP50: median(measured.map((entry) => entry.passMs?.p50 ?? Number.NaN)),
+            passMax: Math.max(...measured.map((entry) => entry.passMs?.max ?? Number.NaN)),
+            passCpuP50: median(measured.map((entry) => entry.passCpuMs?.p50 ?? Number.NaN)),
             bodiesPerStep: entries[0]?.bodies ? median(bodies) : Number.NaN,
         });
     }
@@ -164,29 +174,38 @@ function summarize(reports: Report[]): Map<string, Row | string> {
     return rows;
 }
 
+/** A side that was built before the bench measured this has no number. */
+function shown(value: number): string {
+    return Number.isNaN(value) ? "" : value.toFixed(1);
+}
+
 export function table(here: Map<string, Row | string>, there?: Map<string, Row | string>): string {
-    const headers = ["scenario", "steps", "p50 ms", "p95 ms", "max ms", ">33", "bodies/step"];
+    const headers = [
+        "scenario",
+        "steps",
+        "p50 ms",
+        "p95 ms",
+        "max ms",
+        "pass p50",
+        "pass max",
+        "pass cpu",
+        "bodies/step",
+    ];
 
     if (there) {
-        headers.push("other p95", "p95 diff");
+        headers.push("other p50", "other pass p50", "other pass max");
     }
 
     const names = new Set([...here.keys(), ...(there?.keys() ?? [])]);
     const rows = [...names].map((name) => {
         const row = here.get(name) ?? "not run here";
         const other = there?.get(name);
-        const has = typeof other === "object";
-        const compared = there ? [has ? other.p95.toFixed(1) : (other ?? "-")] : [];
+        const compared =
+            typeof other === "object" ? [other.p50, other.passP50, other.passMax].map(shown) : [other ?? "-", "", ""];
 
         if (typeof row === "string") {
-            // The other side stands on its own; only the difference needs both.
-            return [
-                name,
-                row,
-                ...headers.slice(2, there ? -2 : undefined).map(() => ""),
-                ...compared,
-                ...(there ? ["-"] : []),
-            ];
+            // The other side stands on its own.
+            return [name, row, ...headers.slice(2, there ? -3 : undefined).map(() => ""), ...(there ? compared : [])];
         }
 
         const cells = [
@@ -195,18 +214,20 @@ export function table(here: Map<string, Row | string>, there?: Map<string, Row |
             row.p50.toFixed(1),
             row.p95.toFixed(1),
             row.max.toFixed(1),
-            String(row.over33),
-            Number.isNaN(row.bodiesPerStep) ? "" : row.bodiesPerStep.toFixed(1),
+            shown(row.passP50),
+            shown(row.passMax),
+            shown(row.passCpuP50),
+            shown(row.bodiesPerStep),
         ];
 
         if (there) {
-            cells.push(...compared, has ? (row.p95 - other.p95).toFixed(1) : "-");
+            cells.push(...compared);
         }
 
         return cells;
     });
 
-    return formatTable(rows, headers, { maxColWidth: 90, alignRight: [2, 3, 4, 5, 6, 7, 8] });
+    return formatTable(rows, headers, { maxColWidth: 90, alignRight: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11] });
 }
 
 async function main(options: Options): Promise<void> {

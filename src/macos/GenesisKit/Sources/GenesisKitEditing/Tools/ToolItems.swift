@@ -66,7 +66,7 @@ private struct ToolItemRow: View {
         let _ = RenderProbe.hit("kit.toolItemRow")
         let isDesk = place == .desk, isFull = isDesk && isOn, quiet = isFull ? ToolInk.ink.opacity(0.7) : skin.colors.dim
         HStack(spacing: 4) {
-            LiveButton(tooltip: nil, action: choose) {
+            LiveButton(tooltip: nil, pressable: true, action: choose) {
                 HStack(spacing: 12) {
                     if let time = item.time {
                         Text(verbatim: time).font(.system(size: 12.5, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(quiet).frame(minWidth: 40, alignment: .leading)

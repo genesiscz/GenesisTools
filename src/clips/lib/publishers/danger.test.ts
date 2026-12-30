@@ -9,6 +9,7 @@ import { clipDir, clipsDir } from "../paths";
 import { type JobRequest, JobStore } from "../service/job-store";
 import { type ClipsService, startClipsService } from "../service/service";
 import { asWindow } from "../service/test-service";
+import { stopOneJob } from "../work-desk";
 import { type DangerWorld, openWorld } from "./__fixtures__/danger-world";
 import { connectAccount } from "./accounts";
 import { markChangedPlans } from "./plan-check";
@@ -383,10 +384,38 @@ describe("who can send", () => {
         const cancel = client.call("post.cancel", { clipId: CLIP_ID, platform: "x", confirmed: true });
         await expect(cancel).rejects.toThrow("It is too late to cancel: the last part went to X, so it may be out.");
         await expect(client.call("job.cancel", { jobId: job.id })).rejects.toThrow("It is too late to stop it");
+        // The queue itself holds to it too, whoever asks it.
+        expect(service?.jobs.cancel(job.id)).toMatchObject({
+            state: "running",
+            message: expect.stringContaining("may have the post already"),
+        });
         hold.release();
         await until(() => saved()?.state === "published");
         expect(posting.sites.x.posts.length).toBe(1);
         client.close();
+    }, 30_000);
+
+    test("Stop from a terminal with no service: a post that may be out is not called cancelled", async () => {
+        await plan();
+        const record = saved();
+
+        if (!record) {
+            throw new Error("nothing is planned");
+        }
+
+        savePost({ ...record, state: "uploading", reach: "maybe" });
+        const store = new JobStore(clipsDir("jobs"));
+        const { job } = store.add({
+            kind: "post.due",
+            label: "due",
+            target: { clipId: CLIP_ID, url: "x" },
+            key: "due",
+            params: { clipId: CLIP_ID, platform: "x" },
+            by: { kind: "person", name: null, session: null },
+        });
+
+        await expect(stopOneJob(job.id)).rejects.toThrow("the site may have the post already");
+        expect(store.read(job.id)?.job.state).toBe("queued");
     }, 30_000);
 
     describe("a file is no click", () => {

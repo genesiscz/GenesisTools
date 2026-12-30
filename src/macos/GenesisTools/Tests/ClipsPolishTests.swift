@@ -134,6 +134,15 @@ final class ClipsPolishTests: ClipsWindowCase {
         XCTAssertEqual(ShellModel.savedPutOff(defaults), ["same:alice:alicetv"], "also after the window was closed")
     }
 
+    func testTheNewestPutOffQuestionIsNeverTheOneThatIsForgotten() async throws {
+        let (shell, _) = try await openShell([], more: asking([same], []))
+        let today = try XCTUnwrap(shell.today.value), old = (0..<60).map { "old:\($0)" }
+        shell.putOff = Set(old)
+        shell.work.defaults.set(old, forKey: "clips.asksPutOff")
+        shell.putOff(today.asks[0])
+        XCTAssertEqual(shell.work.defaults.stringArray(forKey: "clips.asksPutOff"), Array(old.dropFirst()) + [today.asks[0].key])
+    }
+
     /// Point 15: with fourteen kept clips the page said "You watch nobody yet".
     func testWithoutANewStreamTodayShowsWhatIsReadyToGoOut() async throws {
         let kept = ["a", "b"].map { raw($0) { $0["stage"] = "kept" } }

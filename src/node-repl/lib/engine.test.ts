@@ -985,12 +985,13 @@ it("a turn that failed early keeps its later output out of the next turn, and th
     const engine = new ReplEngine();
     try {
         const failed = await engine.run(
-            "setTimeout(() => { throw new Error('early') }, 10); await sleep(100); console.log('late-line'); 'turn1 done'",
+            "const nextBegan = new Promise((resolve) => { globalThis.begin = resolve }); setTimeout(() => { throw new Error('early') }, 10); await nextBegan; console.log('late-line'); 'turn1 done'",
             5000
         );
         expect(failed.ok).toBe(false);
         expect(failed.error).toContain("early");
-        const next = await engine.run("await sleep(250); 'turn2'", 5000);
+        // The late lines come while this turn runs, however slow the machine is.
+        const next = await engine.run("globalThis.begin(); await sleep(100); 'turn2'", 5000);
         expect(next.text).toBe("turn2");
         const after = await engine.run("'turn3'");
         expect(after.text).toContain("late-line");

@@ -198,6 +198,7 @@ export async function sendVideo({
     content,
     remote: first,
     io,
+    partBytes = CHUNK_BYTES,
 }: {
     context: PublisherContext;
     endpoints: YouTubeEndpoints;
@@ -205,6 +206,7 @@ export async function sendVideo({
     content: PostContent;
     remote: RemotePost;
     io: UploadIo;
+    partBytes?: number;
 }): Promise<void> {
     let remote = first;
 
@@ -227,7 +229,7 @@ export async function sendVideo({
                 : new PublisherError("The upload address is not known any more", "stop", "upload-url");
         }
 
-        const to = Math.min(sent + CHUNK_BYTES, clip.bytes);
+        const to = Math.min(sent + partBytes, clip.bytes);
         const isLast = !ask && to === clip.bytes;
 
         if (!ask) {

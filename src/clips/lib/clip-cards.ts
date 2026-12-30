@@ -164,10 +164,42 @@ function askedOf({ params }: SavedJob): unknown {
     return typeof asked === "object" && asked !== null && "source" in asked ? asked.source : params.words;
 }
 
-function isRunOf(saved: SavedJob, { source }: PrepareFile): boolean {
-    const { job } = saved;
-    const from = askedOf(saved);
-    return job.kind === "prepare" && (job.target.vodId === source.id || from === source.from || from === source.id);
+/**
+ * The open jobs that get clips ready, by what each was asked for and by its stream, so that a batch of clips reads the
+ * queue once. A clip gets its own run first, else the earliest run of its stream.
+ */
+export function openRuns(saved: readonly SavedJob[]) {
+    const open = saved.filter((item) => isOpen(item) && item.job.kind === "prepare");
+    const asked = new Map<unknown, number>();
+    const streams = new Map<unknown, number>();
+
+    for (const [at, item] of open.entries()) {
+        const from = askedOf(item);
+        const vod = item.job.target.vodId;
+
+        if (!asked.has(from)) {
+            asked.set(from, at);
+        }
+
+        if (vod !== undefined && !streams.has(vod)) {
+            streams.set(vod, at);
+        }
+    }
+
+    return (clipId: string, { source }: PrepareFile): { run: SavedJob; isOwn: boolean } | undefined => {
+        const own = asked.get(sourceOfClip(clipId));
+
+        if (own !== undefined) {
+            return { run: open[own], isOwn: true };
+        }
+
+        const first = Math.min(
+            streams.get(source.id) ?? Infinity,
+            asked.get(source.from) ?? Infinity,
+            asked.get(source.id) ?? Infinity
+        );
+        return first === Infinity ? undefined : { run: open[first], isOwn: false };
+    };
 }
 
 function makingOf({ job }: SavedJob, { steps }: PreparedClip): NonNullable<ClipCard["making"]> {
@@ -185,7 +217,8 @@ function makingOf({ job }: SavedJob, { steps }: PreparedClip): NonNullable<ClipC
 function stepOf(
     clipId: string,
     { file, moment }: MadeClip,
-    queue: QueueView
+    queue: QueueView,
+    runs: () => ReturnType<typeof openRuns>
 ): Pick<ClipCard, "step" | "details" | "making"> {
     const says = (step: string | null, details: string | null = null) => ({ step, details, making: null });
 
@@ -194,13 +227,12 @@ function stepOf(
     }
 
     // "Make it ready" on one clip is a run of its own, beside the one of its stream.
-    const isOwn = (saved: SavedJob) => saved.job.kind === "prepare" && askedOf(saved) === sourceOfClip(clipId);
-    const open = queue.saved().filter(isOpen);
-    const run = open.find(isOwn) ?? open.find((saved) => isRunOf(saved, file));
+    const found = runs()(clipId, file);
 
-    if (run) {
+    if (found) {
+        const { run, isOwn } = found;
         const wait = queue.waitOf(run.job.id);
-        const isNow = run.job.state === "running" && !wait && (isOwn(run) || run.job.target.clipId === clipId);
+        const isNow = run.job.state === "running" && !wait && (isOwn || run.job.target.clipId === clipId);
 
         if (!isNow) {
             return says(wait?.say ?? "It waits for its turn.");
@@ -254,7 +286,13 @@ const outOf = (posts: readonly PostRecord[]): ClipCard["out"] => {
         : undefined;
 };
 
-function cardOf(clip: Clip, prepared: MadeClip | undefined, posts: readonly PostRecord[], queue: QueueView): ClipCard {
+function cardOf(
+    clip: Clip,
+    prepared: MadeClip | undefined,
+    posts: readonly PostRecord[],
+    queue: QueueView,
+    runs: () => ReturnType<typeof openRuns>
+): ClipCard {
     const { movie } = clip;
     const gone = movieGone(clip);
     const draft = readDraft(clip.id);
@@ -293,7 +331,7 @@ function cardOf(clip: Clip, prepared: MadeClip | undefined, posts: readonly Post
         playsSec: spans && playedSec(spans),
         stage: stageOf(decision, posts),
         ready: !gone && (!prepared || isReadyClip(prepared.moment)),
-        ...(gone || !prepared ? { step: null, details: null, making: null } : stepOf(clip.id, prepared, queue)),
+        ...(gone || !prepared ? { step: null, details: null, making: null } : stepOf(clip.id, prepared, queue, runs)),
         atSec: clip.source.site === "file" ? null : clip.source.fromSec,
         recordingId: recordingOf(clip, prepared),
         origin: originOf(clip, chosenFor),
@@ -310,7 +348,8 @@ function cardOf(clip: Clip, prepared: MadeClip | undefined, posts: readonly Post
         previewIsNow: stage?.isNow ?? false,
         sound: soundOf(movie, stage),
         cover: shownCover(clip, clip.streamer ? readStreamerMemory(clip.streamer) : null),
-        ...heard,
+        // Only the emote: the marks of `heard` are on the clock of the clip's own movie.
+        ...(heard?.emote ? { emote: heard.emote } : {}),
         ...(marks ? { marks } : {}),
         ...(out ? { out } : {}),
         createdAt: clip.createdAt,
@@ -321,5 +360,7 @@ function cardOf(clip: Clip, prepared: MadeClip | undefined, posts: readonly Post
 export function clipCards(clips: readonly Clip[], queue: QueueView): ClipCard[] {
     const prepared = madeClips();
     const posts = Map.groupBy(listPosts(), (post) => post.clipId);
-    return clips.map((clip) => cardOf(clip, prepared.get(clip.id), posts.get(clip.id) ?? [], queue));
+    let found: ReturnType<typeof openRuns> | undefined;
+    const runs = () => (found ??= openRuns(queue.saved()));
+    return clips.map((clip) => cardOf(clip, prepared.get(clip.id), posts.get(clip.id) ?? [], queue, runs));
 }

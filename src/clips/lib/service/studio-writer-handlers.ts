@@ -2,6 +2,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { RpcError } from "@genesiscz/utils/rpc/errors";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { z } from "zod";
+import { askerOf, heldForLimit } from "../ai-uses";
 import { clipIdOf } from "../studio/build";
 import { readVideo, studioDir } from "../studio/store";
 import { judgeStudioVideo, type WriterDeps, writeVideo } from "../studio/writer/run";
@@ -34,15 +35,20 @@ export function studioWriterHandlers({
     changed: (notice: Changed) => void;
     deps: WriterDeps;
 }) {
-    jobs.handle("studio.write", writeParams, async (params, { signal, progress }) => {
-        const answer = await writeVideo({ ...params, signal, onStep: (message) => progress(null, message) }, deps);
+    jobs.handle("studio.write", writeParams, async (params, { signal, progress, by }) => {
+        const onStep = (message: string) => progress(null, message);
+        const answer = await writeVideo({ ...params, signal, asker: askerOf(by), onStep }, deps).catch((error) => {
+            throw heldForLimit(error, by);
+        });
         changed({ what: "studio", id: params.videoId });
         return kept(params.videoId, "writer-answer.json", answer);
     });
-    jobs.handle("studio.judge", judgeParams, async (params, { signal, progress }) => {
-        const answer = await judgeStudioVideo(
-            { ...params, signal, onSentence: (done, of) => progress(done / of, `Sentence ${done + 1} of ${of}`) },
-            deps
+    jobs.handle("studio.judge", judgeParams, async (params, { signal, progress, by }) => {
+        const onSentence = (done: number, of: number) => progress(done / of, `Sentence ${done + 1} of ${of}`);
+        const answer = await judgeStudioVideo({ ...params, signal, asker: askerOf(by), onSentence }, deps).catch(
+            (error) => {
+                throw heldForLimit(error, by);
+            }
         );
         changed({ what: "studio", id: params.videoId });
         return kept(params.videoId, "judge-answer.json", answer);

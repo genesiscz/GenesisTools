@@ -8,7 +8,15 @@ import { fetchWithCheckedRedirects, readResponseTextBounded } from "@genesiscz/u
 import { withScope } from "@genesiscz/utils/process/child-scope";
 import { chooseQuality } from "@genesiscz/utils/video/choose-quality";
 import { redactUrlQueries } from "@genesiscz/utils/video/process";
-import { fetchKickText, fetchKickVod, kickTimeSchema, parseKickTarget, retryAfterMs, siteOffset } from "../kick/api";
+import {
+    fetchKickClip,
+    fetchKickText,
+    fetchKickVod,
+    kickTimeSchema,
+    parseKickTarget,
+    retryAfterMs,
+    siteOffset,
+} from "../kick/api";
 import { firstStampSec, vodStartFromStamp } from "../kick/clock";
 import { fitVodStart, kickProvider, placeBySpan } from "../kick/provider";
 import { listTwitchVods, parseTwitchTarget } from "../twitch/api";
@@ -380,6 +388,31 @@ describe("Twitch clip pages", () => {
 
         try {
             await expect(list()).rejects.toThrow("failed integrity check");
+        } finally {
+            fake.mockRestore();
+        }
+    });
+});
+
+describe("a Kick clip whose VOD is gone", () => {
+    it("keeps the clip when the old call for its stream number fails", async () => {
+        const data = {
+            id: CLIP,
+            title: "kept",
+            playback_url: "https://clips.kick.com/a/playlist.m3u8",
+            duration: 30,
+            views_count: 3,
+            created_at: "2026-12-24T17:01:00.5Z",
+            channel: { username: "Desk", slug: "desk" },
+        };
+        let requests = 0;
+        const fake = spyOn(globalThis, "fetch").mockImplementation(
+            stubFetch(async () => (++requests === 1 ? Response.json({ data }) : new Response("no", { status: 500 })))
+        );
+
+        try {
+            expect(await fetchKickClip(CLIP)).toMatchObject({ id: CLIP, mediaUrl: data.playback_url });
+            expect(requests).toBe(2);
         } finally {
             fake.mockRestore();
         }

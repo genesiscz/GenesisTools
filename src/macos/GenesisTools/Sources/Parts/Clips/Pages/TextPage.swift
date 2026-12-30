@@ -288,13 +288,19 @@ private struct MadeByAI: View {
         // A site asks this by law, so an answer that nobody gave is never shown as "No".
         let answer = post.ai?.made ?? known?.made, made = answer == true, reason = post.ai?.reason ?? known?.reason
         HStack(spacing: 14) {
-            Toggle("Made by AI", isOn: Binding(get: { made }, set: { post.set(madeByAi: $0, reason: $0 ? reason : nil) })).toggleStyle(ClipsSwitch()).labelsHidden()
+            if answer == nil {
+                // A switch that stands off could only say "Yes" first, so without an answer both are asked for.
+                Button("Yes") { post.set(madeByAi: true, reason: reason) }.buttonStyle(.clipsKey()).fixedSize().accessibilityLabel("Made by AI: yes")
+                Button("No") { post.set(madeByAi: false, reason: nil) }.buttonStyle(.clipsKey()).fixedSize().accessibilityLabel("Made by AI: no")
+            } else {
+                Toggle("Made by AI", isOn: Binding(get: { made }, set: { post.set(madeByAi: $0, reason: $0 ? reason : nil) })).toggleStyle(ClipsSwitch()).labelsHidden()
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(answer == nil ? "Not known yet" : made ? "Yes" : "No").font(ClipsFont.name(14)).foregroundStyle(skin(.text))
                 if made {
                     TextField("What did it make?", text: Binding(get: { reason ?? "" }, set: { post.set(madeByAi: true, reason: $0) })).textFieldStyle(.plain).font(ClipsFont.read(12.5)).foregroundStyle(skin(.text))
                 } else {
-                    Text(verbatim: reason ?? (answer == nil ? "Switch it on when AI made the picture or the voice." : "The app found nothing in it that AI made.")).font(ClipsFont.read(12.5)).foregroundStyle(skin(.second)).lineLimit(2)
+                    Text(verbatim: reason ?? (answer == nil ? "Did AI make the picture or the voice?" : "The app found nothing in it that AI made.")).font(ClipsFont.read(12.5)).foregroundStyle(skin(.second)).lineLimit(2)
                 }
             }
             Spacer(minLength: 0)

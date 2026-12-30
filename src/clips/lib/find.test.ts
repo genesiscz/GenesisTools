@@ -167,6 +167,9 @@ describe("find moments", () => {
         expect(wordMatcher().kindsOf("tyvole", [])).toEqual(["shock"]);
         expect(wordMatcher({}, ["ty vole"]).kindsOf("ty vole", [])).toEqual([]);
         expect(wordMatcher().kindsOf("can somebody clip it", [])).toEqual(["clip"]);
+        const own = { laugh: ["x.d cool"] };
+        expect(wordMatcher(own).kindsOf("x.d cool", [])).toContain("laugh");
+        expect(wordMatcher(own, ["x.d cool"]).kindsOf("x.d cool", [])).not.toContain("laugh");
     });
 
     test("a kept candidate stays when the search runs again", () => {
@@ -641,6 +644,12 @@ describe("the edges of a proposed moment", () => {
         expect(momentsOfHeatmap({ spans, ...range }).map(({ toSec }) => toSec)).toEqual([10.6]);
         const captions = { marks: [5], lines: [], language: "cs" };
         expect(momentsOfCaptions({ captions, loudness: null, ...range }).map(({ toSec }) => toSec)).toEqual([10.6]);
+    });
+
+    test("a moment from the chat and the sound ends inside what was searched", () => {
+        const found = run([...calmChat(3600), ...burst(3590, 14, ["laugh"])], 3600.6);
+        expect(found.length).toBeGreaterThan(0);
+        expect(Math.max(...found.map(({ toSec }) => toSec))).toBeLessThanOrEqual(3600.6);
     });
 
     test("of two laughs close together the stronger one gives the second and the words", () => {

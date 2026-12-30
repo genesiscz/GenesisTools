@@ -67,6 +67,32 @@ final class EditingToolTests: XCTestCase {
         }
     }
 
+    /// A row rests until a hover event reaches it. A list that came under a still pointer sends none, and the press must act all the same.
+    func testOnePressChoosesARowThatRests() throws {
+        let refs = ["one", "two", "three"].map { ItemRef(kind: "join", id: $0) }
+        var chosen: [ItemRef?] = []
+        let context = ToolContext(editPath: "/tmp/alice/edit.json", clock: Clock(), choose: { chosen.append($0) }, open: { _ in })
+        let list = ToolItems(.cut, title: "All 3 joins", items: refs.map { ToolItem($0, title: $0.id, time: "0:12", note: nil) }, context: context)
+        let host = NSHostingView(rootView: list.frame(width: 300, height: 200, alignment: .top))
+        // No title bar: a window that has one and is not the key window keeps the first press for itself.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.level = NSWindow.Level(rawValue: -1000)
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.close() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        for y in stride(from: CGFloat(195), to: 0, by: -10) {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: 150, y: y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertEqual(Set(chosen), Set(refs.map(Optional.some)), "every row takes a press")
+    }
+
     func testTheSignsStandCloserInALowWindow() {
         XCTAssertEqual(ToolGroups.pitch(room: 800, tools: 14, groups: 5, between: 41...66), 54)
         XCTAssertEqual(ToolGroups.pitch(room: 400, tools: 14, groups: 5, between: 41...66), 41, "closer is not readable, so it scrolls")

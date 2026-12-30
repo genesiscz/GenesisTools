@@ -1,9 +1,10 @@
 import { openProject } from "@app/recorder/lib/edit";
+import type { EditProject } from "@genesiscz/utils/recording-editor/project";
 import { gainFor, whyKept } from "../export-loudness";
 import { factsOf, readFacts } from "../facts";
 import { movieLoudness, soundLevels } from "../loudness";
 import { exportLoudness } from "../settings";
-import { type AskedRange, clipSecondAt, playedRange, playsAt } from "./clock";
+import { type AskedRange, clipSecondAt, piecesOf, playedRange, playsAt } from "./clock";
 import { inProof } from "./frames";
 import type { LookInput } from "./looks";
 import { proofOf } from "./proof";
@@ -125,6 +126,34 @@ export function quietParts(levels: readonly number[], windowSec: number): QuietP
     return parts.filter((part) => part.to - part.from >= MIN_QUIET_SEC);
 }
 
+/**
+ * The seconds of the clip that play between two seconds of the result, in the order in which they play. A cut or a replay
+ * between them makes two stretches: the two ends alone would name words that nobody hears, or none at all.
+ */
+export function clipStretches(project: EditProject, fromSec: number, toSec: number): QuietPart[] {
+    const found: QuietPart[] = [];
+
+    for (const { piece, fromSec: start, toSec: end } of piecesOf(project)) {
+        const [a, b] = [Math.max(fromSec, start), Math.min(toSec, end)];
+
+        if (b <= a) {
+            continue;
+        }
+
+        const at = (sec: number) => round(piece.fromUs / 1e6 + (sec - start) * piece.speed);
+        const [from, to] = [at(a), at(b)];
+        const last = found.at(-1);
+
+        if (last && Math.abs(from - last.to) <= 0.01) {
+            last.to = to;
+        } else {
+            found.push({ from, to });
+        }
+    }
+
+    return found;
+}
+
 export interface SoundReport {
     from: number;
     to: number;
@@ -157,8 +186,11 @@ export async function soundOf(input: LookInput & AskedRange): Promise<SoundRepor
     const rows = Array.from({ length: Math.ceil(levels.length / perRow) }, (_, row) => {
         const part = levels.slice(row * perRow, (row + 1) * perRow);
         const from = at(row * perRow);
-        const to = clipSecondAt(edit, Math.min(range.toSec - 0.001, range.fromSec + (row + 1) * ROW_SEC));
-        return `${String(from).padStart(6)} s  ${bars(part).padEnd(perRow)}  ${wordsIn(from, to).join(" ")}`.trimEnd();
+        const end = Math.min(range.toSec - 0.001, range.fromSec + (row + 1) * ROW_SEC);
+        const words = clipStretches(edit, range.fromSec + row * ROW_SEC, end).flatMap((heard) =>
+            wordsIn(heard.from, heard.to)
+        );
+        return `${String(from).padStart(6)} s  ${bars(part).padEnd(perRow)}  ${words.join(" ")}`.trimEnd();
     });
     const heardAs = await movieLoudness(proof.movie, signal);
     const evens = whyKept(clip, await exportLoudness()) === null;
@@ -179,10 +211,9 @@ export async function soundOf(input: LookInput & AskedRange): Promise<SoundRepor
             ? { ...heardAs, exported: evens ? round(heardAs.lufs + gainFor(heardAs.lufs)) : heardAs.lufs }
             : null,
         loudest,
-        quiet: quietParts(levels, WINDOW_SEC).map((part) => ({
-            from: at(Math.round(part.from / WINDOW_SEC)),
-            to: clipSecondAt(edit, Math.min(range.toSec - 0.001, range.fromSec + part.to)),
-        })),
+        quiet: quietParts(levels, WINDOW_SEC).flatMap((part) =>
+            clipStretches(edit, range.fromSec + part.from, Math.min(range.toSec - 0.001, range.fromSec + part.to))
+        ),
         heard,
         renderSec: proof.renderSec,
     };

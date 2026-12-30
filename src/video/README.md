@@ -582,7 +582,8 @@ every ten seconds: ffmpeg asks for the next part ahead of time, and with byte ra
 each new file, with exit 0 and the right length in the header. It changes nothing.
 `clips repair <dir>` loads each of those clips again beside the old
 file and puts the new one in its place only when it is whole and not shorter; a clip that the site no longer has keeps its
-old file and is named.
+old file and is named. Kick itself has only the first part of a few clips. The repair says so and writes it into the
+manifest (`siteSec`), and from then on the check counts such a file as whole.
 
 **VOD cuts.** `vods <channel>` lists the streams and their VOD access (Kick's word; Twitch's list does not say, so
 `unknown`). `download-vod [vod]` cuts the VOD (a VOD URL or id) with `ffmpeg -ss … -t … -c copy` into

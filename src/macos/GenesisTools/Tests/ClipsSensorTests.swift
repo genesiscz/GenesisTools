@@ -4,6 +4,12 @@ import XCTest
 
 /// The rules of the clips' sensors, on made-up pictures. The models themselves are Apple's and are not tested here.
 final class ClipsSensorTests: XCTestCase {
+    func testAfterAGapInTheMovieTheNextFrameWaitsOneStepAgain() {
+        XCTAssertEqual(FrameSampler.after(1, taken: 1.01, step: 0.5), 1.5, accuracy: 1e-9, "the grid stays")
+        XCTAssertEqual(FrameSampler.after(1, taken: 3.2, step: 0.5), 3.7, accuracy: 1e-9)
+        XCTAssertEqual(FrameSampler.after(1, taken: 1.5, step: 0.5), 2, accuracy: 1e-9)
+    }
+
     private let width = 320, height = 180
     private let window = CGRect(x: 0.75, y: 0, width: 0.25, height: 0.3)
 

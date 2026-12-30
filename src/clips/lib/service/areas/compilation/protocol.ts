@@ -164,6 +164,11 @@ const buildAnswer = z.discriminatedUnion("status", [
 const one = z.object({ id }).strict();
 /** The person read what is lost. An agent must not send it. */
 const confirmed = z.literal(true).optional();
+/** The two lists of the question that he answered with `confirmed`. A yes without them is asked again. */
+const seen = z
+    .object({ lost: z.array(z.string()), touched: z.array(z.string()) })
+    .strict()
+    .optional();
 
 export const compilationMethods = [
     defineMethod({
@@ -230,14 +235,14 @@ export const compilationMethods = [
     }),
     defineMethod({
         name: "compilation.build",
-        params: z.object({ id, quality, confirmed }).strict(),
+        params: z.object({ id, quality, confirmed, seen }).strict(),
         result: buildAnswer,
         doc: "Renders the clips that changed, joins all of them to the film under the edit, and lays the notes, the transitions, the cards and the music into the edit over it. `path` is that film, without them: compilation.export makes the file that has them. When something that a person did in the editor would be lost, it asks first and does nothing.",
         effect: "reversible",
     }),
     defineMethod({
         name: "compilation.export",
-        params: z.object({ id, confirmed }).strict(),
+        params: z.object({ id, confirmed, seen }).strict(),
         result: buildAnswer,
         doc: "Makes the finished file: what is missing in full quality, joined, with everything on it drawn once. The job's result names the file.",
         effect: "reversible",

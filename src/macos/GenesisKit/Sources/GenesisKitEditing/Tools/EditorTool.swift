@@ -28,6 +28,9 @@ public struct ToolContext {
     /// Opens a tool; nil goes back to the list of all tools.
     public let open: (EditorToolID?) -> Void
 
+    /// False while the edit is still read. A page has its name alone until then: every other word on it would be a guess.
+    public var isRead: Bool { !editPath.isEmpty }
+
     /// A view that reads it draws again with each picture of a playing movie, so a page reads it in its actions and in a
     /// small view of its own, and never in its body.
     public var playheadUs: Int64 { clock.outUs }

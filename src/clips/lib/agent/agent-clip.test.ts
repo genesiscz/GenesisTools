@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -14,7 +14,7 @@ import { readPostChoice } from "../post-choice";
 import { closeness, factsWith, HEAD, heads, SOURCE, speech, WEBCAM } from "../test-facts";
 import { drawnTexts } from "./checks/evidence";
 import { saveCheck } from "./checks/saved";
-import { finishClip } from "./finish";
+import { finishClip, putExport } from "./finish";
 import { type ClipHandle, clipHandle } from "./handle";
 import { shownIn, viewsAt } from "./views";
 
@@ -348,6 +348,20 @@ describe("an agent changes a clip", () => {
         );
         await clip.words.fix(2, "Ani já ne.");
         expect(await clip.words({ from: 7.5 })).toEqual([{ n: 2, from: 8, to: 10, text: "Ani já ne.", fixed: true }]);
+    });
+});
+
+describe("an export that cannot write its caption", () => {
+    it("leaves no movie that would refuse the next try", () => {
+        const folder = mkdtempSync(join(tmpdir(), "clips-pair-"));
+        const [made, target] = [join(folder, "made.mp4"), join(folder, "out.mp4")];
+        writeFileSync(made, "movie");
+        const words = join(folder, "out.txt");
+        writeFileSync(words, "a person's own words");
+        const put = () => putExport({ made, target, words, caption: "new", replace: false });
+        expect(put).toThrow("EEXIST");
+        expect(existsSync(target)).toBe(false);
+        expect(readFileSync(words, "utf8")).toBe("a person's own words");
     });
 });
 

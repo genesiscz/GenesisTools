@@ -99,6 +99,12 @@ enum ProgramRules {
     /// What src/clips/lib/rules-check.ts asks for a programme.
     static let demands: Set<String> = ["platform", "screen", "hashtag", "mention", "bio", "submit"]
 
+    /// What the head of a programme's card says. A rule that only a person can check is not done.
+    static func standing(_ statuses: [String]) -> String {
+        let missing = statuses.count { $0 == "missing" }, open = statuses.count { $0 != "ok" && $0 != "missing" }
+        return missing > 0 ? "\(missing) missing" : open > 0 ? "\(open) to look at" : "All done"
+    }
+
     static func own(_ site: PublishModel.Site) -> [ClipsCheck.Finding]? { site.preview.value?.findings.filter { demands.contains($0.rule) } }
 
     /// The rules that stand the same at every site that is switched on.
@@ -142,7 +148,7 @@ private struct ProgramCard: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(verbatim: "What \(program) asks for").font(ClipsFont.name(14.5)).foregroundStyle(skin(.text))
                 Spacer(minLength: 8)
-                Text(verbatim: missing == 0 ? "All done" : "\(missing) missing").font(ClipsFont.name(12)).foregroundStyle(missing == 0 ? skin(.second) : skin(.warning))
+                Text(verbatim: ProgramRules.standing(rules.map(\.status))).font(ClipsFont.name(12)).foregroundStyle(missing == 0 ? skin(.second) : skin(.warning))
             }
             ForEach(Array(rules.enumerated()), id: \.offset) { RuleRow(finding: $1) }
         }

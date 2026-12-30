@@ -269,6 +269,7 @@ export async function startGenesisToolsService(
                     via: outcome.via,
                     method: outcome.method,
                     picked: outcome.picked,
+                    remember: outcome.remember,
                 });
             }
 

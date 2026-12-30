@@ -3,7 +3,7 @@ import { runDuePosts } from "../plan-run";
 import { type PostRequest, previewPost } from "../post-preview";
 import { postLockPath, readPost } from "../post-record";
 import { startPost } from "../posting";
-import { CLIP_ID, fakePosting, type TestPosting } from "../test-posting";
+import { CLIP_ID, fakePosting, SMALL_PART_BYTES, type TestPosting } from "../test-posting";
 import { openAccount, SITES, type WireSite } from "./matrix-cell";
 
 const HOUR = 3_600_000;
@@ -30,7 +30,7 @@ export interface Swept {
  * The caller holds an empty test home.
  */
 export async function sweep(site: WireSite, kills: readonly Kill[]): Promise<Swept> {
-    const posting = fakePosting();
+    const posting = fakePosting({}, undefined, undefined, SMALL_PART_BYTES);
 
     try {
         const asked = await openAccount(posting, site);

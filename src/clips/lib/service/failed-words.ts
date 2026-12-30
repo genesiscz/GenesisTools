@@ -8,6 +8,7 @@ const JOB_FAILED: Readonly<Record<JobKind, string>> = {
     "recording.measure": "The recording could not be looked through.",
     "recording.chat": "The chat could not be loaded.",
     "recording.read": "The words of the recording could not be read.",
+    "recording.transcribe": "The recording could not be written down.",
     prepare: "The clips could not be made.",
     "clip.add": "The clip could not be added.",
     "browse.take": "What you chose could not be taken.",

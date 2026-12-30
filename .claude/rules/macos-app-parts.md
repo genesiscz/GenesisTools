@@ -50,5 +50,8 @@ links (`Parts.swift`) and calls `runHost()`.
   the rebuild's `windowFaceKind` reads the same entry. permissions.test.ts fails when that file, the declarations and the
   Parts.swift registrations drift apart. Staging (`NativeStaging`) and `LinkRelay.mayRunAgain` still name their few
   faces in code: a new face touches them only to ship behind staging or to run itself again behind a fresh relay.
+- A part that is not out yet (the widget, Clicky, Clips) has `staging: true` in parts.ts and its face in
+  `NativeStaging`. While the owner of a Mac has not run `bun scripts/native/staging.ts on`, the app refuses the face and
+  no launcher builds the part. It comes into a build only by name (`--add-part`, `--parts`) or because it is installed.
 - Moving a part to another repository: its folder, its plug-in line in Parts.swift and its row in both tables. What it
   uses from the host and the kit must then be `public`, because `package` access stops at the package border.

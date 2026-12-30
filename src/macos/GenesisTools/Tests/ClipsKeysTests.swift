@@ -216,7 +216,7 @@ final class ClipsKeysTests: ClipsWindowCase {
     /// Every slider of the pages that are this window's own.
     func testEveryInspectorSliderOfTheClipsPagesHasANumber() async throws {
         let (model, _, text) = try await openText()
-        var without: Set<String> = [], typed = 0
+        var without: Set<String> = [], typed = 0, counted = 0
         defer { SliderAudit.saw = nil }
         func walk(_ name: String) {
             SliderAudit.saw = { number, range in
@@ -226,7 +226,12 @@ final class ClipsKeysTests: ClipsWindowCase {
             let host = NSHostingView(rootView: page.frame(width: 380, height: 4000))
             host.frame = CGRect(x: 0, y: 0, width: 380, height: 4000)
             host.layoutSubtreeIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            // The sections under the edge come pass by pass. With a limit: without one this loop stood still for eight minutes.
+            for _ in 0..<150 {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                if BuildTurns.shared.isDone { break }
+            }
+            XCTAssertTrue(BuildTurns.shared.isDone, "the page of \(name) is not whole after 3 s")
         }
         for tool in [EditorToolID.clip, .layout, .words, .captions, .notes, .effects, .check] {
             model.tool = tool
@@ -234,8 +239,15 @@ final class ClipsKeysTests: ClipsWindowCase {
         }
         for proposal in model.proposals {
             model.pick(proposal: proposal.id)
+            let before = typed
             walk(proposal.effect)
+            // An effect of another tool (a layout, the captions) has its values on the page of that tool.
+            guard model.tool == .effects, proposal.apart != true else { continue }
+            let numbers = (proposal.params ?? []).filter { $0.kind == .number && !model.waits($0, in: proposal) }.count
+            XCTAssertGreaterThanOrEqual(typed - before, numbers, "a number of \(proposal.effect) has no slider")
+            counted += numbers
         }
+        XCTAssertGreaterThan(counted, 1, "the fixture has effects with numbers")
         model.choose(text.ref)
         _ = try await shelf(model, text.id)
         walk("text")

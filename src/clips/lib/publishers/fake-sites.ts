@@ -266,7 +266,8 @@ export class FakeSites {
         const [, from, to] = /bytes (\d+)-(\d+)\//.exec(request.headers.get("content-range") ?? "") ?? [];
         const bytes = (await request.arrayBuffer()).byteLength;
 
-        if (upload === tiktok.endedUpload) {
+        // Only the address that the last start gave takes bytes: an older or invented one is refused.
+        if (upload !== tiktok.uploads || upload === tiktok.endedUpload) {
             return new Response(null, { status: 403 });
         }
 

@@ -188,7 +188,7 @@ export async function findTwins(search: TwinSearch, deps: TwinDeps = LIVE_TWINS)
 
     const videos = named ? [named] : await listed(search, deps);
     const open = videos.filter((video) => named || !known.some((upload) => upload.id === video.id));
-    const uploads = known.filter((upload) => upload.id !== named?.id);
+    const uploads = [...known];
 
     let misses = 0;
 
@@ -196,7 +196,7 @@ export async function findTwins(search: TwinSearch, deps: TwinDeps = LIVE_TWINS)
         const isDone = coveredSec(uploads) >= ENOUGH * vod.durationSec;
 
         // The likely ones come first, so behind a row of strangers there is no friend.
-        // An upload that a person names is always heard: its old entry is out of the list by now.
+        // An upload that a person names is always heard, and its old entry stays until the new one is there.
         if (!named && (isDone || (misses >= MOST_MISSES && coveredSec(uploads) > 0))) {
             break;
         }
@@ -204,6 +204,12 @@ export async function findTwins(search: TwinSearch, deps: TwinDeps = LIVE_TWINS)
         try {
             const parts = await heardIn(video, search, deps);
             misses = parts.length > 0 ? 0 : misses + 1;
+            const old = uploads.findIndex((upload) => upload.id === video.id);
+
+            if (old >= 0) {
+                uploads.splice(old, 1);
+            }
+
             uploads.push({
                 id: video.id,
                 url: video.url,
@@ -217,7 +223,9 @@ export async function findTwins(search: TwinSearch, deps: TwinDeps = LIVE_TWINS)
         }
     }
 
-    return writeJsonFile(twinsPath(vod.id), twinsSchema, { version: 1, lookedAt: new Date().toISOString(), uploads });
+    // A probe of one named upload listed no channel, so the time of the last automatic look stays.
+    const lookedAt = named ? (saved?.lookedAt ?? new Date(0).toISOString()) : new Date().toISOString();
+    return writeJsonFile(twinsPath(vod.id), twinsSchema, { version: 1, lookedAt, uploads });
 }
 
 async function listed({ vod, signal }: TwinSearch, deps: TwinDeps): Promise<YoutubeListedVideo[]> {

@@ -52,6 +52,7 @@ import { markChangedPlans } from "../publishers/plan-check";
 import { recordPublished } from "../publishers/publications";
 import { findChannel } from "../publishing";
 import { addRangeCandidate } from "../range-candidate";
+import { type OpenSound, openSound } from "../reader/recording-transcribe";
 import { readTold } from "../reader/told";
 import { type KnownVod, knownVod } from "../recording-words";
 import { personOf } from "../same-person";
@@ -69,7 +70,7 @@ import { lookFor } from "../taste";
 import type { TickDeps } from "../tick";
 import { armTick, disarmTick } from "../tick-task";
 import { readTitles, type TitleDoor } from "../titles";
-import { openTitleDoor } from "../titles-door";
+import { openTitleDoor, type TitleAsk } from "../titles-door";
 import { trimState } from "../trim";
 import { LIVE_SITES } from "../watch-look";
 import { answerWebcam, newWebcam, webcamSeen } from "../webcam";
@@ -80,7 +81,7 @@ import { compilationHandlers } from "./areas/compilation/handlers";
 import { exportHandlers } from "./areas/export/handlers";
 import { jobHandlers } from "./areas/job/handlers";
 import { momentsHandlers } from "./areas/moments/handlers";
-import { postPlanHandlers, stopPost } from "./areas/post-plan/handlers";
+import { postPlanHandlers, stopPost, TOO_LATE_TO_STOP } from "./areas/post-plan/handlers";
 import { recordingHandlers } from "./areas/recording/handlers";
 import { settingsHandlers } from "./areas/settings/handlers";
 import { shapeHandlers } from "./areas/shape/handlers";
@@ -119,6 +120,7 @@ import { shapeDoors } from "./shape-doors";
 import { LIVE_STUDIO, type StudioDeps, stopStudioPart, studioHandlers } from "./studio-handlers";
 import { studioWriterHandlers } from "./studio-writer-handlers";
 import { clipStyleHandlers } from "./style-handlers";
+import { transcribeByItselfQuietly, transcribeHandlers } from "./transcribe-handlers";
 import { trimHandlers } from "./trim-handlers";
 import { answered, shownLook, shownProposals, tuneHandlers } from "./tune-handlers";
 
@@ -127,6 +129,8 @@ const { log } = logger.scoped("clips-service");
 /** What reaches outside this process; a test passes fakes, so nothing is transcribed or rendered there. */
 export interface HandlerDeps {
     readStream: typeof readRecordingStream;
+    /** The sound of a whole recording, part by part. */
+    openSound: OpenSound;
     /** Ends with the signal, and with it its child processes. */
     transcribe: (args: string[], signal: AbortSignal) => Promise<{ success: boolean; stderr: string }>;
     /** Throws, naming the build command, when the installed app cannot render. */
@@ -136,8 +140,8 @@ export interface HandlerDeps {
     renderExport: (argv: string[], signal: AbortSignal) => ReturnType<typeof runFaceProcess>;
     /** One picture of an edit. */
     renderStill: RenderStill;
-    /** The door to the model of the titles; asked only when no answer is saved. */
-    titleDoor: () => Promise<TitleDoor>;
+    /** The door to the model of the titles; asked only when no answer is saved. It asks for the account first. */
+    titleDoor: (ask: TitleAsk) => Promise<TitleDoor>;
     prepare: PrepareDeps;
     addClip: typeof addClip;
     /** The sites that Browse lists. */
@@ -166,12 +170,13 @@ export interface HandlerDeps {
 
 export const LIVE_DEPS: HandlerDeps = {
     readStream: readRecordingStream,
+    openSound,
     transcribe: (args, signal) => execTool(args, { signal }),
     requireExporter: () => requireRecorderPart("export a clip"),
     canExport: () => faceReadiness("--recorder", { build: "refuse", stale: "accept" }).ready,
     renderExport: (argv, signal) => runFaceProcess(argv, signal),
     renderStill,
-    titleDoor: () => openTitleDoor(),
+    titleDoor: (ask) => openTitleDoor(ask),
     prepare: LIVE_PREPARE,
     addClip,
     browse: CLIP_PROVIDERS,
@@ -424,11 +429,15 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
 
             return withCleanTitle(withDecisions(now, readCandidates(vodId)?.candidates ?? []));
         },
-        "recording.candidates": ({ vodId }, { by }) => {
+        "recording.candidates": async ({ vodId }, { by }) => {
             const file = candidatesOf(vodId);
 
             if (isCandidatesOutdated(file)) {
                 findAgain(file, by());
+            }
+
+            if (by().kind === "person") {
+                await transcribeByItselfQuietly(jobs, vodId);
             }
 
             return { ...withCleanTitle(file), nothingBecause: nothingBecause(vodId) };
@@ -788,6 +797,7 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
         ...audienceHandlers({ clipOf, detail: clipDetail, changed, jobs, deps }),
         ...shapeHandlers({ clipOf, detail: clipDetail, changed }),
         ...measureHandlers({ jobs, changed, measuring: deps.measuring }),
+        ...transcribeHandlers({ jobs, changed, open: deps.openSound, transcribe: deps.transcribe }),
         ...readHandlers({ jobs, changed, reading: deps.reading }),
         ...tuneHandlers({ clipOf, detail: clipDetail, changed, renderStill: deps.renderStill }),
         ...captionHandlers({ clipOf, detail: clipDetail, changed, jobs, deps }),
@@ -847,8 +857,7 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
             // Only a person's Stop comes this way; a service that ends cancels its jobs itself. His word is on the disk
             // before the run is cut. A post that its site may have is not cut: only the answer would be lost.
             if (saved && isOpen(saved) && !stopPost(saved.job)) {
-                const why = "It is too late to stop it: the site may have the post already. Look there.";
-                throw new RpcError(CLIPS_ERRORS.refused, why);
+                throw new RpcError(CLIPS_ERRORS.refused, TOO_LATE_TO_STOP);
             }
 
             const job = jobs.cancel(jobId);

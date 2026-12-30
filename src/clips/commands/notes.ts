@@ -1,9 +1,11 @@
+import { basename } from "node:path";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import { probeVideo } from "@genesiscz/utils/video/probe";
 import { type Command, InvalidArgumentError, Option } from "commander";
+import { askerHere } from "../lib/ai-uses";
 import { clipOfMovie } from "../lib/clip";
 import { movieOf, proposeForMovie, viewersOf } from "../lib/clip-proposals";
 import { apartText } from "../lib/effects/before-after";
@@ -50,7 +52,16 @@ export function registerNoteCommands(program: Command): void {
                         clip,
                         durationSec,
                         viewers: viewersOf(clip?.source.chat ?? null),
-                        door: () => openTitleDoor({ account: flags.account }),
+                        door: () =>
+                            openTitleDoor({
+                                use: "notes",
+                                about: `It asks for notes on "${clip?.title ?? basename(movie)}".`,
+                                counted: null,
+                                asker: askerHere(),
+                                account: flags.account,
+                                signal,
+                                onWait: (say) => out.log.info(say),
+                            }),
                         signal,
                     }),
                 { handleTermination: true }

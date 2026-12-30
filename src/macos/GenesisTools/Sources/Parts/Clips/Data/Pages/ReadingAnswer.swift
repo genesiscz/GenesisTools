@@ -26,7 +26,43 @@ struct ClipsReading: Decodable, Equatable {
     let job: ClipsJob?
 }
 
+/// This Mac writing down a recording that has no words: what it would take, or the job that does it.
+struct ClipsTranscribe: Decodable {
+    enum Status: String, Decodable { case present, confirm, started }
+
+    let status: Status
+    /// Seconds of work of this Mac; only with `confirm`.
+    let workSec: Double?
+    /// Only with `started`.
+    let job: ClipsJob?
+}
+
+/// Who writes down a whole recording without words: "button", the person with a press, or "by-itself".
+struct ClipsWordsSettings: Codable, Equatable {
+    static let button = "button", byItself = "by-itself"
+    var wholeStream: String
+}
+
 extension ClipsAPI {
+    /// Without `confirmed` it says what writing the words down would take, and does nothing.
+    enum TranscribeRecording: ClipsMethod {
+        static let name = "recording.transcribe"
+        struct Params: Encodable { let vodId: String; var confirmed: Bool? }
+        typealias Result = ClipsTranscribe
+    }
+
+    enum WordsSettingsGet: ClipsMethod {
+        static let name = "words.settings.get"
+        struct Params: Encodable {}
+        typealias Result = ClipsWordsSettings
+    }
+
+    enum WordsSettingsSet: ClipsMethod {
+        static let name = "words.settings.set"
+        typealias Params = ClipsWordsSettings
+        typealias Result = ClipsWordsSettings
+    }
+
     /// Without `confirmed` it answers what a reading would use, and reads nothing.
     enum ReadRecording: ClipsMethod {
         static let name = "recording.read"

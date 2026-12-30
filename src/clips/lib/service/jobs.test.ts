@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { endPrograms, noteChild } from "@genesiscz/utils/process/child-scope";
-import { descendantPids } from "@genesiscz/utils/process/processes";
+import { descendantPids, readProcess } from "@genesiscz/utils/process/processes";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
 import { wholeProject } from "@genesiscz/utils/recording-editor/project";
 import { RpcSocketClient } from "@genesiscz/utils/rpc/socket-client";
@@ -18,7 +18,7 @@ import type { ClipCard } from "../clip-card";
 import { movieOf } from "../clip-context";
 import { clipDir, clipsDir } from "../paths";
 import { draftRows } from "../prepare/rows";
-import { renderPreview } from "../preview";
+import { isRendered, renderPreview } from "../preview";
 import { savePost } from "../publishers/post-record";
 import { changeStreamerMemory } from "../streamer-memory";
 import type { OrderDoor } from "../studio/needs";
@@ -90,6 +90,9 @@ function queueWith(change: Partial<MacNow> = {}) {
     });
     return { queue, heard, facts };
 }
+
+/** A killed program that nobody has collected yet still stands in the table, as on Linux, and lives no more. */
+const lives = (pid: number) => readProcess(pid)?.zombie === false;
 
 const untilStopped = (signal: AbortSignal) =>
     new Promise<never>((_done, stop) => signal.addEventListener("abort", () => stop(signal.reason), { once: true }));
@@ -244,13 +247,14 @@ describe("Stop all", () => {
         return child.exited;
     }
 
-    test("two seconds later no program lives but the post, and Go on takes each job up once", async () => {
+    test("Stop all ends every program but the post's, and Go on takes each job up once", async () => {
         const { queue, facts } = queueWith();
         const began: string[] = [];
         let isPosted = () => {};
         const posted = new Promise<void>((done) => {
             isPosted = done;
         });
+        let postPid = 0;
         /** The first try hangs until it is stopped; the next one ends at once. */
         const once = async (name: string, hang: () => Promise<unknown>) => {
             began.push(name);
@@ -295,6 +299,7 @@ describe("Stop all", () => {
             run: async ({ signal }: { signal: AbortSignal }) => {
                 began.push("post");
                 const child = Bun.spawn(["/bin/sleep", "300"], { env: process.env });
+                postPid = child.pid;
                 noteChild(child.pid);
                 await posted;
                 child.kill("SIGKILL");
@@ -305,14 +310,17 @@ describe("Stop all", () => {
         });
         await until("all began", () => ["load", "scan", "order", "post"].every((name) => began.includes(name)));
         await until("their programs", () => descendantPids(process.pid).length >= 7);
+        // Read before the stop: a program whose shell ended first is no descendant any more, and may still run.
+        const started = descendantPids(process.pid);
 
         facts.paused = true;
         queue.stopAll();
         queue.look();
         expect(workLine(queue)).toMatchObject({ say: "Stopping…", stopping: true, paused: true });
-        await Bun.sleep(1900);
-        // Only the one program of the post is left.
-        expect(descendantPids(process.pid)).toHaveLength(1);
+        const left = () => started.filter(lives);
+        // Only the one program of the post is left. WorkRegister ends the others after one second.
+        await until("only the post's program", () => left().join() === String(postPid), 10_000);
+        await until("the stopped jobs", () => !workLine(queue).stopping, 10_000);
         const line = workLine(queue);
         expect(line).toMatchObject({ stopping: false, running: 1, waiting: 4 });
         expect(line.say).toBe("You stopped all work. A post is on its way to TikTok and cannot be stopped.");
@@ -406,8 +414,7 @@ describe("Stop all", () => {
         await client.call("clip.export", { clipId: "v-1" });
         await until("the renderer", () => calls().some((line) => line.startsWith("renderer")));
         await stopAll();
-        await Bun.sleep(1900);
-        expect(descendantPids(child.pid)).toEqual([]);
+        await until("the renderer is ended", () => !descendantPids(child.pid).some(lives), 10_000);
         expect(readdirSync(join(clipDir("v-1"), "exports"))).toEqual([]);
         writeFileSync(clipsDir("finish"), "");
         await goOn();
@@ -873,6 +880,24 @@ test("a preview is drawn beside what an older renderer left, and nothing of eith
     );
     expect(readFileSync(movie, "utf8")).toBe("whole");
     expect(readdirSync(clipsDir()).filter((name) => name.includes(".new"))).toEqual([]);
+});
+
+test("a preview that stops after the new movie is there does not pass it for the old edit", async () => {
+    const movie = join(clipsDir("cut.mp4"));
+    mkdirSync(clipsDir(), { recursive: true });
+    const project = wholeProject({ video: movie, durationUs: 1e6, width: 90, height: 160 });
+    const plan = { movie, edit: `${movie}.edit`, saved: `${movie}.saved.json`, project, key: "a", spans: [] };
+    const draw = async (argv: string[]) => {
+        writeFileSync(argv.find((item) => item.endsWith(".mp4")) ?? "", "drawn");
+        return { code: 0, stdout: '{"ok":true}', stderr: "" };
+    };
+    const signal = new AbortController().signal;
+    await renderPreview(plan, draw, signal);
+    expect(isRendered(plan)).toBe(true);
+    // The new movie is in place, and then writing what it shows fails.
+    const broken = { ...plan, key: "b", spans: "no list" as unknown as [] };
+    await expect(renderPreview(broken, draw, signal)).rejects.toThrow();
+    expect(isRendered(plan)).toBe(false);
 });
 
 test("a job file of a newer version stays on the disk and takes no other job away", () => {

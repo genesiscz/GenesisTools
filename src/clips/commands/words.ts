@@ -6,6 +6,7 @@ import { logger, out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import { createBoxTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
+import { askerHere } from "../lib/ai-uses";
 import { ensureRecording } from "../lib/range-candidate";
 import { planReading, type ReadingPlan, readMoments, wordsOfRecording } from "../lib/reader/read-moments";
 import type { Reading } from "../lib/reader/reader";
@@ -121,7 +122,16 @@ export function registerWordCommands(program: Command): void {
 
                     const { reading } = await readMoments({
                         ...{ vodId, track, signal },
-                        door: () => openTitleDoor({ account: flags.account }),
+                        door: () =>
+                            openTitleDoor({
+                                use: "read",
+                                about: `It reads the words of "${url}" and chooses the moments.`,
+                                counted: plan.inputTokens + plan.outputTokens,
+                                asker: askerHere(),
+                                account: flags.account,
+                                signal,
+                                onWait: (say) => out.log.info(say),
+                            }),
                         onProgress: (_share, say) => out.log.info(say),
                     });
 

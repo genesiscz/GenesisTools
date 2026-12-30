@@ -98,11 +98,14 @@ extension ClipsWindowModel {
     /// The changed style under a name of its own, for every clip.
     func saveStyle(as title: String) {
         guard let chosen = gallery.answer?.chosen else { return }
+        let edited = clip.value?.clip.id
         Task {
             do {
                 let style = try await backend.call(ClipsAPI.SaveStyle.self, .init(title: title, styleId: chosen.styleId, changes: chosen.changes.compactMapValues { $0 })).style
                 gallery.read(clip.value?.clip.id)
                 await gallery.reading?.value
+                // The style is saved for every clip. Only the clip that it was made from takes it at once.
+                guard clip.value?.clip.id == edited else { return }
                 choose(style: style)
             } catch {
                 fail(error, "captions.save")

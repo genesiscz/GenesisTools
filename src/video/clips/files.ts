@@ -150,6 +150,34 @@ function errorCode(error: unknown): string | undefined {
 }
 
 /**
+ * Gives `file` the name `output` only when no file has it at this moment; `file` itself stays under its own name.
+ * `exists`: a finished file is there, and it was left as it is.
+ */
+export function publishIfFree(file: string, output: string): "saved" | "exists" {
+    try {
+        // A hard link publishes only when no file has the name; rename would replace one.
+        linkSync(file, output);
+        return "saved";
+    } catch (error) {
+        if (errorCode(error) === "EEXIST") {
+            // Only a non-empty regular file is a finished download; a folder or an empty file in the way is not.
+            if (regularFileBytes(output) > 0) {
+                return "exists";
+            }
+
+            throw new Error(`${output} exists but is not a non-empty file; move it away or use --force`, {
+                cause: error,
+            });
+        }
+
+        throw new Error(
+            "The filesystem cannot publish this file without replacement; use --force to permit replacement",
+            { cause: error }
+        );
+    }
+}
+
+/**
  * `write` fills a file in a private folder made for this run beside `output` (`.video-part-XXXXXX/`), so two runs never
  * share a half-written file and nothing planted there redirects the write. The file then becomes `output`: with
  * `force` it replaces what is there, without it a file that appeared meanwhile stays and the result is `exists`. The
@@ -175,27 +203,7 @@ export async function writeThenPublish({
             return "saved";
         }
 
-        try {
-            // A hard link publishes only when no file has the name; rename would replace one.
-            linkSync(part, output);
-            return "saved";
-        } catch (error) {
-            if (errorCode(error) === "EEXIST") {
-                // Only a non-empty regular file is a finished download; a folder or an empty file in the way is not.
-                if (regularFileBytes(output) > 0) {
-                    return "exists";
-                }
-
-                throw new Error(`${output} exists but is not a non-empty file; move it away or use --force`, {
-                    cause: error,
-                });
-            }
-
-            throw new Error(
-                "The filesystem cannot publish this file without replacement; use --force to permit replacement",
-                { cause: error }
-            );
-        }
+        return publishIfFree(part, output);
     } finally {
         rmSync(staging, { recursive: true, force: true });
     }

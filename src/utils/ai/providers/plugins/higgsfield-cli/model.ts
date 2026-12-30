@@ -7,6 +7,7 @@ import type {
 } from "@ai-sdk/provider";
 import { HIGGSFIELD_CLI_MEDIA } from "@genesiscz/utils/ai/catalog/media/higgsfield-cli";
 import type { MediaAsk } from "@genesiscz/utils/ai/catalog/media/types";
+import { removeRecursive } from "@genesiscz/utils/fs/remove";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
 import type { FailureCode, MediaFeatures } from "../../plugin-types";
@@ -83,8 +84,8 @@ function argsOf({
     ];
 }
 
-/** The tool takes a path, so the first picture is written down for it. */
-function firstPath(ask: VideoModelV4CallOptions): string | undefined {
+/** The tool takes a path, so the first picture is written down for it. `folder` is this run's own, to remove after. */
+function firstPicture(ask: VideoModelV4CallOptions): { path: string; folder?: string } | undefined {
     const { first } = framesOf(ask);
 
     if (!first) {
@@ -92,12 +93,20 @@ function firstPath(ask: VideoModelV4CallOptions): string | undefined {
     }
 
     if (first.type === "url") {
-        return first.url;
+        return { path: first.url };
     }
 
-    const path = join(mkdtempSync(join(tmpdir(), "higgsfield-")), `first.${first.mediaType.split("/")[1] ?? "png"}`);
-    writeFileSync(path, typeof first.data === "string" ? Buffer.from(first.data, "base64") : first.data);
-    return path;
+    const folder = mkdtempSync(join(tmpdir(), "higgsfield-"));
+    const path = join(folder, `first.${first.mediaType.split("/")[1] ?? "png"}`);
+
+    try {
+        writeFileSync(path, typeof first.data === "string" ? Buffer.from(first.data, "base64") : first.data);
+    } catch (error) {
+        removeRecursive(folder);
+        throw error;
+    }
+
+    return { path, folder };
 }
 
 /** "generate create" without --wait answers the id of the service at once, so a restart of the Mac loses nothing. */
@@ -118,17 +127,28 @@ export function higgsfieldCliModel(run: RunTool, modelId: string): VideoModelV4 
                 throw new NotSentError("The Higgsfield tool needs words");
             }
 
-            let first: string | undefined;
+            let first: ReturnType<typeof firstPicture>;
 
             // The tool was not run yet, so a picture that cannot be written down costs nothing.
             try {
-                first = firstPath(ask);
+                first = firstPicture(ask);
             } catch (error) {
                 throw new NotSentError(error instanceof Error ? error.message : String(error), { cause: error });
             }
 
-            const args = argsOf({ model: modelId, ask: { prompt, aspect, seconds, size }, first });
-            const [job] = jobsOf(await asked(run, ["generate", "create", ...args]));
+            const args = argsOf({ model: modelId, ask: { prompt, aspect, seconds, size }, first: first?.path });
+            let answer: unknown;
+
+            // The tool uploads the picture while it runs, so the copy goes when it has ended, however it ended.
+            try {
+                answer = await asked(run, ["generate", "create", ...args]);
+            } finally {
+                if (first?.folder) {
+                    removeRecursive(first.folder);
+                }
+            }
+
+            const [job] = jobsOf(answer);
 
             if (!job) {
                 throw new Error("The Higgsfield tool named no job");
