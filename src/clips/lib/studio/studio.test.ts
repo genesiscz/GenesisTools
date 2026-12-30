@@ -19,7 +19,7 @@ import { needRow } from "./overview";
 import { readyToPaint } from "./paint/canvas";
 import { creditsOf, madeByAiOf, postFaults, sourceLines } from "./post-rules";
 import { maySay, proofKey } from "./proof";
-import { SCIENCE, voiceNameFor } from "./science";
+import { SCIENCE } from "./science";
 import { giveVerdict, OtherWords, setScript } from "./script";
 import { scriptKey } from "./script-key";
 import { panSideOf } from "./shots";
@@ -29,7 +29,7 @@ import { captionWords, unspoken, voiceNeed, wordStarts, wordsKey } from "./spoke
 import { newVideo, readVideo, StaleRevision, studioDir } from "./store";
 import { fakeDoor, PAGE_ONE, PAGE_TWO, sentence, VOICE_ROW, videoWith, yesTo } from "./test-video";
 import type { Fact, See, StudioScene, StudioVideo } from "./types";
-import { downloadAnswer } from "./voice-model";
+import { downloadAnswer, voiceNameFor } from "./voice-model";
 
 let home: string;
 const before = process.env.GENESIS_TOOLS_HOME;
@@ -422,6 +422,14 @@ describe("what a video needs", () => {
         ).rejects.toThrow("not on this Mac yet");
         expect(voiceNameFor(voice, "cs")).toBe("M1");
         expect(voiceNameFor(SCIENCE.voice, "cs")).toBe("Zuzana");
+        // German is refused before the video is saved, not when the first sentence is spoken.
+        expect([voiceNameFor(voice, "de"), voiceNameFor(SCIENCE.voice, "de")]).toEqual([undefined, undefined]);
+
+        const spoken = { path: "/tmp/me.wav", sha: "a", of: "other words", by: "person" as const };
+        const old = { ...readVideo(id), scenes: [sentence("s1", "One cloud.", { spoken })] };
+        const [own] = videoNeeds(old, door, "voice");
+        expect(own?.why).toContain("speaks other words");
+        expect([own?.waitsForModel, own?.inTerminal]).toEqual([undefined, undefined]);
     });
 
     test("a download needs a yes: an agent and a program give it with the flag only", () => {

@@ -1,11 +1,12 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import { checkVideo } from "../check";
-import { TRY_VOICES, voiceNameFor } from "../science";
+import { TRY_VOICES } from "../science";
 import { setScript } from "../script";
 import { addFact, addSource, type LoadPage, siteOf } from "../sources";
 import { changeVideo, readVideo, sourceText } from "../store";
 import type { StudioVideo } from "../types";
+import { voiceNameFor } from "../voice-model";
 import { type Call, type ModelDoor, totalOf } from "./door";
 import { formFaults } from "./form";
 import { passagesFor } from "./pages";
@@ -111,7 +112,9 @@ async function inLanguage(videoId: string, language?: string): Promise<StudioVid
 
     if (!name) {
         throw new Error(
-            `There is no voice for ${language}. The writer writes in: ${Object.keys(TRY_VOICES).join(", ")}`
+            video.series.voice.provider === "macos"
+                ? `There is no voice for ${language}. The writer writes in: ${Object.keys(TRY_VOICES).join(", ")}`
+                : `The voice of this video does not speak ${language}. Choose another voice first`
         );
     }
 

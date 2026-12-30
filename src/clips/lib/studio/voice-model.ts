@@ -1,9 +1,26 @@
-import { mediaOffers } from "@genesiscz/utils/ai/catalog/media";
+import { mediaOffer, mediaOffers } from "@genesiscz/utils/ai/catalog/media";
 import type { MediaOffer } from "@genesiscz/utils/ai/catalog/media/types";
 import type { MediaFeatures } from "@genesiscz/utils/ai/providers/plugin-types";
 import { providerPlugin } from "@genesiscz/utils/ai/providers/registry";
 import { formatBytes } from "@genesiscz/utils/format";
 import { clipsVoiceModelCommand } from "@genesiscz/utils/genesis-tools/tools/system";
+import { TRY_VOICES } from "./science";
+import type { Series } from "./types";
+
+/**
+ * The voice of a series in another language, or undefined when it has none. A voice of this Mac speaks one language, so
+ * another one is taken; a voice of a model speaks the languages of its row in the catalog.
+ */
+export function voiceNameFor(voice: Series["voice"], language: string): string | undefined {
+    const short = language.slice(0, 2);
+
+    if (voice.provider === "macos") {
+        return TRY_VOICES[short];
+    }
+
+    const languages = mediaOffer({ ...voice, ask: { kind: "speech" } })?.shape.languages;
+    return languages?.includes(short) === false ? undefined : voice.name;
+}
 
 /** A voice whose model has to be on this Mac first. Nothing loads it without a yes. */
 

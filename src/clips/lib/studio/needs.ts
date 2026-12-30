@@ -182,6 +182,9 @@ export function needsOf(input: {
                       order: null,
                       state: "asks",
                       why: "The own recording speaks other words than the sentence has now",
+                      // The load of a model does not repair a recording.
+                      waitsForModel: undefined,
+                      inTerminal: undefined,
                   }
                 : made.state === "to-make" && digits.length > 0
                   ? {
