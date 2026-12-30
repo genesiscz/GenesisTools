@@ -1052,6 +1052,7 @@ describe("the service client", () => {
     test("an agent that says it is a person is still an agent, and the system is asked once for each connection", () => {
         let asked = 0;
         const reads = (harness: string | null) => ({
+            self: 0,
             executable: () => "/usr/local/bin/bun",
             behind: () => {
                 asked++;

@@ -70,7 +70,7 @@ export function shownArgs(args: readonly string[]): string[] {
     return args.map((arg, index) => {
         const previous = args[index - 1] ?? "";
 
-        if (arg.startsWith("-")) {
+        if (arg.startsWith("-") && hidden.get(index) !== 0) {
             flagSeen = true;
             const name = /^--?[A-Za-z][\w-]*/.exec(arg)?.[0] ?? "-";
             const shown = arg.startsWith("--") ? name : name.slice(0, 2);

@@ -99,6 +99,27 @@ describe("enterOrLeave", () => {
         }
     });
 
+    test("keys that come together count in their order, and a key that comes in two pieces is one key", async () => {
+        for (const [chunks, key] of [
+            [["\u0003\r"], "leave"],
+            [["x\u0003y"], "leave"],
+            [["\r\u0003"], "enter"],
+            [["\u001b[A\r"], "enter"],
+            [["\u001b", "[A", "\r"], "enter"],
+            [["\u001b[1;", "5C", "\u0004"], "leave"],
+            [["\u001b\u001b"], "leave"],
+        ] as const) {
+            const input = keyboard();
+            const answer = enterOrLeave({ input });
+
+            for (const chunk of chunks) {
+                input.emit("data", Buffer.from(chunk));
+            }
+
+            expect([chunks, await answer]).toEqual([chunks, key]);
+        }
+    });
+
     test("a wait that the caller ends gives the keyboard back", async () => {
         const input = keyboard();
         const over = new AbortController();

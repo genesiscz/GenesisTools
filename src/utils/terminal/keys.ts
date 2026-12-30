@@ -11,7 +11,28 @@ interface KeyInput {
     pause(): unknown;
 }
 
-const LEAVES = new Set(["\u001b", "\u0003", "\u0004"]);
+const ESCAPE = "\u001b";
+/** An arrow key begins with the byte of Escape. When nothing follows it for so long, it was Escape. */
+const ESCAPE_MS = 40;
+const KEY = new RegExp(`${ESCAPE}\\[[0-?]*[ -/]*[@-~]|${ESCAPE}O.|${ESCAPE}[^${ESCAPE}[O]|.`, "gsu");
+const OPEN_KEY = new RegExp(`${ESCAPE}(?:\\[[0-?]*[ -/]*|O)?$`, "u");
+
+/** The first key in what was typed that means something here, and an Escape at the end that may be the start of a longer key. */
+function firstKey(typed: string): { key: "enter" | "leave" | null; rest: string } {
+    const open = OPEN_KEY.exec(typed)?.[0] ?? "";
+
+    for (const [key] of typed.slice(0, typed.length - open.length).matchAll(KEY)) {
+        if (key === "\r" || key === "\n") {
+            return { key: "enter", rest: "" };
+        }
+
+        if (key === ESCAPE || key === "\u0003" || key === "\u0004") {
+            return { key: "leave", rest: "" };
+        }
+    }
+
+    return { key: null, rest: open };
+}
 
 /**
  * Waits for Enter or for a key that leaves. Nothing that is typed shows, so a line that is drawn anew stays whole. In raw
@@ -25,7 +46,10 @@ export function enterOrLeave({
     input?: KeyInput;
 } = {}): Promise<EnterOrLeave> {
     return new Promise((resolve) => {
+        let rest = "";
+        let alone: ReturnType<typeof setTimeout> | undefined;
         const done = (key: EnterOrLeave) => {
+            clearTimeout(alone);
             input.off("data", read);
             input.off("end", ended);
             signal?.removeEventListener("abort", stopped);
@@ -34,13 +58,14 @@ export function enterOrLeave({
             resolve(key);
         };
         const read = (chunk: Buffer | string) => {
-            const typed = String(chunk);
+            clearTimeout(alone);
+            const typed = firstKey(rest + String(chunk));
+            rest = typed.rest;
 
-            // An arrow key begins with the byte of Escape, and only that byte alone is Escape.
-            if (LEAVES.has(typed)) {
-                done("leave");
-            } else if (/[\r\n]/.test(typed)) {
-                done("enter");
+            if (typed.key) {
+                done(typed.key);
+            } else if (rest) {
+                alone = setTimeout(() => done("leave"), ESCAPE_MS);
             }
         };
         const ended = () => done("leave");
