@@ -68,6 +68,8 @@ export function keepInForce(producerText: string | null, userText: string | null
 interface DayCount {
     count: number;
     sum: number;
+    /** The context numbers a total adds up, by name: read apart from the totals, so a wrong total is seen. */
+    context?: Record<string, number>;
 }
 
 interface DayState {
@@ -83,6 +85,31 @@ function countsOfDay(db: Database, metricId: number, day: number): DayCount {
         )
         .get(metricId, day * DAY_MS, (day + 1) * DAY_MS);
     return { count: row?.count ?? 0, sum: row?.sum ?? 0 };
+}
+
+/** The names of the context numbers a rule adds up. `max` has no sum to compare. */
+function addedNames(keep: MetricKeep): string[] {
+    return Object.entries(keep.context ?? {}).flatMap(([name, how]) => (how === "sum" ? [name] : []));
+}
+
+/** What the day's single events add up to, with the context numbers of the rule. */
+function eventsOfDay(db: Database, metricId: number, day: number, keep: MetricKeep): DayCount {
+    const context = Object.fromEntries(
+        addedNames(keep).map((name) => {
+            const row = db
+                .query<{ total: number | null }, [string, string, number, number, number]>(
+                    `SELECT SUM(CASE WHEN json_type(context, ?) IN ('integer', 'real') THEN json_extract(context, ?) END) AS total
+                     FROM events WHERE metric_id = ? AND at >= ? AND at < ?`
+                )
+                .get(contextPath(name), contextPath(name), metricId, day * DAY_MS, (day + 1) * DAY_MS);
+            return [name, row?.total ?? 0];
+        })
+    );
+    return { ...countsOfDay(db, metricId, day), context };
+}
+
+function contextPath(name: string): string {
+    return `$."${name}"`;
 }
 
 /** The UTC days that hold single events, found by one index seek per day. */
@@ -280,13 +307,23 @@ function writeTotals(db: Database, metricId: number, day: string, totals: Readon
     }
 }
 
-function writtenCounts(db: Database, metricId: number, day: string): DayCount {
+function writtenCounts(db: Database, metricId: number, day: string, keep: MetricKeep): DayCount {
+    const context = Object.fromEntries(
+        addedNames(keep).map((name) => {
+            const held = db
+                .query<{ total: number | null }, [string, number, string]>(
+                    "SELECT SUM(json_extract(context, ?)) AS total FROM daily_totals WHERE metric_id = ? AND day = ?"
+                )
+                .get(contextPath(name), metricId, day);
+            return [name, held?.total ?? 0];
+        })
+    );
     const row = db
         .query<{ count: number | null; sum: number | null }, [number, string]>(
             "SELECT SUM(count) AS count, SUM(sum) AS sum FROM daily_totals WHERE metric_id = ? AND day = ?"
         )
         .get(metricId, day);
-    return { count: row?.count ?? 0, sum: row?.sum ?? 0 };
+    return { count: row?.count ?? 0, sum: row?.sum ?? 0, context };
 }
 
 /** The totals do not add up to the events: the day's transaction rolls back and nothing is removed. */
@@ -297,6 +334,14 @@ function assertAgrees(written: DayCount, expected: DayCount): void {
         throw new KeepCheckError(
             `the daily totals hold ${written.count} events with sum ${written.sum}, the events ${expected.count} with sum ${expected.sum}`
         );
+    }
+
+    for (const [name, total] of Object.entries(expected.context ?? {})) {
+        const held = written.context?.[name] ?? 0;
+
+        if (!sumsAgree(held, total)) {
+            throw new KeepCheckError(`the daily totals hold ${held} for the context's ${name}, the events ${total}`);
+        }
     }
 }
 
@@ -319,7 +364,7 @@ export function applyKeepDay(db: Database, options: KeepDayOptions): number {
     const from = dayStart(day);
 
     return db.transaction((): number => {
-        const events = countsOfDay(db, metricId, from / DAY_MS);
+        const events = eventsOfDay(db, metricId, from / DAY_MS, keep);
 
         if (events.count === 0) {
             return 0;
@@ -329,8 +374,17 @@ export function applyKeepDay(db: Database, options: KeepDayOptions): number {
         let expected = events;
 
         if (action === "late") {
-            const before = writtenCounts(db, metricId, day);
-            expected = { count: before.count + events.count, sum: before.sum + events.sum };
+            const before = writtenCounts(db, metricId, day, keep);
+            expected = {
+                count: before.count + events.count,
+                sum: before.sum + events.sum,
+                context: Object.fromEntries(
+                    addedNames(keep).map((name) => [
+                        name,
+                        (before.context?.[name] ?? 0) + (events.context?.[name] ?? 0),
+                    ])
+                ),
+            };
 
             for (const [dims, total] of storedTotals(db, metricId, day)) {
                 const fresh = totals.get(dims);
@@ -345,7 +399,7 @@ export function applyKeepDay(db: Database, options: KeepDayOptions): number {
 
         writeTotals(db, metricId, day, totals);
         options.beforeCheck?.({ db, metricId, day });
-        assertAgrees(writtenCounts(db, metricId, day), expected);
+        assertAgrees(writtenCounts(db, metricId, day, keep), expected);
         db.run(
             "INSERT INTO daily_state (metric_id, day, events, sum, totalled_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(metric_id, day) DO UPDATE SET events = excluded.events, sum = excluded.sum, totalled_at = excluded.totalled_at",
             [metricId, day, expected.count, expected.sum, now]
