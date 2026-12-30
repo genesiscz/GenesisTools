@@ -13,13 +13,18 @@ interface Machine {
     parts: string[];
 }
 
-function fakeDeps(machine: Machine, open: ReturnType<FaceDeps["open"]> = { status: 0, stderr: "" }) {
+function fakeDeps(
+    machine: Machine,
+    open: ReturnType<FaceDeps["open"]> = { status: 0, stderr: "" },
+    { staged = false }: { staged?: boolean } = {}
+) {
     const calls: string[] = [];
     const deps: FaceDeps = {
         status: () => {
             calls.push("status");
             return machine;
         },
+        stagedFacesOn: () => staged,
         build: async (part) => {
             calls.push(`build ${part}`);
         },
@@ -154,6 +159,29 @@ describe("ensureFaceReady", () => {
         expect(steps).toEqual([
             "GenesisTools.app was built without the meetings part: building it with the meetings part (about a minute on a cold build)",
         ]);
+    });
+
+    test("a part in staging is never started or built while the staged faces are off, and is a normal part while they are on", async () => {
+        for (const [face, part] of [
+            ["--clips", "clips"],
+            ["--clips-scan", "clips"],
+            ["--widget", "widget"],
+        ] as const) {
+            for (const parts of [EVERY_PART, [...EVERY_PART, part]]) {
+                const { deps, calls } = fakeDeps({ built: true, stale: false, parts });
+                const result = await ensureFaceReady(face, { build: "allow" }, deps);
+
+                expect(result).toMatchObject({ ready: false, command: "bun scripts/native/staging.ts on" });
+                expect(calls).toEqual([]);
+            }
+
+            const on = fakeDeps({ built: true, stale: false, parts: EVERY_PART }, undefined, { staged: true });
+            expect(await ensureFaceReady(face, { build: "allow" }, on.deps)).toMatchObject({
+                ready: true,
+                built: true,
+            });
+            expect(on.calls).toEqual(["status", `build ${part}`]);
+        }
     });
 
     test("a face no part serves is a caller's mistake, refused before the machine is asked", () => {
