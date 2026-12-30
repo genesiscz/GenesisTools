@@ -78,7 +78,8 @@ public extension FailureReport {
         (["tools"] + ToolsCallTrace.redacted(argv).map(Self.shellQuoted)).joined(separator: " ")
     }
 
-    nonisolated static func shellQuoted(_ word: String) -> String {
+    /// One word of a command that a person copies into a shell.
+    nonisolated public static func shellQuoted(_ word: String) -> String {
         guard !word.isEmpty else { return "''" }
         let plain = word.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || "-_./:=@,+%".unicodeScalars.contains($0) }
         return plain ? word : "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"

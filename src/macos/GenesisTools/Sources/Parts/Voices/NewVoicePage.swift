@@ -194,6 +194,7 @@ private struct MakeBar: View {
             }
         }
         .padding(.horizontal, 20)
+        .padding(.vertical, 8)
         .frame(minHeight: 52)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }

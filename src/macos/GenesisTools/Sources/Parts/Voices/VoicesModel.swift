@@ -24,6 +24,8 @@ final class VoicesModel {
     struct Note: Equatable {
         var words: String
         var isProblem = false
+        /// An action that failed: there is more to read than its sentence.
+        var failure: FailureReport?
     }
 
     private static let languageKey = "voices.language"
@@ -66,6 +68,8 @@ final class VoicesModel {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var chosenWays = false
     @ObservationIgnored private var reading = 0
+    /// Grows with each recording and each chosen file, so an older recording that is still turned into a file comes too late.
+    @ObservationIgnored private var taking = 0
     /// Runs when the voice is made, or not made. The window that was closed in the meantime ends the process here.
     @ObservationIgnored var madeOrNot: () -> Void = {}
 
@@ -85,7 +89,7 @@ final class VoicesModel {
         Task { await read() }
         Task {
             while !Task.isCancelled {
-                await client.listen(changed: { [weak self] in await self?.read() }, progress: { [weak self] in self?.learning = $0 })
+                await client.listen(changed: { [weak self] in await self?.read() }, progress: { [weak self] in self?.show($0) })
                 // The connection ended. The next one can start the service, so it waits until somebody can see the window.
                 try? await Task.sleep(for: .seconds(5))
                 while !isSeen { try? await Task.sleep(for: .seconds(1)) }
@@ -112,19 +116,32 @@ final class VoicesModel {
         }
     }
 
+    /// A voice can be made from a terminal too. When that ends, the next one can be stopped again.
+    private func show(_ now: VoicesState.Learning?) {
+        learning = now
+        if now == nil, !isMaking { isStopping = false }
+    }
+
     private func take(state answer: VoicesState) {
-        (state, loadFailure, learning) = (answer, nil, answer.learning)
+        let isFirst = state == nil
+        (state, loadFailure) = (answer, nil)
+        show(answer.learning)
         if !chosenWays, let first = answer.ways.first(where: { $0.why == nil }) { ways = [first.id] }
         ways.formIntersection(answer.ways.filter { $0.why == nil }.map(\.id))
         if case .voice(let id) = place, !answer.voices.contains(where: { $0.id == id }) { place = nil }
-        if place == nil { go(answer.voices.first.map { .voice($0.id) } ?? .new) }
+        if place == nil { go(answer.voices.first.map { .voice($0.id) } ?? .new) } else if isFirst { showVoice() }
     }
 
     func go(_ next: Place) {
         guard place != next else { return }
         player.stop()
         place = next
-        guard case .voice = next, let voice else { return }
+        showVoice()
+    }
+
+    /// A window that opens on a voice knows it only with the first answer.
+    private func showVoice() {
+        guard let voice else { return }
         (voiceNote, spokenLanguage) = (nil, voice.languageCode)
         sentence = state?.reading(in: voice.languageCode)?.sample ?? ""
     }
@@ -150,27 +167,31 @@ final class VoicesModel {
         if let mic = source as? CompanionMicSource { (mic.device, mic.avoidBluetooth) = (microphone, microphone == nil) }
         do {
             try recorder.start(atMost: speech.atMost) { [weak self] in Task { await self?.endRecording() } }
+            taking += 1
             take = nil
         } catch {
-            newNote = Note(words: "The microphone did not start: \(error.localizedDescription)", isProblem: true)
+            newNote = failed(error, "The microphone did not start", "Record a voice")
         }
     }
 
     func endRecording() async {
         guard let speech = state?.speech else { return }
+        let turn = taking
         do {
-            guard let made = try await recorder.finish(atMost: speech.atMost) else { return }
+            guard let made = try await recorder.finish(atMost: speech.atMost), turn == taking else { return }
             take = .recorded(wav: made.wav, seconds: made.seconds)
             if made.seconds < speech.atLeast {
                 newNote = Note(words: "The voice needs at least \(Int(speech.atLeast)) seconds of speech. Record it again.", isProblem: true)
             }
         } catch {
-            newNote = Note(words: error.localizedDescription, isProblem: true)
+            guard turn == taking else { return }
+            newNote = failed(error, "The recording was not kept", "Record a voice")
         }
     }
 
     func take(file: URL) {
         guard !isMaking else { return }
+        taking += 1
         recorder.cancel()
         player.stop()
         (take, newNote) = (.file(file, seconds: nil), nil)
@@ -182,6 +203,7 @@ final class VoicesModel {
     }
 
     func dropTake() {
+        taking += 1
         recorder.cancel()
         player.stop()
         (take, newNote) = (nil, nil)
@@ -191,7 +213,7 @@ final class VoicesModel {
         guard player.playing != Self.takeName else { return player.stop() }
         switch take {
         case .recorded(let wav, _):
-            do { try player.play(wav, as: Self.takeName) } catch { newNote = Note(words: "The recording cannot be played: \(error.localizedDescription)", isProblem: true) }
+            do { try player.play(wav, as: Self.takeName) } catch { newNote = failed(error, "The recording cannot be played", "Play the recording") }
         case .file(let file, _): player.play(file, as: Self.takeName)
         case nil: break
         }
@@ -256,23 +278,34 @@ final class VoicesModel {
             await read()
             let failed = made.failed.map(\.why).joined(separator: " ")
             guard let first = made.voices.first else {
-                newNote = Note(words: failed.isEmpty ? "No voice was made." : failed, isProblem: true)
+                newNote = failed.isEmpty ? Note(words: "No voice was made.", isProblem: true) : self.failed(failed, Self.notMade, Self.making)
                 return
             }
             (self.take, self.consent, name) = (nil, nil, "")
             go(.voice(first.id))
-            if !failed.isEmpty { voiceNote = Note(words: "Another way did not work: \(failed)", isProblem: true) }
+            if !failed.isEmpty { voiceNote = self.failed(failed, "Another way did not work", Self.making) }
         } catch {
-            newNote = isStopping ? Note(words: "You stopped it. No voice was made.") : Note(words: error.localizedDescription, isProblem: true)
+            newNote = isStopping ? Note(words: "You stopped it. No voice was made.") : failed(error, Self.notMade, Self.making)
         }
     }
 
+    static let notMade = "The voice was not made", making = "Make a voice from a recording"
+
+    /// For the end of the app. False: it did not stop, or not in the time that an app may take to end, so the recording that
+    /// was handed over is still on the disk.
+    func endMaking(within limit: Duration = .seconds(10)) async -> Bool {
+        await stopMaking()
+        let end = ContinuousClock.now + limit
+        while isMaking, isStopping, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(50)) }
+        return !isMaking
+    }
+
     func stopMaking() async {
-        guard learning != nil, !isStopping else { return }
+        guard learning != nil || isMaking, !isStopping else { return }
         isStopping = true
         do { try await client.stopLearning() } catch {
             isStopping = false
-            newNote = Note(words: "It did not stop: \(error.localizedDescription)", isProblem: true)
+            newNote = failed(error, "It did not stop", "Stop making the voice")
         }
     }
 
@@ -292,7 +325,7 @@ final class VoicesModel {
             if let note = sample.note { voiceNote = Note(words: note) }
             player.play(URL(fileURLWithPath: sample.path), as: voice.id)
         } catch {
-            if self.voice?.id == voice.id { voiceNote = Note(words: error.localizedDescription, isProblem: true) }
+            if self.voice?.id == voice.id { voiceNote = failed(error, "The voice did not speak", "Listen to a learned voice") }
         }
     }
 
@@ -305,29 +338,40 @@ final class VoicesModel {
     func use(_ voice: VoicesState.Voice, for profile: VoicesState.Profile, on: Bool) async {
         guard busyProfiles.insert(profile.app).inserted else { return }
         defer { busyProfiles.remove(profile.app) }
-        await act { try await self.client.use(on ? voice.id : nil, for: profile.app) }
+        await act("The profile keeps its voice", "Choose who speaks for \(profile.app)") { try await self.client.use(on ? voice.id : nil, for: profile.app) }
     }
 
     func forget(_ voice: VoicesState.Voice) async {
         player.stop()
-        await act { try await self.client.forget(voice.id) }
+        await act("The voice was not forgotten", "Forget a learned voice") { try await self.client.forget(voice.id) }
     }
 
-    func removeLearningFiles() async { await act { try await self.client.removeLearningFiles() } }
+    func removeLearningFiles() async {
+        await act("The files were not removed", "Remove the files that only learning needs") { try await self.client.removeLearningFiles() }
+    }
 
-    func set(_ service: VoicesState.Service, on: Bool) async { await act { try await self.client.set(service, on: on) } }
+    func set(_ service: VoicesState.Service, on: Bool) async {
+        await act("The service was not changed", "Turn a voice service on or off") { try await self.client.set(service, on: on) }
+    }
 
     /// The page shows what the service holds, so a refused change goes back by itself.
-    private func act(_ change: @escaping () async throws -> Void) async {
+    private func act(_ outcome: String, _ action: String, _ change: @escaping () async throws -> Void) async {
         isBusy = true
         defer { isBusy = false }
         do {
             try await change()
             voiceNote = nil
         } catch {
-            voiceNote = Note(words: error.localizedDescription, isProblem: true)
+            voiceNote = failed(error, outcome, action)
         }
         await read()
+    }
+
+    private func failed(_ error: Error, _ outcome: String, _ action: String) -> Note { failed(error.localizedDescription, outcome, action) }
+
+    func failed(_ why: String, _ outcome: String, _ action: String) -> Note {
+        let report = FailureReport.unexpected(why, outcome: outcome, action: action, area: "voices", app: .launch)
+        return Note(words: report.headline, isProblem: true, failure: report)
     }
 
     private func report(_ error: Error, outcome: String, action: String) -> FailureReport {

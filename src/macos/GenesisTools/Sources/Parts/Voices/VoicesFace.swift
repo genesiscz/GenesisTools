@@ -146,10 +146,8 @@ final class VoicesWindow: NSObject, NSWindowDelegate, NSApplicationDelegate {
         }
         window.makeKeyAndOrderFront(nil)
         ask("Stop making the voice?", "\(model.learning?.name ?? "It") is not ready. What is loaded already stays.", "Stop it and quit") { [model] in
-            Task {
-                await model.stopMaking()
-                app.reply(toApplicationShouldTerminate: true)
-            }
+            // The recording that was handed over is removed when the making ends, so the app waits for that.
+            Task { app.reply(toApplicationShouldTerminate: await model.endMaking()) }
         } otherwise: { app.reply(toApplicationShouldTerminate: false) }
         return .terminateLater
     }
@@ -276,7 +274,7 @@ extension VoicesModel {
             pretend(take: recorded, making: .init(name: "Alice", words: "Loading 5.2 GB", share: 0.38))
         case .failed:
             (name, consent) = ("Alice", .own)
-            pretend(take: recorded, note: .init(words: "The recording holds only 3 s of speech. A voice needs at least 5 s.", isProblem: true))
+            pretend(take: recorded, note: failed("The recording holds only 3 s of speech. A voice needs at least 5 s.", Self.notMade, Self.making))
         case nil: break
         }
     }

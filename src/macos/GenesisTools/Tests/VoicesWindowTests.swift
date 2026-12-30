@@ -23,6 +23,8 @@ final class VoicesWindowTests: XCTestCase {
         var file: (bytes: Data, mode: Int)?
         var learned = LearnedVoices(voices: [.init(id: "alice-exact-1a2b3c4d", name: "Alice (exact)")], failed: [])
         var refusal: AreaAnswer.Refusal?
+        var stopRefusal: AreaAnswer.Refusal?
+        var stopsLate = false
         var waits: CheckedContinuation<Void, Never>?
         var holds = false
 
@@ -40,8 +42,9 @@ final class VoicesWindowTests: XCTestCase {
         }
         func stopLearning() async throws {
             calls.append("stop")
+            if let stopRefusal { throw stopRefusal }
             refusal = .init(message: "stopped")
-            waits?.resume()
+            if !stopsLate { waits?.resume() }
         }
         func sample(id: String, text: String?, language: VoicesState.Language) async throws -> VoiceSample {
             calls.append("sample \(id) \(language.rawValue) \(text ?? "-")")
@@ -170,7 +173,8 @@ final class VoicesWindowTests: XCTestCase {
         (model.name, model.consent) = ("Alice", .written)
         client.refusal = .init(message: "The recording holds only 3 s of speech.")
         await model.make()
-        XCTAssertEqual(model.newNote, .init(words: "The recording holds only 3 s of speech.", isProblem: true))
+        XCTAssertEqual(model.newNote?.words, "The voice was not made: the recording holds only 3 s of speech.")
+        XCTAssertNotNil(model.newNote?.failure, "a failed action has its details")
         XCTAssertNotNil(model.take)
         XCTAssertNil(model.stillNeeds, "he can try again at once")
 
@@ -199,7 +203,7 @@ final class VoicesWindowTests: XCTestCase {
         model.speak(in: .sk)
         await model.listen()
         XCTAssertEqual(client.calls.last, "sample alice-exact-1a2b3c4d sk My own words.")
-        XCTAssertEqual(model.voiceNote, .init(words: "The program is not here.", isProblem: true))
+        XCTAssertEqual(model.voiceNote?.words, "The voice did not speak: the program is not here.")
 
         await model.forget(voice)
         XCTAssertEqual(model.place, .voice("alice-quick-5e6f7a8b"), "the next voice shows")
@@ -210,6 +214,79 @@ final class VoicesWindowTests: XCTestCase {
         XCTAssertEqual(held.typedName(of: held.voices[2]), "Bob")
         held.voices.append(.init(id: "bob-2", name: "bob", way: "quick", language: "Czech", languageCode: .cs, learnedAt: "", heldAt: nil, canListen: true, problem: nil))
         XCTAssertEqual(held.typedName(of: held.voices[2]), "bob-held-9c0d1e2f")
+    }
+
+    func testTheCommandOfAVoiceIsSafeInAShell() throws {
+        var now = try state()
+        now.voices = ["Al $(id) \"x\"", "O'Neil", "-Alice"].enumerated().map { at, name in
+            .init(id: "v-\(at)", name: name, way: "quick", language: "English", languageCode: .en, learnedAt: "", heldAt: nil, canListen: true, problem: nil)
+        }
+        let commands = now.voices.map { now.command(for: $0) }
+        XCTAssertTrue(commands[0].hasPrefix("tools say --voice 'Al $(id) \"x\"' "), commands[0])
+        XCTAssertTrue(commands[1].hasPrefix("tools say --voice 'O'\\''Neil' "), commands[1])
+        XCTAssertTrue(commands[2].hasPrefix("tools say --voice v-2 "), "a word with a dash in front would be an option")
+    }
+
+    func testAWindowThatOpensOnAVoiceKnowsItsLanguageAndItsSentence() async throws {
+        let model = VoicesModel(client: try Client(state()), source: Tone(), defaults: defaults)
+        model.go(.voice("alice-exact-1a2b3c4d"))
+        await model.read()
+        XCTAssertEqual(model.spokenLanguage, .cs)
+        XCTAssertTrue(model.sentence.hasPrefix("Ahoj"))
+        model.sentence = "My own words."
+        await model.read()
+        XCTAssertEqual(model.sentence, "My own words.")
+    }
+
+    func testAFileThatIsChosenWhileTheRecordingIsFinishedStays() async throws {
+        let (model, _, tone) = try await opened()
+        model.go(.new)
+        model.beginRecording(try state().speech)
+        tone.speak(12)
+        let ending = Task { await model.endRecording() }
+        try await until("the recording is over") { !model.recorder.isRecording }
+        let file = URL(fileURLWithPath: "/tmp/none/talk.wav")
+        model.take(file: file)
+        await ending.value
+        guard case .file(file, _) = model.take else { return XCTFail("the older recording took the place of the file") }
+    }
+
+    func testTheAppEndsOnlyWhenTheRecordingIsOffTheDisk() async throws {
+        let (model, client, tone) = try await opened()
+        model.go(.new)
+        model.beginRecording(try state().speech)
+        tone.speak(12)
+        await model.endRecording()
+        (model.name, model.consent) = ("Alice", .own)
+        client.holds = true
+        let making = Task { await model.make() }
+        try await until("the voice is being made") { client.waits != nil }
+
+        client.stopRefusal = .init(message: "The service is busy.")
+        let refused = await model.endMaking()
+        XCTAssertFalse(refused, "it is still made, so the app stays")
+        XCTAssertFalse(model.isStopping)
+
+        (client.stopRefusal, client.stopsLate) = (nil, true)
+        let late = await model.endMaking(within: .milliseconds(120))
+        XCTAssertFalse(late, "a stop that takes too long keeps the app, and the person can quit again")
+        client.waits?.resume()
+        let ended = await model.endMaking()
+        XCTAssertTrue(ended)
+        XCTAssertFalse(model.isMaking)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(client.asked.last?.recording)))
+        await making.value
+    }
+
+    func testTheNextVoiceOfATerminalCanBeStoppedToo() async throws {
+        let (model, client, _) = try await opened()
+        client.held.learning = .init(name: "Bob", words: "Learning", share: nil)
+        await model.read()
+        await model.stopMaking()
+        XCTAssertTrue(model.isStopping)
+        client.held.learning = nil
+        await model.read()
+        XCTAssertFalse(model.isStopping)
     }
 
     func testAWindowWithARecordingAsksBeforeItCloses() async throws {

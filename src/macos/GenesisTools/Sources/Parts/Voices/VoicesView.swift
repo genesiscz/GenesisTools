@@ -68,13 +68,17 @@ struct VoiceNoteLine: View {
 
     var body: some View {
         let _ = RenderProbe.hit("voices.note")
-        Label {
-            Text(verbatim: note.words).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-        } icon: {
-            Image(systemName: note.isProblem ? "exclamationmark.triangle.fill" : "info.circle").foregroundStyle(note.isProblem ? AnyShapeStyle(KitHue.danger.ink) : AnyShapeStyle(.secondary))
+        if let failure = note.failure {
+            FailureInline(failure, form: .compact, identifier: "voices.note")
+        } else {
+            Label {
+                Text(verbatim: note.words).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            } icon: {
+                Image(systemName: note.isProblem ? "exclamationmark.triangle.fill" : "info.circle").foregroundStyle(note.isProblem ? AnyShapeStyle(KitHue.danger.ink) : AnyShapeStyle(.secondary))
+            }
+            .font(.callout)
+            .accessibilityIdentifier("voices.note")
         }
-        .font(.callout)
-        .accessibilityIdentifier("voices.note")
     }
 }
 
@@ -122,7 +126,7 @@ private struct VoicePage: View {
         }
     }
 
-    private var command: String { "tools say --voice \"\(state.typedName(of: voice))\" \"\(state.reading(in: voice.languageCode)?.sample.prefix { $0 != "," } ?? "Hello")\"" }
+    private var command: String { state.command(for: voice) }
 
     @ViewBuilder private var listen: some View {
         if voice.canListen {

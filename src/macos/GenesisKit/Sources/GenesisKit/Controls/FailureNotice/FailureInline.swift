@@ -100,6 +100,11 @@ public struct FailureInline: View {
     let form: Form
     let identifier: String
     let reporter: FailureReporter
+    @Environment(\.colorScheme) private var scheme
+
+    /// The palette of the kit is made for a dark window. In a light one its white words would not show.
+    private var ink: Color { scheme == .light ? .primary : KitPalette.text }
+    private var quietInk: Color { scheme == .light ? .secondary : KitPalette.dim }
 
     public init(_ report: FailureReport, form: Form = .pane, identifier: String = "failure-inline",
                 reporter: FailureReporter = .shared, retry: (@MainActor () -> Void)? = nil) {
@@ -136,7 +141,7 @@ public struct FailureInline: View {
                 .accessibilityHidden(true)
             Text(verbatim: report.headline)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(KitPalette.text)
+                .foregroundStyle(ink)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -144,7 +149,7 @@ public struct FailureInline: View {
             if let summary = report.summary {
                 Self.inlineMarkdown(summary)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(KitPalette.dim)
+                    .foregroundStyle(quietInk)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -182,9 +187,9 @@ public struct FailureInline: View {
                 .foregroundStyle(KitHue.danger.ink)
                 .accessibilityHidden(true)
             // One paragraph: the headline, then what ran in the quiet colour. It wraps, never truncates.
-            (Text(verbatim: report.headline).foregroundColor(KitPalette.text)
+            (Text(verbatim: report.headline).foregroundColor(ink)
                 + Text(verbatim: report.summary == nil ? "" : "  ")
-                + Self.inlineMarkdown(report.summary ?? "").font(.system(size: 11)).foregroundColor(KitPalette.dim))
+                + Self.inlineMarkdown(report.summary ?? "").font(.system(size: 11)).foregroundColor(quietInk))
                 .font(.system(size: 12, weight: .medium))
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)

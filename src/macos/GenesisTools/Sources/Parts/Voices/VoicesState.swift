@@ -96,7 +96,14 @@ struct VoicesState: Decodable, Equatable {
 
     /// What somebody types after `tools say --voice`: the name, or the id when two voices have that name.
     func typedName(of voice: Voice) -> String {
-        voices.filter { $0.name.lowercased() == voice.name.lowercased() }.count > 1 ? voice.id : voice.name
+        let isAnswered = !voice.name.hasPrefix("-") && voices.filter { $0.name.lowercased() == voice.name.lowercased() }.count == 1
+        return isAnswered ? voice.name : voice.id
+    }
+
+    /// A name can hold every sign, and the line goes into a shell, so both words are quoted for it.
+    func command(for voice: Voice) -> String {
+        let sentence = reading(in: voice.languageCode).map { String($0.sample.prefix { $0 != "," }) } ?? "Hello"
+        return "tools say --voice \(FailureReport.shellQuoted(typedName(of: voice))) \(FailureReport.shellQuoted(sentence))"
     }
 }
 
