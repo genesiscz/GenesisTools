@@ -547,7 +547,6 @@ test("every door into the clips goes through the register: a job, a call, a comm
         "handlers.ts lookNow",
         "jobs.ts this.run",
         "jobs.ts withoutScope",
-        "service.ts outside.stop",
         "studio-handlers.ts stopOrder",
     ]);
 });

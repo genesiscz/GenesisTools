@@ -84,7 +84,14 @@ export class FolderWatch {
     }
 
     async stop(): Promise<void> {
-        await this.subscription?.unsubscribe();
+        try {
+            await this.subscription?.unsubscribe();
+        } catch (error) {
+            log.warn(
+                { error },
+                "the watch of the clips folder could not be ended, most likely because the folder is gone"
+            );
+        }
     }
 
     private changeOf(path: string): Changed | undefined {
