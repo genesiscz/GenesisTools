@@ -244,3 +244,9 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | Number | Decision | Status | Date |
 | --- | --- | --- | --- |
 | 0164 | [The daily clones scan reads the folder states of du growth](0164-the-daily-clones-scan-reads-the-folder-states-of-du-growth.md) | Accepted | 2026-12-30 |
+
+## Agent transcripts
+
+| Number | Decision | Status | Date |
+| --- | --- | --- | --- |
+| 0168 | [Burst metrics keep their daily totals, not their single events](0168-burst-metrics-keep-daily-totals.md) | Accepted | 2026-12-30 |

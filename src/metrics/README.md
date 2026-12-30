@@ -43,9 +43,14 @@ tools metrics query agent-context hook.injection --group-by checkpoint --since 1
 - `checkpoint rm <project> <name>`: remove one (exit code 1 when there was none). Its events stay and fall under the
   checkpoint before it.
 - `define <project> <metric> [--unit u] [--description d] [--dim name]...`: declare a metric; declared dims get an
-  index. Any other dim works too, only slower.
-- `prune --before <when>`: delete the events of every metric older than a time (`90d`, a date). Nothing is deleted
-  until you run it.
+  index. Any other dim works too, only slower. `--keep-days <n> --keep-dim <name>... --keep-context <name=sum|max>...`
+  declares a keep rule (below).
+- `keep [--json]`: the keep rules and who set them. `keep <project> <metric> <14d|forever|default>` sets your own.
+- `prune [--before <when>] [--dry-run] [--compact] [--json]`: apply the keep rules. `--before` also deletes events older
+  than a time (`90d`, a date) from the metrics without a rule; a metric with a rule moves those whole days into its
+  daily totals instead. `--dry-run` changes nothing. `--compact` rebuilds the file when a fifth of it is free, and
+  refuses when the disk has less than twice the kept size free. Exit code 1 when a day's totals did not agree with its
+  events (those events stay).
 - `list`: every project and metric with its event count and first and last time. `--json`.
 - `status`: the service, the store and the spool bytes not taken in yet. `--json`.
 - `connect --stdin`: read one event JSON per line and send them through `ingest` in batches; prints accepted and
@@ -54,6 +59,29 @@ tools metrics query agent-context hook.injection --group-by checkpoint --since 1
   `agent-context / hook.injection`.
 - `serve [--detach | --status | --stop] [--no-idle]`: run the service in this process, in the background, print the
   running one's `service.json`, or stop it.
+
+## Keep rules: burst metrics
+
+A metric that records a great many events can keep its single events for some UTC days only (today included). Older
+days stay as daily totals, for ever: count, sum, min, max, a histogram, and the context numbers you name, per group of
+the dims you name. Everything else about the metric stays, and a metric without a rule changes in nothing.
+
+- The producer declares the rule (`define`, or a `define` line in the spool with `"keep":{"days":14,"dims":[…]}`). You
+  set the days over it, or switch it off, with `tools metrics keep`. A repeated `define` leaves your setting.
+- Today `hook.status.cpu_ms`, `hook.status.wall_ms` and `mods.render` declare 14 days.
+- The daily pass runs the rules (`tools compress daily`, or the first logging command of the day); it never rebuilds
+  the file.
+- A query over removed days reads totals and single events together. A dim the totals do not keep, `time:hour` and a
+  `checkpoint` inside the day read `(not kept)`; a `where` on such a dim leaves those days out; a removed day that lies
+  only partly in `--since`/`--until` is left out; percentiles are at most 4.5% off. A note under the table says which of
+  these applies. `events` lists single events only.
+- A day's events go only after its totals are written and agree with them in count and sum. An event written late into
+  a removed day joins its totals at the next pass.
+
+Measured on an APFS copy of the store of 2026-12-30 (4.34 GB, 7.9 M events): `prune --compact` moved 4.3 M events into
+8,118 totals rows in 76 s and left 1.77 GB. Six queries gave the same count, sum, avg, min and max before and after,
+and p50, p90 and p99 within 4.1%. A query over removed days was faster than before for count and sum (6.0 s to 0.17 s,
+14.2 s to 2.9 s); a percentile query was slower (0.26 s to 0.84 s, 0.38 s to 2.4 s).
 
 ## How it works
 
@@ -125,6 +153,10 @@ Every command but `record` and `tail` prints its machine result with `--json` (o
 code 1 for a refused flag, an unknown dim name or a service that does not start.
 
 ## Speed (benchmark)
+
+2026-12-30, the keep rules against the commit before them (`fc7d1995eb`), bun 1.4.2, load average about 13, median of
+5 runs each, a metric without a rule: no arm differs by more than 11% (spool drain 107 and 106 ms; 1 M group by a
+declared dim 46 and 46 ms, by two dims 1004 and 994 ms; RPC ingest 57 and 63 ms, with one 113 ms outlier).
 
 `bun scripts/benchmarks/metrics/ingest-query.ts --scratch <dir> --runs 5`, 2026-11-11 03:30 on the Mac checkout,
 bun 1.4.2, load average 27.65 30.94 34.60 (a busy machine). Median of 5 interleaved runs, with min and max. The 1 M
