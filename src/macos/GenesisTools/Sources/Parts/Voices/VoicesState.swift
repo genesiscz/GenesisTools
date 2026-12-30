@@ -94,10 +94,10 @@ struct VoicesState: Decodable, Equatable {
 
     func reading(in language: Language) -> Reading? { reading.first { $0.language == language } }
 
-    /// What somebody types after `tools say --voice`: the name, or the id when two voices have that name.
+    /// What somebody types after `tools say --voice`: the name, or the id when the name means another voice too. An id wins there.
     func typedName(of voice: Voice) -> String {
-        let isAnswered = !voice.name.hasPrefix("-") && voices.filter { $0.name.lowercased() == voice.name.lowercased() }.count == 1
-        return isAnswered ? voice.name : voice.id
+        let isShared = voices.contains { $0.id != voice.id && ($0.name.lowercased() == voice.name.lowercased() || $0.id == voice.name) }
+        return isShared || voice.name.hasPrefix("-") ? voice.id : voice.name
     }
 
     /// A name can hold every sign, and the line goes into a shell, so both words are quoted for it.

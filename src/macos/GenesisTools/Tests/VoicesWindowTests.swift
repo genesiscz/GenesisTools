@@ -24,7 +24,8 @@ final class VoicesWindowTests: XCTestCase {
         var learned = LearnedVoices(voices: [.init(id: "alice-exact-1a2b3c4d", name: "Alice (exact)")], failed: [])
         var refusal: AreaAnswer.Refusal?
         var stopRefusal: AreaAnswer.Refusal?
-        var stopsLate = false
+        var stopHangs = false
+        var stopWaits: CheckedContinuation<Void, Never>?
         var waits: CheckedContinuation<Void, Never>?
         var holds = false
 
@@ -43,8 +44,9 @@ final class VoicesWindowTests: XCTestCase {
         func stopLearning() async throws {
             calls.append("stop")
             if let stopRefusal { throw stopRefusal }
+            if stopHangs { await withCheckedContinuation { stopWaits = $0 } }
             refusal = .init(message: "stopped")
-            if !stopsLate { waits?.resume() }
+            waits?.resume()
         }
         func sample(id: String, text: String?, language: VoicesState.Language) async throws -> VoiceSample {
             calls.append("sample \(id) \(language.rawValue) \(text ?? "-")")
@@ -214,6 +216,8 @@ final class VoicesWindowTests: XCTestCase {
         XCTAssertEqual(held.typedName(of: held.voices[2]), "Bob")
         held.voices.append(.init(id: "bob-2", name: "bob", way: "quick", language: "Czech", languageCode: .cs, learnedAt: "", heldAt: nil, canListen: true, problem: nil))
         XCTAssertEqual(held.typedName(of: held.voices[2]), "bob-held-9c0d1e2f")
+        held.voices.append(.init(id: "c-3", name: "bob-2", way: "quick", language: "Czech", languageCode: .cs, learnedAt: "", heldAt: nil, canListen: true, problem: nil))
+        XCTAssertEqual(held.typedName(of: held.voices[held.voices.count - 1]), "c-3", "its name is the id of another voice")
     }
 
     func testTheCommandOfAVoiceIsSafeInAShell() throws {
@@ -268,10 +272,10 @@ final class VoicesWindowTests: XCTestCase {
         XCTAssertFalse(refused, "it is still made, so the app stays")
         XCTAssertFalse(model.isStopping)
 
-        (client.stopRefusal, client.stopsLate) = (nil, true)
+        (client.stopRefusal, client.stopHangs) = (nil, true)
         let late = await model.endMaking(within: .milliseconds(120))
-        XCTAssertFalse(late, "a stop that takes too long keeps the app, and the person can quit again")
-        client.waits?.resume()
+        XCTAssertFalse(late, "a stop that is not answered in time keeps the app, and the person can quit again")
+        client.stopWaits?.resume()
         let ended = await model.endMaking()
         XCTAssertTrue(ended)
         XCTAssertFalse(model.isMaking)

@@ -294,9 +294,10 @@ final class VoicesModel {
     /// For the end of the app. False: it did not stop, or not in the time that an app may take to end, so the recording that
     /// was handed over is still on the disk.
     func endMaking(within limit: Duration = .seconds(10)) async -> Bool {
-        await stopMaking()
         let end = ContinuousClock.now + limit
-        while isMaking, isStopping, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(50)) }
+        // The service may answer the stop late too, so nobody waits for that answer by itself.
+        Task { await stopMaking() }
+        repeat { try? await Task.sleep(for: .milliseconds(50)) } while isMaking && isStopping && ContinuousClock.now < end
         return !isMaking
     }
 
