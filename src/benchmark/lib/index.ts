@@ -26,6 +26,13 @@ export {
 export { type FsCounterResult, withFsCounter } from "./fs-counter";
 export { type LoopStallMonitor, type LoopStallReport, monitorLoopStalls } from "./loop-stall";
 export {
+    type CommandCost,
+    commandLabel,
+    measureCommand,
+    type WatchedProcess,
+    watchProcesses,
+} from "./process-io";
+export {
     countThreads,
     type ProcessSample,
     parseCpuTime,

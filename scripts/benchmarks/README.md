@@ -59,3 +59,9 @@ re-deriving how it was produced.
   waits behind the others, `together.failed` the calls that failed only beside the others. The session is the largest
   Claude transcript on this Mac, or `--session <id>`; `--before <checkout>` runs an older commit's code beside the
   current one. Run it before and after a change to a door, a transcript reader or the session-changes fold.
+- [`io/`](io/) — what costs the disk, the CPU and memory without showing in `top`. `watch.ts` samples every process, the ones
+  that live for a second too, and ranks the commands by bytes read, bytes written, CPU or memory. `pollers.ts` reads the
+  logs of a day and says what was started how often. `polled.ts` runs the commands that apps and mods ask again and again on
+  a clone of a large session, first, unchanged, after a new modification time and after one appended line; `--before
+  <checkout>` measures an older commit too. Run it after a change to a transcript reader or a cache: "unchanged" and
+  "touched" must cost the same, and "appended" nearly the same.
