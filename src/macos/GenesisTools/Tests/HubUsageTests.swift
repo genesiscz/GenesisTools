@@ -43,7 +43,7 @@ final class HubUsageTests: XCTestCase {
         "calls":9,"tokens":13070,"costUsd":0.05,"unpriced":0,"runs":2,"lastAt":"2026-03-02T14:00:00.000Z"},
        {"tool":"ask","use":null,"accountId":"acc_paid","accountName":"personal","provider":"openai","costs":"money",
         "calls":1,"tokens":500,"costUsd":0.2,"unpriced":0,"runs":0,"lastAt":"2026-03-02T13:00:00.000Z"}],
-      "runs":[{"run":"r1","tool":"clips","use":"script","about":"It writes the script of the cloud video.","accountNames":["work"],
+      "runs":[{"run":"r1","tool":"clips","use":"script","about":"It writes the script of the cloud video.","accountIds":["acc_work"],"accountNames":["work"],
         "at":"2026-03-02T14:00:00.000Z","calls":5,"tokens":9000,"costUsd":0.03,"unpriced":0}],
       "total":{"calls":10,"tokens":13570,"costUsd":0.25,"unpriced":0}}}
     """
@@ -70,6 +70,7 @@ final class HubUsageTests: XCTestCase {
         let argv = try XCTUnwrap(asked.withLock { $0.first { $0.contains("calls") } })
         XCTAssertEqual(Array(argv.prefix(3)), ["ai", "usage", "calls"])
         XCTAssertEqual(Self.value(after: "--runs", in: argv), "200")
+        XCTAssertTrue(argv.contains("--runs-per-tool"))
         XCTAssertEqual(model.calls?.data.rows.map(\.tool), ["clips", "ask"])
         XCTAssertNil(model.calls?.data.rows.last?.use)
 
@@ -88,6 +89,12 @@ final class HubUsageTests: XCTestCase {
         XCTAssertEqual(clips.total.calls, 9)
         XCTAssertEqual(clips.runs.count, 1)
         XCTAssertTrue(UsageCallsSelection(data, tool: nil, account: "acc_paid").runs.isEmpty)
+        XCTAssertEqual(UsageCallsSelection(data, tool: nil, account: "acc_work").runs.map(\.run), ["r1"])
+        XCTAssertFalse(all.isCut)
+        // Another provider's account with the same name is another account.
+        let namesake = Self.callsJSON.replacingOccurrences(of: #""accountName":"personal""#, with: #""accountName":"work""#)
+        let two = try UsageClient.decodeEnvelope(Data(namesake.utf8), as: UsageCallsData.self, door: .calls(.week)).data
+        XCTAssertTrue(UsageCallsSelection(two, tool: nil, account: "acc_paid").runs.isEmpty)
         XCTAssertEqual(UsageCallsSelection.cost(0.05, costs: "money", calls: 1, unpriced: 0), UsageFormat.usd(0.05))
         XCTAssertEqual(UsageCallsSelection.cost(0, costs: "plan", calls: 2, unpriced: 2), "no price known")
     }

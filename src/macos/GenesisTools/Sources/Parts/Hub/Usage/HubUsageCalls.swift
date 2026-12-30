@@ -7,13 +7,16 @@ struct UsageCallsSelection: Equatable {
     let rows: [UsageCallsRow]
     let runs: [UsageCallsRun]
     let total: UsageCallsSum
+    /// A tool in view has as many runs as one read takes, so older ones may be missing.
+    let isCut: Bool
 
     init(_ data: UsageCallsData, tool: String?, account: String?) {
         rows = data.rows.filter { (tool == nil || $0.tool == tool) && (account == nil || $0.accountId == account) }
-        // A run names its accounts, not their ids.
-        let name = account.flatMap { id in data.rows.first { $0.accountId == id }?.accountName }
         runs = data.runs.filter { run in
-            (tool == nil || run.tool == tool) && (account == nil || name.map(run.accountNames.contains) == true)
+            (tool == nil || run.tool == tool) && (account.map(run.accountIds.contains) ?? true)
+        }
+        isCut = Dictionary(grouping: data.runs, by: \.tool).contains { name, ofTool in
+            (tool == nil || name == tool) && ofTool.count >= UsageDoor.callsRunsPerTool
         }
         total = UsageCallsSum(calls: rows.reduce(0) { $0 + $1.calls }, tokens: rows.reduce(0) { $0 + $1.tokens },
                               costUsd: rows.reduce(0) { $0 + $1.costUsd }, unpriced: rows.reduce(0) { $0 + $1.unpriced })
@@ -74,8 +77,9 @@ struct UsageCallsSection: View {
                        detail: envelope.data.rows.isEmpty ? nil : "Other tools or accounts did. Take the filter away to see them.")
         } else {
             table(selection.rows)
-            if !selection.runs.isEmpty {
-                UsageSectionTitle(text: "Runs", detail: Plural.count(selection.runs.count, "run"))
+            if !selection.runs.isEmpty || selection.isCut {
+                let older = selection.isCut ? ". Only the newest \(UsageDoor.callsRunsPerTool) of each tool are read; a shorter time shows all of them." : ""
+                UsageSectionTitle(text: "Runs", detail: Plural.count(selection.runs.count, "run") + older)
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(selection.runs) { run in runLine(run) }
                 }

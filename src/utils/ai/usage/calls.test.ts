@@ -28,6 +28,7 @@ afterEach(() => {
 });
 
 interface Row {
+    app?: string;
     at: string;
     use?: string;
     run?: string;
@@ -35,10 +36,10 @@ interface Row {
     costUsd?: number;
 }
 
-async function row({ at, use, run, accountId = "acc_work", costUsd = 0.01 }: Row): Promise<void> {
+async function row({ at, use, run, accountId = "acc_work", costUsd = 0.01, app = "clips" }: Row): Promise<void> {
     await recordUsage({
         at,
-        app: "clips",
+        app,
         accountId,
         provider: accountId === "acc_key" ? "anthropic" : "anthropic-sub",
         modelId: "claude-sonnet",
@@ -85,9 +86,9 @@ describe("queryCalls", () => {
             [null, "personal", "money", 0, 1],
             ["script", "work", "plan", 2, 3],
         ]);
-        expect(envelope.data.runs.map((r) => [r.run, r.tokens, r.accountNames])).toEqual([
-            ["r2", 1314, ["work"]],
-            ["r1", 2628, ["work"]],
+        expect(envelope.data.runs.map((r) => [r.run, r.tokens, r.accountIds, r.accountNames])).toEqual([
+            ["r2", 1314, ["acc_work"], ["work"]],
+            ["r1", 2628, ["acc_work"], ["work"]],
         ]);
         expect(envelope.warnings.map((w) => w.code)).toEqual(["sessions-under-spend"]);
     });
@@ -99,6 +100,38 @@ describe("queryCalls", () => {
         expect((await calls({ tool: ["ask"] })).data.total.calls).toBe(0);
         expect((await calls({ account: ["personal"] })).data.runs.map((r) => r.run)).toEqual(["r2"]);
         expect((await calls({ runs: "1" })).data.runs.map((r) => r.run)).toEqual(["r2"]);
+    });
+});
+
+describe("accounts of queryCalls", () => {
+    test("a free account is not said to be in a plan", async () => {
+        await row({ at: "2026-03-01T10:00:00Z" });
+        const { data } = await queryCalls(
+            { since: "2026-03-01T00:00:00Z", until: "2026-03-03T00:00:00Z" },
+            {
+                accounts: async () => [{ ...ACCOUNTS[0], billing: { mode: "free" } }],
+                now: new Date("2026-03-03T00:00:00Z"),
+            }
+        );
+        expect(data.rows[0]?.costs).toBe("unknown");
+    });
+
+    test("an account is picked with its provider, not by its id alone", async () => {
+        const usage = { app: "clips", modelId: "claude-sonnet", inputTokens: 4, outputTokens: 3, costUsd: 0.01 };
+        await recordUsage({ ...usage, at: "2026-03-01T10:00:00Z", accountId: "gone", provider: "anthropic" });
+        await recordUsage({ ...usage, at: "2026-03-01T10:01:00Z", accountId: "gone", provider: "xai" });
+        expect((await calls({ account: ["anthropic/gone"] })).data.total.calls).toBe(1);
+    });
+});
+
+describe("--runs-per-tool", () => {
+    test("a busy tool does not push out the runs of another", async () => {
+        await row({ at: "2026-03-01T09:00:00Z", use: "titles", run: "quiet", app: "ask" });
+        await row({ at: "2026-03-01T10:00:00Z", use: "script", run: "r1" });
+        await row({ at: "2026-03-01T11:00:00Z", use: "script", run: "r2" });
+
+        expect((await calls({ runs: "1" })).data.runs.map((r) => r.run)).toEqual(["r2"]);
+        expect((await calls({ runs: "1", runsPerTool: true })).data.runs.map((r) => r.run)).toEqual(["r2", "quiet"]);
     });
 });
 

@@ -55,6 +55,8 @@ public struct UsageCallsRun: Codable, Equatable, Sendable, Identifiable {
     public let use: String
     /// The sentence the person read when they said yes.
     public let about: String
+    /// The accounts themselves: two providers may give one name to two accounts.
+    public let accountIds: [String]
     public let accountNames: [String]
     public let at: String
     public let calls: Int

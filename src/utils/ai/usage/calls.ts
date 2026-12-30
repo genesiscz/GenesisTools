@@ -37,7 +37,11 @@ export interface CallsSum {
     unpriced: number;
 }
 
-/** "plan": inside a subscription, `costUsd` is the list price. "money": `costUsd` is paid. */
+/**
+ * "plan": inside a subscription, `costUsd` is the list price. "money": the account pays per call, and `costUsd` is the
+ * provider's number when it names one, else tokens times the list price. "unknown": a free account, or one that is not
+ * configured.
+ */
 export type CallsCosts = "plan" | "money" | "unknown";
 
 export interface CallsRow extends CallsSum {
@@ -57,6 +61,7 @@ export interface CallsRun extends CallsSum {
     tool: string;
     use: string;
     about: string;
+    accountIds: string[];
     accountNames: string[];
     at: string;
 }
@@ -71,6 +76,8 @@ export interface UsageCallsOptions extends WindowFlags {
     tool?: string[];
     account?: string[];
     runs?: string;
+    /** `runs` counts for each tool on its own, so that a busy tool never pushes out the runs of another. */
+    runsPerTool?: boolean;
     json?: boolean;
     harness?: string[] | boolean;
 }
@@ -104,7 +111,7 @@ function accountOf(event: UsageEvent, accounts: readonly AccountEntry[]): Accoun
 }
 
 function costsOf(account: AccountEntry | undefined): CallsCosts {
-    if (!account) {
+    if (!account || account.billing.mode === "free") {
         return "unknown";
     }
 
@@ -123,6 +130,22 @@ function runLimit(raw: string | undefined): number {
     }
 
     return value;
+}
+
+function newestRuns(runs: CallsRun[], limit: number, perTool: boolean): CallsRun[] {
+    const sorted = runs.sort((a, b) => b.at.localeCompare(a.at));
+
+    if (!perTool) {
+        return sorted.slice(0, limit);
+    }
+
+    const taken = new Map<string, number>();
+
+    return sorted.filter((run) => {
+        const count = taken.get(run.tool) ?? 0;
+        taken.set(run.tool, count + 1);
+        return count < limit;
+    });
 }
 
 export async function queryCalls(
@@ -164,8 +187,9 @@ export async function queryCalls(
             ...calls.map((call) => call.key),
         ]),
     ]);
-    const wanted = picked ? new Set(picked.map((key) => key.accountId)) : null;
-    const kept = wanted ? calls.filter((call) => wanted.has(call.key.accountId)) : calls;
+    const idOf = (key: AccountKey) => SafeJSON.stringify([key.provider, key.accountId]);
+    const wanted = picked ? new Set(picked.map(idOf)) : null;
+    const kept = wanted ? calls.filter((call) => wanted.has(idOf(call.key))) : calls;
 
     const total = emptySum();
     const rows = new Map<string, { row: CallsRow; runs: Set<string> }>();
@@ -215,6 +239,7 @@ export async function queryCalls(
                 tool: event.app,
                 use,
                 about: text(event.meta?.about) ?? "",
+                accountIds: [],
                 accountNames: [],
                 at: event.at,
                 ...emptySum(),
@@ -224,6 +249,10 @@ export async function queryCalls(
 
         add(listed, event);
         listed.at = event.at;
+
+        if (!listed.accountIds.includes(key.accountId)) {
+            listed.accountIds.push(key.accountId);
+        }
 
         if (!listed.accountNames.includes(key.accountName)) {
             listed.accountNames.push(key.accountName);
@@ -239,7 +268,7 @@ export async function queryCalls(
         accounts: accountKeysOf(kept.map((call) => call.key)),
         data: {
             rows: [...rows.values()].map((entry) => entry.row).sort((a, b) => b.lastAt.localeCompare(a.lastAt)),
-            runs: [...runs.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit),
+            runs: newestRuns([...runs.values()], limit, opts.runsPerTool === true),
             total,
         },
         warnings: [

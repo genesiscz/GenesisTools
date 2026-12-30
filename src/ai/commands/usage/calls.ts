@@ -19,7 +19,11 @@ function cost(costs: CallsCosts, usd: number, unpriced: number, calls: number): 
 
     const amount = `$${usd.toFixed(2)}${unpriced > 0 ? ` (${unpriced} without a price)` : ""}`;
 
-    return costs === "plan" ? `in your plan, ${amount} at list price` : amount;
+    if (costs === "money") {
+        return amount;
+    }
+
+    return costs === "plan" ? `in your plan, ${amount} at list price` : `${amount} at list price`;
 }
 
 function renderCalls(envelope: UsageEnvelope<UsageCallsData>): void {
@@ -62,6 +66,7 @@ export function registerAiUsageCallsCommand(usage: Command): void {
             .option("--tool <names...>", "Only these tools, such as clips")
             .option("--account <list...>", "Accounts: id, name, provider/name or a unique part of a name")
             .option("--runs <n>", "At most this many runs, newest first (default 20)")
+            .option("--runs-per-tool", "--runs counts for each tool on its own")
             .option("--json", "Print the JSON envelope"),
         { since: "7d" }
     );
