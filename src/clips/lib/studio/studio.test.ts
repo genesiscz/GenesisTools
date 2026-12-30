@@ -15,6 +15,7 @@ import { checkSentence, faultsOf, numbersIn, sumOf } from "./evidence";
 import { placeScenes, stretchesOf } from "./layout";
 import { makeAgain, makeParts } from "./make";
 import { billOf, type Until } from "./needs";
+import { needRow } from "./overview";
 import { readyToPaint } from "./paint/canvas";
 import { creditsOf, madeByAiOf, postFaults, sourceLines } from "./post-rules";
 import { maySay, proofKey } from "./proof";
@@ -415,6 +416,7 @@ describe("what a video needs", () => {
         const { needs, made } = await makeParts({ videoId: id, until: "voice", door, signal });
         expect([made, door.asked]).toEqual([[], []]);
         expect(needs.map(({ state, why }) => [state, why])).toEqual([["asks", absent?.say ?? null]]);
+        expect(needs.map((need) => needRow(need).waitsForModel)).toEqual([true]);
         await expect(
             makeAgain({ videoId: id, scene: "s1", part: "voice", until: "voice", door, signal })
         ).rejects.toThrow("not on this Mac yet");

@@ -66,6 +66,8 @@ export interface Need {
     why: string | null;
     /** The same for the terminal, when it can name a command there. */
     inTerminal?: string;
+    /** It waits for nothing but the model of its maker: one load serves every part with that maker. */
+    waitsForModel?: true;
 }
 const WORDS_PER_SECOND = 2.7;
 export const guessedSeconds = (say: string) => Math.max(1.2, say.split(/\s+/).length / WORDS_PER_SECOND);
@@ -142,7 +144,7 @@ export function needsOf(input: {
 
         if (absent) {
             const { say: why, inTerminal } = absent;
-            return { scene: scene.id, part, wish, order, state: "asks", why, inTerminal };
+            return { scene: scene.id, part, wish, order, state: "asks", why, inTerminal, waitsForModel: true };
         }
 
         // The limit and the yes of now count, and not the ones of the last try.

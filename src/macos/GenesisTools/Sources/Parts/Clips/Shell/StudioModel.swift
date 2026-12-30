@@ -60,6 +60,14 @@ final class StudioModel {
     @ObservationIgnored private var marks: [String: String] = [:]
     @ObservationIgnored private var drawing: Task<Void, Never>?
 
+    // The voices of this Mac and the load of a model (StudioModel+Voices).
+    var voiceChoices: [ClipsStudio.VoiceChoice] = []
+    /// The loads of voice models that run, by "<provider>/<model>". They go on when the video is left.
+    var voiceLoads: [String: ClipsJob] = [:]
+    /// The model whose load was asked for and has no job yet.
+    var voiceAsked: String?
+    var voiceFailure: String?
+
     // What is made (StudioModel+Make).
     var bill: ClipsAPI.StudioMake.Bill?
     var question: (words: String, lost: [String])?
@@ -131,7 +139,10 @@ final class StudioModel {
         let own = turn
         do {
             let read = try await backend.call(ClipsAPI.StudioGet.self, .init(videoId: id))
-            if own == turn, id == openId { take(read) }
+            if own == turn, id == openId {
+                take(read)
+                await readVoices()
+            }
         } catch {
             if own == turn, id == openId, video.value == nil { video = .failed(ClipsService.failure(error, of: ClipsAPI.StudioGet.name)) }
         }
@@ -186,6 +197,7 @@ final class StudioModel {
         (stills, large, marks, jobs) = ([:], [:], [:], [:])
         (showsSource, wantsMovie, isAsking) = (false, false, false)
         waiting = []
+        voiceFailure = nil
     }
 
     /// Another page has the player now, so the movie is loaded again when this one comes back.
@@ -215,6 +227,7 @@ final class StudioModel {
                 chosenVideo = made.video.id
                 wish = ""
                 take(made)
+                await readVoices()
                 await readList()
             } catch {
                 say(error, of: ClipsAPI.StudioNew.name)

@@ -84,9 +84,7 @@ struct VideoPage: View {
                     if !model.rows.isEmpty, !isNarrow { money.multilineTextAlignment(.trailing).frame(maxWidth: 290, alignment: .trailing) }
                 }
                 if !model.rows.isEmpty, isNarrow { money }
-                if studio.video.series.voice.isOfThisMac {
-                    Text(verbatim: "\(studio.video.series.voice.short) is a voice of this Mac, for a try only. A post with it is stopped.").font(ClipsFont.read(12.5)).foregroundStyle(skin(.second)).lineLimit(1)
-                }
+                if let line = model.voiceLine { VoiceLinePart(model: model, line: line) }
                 if let extras = studio.extras, !extras.yes { ExtrasPart(model: model, extras: extras) }
                 if case .open = model.next, model.unread > 0 {
                     Text(verbatim: "Before a post, \(model.unread == 1 ? "1 sentence needs" : "\(model.unread) sentences need") your yes beside the source.").font(ClipsFont.read(12.5)).foregroundStyle(skin(.second)).lineLimit(1)
@@ -146,24 +144,63 @@ private struct VoiceMenu: View {
 
     var body: some View {
         let _ = RenderProbe.hit("clips.voiceMenu")
+        let name = model.voiceChoice?.title ?? voice.short
         MenuButton(style: .clipsKey(), items: items) {
             HStack(spacing: 8) {
                 Image(systemName: "mic.fill").font(.system(size: 11.5, weight: .bold))
-                Text(verbatim: "Voice: \(voice.short)").lineLimit(1)
+                Text(verbatim: "Voice: \(name)").lineLimit(1)
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
             }
         }
-        .accessibilityLabel("Voice: \(voice.short)")
+        .accessibilityLabel("Voice: \(name)")
+    }
+
+    private func chosen(_ title: String, _ group: String) -> [MenuButtonItem] {
+        let rows = model.voiceChoices.filter { $0.group == group }
+        guard !rows.isEmpty else { return [] }
+        return [.note(title)] + rows.map { row in .action(row.title, checked: row.names(voice)) { model.speak(with: row.voice) } } + [.divider]
     }
 
     private func items() -> [MenuButtonItem] {
-        let named = ([voice] + (model.list.value?.series.map(\.voice) ?? [])).filter { !$0.isOfThisMac }.reduce(into: [ClipsStudio.Voice]()) { if !$0.contains($1) { $0.append($1) } }
+        let named = ([voice] + (model.list.value?.series.map(\.voice) ?? [])).filter { one in !one.isOfThisMac && !model.voiceChoices.contains { $0.names(one) } }
+            .reduce(into: [ClipsStudio.Voice]()) { if !$0.contains($1) { $0.append($1) } }
         let own = StudioVoices.installed(for: model.language)
-        return named.map { one in .action(one.short, checked: one == voice) { model.speak(with: one) } } + (named.isEmpty ? [] : [.divider])
+        return chosen("Free, and a post may use them", "post") + chosen("Your own voices", "own")
+            + named.map { one in .action(one.short, checked: one == voice) { model.speak(with: one) } } + (named.isEmpty ? [] : [.divider])
             + [.note(own.isEmpty ? "This Mac has no voice for this language" : "Of this Mac, for a try only")]
             + own.map { one in
                 .action(one.name, checked: voice.isOfThisMac && one.name == voice.name) { model.speak(with: .init(accountId: "this-mac", provider: "macos", model: "system", name: one.name)) }
             }
+    }
+}
+
+/// The line under the voice. It has one height, so a load that begins or ends moves nothing.
+private struct VoiceLinePart: View {
+    let model: StudioModel
+    let line: StudioModel.VoiceLine
+    @Environment(\.clipsSkin) private var skin
+
+    var body: some View {
+        let _ = RenderProbe.hit("clips.voiceLine")
+        HStack(spacing: 12) {
+            Text(verbatim: words).font(ClipsFont.read(12.5)).monospacedDigit().foregroundStyle(skin(.second)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            switch line {
+            case .missing: Button("Load it") { model.loadVoice() }.buttonStyle(.clipsKey()).fixedSize().disabled(!model.can(ClipsAPI.StudioLoadVoice.name))
+                    .instantTooltip("Loads the voice model to this Mac")
+            case .loading: Button("Stop") { model.stopVoice() }.buttonStyle(.clipsKey()).fixedSize().disabled(model.voiceJob == nil).instantTooltip("Stop the load")
+            case .tryOnly, .note: EmptyView()
+            }
+        }
+        .frame(height: ClipsKeyStyle.Size.small.height + ClipsKeyStyle.Size.small.edge)
+    }
+
+    private var words: String {
+        switch line {
+        case .tryOnly(let words), .note(let words): words
+        case .missing(let name, let size, let failure): failure.map { "\($0) \(name) takes \(size)." } ?? "\(name) is not on this Mac yet. It loads once and takes \(size)."
+        case .loading(let name, let share): share.map { "Loading \(name), \(Int($0 * 100)) %." } ?? "Loading \(name)."
+        }
     }
 }
 

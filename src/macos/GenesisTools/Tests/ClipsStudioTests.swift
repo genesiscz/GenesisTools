@@ -1,4 +1,5 @@
 import AppKit
+import GenesisKitTestSupport
 import SwiftUI
 import XCTest
 @testable import GenesisToolsClips
@@ -511,6 +512,115 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertFalse(StudioKey.step.run(on: model), "the list has no next step")
         let asked = try XCTUnwrap(model.list.value).videos.map(\.question)
         XCTAssertEqual((0..<3).map { StudioModel.isAsked($0, in: asked) }, [false, true, false], "the question about the cloud was asked in Czech")
+    }
+
+    // MARK: Voices
+
+    private func job(_ state: String, _ progress: Any = NSNull()) throws -> ClipsJob {
+        let fields: [String: Any] = ["id": "job-voice", "kind": "voice.load", "label": "Loading", "progress": progress, "state": state, "message": NSNull(),
+                                     "target": ["url": "supertonic/supertonic-3"], "result": NSNull()]
+        return try JSONDecoder().decode(ClipsJob.self, from: JSONSerialization.data(withJSONObject: fields))
+    }
+
+    private func waitForModel(_ need: inout [String: Any]) {
+        need.merge(["state": "asks", "orderId": NSNull(), "waitsForModel": true, "why": "The voice model Supertonic 3 is not on this Mac yet. It is 380.5 MB."]) { _, new in new }
+    }
+
+    func testARecordingThatSpeaksOtherWordsIsSaidOnItsSentence() async throws {
+        let why = "The own recording speaks other words than the sentence has now"
+        let (model, _) = try await openStudio { backend in
+            self.ready(backend)
+            backend.setNeeds { need in if need["part"] as? String == "voice", need["scene"] as? String == "s2" { need.merge(["state": "asks", "orderId": NSNull(), "why": why]) { _, new in new } } }
+        }
+        XCTAssertEqual(model.rows.compactMap(\.trouble), [.init(part: "voice", words: why, canRepeat: false)])
+        XCTAssertEqual(model.next, .again("s2"))
+    }
+
+    func testAPickedVoiceWithoutItsModelIsLoadedByTheKeyBesideItsSize() async throws {
+        let (model, backend) = try await openStudio { backend in
+            self.ready(backend)
+            backend.setNeeds { need in if need["part"] as? String == "voice" { self.waitForModel(&need) } }
+        }
+        try await until("the voices") { !model.voiceChoices.isEmpty }
+        XCTAssertEqual(model.voiceChoices.map(\.title), ["Woman, Supertonic 3", "Man, Supertonic 3"])
+        XCTAssertTrue(backend.names("studio.loadVoice").isEmpty, "a download never starts by itself")
+
+        model.speak(with: model.voiceChoices[1].voice)
+        try await until("the voice of the script") { model.voiceChoice?.voice.name == "M1" }
+        let change = try XCTUnwrap(backend.names("studio.set").last?["change"] as? [String: Any])
+        XCTAssertEqual((change["voice"] as? [String: Any])?["provider"] as? String, "supertonic")
+        XCTAssertEqual(model.voiceLine, .missing(model: "Supertonic 3", size: "380.5 MB", failure: nil))
+        XCTAssertNotNil(model.nextAct?.off, "nothing is made before the model is here")
+        XCTAssertEqual(model.rows.compactMap(\.trouble), [], "one line under the voice says it, and each sentence keeps its own")
+
+        model.loadVoice()
+        XCTAssertEqual(model.voiceLine, .loading(model: "Supertonic 3", share: nil), "the line answers the click at once")
+        try await until("the call") { model.voiceJob != nil }
+        let asked = try XCTUnwrap(backend.names("studio.loadVoice").first)
+        XCTAssertEqual([asked["provider"] as? String, asked["model"] as? String], ["supertonic", "supertonic-3"])
+        XCTAssertEqual(asked["confirmed"] as? Bool, true)
+        model.hear(try job("running", 0.42))
+        XCTAssertEqual(model.voiceLine, .loading(model: "Supertonic 3", share: 0.42))
+        backend.answer("job.cancel", ["job": ["id": "job-voice", "kind": "voice.load", "label": "Loading", "progress": NSNull(), "state": "cancelled", "message": NSNull(), "target": ["url": "supertonic/supertonic-3"], "result": NSNull()] as [String: Any]])
+        model.stopVoice()
+        try await until("the stop") { !backend.names("job.cancel").isEmpty }
+        model.hear(try job("cancelled"))
+        XCTAssertEqual(model.voiceLine, .missing(model: "Supertonic 3", size: "380.5 MB", failure: nil))
+
+        backend.answer("studio.voices", ["voices": [["voice": ["accountId": "this-mac", "provider": "supertonic", "model": "supertonic-3", "name": "M1"], "title": "Man, Supertonic 3",
+                                                     "group": "post", "note": "A post says that the voice is made by AI.", "missing": NSNull()] as [String: Any]]])
+        model.hear(try job("done", 1))
+        try await until("the model is here") { model.voiceLine == .note("A post says that the voice is made by AI.") }
+        XCTAssertNil(model.voiceJob)
+    }
+
+    /// Pictures of the page in the three states, for CLIPS_VOICE_PICTURES=<folder>. Nothing is on the screen.
+    func testPicturesOfTheVoiceLine() async throws {
+        guard let folder = ProcessInfo.processInfo.environment["CLIPS_VOICE_PICTURES"] else { throw XCTSkip("pictures, for CLIPS_VOICE_PICTURES=<folder>") }
+        let answers = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.file)) as? [String: Any])
+        for (name, isMissing, isLoading) in [("missing", true, false), ("loading", true, true), ("there", false, false)] {
+            var all = answers
+            var studio = try XCTUnwrap(all["studio.get"] as? [String: Any]), video = try XCTUnwrap(studio["video"] as? [String: Any]), series = try XCTUnwrap(video["series"] as? [String: Any])
+            series["voice"] = ["accountId": "this-mac", "provider": "supertonic", "model": "supertonic-3", "name": "F1"]
+            video["series"] = series
+            studio["video"] = video
+            studio["needs"] = (studio["needs"] as? [[String: Any]] ?? []).map { need -> [String: Any] in
+                var need = need
+                if need["part"] as? String == "voice" {
+                    need["state"] = "to-make"
+                    need["orderId"] = NSNull()
+                    need["why"] = NSNull()
+                    if isMissing { self.waitForModel(&need) }
+                }
+                return need
+            }
+            all["studio.get"] = studio
+            if !isMissing {
+                var voices = try XCTUnwrap((all["studio.voices"] as? [String: Any])?["voices"] as? [[String: Any]])
+                voices = voices.map { $0.merging(["missing": NSNull()]) { _, new in new } }
+                all["studio.voices"] = ["voices": voices]
+            }
+            let pages = URL(fileURLWithPath: folder).appendingPathComponent("\(name).json")
+            try JSONSerialization.data(withJSONObject: all).write(to: pages)
+            for size in [NSSize(width: 1440, height: 900), NSSize(width: 1100, height: 720)] {
+                let backend = try fixture()
+                backend.pages = try PagesFixture(file: pages)
+                let shell = ShellModel(work: ClipsWindowModel(backend: backend, player: ClipsPlayer(defaults: defaults, silent: true), defaults: defaults))
+                shell.start()
+                shell.go(.studio)
+                shell.studio.open("venuse")
+                try await until("the voices") { !shell.studio.rows.isEmpty && !shell.studio.voiceChoices.isEmpty }
+                if isLoading { shell.studio.hear(try job("running", 0.42)) }
+                let window = QuietWindow(AnyView(ShellView(shell: shell)), size: size)
+                defer { window.close() }
+                window.window.appearance = NSAppearance(named: .darkAqua)
+                await window.settle(3)
+                let view = try XCTUnwrap(window.window.contentView)
+                let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name)-\(Int(size.width)).png"))
+            }
+        }
     }
 
     func testTheOpenVideoKeepsItsLayoutAtEachSize() async throws {
