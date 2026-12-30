@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { CLIP_PROVIDERS } from "@app/video/clips/providers";
 import { downloadVodPart } from "@app/video/clips/vod";
+import type { VodHole } from "@app/video/clips/vod-parts";
 import { discardParts } from "@app/video/stream/download";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
@@ -24,12 +25,26 @@ export interface TranscribedVod {
     site: SourceSite | string;
 }
 
+export interface LoadedSound {
+    movie: string;
+    fromSec: number;
+}
+
+/** Where a file begins that was asked from `fromSec`: behind the stretch there that the site no longer has. */
+export function soundStart(holes: VodHole[] | null, fromSec: number): number {
+    const lost = holes?.find((hole) => hole.kind === "lost" && hole.fromSec <= fromSec && hole.toSec > fromSec);
+    return lost?.toSec ?? fromSec;
+}
+
 /** The sound of a recording, one stretch at a time. A test passes an invented one. */
 export interface SoundSource {
     /** How long the sound of the recording is. */
     durationSec: number;
-    /** Puts the sound from `fromSec` to `toSec` into `dir` and says which file it is. */
-    load(part: { fromSec: number; toSec: number; dir: string; signal: AbortSignal }): Promise<string>;
+    /**
+     * Puts the sound from `fromSec` to `toSec` into `dir`. It says which file it is, and where in the recording that
+     * file begins: later than asked when the site lost the start.
+     */
+    load(part: { fromSec: number; toSec: number; dir: string; signal: AbortSignal }): Promise<LoadedSound>;
 }
 
 export type OpenSound = (vod: TranscribedVod, signal: AbortSignal) => Promise<SoundSource>;
@@ -58,7 +73,7 @@ export const openSound: OpenSound = async ({ url }, signal) => {
                 jobs: 8,
                 signal,
             });
-            return part.output;
+            return { movie: part.output, fromSec: soundStart(part.holes, fromSec) };
         },
     };
 };
@@ -67,6 +82,8 @@ export const YOUTUBE_NOT_YET =
     "A YouTube video without captions cannot be written down yet: this Mac has no way to load only its sound.";
 
 const partSchema = z.object({
+    /** Where the part's sound begins in the recording. Absent: where the part was asked from. */
+    fromSec: z.number().optional(),
     language: z.string().nullish(),
     segments: z.array(z.object({ start: z.number(), end: z.number(), text: z.string() })),
 });
@@ -120,7 +137,7 @@ export async function transcribeRecording({
             part = await transcribePart({ fromSec, toSec, kept, dir, sound, transcribe, load, signal, discard });
         }
 
-        parts.push({ fromSec, part });
+        parts.push({ fromSec: part.fromSec ?? fromSec, part });
     }
 
     const segments = parts.flatMap(({ fromSec, part }) =>
@@ -152,7 +169,8 @@ async function transcribePart({
 }): Promise<Part> {
     const soundDir = join(dir, `sound-${fromSec}`);
     mkdirSync(soundDir, { recursive: true });
-    const movie = await sound.load({ fromSec, toSec, dir: soundDir, signal });
+    const loaded = await sound.load({ fromSec, toSec, dir: soundDir, signal });
+    const { movie } = loaded;
     signal.throwIfAborted();
     const written = transcriptPathFor(movie);
     const result = await transcribe(transcribeArgs(movie, null, load), signal);
@@ -162,14 +180,15 @@ async function transcribePart({
         throw transcriptionFailed(result.stderr);
     }
 
-    cleanTranscript(movie, toSec - fromSec);
+    cleanTranscript(movie, toSec - loaded.fromSec);
     const part = readJsonFile(written, partSchema);
 
     if (!part) {
         throw new Error("The transcription failed: its answer has no lines with their times.");
     }
 
-    renameSync(written, kept);
+    const placed = { ...part, fromSec: loaded.fromSec };
+    atomicWriteFileSync(kept, SafeJSON.stringify(placed));
     discard(soundDir);
-    return part;
+    return placed;
 }

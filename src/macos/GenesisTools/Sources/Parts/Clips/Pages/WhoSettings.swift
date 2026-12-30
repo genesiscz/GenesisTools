@@ -66,6 +66,7 @@ struct WhoSettings: View {
                 if row.job == "titles", row.now == nil, showsHow { how.padding(.top, 6) }
                 if row.job == "titles" { turns.padding(.top, 6) }
                 if row.job == "words", let mode = model.wholeStream { wholeStreams(mode).padding(.top, 6) }
+                if row.job == "words", model.wholeStream == nil, let failure = model.wholeStreamFailure { unread(failure).padding(.top, 6) }
             }
             Spacer(minLength: 12)
             if let price = row.now?.price ?? (Self.alone[row.job] == nil ? nil : "free") { Text(verbatim: price).font(ClipsFont.read(13)).monospacedDigit().foregroundStyle(skin(.second)).fixedSize() }
@@ -94,8 +95,17 @@ struct WhoSettings: View {
                 }
                 .accessibilityLabel("Who writes down a whole stream")
                 .accessibilityValue(name)
+                .disabled(model.isSavingWholeStream)
             }
             Text(verbatim: Self.byItselfWords).font(ClipsFont.read(12)).foregroundStyle(skin(.second)).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func unread(_ failure: ClipsFailure) -> some View {
+        HStack(spacing: 8) {
+            Text(verbatim: "A whole stream without words: \(failure.sentence)").font(ClipsFont.read(12.5)).foregroundStyle(skin(.warning)).fixedSize(horizontal: false, vertical: true)
+            if !failure.detail.isEmpty { DetailKey(text: failure.detail) }
+            Button("Try again") { Task { await model.readWholeStream() } }.buttonStyle(.clipsKey(.plain, .small)).instantTooltip("Read the setting again")
         }
     }
 

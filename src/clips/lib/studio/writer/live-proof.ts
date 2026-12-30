@@ -78,22 +78,24 @@ async function pairs(folder: string, askVault: boolean, deps: WriterDeps) {
         ? SafeJSON.parse(readFileSync(resultsPath, "utf8"), { strict: true })
         : [];
 
-    for (const { id, language, sentence, passage, holds, expect } of judgeSet) {
-        if (results.some((result) => result.id === id)) {
-            continue;
+    try {
+        for (const { id, language, sentence, passage, holds, expect } of judgeSet) {
+            if (results.some((result) => result.id === id)) {
+                continue;
+            }
+
+            const { judged, call } = await judgeSentence(
+                door,
+                { say: sentence, sayAs: null, drawn: [], passages: [passage] },
+                language
+            );
+            results.push({ ...judged, id, holds, expected: expect.includes(judged.grade), call });
+            atomicWriteFileSync(resultsPath, SafeJSON.stringify(results, null, 2));
+            out.println(`  ${id}  ${judged.grade}`);
         }
-
-        const { judged, call } = await judgeSentence(
-            door,
-            { say: sentence, sayAs: null, drawn: [], passages: [passage] },
-            language
-        );
-        results.push({ ...judged, id, holds, expected: expect.includes(judged.grade), call });
-        atomicWriteFileSync(resultsPath, SafeJSON.stringify(results, null, 2));
-        out.println(`  ${id}  ${judged.grade}`);
+    } finally {
+        await door.close?.();
     }
-
-    await door.close?.();
     return {
         pairs: results.length,
         wrongSaysIt: results.filter(({ holds, grade }) => !holds && grade === "says-it").map(({ id }) => id),

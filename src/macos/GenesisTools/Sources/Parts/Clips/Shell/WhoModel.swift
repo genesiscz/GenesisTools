@@ -23,6 +23,12 @@ final class WhoModel {
     var asked: Asked?
     /// Who writes down a whole recording without words (`ClipsWordsSettings`); nil until read, or for an older service.
     private(set) var wholeStream: String?
+    /// Why it could not be read, while there is no value to show.
+    private(set) var wholeStreamFailure: ClipsFailure?
+    /// A change is on its way. Another one waits for it, so a refusal can put back what the service really has.
+    private(set) var isSavingWholeStream = false
+    /// How many changes were sent: an answer that was asked for before the last one is older than what the page shows.
+    private var wholeStreamChanges = 0
 
     init(backend: ClipsBackend) { self.backend = backend }
 
@@ -31,11 +37,21 @@ final class WhoModel {
         defer { span.end() }
         guard backend.methods.contains(ClipsAPI.WhoGet.name) else { return who = .failed(.newerService("This page")) }
         if who.value == nil { who = .loading }
-        if backend.methods.contains(ClipsAPI.WordsSettingsGet.name) {
-            wholeStream = (try? await backend.call(ClipsAPI.WordsSettingsGet.self, .init()))?.wholeStream ?? wholeStream
-        }
+        await readWholeStream()
         do { who = .loaded(try await backend.call(ClipsAPI.WhoGet.self, .init())) } catch {
             if who.value == nil { who = .failed(ClipsService.failure(error, of: ClipsAPI.WhoGet.name)) }
+        }
+    }
+
+    func readWholeStream() async {
+        guard backend.methods.contains(ClipsAPI.WordsSettingsGet.name) else { return }
+        let changes = wholeStreamChanges
+        do {
+            let read = try await backend.call(ClipsAPI.WordsSettingsGet.self, .init()).wholeStream
+            if !isSavingWholeStream, changes == wholeStreamChanges { wholeStream = read }
+            wholeStreamFailure = nil
+        } catch {
+            if wholeStream == nil { wholeStreamFailure = ClipsService.failure(error, of: ClipsAPI.WordsSettingsGet.name) }
         }
     }
 
@@ -52,11 +68,14 @@ final class WhoModel {
 
     /// Shows the choice at once; a service that refuses it puts the old one back and says why.
     func setWholeStream(_ choice: String) {
-        guard let before = wholeStream, before != choice else { return }
+        guard !isSavingWholeStream, let before = wholeStream, before != choice else { return }
+        isSavingWholeStream = true
+        wholeStreamChanges += 1
         HubMainBusy.measure("clips.who.wholeStream")
         problem = nil
         wholeStream = choice
         Task {
+            defer { isSavingWholeStream = false }
             do {
                 wholeStream = try await backend.call(ClipsAPI.WordsSettingsSet.self, .init(wholeStream: choice)).wholeStream
             } catch {

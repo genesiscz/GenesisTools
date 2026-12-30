@@ -168,6 +168,18 @@ export class JobQueue extends JobDesk {
         return ended ?? this.parts.store.read(id)?.job;
     }
 
+    /**
+     * A job that a Cancel still stops is open until its work ends. It gives up its key here, so that asking again makes a
+     * new job and does not answer with the one that is going away.
+     */
+    letGo(key: string): void {
+        for (const live of this.live.values()) {
+            if (live.stop === "cancel" && live.saved.key === key) {
+                this.write(live, { key: `${key}:cancelled:${live.saved.job.id}` });
+            }
+        }
+    }
+
     /** Somebody wants it now: before all others, and no hour of the night holds it. The app's own job becomes his. */
     first(id: string, who: Actor): Job | undefined {
         const change = ({ by }: SavedJob): Partial<SavedJob> => ({

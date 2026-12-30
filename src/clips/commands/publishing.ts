@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { isInteractive, suggestCommand, suggestEnumFlag } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
 import { refuseWithoutPerson } from "@genesiscz/utils/cli/person";
@@ -433,19 +434,29 @@ function registerConfig(program: Command): void {
                 throw new Error("--reader takes on or off");
             }
 
-            const streamWords = WHOLE_STREAM.find((mode) => mode === flags.streamWords);
+            let streamWords: (typeof WHOLE_STREAM)[number] | undefined;
 
             if (flags.streamWords !== undefined) {
-                if (!streamWords) {
-                    const given = typeof flags.streamWords === "string" ? flags.streamWords : undefined;
-                    out.println(suggestEnumFlag("tools clips", "--stream-words", WHOLE_STREAM, { given }));
-                    process.exitCode = 1;
+                const what = "Who writes down a whole stream";
+
+                // The flag without a value asks, and an agent is refused before it sees the question.
+                if (flags.streamWords === true && isInteractive() && refuseWithoutPerson(what)) {
                     return;
                 }
 
-                if (refuseWithoutPerson("Who writes down a whole stream")) {
+                const picked = await pickEnumFlag({
+                    tool: "tools clips",
+                    flag: "--stream-words",
+                    given: flags.streamWords,
+                    values: WHOLE_STREAM,
+                    subcommand: ["config"],
+                });
+
+                if (!picked || (flags.streamWords !== true && refuseWithoutPerson(what))) {
                     return;
                 }
+
+                streamWords = picked;
             }
 
             if (flags.profilesDir) {

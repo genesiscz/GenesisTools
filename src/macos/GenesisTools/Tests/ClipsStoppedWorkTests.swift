@@ -91,10 +91,12 @@ final class ClipsStoppedWorkTests: ClipsWindowCase {
     }
 }
 
-/// The invented data with a save of the effects that waits until the test lets it go.
+/// The invented data with one call (the save of the effects, unless `holds` names another) that waits until the test
+/// lets it go.
 @MainActor
-private final class HeldSave: ClipsBackend {
+final class HeldSave: ClipsBackend {
     let inner: FixtureBackend
+    var holds = "effects.set"
     private(set) var lists: [String] = []
     private(set) var release: CheckedContinuation<Void, Never>?
 
@@ -113,7 +115,7 @@ private final class HeldSave: ClipsBackend {
             let asked = try JSONSerialization.jsonObject(with: JSONEncoder().encode(params)) as? [String: Any]
             lists.append(asked?["streamer"] as? String ?? "")
         }
-        if M.name == "effects.set" { await withCheckedContinuation { release = $0 } }
+        if M.name == holds { await withCheckedContinuation { release = $0 } }
         return try await inner.call(method, params)
     }
 }

@@ -101,7 +101,7 @@ final class ClipsReaderTests: ClipsWindowCase {
     }
 
     func testAServiceThatRefusesLeavesAYouTubeVideoWithoutTheKey() async throws {
-        let refusal = ClipsFailure(sentence: "A video of YouTube comes with its captions.", code: -32001)
+        let refusal = ClipsFailure(sentence: "A video of YouTube comes with its captions.", code: -32002)
         let (_, recording, backend) = try await open(Self.reading(share: nil, from: nil), more: ["recording.transcribe": Self.plan()], refuses: ["recording.transcribe": refusal])
         try await until("the refusal") { backend.calls.contains("recording.transcribe") }
         await recording.read()
@@ -117,12 +117,57 @@ final class ClipsReaderTests: ClipsWindowCase {
         XCTAssertEqual(model.wholeStream, "button")
         model.setWholeStream("by-itself")
         XCTAssertEqual(model.wholeStream, "by-itself", "the choice shows at once")
-        try await until("the call") { backend.calls.contains("words.settings.set") }
+        model.setWholeStream("button")
+        XCTAssertEqual(model.wholeStream, "by-itself", "a second change waits for the first")
+        try await until("the call") { backend.calls.contains("words.settings.set") && !model.isSavingWholeStream }
+        XCTAssertEqual(backend.calls.filter { $0 == "words.settings.set" }.count, 1)
         XCTAssertEqual(backend.asked["words.settings.set"]?["wholeStream"] as? String, "by-itself")
 
         backend.failures["words.settings.set"] = ClipsFailure(sentence: "Only a person changes this.", code: -32001)
         model.setWholeStream("button")
         try await until("the refusal") { model.problem != nil }
+        XCTAssertEqual(model.wholeStream, "by-itself")
+    }
+
+    func testAFailedQuestionAboutWritingSaysSoAndAsksAgain() async throws {
+        let failure = ClipsFailure(sentence: "Clips did not answer. Try it again.", detail: "the connection closed")
+        let (_, recording, backend) = try await open(Self.reading(share: nil, from: nil), more: ["recording.transcribe": Self.plan()], refuses: ["recording.transcribe": failure])
+        try await until("the failure") { recording.reading.state == .planFailed(failure) }
+        XCTAssertTrue(StoryStrip.shows(recording))
+
+        backend.failures["recording.transcribe"] = nil
+        recording.reading.askPlanAgain()
+        try await until("the plan") { recording.reading.state == .unwritten(workSec: 1740) }
+    }
+
+    func testAWholeStreamSettingThatCannotBeReadSaysSo() async throws {
+        let backend = try fixture()
+        backend.pages = try pages(["who.get": [String: Any](), "words.settings.get": ["wholeStream": "button"]])
+        backend.failures["words.settings.get"] = ClipsFailure(sentence: "Clips did not answer. Try it again.")
+        let model = WhoModel(backend: backend)
+        await model.read()
+        XCTAssertNil(model.wholeStream)
+        XCTAssertEqual(model.wholeStreamFailure?.sentence, "Clips did not answer. Try it again.")
+
+        backend.failures["words.settings.get"] = nil
+        await model.readWholeStream()
+        XCTAssertEqual(model.wholeStream, "button")
+        XCTAssertNil(model.wholeStreamFailure)
+    }
+
+    func testAnOlderReadOfTheSettingNeverUndoesAChange() async throws {
+        let inner = try fixture()
+        inner.pages = try pages(["who.get": [String: Any](), "words.settings.get": ["wholeStream": "button"], "words.settings.set": ["wholeStream": "by-itself"]])
+        let backend = HeldSave(inner)
+        let model = WhoModel(backend: backend)
+        await model.readWholeStream()
+        backend.holds = "words.settings.get"
+        let read = Task { await model.readWholeStream() }
+        try await until("the read") { backend.release != nil }
+        model.setWholeStream("by-itself")
+        try await until("the change") { !model.isSavingWholeStream }
+        backend.release?.resume()
+        await read.value
         XCTAssertEqual(model.wholeStream, "by-itself")
     }
 

@@ -27,7 +27,7 @@ struct StoryStrip: View {
             case .reads(let job): reads(job)
             case .failed(let failure):
                 slip("It stopped before the end", failure.sentence, mood: .oops) {
-                    Button("Try again") { model.reading.start() }.buttonStyle(.clipsKey(.paper)).instantTooltip("It goes on where it stopped")
+                    again(failure, help: "It goes on where it stopped") { model.reading.start() }
                 }
             case _ where !model.stories.isEmpty: stories
             case .offer(let account): offer(account)
@@ -45,7 +45,11 @@ struct StoryStrip: View {
                 runs(job, working: "This Mac writes down what he says", otherwise: "You can go on here. Claude can read it when the words are there.", stopHelp: "What it has written stays")
             case .writeFailed(let failure):
                 slip("It stopped before the end", failure.sentence, mood: .oops) {
-                    Button("Try again") { model.reading.write() }.buttonStyle(.clipsKey(.paper)).instantTooltip("It goes on where it stopped")
+                    again(failure, help: "It goes on where it stopped") { model.reading.write() }
+                }
+            case .planFailed(let failure):
+                slip("Nobody wrote down what he says", failure.sentence, mood: .oops) {
+                    again(failure, help: "Asks again whether this Mac can write it down") { model.reading.askPlanAgain() }
                 }
             }
         }
@@ -54,6 +58,14 @@ struct StoryStrip: View {
     }
 
     // MARK: Before and while it reads
+
+    /// The keys under a failure: what the program said, and once more.
+    private func again(_ failure: ClipsFailure, help: String, _ retry: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            if !failure.detail.isEmpty { DetailKey(text: failure.detail) }
+            Button("Try again", action: retry).buttonStyle(.clipsKey(.paper)).instantTooltip(help)
+        }
+    }
 
     private func offer(_ account: String) -> some View {
         slip("Find the stories he tells", "\(Self.reach(model.reading.answer?.words.share)) It uses your Claude plan (\(account)) and no money.", help: model.reading.answer?.words.say) {

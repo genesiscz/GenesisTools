@@ -10,7 +10,7 @@ import { QUIET_MAC } from "../service/test-service";
 import { transcribeByItself, transcribeHandlers } from "../service/transcribe-handlers";
 import { setWholeStreamWords } from "../settings";
 import { noTrack, recordingTranscriptPath } from "./recording-track";
-import { type OpenSound, transcribeRecording } from "./recording-transcribe";
+import { type OpenSound, soundStart, transcribeRecording } from "./recording-transcribe";
 
 const DURATION = 4000;
 
@@ -26,7 +26,7 @@ function fakeSound(loads: number[]): OpenSound {
             loads.push(fromSec);
             const movie = join(dir, `sound-${fromSec}.m4a`);
             writeFileSync(movie, "sound");
-            return movie;
+            return { movie, fromSec };
         },
     });
 }
@@ -73,6 +73,43 @@ describe("writing down a whole recording", () => {
             "Hello from sound-3600.",
         ]);
         expect(thrown).toEqual(["sound-0", "sound-1800", "sound-3600", "heard"]);
+    });
+
+    test("a part whose start the site lost stands where its sound starts, also after a stop", async () => {
+        const vod = fakeVod("twitch-2000006");
+        const whole = fakeSound([]);
+        const late: OpenSound = async (of, signal) => {
+            const sound = await whole(of, signal);
+            return {
+                ...sound,
+                load: async (part) => {
+                    const loaded = await sound.load(part);
+                    return { ...loaded, fromSec: part.fromSec === 1800 ? 1810 : part.fromSec };
+                },
+            };
+        };
+        const run = {
+            vod,
+            open: late,
+            transcribe: fakeTranscriber,
+            signal: new AbortController().signal,
+            discard: () => undefined,
+        };
+        await transcribeRecording(run);
+        const first = readTranscript(vod.id).segments.map((line) => line.start);
+        // The second run reads the kept parts.
+        await transcribeRecording(run);
+
+        expect(first).toEqual([1, 1811, 3601]);
+        expect(readTranscript(vod.id).segments.map((line) => line.start)).toEqual(first);
+    });
+
+    test("the start of a sound is behind the lost stretch at the asked start", () => {
+        const lost = { kind: "lost" as const, fromSec: 1790, toSec: 1810 };
+        expect(soundStart([lost], 1800)).toBe(1810);
+        expect(soundStart([{ ...lost, fromSec: 1900, toSec: 1910 }], 1800)).toBe(1800);
+        expect(soundStart([{ ...lost, kind: "muted" }], 1800)).toBe(1800);
+        expect(soundStart(null, 1800)).toBe(1800);
     });
 
     test("goes on with part three after a stop behind part two", async () => {
@@ -183,6 +220,33 @@ describe("asking for the words of a stream", () => {
         expect(store.list().map((saved) => [saved.job.kind, saved.yes?.to, saved.by.kind])).toEqual([
             ["recording.transcribe", "transcribe", "person"],
         ]);
+    });
+
+    test("asked again while the stopped one still ends, it is a new job", async () => {
+        const id = recording("twitch-2000007");
+        const { jobs, store } = idleQueue("jobs-again");
+        const loading = Promise.withResolvers<void>();
+        const end = Promise.withResolvers<never>();
+        const stuck: OpenSound = async () => {
+            loading.resolve();
+            return end.promise;
+        };
+        const ask = transcribeHandlers({
+            jobs,
+            changed: () => undefined,
+            open: stuck,
+            transcribe: fakeTranscriber,
+        })["recording.transcribe"];
+        jobs.open();
+        const first = ask({ vodId: id, confirmed: true }, context);
+        await loading.promise;
+        jobs.cancel(store.list()[0].job.id);
+        const second = ask({ vodId: id, confirmed: true }, context);
+
+        expect(second.job?.id).not.toBe(first.job?.id);
+        jobs.cancel(second.job?.id ?? "");
+        jobs.close();
+        end.reject(new Error("the test ends"));
     });
 
     test("by itself the app adds one job for a recording, and only when the setting says so", async () => {

@@ -23,6 +23,8 @@ final class ReadingModel {
         /// This Mac writes them down; nil until the service has named its job.
         case writes(ClipsJob?)
         case writeFailed(ClipsFailure)
+        /// What writing the words down would take could not be asked.
+        case planFailed(ClipsFailure)
     }
 
     private let vod: String
@@ -58,11 +60,31 @@ final class ReadingModel {
         }
     }
 
-    /// What writing the words down would take. A service that refuses (a video of YouTube) leaves the page as it was.
+    /// The key of a question that failed.
+    func askPlanAgain() {
+        guard case .planFailed = state else { return }
+        HubMainBusy.measure("clips.reading.plan")
+        Task { await askToWrite() }
+    }
+
+    /// What writing the words down would take. A service that refuses (a video of YouTube) leaves the page as it was;
+    /// any other failure is said, with a key that asks again.
     private func askToWrite() async {
         guard backend.methods.contains(ClipsAPI.TranscribeRecording.name) else { return }
-        guard let plan = try? await backend.call(ClipsAPI.TranscribeRecording.self, .init(vodId: vod)),
-              plan.status == .confirm, let workSec = plan.workSec else { return }
+        let plan: ClipsAPI.TranscribeRecording.Result
+        do {
+            plan = try await backend.call(ClipsAPI.TranscribeRecording.self, .init(vodId: vod))
+        } catch {
+            if case .writes = state { return }
+            let failure = ClipsService.failure(error, of: ClipsAPI.TranscribeRecording.name)
+            // -32002: the service says that it does not write this recording down.
+            state = failure.code == -32002 ? .nothing : .planFailed(failure)
+            return
+        }
+        guard plan.status == .confirm, let workSec = plan.workSec else {
+            if case .planFailed = state { state = .nothing }
+            return
+        }
         // A job that runs already (the page was closed and opened again) shows as it runs, not as a key.
         let jobs = (try? await backend.call(ClipsAPI.Jobs.self, .init()).jobs) ?? []
         if case .writes = state { return }

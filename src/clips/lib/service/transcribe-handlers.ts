@@ -130,7 +130,9 @@ export function transcribeHandlers({
                 return { status: "confirm" as const, soundSec, workSec, say: ASKS(workSec) };
             }
 
-            return { status: "started" as const, job: jobs.add(jobRequest(vodId, by(), ASKS(workSec))) };
+            const request = jobRequest(vodId, by(), ASKS(workSec));
+            jobs.letGo(request.key);
+            return { status: "started" as const, job: jobs.add(request) };
         },
     };
 }
