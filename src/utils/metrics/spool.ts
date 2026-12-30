@@ -4,7 +4,7 @@ import { formatLocalDate } from "@genesiscz/utils/date";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
-import { assertDimName, assertMetricsName, checkCheckpoint, checkEvent } from "./dims";
+import { assertDimName, assertMetricsName, checkCheckpoint, checkEvent, checkKeep } from "./dims";
 import type { MetricsStore } from "./store";
 import type { MetricCheckpointInput, MetricDefinition, MetricEvent, StoredEvent } from "./types";
 
@@ -133,6 +133,12 @@ function definitionOf(raw: unknown): MetricDefinition | undefined {
     const unit = Reflect.get(raw, "unit");
     const description = Reflect.get(raw, "description");
     const dims = Reflect.get(raw, "dims");
+    const keep = Reflect.get(raw, "keep");
+    const checked = keep === undefined ? undefined : checkKeep(keep);
+
+    if (checked && !checked.ok) {
+        return undefined;
+    }
 
     if (typeof project !== "string" || typeof metric !== "string") {
         return undefined;
@@ -149,6 +155,7 @@ function definitionOf(raw: unknown): MetricDefinition | undefined {
             ...(typeof unit === "string" ? { unit } : {}),
             ...(typeof description === "string" ? { description } : {}),
             ...(dims ? { dims: dims.map(assertDimName) } : {}),
+            ...(checked ? { keep: checked.keep } : {}),
         };
     } catch {
         return undefined;

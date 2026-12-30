@@ -196,6 +196,7 @@ export async function startMetricsService(options: MetricsServiceOptions = {}): 
     };
 
     let backlog: ReturnType<typeof setTimeout> | undefined;
+    let pruning: Promise<unknown> = Promise.resolve();
 
     const drain = () =>
         prof.measure("drain", () => {
@@ -357,10 +358,24 @@ export async function startMetricsService(options: MetricsServiceOptions = {}): 
         })),
         // The spool first: an old event still in it would come back at the next drain, after a prune that said it
         // was gone. A line written after this drain is the next drain's, and stays even when it is older.
-        prune: handler("prune", METRICS_METHODS.prune, async (params) => {
-            await drainAll();
-            return { removed: storeNow().prune(params.before) };
+        // A dry run changes nothing, so it does not drain the spool either.
+        prune: handler("prune", METRICS_METHODS.prune, (params) => {
+            const run = pruning.then(async () => {
+                if (!params.dryRun) {
+                    await drainAll();
+                }
+
+                const result = await storeNow().prune({ before: params.before, dryRun: params.dryRun });
+                return params.compact && !params.dryRun ? { ...result, compact: storeNow().compact() } : result;
+            });
+            // A second prune waits for this one; a failed one must not refuse the next.
+            pruning = run.catch(() => undefined);
+            return run;
         }),
+        "keep.set": handler("keep.set", METRICS_METHODS["keep.set"], (params) =>
+            storeNow().setKeep(params.project, params.metric, params.keep)
+        ),
+        "keep.list": handler("keep.list", METRICS_METHODS["keep.list"], () => storeNow().keepRules()),
         "checkpoint.add": handler("checkpoint.add", METRICS_METHODS["checkpoint.add"], (params) =>
             storeNow().addCheckpoint(params)
         ),

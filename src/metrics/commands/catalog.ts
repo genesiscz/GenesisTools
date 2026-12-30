@@ -6,13 +6,13 @@ import type { MetricsStatus } from "@genesiscz/utils/metrics/protocol";
 import { openMetricsService } from "@genesiscz/utils/metrics/service-client";
 import { metricsDbPath, spoolDir } from "@genesiscz/utils/metrics/spool";
 import { MetricsStore } from "@genesiscz/utils/metrics/store";
-import type { MetricCatalogEntry, SpoolFileState } from "@genesiscz/utils/metrics/types";
+import type { MetricCatalogEntry, MetricKeep, SpoolFileState } from "@genesiscz/utils/metrics/types";
 import { isMissingFileError } from "@genesiscz/utils/storage/atomic-file";
 import { renderCliHeader, renderCliKeyRow } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 import { printCatalog } from "../lib/display";
-import { collect, parseTimeFlag } from "../lib/filters";
-import { withService } from "../lib/service";
+import { collect, FlagError } from "../lib/filters";
+import { withFlags, withService } from "../lib/service";
 
 const { log } = logger.scoped("metrics-cli");
 
@@ -24,6 +24,41 @@ interface DefineFlags {
     unit?: string;
     description?: string;
     dim?: string[];
+    keepDays?: string;
+    keepDim?: string[];
+    keepContext?: string[];
+}
+
+/** The rule of the `--keep-*` flags; undefined when none is given. */
+function keepOf(flags: DefineFlags): MetricKeep | undefined {
+    const dims = flags.keepDim ?? [];
+    const context = flags.keepContext ?? [];
+
+    if (flags.keepDays === undefined) {
+        if (dims.length || context.length) {
+            throw new FlagError("--keep-dim and --keep-context need --keep-days");
+        }
+
+        return undefined;
+    }
+
+    if (!/^\d+$/.test(flags.keepDays)) {
+        throw new FlagError(`--keep-days ${flags.keepDays}: a whole number of days`);
+    }
+
+    const kept: Record<string, "sum" | "max"> = {};
+
+    for (const pair of context) {
+        const [name, how] = pair.split("=");
+
+        if (!name || (how !== "sum" && how !== "max")) {
+            throw new FlagError(`--keep-context ${pair}: write name=sum or name=max`);
+        }
+
+        kept[name] = how;
+    }
+
+    return { days: Number(flags.keepDays), dims, ...(context.length ? { context: kept } : {}) };
 }
 
 /**
@@ -152,6 +187,7 @@ async function status(flags: JsonFlag): Promise<void> {
 }
 
 async function define(project: string, metric: string, flags: DefineFlags): Promise<void> {
+    const keep = keepOf(flags);
     await withService(async (client) => {
         const entry = await client.call("define", {
             project,
@@ -159,40 +195,26 @@ async function define(project: string, metric: string, flags: DefineFlags): Prom
             ...(flags.unit ? { unit: flags.unit } : {}),
             ...(flags.description ? { description: flags.description } : {}),
             ...(flags.dim?.length ? { dims: flags.dim } : {}),
+            ...(keep ? { keep } : {}),
         });
         out.printlnErr(`Defined ${project} / ${metric}; indexed dims: ${entry.dims.join(", ") || "none"}`);
         out.result(entry);
     });
 }
 
-async function prune(flags: { before: string }): Promise<void> {
-    const before = parseTimeFlag(flags.before, "--before");
-
-    await withService(async (client) => {
-        const { removed } = await client.call("prune", { before });
-        out.printlnErr(
-            `Removed ${removed.toLocaleString("en-US")} events older than ${new Date(before).toISOString()}`
-        );
-        out.result({ before, removed });
-    });
-}
-
 export function registerCatalogCommands(program: Command): void {
-    program
-        .command("prune")
-        .description(
-            "Delete the events of every metric older than a time; the store keeps everything until you run this"
-        )
-        .requiredOption("--before <when>", "an age (90d, 12h) or an ISO time")
-        .action((flags: { before: string }) => prune(flags));
-
     program
         .command("define <project> <metric>")
         .description("Declare a metric's unit and description, and the dims that get an index (any dim works without)")
         .option("--unit <unit>", "chars, ms, tokens, count, ...")
         .option("--description <text>", "what the number measures")
         .option("--dim <name>", "a dim to index (repeat it)", collect, [])
-        .action((project: string, metric: string, flags: DefineFlags) => define(project, metric, flags));
+        .option("--keep-days <n>", "keep single events this many UTC days, then only their daily totals")
+        .option("--keep-dim <name>", "a dim a daily total keeps (repeat it)", collect, [])
+        .option("--keep-context <name=sum|max>", "a context number a daily total carries (repeat it)", collect, [])
+        .action((project: string, metric: string, flags: DefineFlags) =>
+            withFlags(() => define(project, metric, flags))
+        );
 
     program
         .command("list")

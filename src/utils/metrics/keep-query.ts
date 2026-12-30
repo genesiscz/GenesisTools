@@ -1,0 +1,243 @@
+import type { Database } from "bun:sqlite";
+import { type CheckpointMark, checkpointAt } from "./checkpoints";
+import { addHistogram, type Histogram, histogramPercentile } from "./histogram";
+import { DAY_MS, dayStart } from "./keep";
+import {
+    type BuiltSql,
+    buildLabelWhereSql,
+    buildRawPartSql,
+    buildTotalsPartSql,
+    buildUnkeptDaysSql,
+    NOT_KEPT,
+    type PartKind,
+    percentileOf,
+    queryLimitOf,
+    type TotalsDay,
+} from "./sql";
+import { CHECKPOINT_GROUP, type DimValue, type MetricAggregate, type MetricQuery, type MetricQueryRow } from "./types";
+
+/**
+ * A query over a range with removed days: the single events that are left and the daily totals of the removed days,
+ * each grouped by SQL, merged here by group, then sorted and limited as the SQL of a plain query does.
+ */
+
+/** The removed days of a metric that touch `[since, until)`, oldest first. */
+export function removedDaysIn(db: Database, metricId: number, range: { since?: number; until?: number }): string[] {
+    return db
+        .query<{ day: string }, [number]>(
+            "SELECT day FROM daily_state WHERE metric_id = ? AND removed_at IS NOT NULL ORDER BY day"
+        )
+        .all(metricId)
+        .map((row) => row.day)
+        .filter((day) => {
+            const from = dayStart(day);
+            return (
+                (range.since === undefined || from + DAY_MS > range.since) &&
+                (range.until === undefined || from < range.until)
+            );
+        });
+}
+
+/** The days a note names: the first and the last of them. */
+export function daysText(days: readonly string[]): string {
+    return days.length === 1 ? (days[0] ?? "") : `${days[0]} to ${days[days.length - 1]}`;
+}
+
+interface Group {
+    values: DimValue[];
+    count: number;
+    sum: number;
+    min: number | null;
+    max: number | null;
+    histogram: Histogram;
+}
+
+function groupValueOf(value: unknown): DimValue {
+    return typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? value : null;
+}
+
+/** SQLite's order of one column: NULL, then numbers, then text. */
+function compare(a: DimValue | undefined, b: DimValue | undefined): number {
+    const rank = (value: DimValue | undefined) =>
+        value === null || value === undefined ? 0 : typeof value === "string" ? 2 : 1;
+    const byRank = rank(a) - rank(b);
+
+    if (byRank !== 0 || rank(a) === 0) {
+        return byRank;
+    }
+
+    if (typeof a === "string" && typeof b === "string") {
+        return a < b ? -1 : a > b ? 1 : 0;
+    }
+
+    return Number(a) - Number(b);
+}
+
+/** The removed days a query can use: whole in its range, and past its checkpoint filter. */
+function daysToRead(
+    db: Database,
+    query: MetricQuery,
+    context: { removed: readonly string[]; marks: readonly CheckpointMark[]; notes: string[] }
+): TotalsDay[] {
+    const checkpointWheres = (query.where ?? []).filter((where) => where.dim === CHECKPOINT_GROUP);
+    const partial: string[] = [];
+    const cut: string[] = [];
+    const days: TotalsDay[] = [];
+
+    for (const day of context.removed) {
+        const from = dayStart(day);
+        const to = from + DAY_MS;
+
+        if ((query.since !== undefined && from < query.since) || (query.until !== undefined && to > query.until)) {
+            partial.push(day);
+            continue;
+        }
+
+        const isCut = context.marks.some((mark) => mark.at > from && mark.at < to);
+        const label = isCut ? NOT_KEPT : checkpointAt(context.marks, from);
+
+        if (checkpointWheres.length > 0 && isCut) {
+            cut.push(day);
+            continue;
+        }
+
+        const passes = checkpointWheres.every((where) => {
+            const built = buildLabelWhereSql(where, label);
+            return db.query<{ ok: number | null }, typeof built.params>(built.sql).get(...built.params)?.ok === 1;
+        });
+
+        if (passes) {
+            days.push({ day, label });
+        }
+    }
+
+    if (partial.length > 0) {
+        context.notes.push(
+            `removed day(s) ${daysText(partial)} lie only partly in the range and are left out (a total is a whole UTC day)`
+        );
+    }
+
+    if (cut.length > 0) {
+        context.notes.push(`a checkpoint cuts removed day(s) ${daysText(cut)}: the checkpoint filter leaves them out`);
+    }
+
+    return days;
+}
+
+export interface TotalsQueryContext {
+    metricId: number;
+    /** Removed days that touch the range, from `removedDaysIn`. */
+    removed: readonly string[];
+    marks: readonly CheckpointMark[];
+    groups: readonly string[];
+    aggregates: readonly MetricAggregate[];
+}
+
+export function queryWithTotals(
+    db: Database,
+    query: MetricQuery,
+    context: TotalsQueryContext
+): { rows: MetricQueryRow[]; notes: string[] } {
+    const { metricId, groups, aggregates, marks } = context;
+    const notes = [`${context.removed.length} removed day(s) (${daysText(context.removed)}) answer from daily totals`];
+    const days = daysToRead(db, query, { removed: context.removed, marks, notes });
+    const percentiles = aggregates.filter((aggregate) => percentileOf(aggregate) !== undefined);
+    const merged = new Map<string, Group>();
+
+    const read = (built: BuiltSql, kind: PartKind): void => {
+        for (const row of db.query<Record<string, unknown>, typeof built.params>(built.sql).all(...built.params)) {
+            const values = groups.map((_, index) => groupValueOf(row[`g${index}`]));
+            const key = values.map((value) => `${typeof value}:${String(value)}`).join("\u0000");
+            let group = merged.get(key);
+
+            if (!group) {
+                group = { values, count: 0, sum: 0, min: null, max: null, histogram: {} };
+                merged.set(key, group);
+            }
+
+            if (kind === "buckets") {
+                addHistogram(group.histogram, { [String(row.bucket)]: Number(row.count) });
+                continue;
+            }
+
+            group.count += Number(row.count);
+            group.sum += Number(row.sum);
+            const min = Number(row.min);
+            const max = Number(row.max);
+            group.min = group.min === null ? min : Math.min(group.min, min);
+            group.max = group.max === null ? max : Math.max(group.max, max);
+        }
+    };
+
+    const kinds: PartKind[] = percentiles.length > 0 ? ["values", "buckets"] : ["values"];
+
+    for (const kind of kinds) {
+        read(buildRawPartSql(metricId, query, { groups, marks, kind }), kind);
+
+        if (days.length > 0) {
+            read(buildTotalsPartSql(metricId, query, { groups, days, kind }), kind);
+        }
+    }
+
+    for (const where of query.where ?? []) {
+        if (days.length === 0 || where.dim === CHECKPOINT_GROUP) {
+            continue;
+        }
+
+        const built = buildUnkeptDaysSql(metricId, where.dim, days);
+        const unkept = db.query<{ days: number }, typeof built.params>(built.sql).get(...built.params)?.days ?? 0;
+
+        if (unkept > 0) {
+            notes.push(
+                `${unkept} removed day(s) have totals that do not keep dim ${where.dim}: where leaves those out`
+            );
+        }
+    }
+
+    if (percentiles.length > 0) {
+        notes.push("percentiles are approximate here (log buckets, at most 4.5% off)");
+    }
+
+    // A plain query without groups answers one row also for no events.
+    if (groups.length === 0 && merged.size === 0) {
+        merged.set("", { values: [], count: 0, sum: 0, min: null, max: null, histogram: {} });
+    }
+
+    const aggregateValue = (group: Group, aggregate: MetricAggregate): number | null => {
+        if (aggregate === "count") {
+            return group.count;
+        }
+
+        if (group.count === 0) {
+            return null;
+        }
+
+        switch (aggregate) {
+            case "sum":
+                return group.sum;
+            case "avg":
+                return group.sum / group.count;
+            case "min":
+                return group.min;
+            case "max":
+                return group.max;
+            default: {
+                const estimate = histogramPercentile(group.histogram, percentileOf(aggregate) ?? 50);
+                return estimate === null
+                    ? null
+                    : Math.min(group.max ?? estimate, Math.max(group.min ?? estimate, estimate));
+            }
+        }
+    };
+    const rows: MetricQueryRow[] = [...merged.values()].map((group) => ({
+        group: Object.fromEntries(groups.map((name, index) => [name, group.values[index] ?? null])),
+        values: Object.fromEntries(aggregates.map((aggregate) => [aggregate, aggregateValue(group, aggregate)])),
+    }));
+    const by = query.sort?.by ?? (aggregates.includes("sum") ? "sum" : (aggregates[0] ?? "count"));
+    const descending = query.sort?.descending ?? true;
+    const sortValue = (row: MetricQueryRow): DimValue | undefined =>
+        groups.includes(by) ? row.group[by] : row.values[by as MetricAggregate];
+    rows.sort((a, b) => compare(sortValue(a), sortValue(b)) * (descending ? -1 : 1));
+
+    return { rows: rows.slice(0, queryLimitOf(query.limit)), notes };
+}

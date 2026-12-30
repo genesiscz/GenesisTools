@@ -1,0 +1,295 @@
+import { Database } from "bun:sqlite";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runMigrations } from "@genesiscz/utils/database/migrations";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { MetricsInputError } from "./dims";
+import { METRICS_MIGRATION_SCOPE, METRICS_MIGRATIONS } from "./migrations";
+import { drainSpool } from "./spool";
+import { MetricsStore } from "./store";
+import type { MetricQuery, MetricQueryResult, StoredEvent } from "./types";
+
+const DAY = 86_400_000;
+const NOW = Date.UTC(2026, 11, 20, 12, 0, 0);
+const TODAY = Math.floor(NOW / DAY) * DAY;
+const KEEP = { days: 2, dims: ["kind"], context: { count: "sum", max: "max" } } as const;
+const stores: MetricsStore[] = [];
+
+afterEach(() => {
+    for (const store of stores.splice(0)) {
+        store.close();
+    }
+});
+
+/** A fixed stream of pseudo-random numbers in [0, 1), so a failure repeats. */
+function random(seed: number): () => number {
+    let state = seed;
+    return () => {
+        state = (state * 48_271) % 2_147_483_647;
+        return state / 2_147_483_647;
+    };
+}
+
+/** 600 events over five days, today included, plus a metric without a rule. */
+function events(): StoredEvent[] {
+    const next = random(7);
+    return Array.from({ length: 600 }, (_, index): StoredEvent => {
+        const day = index % 5;
+        return {
+            project: "shop",
+            metric: index % 10 === 9 ? "plain.ms" : "burst.ms",
+            at: TODAY - day * DAY + Math.floor(next() * 11 * 3_600_000),
+            value: Math.round(next() * 1_000 * 100) / 100,
+            dims: { kind: ["a", "b", "c"][index % 3] ?? "a", user: `u${index % 4}`, flag: index % 2 === 0 },
+            context: { count: 1 + (index % 3), max: index % 17 },
+        };
+    });
+}
+
+function seeded(withRule = true): MetricsStore {
+    const store = MetricsStore.open({ path: ":memory:" });
+    stores.push(store);
+
+    if (withRule) {
+        store.define({ project: "shop", metric: "burst.ms", keep: { ...KEEP, dims: [...KEEP.dims] } });
+    }
+
+    store.insert(events());
+    return store;
+}
+
+function run(store: MetricsStore, extra: Partial<MetricQuery> = {}): MetricQueryResult {
+    return store.query({
+        project: "shop",
+        metric: "burst.ms",
+        aggregates: ["count", "sum", "avg", "min", "max"],
+        ...extra,
+    });
+}
+
+/** Rows by group, with values rounded to what two summation orders may differ by. */
+function rowsOf(result: MetricQueryResult): string[] {
+    return result.rows
+        .map((row) =>
+            SafeJSON.stringify({
+                group: row.group,
+                values: Object.fromEntries(
+                    Object.entries(row.values).map(([name, value]) => [
+                        name,
+                        value === null ? null : Number(value.toFixed(6)),
+                    ])
+                ),
+            })
+        )
+        .sort();
+}
+
+const count = (store: MetricsStore, metric = "burst.ms"): number =>
+    store.events({ project: "shop", metric, limit: 10_000 }).rows.length;
+
+describe("metrics keep pass", () => {
+    test("a query over removed and present days equals the same query on an untouched store", async () => {
+        const store = seeded();
+        const untouched = seeded();
+        const result = await store.prune({ now: NOW });
+
+        expect(result.failed).toEqual([]);
+        expect(result.moved).toBe(300);
+        expect(count(store)).toBeLessThan(count(untouched));
+
+        for (const extra of [
+            {},
+            { groupBy: ["kind"] },
+            { groupBy: ["kind", "time:day"], sort: { by: "sum", descending: false }, limit: 7 },
+            { since: TODAY - 3 * DAY, until: TODAY, where: [{ dim: "kind", op: "=", value: "b" } as const] },
+        ]) {
+            expect(rowsOf(run(store, extra))).toEqual(rowsOf(run(untouched, extra)));
+        }
+
+        const estimate = run(store, {
+            aggregates: ["p50", "p90"],
+            groupBy: ["kind"],
+            sort: { by: "kind", descending: false },
+        });
+        const exact = run(untouched, {
+            aggregates: ["p50", "p90"],
+            groupBy: ["kind"],
+            sort: { by: "kind", descending: false },
+        });
+        estimate.rows.forEach((row, index) => {
+            for (const name of ["p50", "p90"] as const) {
+                const real = exact.rows[index]?.values[name] ?? 0;
+                expect(Math.abs((row.values[name] ?? 0) - real) / real).toBeLessThan(0.05);
+            }
+        });
+        expect(estimate.notes?.join(" ")).toContain("approximate");
+        expect(store.catalog().find((entry) => entry.metric === "burst.ms")?.totals).toMatchObject({
+            days: 3,
+            events: result.moved,
+        });
+    });
+
+    test("a dim the totals do not keep reads (not kept), a where on it and a partial day say so", async () => {
+        const store = seeded();
+        const all = run(store).rows[0]?.values.count ?? 0;
+        await store.prune({ now: NOW });
+
+        const byUser = run(store, { groupBy: ["user"] });
+        const notKept = byUser.rows.find((row) => row.group.user === "(not kept)");
+        expect(byUser.rows.reduce((sum, row) => sum + (row.values.count ?? 0), 0)).toBe(all);
+        expect(notKept?.values.count).toBe(all - count(store));
+
+        const hours = run(store, { groupBy: ["time:hour"], limit: 200 });
+        expect(hours.rows.find((row) => row.group["time:hour"] === "(not kept)")?.values.count).toBe(
+            all - count(store)
+        );
+
+        const filtered = run(store, { where: [{ dim: "user", op: "=", value: "u1" }] });
+        expect(filtered.notes?.join(" ")).toContain("do not keep dim user");
+
+        const partial = run(store, { since: TODAY - 4 * DAY + 3_600_000 });
+        expect(partial.notes?.join(" ")).toContain("partly in the range");
+        expect(store.events({ project: "shop", metric: "burst.ms" }).notes?.join(" ")).toContain("are removed");
+    });
+
+    test("a checkpoint inside a removed day is (not kept); the others answer by their label", async () => {
+        const store = seeded();
+        store.addCheckpoint({ project: "shop", name: "v1", at: TODAY - 3 * DAY + 3_600_000 });
+        await store.prune({ now: NOW });
+        const labels = run(store, { groupBy: ["checkpoint"] }).rows.map((row) => row.group.checkpoint);
+        expect(labels.sort()).toEqual(["(before v1)", "(not kept)", "v1"]);
+        const since = run(store, { where: [{ dim: "checkpoint", op: "=", value: "v1" }] });
+        expect(since.notes?.join(" ")).toContain("cuts");
+        expect(since.rows[0]?.values.count).toBeGreaterThan(0);
+    });
+
+    test("a crash between the totals and the delete, or totals that disagree, leave the events", async () => {
+        for (const beforeCheck of [
+            () => {
+                throw new Error("killed");
+            },
+            ({ db, metricId }: { db: Database; metricId: number }) => {
+                db.run("UPDATE daily_totals SET count = count + 1 WHERE metric_id = ?", [metricId]);
+            },
+        ]) {
+            const store = seeded();
+            const before = count(store);
+            const result = await store.prune({ now: NOW, beforeCheck });
+            expect(result.failed).toHaveLength(1);
+            expect(result.moved).toBe(0);
+            expect(count(store)).toBe(before);
+            expect(run(store).notes).toBeUndefined();
+        }
+    });
+
+    test("a late event joins its removed day and a second pass changes nothing", async () => {
+        const store = seeded();
+        const all = run(store).rows[0]?.values ?? {};
+        await store.prune({ now: NOW });
+        const again = await store.prune({ now: NOW });
+        expect(again.metrics).toEqual([]);
+
+        store.insert([
+            {
+                project: "shop",
+                metric: "burst.ms",
+                at: TODAY - 4 * DAY + 5_000,
+                value: 5_000,
+                dims: { kind: "a" },
+                context: { count: 2, max: 99 },
+            },
+        ]);
+        expect(run(store).rows[0]?.values.count).toBe((all.count ?? 0) + 1);
+        const late = await store.prune({ now: NOW });
+        expect(late.metrics[0]?.days).toEqual([
+            { day: new Date(TODAY - 4 * DAY).toISOString().slice(0, 10), events: 1, action: "late" },
+        ]);
+        const after = run(store).rows[0]?.values ?? {};
+        expect(after.count).toBe((all.count ?? 0) + 1);
+        expect(after.max).toBe(5_000);
+        expect(after.sum).toBeCloseTo((all.sum ?? 0) + 5_000, 6);
+    });
+
+    test("a dry run writes nothing, and a metric without a rule is never touched", async () => {
+        const store = seeded();
+        const plain = count(store, "plain.ms");
+        const burst = count(store);
+        const dry = await store.prune({ now: NOW, dryRun: true });
+        expect(dry.moved).toBeGreaterThan(0);
+        expect(count(store)).toBe(burst);
+        await store.prune({ now: NOW });
+        expect(count(store, "plain.ms")).toBe(plain);
+        expect(store.catalog().find((entry) => entry.metric === "plain.ms")?.totals).toBeUndefined();
+    });
+
+    test("prune --before deletes the plain metrics and moves the ruled ones into totals", async () => {
+        const store = seeded();
+        const plain = count(store, "plain.ms");
+        const all = run(store).rows[0]?.values.count ?? 0;
+        const result = await store.prune({ now: NOW, before: TODAY });
+        expect(result.removed).toBeGreaterThan(0);
+        expect(count(store, "plain.ms")).toBe(plain - result.removed);
+        expect(run(store).rows[0]?.values.count).toBe(all);
+    });
+
+    test("the owner's rule survives a repeated define, and days need a producer rule", () => {
+        const store = seeded();
+        store.setKeep("shop", "burst.ms", 30);
+        store.define({ project: "shop", metric: "burst.ms", keep: { ...KEEP, dims: ["kind"] } });
+        expect(store.keepRules()[0]?.keep).toMatchObject({ days: 30, by: "user" });
+        store.setKeep("shop", "burst.ms", "forever");
+        expect(store.keepRules()[0]?.keep).toBeUndefined();
+        store.setKeep("shop", "burst.ms", "default");
+        expect(store.keepRules()[0]?.keep).toMatchObject({ days: 2, by: "producer" });
+        expect(() => store.setKeep("shop", "plain.ms", 5)).toThrow("define --keep-days --keep-dim");
+        expect(() => store.define({ project: "shop", metric: "x", keep: { days: 0, dims: [] } })).toThrow(
+            MetricsInputError
+        );
+    });
+
+    test("a define line in the spool declares a rule; a bad one is counted", () => {
+        const store = seeded(false);
+        const dir = mkdtempSync(join(tmpdir(), "mx-keep-spool-"));
+        const line = (keep: unknown) =>
+            `${SafeJSON.stringify({ v: 1, define: { project: "shop", metric: "burst.ms", keep } })}\n`;
+        writeFileSync(join(dir, "unit-2026-12-20.jsonl"), line(KEEP) + line({ days: -1, dims: [] }));
+        expect(drainSpool(store, { dir, now: NOW }).bad).toBe(1);
+        expect(store.keepRules()[0]?.producer).toEqual({ ...KEEP, dims: ["kind"] });
+    });
+
+    test("compact rebuilds only a file with free pages and enough disk", async () => {
+        const path = join(mkdtempSync(join(tmpdir(), "mx-compact-")), "metrics.db");
+        const store = MetricsStore.open({ path });
+        stores.push(store);
+        store.insert(
+            Array.from({ length: 4_000 }, (_, index) => ({
+                project: "shop",
+                metric: "burst.ms",
+                at: TODAY - DAY,
+                value: index,
+                dims: { note: "x".repeat(200) },
+            }))
+        );
+        expect(store.compact().done).toBe(false);
+        await store.prune({ before: TODAY });
+        expect(store.compact({ freeBytes: 1 }).reason).toContain("less than twice");
+        const done = store.compact();
+        expect(done.done).toBe(true);
+        expect(done.freedBytes).toBeGreaterThan(0);
+    });
+
+    test("a store from before the keep migration still lists when opened read-only", () => {
+        const path = join(mkdtempSync(join(tmpdir(), "mx-old-")), "metrics.db");
+        const db = new Database(path);
+        runMigrations(db, METRICS_MIGRATIONS.slice(0, 2), { tableName: METRICS_MIGRATION_SCOPE });
+        db.run("INSERT INTO projects (name, created_at) VALUES ('shop', 0)");
+        db.run("INSERT INTO metrics (project_id, name, created_at) VALUES (1, 'burst.ms', 0)");
+        db.close();
+        const store = MetricsStore.openReadOnly(path);
+        expect(store?.catalog().map((entry) => entry.metric)).toEqual(["burst.ms"]);
+        expect(store?.keepRules()).toEqual([]);
+        store?.close();
+    });
+});

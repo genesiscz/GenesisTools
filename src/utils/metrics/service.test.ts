@@ -195,7 +195,7 @@ describe("metrics service", () => {
             lines: [spoolLine({ project: "shop", metric: "old.metric", value: 1, at: 1_000 })],
         });
 
-        expect(await client.call("prune", { before: 2_000 })).toEqual({ removed: 1 });
+        expect(await client.call("prune", { before: 2_000 })).toMatchObject({ removed: 1 });
         await client.call("drain", {});
         expect((await client.call("catalog", {})).find((entry) => entry.metric === "old.metric")?.count ?? 0).toBe(0);
     });

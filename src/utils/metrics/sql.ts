@@ -2,6 +2,7 @@ import type { SQLQueryBindings } from "bun:sqlite";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { beforeLabel, type CheckpointMark, checkpointWindows, NO_CHECKPOINT } from "./checkpoints";
 import { assertDimName, MetricsInputError } from "./dims";
+import { BUCKETS_PER_OCTAVE } from "./histogram";
 import {
     CHECKPOINT_GROUP,
     METRIC_AGGREGATES,
@@ -238,6 +239,10 @@ function filterSql(
     return clauses.join(" AND ");
 }
 
+export function queryLimitOf(limit: number | undefined, fallback: number = DEFAULT_QUERY_LIMIT): number {
+    return limitOf(limit, fallback);
+}
+
 function limitOf(limit: number | undefined, fallback: number): number {
     if (limit === undefined) {
         return fallback;
@@ -250,7 +255,7 @@ function limitOf(limit: number | undefined, fallback: number): number {
     return Math.min(limit, MAX_LIMIT);
 }
 
-function percentileOf(aggregate: MetricAggregate): number | undefined {
+export function percentileOf(aggregate: MetricAggregate): number | undefined {
     return aggregate.startsWith("p") ? Number(aggregate.slice(1)) : undefined;
 }
 
@@ -485,5 +490,152 @@ export function buildEventsSql(
     return {
         sql: `SELECT id, at, value, dims, context FROM events WHERE ${where} ORDER BY at DESC, id DESC LIMIT ?`,
         params,
+    };
+}
+
+/** The group value of a dim, an hour or a checkpoint that a daily total cannot tell. */
+export const NOT_KEPT = "(not kept)";
+
+/** The histogram key of `value`, as `bucketKey` of `histogram.ts` computes it. */
+const BUCKET_EXPR = `CASE WHEN value > 0 THEN '+' || CAST(floor(log2(value) * ${BUCKETS_PER_OCTAVE}) AS INTEGER) WHEN value < 0 THEN '-' || CAST(floor(log2(-value) * ${BUCKETS_PER_OCTAVE}) AS INTEGER) ELSE '0' END`;
+
+/** A kept dim name as a JSON path: the same check as every other dim name in SQL text. */
+function jsonPath(name: string): string {
+    return `'$.${assertDimName(name)}'`;
+}
+
+function groupBySql(names: readonly string[]): string {
+    return names.length ? ` GROUP BY ${names.join(", ")}` : " HAVING COUNT(*) > 0";
+}
+
+/** What the answer over removed days merges from: the groups' count, sum, min and max, or their histogram counts. */
+export type PartKind = "values" | "buckets";
+
+/**
+ * The single events of a query that also reads daily totals: the same filters and group keys as `buildAggregateSql`,
+ * without its sort and limit, since the two parts are merged before those apply. Aliases are `g0`, `g1`, …, and
+ * `count`, `sum`, `min`, `max`, or `bucket` and `count`.
+ */
+export function buildRawPartSql(
+    metricId: number,
+    query: MetricQuery,
+    context: { groups: readonly string[]; marks: readonly CheckpointMark[]; kind: PartKind }
+): BuiltSql {
+    const params: SQLQueryBindings[] = [];
+    const groups = context.groups.map((name, index) => `${groupExpr(name, context.marks, params)} AS g${index}`);
+    const refs = context.groups.map((_, index) => `g${index}`);
+    const select =
+        context.kind === "values"
+            ? ["COUNT(*) AS count", "SUM(value) AS sum", "MIN(value) AS min", "MAX(value) AS max"]
+            : [`${BUCKET_EXPR} AS bucket`, "COUNT(*) AS count"];
+    const where = filterSql(metricId, query, context.marks, params);
+    const by = context.kind === "values" ? refs : [...refs, "bucket"];
+    return {
+        sql: `SELECT ${[...groups, ...select].join(", ")} FROM events WHERE ${where}${groupBySql(by)}`,
+        params,
+    };
+}
+
+/** A removed day of a query: its UTC day and the checkpoint label it falls under (`NOT_KEPT` when one cuts it). */
+export interface TotalsDay {
+    day: string;
+    label: string;
+}
+
+/**
+ * The daily totals of the removed days a query covers, grouped as the query asks. A group key the totals cannot tell
+ * reads `(not kept)`. A `where` on a dim a total does not hold leaves that total out; the checkpoint filter is
+ * applied to the days before this call.
+ */
+export function buildTotalsPartSql(
+    metricId: number,
+    query: MetricQuery,
+    context: { groups: readonly string[]; days: readonly TotalsDay[]; kind: PartKind }
+): BuiltSql {
+    const params: SQLQueryBindings[] = [];
+    const groups = context.groups.map((name, index) => {
+        if (name === CHECKPOINT_GROUP) {
+            const whens = context.days.map((each) => {
+                params.push(each.day, each.label);
+                return "WHEN ? THEN ?";
+            });
+            return `CASE day ${whens.join(" ")} END AS g${index}`;
+        }
+
+        if (name === "time:day") {
+            return `unixepoch(day) * 1000 AS g${index}`;
+        }
+
+        if (isTimeGroup(name)) {
+            params.push(NOT_KEPT);
+            return `? AS g${index}`;
+        }
+
+        params.push(NOT_KEPT);
+        return `CASE WHEN json_type(dims, ${jsonPath(name)}) IS NULL THEN ? ELSE ${dimExpr(name)} END AS g${index}`;
+    });
+    const clauses = [`metric_id = ${metricIdText(metricId)}`, `day IN (${context.days.map(() => "?").join(", ")})`];
+    params.push(...context.days.map((each) => each.day));
+
+    for (const where of query.where ?? []) {
+        if (!isCheckpointGroup(where.dim)) {
+            clauses.push(`json_type(dims, ${jsonPath(where.dim)}) IS NOT NULL`, whereClause(where, params));
+        }
+    }
+
+    const refs = context.groups.map((_, index) => `g${index}`);
+    const select =
+        context.kind === "values"
+            ? ["SUM(count) AS count", "SUM(sum) AS sum", "MIN(min) AS min", "MAX(max) AS max"]
+            : ["bucket.key AS bucket", "SUM(bucket.value) AS count"];
+    const from = context.kind === "values" ? "daily_totals" : "daily_totals, json_each(histogram) AS bucket";
+    const by = context.kind === "values" ? refs : [...refs, "bucket"];
+    return {
+        sql: `SELECT ${[...groups, ...select].join(", ")} FROM ${from} WHERE ${clauses.join(" AND ")}${groupBySql(by)}`,
+        params,
+    };
+}
+
+/** How many of those days' totals do not hold `dim`, for the note of a `where` that leaves them out. */
+export function buildUnkeptDaysSql(metricId: number, dim: string, days: readonly TotalsDay[]): BuiltSql {
+    return {
+        sql: `SELECT COUNT(DISTINCT day) AS days FROM daily_totals WHERE metric_id = ${metricIdText(metricId)} AND day IN (${days.map(() => "?").join(", ")}) AND json_type(dims, ${jsonPath(dim)}) IS NULL`,
+        params: days.map((each) => each.day),
+    };
+}
+
+/** Whether a day's checkpoint label passes one `where checkpoint` filter, by the same operators as for events. */
+export function buildLabelWhereSql(where: MetricWhere, label: string): BuiltSql {
+    const params: SQLQueryBindings[] = [label];
+    return { sql: `SELECT (${whereClause(where, params, "?")}) AS ok`, params };
+}
+
+/**
+ * One day of single events summed by its kept dims and histogram bucket: what its totals are written from. `c0`,
+ * `c1`, … are the kept context numbers, in the order of `context`.
+ */
+export function buildDayTotalsSql(
+    metricId: number,
+    window: { from: number; to: number },
+    keep: { dims: readonly string[]; context?: Record<string, "sum" | "max"> }
+): BuiltSql {
+    const dims = [...keep.dims].sort().map((name) => `'${assertDimName(name)}', ${dimExpr(name)}`);
+    const context = Object.entries(keep.context ?? {}).map(([name, how], index) => {
+        const path = jsonPath(name);
+        const value = `CASE WHEN json_type(context, ${path}) IN ('integer', 'real') THEN json_extract(context, ${path}) END`;
+        return `${how === "sum" ? "SUM" : "MAX"}(${value}) AS c${index}`;
+    });
+    const select = [
+        `json_object(${dims.join(", ")}) AS dims`,
+        `${BUCKET_EXPR} AS bucket`,
+        "COUNT(*) AS count",
+        "SUM(value) AS sum",
+        "MIN(value) AS min",
+        "MAX(value) AS max",
+        ...context,
+    ];
+    return {
+        sql: `SELECT ${select.join(", ")} FROM events WHERE metric_id = ${metricIdText(metricId)} AND at >= ? AND at < ? GROUP BY 1, 2`,
+        params: [window.from, window.to],
     };
 }
