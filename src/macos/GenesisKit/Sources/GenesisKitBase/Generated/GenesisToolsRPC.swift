@@ -17958,19 +17958,21 @@ public struct WorkMoveParams: Codable, Sendable {
     public var `after`: String?
     public var `project`: String?
     public var `ifParent`: GenesisToolsNullable<String>?
+    public var `ifRank`: String?
     public var `ifRev`: Int?
     public var `call`: WorkMoveParamsCall?
-    public init(`ref`: String, `parent`: GenesisToolsNullable<String>? = nil, `before`: String? = nil, `after`: String? = nil, `project`: String? = nil, `ifParent`: GenesisToolsNullable<String>? = nil, `ifRev`: Int? = nil, `call`: WorkMoveParamsCall? = nil) {
+    public init(`ref`: String, `parent`: GenesisToolsNullable<String>? = nil, `before`: String? = nil, `after`: String? = nil, `project`: String? = nil, `ifParent`: GenesisToolsNullable<String>? = nil, `ifRank`: String? = nil, `ifRev`: Int? = nil, `call`: WorkMoveParamsCall? = nil) {
         self.`ref` = `ref`
         self.`parent` = `parent`
         self.`before` = `before`
         self.`after` = `after`
         self.`project` = `project`
         self.`ifParent` = `ifParent`
+        self.`ifRank` = `ifRank`
         self.`ifRev` = `ifRev`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `ref`; case `parent`; case `before`; case `after`; case `project`; case `ifParent`; case `ifRev`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `ref`; case `parent`; case `before`; case `after`; case `project`; case `ifParent`; case `ifRank`; case `ifRev`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`ref` = try box.decode(String.self, forKey: .`ref`)
@@ -17979,6 +17981,7 @@ public struct WorkMoveParams: Codable, Sendable {
         self.`after` = try box.decodeIfPresent(String.self, forKey: .`after`)
         self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
         if box.contains(.`ifParent`) { self.`ifParent` = try box.decodeNil(forKey: .`ifParent`) ? .null : .value(box.decode(String.self, forKey: .`ifParent`)) } else { self.`ifParent` = nil }
+        self.`ifRank` = try box.decodeIfPresent(String.self, forKey: .`ifRank`)
         self.`ifRev` = try box.decodeIfPresent(Int.self, forKey: .`ifRev`)
         self.`call` = try box.decodeIfPresent(WorkMoveParamsCall.self, forKey: .`call`)
     }
@@ -17990,6 +17993,7 @@ public struct WorkMoveParams: Codable, Sendable {
         try box.encodeIfPresent(`after`, forKey: .`after`)
         try box.encodeIfPresent(`project`, forKey: .`project`)
         try box.encodeIfPresent(`ifParent`, forKey: .`ifParent`)
+        try box.encodeIfPresent(`ifRank`, forKey: .`ifRank`)
         try box.encodeIfPresent(`ifRev`, forKey: .`ifRev`)
         try box.encodeIfPresent(`call`, forKey: .`call`)
     }
@@ -22340,19 +22344,22 @@ public struct WorkCommentEditParams: Codable, Sendable {
     public var `ref`: String
     public var `comment`: String
     public var `text`: String
+    public var `ifText`: String?
     public var `call`: WorkCommentEditParamsCall?
-    public init(`ref`: String, `comment`: String, `text`: String, `call`: WorkCommentEditParamsCall? = nil) {
+    public init(`ref`: String, `comment`: String, `text`: String, `ifText`: String? = nil, `call`: WorkCommentEditParamsCall? = nil) {
         self.`ref` = `ref`
         self.`comment` = `comment`
         self.`text` = `text`
+        self.`ifText` = `ifText`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `ref`; case `comment`; case `text`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `ref`; case `comment`; case `text`; case `ifText`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`ref` = try box.decode(String.self, forKey: .`ref`)
         self.`comment` = try box.decode(String.self, forKey: .`comment`)
         self.`text` = try box.decode(String.self, forKey: .`text`)
+        self.`ifText` = try box.decodeIfPresent(String.self, forKey: .`ifText`)
         self.`call` = try box.decodeIfPresent(WorkCommentEditParamsCall.self, forKey: .`call`)
     }
     public func encode(to encoder: Encoder) throws {
@@ -22360,6 +22367,7 @@ public struct WorkCommentEditParams: Codable, Sendable {
         try box.encode(`ref`, forKey: .`ref`)
         try box.encode(`comment`, forKey: .`comment`)
         try box.encode(`text`, forKey: .`text`)
+        try box.encodeIfPresent(`ifText`, forKey: .`ifText`)
         try box.encodeIfPresent(`call`, forKey: .`call`)
     }
 }
@@ -28805,16 +28813,22 @@ public struct WorkTagSetParams: Codable, Sendable {
     public var `saved`: Bool?
     public var `color`: GenesisToolsNullable<String>?
     public var `note`: GenesisToolsNullable<String>?
+    public var `ifSaved`: Bool?
+    public var `ifColor`: GenesisToolsNullable<String>?
+    public var `ifNote`: GenesisToolsNullable<String>?
     public var `call`: WorkTagSetParamsCall?
-    public init(`name`: String, `scope`: String? = nil, `saved`: Bool? = nil, `color`: GenesisToolsNullable<String>? = nil, `note`: GenesisToolsNullable<String>? = nil, `call`: WorkTagSetParamsCall? = nil) {
+    public init(`name`: String, `scope`: String? = nil, `saved`: Bool? = nil, `color`: GenesisToolsNullable<String>? = nil, `note`: GenesisToolsNullable<String>? = nil, `ifSaved`: Bool? = nil, `ifColor`: GenesisToolsNullable<String>? = nil, `ifNote`: GenesisToolsNullable<String>? = nil, `call`: WorkTagSetParamsCall? = nil) {
         self.`name` = `name`
         self.`scope` = `scope`
         self.`saved` = `saved`
         self.`color` = `color`
         self.`note` = `note`
+        self.`ifSaved` = `ifSaved`
+        self.`ifColor` = `ifColor`
+        self.`ifNote` = `ifNote`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `name`; case `scope`; case `saved`; case `color`; case `note`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `name`; case `scope`; case `saved`; case `color`; case `note`; case `ifSaved`; case `ifColor`; case `ifNote`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`name` = try box.decode(String.self, forKey: .`name`)
@@ -28822,6 +28836,9 @@ public struct WorkTagSetParams: Codable, Sendable {
         self.`saved` = try box.decodeIfPresent(Bool.self, forKey: .`saved`)
         if box.contains(.`color`) { self.`color` = try box.decodeNil(forKey: .`color`) ? .null : .value(box.decode(String.self, forKey: .`color`)) } else { self.`color` = nil }
         if box.contains(.`note`) { self.`note` = try box.decodeNil(forKey: .`note`) ? .null : .value(box.decode(String.self, forKey: .`note`)) } else { self.`note` = nil }
+        self.`ifSaved` = try box.decodeIfPresent(Bool.self, forKey: .`ifSaved`)
+        if box.contains(.`ifColor`) { self.`ifColor` = try box.decodeNil(forKey: .`ifColor`) ? .null : .value(box.decode(String.self, forKey: .`ifColor`)) } else { self.`ifColor` = nil }
+        if box.contains(.`ifNote`) { self.`ifNote` = try box.decodeNil(forKey: .`ifNote`) ? .null : .value(box.decode(String.self, forKey: .`ifNote`)) } else { self.`ifNote` = nil }
         self.`call` = try box.decodeIfPresent(WorkTagSetParamsCall.self, forKey: .`call`)
     }
     public func encode(to encoder: Encoder) throws {
@@ -28831,6 +28848,9 @@ public struct WorkTagSetParams: Codable, Sendable {
         try box.encodeIfPresent(`saved`, forKey: .`saved`)
         try box.encodeIfPresent(`color`, forKey: .`color`)
         try box.encodeIfPresent(`note`, forKey: .`note`)
+        try box.encodeIfPresent(`ifSaved`, forKey: .`ifSaved`)
+        try box.encodeIfPresent(`ifColor`, forKey: .`ifColor`)
+        try box.encodeIfPresent(`ifNote`, forKey: .`ifNote`)
         try box.encodeIfPresent(`call`, forKey: .`call`)
     }
 }

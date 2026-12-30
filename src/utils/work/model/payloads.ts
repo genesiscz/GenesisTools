@@ -50,6 +50,11 @@ export interface MovedPayload {
 /** A new place in the manual order. It is no edit: the item keeps its revision and its update time. */
 export interface RankedPayload {
     rank: string;
+    /**
+     * The rank before a re-rank of a crowded spot carried the item along. It keeps its place among its neighbours, so
+     * a move that names the old rank (`ifRank`) is not stale.
+     */
+    spreadFrom?: string;
 }
 
 export interface CommentedPayload {

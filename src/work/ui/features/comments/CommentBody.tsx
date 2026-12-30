@@ -8,9 +8,8 @@ import { InlineError } from "@app/work/ui/components/Failure";
 import { clearDraft, useDraft } from "@app/work/ui/features/detail/drafts";
 import { CopyLineLink } from "@app/work/ui/features/detail/LineLink";
 import { MARKDOWN_CLASS } from "@app/work/ui/features/detail/parts";
-import { callWork, unwrapWork } from "@app/work/ui/lib/api";
 import { formatDate } from "@app/work/ui/lib/dates";
-import { whileHeld, writeWork } from "@app/work/ui/lib/hooks";
+import { restoreComment, writeWork } from "@app/work/ui/lib/hooks";
 import { pushUndo } from "@app/work/ui/lib/undo";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui/vitrinka/atoms/button";
@@ -80,25 +79,9 @@ export function CommentBody({
             undo: false,
         });
 
-    /** The comment's text as the item holds it now; undefined for a deleted one. */
-    const textNow = async (): Promise<string | undefined> => {
-        const shown = unwrapWork("show", await callWork("show", { ref: itemRef }, { project }));
-        const line = shown.log.find((change) => change.kind === "commented" && String(change.seq) === comment.id);
-        const held = line?.payload;
-        const text = typeof held === "object" && held !== null ? Reflect.get(held, "text") : undefined;
-        return typeof text === "string" ? text : undefined;
-    };
     /** Puts `target` back only while the comment still says what `written` left there. */
-    const swapText = (written: string, target: string) => async () =>
-        whileHeld({
-            now: (await textNow())?.trim(),
-            written: written.trim(),
-            target: target.trim(),
-            words: "the comment",
-            run: async () => {
-                await editText(target);
-            },
-        });
+    const swapText = (written: string, target: string) => () =>
+        restoreComment(client, { ref: itemRef, comment: comment.id, written, target, call: { project } });
 
     if (editing) {
         return (

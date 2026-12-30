@@ -214,8 +214,18 @@ export async function writeWorkLoose(
     params: Record<string, unknown>,
     call: WorkCallOptions = {}
 ): Promise<void> {
+    await writeForData(client, method, params, call);
+}
+
+async function writeForData(
+    client: QueryClient,
+    method: string,
+    params: Record<string, unknown>,
+    call: WorkCallOptions
+): Promise<unknown> {
     try {
-        unwrapWork(method, await callWorkLoose(method, params, { ...call, request: call.request ?? newRequestId() }));
+        const sent = { ...call, request: call.request ?? newRequestId() };
+        return unwrapWork(method, await callWorkLoose(method, params, sent));
     } finally {
         void client.invalidateQueries({ queryKey: workKeys.all });
     }
@@ -418,33 +428,39 @@ export interface HeldEdit {
  * The edit that may still be sent to take a write back, read against the item now; none when nothing may go back. It
  * names the revision read, so a write that lands in between is refused, not overwritten.
  */
-export async function heldEdit({
+async function heldEdit({
     ref,
     written,
     restore,
     call = {},
-}: HeldEdit): Promise<{ params?: Record<string, unknown>; kept: string[] }> {
+}: HeldEdit): Promise<{ params?: Record<string, unknown>; kept: string[]; sending: string[] }> {
     const shown = unwrapWork("show", await callWork("show", { ref }, call));
     const { params, kept } = heldFields({ written, current: heldValues(shown, restore) ?? {}, restore });
-    const words = kept.map((group) => {
-        const field = GROUP_WORDS[group] ?? (FIELD_LABEL[group] ?? group).toLowerCase();
-        return `the ${field} of "${shown.item.title}"`;
-    });
+    const words = (groups: string[]) =>
+        groups.map((group) => {
+            const field = GROUP_WORDS[group] ?? (FIELD_LABEL[group] ?? group).toLowerCase();
+            return `the ${field} of "${shown.item.title}"`;
+        });
 
     return {
         ...(Object.keys(params).length > 0 ? { params: { ref, ...params, ifRev: shown.item.rev } } : {}),
-        kept: words,
+        kept: words(kept),
+        sending: words([...new Set(Object.keys(params).map(groupOf))]),
     };
 }
 
 export async function restoreEdit(client: QueryClient, held: HeldEdit): Promise<UndoResult> {
-    const { params, kept } = await heldEdit(held);
+    const { params, kept, sending } = await heldEdit(held);
 
-    if (params !== undefined) {
-        await writeWorkLoose(client, "edit", params, held.call);
+    if (params === undefined) {
+        return { kept };
     }
 
-    return { kept };
+    // A write that landed after the read above: the store refuses ours, and every field it named stays.
+    const refused = await keptWhenRefused(["REV_CONFLICT"], sending, () =>
+        writeWorkLoose(client, "edit", params, held.call)
+    );
+    return { kept: [...kept, ...(refused?.kept ?? [])] };
 }
 
 /**
@@ -472,31 +488,89 @@ export async function whileHeld({
     return undefined;
 }
 
+/** Runs a write that names what it must still find; a refusal with one of `codes` keeps the later value. */
+export async function keptWhenRefused(codes: string[], kept: string[], run: () => Promise<void>): Promise<UndoResult> {
+    try {
+        await run();
+    } catch (error) {
+        if (error instanceof WorkCallError && error.diagnostics.some((one) => codes.includes(one.code))) {
+            return { kept };
+        }
+
+        throw error;
+    }
+
+    return undefined;
+}
+
+/** The place in the order that a move left on the item, from the move's reply. */
+export function movedRank(data: unknown, ref: string): string | undefined {
+    return repliedItem(data, ref)?.rank;
+}
+
 /**
- * A move back (or again): only while the item still sits under `written`, or already under `params.parent`. An item
- * someone moved elsewhere stays there.
+ * A move back (or again): only while the item still sits under `written`, or already under `params.parent`, and, with
+ * `ifRank`, at the place among its siblings that the write being taken back left. An item someone moved or reordered
+ * since stays. `onMoved` gets the place this move left, for the next undo or redo.
  */
 export async function restorePlace(
     client: QueryClient,
     {
         written,
         params,
+        ifRank,
+        onMoved,
         call = {},
     }: {
         written: string | null;
         params: Record<string, unknown> & { ref: string };
+        ifRank?: string;
+        onMoved?: (rank: string | undefined) => void;
         call?: WorkCallOptions;
     }
 ): Promise<UndoResult> {
     const shown = unwrapWork("show", await callWork("show", { ref: params.ref }, call));
-    const now = shown.ancestors.at(-1)?.ref ?? null;
+    // The plan parent, never the path above: the path of a handoff member ends at its handoff, which holds no place.
+    const now = shown.refs.out.find((reference) => reference.kind === "parent")?.to ?? null;
+    const kept = [`the place of "${shown.item.title}"`];
 
     if (now !== written && now !== params.parent) {
-        return { kept: [`the place of "${shown.item.title}"`] };
+        return { kept };
     }
 
-    await writeWorkLoose(client, "move", params, call);
-    return undefined;
+    const held = { ifParent: now, ...(ifRank !== undefined ? { ifRank } : {}) };
+
+    return keptWhenRefused(["MOVE_STALE", "MOVE_ORDER"], kept, async () => {
+        const data = await writeForData(client, "move", { ...params, ...held }, call);
+        onMoved?.(movedRank(data, params.ref));
+    });
+}
+
+/** Puts a comment's old text back, only while it still says what the write being taken back left there. */
+export async function restoreComment(
+    client: QueryClient,
+    {
+        ref,
+        comment,
+        written,
+        target,
+        call = {},
+    }: { ref: string; comment: string; written: string; target: string; call?: WorkCallOptions }
+): Promise<UndoResult> {
+    const shown = unwrapWork("show", await callWork("show", { ref }, call));
+    const line = shown.log.find((change) => change.kind === "commented" && String(change.seq) === comment);
+    const payload = line?.payload;
+    const text = typeof payload === "object" && payload !== null ? Reflect.get(payload, "text") : undefined;
+    const now = typeof text === "string" ? text.trim() : undefined;
+    const kept = ["the comment"];
+
+    if (now === undefined || (now !== written.trim() && now !== target.trim())) {
+        return { kept };
+    }
+
+    return keptWhenRefused(["COMMENT_STALE", "COMMENT_DELETED"], kept, () =>
+        writeWorkLoose(client, "commentEdit", { ref, comment, text: target, ifText: now }, call)
+    );
 }
 
 /** The sessions any face of this tab has read, for the words of a notice; empty before the first read. */
@@ -591,7 +665,10 @@ function placeInCache(
         // The outline names a row's parent by where it places it (above and via), not by a parent field: a read of
         // `node.parent` found nothing, and the undo of a reorder moved the item to the project's top (X-01).
         const parent = parentOf(node) ?? null;
-        const siblings = nodes.filter((other) => (parentOf(other) ?? null) === parent && other.depth === node.depth);
+        // Placed under the same row: the members of two handoffs share a plan parent and a depth, and are no siblings.
+        const siblings = nodes.filter(
+            (other) => (parentOf(other) ?? null) === parent && other.above === node.above && other.depth === node.depth
+        );
         const index = siblings.findIndex((other) => other.ref === ref);
         return { title: node.title, parent, above: siblings[index - 1]?.ref, below: siblings[index + 1]?.ref };
     }
@@ -737,11 +814,20 @@ export async function planUndo(
                   : {}),
         };
         const moved = typeof params.parent === "string" || params.parent === null ? params.parent : place.parent;
-        return () => ({
-            label: `Moved "${place.title}"`,
-            undo: () => restorePlace(client, { written: moved, params: back, call }),
-            redo: () => restorePlace(client, { written: place.parent, params: { ...params, ref }, call }),
-        });
+        return (reply) => {
+            // Where the last write of this entry left the item among its siblings.
+            let rank = movedRank(reply.data, ref);
+            const onMoved = (next: string | undefined) => {
+                rank = next;
+            };
+            const again = { ...params, ref };
+
+            return {
+                label: `Moved "${place.title}"`,
+                undo: () => restorePlace(client, { written: moved, params: back, ifRank: rank, onMoved, call }),
+                redo: () => restorePlace(client, { written: place.parent, params: again, ifRank: rank, onMoved, call }),
+            };
+        };
     }
 
     if ((method === "link" || method === "unlink") && ref !== undefined) {

@@ -8,7 +8,7 @@ import { LoadingRows } from "@app/work/ui/components/notes";
 import { TagChip } from "@app/work/ui/components/pickers";
 import { useProjectNames } from "@app/work/ui/features/grid/data";
 import { callWork, unwrapWork, type WorkCallOptions } from "@app/work/ui/lib/api";
-import { heldFields, workQuery, writeWork, writeWorkLoose } from "@app/work/ui/lib/hooks";
+import { workQuery, writeWork, writeWorkLoose } from "@app/work/ui/lib/hooks";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { pushUndo } from "@app/work/ui/lib/undo";
 import { Popover, PopoverContent, PopoverTrigger } from "@genesiscz/utils/ui/components/popover";
@@ -26,7 +26,6 @@ import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
     deletePreview,
-    registryParams,
     renamePreview,
     restoreCalls,
     sameFacts,
@@ -37,6 +36,7 @@ import {
     tagKey,
     visibleTags,
 } from "./tags-model";
+import { readTagRow, restoreTagFacts, restoreTagRow } from "./tags-undo";
 
 const SHOW_LABEL: Record<TagShow, string> = { all: "All tags", saved: "Saved", adhoc: "Ad hoc" };
 const SHOWS: TagShow[] = ["all", "saved", "adhoc"];
@@ -84,34 +84,6 @@ async function restore(
     }
 
     return kept === 0 ? [] : [`the tags of ${kept === 1 ? "1 item" : `${kept} items`}`];
-}
-
-/** The registry row of a tag as the store holds it now. */
-async function readRow(project: string, name: string, scope: string): Promise<TagRow | undefined> {
-    const read = await callWork("tags", project === EVERY ? { all: true } : { all: true, project }, callOf(project));
-    return unwrapWork("tags", read).tags.find((row) => row.scope === scope && tagKey(row.name) === tagKey(name));
-}
-
-/**
- * Puts a registry row back, only while it holds what the write left (`written`) or already what it held before.
- * Resolves the name of a row somebody changed since.
- */
-async function restoreRow(
-    client: QueryClient,
-    { project, row, written }: { project: string; row: TagRow; written: TagRow | undefined }
-): Promise<string[]> {
-    const now = await readRow(project, row.name, row.scope);
-
-    if (!sameFacts(now, written) && !sameFacts(now, row)) {
-        return [`the tag "${row.name}"`];
-    }
-
-    await setRow(client, row);
-    return [];
-}
-
-async function setRow(client: QueryClient, row: TagRow): Promise<void> {
-    await writeWork(client, "tagSet", { params: registryParams(row) });
 }
 
 /**
@@ -203,18 +175,8 @@ export function TagsPage() {
                 ...(fact.saved !== undefined ? { saved: row.saved } : {}),
                 ...(fact.color !== undefined ? { color: row.color ?? null } : {}),
             };
-            const swap = (written: Record<string, unknown>, target: Record<string, unknown>) => async () => {
-                const now = await readRow(project, row.name, row.scope);
-                const current = { saved: now?.saved ?? false, color: now?.color ?? null };
-                const held = heldFields({ written, current, restore: target });
-
-                if (Object.keys(held.params).length > 0) {
-                    const params = { name: row.name, scope: row.scope, ...held.params };
-                    await writeWorkLoose(client, "tagSet", params, callOf(project));
-                }
-
-                return { kept: held.kept.map((key) => `the ${key === "color" ? "colour" : key} of "${row.name}"`) };
-            };
+            const swap = (written: Record<string, unknown>, target: Record<string, unknown>) => () =>
+                restoreTagFacts(client, { project, name: row.name, scope: row.scope, written, target });
             pushUndo({ label, undo: swap(fact, old), redo: swap(old, fact) });
         } catch (error) {
             toast.error(messageOf(error));
@@ -556,15 +518,15 @@ function RenameDialog({
             const reply = await writeWork(client, "tagRename", { params, call: callOf(project) });
             const sameKey = tagKey(row.name) === tagKey(target);
             // The registry as the rename left it, so the undo can tell a row changed since from its own write.
-            const source = await readRow(project, row.name, row.scope);
-            const renamed = await readRow(project, target, old?.scope ?? row.scope);
+            const source = await readTagRow(project, row.name, row.scope);
+            const renamed = await readTagRow(project, target, old?.scope ?? row.scope);
             pushUndo({
                 label: reply.data.merged ? `Merge ${row.name} into ${target}` : `Rename ${row.name} to ${target}`,
                 undo: async () => {
-                    const kept = await restoreRow(client, { project, row, written: source });
+                    const kept = await restoreTagRow(client, { project, row, written: source });
 
                     if (old !== undefined) {
-                        kept.push(...(await restoreRow(client, { project, row: old, written: renamed })));
+                        kept.push(...(await restoreTagRow(client, { project, row: old, written: renamed })));
                     }
 
                     kept.push(...(await restore(client, before, project, [row.name, target], target)));
@@ -578,7 +540,7 @@ function RenameDialog({
 
                         // An item tagged with the new name since the rename keeps it, so the tag stays too, and so
                         // does a tag somebody coloured or saved since.
-                        const unchanged = sameFacts(await readRow(project, target, row.scope), renamed);
+                        const unchanged = sameFacts(await readTagRow(project, target, row.scope), renamed);
 
                         if (left.items === 0 && unchanged) {
                             await writeWork(client, "tagDelete", { params, call: callOf(project) });
@@ -679,7 +641,7 @@ function DeleteDialog({ row, project, onClose }: { row: TagRow; project: string;
             pushUndo({
                 label: `Delete ${row.name}`,
                 undo: async () => {
-                    const kept = await restoreRow(client, { project, row, written: undefined });
+                    const kept = await restoreTagRow(client, { project, row, written: undefined });
                     kept.push(...(await restore(client, before, project, [row.name], null)));
                     return { kept };
                 },

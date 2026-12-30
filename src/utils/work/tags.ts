@@ -259,14 +259,29 @@ export interface TagSetInput {
     note?: string | null;
 }
 
+/** The registry row of one tag in exactly this scope, in any spelling. */
+function registryRow(db: Database, name: string, scope: string): RegistryRow | undefined {
+    return db
+        .query<RegistryRow, [string]>("SELECT scope, name, saved, color, note FROM tags WHERE scope = ?1")
+        .all(scope)
+        .find((row) => tagKey(row.name) === tagKey(name));
+}
+
+/** The registry facts of one tag in one scope; no row is a tag nobody saved, coloured or noted. */
+export function tagFacts(
+    db: Database,
+    name: string,
+    scope: string
+): { saved: boolean; color: string | null; note: string | null } {
+    const row = registryRow(db, name, scope);
+    return { saved: row?.saved === 1, color: row?.color || null, note: row?.note || null };
+}
+
 /** Adds or changes the registry row of one tag in one scope. A different spelling of the same name respells the row. */
 export function setTag(db: Database, input: TagSetInput, now: string): void {
     const scope = input.scope ?? "";
     const name = input.name.trim();
-    const held = db
-        .query<RegistryRow, [string]>("SELECT scope, name, saved, color, note FROM tags WHERE scope = ?1")
-        .all(scope)
-        .find((row) => tagKey(row.name) === tagKey(name));
+    const held = registryRow(db, name, scope);
     const saved = input.saved ?? held?.saved === 1;
     const color = input.color === undefined ? (held?.color ?? null) : input.color;
     const note = input.note === undefined ? (held?.note ?? null) : input.note;
