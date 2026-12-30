@@ -210,6 +210,8 @@ were also written to.
 | `hub` | Read pull requests across repository hosts. |
 | `github` | Read GitHub pull request reviews. |
 | `work` | Work items; a write takes `requestId`, `dryRun`, `ownerSaid` and `override` beside its params, as the MCP tools do. |
+| `video` | Look at a local video: its facts, and contact sheets of the whole of it or of one moment. |
+| `x` | Read X posts with their parents, quotes, replies and media, and save their videos and photos. |
 | `presets` | Save a script that worked as a named preset with parameters, and run it again. |
 
 Inside a turn, `help("<id>")` lists a toolset's methods and `describe("<id>.<method>")` prints one in full. From a

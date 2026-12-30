@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultReviewCommentClient, type ReviewCommentClient } from "@app/github/lib/review-comments";
+import { env } from "@genesiscz/utils/env";
 import type { LocalCheckout } from "@genesiscz/utils/git/local-checkouts";
 import type { CommandRunner } from "@genesiscz/utils/git/origins";
 import type { RepoFacts } from "@genesiscz/utils/git/repo-facts";
@@ -1447,11 +1448,11 @@ describe("resolveHubPrRef", () => {
     test("a folder written as a path takes ! as a folder, never as a project name", async () => {
         expect(await resolveHubPrRef("./app!12", { source })).toEqual({ path: "./app", number: 12 });
         expect(await resolveHubPrRef("~/work/app!12", { source })).toEqual({
-            path: join(homedir(), "work/app"),
+            path: join(env.paths.getHome(), "work/app"),
             number: 12,
         });
         expect(await resolveHubPrRef("~/work/app#12", { source })).toEqual({
-            path: join(homedir(), "work/app"),
+            path: join(env.paths.getHome(), "work/app"),
             number: 12,
         });
     });

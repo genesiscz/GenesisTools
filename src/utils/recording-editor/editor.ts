@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, statfsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { sha256Json } from "@genesiscz/utils/hash";
@@ -17,10 +17,11 @@ import { logger } from "@genesiscz/utils/logger";
 import { RECORDING_MANIFEST } from "@genesiscz/utils/screen-recorder/library";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { FrameDifferenceGuard } from "@genesiscz/utils/video/difference-guard";
-import { probeVideo, readVideoFrameTimes } from "@genesiscz/utils/video/probe";
+import { ffmpegProgressReader } from "@genesiscz/utils/video/ffmpeg-progress";
+import { probeVideo, readVideoFrameTimes, WHOLE_VIDEO_TIMEOUT_MS } from "@genesiscz/utils/video/probe";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { locateVideoSamples } from "@genesiscz/utils/video/sampling";
-import type { VideoInfo } from "@genesiscz/utils/video/types";
+import { VIDEO_SAMPLING, type VideoInfo } from "@genesiscz/utils/video/types";
 import { concatList, exportFramesArgv, exportVideoArgv, speedArgv, trimArgv } from "./ffmpeg";
 import { type EditPlan, type EditPlanInput, type EditStep, parseEditPlan, stepWindow } from "./plan";
 import {
@@ -35,7 +36,9 @@ import {
 const { log } = logger.scoped("recording-editor");
 
 /** Full-resolution frames one extraction may decode at once. */
-const FRAME_BUDGET_BYTES = 1024 * 1024 * 1024;
+/** A PNG of a picture is seldom more than a third of its raw pixels; the frames may fill at most half of the free disk. */
+const PNG_SHARE = 1 / 3;
+const DISK_SHARE = 1 / 2;
 const EXPORT_TIMEOUT_MS = 600_000;
 
 export interface EditFrame {
@@ -179,7 +182,7 @@ function frameLabel(mode: "time" | "sample" | "index" | "none", frame: EditFrame
 
 /** Timestamps at `fps` across the window, as the frame review samples them. */
 /** The most sample times one frames step may ask for: hours of range at a high rate would stall or run out of memory. */
-export const MAX_SAMPLE_TIMES = 1_000_000;
+export const MAX_SAMPLE_TIMES = VIDEO_SAMPLING.maxSamples;
 
 export function sampleTimes(options: { fromUs: number; toUs: number; fps: number }): number[] {
     const count = Math.ceil(((options.toUs - options.fromUs) * options.fps) / 1_000_000);
@@ -212,6 +215,20 @@ function videoWindow(state: EditState): { fromUs: number; toUs: number } {
     return { fromUs, toUs };
 }
 
+/** Refuses before the work starts, not when the disk is full. */
+function assertRoomForFrames({ dir, count, pixels }: { dir: string; count: number; pixels: number }): void {
+    const { bavail, bsize } = statfsSync(dir);
+    const free = bavail * bsize;
+    const needed = count * pixels * 4 * PNG_SHARE;
+
+    if (needed > free * DISK_SHARE) {
+        const gb = (bytes: number) => (bytes / 1024 ** 3).toFixed(1);
+        throw new Error(
+            `${count} full frames need about ${gb(needed)} GB, and the disk has ${gb(free)} GB free; choose fewer frames per second or a shorter range`
+        );
+    }
+}
+
 async function extractVideoFrames(ctx: StepContext<EditState>, dir: string, fps: number): Promise<EditFrame[]> {
     const video = ctx.state.video;
 
@@ -221,15 +238,23 @@ async function extractVideoFrames(ctx: StepContext<EditState>, dir: string, fps:
 
     const { fromUs, toUs } = videoWindow(ctx.state);
     const requestedUs = sampleTimes({ fromUs, toUs, fps });
-    const sourceUs = await readVideoFrameTimes({ input: video.path, signal: ctx.signal });
+    const seconds = Math.max(1, Math.round(toUs / 1_000_000));
+    const sourceUs = await readVideoFrameTimes({
+        input: video.path,
+        signal: ctx.signal,
+        untilUs: toUs < video.info.durationUs ? toUs : undefined,
+        onTime: (timeUs) =>
+            ctx.progress({
+                done: Math.min(seconds, Math.floor(timeUs / 1_000_000)),
+                total: seconds,
+                unit: "seconds",
+                message: "probing",
+            }),
+    });
     const samples = locateVideoSamples({ requestedUs, sourceUs });
     const indices = [...new Set(samples.map((sample) => sample.sourceIndex))];
-
-    if (indices.length * video.info.displayWidth * video.info.displayHeight * 4 > FRAME_BUDGET_BYTES) {
-        throw new Error("Full-resolution frames exceed the 1 GiB preparation budget; select a lower FPS");
-    }
-
     mkdirSync(dir, { recursive: true });
+    assertRoomForFrames({ dir, count: indices.length, pixels: video.info.displayWidth * video.info.displayHeight });
     ctx.progress({ done: 0, total: samples.length, unit: "frames", message: "extracting" });
     const expression = frameSelectExpression(indices);
     for (const position of indices.keys()) {
@@ -254,11 +279,23 @@ async function extractVideoFrames(ctx: StepContext<EditState>, dir: string, fps:
             "vfr",
             "-start_number",
             "0",
+            // Ends the decode with the last wanted frame.
+            "-frames:v",
+            String(indices.length),
             "-threads",
             "2",
+            "-progress",
+            "pipe:1",
+            "-nostats",
             ctx.claim(join(dir, "source-%05d.png")),
         ],
         signal: ctx.signal,
+        timeoutMs: WHOLE_VIDEO_TIMEOUT_MS,
+        onStdout: ffmpegProgressReader(({ outTimeSec }) => {
+            const share = ((outTimeSec ?? 0) * 1_000_000 - fromUs) / (toUs - fromUs);
+            const done = Math.floor(Math.min(1, Math.max(0, share)) * samples.length);
+            ctx.progress({ done, total: samples.length, unit: "frames", message: "extracting" });
+        }),
     });
     const names = new Map(indices.map((index, position) => [index, `source-${String(position).padStart(5, "0")}.png`]));
     return samples.map((sample, position) => {
@@ -404,7 +441,7 @@ async function composeSheets(
 ): Promise<EditSheet[]> {
     const kept = (ctx.state.frames ?? []).filter((frame) => frame.kept);
     const perImage = Math.min(
-        32,
+        VIDEO_SAMPLING.maxFramesPerImage,
         step.cols && step.rows ? step.cols * step.rows : (step.perImage ?? (step.cols ?? 3) * (step.rows ?? 3))
     );
     const sheets: EditSheet[] = [];

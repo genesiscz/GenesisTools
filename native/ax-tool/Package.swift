@@ -11,6 +11,7 @@ let package = Package(
     targets: [
         .executableTarget(name: "ax-tool", dependencies: ["SnapshotSupport"], path: "Sources"),
         .target(name: "SnapshotSupport", path: "SnapshotSupport", resources: [.copy("Resources")]),
+        // lint-rules-ignore: these tests use named pasteboards of their own, no preferences and no home
         .testTarget(name: "SnapshotSupportTests", dependencies: ["SnapshotSupport", "ax-tool"], path: "Tests"),
     ]
 )

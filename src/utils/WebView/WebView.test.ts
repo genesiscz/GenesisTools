@@ -1,6 +1,8 @@
 // biome-ignore-all lint/plugin: test fixture intentionally uses /tmp/ or /Users/ string literals — production plugins do not apply to test code
 import { afterAll, describe, expect, it } from "bun:test";
-import { statSync } from "node:fs";
+import { mkdtempSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { detectBunCapabilities } from "@genesiscz/utils/bun";
 import { skip } from "@genesiscz/utils/test/skip";
 import { WebViewError, WebViewEvaluateError, WebViewNavigationError, WebViewTimeoutError } from "./errors";
@@ -173,7 +175,7 @@ describe.skipIf(skip.unlessMac)("WebView -- screenshot (integration)", () => {
     maybeIt("screenshotToFile writes a file", async () => {
         await using wv = new WebView({ url: fixtureUrl() });
         await wv.waitForSelector("h1", { timeoutMs: 15_000 });
-        const filePath = "/tmp/webview-test-screenshot.png";
+        const filePath = join(mkdtempSync(join(tmpdir(), "webview-test-")), "screenshot.png");
         await wv.screenshotToFile(filePath);
         const stat = statSync(filePath);
         expect(stat.size).toBeGreaterThan(100);

@@ -10,6 +10,7 @@ import { loopbackOrigins, loopbackRegex, readPlainNavigationServices } from "../
 import { type ContextMenuInfo, type DnrRule, ext, type MessageSender, type Tab } from "./chrome";
 import { type BackgroundMessage, isBackgroundMessage, isHostResponse, isRecord, type MenuItem } from "./shared/bridge";
 import { freshnessFromReply, showFreshness } from "./shared/freshness";
+import { watchXPermission } from "./x-tabs";
 
 const ROUTER_RULE_ID = 1;
 const SHORTCUT_RULE_ID = 2;
@@ -496,5 +497,6 @@ async function setup(): Promise<void> {
     });
 }
 
+watchXPermission();
 ext.runtime.onInstalled.addListener(() => void setup());
 ext.runtime.onStartup.addListener(() => void setup());

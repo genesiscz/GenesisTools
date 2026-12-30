@@ -2,9 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { byTenPercent, percentOf } from "@genesiscz/utils/progress";
 import { createCanvas } from "@napi-rs/canvas";
 import { composeImageGrid, MAX_SHEET_WIDTH } from "../image/grid";
 import { defaultVideoSettings } from "./defaults";
+import { clock, factsLine, planSheets } from "./look";
 
 async function frame(directory: string, name: string, width: number, height: number): Promise<string> {
     const canvas = createCanvas(width, height);
@@ -56,5 +58,52 @@ describe("contact sheets of a screen recording", () => {
             const columns = Math.ceil(Math.sqrt(framesPerImage));
             expect(width / (Math.floor(MAX_SHEET_WIDTH / columns) - 8)).toBeLessThanOrEqual(2);
         }
+    });
+});
+
+describe("how to look at a video", () => {
+    test("the whole of any video fits in eight sheets, as dense as that allows", () => {
+        expect(planSheets({ durationSec: 3, width: 1920 })).toMatchObject({ fps: 4, sheets: 1 });
+        expect(planSheets({ durationSec: 21.6, width: 1920 })).toEqual({
+            fps: 2,
+            framesPerImage: 16,
+            sheets: 3,
+            everySec: 0.5,
+        });
+        expect(planSheets({ durationSec: 2282, width: 1280 })).toMatchObject({ fps: 0.1, everySec: 10, sheets: 8 });
+
+        for (const durationSec of [1, 60, 600, 3600, 24 * 3600]) {
+            for (const width of [430, 1920, 2560]) {
+                expect(planSheets({ durationSec, width }).sheets).toBeLessThanOrEqual(8);
+            }
+        }
+    });
+
+    test("a widget starts a long video with its first ten minutes", () => {
+        expect(defaultVideoSettings({ width: 1920, durationUs: 60_000_000 })).not.toHaveProperty("endUs");
+        expect(defaultVideoSettings({ width: 1920, durationUs: 3_600_000_000 }).endUs).toBe(600_000_000);
+    });
+
+    test("times and facts read as a person writes them", () => {
+        expect([0, 7.5, 59.96, 2282, 3725].map(clock)).toEqual(["0:00", "0:07.5", "1:00", "38:02", "1:02:05"]);
+        const facts = { width: 1920, height: 1080, durationSec: 21.6, codec: "h264", bytes: 1024 ** 2 };
+        expect(factsLine({ ...facts, fps: 59.94, hasSound: false })).toBe(
+            "1920x1080, 0:21.6, 59.94 fps, h264, no sound, 1.0 MB"
+        );
+        expect(factsLine({ ...facts, fps: null, hasSound: true })).toBe("1920x1080, 0:21.6, h264, with sound, 1.0 MB");
+    });
+
+    test("progress is told once for each tenth of a step", () => {
+        const told: string[] = [];
+        const tell = byTenPercent((event) => told.push(`${event.message} ${percentOf(event)}`));
+
+        for (let done = 0; done <= 40; done++) {
+            tell({ message: "a", done, total: 40 });
+        }
+
+        tell({ message: "b", done: 0, total: 0 });
+        expect(told).toHaveLength(12);
+        expect(told.at(-2)).toBe("a 100");
+        expect(told.at(-1)).toBe("b 0");
     });
 });

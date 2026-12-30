@@ -15,10 +15,18 @@ import {
     videoSettingsSchema,
 } from "./types";
 
-export async function videoDigest(input: string): Promise<string> {
+export async function videoDigest(
+    input: string,
+    { signal, onBytes }: { signal?: AbortSignal; onBytes?: (read: number) => void } = {}
+): Promise<string> {
     const hash = createHash("sha256");
+    let read = 0;
+
     for await (const chunk of createReadStream(input)) {
+        signal?.throwIfAborted();
         hash.update(chunk);
+        read += chunk.length;
+        onBytes?.(read);
     }
 
     return hash.digest("hex");
@@ -61,14 +69,17 @@ export async function prepareVideoEvidence({
     const path = resolve(input);
     const before = await stat(path).catch((error: unknown) => {
         logger.debug({ error, path }, "video evidence source is unreadable");
-        throw new Error("Choose a local video file up to 1 GiB");
+        throw new Error(`Choose a local video file: ${path} cannot be read`);
     });
 
-    if (!before.isFile() || before.size <= 0 || before.size > 1024 * 1024 * 1024) {
-        throw new Error("Choose a local video file up to 1 GiB");
+    if (!before.isFile() || before.size <= 0) {
+        throw new Error(`Choose a local video file: ${path} is ${before.isFile() ? "empty" : "no file"}`);
     }
 
-    const sha256 = await videoDigest(path);
+    const sha256 = await videoDigest(path, {
+        signal,
+        onBytes: (completed) => progress?.({ phase: "hashing", completed, total: before.size }),
+    });
     const id = randomUUID();
     const root = resolve(outputRoot);
     const staging = join(root, `.preparing-${id}`);
@@ -122,7 +133,9 @@ export async function prepareVideoEvidence({
         }));
         const sheets: VideoManifest["sheets"] = result.sheets.map((sheet) => ({ ...sheet, path: moved(sheet.path) }));
         const after = await stat(path);
-        if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || (await videoDigest(path)) !== sha256) {
+        const unchanged = after.size === before.size && after.mtimeMs === before.mtimeMs;
+
+        if (!unchanged || (await videoDigest(path, { signal })) !== sha256) {
             throw new Error("Source video changed during preparation; import it again");
         }
 
@@ -142,7 +155,7 @@ export async function prepareVideoEvidence({
         await rename(staging, destination);
         published = true;
         progress?.({ phase: "ready", completed: frames.length, total: frames.length });
-        logger.info({ id, counts: manifest.counts, manifestPath: manifest.manifestPath }, "Video evidence prepared");
+        logger.debug({ id, counts: manifest.counts, manifestPath: manifest.manifestPath }, "Video evidence prepared");
         return manifest;
     } finally {
         if (!published) {

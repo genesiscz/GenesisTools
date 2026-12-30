@@ -1,3 +1,4 @@
+import type { ProgressListener } from "@genesiscz/utils/progress";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/server";
 
 /**
@@ -17,8 +18,14 @@ export interface ToolEntry {
     description: string;
     inputSchema: Record<string, unknown>;
     annotations?: Tool["annotations"];
-    /** Returns the answer. `context.signal` aborts when the client cancels the call. */
-    handler: (args: Record<string, unknown>, context?: { signal?: AbortSignal }) => Promise<ToolAnswer>;
+    /**
+     * Returns the answer. `context.signal` aborts when the client cancels the call; `context.progress` is there when the
+     * client asked to hear about the progress of a long one.
+     */
+    handler: (
+        args: Record<string, unknown>,
+        context?: { signal?: AbortSignal; progress?: ProgressListener }
+    ) => Promise<ToolAnswer>;
 }
 
 /** The text of a handler's answer. */

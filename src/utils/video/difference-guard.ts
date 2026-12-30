@@ -1,5 +1,6 @@
 import { compareImagePixels } from "@genesiscz/utils/image/difference";
 import type { DecodedRgba } from "@genesiscz/utils/image/raster";
+import { VIDEO_SAMPLING } from "./types";
 
 export interface FrameDifferenceDecision {
     id: string;
@@ -47,8 +48,10 @@ export function frameDifferenceSummary({
     decisions: readonly FrameDifferenceDecision[];
     framesPerImage: number;
 }) {
-    if (![1, 4, 8, 16, 32].includes(framesPerImage)) {
-        throw new Error("Frames per image must be 1, 4, 8, 16, or 32");
+    const { maxFramesPerImage } = VIDEO_SAMPLING;
+
+    if (!Number.isInteger(framesPerImage) || framesPerImage < 1 || framesPerImage > maxFramesPerImage) {
+        throw new Error(`Frames per image must be 1 to ${maxFramesPerImage}`);
     }
 
     const kept = decisions.reduce((count, decision) => count + Number(decision.kept), 0);

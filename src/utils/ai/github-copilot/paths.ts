@@ -1,9 +1,8 @@
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import type { AuthStorageKey } from "@genesiscz/utils/storage";
 
-export const COPILOT_DEFAULT_DATA_DIR = join(homedir(), ".local", "share", "copilot-api");
+export const COPILOT_DEFAULT_DATA_DIR = join(env.paths.getHome(), ".local", "share", "copilot-api");
 export const COPILOT_INDIVIDUAL_API = "https://api.githubcopilot.com";
 export const COPILOT_TOKEN_URL = "https://api.github.com/copilot_internal/v2/token";
 export const COPILOT_USER_URL = "https://api.github.com/copilot_internal/user";

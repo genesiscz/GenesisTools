@@ -12,15 +12,17 @@ const DEFAULT_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Ch
 export interface HeadlessChrome {
     port: number;
     close(): Promise<void>;
+    /** Lets this process end while the browser runs on, for another process that still uses it. */
+    leave(): void;
 }
 
 /**
  * A HEADLESS Chrome on a throwaway profile with a debugger port Chrome picks itself. It never
  * touches the user's browser, profile or screen, which is what a check or a benchmark needs.
  *
- * `userDataDir` runs it on a profile the CALLER prepared (for example a copied IndexedDB). That
- * directory must be new to every browser, and `close()` leaves it in place: only a profile this
- * function created is removed.
+ * `userDataDir` runs it on a profile the CALLER prepared (for example a copied IndexedDB, or a
+ * profile kept between runs). No running browser may have it open, and `close()` leaves it in place:
+ * only a profile this function created is removed.
  */
 export async function launchHeadlessChrome(
     options: { binary?: string; timeoutMs?: number; extraArgs?: string[]; userDataDir?: string } = {}
@@ -39,6 +41,9 @@ export async function launchHeadlessChrome(
         ],
         [CODE_SIGN_CLONE_FEATURE]
     );
+    const portFile = join(profile, "DevToolsActivePort");
+    // A kept profile still holds the port of its last run, which would read as this one's.
+    rmSync(portFile, { force: true });
     const chrome = Bun.spawn([binary, ...args, "about:blank"], { stdout: "ignore", stderr: "ignore" });
     let port: number | undefined;
     const close = async () => {
@@ -54,7 +59,6 @@ export async function launchHeadlessChrome(
         }
     };
     const timeoutMs = options.timeoutMs ?? 20_000;
-    const portFile = join(profile, "DevToolsActivePort");
     if (!(await waitForPath(portFile, { timeoutMs }))) {
         await close();
         throw new Error(`headless Chrome (${binary}) did not publish DevToolsActivePort within ${timeoutMs} ms`);
@@ -62,7 +66,7 @@ export async function launchHeadlessChrome(
 
     port = Number((await Bun.file(portFile).text()).split("\n")[0]);
     log.info({ binary, port, profile }, "headless Chrome started");
-    return { port, close };
+    return { port, close, leave: () => chrome.unref() };
 }
 
 /** Before DevToolsActivePort is published there is no CDP to ask, so only then is a kill the first resort. */

@@ -70,7 +70,7 @@ export async function importWidgetAsset({
                 durationUs: info.durationUs,
                 width: info.displayWidth,
                 height: info.displayHeight,
-                settings: defaultVideoSettings({ width: info.displayWidth }),
+                settings: defaultVideoSettings({ width: info.displayWidth, durationUs: info.durationUs }),
                 revision: 1,
                 status: "pending",
             };

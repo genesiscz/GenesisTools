@@ -1,5 +1,6 @@
 import LocalAuthentication
 import SwiftUI
+import GenesisKitTestHooks
 import XCTest
 @testable import GenesisKitBase
 @testable import GenesisKit
@@ -27,7 +28,7 @@ final class GateAuditTests: XCTestCase {
     func testAuditHeaderCredentialsAreRedactedWhileSafeHeadersRemain() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("gate-headers-\(UUID().uuidString)").path
         setenv("GENESIS_TOOLS_HOME", home, 1)
-        defer { unsetenv("GENESIS_TOOLS_HOME"); try? FileManager.default.removeItem(atPath: home) }
+        defer { GenesisKitTestHomeRestore(); try? FileManager.default.removeItem(atPath: home) }
         let token = "fixture-header-secret-never-real"
         let headers = [
             ("Authorization: Bearer {token}", "Authorization: Bearer [REDACTED]"),
@@ -67,7 +68,7 @@ final class GateAuditTests: XCTestCase {
     func testQuotedHeaderValuesAreRedactedInAccountCommandsAndShownFacts() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("gate-quoted-headers-\(UUID().uuidString)").path
         setenv("GENESIS_TOOLS_HOME", home, 1)
-        defer { unsetenv("GENESIS_TOOLS_HOME"); try? FileManager.default.removeItem(atPath: home) }
+        defer { GenesisKitTestHomeRestore(); try? FileManager.default.removeItem(atPath: home) }
         let cookie = "fixture-cookie"
         let bearer = "fixture-bearer"
         for header in ["Cookie: session=\"\(cookie)\"", "Cookie: session='\(cookie)'", "X-Api-Key: \"\(cookie)\"",
@@ -132,7 +133,7 @@ final class GateAuditTests: XCTestCase {
         }
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("gate-r5-\(UUID().uuidString)").path
         setenv("GENESIS_TOOLS_HOME", home, 1)
-        defer { unsetenv("GENESIS_TOOLS_HOME"); try? FileManager.default.removeItem(atPath: home) }
+        defer { GenesisKitTestHomeRestore(); try? FileManager.default.removeItem(atPath: home) }
         for command in commands {
             GateAudit.write(gate: "ai-account", event: "prompted", ["command": command])
             let lines = try String(contentsOfFile: GateAudit.path, encoding: .utf8).split(separator: "\n")
@@ -151,7 +152,7 @@ final class GateAuditTests: XCTestCase {
         let secret = "fixture-secret-suffix-r6"
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("gate-flags-r6-\(UUID().uuidString)").path
         setenv("GENESIS_TOOLS_HOME", home, 1)
-        defer { unsetenv("GENESIS_TOOLS_HOME"); try? FileManager.default.removeItem(atPath: home) }
+        defer { GenesisKitTestHomeRestore(); try? FileManager.default.removeItem(atPath: home) }
         for flag in ["--token", "--api-key", "--key", "--password", "--secret"] {
             for separator in [" ", "="] {
                 for quote in ["\"", "'"] {
@@ -195,7 +196,7 @@ final class GateAuditTests: XCTestCase {
     func testAuditURLsRedactUserinfoQueryCredentialsAndEncodedPrompts() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("gate-url-\(UUID().uuidString)").path
         setenv("GENESIS_TOOLS_HOME", home, 1)
-        defer { unsetenv("GENESIS_TOOLS_HOME"); try? FileManager.default.removeItem(atPath: home) }
+        defer { GenesisKitTestHomeRestore(); try? FileManager.default.removeItem(atPath: home) }
         let token = "fixture'url-secret"
         var link = URLComponents(string: "https://example.com/run")!
         link.user = "fixture-user"
@@ -224,7 +225,7 @@ final class GateAuditTests: XCTestCase {
     func testConcurrentProcessesAppendWithoutOverwritingDecisions() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("gate-append-\(UUID().uuidString)").path
         setenv("GENESIS_TOOLS_HOME", home, 1)
-        defer { unsetenv("GENESIS_TOOLS_HOME"); try? FileManager.default.removeItem(atPath: home) }
+        defer { GenesisKitTestHomeRestore(); try? FileManager.default.removeItem(atPath: home) }
         let path = GateAudit.path
         try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         let writers = (0..<4).map { index -> Process in
@@ -251,7 +252,7 @@ final class GateAuditTests: XCTestCase {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("gate-audit-\(UUID().uuidString)").path
         setenv("GENESIS_TOOLS_HOME", home, 1)
         defer {
-            unsetenv("GENESIS_TOOLS_HOME")
+            GenesisKitTestHomeRestore()
             try? FileManager.default.removeItem(atPath: home)
         }
 

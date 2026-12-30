@@ -1,6 +1,6 @@
 import { loadCanvas } from "./canvas";
 import { canvasFont } from "./canvas-fonts";
-import { MAX_SHEET_WIDTH } from "./sheet-size";
+import { MAX_GRID_IMAGES, MAX_SHEET_WIDTH } from "./sheet-size";
 
 export { MAX_SHEET_WIDTH };
 
@@ -30,8 +30,8 @@ export async function composeImageGrid({
     signal?: AbortSignal;
 }): Promise<ImageGridResult> {
     const { createCanvas, loadImage } = await loadCanvas();
-    if (images.length < 1 || images.length > 32) {
-        throw new Error("An image grid needs 1–32 frames");
+    if (images.length < 1 || images.length > MAX_GRID_IMAGES) {
+        throw new Error(`An image grid needs 1 to ${MAX_GRID_IMAGES} images`);
     }
 
     const columns = requestedColumns ?? Math.ceil(Math.sqrt(images.length));

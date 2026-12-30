@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { browser, browserVersion, connect, Page, type Target, targets } from "@app/chrome-devtools/lib/cdp";
-import { closeTab } from "@app/chrome-devtools/lib/tabs";
+import { browserVersion, connect, Page, type Target, targets } from "@app/chrome-devtools/lib/cdp";
+import { closeTab, openBackgroundTab } from "@app/chrome-devtools/lib/tabs";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -220,7 +220,7 @@ export class BrowserTabTransport implements WazeTransport {
         }
 
         if (!target) {
-            target = await createBackgroundTab(port);
+            target = await openBackgroundTab(port, LIVE_MAP_URL);
         }
 
         const persistKeptTab = opts.persistKeptTab !== false;
@@ -354,32 +354,5 @@ export class BrowserTabTransport implements WazeTransport {
         if (this.details.reused) {
             writeKeptTab(undefined);
         }
-    }
-}
-
-/** `Target.createTarget` with `background: true`, so the user's focused tab stays in front. */
-async function createBackgroundTab(port: number): Promise<Target> {
-    const connection = await browser(port);
-    try {
-        const created = await connection.send("Target.createTarget", { url: LIVE_MAP_URL, background: true });
-        const targetId =
-            typeof created === "object" && created !== null && "targetId" in created ? created.targetId : undefined;
-        if (typeof targetId !== "string") {
-            throw new Error("The browser did not return a target id for the new Waze tab");
-        }
-
-        log.debug({ port, targetId }, "waze tab opened");
-        for (let attempt = 0; attempt < 20; attempt++) {
-            const target = (await targets(port)).find((candidate) => candidate.id === targetId);
-            if (target) {
-                return target;
-            }
-
-            await Bun.sleep(150);
-        }
-
-        throw new Error(`The new Waze tab ${targetId} never appeared in the target list`);
-    } finally {
-        connection.close();
     }
 }

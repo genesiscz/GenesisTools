@@ -8,7 +8,9 @@ downloads a broadcast (live or finished) from a saved HAR file, a playlist URL o
 
 ```sh
 tools video probe ./demo.mp4                                 # size, length, codec and rotation as JSON
-tools video frames ./demo.mp4 --fps 2 --frames-per-image 16  # contact sheets plus every sampled frame
+tools video sheets ./demo.mp4                                # see the whole video in at most 8 pictures
+tools video sheets ./demo.mp4 --start 60 --end 65 --fps 4    # one moment in detail
+tools video frames ./demo.mp4 --fps 2 --frames-per-image 16  # the same engine, with its whole manifest as JSON
 tools video shrink ./talk.mp4 --to 400MB                     # try every preset, recommend one, encode, check
 tools video encode ./clips --dry-run                         # what a batch re-encode would do; writes nothing
 tools video stream download ./page.har --out talk.mp4        # save a broadcast from a HAR; run it again to resume
@@ -28,6 +30,7 @@ tools video twitch download-chat 1234567890 --from 1:00:00 --to 2:00:00  # chat 
 | Command                      | What it does                                             |
 |------------------------------|----------------------------------------------------------|
 | `probe <input>`              | Print a video's facts as JSON                            |
+| `sheets <path>`              | Contact sheets of a video, with settings that fit its length |
 | `frames <input>`             | Sample frames into PNGs and labeled contact sheets       |
 | `shrink <file>`              | Measure the presets, recommend one, encode, check        |
 | `encode <paths...>`          | Re-encode files or folders, keep only verified output    |
@@ -60,15 +63,30 @@ Prints one JSON object: `path`, `durationUs`, `width`, `height`, `displayWidth`,
 `rotation`, `bytes`, `codec`, and `colorSpace` and `colorTransfer` when the file names them. `--json` is accepted;
 the output is JSON with or without it. `probe` refuses the same inputs as `frames` (see "Limits" below).
 
-### frames: contact sheets for review
+### sheets: look at a video
+
+```sh
+tools video sheets ./talk.mp4                                # the whole of it, in at most 8 pictures
+tools video sheets ./talk.mp4 --start 600 --end 610 --fps 4  # ten seconds in detail
+tools video sheets ./talk.mp4 --fps 1 --frames-per-image 16  # your own rate and size
+```
+
+It prints the path and the time range of each picture. Without `--fps` it takes the densest rate at which the whole video
+fits in 8 pictures: a clip of 20 seconds gets a frame each half second, a talk of 38 minutes one each 10 seconds. A frame
+of every tile is also saved at full size. The settings are those of `frames` below, and `--dir` names the folder.
+
+It is made for agents: the same method is `video_sheets` over MCP and `video.sheets` in the REPL. `video_facts` and
+`video.facts` tell the length, size, frame rate and sound of a video and the plan for it.
+
+### frames: contact sheets with the whole manifest
 
 ```sh
 tools video frames ./demo.mp4 --fps 2 --frames-per-image 16 --difference 0 --out ./evidence
 tools video frames ./demo.mp4 --start 2.1 --end 5.4 --fps 4 --frames-per-image 8
 ```
 
-- `--fps <1|2|3|4>`: samples per second. Default 2.
-- `--frames-per-image <1|4|8|16|32>`: frames on each contact sheet. Default 16.
+- `--fps <n>`: samples per second, from 0.001 to 60. 0.1 is one frame in 10 seconds. Default 2.
+- `--frames-per-image <n>`: frames on each contact sheet, 1 to 64. Default 16.
 - `--difference <percent>`: skip a sample that changed fewer pixels than this, 0 to 100. Default 0 (keep all).
 - `--start <seconds>`, `--end <seconds>`: sample only this interval of the original video. Start is inclusive and
   end is exclusive. Either one left out means the start or the end of the whole video.
@@ -76,7 +94,11 @@ tools video frames ./demo.mp4 --start 2.1 --end 5.4 --fps 4 --frames-per-image 8
 - `--json`: accepted; the manifest is printed as JSON either way.
 
 Each run publishes a new, immutable generation folder `<out>/<id>/` with `manifest.json`, the sampled PNGs and the
-sheets. A bad `--fps` or `--frames-per-image` prints the allowed values.
+sheets. A bad `--fps` or `--frames-per-image` says what is allowed.
+
+Both commands show their progress on stderr (a bar in a terminal, a line for each 10% elsewhere): reading the video,
+cutting frames, comparing frames, drawing the sheets. stdout holds only the result. A video of 38 minutes at 430x270 took
+26 to 38 s on 2026-12-29. A range ends the work at its end, so a moment early in a long video is quick.
 
 How sampling works:
 
@@ -104,10 +126,11 @@ storage before it starts.
 
 #### Limits (probe and frames)
 
-- 10 minutes of video, 1 GiB of input, 48 million pixels per frame, and 1 GiB of decoded selected-frame data.
-  `--start` and `--end` do not lift the length limit, because the whole file is probed first.
-- A run over the frame budget fails with a budget error ("select a lower FPS"); the tool never silently changes the
-  FPS you chose.
+- 24 hours of video, 64 GiB of input and 48 million pixels per frame. They only catch a file with a broken length or size.
+- The frames may fill at most half of the free disk. A run that would need more is refused before it starts, with the
+  size it needs; the tool never silently changes the rate you chose.
+- The widget selects the first 10 minutes of a longer video; move the range for the rest. Its picker offers 1 to 4 frames
+  per second.
 - HDR sources (PQ or HLG transfer) are refused until you convert them to SDR, so the evidence is never silently
   wrong in color.
 - An empty file and a movie with no index ("moov atom not found", a recording that did not finish) are refused by

@@ -32,7 +32,8 @@ describe("the installed app's place", () => {
     // built a second GenesisTools.app inside the sandbox, Launch Services registered it, and it ran a link relay.
     it("is the real home's, also when GENESIS_TOOLS_HOME is a sandbox", async () => {
         const sandbox = mkdtempSync(join(tmpdir(), "gt-app-place-"));
-        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: sandbox, GENESIS_TOOLS_APP_HOME: undefined }, () => {
+        const real = { GENESIS_TOOLS_APP_HOME: undefined, GENESIS_TOOLS_TEST_ALLOW_REAL_HOME: "1" };
+        await env.testing.withOverrides({ ...real, GENESIS_TOOLS_HOME: sandbox }, () => {
             expect(genesisAppBundlePath()).toBe(join(homedir(), "Applications", "GenesisTools.app"));
             expect(genesisAppInstallMarkerPath()).toBe(genesisToolsDirIn(homedir(), "app", "install.lock"));
         });

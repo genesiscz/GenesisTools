@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, readdirSync } from "node:fs";
+import { mkdtempSync, readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clearDatabaseReadSnapshots, withDatabaseReadSnapshot } from "./read-snapshot";
@@ -32,6 +32,7 @@ describe("withDatabaseReadSnapshot", () => {
             initialize: (db) => db.run("CREATE TABLE IF NOT EXISTS derived (id INTEGER)"),
             read: (db) => {
                 expect(db.filename).toContain("read-snapshot-");
+                expect(statSync(db.filename).mode & 0o077).toBe(0);
                 return db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM item").get()?.n;
             },
         });

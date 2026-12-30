@@ -669,7 +669,8 @@ enum VaultGrants {
     /// approvals of one script, each for a launcher in another scratch home). A copy of bun is another file and asks.
     static func runtime(of executable: String, home: String = GenesisToolsHome.home(),
                         fileIdentity: (String) -> VaultFileIdentity? = VaultFileIdentity.of) -> String {
-        let bun = ["\(home)/.bun/bin/bun", "/opt/homebrew/bin/bun", "/usr/local/bin/bun"]
+        // Bun lives in the user's home, also when `home` is a sandbox (GENESIS_TOOLS_HOME) that holds only the launchers.
+        let bun = [home, NSHomeDirectory()].map { "\($0)/.bun/bin/bun" } + ["/opt/homebrew/bin/bun", "/usr/local/bin/bun"]
         let launchers = "\(home)/.genesis-tools/bin/"
         let isLauncher = executable.hasPrefix(launchers) && (executable as NSString).lastPathComponent.hasPrefix("gt-")
             && !executable.dropFirst(launchers.count).contains("/")

@@ -14,8 +14,13 @@ export interface CliOption {
 }
 
 export interface CliCommandsOptions {
-    /** The keys a method takes as words, in order (`spot <title>`). */
+    /**
+     * The keys a method takes as words, in order (`spot <title>`). A last key written `refs...` takes every word that
+     * follows, each of which may still hold several values with commas.
+     */
     positional?: Partial<Record<string, readonly string[]>>;
+    /** The method that runs when the first word names no command. */
+    defaultMethod?: string;
     /** Flags that are not params (output format, request id): added to each command, passed to `run` as `extra`. */
     extra?: (method: MethodDescriptor) => CliOption[];
     run(method: string, params: Record<string, unknown>, extra: Record<string, unknown>): Promise<void>;
@@ -87,6 +92,10 @@ function describe(schema: JsonSchema & { description?: string }): string {
 function coerce(schema: JsonSchema, raw: unknown): unknown {
     const kind = kindOf(schema);
 
+    if (kind === "array" && Array.isArray(raw)) {
+        return raw.flatMap((one) => coerce(schema, one));
+    }
+
     if (kind === "array" && typeof raw === "string") {
         const items = Array.isArray(schema.items) ? schema.items[0] : schema.items;
 
@@ -122,14 +131,18 @@ export function toCliCommands(api: ApiDescriptor, program: Command, options: Cli
             Object.entries(schema.properties ?? {}).map(([key, property]) => [key, valueOrNull(property)])
         ) as Record<string, JsonSchema & { description?: string }>;
         const required = new Set(schema.required ?? []);
-        const words = options.positional?.[method.name] ?? [];
-        const command = program.command(method.name).description(method.doc);
+        const named = options.positional?.[method.name] ?? [];
+        const words = named.map((word) => word.replace(/\.\.\.$/, ""));
+        const command = program
+            .command(method.name, { isDefault: options.defaultMethod === method.name })
+            .description(method.doc);
 
-        for (const word of words) {
+        for (const [index, word] of words.entries()) {
             const property = properties[word] ?? {};
-            const many = kindOf(property) === "array";
+            const variadic = named[index] !== word;
+            const many = !variadic && kindOf(property) === "array";
             command.argument(
-                required.has(word) ? `<${word}>` : `[${word}]`,
+                required.has(word) ? `<${named[index]}>` : `[${named[index]}]`,
                 `${describe(property)}${many ? " (comma-separated)" : ""}`
             );
         }

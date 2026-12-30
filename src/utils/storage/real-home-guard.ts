@@ -84,6 +84,14 @@ export function sandboxInstalled(): boolean {
 }
 
 /**
+ * Whether this process keeps its data somewhere else than in the user's own `~/.genesis-tools`: a sandbox home, or a
+ * test process without one (`userHome`). Things that all homes of a Mac share, such as the trash in `/tmp`, ask this.
+ */
+export function usesAnotherHome(): boolean {
+    return canonical(env.tools.getHome()) !== canonical(homedir());
+}
+
+/**
  * Why the guard is armed for this process, or `null` when it is not.
  *
  * `entrypoint` exists so a test can ask what a NON-test process would see. Inside `bun test`

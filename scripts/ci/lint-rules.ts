@@ -1658,6 +1658,25 @@ const SWIFT_HAND_JOINED_HOME = /appendingPathComponent\(\s*"\.genesis-tools\b|"~
 /** The helper itself and the tests, which build expected paths on purpose. */
 const SWIFT_HAND_JOINED_HOME_ALLOWED = /(?:^|\/)Tests\/|GenesisToolsHome\.swift$/;
 
+const SWIFT_SUITE_PER_RUN_RULE = {
+    name: "swift-suite-name-per-run",
+    severity: "error" as const,
+    message:
+        "A UserDefaults suite whose name changes per run is a file in ~/Library/Preferences for ever, also after " +
+        "`removePersistentDomain(forName:)` (1,834 files from one snapshot face, 2026-12-29). Use " +
+        "`UserDefaults.scratch(_:)` (GenesisKit Settings/ScratchDefaults.swift).",
+};
+const SWIFT_SUITE_PER_RUN = /(?:\bsuiteName:\s*|\bsuite(?:Name)?\s*=\s*)"[^"]*\\\(/;
+
+const SWIFT_TEST_TARGET_HOOKS_RULE = {
+    name: "swift-test-target-without-hooks",
+    severity: "error" as const,
+    message:
+        "This package has a test target and never links `GenesisKitTestHooks`, so its tests run on the user's own " +
+        "~/.genesis-tools, preferences and clipboard (125,000 files in ~/Library/Preferences by 2026-12-29). Add the " +
+        "product to the target's dependencies, or `// lint-rules-ignore: <why these tests touch none of them>`.",
+};
+
 interface SwiftLineRule {
     rule: { name: string; severity: Severity; message: string };
     pattern: RegExp;
@@ -1674,6 +1693,7 @@ const SWIFT_LINE_RULES: SwiftLineRule[] = [
     { rule: SWIFT_HAND_JOINED_HOME_RULE, pattern: SWIFT_HAND_JOINED_HOME, skipFile: SWIFT_HAND_JOINED_HOME_ALLOWED },
     { rule: SWIFT_CLICK_COUNT_RULE, pattern: SWIFT_CURRENT_EVENT_CLICK_COUNT },
     { rule: SWIFT_ENTRY_MACRO_RULE, pattern: SWIFT_ENTRY_MACRO, codeOnly: true },
+    { rule: SWIFT_SUITE_PER_RUN_RULE, pattern: SWIFT_SUITE_PER_RUN, skipFile: /(^|\/)Tests\// },
     {
         rule: SWIFT_PROCESS_TOOL_RULE,
         pattern: SWIFT_PROCESS_TOOL,
@@ -2095,6 +2115,61 @@ export function maskSwiftNonCode(source: string, { keepStrings = false }: { keep
 }
 
 /**
+ * The test targets of a `Package.swift` that do not link the hooks. A target's dependencies are its own list or the
+ * constant that it names (`dependencies: testDependencies`), up to the next declaration.
+ */
+function checkSwiftTestTargets(file: string, source: string, lines: string[]): Finding[] {
+    if (!/(^|\/)Package\.swift$/.test(file)) {
+        return [];
+    }
+
+    const code = maskSwiftNonCode(source, { keepStrings: true });
+    const findings: Finding[] = [];
+
+    for (const { index } of code.matchAll(/\.testTarget\(/g)) {
+        const target = code.slice(index, closingParen(code, index));
+        const list = /\bdependencies:\s*([A-Za-z_]\w*)/.exec(target)?.[1];
+        const declared = list ? code.search(new RegExp(`\\blet ${list}\\b`)) : -1;
+        const next = code.indexOf("\nlet ", declared + 1);
+        const named = declared === -1 ? "" : code.slice(declared, next === -1 ? undefined : next);
+        const line = code.slice(0, index).split("\n").length;
+
+        if (`${target}${named}`.includes('"GenesisKitTestHooks"') || isSuppressed(lines, line)) {
+            continue;
+        }
+
+        const { name, severity, message } = SWIFT_TEST_TARGET_HOOKS_RULE;
+        const text = (lines[line - 1] ?? "").trim().slice(0, 120);
+        findings.push({
+            file,
+            line,
+            column: index - code.lastIndexOf("\n", index),
+            rule: name,
+            severity,
+            message,
+            text,
+        });
+    }
+
+    return findings;
+}
+
+/** The offset after the parenthesis that closes the first one at or after `from`. */
+function closingParen(code: string, from: number): number {
+    let depth = 0;
+
+    for (let index = code.indexOf("(", from); index < code.length; index++) {
+        depth += code[index] === "(" ? 1 : code[index] === ")" ? -1 : 0;
+
+        if (depth === 0) {
+            return index + 1;
+        }
+    }
+
+    return code.length;
+}
+
+/**
  * Swift has no grammar in the ast-grep napi package, so its rules are line regexes, plus the brace-balanced
  * struct and chain rules of swift-lint-rules.ts.
  */
@@ -2108,6 +2183,7 @@ export function checkSwiftSource(
     const findings: Finding[] = [
         ...checkSwiftStructRules(file, lines, codeLines, isSuppressed),
         ...checkSwiftRowRules(file, lines, codeLines, isSuppressed, ratchets),
+        ...checkSwiftTestTargets(file, source, lines),
     ];
     const lineRules = SWIFT_LINE_RULES.filter(({ skipFile }) => !skipFile?.test(file));
     /** Per rule, the launches of a ratcheted file the ratchet still lets through: the first `sites` ones. */

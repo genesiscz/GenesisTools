@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { readdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync, mkdtempSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { env } from "@genesiscz/utils/env";
 import { expandPath } from "@genesiscz/utils/paths";
 
 /**
@@ -93,12 +94,12 @@ function filterEntries(
 describe("file-path: expandPath", () => {
     it("expands ~/ to home directory", () => {
         const result = expandPath("~/Downloads");
-        expect(result).toBe(join(homedir(), "Downloads"));
+        expect(result).toBe(join(env.paths.getHome(), "Downloads"));
     });
 
     it("expands ~/ with nested path", () => {
         const result = expandPath("~/Documents/sub/file.txt");
-        expect(result).toBe(join(homedir(), "Documents/sub/file.txt"));
+        expect(result).toBe(join(env.paths.getHome(), "Documents/sub/file.txt"));
     });
 
     it("expands ./ to cwd", () => {
@@ -118,7 +119,7 @@ describe("file-path: expandPath", () => {
 
     it("handles ~/ with trailing slash", () => {
         const result = expandPath("~/");
-        expect(result).toBe(homedir());
+        expect(result).toBe(env.paths.getHome());
     });
 });
 
@@ -270,10 +271,13 @@ describe("file-path: readDir integration", () => {
         expect(entries.length).toBeGreaterThan(0);
     });
 
-    it("reads home directory via expandPath", () => {
-        const home = expandPath("~/");
-        const entries = readdirSync(home, { withFileTypes: true });
-        expect(entries.length).toBeGreaterThan(0);
+    it("reads home directory via expandPath", async () => {
+        const home = mkdtempSync(join(tmpdir(), "file-path-home-"));
+        mkdirSync(join(home, "Downloads"));
+
+        await env.testing.withOverrides({ HOME: home }, () => {
+            expect(readdirSync(expandPath("~/"))).toEqual(["Downloads"]);
+        });
     });
 });
 

@@ -8,6 +8,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
+import { mcpProgress } from "./progress";
 import { serveStdio } from "./stdio";
 import { toolCallResult } from "./tool-entry";
 import type { ToolGroupRow } from "./tool-group";
@@ -59,6 +60,7 @@ export async function serveToolGroup(
         try {
             const answer = await entry.handler((request.params.arguments ?? {}) as Record<string, unknown>, {
                 signal: context.mcpReq.signal,
+                progress: mcpProgress(request, context),
             });
             return toolCallResult(answer);
         } catch (error) {

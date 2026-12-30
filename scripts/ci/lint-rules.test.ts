@@ -133,6 +133,67 @@ describe("swift-hand-joined-genesis-tools", () => {
     });
 });
 
+describe("swift-suite-name-per-run", () => {
+    test("a suite named after the process or a UUID is flagged outside the tests", () => {
+        for (const source of [
+            'let defaults = UserDefaults(suiteName: "clips.snapshot.\\(getpid())") ?? .standard',
+            'let suite = "com.example.bench.\\(getpid())"',
+        ]) {
+            expect(checkSwiftSource("Sources/Example.swift", source)).toMatchObject([
+                { rule: "swift-suite-name-per-run", line: 1 },
+            ]);
+            expect(checkSwiftSource("Tests/ExampleTests.swift", source)).toEqual([]);
+        }
+    });
+
+    test("a fixed suite and the scratch defaults pass", () => {
+        for (const source of [
+            'let defaults = UserDefaults(suiteName: "dev.genesis.clicky.preview.settings")!',
+            'let defaults = UserDefaults.scratch("clips.snapshot")',
+        ]) {
+            expect(checkSwiftSource("Sources/Example.swift", source)).toEqual([]);
+        }
+    });
+});
+
+describe("swift-test-target-without-hooks", () => {
+    const target = '.testTarget(name: "ExampleTests", dependencies: ["Example"]),';
+
+    test("a package whose tests run on the user's own home is flagged", () => {
+        expect(checkSwiftSource("src/macos/Example/Package.swift", target)).toMatchObject([
+            { rule: "swift-test-target-without-hooks", line: 1 },
+        ]);
+    });
+
+    test("each target answers for itself: hooks elsewhere in the file or in a comment do not count", () => {
+        const linked =
+            '.testTarget(\n    name: "LinkedTests",\n    dependencies: ["Example", "GenesisKitTestHooks"]\n),';
+        const comment = `// "GenesisKitTestHooks" belongs here\n${target}`;
+
+        expect(checkSwiftSource("src/macos/Example/Package.swift", linked)).toEqual([]);
+        expect(checkSwiftSource("src/macos/Example/Package.swift", `${linked}\n${target}`)).toMatchObject([
+            { rule: "swift-test-target-without-hooks", line: 5 },
+        ]);
+        expect(checkSwiftSource("src/macos/Example/Package.swift", comment)).toHaveLength(1);
+    });
+
+    test("the hooks in a named list, a stated reason and any other file pass", () => {
+        const named = (list: string) =>
+            `let deps: [Target.Dependency] = [\n    ${list}\n]\nlet tests: Target = .testTarget(name: "A", dependencies: deps)`;
+        const reason = `// lint-rules-ignore: these tests use a pasteboard of their own\n${target}`;
+
+        expect(
+            checkSwiftSource(
+                "src/macos/Example/Package.swift",
+                named('.product(name: "GenesisKitTestHooks", package: "K")')
+            )
+        ).toEqual([]);
+        expect(checkSwiftSource("src/macos/Example/Package.swift", named('.target(name: "Example")'))).toHaveLength(1);
+        expect(checkSwiftSource("src/macos/Example/Package.swift", reason)).toEqual([]);
+        expect(checkSwiftSource("Sources/Example.swift", target)).toEqual([]);
+    });
+});
+
 describe("swift struct and chain rules (dense rows, Observation)", () => {
     const swiftRules = (source: string) => checkSwiftSource("Sources/Example.swift", source).map((f) => f.rule);
 

@@ -17,6 +17,7 @@ import {
     DEFAULT_LAUNCH_TIMEOUT_MS,
     launchArgs,
     launchCdpBrowser,
+    mainProfileBrowserOnPort,
     openBackgroundWindow,
     type QuitDeps,
     quitOwnedBrowser,
@@ -969,6 +970,16 @@ describe("quitting a browser so macOS deletes its 1.4 GB app copy", () => {
             });
             expect(result).toEqual({ status: "closed", pid: 4242 });
             expect(browser.sent).toEqual(["Browser.close"]);
+        });
+
+        test("only a browser on its own default profile counts as the user's own", () => {
+            const exec = machine([listener(4242)], [`4242 1 ${chrome} --remote-debugging-port=9333`]);
+            const own = (args: string[] | null) =>
+                mainProfileBrowserOnPort(9333, { exec, args: () => args, platform: "darwin" });
+            expect(own([chrome, "--remote-debugging-port=9333"])).toBe("chrome");
+            expect(own([chrome, "--user-data-dir=/tmp/other"])).toBeNull();
+            expect(own(null)).toBeNull();
+            expect(mainProfileBrowserOnPort(9444, { exec, args: () => [chrome], platform: "darwin" })).toBeNull();
         });
 
         test("a space and profile flag inside one URL argument never authorizes Browser.close", async () => {

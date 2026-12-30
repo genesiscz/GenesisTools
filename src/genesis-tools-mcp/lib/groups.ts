@@ -64,6 +64,23 @@ export const TOOL_GROUPS: readonly ToolGroupRow[] = [
         load: () => import("@app/clips/mcp/genesis-tools").then((m) => m.toolGroup()),
     },
     {
+        // Reads X posts from their links. On by default: an agent meets such a link in any kind of work, and a public
+        // post needs no account and no browser.
+        id: "x",
+        prefix: "x_",
+        optIn: false,
+        // lint-rules-ignore: the MCP server loads a tool group only when a capability list exposes it
+        load: () => import("@app/x/mcp/genesis-tools").then((m) => m.toolGroup()),
+    },
+    {
+        // Contact sheets of a video file. On by default beside `x`, whose answers name these tools as the next step.
+        id: "video",
+        prefix: "video_",
+        optIn: false,
+        // lint-rules-ignore: the MCP server loads a tool group only when a capability list exposes it
+        load: () => import("@app/video/mcp/genesis-tools").then((m) => m.toolGroup()),
+    },
+    {
         // The work store (handoffs, tasks, spotted items). On by default since the store became the truth for handoffs
         // (work-items P6, decision 17 a); that landing cost every running session one prompt-cache miss.
         id: "work",

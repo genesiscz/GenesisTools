@@ -1,14 +1,24 @@
+import { MAX_GRID_IMAGES } from "@genesiscz/utils/image/sheet-size";
 import { z } from "zod";
 
+/** The rates and groups that a picker offers. Any others inside `VIDEO_SAMPLING` work as well. */
 export const VIDEO_FPS = [1, 2, 3, 4] as const;
 export const VIDEO_GROUPS = [1, 4, 8, 16, 32] as const;
+/** From one frame in 1,000 seconds (a day-long recording) to every frame of a 60 fps movie. */
+export const VIDEO_SAMPLING = {
+    minFps: 0.001,
+    maxFps: 60,
+    maxFramesPerImage: MAX_GRID_IMAGES,
+    /** Four and a half hours at 60 fps. More would stall or run out of memory before a cancel is seen. */
+    maxSamples: 1_000_000,
+};
 export const videoSettingsSchema = z
     .object({
-        fps: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
-        framesPerImage: z.union([z.literal(1), z.literal(4), z.literal(8), z.literal(16), z.literal(32)]),
+        fps: z.number().min(VIDEO_SAMPLING.minFps).max(VIDEO_SAMPLING.maxFps),
+        framesPerImage: z.number().int().min(1).max(VIDEO_SAMPLING.maxFramesPerImage),
         minimumDifferencePct: z.number().finite().min(0).max(100).default(0),
-        startUs: z.number().int().min(0).max(600_000_000).optional(),
-        endUs: z.number().int().positive().max(600_000_000).optional(),
+        startUs: z.number().int().min(0).optional(),
+        endUs: z.number().int().positive().optional(),
     })
     .strict()
     .refine((settings) => settings.endUs === undefined || settings.endUs > (settings.startUs ?? 0), {
@@ -65,7 +75,8 @@ export interface VideoManifest {
     createdAt: string;
 }
 export interface VideoProgress {
-    phase: "probing" | "extracting" | "comparing" | "composing" | "ready";
+    /** `hashing` counts bytes, the others count seconds of the video or frames. */
+    phase: "hashing" | "probing" | "extracting" | "comparing" | "composing" | "ready";
     completed: number;
     total: number;
 }
@@ -103,12 +114,12 @@ export const videoManifestSchema = z.object({
             })
         )
         .min(1)
-        .max(2400),
+        .max(VIDEO_SAMPLING.maxSamples),
     sheets: z
         .array(
             z.object({
                 path: z.string(),
-                frameIds: z.array(z.string()).min(1).max(32),
+                frameIds: z.array(z.string()).min(1).max(VIDEO_SAMPLING.maxFramesPerImage),
                 firstUs: z.number(),
                 lastUs: z.number(),
                 columns: z.number(),
@@ -119,7 +130,7 @@ export const videoManifestSchema = z.object({
             })
         )
         .min(1)
-        .max(2400),
+        .max(VIDEO_SAMPLING.maxSamples),
     counts: z.object({
         candidates: z.number(),
         kept: z.number(),

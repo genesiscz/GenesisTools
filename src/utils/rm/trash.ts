@@ -22,6 +22,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { isArbitrationBusy, withPathArbitrationSync } from "@genesiscz/utils/process/path-arbitration";
 import { isProcessAliveSince } from "@genesiscz/utils/process-identity";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
+import { usesAnotherHome } from "@genesiscz/utils/storage/real-home-guard";
 import { testProcessReason } from "@genesiscz/utils/test-process";
 import { type AdminTakeover, needsAdminReason } from "./admin";
 import { isTrashRootName, loadRmConfig, type RmConfig, rmDataDir } from "./config";
@@ -36,6 +37,7 @@ import {
     pathSegments,
     realOrSelf,
     renameNoReplace,
+    sharedTrashRoot,
     VOLUME_TRASH_DIR,
 } from "./paths";
 import { notMovableReason, type RmCaller, type RmTarget, type RmTargetKind, targetChangeReason } from "./rules";
@@ -1142,7 +1144,11 @@ export async function sweepOrphans(options: DrainOptions & { minAgeMs?: number }
         }
     }
 
-    if (!existsSync(root)) {
+    // A sandbox home made as a copy of the user's carries its saved trash root. The folders there are the user's batches,
+    // whose records this home does not have, so they are no orphans.
+    const isForeign = usesAnotherHome() && root === realOrSelf(sharedTrashRoot());
+
+    if (isForeign || !existsSync(root)) {
         return { batches: 0, items: 0, bytes: 0, held, finished };
     }
 

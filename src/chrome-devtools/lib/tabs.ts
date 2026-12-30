@@ -87,3 +87,38 @@ export async function tabTarget(
 ): Promise<Target | undefined> {
     return (await targets(port, options)).find((target) => target.id === id);
 }
+
+/** Opens a tab with `background: true`, so the tab the user looks at stays in front. */
+export async function openBackgroundTab(port: number, url: string): Promise<Target> {
+    const connection = await browser(port);
+    try {
+        const created = await connection.send("Target.createTarget", { url, background: true });
+        const targetId =
+            typeof created === "object" && created !== null && "targetId" in created ? created.targetId : undefined;
+        if (typeof targetId !== "string") {
+            throw new Error("The browser did not return a target id for the new tab");
+        }
+
+        log.debug({ port, targetId }, "background tab opened");
+        try {
+            for (let attempt = 0; attempt < 20; attempt++) {
+                const target = await tabTarget(port, targetId);
+                if (target) {
+                    return target;
+                }
+
+                await Bun.sleep(150);
+            }
+
+            throw new Error(`The new tab ${targetId} never appeared in the target list`);
+        } catch (error) {
+            // The caller gets no id, so nobody else could close it.
+            await connection.send("Target.closeTarget", { targetId }).catch((closeError: unknown) => {
+                log.debug({ error: closeError, port, targetId }, "the lost tab could not be closed");
+            });
+            throw error;
+        }
+    } finally {
+        connection.close();
+    }
+}

@@ -8,6 +8,7 @@ import { type CellRef, type ConversationRecord, runConversation } from "./conver
 import type { Scenario } from "./document";
 import type { Outcome } from "./evaluate";
 import { cellKey, type RunPlan } from "./plan";
+import { semaphore } from "./semaphore";
 import type { RunStore } from "./store";
 import {
     asSystemError,
@@ -193,47 +194,7 @@ async function waitOnEvalClock({
     });
 }
 
-/** A counting semaphore for open conversations. */
-export function semaphore(size: number) {
-    let free = size;
-    const waiting: (() => void)[] = [];
-    return {
-        acquire: (signal?: AbortSignal) =>
-            new Promise<boolean>((done) => {
-                if (signal?.aborted) {
-                    done(false);
-                    return;
-                }
-                const ready = () => {
-                    signal?.removeEventListener("abort", abort);
-                    done(true);
-                };
-                const abort = () => {
-                    const index = waiting.indexOf(ready);
-                    if (index >= 0) {
-                        waiting.splice(index, 1);
-                    }
-                    signal?.removeEventListener("abort", abort);
-                    done(false);
-                };
-                if (free > 0) {
-                    free--;
-                    ready();
-                } else {
-                    signal?.addEventListener("abort", abort, { once: true });
-                    waiting.push(ready);
-                }
-            }),
-        release: () => {
-            const next = waiting.shift();
-            if (next) {
-                next();
-            } else {
-                free++;
-            }
-        },
-    };
-}
+export { semaphore };
 
 export type ProgressEvent =
     | { type: "finished"; key: string; outcome: Outcome }

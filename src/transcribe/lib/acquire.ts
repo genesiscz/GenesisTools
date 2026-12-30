@@ -3,8 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { convertFileToMonoMp3 } from "@genesiscz/utils/audio/converter";
-import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { pickMp4, X_HTTP_DRIVERS, type XMedia, XReader, XStore } from "@genesiscz/utils/x";
 
 import {
     contentTypeIsHls,
@@ -13,16 +13,15 @@ import {
     isAudioExtension,
     isHls,
     isMediaExtension,
-    pickMp4Variant,
     type RemoteSource,
-    xDurationSec,
-    xSyndicationUrl,
 } from "./drivers.ts";
 import { readMediaCache, writeMediaCache } from "./media-cache.ts";
 
 const { log } = logger.scoped("transcribe");
 
 const USER_AGENT = "GenesisTools transcribe/1.0";
+/** For all the drivers together, not for each. */
+const X_LOOKUP_TIMEOUT_MS = 30_000;
 /** A 38-minute 256 kbps MP4 is ~70 MB. Refuse a rendition that would fill the disk. */
 const MAX_BYTES = 512 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
@@ -60,35 +59,41 @@ export function remoteCacheKey(source: RemoteSource): string {
     return source.driver === "x" ? `x:${source.statusId}` : `direct:${source.url}`;
 }
 
-/** Duration from the post's JSON. Does not download the video. */
-export async function fetchXDurationSec(statusId: string, fetchImpl: MediaFetch = fetch): Promise<number> {
-    const response = await fetchImpl(xSyndicationUrl(statusId), {
-        headers: { accept: "application/json", "user-agent": USER_AGENT },
-        redirect: "follow",
-        signal: AbortSignal.timeout(30_000),
-    });
-    const body = await response.text();
-
-    if (!response.ok) {
-        throw new Error(`X post ${statusId} could not be read (syndication HTTP ${response.status}).`);
-    }
-
-    let payload: unknown;
-
+/** A post read in full would cost requests for replies that nobody hears. */
+async function readXVideo(statusId: string, fetchImpl: MediaFetch, store: XStore): Promise<XMedia> {
     try {
-        payload = SafeJSON.parse(body);
-    } catch (error) {
-        log.warn({ error, statusId }, "x syndication was not json");
-        throw new Error(`X post ${statusId} could not be read (syndication did not return JSON).`);
+        const reader = new XReader({
+            drivers: X_HTTP_DRIVERS,
+            store,
+            fetch: fetchImpl,
+            signal: AbortSignal.timeout(X_LOOKUP_TIMEOUT_MS),
+        });
+        const { post, coverage } = await reader.read(statusId, { replies: 0 });
+        const video = [...post.media, ...(post.quote?.media ?? [])].find((item) => item.type !== "photo");
+
+        if (!video) {
+            throw new Error(
+                coverage.media
+                    ? `X post ${statusId} has no video.`
+                    : `X post ${statusId} could be read only as text now, so its video is not known.`
+            );
+        }
+
+        return video;
+    } finally {
+        store.close();
     }
+}
 
-    const seconds = xDurationSec(payload);
+/** Duration from the post's data. Does not download the video, and writes nothing: a price is only a question. */
+export async function fetchXDurationSec(statusId: string, fetchImpl: MediaFetch = fetch): Promise<number> {
+    const { durationSec } = await readXVideo(statusId, fetchImpl, XStore.snapshot());
 
-    if (seconds === null) {
+    if (durationSec === null) {
         throw new Error(`X post ${statusId} has no video duration.`);
     }
 
-    return seconds;
+    return durationSec;
 }
 
 export async function acquireRemoteAudio(source: RemoteSource, deps: AcquireDeps = {}): Promise<AcquiredAudio> {
@@ -155,37 +160,12 @@ export async function acquireRemoteAudio(source: RemoteSource, deps: AcquireDeps
 }
 
 async function resolveXMedia(statusId: string, fetchImpl: MediaFetch): Promise<string> {
-    const endpoint = xSyndicationUrl(statusId);
-    const response = await fetchImpl(endpoint, {
-        headers: { accept: "application/json", "user-agent": USER_AGENT },
-        redirect: "follow",
-        signal: AbortSignal.timeout(30_000),
-    });
-    const body = await response.text();
+    const video = await readXVideo(statusId, fetchImpl, new XStore());
+    // Speech needs no large picture, so the smallest file is the right one.
+    const file = pickMp4(video, { smallest: true });
+    log.info({ statusId, bitrate: file?.bitrate ?? null }, "picked the X video file");
 
-    if (!response.ok) {
-        log.warn({ status: response.status, bytes: body.length, statusId }, "x syndication failed");
-        throw new Error(`X post ${statusId} could not be read (syndication HTTP ${response.status}).`);
-    }
-
-    let payload: unknown;
-
-    try {
-        payload = SafeJSON.parse(body);
-    } catch (error) {
-        log.warn({ error, status: response.status, statusId }, "x syndication was not json");
-        throw new Error(`X post ${statusId} could not be read (syndication did not return JSON).`);
-    }
-
-    const variant = pickMp4Variant(payload);
-
-    if (!variant) {
-        throw new Error(`X post ${statusId} has no video.`);
-    }
-
-    log.info({ statusId, bitrate: variant.bitrate }, "picked x mp4 variant");
-
-    return variant.url;
+    return file?.url ?? video.url;
 }
 
 async function materializeAudio(
@@ -217,7 +197,16 @@ async function materializeAudio(
         return saved;
     }
 
-    return convert(saved, output);
+    try {
+        return await convert(saved, output);
+    } catch (error) {
+        // ffmpeg's words for a file with a picture and no sound track, common for short clips on X.
+        if (error instanceof Error && /matches no streams/.test(error.message)) {
+            throw new Error("The video has no sound track, so there is nothing to transcribe.", { cause: error });
+        }
+
+        throw error;
+    }
 }
 
 async function convertHls(playlistUrl: string, output: string, convert: MediaConvert): Promise<string> {

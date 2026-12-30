@@ -5,9 +5,10 @@
  */
 
 import { mkdtempSync, realpathSync } from "node:fs";
-import { homedir, tmpdir as osTmpdir } from "node:os";
+import { tmpdir as osTmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
+import { userHome } from "./env/user-home";
 import { env } from "./env.client";
 import { SafeJSON } from "./json";
 import { collapsePathForDisplay as collapsePathHeuristic } from "./paths.client";
@@ -34,11 +35,11 @@ export function lastSepIndex(p: string): number {
  */
 export function expandTilde(p: string): string {
     if (p === "~") {
-        return homedir();
+        return userHome();
     }
 
     if (p.startsWith("~/") || p.startsWith("~\\")) {
-        return join(homedir(), p.slice(2));
+        return join(userHome(), p.slice(2));
     }
 
     return p;
@@ -132,7 +133,7 @@ export const PROJECT_ROOT = resolve(moduleDir(import.meta), "../..");
  * Inverse of `expandTilde()`.
  */
 export function collapsePath(p: string): string {
-    const home = homedir();
+    const home = userHome();
     const homeNorm = endsWithSep(home) ? home.slice(0, -1) : home;
 
     if (p === homeNorm) {
@@ -158,7 +159,7 @@ export function collapsePath(p: string): string {
  * The rest of each path is kept as it was. For reports, logs and issue bodies, where a path sits inside prose or a
  * stack trace; `collapsePath()` is for a value that is one path. `home` is a test seam.
  */
-export function shortenHomePaths(text: string, home: string = homedir()): string {
+export function shortenHomePaths(text: string, home: string = userHome()): string {
     const trimmedHome = home.replace(/[/\\]+$/, "");
     const user = trimmedHome.split(/[/\\]/).filter(Boolean).pop();
     if (!text || !user) {
@@ -195,7 +196,7 @@ export function collapsePathForDisplay(p: string): string {
     }
 
     try {
-        const home = homedir();
+        const home = userHome();
         if (home) {
             // Collapse against the ORIGINAL native path — collapsePath()
             // does both unix and Windows home-prefix checks internally,

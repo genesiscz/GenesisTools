@@ -1,10 +1,12 @@
 // biome-ignore-all lint/plugin: test fixture intentionally uses /tmp/ or /Users/ string literals — production plugins do not apply to test code
 import { afterAll, describe, expect, it } from "bun:test";
-import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { execTool, extractJson } from "@genesiscz/utils/e2e/helpers";
 import { env } from "@genesiscz/utils/env";
 
-const OUTPUT_FILE = "/tmp/yt-e2e-test.txt";
+const OUTPUT_FILE = join(mkdtempSync(join(tmpdir(), "yt-e2e-")), "transcript.txt");
 
 describe("tools youtube", () => {
     afterAll(() => {

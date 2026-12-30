@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
+import { toPosixPath } from "@genesiscz/utils/paths";
 
 const spawnCalls: string[][] = [];
 const spawnEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
@@ -10,7 +14,12 @@ function mockSpawn(exitCode: number): void {
         spawnCalls.push(cmd);
         spawnEnvs.push(
             options?.env
-                ? { NODE_ENV: options.env.NODE_ENV, EXT_TARGET: options.env.EXT_TARGET, EXT_DEV: options.env.EXT_DEV }
+                ? {
+                      NODE_ENV: options.env.NODE_ENV,
+                      EXT_TARGET: options.env.EXT_TARGET,
+                      EXT_DEV: options.env.EXT_DEV,
+                      EXT_OUT_DIR: options.env.EXT_OUT_DIR,
+                  }
                 : undefined
         );
         return { exited: Promise.resolve(exitCode) };
@@ -42,7 +51,8 @@ describe("youtube extension command", () => {
         await env.testing.withOverrides(
             { NODE_ENV: "development", EXT_DEV: "parent", EXT_TARGET: "parent" },
             async () => {
-                const dist = await buildExtension({ devReload });
+                const outDir = mkdtempSync(join(tmpdir(), "yt-extension-"));
+                const dist = await buildExtension({ devReload, outDir });
 
                 expect(spawnCalls).toHaveLength(2);
                 expect(spawnEnvs).toHaveLength(2);
@@ -54,11 +64,12 @@ describe("youtube extension command", () => {
                         NODE_ENV: "production",
                         EXT_TARGET: target,
                         EXT_DEV: devReload ? "1" : "0",
+                        EXT_OUT_DIR: outDir,
                     });
                 }
 
                 expect(env.get("NODE_ENV")).toBe("development");
-                expect(dist.endsWith("dist/extension")).toBe(true);
+                expect(dist).toBe(toPosixPath(outDir));
             }
         );
     });

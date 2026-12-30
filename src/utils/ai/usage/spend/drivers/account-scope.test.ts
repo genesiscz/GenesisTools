@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
 import { registerBuiltInPlugins } from "@genesiscz/utils/ai/providers/plugins";
+import { env } from "@genesiscz/utils/env";
 import { nativeSessionRoots } from "@genesiscz/utils/providers/session-paths";
 import { claudeDriver } from "./claude";
 import { codexDriver } from "./codex";
@@ -35,7 +35,7 @@ describe("rootsForAccounts", () => {
     });
 
     test("the claude tree is emitted once, untagged — decision D6", () => {
-        const roots = claudeDriver.rootsForAccounts?.([anthropic(), anthropic()], homedir()) ?? [];
+        const roots = claudeDriver.rootsForAccounts?.([anthropic(), anthropic()], env.paths.getHome()) ?? [];
 
         expect(roots.map((root) => root.path)).toEqual(nativeSessionRoots("claude"));
         expect(roots.every((root) => root.accountId === undefined)).toBe(true);

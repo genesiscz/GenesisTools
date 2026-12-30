@@ -38,6 +38,7 @@ function startedAtForTest(pid: number): string | null {
  */
 const processAlivePath = join(import.meta.dir, "..", "process-alive.ts");
 const leftovers: number[] = [];
+const probeNoteDir = mkdtempSync(join(tmpdir(), "orphan-guard-notes-"));
 
 /**
  * CI exports `GENESIS_TOOLS_TEST_ALLOW_ORPHAN_WORKERS=1` for the whole `bun run test` step, and
@@ -46,7 +47,11 @@ const leftovers: number[] = [];
  * what its own case needs: armed children install the guard, the control child never does.
  */
 function childEnv(guard: boolean): Record<string, string | undefined> {
-    return { ...process.env, GENESIS_TOOLS_TEST_ALLOW_ORPHAN_WORKERS: guard ? "0" : "1" };
+    return {
+        ...process.env,
+        GENESIS_TOOLS_TEST_ALLOW_ORPHAN_WORKERS: guard ? "0" : "1",
+        GENESIS_TOOLS_TEST_ORPHAN_NOTE_DIR: probeNoteDir,
+    };
 }
 
 /**
@@ -378,7 +383,7 @@ writeFileSync(RESULT_FILE, afterFirst + "," + countOwnShells());
         const count = await runProbeChild(`
 import { mkdirSync } from "node:fs";
 
-const NOTE_DIR = "/tmp/genesis-orphan-guard";
+const NOTE_DIR = process.env.GENESIS_TOOLS_TEST_ORPHAN_NOTE_DIR;
 mkdirSync(NOTE_DIR, { recursive: true, mode: 0o700 });
 const startSecond = Math.round((Date.now() - process.uptime() * 1000) / 1000);
 const notePath = NOTE_DIR + "/" + process.pid + "-" + startSecond + ".pid";
@@ -410,7 +415,7 @@ installOrphanWorkerGuard();
 await settleShells(1);
 
 const startSecond = Math.round((Date.now() - process.uptime() * 1000) / 1000);
-const beat = "/tmp/genesis-orphan-guard/" + process.pid + "-" + startSecond + ".pid.beat";
+const beat = process.env.GENESIS_TOOLS_TEST_ORPHAN_NOTE_DIR + "/" + process.pid + "-" + startSecond + ".pid.beat";
 const old = new Date(Date.now() - 60_000);
 utimesSync(beat, old, old);
 
@@ -432,7 +437,7 @@ installOrphanWorkerGuard();
 await settleShells(1);
 
 const startSecond = Math.round((Date.now() - process.uptime() * 1000) / 1000);
-const beat = "/tmp/genesis-orphan-guard/" + process.pid + "-" + startSecond + ".pid.beat";
+const beat = process.env.GENESIS_TOOLS_TEST_ORPHAN_NOTE_DIR + "/" + process.pid + "-" + startSecond + ".pid.beat";
 const ahead = new Date(Date.now() + 10 * 60_000);
 utimesSync(beat, ahead, ahead);
 

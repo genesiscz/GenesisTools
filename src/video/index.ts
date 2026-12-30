@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { parseByteSize, parseNonNegativeInt, runTool, suggestEnumFlag } from "@genesiscz/utils/cli";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
+import { createProgressReporter } from "@genesiscz/utils/cli/progress";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
@@ -23,9 +24,11 @@ import { secondsToMicroseconds } from "@genesiscz/utils/video/sampling";
 import { VIDEO_FPS, VIDEO_GROUPS, videoSettingsSchema } from "@genesiscz/utils/video/types";
 import { Command } from "commander";
 import { registerAllClipCommands } from "./clips/command";
+import { registerSheetsCommand } from "./commands/sheets";
 import { registerYoutubeCommands } from "./commands/youtube";
 import { collectInputs, encodeVideos, exitCodeFor, renderRows, summarize } from "./encode";
 import { createEncodeReporter, ENCODE_FORMATS, isEncodeFormat } from "./encode-progress";
+import { VIDEO_STEPS } from "./lib/api";
 import { registerShrinkCommand } from "./shrink/command";
 import { registerStreamCommands } from "./stream/command";
 
@@ -256,8 +259,8 @@ export function registerVideoCommands(program: Command): void {
     program
         .command("frames <input>")
         .description("Prepare timestamped PNG contact sheets and full-resolution frames")
-        .option("--fps [value]", "Frames per second: 1, 2, 3, 4", "2")
-        .option("--frames-per-image [value]", "Frames per PNG: 1, 4, 8, 16, 32", "16")
+        .option("--fps [value]", "Frames per second, from 0.001 to 60 (0.1 is one frame in 10 seconds)", "2")
+        .option("--frames-per-image [value]", "Frames per PNG, 1 to 64", "16")
         .option("--difference <percent>", "Skip samples below this changed-pixel percentage", "0")
         .option("--start <seconds>", "Start sampling at this original timestamp (inclusive)")
         .option("--end <seconds>", "Stop sampling at this original timestamp (exclusive)")
@@ -275,12 +278,12 @@ export function registerVideoCommands(program: Command): void {
                     out?: string;
                 }
             ) => {
-                for (const [flag, value, allowed] of [
+                for (const [flag, value, examples] of [
                     ["--fps", options.fps, VIDEO_FPS],
                     ["--frames-per-image", options.framesPerImage, VIDEO_GROUPS],
                 ] as const) {
-                    if (typeof value !== "string" || !allowed.some((number) => number === Number(value))) {
-                        out.log.error(suggestEnumFlag("tools video frames", flag, allowed.map(String)));
+                    if (typeof value !== "string") {
+                        out.log.error(suggestEnumFlag("tools video frames", flag, examples.map(String)));
                         process.exitCode = 1;
                         return;
                     }
@@ -294,11 +297,14 @@ export function registerVideoCommands(program: Command): void {
                     endUs: options.end === undefined ? undefined : secondsToMicroseconds(options.end),
                 });
                 if (!parsed.success) {
-                    out.log.error(parsed.error.issues.map((issue) => issue.message).join("; "));
+                    out.log.error(
+                        parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")
+                    );
                     process.exitCode = 1;
                     return;
                 }
                 const settings = parsed.data;
+                const reporter = createProgressReporter();
                 await withInterrupt(
                     async (signal) => {
                         const manifest = await prepareVideoEvidence({
@@ -306,13 +312,16 @@ export function registerVideoCommands(program: Command): void {
                             settings,
                             signal,
                             outputRoot: options.out ? resolve(options.out) : toolDataDir("video", "evidence"),
+                            progress: ({ phase, completed, total }) =>
+                                reporter.onProgress({ message: VIDEO_STEPS[phase], done: completed, total }),
                         });
                         out.result(manifest);
                     },
                     { handleTermination: true }
-                );
+                ).finally(() => reporter.stop());
             }
         );
+    registerSheetsCommand(program);
     registerShrinkCommand(program);
     registerStreamCommands(program);
     registerYoutubeCommands(program);

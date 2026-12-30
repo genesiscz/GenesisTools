@@ -258,6 +258,13 @@ function isolateAppHome(): void {
     });
 }
 
+/** Names the config file of the Azure DevOps tool, whose templates folder is beside it. A shell that exports it named the real one. */
+function isolateAzureDevops(): void {
+    if (!env.test.allowsRealHome()) {
+        env.testing.unset("AZURE_DEVOPS_CONFIG");
+    }
+}
+
 function isolateLogDir(): void {
     if (env.test.allowsRealHome()) {
         return;
@@ -280,3 +287,4 @@ isolateObsidian();
 isolateCodexModelsCache();
 isolateNativeHomes();
 isolateT3Home();
+isolateAzureDevops();

@@ -46,8 +46,9 @@ tools transcribe [options] [file]
   `Invalid audio file: <reason>`.
 - **A YouTube video**: a `watch?v=`, `youtu.be/`, `shorts/`, `embed/`, `live/` or `youtube-nocookie.com` link, or a
   bare 11-character video id (`dQw4w9WgXcQ`). It uses the same pipeline as `tools youtube transcribe`.
-- **An X post**: `https://x.com/<user>/status/<id>` (also `twitter.com` and `/statuses/`). It reads the post through
-  Twitter's public syndication JSON, takes the lowest-bitrate MP4 of the post's first video, and extracts the audio.
+- **An X post**: `https://x.com/<user>/status/<id>` (also `twitter.com` and `/statuses/`). It reads the post as
+  [`tools x`](../x/README.md) does, without an account and without a browser, takes the lowest-bitrate MP4 of the post's
+  first video (or of the post it quotes), and extracts the audio.
   No X account or key is needed.
 - **A direct media URL**: a link that is already the media, known by its extension (the local list plus `.m4v .mkv
   .m3u8`) or by its `Content-Type` (`audio/*`, `video/*`, `application/mp4`, an HLS playlist type).
@@ -314,8 +315,8 @@ The root is `~/.genesis-tools`; `GENESIS_TOOLS_HOME` moves it.
 - **`Remote file is N bytes, over the 536870912 byte cap.`** Download the file yourself and pass the local path.
 - **`The HLS stream from <host> did not convert within 15 minutes or failed. Live streams are not supported.`** The
   stream is live or too long. Record or download it first.
-- **`X post <id> has no video.`** or **`could not be read (syndication HTTP <status>)`**. The post has no video, or
-  the syndication endpoint did not return it.
+- **`X post <id> has no video.`** or **`X post <id> could not be read (…)`**. The post has no video, or none of
+  the free ways into X gave it; the brackets say what each one answered, and `tools x drivers` shows when they open again.
 - **The same phrase repeats over and over.** Pass `--lang`, keep cleanup on, or switch the model (`whisper-1` loops on
   some audio; try `gpt-4o-transcribe` or `--provider deepgram`).
 - **`--diarize` gives no speaker labels with `gpt-4o-transcribe`.** That model returns no segments, so there is

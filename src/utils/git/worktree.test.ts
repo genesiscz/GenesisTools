@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sameBytes, shareTrackedFiles } from "@genesiscz/utils/git/share-source";
+import { hermeticGitEnv } from "@genesiscz/utils/git/test-repo";
 import {
     getMainRepoRootSync,
     listWorktrees,
@@ -33,7 +34,7 @@ describe("getMainRepoRootSync", () => {
     let worktree: string;
 
     const git = (cwd: string, ...args: string[]): void => {
-        execFileSync("git", args, { cwd, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] });
+        execFileSync("git", args, { cwd, env: hermeticGitEnv(), encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] });
     };
 
     beforeAll(() => {
@@ -166,7 +167,7 @@ describe.skipIf(process.platform !== "darwin")("shareTrackedFiles", () => {
     let worktree: string;
 
     const git = (cwd: string, ...args: string[]): string =>
-        execFileSync("git", args, { cwd, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] });
+        execFileSync("git", args, { cwd, env: hermeticGitEnv(), encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] });
     const read = (root: string, name: string): string => readFileSync(join(root, name), "utf8");
 
     beforeEach(() => {

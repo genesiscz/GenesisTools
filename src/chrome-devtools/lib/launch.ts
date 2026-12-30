@@ -550,6 +550,56 @@ export async function closeBrowserOnPort(opts: CloseOnPortOpts): Promise<CloseOn
     return result;
 }
 
+/** The `--user-data-dir` a Chromium browser runs with, or undefined when it runs on its own default profile. */
+function userDataDirOf(args: string[] | null, platform: Platform): string | undefined {
+    let profile: string | undefined;
+
+    // Chromium normalizes each argv after the program and replaces earlier values of the same switch.
+    for (const raw of args?.slice(1) ?? []) {
+        // POSIX Chromium trims ASCII whitespace; Windows uses Unicode whitespace.
+        const arg =
+            platform === "win32"
+                ? raw.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "")
+                : raw.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, "");
+        if (arg === "--") {
+            break;
+        }
+
+        const prefix = arg.startsWith("--")
+            ? 2
+            : arg.startsWith("-") || (platform === "win32" && arg.startsWith("/"))
+              ? 1
+              : 0;
+        if (!prefix) {
+            continue;
+        }
+
+        const equals = arg.indexOf("=", prefix);
+        const name = arg.slice(prefix, equals < 0 ? undefined : equals);
+        if ((platform === "win32" ? name.toLowerCase() : name) === "user-data-dir") {
+            profile = equals < 0 ? "" : arg.slice(equals + 1);
+        }
+    }
+
+    return profile;
+}
+
+/** The browser that runs on the user's own profile and answers on `port`, or null for any other listener. */
+export function mainProfileBrowserOnPort(port: number, deps: QuitDeps = {}): BrowserId | null {
+    const pids = listenerPids(port, deps);
+
+    if (pids.length !== 1) {
+        return null;
+    }
+
+    const exec = deps.exec ?? defaultExec;
+    const platform = deps.platform ?? currentPlatform();
+    const executable = processExecutable(pids[0], exec, platform)?.split(/[/\\]/).pop() ?? "";
+    const args = deps.args ? deps.args(pids[0]) : processArguments(pids[0], exec, platform);
+
+    // Unreadable arguments prove nothing, so such a browser is not taken for the user's own.
+    return args && !userDataDirOf(args, platform)?.trim() ? classifyProcessName(executable) : null;
+}
 async function closeOnPort(opts: CloseOnPortOpts): Promise<CloseOnPortResult> {
     const deps = opts.deps ?? {};
     const pids = listenerPids(opts.port, deps);
@@ -576,33 +626,7 @@ async function closeOnPort(opts: CloseOnPortOpts): Promise<CloseOnPortResult> {
 
     if (!opts.allowMainProfile) {
         const args = deps.args ? deps.args(pid) : processArguments(pid, exec, platform);
-        let profile: string | undefined;
-        // Chromium normalizes each argv after the program and replaces earlier values of the same switch.
-        for (const raw of args?.slice(1) ?? []) {
-            // POSIX Chromium trims ASCII whitespace; Windows uses Unicode whitespace.
-            const arg =
-                platform === "win32"
-                    ? raw.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "")
-                    : raw.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, "");
-            if (arg === "--") {
-                break;
-            }
-
-            const prefix = arg.startsWith("--")
-                ? 2
-                : arg.startsWith("-") || (platform === "win32" && arg.startsWith("/"))
-                  ? 1
-                  : 0;
-            if (!prefix) {
-                continue;
-            }
-
-            const equals = arg.indexOf("=", prefix);
-            const name = arg.slice(prefix, equals < 0 ? undefined : equals);
-            if ((platform === "win32" ? name.toLowerCase() : name) === "user-data-dir") {
-                profile = equals < 0 ? "" : arg.slice(equals + 1);
-            }
-        }
+        const profile = userDataDirOf(args, platform);
 
         if (!profile?.trim()) {
             return { status: "main-profile", pid, command };

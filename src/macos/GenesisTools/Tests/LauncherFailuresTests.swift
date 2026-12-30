@@ -176,7 +176,7 @@ final class LauncherFailuresTests: XCTestCase {
         let root = try source("utils/storage/root.ts")
         XCTAssertTrue(root.contains(#"join(env.tools.getHome(), ".genesis-tools", ...segments)"#))
         let variables = try source("utils/env/envVariables.ts")
-        XCTAssertTrue(variables.contains(#"getHome: () => getTrimmed("GENESIS_TOOLS_HOME") ?? homedir(),"#))
+        XCTAssertTrue(variables.contains(#"getHome: () => getTrimmed("GENESIS_TOOLS_HOME") ?? userHome(),"#))
         XCTAssertEqual(LauncherFailures.failureLogURL(day: "2026-10-22", directory: URL(fileURLWithPath: "/d")).path,
                        "/d/2026-10-22-failures.jsonl")
     }

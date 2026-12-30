@@ -13,6 +13,7 @@ import {
     withSerialIsolation,
 } from "./test-args";
 import { diagnose, lockStamp, STAMP_FILE } from "./test-deps";
+import { HOME_SANDBOX_VARIABLE, insideHomeSandbox } from "./test-home-sandbox";
 import { descendantsOf, reap } from "./test-reap";
 
 /**
@@ -426,7 +427,9 @@ const EXCLUDES = skipDevDashboard() ? [...DEFAULT_EXCLUDES, ...DEVDASHBOARD_EXCL
 // two of the keychain safety layers (os-keyring's under-test block and the
 // keychainService() sandboxed item name) key off it, and they must hold in
 // subprocesses tests spawn, which inherit this env.
-const testEnv = { ...process.env, NODE_ENV: "test" };
+// GENESIS_TOOLS_TEST_RUNTIME is what the preload sets too. Here it is in the environment of the START of each test
+// process, the one a worker or a child without `env` gets, so such a program knows that it belongs to a test.
+const testEnv = { ...process.env, NODE_ENV: "test", GENESIS_TOOLS_TEST_RUNTIME: "1" };
 const args = process.argv.slice(2);
 const hasExplicitPaths = explicitPathArgs(args).length > 0;
 
@@ -477,7 +480,12 @@ let stalled = false;
  * passes `--isolate` or `--no-isolate` keeps that choice.
  */
 async function runBunTest(testArgs: string[]): Promise<number> {
-    const proc = Bun.spawn(["bun", "test", ...withSerialIsolation(testArgs)], {
+    const command = insideHomeSandbox(["bun", "test", ...withSerialIsolation(testArgs)], {
+        root: ROOT,
+        env: testEnv,
+        warn,
+    });
+    const proc = Bun.spawn(command, {
         cwd: ROOT,
         stdio: ["inherit", "inherit", "inherit"],
         env: testEnv,
@@ -533,6 +541,13 @@ function finish(code: number): never {
     if (stalled) {
         process.stderr.write(`[test] suite STALLED — killed by the wall-clock tripwire, no completion marker\n`);
         process.exit(code);
+    }
+
+    if (code !== 0 && insideHomeSandbox([], { root: ROOT, env: testEnv }).length > 0) {
+        process.stderr.write(
+            `\x1b[90m[test] macOS blocks every write of a test into your home folder ("Operation not permitted"). ` +
+                `${HOME_SANDBOX_VARIABLE}=0 runs without that block.\x1b[0m\n`
+        );
     }
 
     process.stderr.write(`[test] suite complete (exit ${code})\n`);
@@ -605,7 +620,7 @@ function countsIn(output: string): { pass: number; fail: number } {
 
 async function profileFile(file: string): Promise<ProfileRow> {
     const started = performance.now();
-    const proc = Bun.spawn(["bun", "test", file], {
+    const proc = Bun.spawn(insideHomeSandbox(["bun", "test", file], { root: ROOT, env: testEnv }), {
         cwd: ROOT,
         stdout: "pipe",
         stderr: "pipe",
