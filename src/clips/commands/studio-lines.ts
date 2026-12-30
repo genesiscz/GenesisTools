@@ -1,6 +1,6 @@
+import { voiceLabel } from "@genesiscz/utils/ai/voices/own-voice";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { SceneCheck, VideoCheck } from "../lib/studio/check";
-import { voiceLabel } from "../lib/studio/own-voice";
 import type { See, StudioVideo } from "../lib/studio/types";
 
 function seeText(see: See): string {

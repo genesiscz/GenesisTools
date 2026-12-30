@@ -1,0 +1,221 @@
+import { randomBytes } from "node:crypto";
+import { readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { rememberVoice } from "@genesiscz/utils/ai/media/voice-prints";
+import { speechEngineFor } from "@genesiscz/utils/ai/providers/speech-engines";
+import { logger } from "@genesiscz/utils/logger";
+import { personConsent } from "./consent";
+import { voiceLearner } from "./learners";
+import {
+    blockedLearners,
+    type LearnedWays,
+    type LearnerOf,
+    learnEachWay,
+    learnedVoiceProblem,
+    learnerOfWay,
+    mayLearn,
+    ownVoiceState,
+    removeLearningFiles,
+    wayOf,
+} from "./own-voice";
+import { AT_MOST_SEC, LANGUAGE_NAMES, LONG_ENOUGH_SEC, READ_THIS, SAMPLES } from "./reading";
+import { SPEECH_AT_LEAST_SEC } from "./recording";
+import { endVoice, sayProfiles } from "./say-voice";
+import {
+    type LearnedVoiceRow,
+    type LearningNow,
+    type LearnVoiceArgs,
+    OWN_VOICE_LANGUAGES,
+    type OwnVoiceLanguage,
+    type VoicesState,
+} from "./schemas";
+import { voiceServices } from "./services";
+import { getLearnedVoice, listLearnedVoices, spokenName, voiceDir } from "./store";
+import type { LearnedVoice } from "./types";
+
+/** What the Voices window does. It runs in the service of the app, one for all windows of this Mac. */
+
+let learning: LearningNow | null = null;
+let stopping = new AbortController();
+
+/** A voice is learned in one of these. Another word in its file, which somebody wrote by hand, is read as English. */
+const languageOf = ({ language }: LearnedVoice): OwnVoiceLanguage =>
+    OWN_VOICE_LANGUAGES.find((code) => code === language) ?? "en";
+
+function rowOf(voice: LearnedVoice, blocked: ReadonlySet<string>): LearnedVoiceRow {
+    const { id, name, learnedAt, held, provider } = voice;
+    const languageCode = languageOf(voice);
+    const problem = learnedVoiceProblem({ provider, name: spokenName(voice) }, blocked);
+    return {
+        id,
+        name,
+        way: wayOf(voice),
+        language: LANGUAGE_NAMES[languageCode],
+        languageCode,
+        learnedAt,
+        heldAt: held ? voiceLearner(provider).title : null,
+        canListen: !held && problem === null,
+        problem,
+    };
+}
+
+export async function voicesState(learnerOf: LearnerOf = voiceLearner): Promise<VoicesState> {
+    const [blocked, { ways, learningFiles }, services, profiles] = await Promise.all([
+        blockedLearners(),
+        ownVoiceState(learnerOf),
+        voiceServices(),
+        sayProfiles(),
+    ]);
+    return {
+        // The newest one stands first: it is the one that he just made.
+        voices: listLearnedVoices()
+            .reverse()
+            .map((voice) => rowOf(voice, blocked)),
+        ways,
+        learningFiles,
+        services,
+        profiles,
+        reading: OWN_VOICE_LANGUAGES.map((language) => ({
+            language,
+            title: LANGUAGE_NAMES[language],
+            lines: [...READ_THIS[language]],
+            sample: SAMPLES[language],
+        })),
+        speech: { atLeast: SPEECH_AT_LEAST_SEC, enough: LONG_ENOUGH_SEC, atMost: AT_MOST_SEC },
+        learning,
+    };
+}
+
+/**
+ * Learns one voice for each way that a person chose. The caller has made sure that a person asks. Everything that can be
+ * refused is refused before the first byte is loaded.
+ */
+export async function learnAtDesk({
+    args: { recording, name, language, ways, consent: kind },
+    signal,
+    told = () => {},
+    learnerOf = voiceLearner,
+}: {
+    args: LearnVoiceArgs;
+    signal?: AbortSignal;
+    told?(now: LearningNow): void;
+    learnerOf?: LearnerOf;
+}): Promise<LearnedWays> {
+    if (learning) {
+        throw new Error(`The voice "${learning.name}" is being made. Wait until it is ready.`);
+    }
+
+    stopping = new AbortController();
+    const stop = signal ? AbortSignal.any([signal, stopping.signal]) : stopping.signal;
+    const tell = (words: string, share: number | null = null) => {
+        learning = { name, words, share };
+        told(learning);
+    };
+    tell("Looking at the recording");
+
+    try {
+        const wanted = ways.map(({ id: way, loadsBytes, sendsTo }) => {
+            const learner = learnerOfWay(way, learnerOf);
+
+            if ((learner.sendsTo ?? null) !== sendsTo) {
+                throw new Error("The recording would go to another place than the one you saw. Look again.");
+            }
+
+            return { way, loadsBytes, learner };
+        });
+
+        for (const way of wanted) {
+            await mayLearn({ recording, ...way });
+        }
+
+        const learned: LearnedWays = { voices: [], failed: [] };
+
+        for (const sendsTo of new Set(wanted.map(({ learner }) => learner.sendsTo))) {
+            const { voices, failed } = await learnEachWay({
+                recording,
+                name,
+                language,
+                wanted: wanted.filter(({ learner }) => learner.sendsTo === sendsTo),
+                among: ways.map(({ id }) => id),
+                consent: personConsent({ kind, sendsTo, agent: null }),
+                signal: stop,
+                progress: (share, words) => tell(words, share),
+            });
+            learned.voices.push(...voices);
+            learned.failed.push(...failed);
+        }
+
+        return learned;
+    } finally {
+        learning = null;
+    }
+}
+
+/** Ends the learning that runs, in whichever window it was started. What is loaded already stays. */
+export function stopAtDesk(): void {
+    stopping.abort(new Error("You stopped it. No voice was made."));
+}
+
+export async function forgetAtDesk(id: string, learnerOf: LearnerOf = voiceLearner): Promise<void> {
+    await endVoice({ id, learner: learnerOf(getLearnedVoice(id).provider) });
+}
+
+export async function removeFilesAtDesk(learnerOf: LearnerOf = voiceLearner): Promise<void> {
+    if (learning) {
+        throw new Error("A voice is being made with these files. Wait until it is ready.");
+    }
+
+    await removeLearningFiles(learnerOf);
+}
+
+const SAMPLE = /^sample-[0-9a-f]{8}\.wav$/;
+
+/** Speaks one sentence into a file in the folder of the voice, so the file ends with the voice. Nothing is played. */
+export async function sampleVoice({
+    id,
+    text,
+    language,
+    engineOf = speechEngineFor,
+}: {
+    id: string;
+    text?: string;
+    language?: OwnVoiceLanguage;
+    engineOf?: typeof speechEngineFor;
+}): Promise<{ path: string; note: string | null }> {
+    const voice = getLearnedVoice(id);
+
+    if (voice.held) {
+        throw new Error(`${voiceLearner(voice.provider).title} takes money for each sentence of this voice.`);
+    }
+
+    const engine = engineOf(voice.provider);
+
+    if (!engine) {
+        throw new Error(`Nothing on this Mac speaks with a voice of ${voice.provider}`);
+    }
+
+    const spoken = language ?? languageOf(voice);
+    const { audio, note } = await engine.synthesize(text?.trim() || SAMPLES[spoken], {
+        voice: spokenName(voice),
+        language: spoken,
+    });
+    // The voice can be forgotten while it speaks, and then nothing of it is written again.
+    const folder = voiceDir(getLearnedVoice(id).id);
+    const file = join(folder, `sample-${randomBytes(4).toString("hex")}.wav`);
+    const staged = `${file}.new`;
+    writeFileSync(staged, audio, { mode: 0o600 });
+    renameSync(staged, file);
+
+    for (const old of readdirSync(folder)) {
+        if (SAMPLE.test(old) && join(folder, old) !== file) {
+            rmSync(join(folder, old), { force: true });
+        }
+    }
+
+    // A person can drag it into a movie, and what a post has to say about the voice goes with its sound.
+    const made = { path: file, provider: voice.provider, model: voice.model, name: spokenName(voice), scope: null };
+    await rememberVoice(made).catch((error) =>
+        logger.warn({ error }, "[voices] the sound of a sample could not be noted")
+    );
+    return { path: file, note: note ?? null };
+}

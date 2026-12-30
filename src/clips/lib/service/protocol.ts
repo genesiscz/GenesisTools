@@ -22,7 +22,6 @@ import { postViewSchema } from "../publishers/post-place";
 import { postPreviewSchema, postRequestSchema } from "../publishers/post-preview";
 import { toldSchema } from "../reader/reader-check";
 import { shownSceneSchema } from "../scenes/shown";
-import { studioVoiceSchema } from "../studio/voices";
 import { titlesSchema } from "../titles";
 import { audienceMethods } from "./areas/audience/protocol";
 import { shownAudienceSchema } from "./areas/audience/shape";
@@ -105,8 +104,6 @@ export const JOB_KINDS = [
     "studio.judge",
     /** Loads the model of a voice to this Mac. Its `target.url` is `<provider>/<model>`. */
     "voice.load",
-    /** Learns a voice from a recording. Its `target.url` is the name of the voice. Its result is the row of the voice. */
-    "voice.learn",
     /** Renders the clips of a compilation that changed and joins all of them. Its `target.url` is the compilation. */
     "compilation.build",
     /** The finished file of a compilation. */
@@ -147,8 +144,6 @@ export const jobSchema = z.object({
             loudness: exportSoundSchema.optional(),
             /** An export of a movie that lost parts says so in one sentence. */
             lost: z.string().optional(),
-            /** The voice that a "voice.learn" made, as studio.voices names it. */
-            voice: studioVoiceSchema.optional(),
         })
         .nullable(),
     createdAt: z.string(),

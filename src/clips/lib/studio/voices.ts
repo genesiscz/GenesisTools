@@ -3,15 +3,14 @@ import type { MediaOffer } from "@genesiscz/utils/ai/catalog/media/types";
 import { THIS_MAC } from "@genesiscz/utils/ai/media/make";
 import { providerPlugin } from "@genesiscz/utils/ai/providers/registry";
 import { speechEngineFor } from "@genesiscz/utils/ai/providers/speech-engines";
-import { voiceLearner } from "@genesiscz/utils/ai/voices/learners";
 import { listLearnedVoices, spokenName } from "@genesiscz/utils/ai/voices/store";
 import { z } from "zod";
-import { learnedVoice } from "./own-voice";
 import { downloadOf, missingModel } from "./voice-model";
 
 /**
  * The voices of this Mac that a video can name, and those that a service learned for him, for the menu of the window. The
- * system voices are not here: a post may not use them, and the window reads them itself.
+ * system voices are not here: a post may not use them, and the window reads them itself. A voice is learned and ended in
+ * the Voices window or with `tools say voice`.
  */
 export const studioVoiceSchema = z.object({
     /** What `studio.set` takes. */
@@ -24,8 +23,6 @@ export const studioVoiceSchema = z.object({
     note: z.string().nullable(),
     /** The model that is not on this Mac yet. */
     missing: z.object({ bytes: z.number(), size: z.string(), model: z.string() }).nullable(),
-    /** A voice made from a recording: what `studio.forgetVoice` takes, and the service that holds it, if one does. */
-    learned: z.object({ id: z.string(), heldAt: z.string().nullable() }).nullable(),
 });
 export type StudioVoiceRow = z.infer<typeof studioVoiceSchema>;
 
@@ -47,7 +44,7 @@ const speaksHere = (offer: MediaOffer, language: string) =>
     offer.voice?.publish === true &&
     speaksIn(offer, language);
 
-/** The voices that a service learned for him. They stay in the list when the service is off, so he can end them. */
+/** The voices that a service learned for him. They stay in the list when the service is off. */
 function heldVoices(language: string): StudioVoiceRow[] {
     return listLearnedVoices().flatMap((voice): StudioVoiceRow[] => {
         const { held, provider, model } = voice;
@@ -65,7 +62,6 @@ function heldVoices(language: string): StudioVoiceRow[] {
                 group: "own",
                 note: `${price ? `It costs $${price.usd} for 1000 letters. ` : ""}${SAYS_SO}`,
                 missing: null,
-                learned: { id: voice.id, heldAt: voiceLearner(provider).title },
             },
         ];
     });
@@ -87,7 +83,6 @@ export async function studioVoices({
                 const listed = (await speechEngineFor(offer.provider)?.listVoices?.()) ?? [];
                 const absent = missingModel(offer, find);
                 return listed.map(({ id, name }) => ({
-                    learned: learnedVoice(offer.provider, id) ? { id, heldAt: null } : null,
                     voice: { accountId: THIS_MAC, provider: offer.provider, model: offer.model, name: id },
                     // A learned voice has the name that the person gave it.
                     title: `${groupOf(offer) === "own" ? name : whoSpeaks(name)}, ${offer.title}`,

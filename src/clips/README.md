@@ -307,30 +307,12 @@ tools clips studio judge <video>   # a second look at every sentence: does the p
   `studio set`: `{"voice": {"accountId": "this-mac", "provider": "supertonic", "model": "supertonic-3", "name": "F1"}}`.
   `tools clips studio voice-model` shows the size of the model and loads it after your yes; nothing loads it by itself.
   Every post has to say that the voice is made by AI.
-- A voice of your own is learned from a recording of 20 to 30 seconds, on this Mac with ZONOS3-Mini. Nothing is sent
-  anywhere. The recording is not kept and not copied, and its path stands in no log. In the window: "Make a voice from a recording…" in the menu of
-  the voice, which takes a file. In a terminal `voice learn` alone records you: it shows something to read, a clock and
-  how loud you are, and Enter ends it. Then it asks for the name, the language and one or more ways. What a flag gives is
-  not asked:
-
-  ```bash
-  tools clips studio voice learn                                 # records you, then asks for the rest
-  tools clips studio voice learn <recording> --name "My voice"   # from a file; asks whose voice it is, and what it has to load
-  tools clips studio voice learn <recording> --name Alice --written-consent --way codes
-  tools clips studio voice list                                  # with the name that a video takes, and where the voice is kept
-  tools clips studio voice forget <id>                           # to the trash, so it can be undone for a while
-  tools clips studio voice files --remove                        # what only learning needs; your voices stay and speak
-  tools clips studio voice service elevenlabs --on               # a second way to learn, off until you turn it on
-  ```
-
-  Only a person can learn a voice. `--way fingerprint,codes` makes two voices of one recording. `fingerprint` (43 MB) takes the sound of the voice; `codes`
-  (5.2 GB, which can go again afterwards) takes it as it speaks in the recording. A video takes it with `studio set`:
-  `{"voice": {"accountId": "this-mac", "provider": "zonos3", "model": "zonos3-mini", "name": "<id>"}}`. The program
-  that learns and speaks is built by `scripts/native/zonos3-build.sh`. A voice that is gone is an error with its name,
-  and no other voice takes its place.
-- ElevenLabs can learn a voice too, with an account of yours there. It is off. When it is on, `--way elevenlabs` sends
-  the recording to elevenlabs.io once, after a question that names the site. The voice is kept there and takes a place of
-  your plan; each sentence is then paid like every other one of that service. `voice forget` deletes it there for good.
+- A voice of your own is learned in the Voices window, which every tool shares: "Make a voice from a recording…" in the
+  menu of the voice opens it, and so does `tools say voice open`. In a terminal, `tools clips studio voice learn` is the
+  same command as `tools say voice learn`. What it does with a recording, the ways to learn and what they load stand in
+  [the README of `tools say`](../say/README.md#a-voice-of-your-own). A video takes the voice with `studio set`:
+  `{"voice": {"accountId": "this-mac", "provider": "zonos3", "model": "zonos3-mini", "name": "<id>"}}`. A voice that is
+  gone is an error with its name, and no other voice takes its place.
 - What costs money is only named. A yes to it, the limit and the yes to a sentence belong to a person.
 
 ## Compilations: a full video from many clips

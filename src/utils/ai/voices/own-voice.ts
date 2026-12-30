@@ -1,37 +1,19 @@
-import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, extname, join, resolve } from "node:path";
 import { everyPercent } from "@genesiscz/utils/ai/local/artifacts/model-files";
-import type { PersonConsent } from "@genesiscz/utils/ai/voices/consent";
-import { learnVoice } from "@genesiscz/utils/ai/voices/learn";
-import { voiceLearner, voiceLearners } from "@genesiscz/utils/ai/voices/learners";
-import { listLearnedVoices, spokenName } from "@genesiscz/utils/ai/voices/store";
-import type { LearnedVoice, LearnedVoiceProvider, VoiceLearner } from "@genesiscz/utils/ai/voices/types";
 import { formatBytes } from "@genesiscz/utils/format";
 import { logger } from "@genesiscz/utils/logger";
-import { z } from "zod";
-import { isServiceOn } from "./voice-services";
+import type { PersonConsent } from "./consent";
+import { learnVoice } from "./learn";
+import { voiceLearner, voiceLearners } from "./learners";
+import type { OwnVoiceState, OwnVoiceWay } from "./schemas";
+import { OWN_VOICE_WAYS } from "./schemas";
+import { isServiceOn } from "./services";
+import { listLearnedVoices, spokenName } from "./store";
+import type { LearnedVoice, LearnedVoiceProvider, VoiceLearner } from "./types";
 
-/** A voice of his own, learned from a recording. The terminal and the service go the same way. */
-
-export const OWN_VOICE_LANGUAGES = ["cs", "sk", "en"] as const;
-
-/** A video can be in any language, and a voice learns only some. "cs-CZ" is Czech. */
-export function ownVoiceLanguage(language: string): (typeof OWN_VOICE_LANGUAGES)[number] {
-    const short = language.slice(0, 2);
-    const known = OWN_VOICE_LANGUAGES.find((code) => code === short);
-
-    if (!known) {
-        const name = new Intl.DisplayNames(["en"], { type: "language" }).of(short) ?? short;
-        throw new Error(`A voice can be made for Czech, Slovak and English, not for ${name}.`);
-    }
-
-    return known;
-}
-
-export const OWN_VOICE_WAYS = ["fingerprint", "codes", "elevenlabs"] as const;
-export type OwnVoiceWay = (typeof OWN_VOICE_WAYS)[number];
+/** A voice of his own, learned from a recording. The terminal and the window go the same way. */
 
 /** Which driver a way belongs to, and how a person reads it. The first one is chosen until the owner has heard more. */
 const WAYS: Readonly<
@@ -71,30 +53,13 @@ export const learnerOfWay = (way: OwnVoiceWay, learnerOf: LearnerOf = voiceLearn
 export const voiceNameOf = ({ name, way, among }: { name: string; way: OwnVoiceWay; among: readonly OwnVoiceWay[] }) =>
     among.length > 1 ? `${name} (${WAYS[way].short})` : name;
 
+/** How a voice was learned, in one word: "exact". */
+export const wayOf = ({ provider, way }: Pick<LearnedVoice, "provider" | "way">): string =>
+    Object.values(WAYS).find((row) => row.provider === provider && row.way === way)?.short ?? way;
+
 /** For a window and a terminal alike: the driver's own reason names a build script. */
 export const NO_LEARNER_PROGRAM = "The program that learns a voice is not on this Mac yet.";
 const NO_SPEAKER_PROGRAM = "The program that speaks with a learned voice is not on this Mac yet.";
-
-export const ownVoiceStateSchema = z.object({
-    ways: z.array(
-        z.object({
-            id: z.enum(OWN_VOICE_WAYS),
-            title: z.string(),
-            note: z.string().nullable(),
-            /** What a good recording is, and where it goes. */
-            hint: z.string(),
-            /** The site that gets the recording, which the consent has to name. Null: it stays on this Mac. */
-            sendsTo: z.string().nullable(),
-            /** What has to be loaded to this Mac before this way can learn. */
-            missing: z.object({ bytes: z.number(), size: z.string() }).nullable(),
-            /** One sentence for a person when this way cannot learn here. */
-            why: z.string().nullable(),
-        })
-    ),
-    /** What the ways of this Mac have loaded only to learn. It can go, and the next voice loads it again. */
-    learningFiles: z.object({ bytes: z.number(), size: z.string() }).nullable(),
-});
-export type OwnVoiceState = z.infer<typeof ownVoiceStateSchema>;
 
 /** The driver of this Mac names a build script, so its reason is said in our words. */
 const blockedWhy = ({ sendsTo }: VoiceLearner, why: string | null) => (sendsTo && why ? why : NO_LEARNER_PROGRAM);
@@ -187,13 +152,6 @@ export function withoutRecording(error: unknown, recording: string): Error {
     return clean;
 }
 
-/** One key for one recording and way, which says nothing about the file. */
-export const learnKey = (recording: string, way: string) =>
-    createHash("sha256")
-        .update(`${way}\0${resolve(recording)}`)
-        .digest("hex")
-        .slice(0, 16);
-
 export interface LearnOwnVoice {
     recording: string;
     name: string;
@@ -213,7 +171,7 @@ function isFile(recording: string): boolean {
         return statSync(recording, { throwIfNoEntry: false })?.isFile() === true;
     } catch (error) {
         const code = error instanceof Error && "code" in error ? error.code : null;
-        logger.warn({ code }, "[clips-voice] the recording cannot be looked at");
+        logger.warn({ code }, "[voices] the recording cannot be looked at");
         throw new Error("This recording cannot be opened. Choose another file.");
     }
 }
@@ -221,7 +179,7 @@ function isFile(recording: string): boolean {
 /** Refuses a service that is off and a program that is not here. It answers with the bytes that have to be loaded first. */
 export async function mayUseWay({ way, learner = learnerOfWay(way) }: Pick<LearnOwnVoice, "way" | "learner">) {
     if (learner.sendsTo && !isServiceOn(WAYS[way].provider)) {
-        throw new Error(`${learner.title} is off. A person turns it on in the settings of Clips.`);
+        throw new Error(`${learner.title} is off. A person turns it on in the Voices window.`);
     }
 
     const needs = await learner.needs(WAYS[way].way);
@@ -246,11 +204,15 @@ export async function mayLearn({
 
     const bytes = await mayUseWay({ way, learner });
 
+    assertLoads(bytes, loadsBytes);
+    return bytes;
+}
+
+/** A person said yes to a size, and never to more. */
+export function assertLoads(bytes: number, loadsBytes: number): void {
     if (bytes > loadsBytes) {
         throw new Error(`It has to load ${formatBytes(bytes)} by now, more than you said yes to. Look again.`);
     }
-
-    return bytes;
 }
 
 /** Loads what is missing and learns. The recording stays where it is and is not copied into our folders. */
@@ -292,4 +254,43 @@ export async function learnOwnVoice(input: LearnOwnVoice): Promise<LearnedVoice>
     } finally {
         rmSync(unnamed, { recursive: true, force: true });
     }
+}
+
+/** A way that is ready to be learned: its driver, and the bytes that it still has to load. */
+export interface WantedWay {
+    way: OwnVoiceWay;
+    learner: VoiceLearner;
+    loadsBytes: number;
+}
+
+export interface LearnedWays {
+    voices: LearnedVoice[];
+    failed: { way: OwnVoiceWay; why: string }[];
+}
+
+/** One voice for each way. One way that fails takes nothing from the others. */
+export async function learnEachWay({
+    wanted,
+    among,
+    name,
+    signal,
+    ...rest
+}: Pick<LearnOwnVoice, "recording" | "name" | "language" | "consent" | "signal" | "progress"> & {
+    wanted: readonly WantedWay[];
+    /** All the ways that he chose, for the names. */
+    among: readonly OwnVoiceWay[];
+}): Promise<LearnedWays> {
+    const [voices, failed]: [LearnedWays["voices"], LearnedWays["failed"]] = [[], []];
+
+    for (const { way, learner, loadsBytes } of wanted) {
+        try {
+            const voice = { ...rest, name: voiceNameOf({ name, way, among }), way, learner, loadsBytes, signal };
+            voices.push(await learnOwnVoice(voice));
+        } catch (error) {
+            signal?.throwIfAborted();
+            failed.push({ way, why: error instanceof Error ? error.message : String(error) });
+        }
+    }
+
+    return { voices, failed };
 }

@@ -6,7 +6,9 @@ import { runVideoCommand } from "@genesiscz/utils/video/process";
 import type { RecordingLimits } from "./types";
 
 export const RECORDING_RATE = 44_100;
-const LIMITS: RecordingLimits = { min: 5, max: 30, best: "15 to 30 s" };
+/** The shortest speech that a voice of this Mac is learned from. */
+export const SPEECH_AT_LEAST_SEC = 5;
+const LIMITS: RecordingLimits = { min: SPEECH_AT_LEAST_SEC, max: 30, best: "15 to 30 s" };
 /** A recording that starts later than this is refused as one with nobody speaking. */
 const READ_AT_MOST_SEC = 600;
 const READ_TIMEOUT_MS = 120_000;

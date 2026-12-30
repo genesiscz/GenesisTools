@@ -3,7 +3,11 @@ import { dirname, join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { atomicWriteFileSync, Storage } from "@genesiscz/utils/storage/storage.ts";
 
-export type SayProvider = "macos" | "xai" | "openai" | "elevenlabs";
+/** "zonos3" speaks with a voice that was learned on this Mac. */
+export type SayProvider = "macos" | "xai" | "openai" | "elevenlabs" | "zonos3";
+
+/** They speak on this Mac: no key, no price. */
+export const LOCAL_PROVIDERS: ReadonlySet<SayProvider> = new Set(["macos", "zonos3"]);
 
 export interface SayAppConfig {
     name: string;

@@ -244,14 +244,15 @@ export function clipsVoiceModelCommand(): string {
     return toolCommand("clips studio voice-model");
 }
 
-export function clipsVoiceListCommand(): string {
-    return toolCommand("clips studio voice list");
+/** The voices that were learned from a recording. */
+export function voiceListCommand(): string {
+    return toolCommand("say voice list");
 }
 
-export function clipsVoiceForgetCommand(id: string): string {
-    return toolCommand("clips", "studio", "voice", "forget", id, "--yes");
+export function voiceForgetCommand(id: string): string {
+    return toolCommand("say", "voice", "forget", id, "--yes");
 }
 
-export function clipsVoiceFilesCommand(): string {
-    return toolCommand("clips studio voice files --remove --yes");
+export function voiceFilesCommand(): string {
+    return toolCommand("say voice files --remove --yes");
 }

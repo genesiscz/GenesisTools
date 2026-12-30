@@ -49,6 +49,8 @@ export interface Zonos3ServerOptions {
 export interface Zonos3Server {
     /** A WAV file. */
     generate(body: Record<string, unknown>): Promise<Uint8Array>;
+    /** Starts the program and loads the model, for a sentence that comes soon. */
+    warm(): void;
     /** Null when nothing runs. */
     address(): { url: string; token: string; pid: number } | null;
     stop(): Promise<void>;
@@ -165,15 +167,30 @@ export function createZonos3Server(options: Zonos3ServerOptions): Zonos3Server {
         return starting;
     };
 
+    /** While one of these runs the server stays, and after the last one it stays for the quiet time. */
+    const using = async <T>(work: (server: Running) => Promise<T>): Promise<T> => {
+        clearTimeout(idle);
+        busy++;
+
+        try {
+            return await work(await ready());
+        } finally {
+            busy--;
+
+            if (busy === 0) {
+                idle = setTimeout(() => void stop(), idleMs);
+                idle.unref();
+            }
+        }
+    };
+
     return {
         address: () => (running ? { url: running.url, token: running.token, pid: running.proc.pid } : null),
         stop,
-        async generate(body) {
-            clearTimeout(idle);
-            busy++;
-
-            try {
-                const server = await ready();
+        // The sentence that comes next says why the program did not start.
+        warm: () => void using(async () => undefined).catch(() => undefined),
+        generate: (body) =>
+            using(async (server) => {
                 const response = await fetch(`${server.url}/v2/generate`, {
                     method: "POST",
                     headers: { Authorization: `Bearer ${server.token}`, "Content-Type": "application/json" },
@@ -187,14 +204,6 @@ export function createZonos3Server(options: Zonos3ServerOptions): Zonos3Server {
                 }
 
                 return new Uint8Array(await response.arrayBuffer());
-            } finally {
-                busy--;
-
-                if (busy === 0) {
-                    idle = setTimeout(() => void stop(), idleMs);
-                    idle.unref();
-                }
-            }
-        },
+            }),
     };
 }

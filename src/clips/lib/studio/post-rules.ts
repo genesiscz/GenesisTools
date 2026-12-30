@@ -1,7 +1,7 @@
 import type { MediaOffer, VoiceTerms } from "@genesiscz/utils/ai/catalog/media/types";
+import { learnedVoice, voiceLabel } from "@genesiscz/utils/ai/voices/own-voice";
 import { hasEnded } from "@genesiscz/utils/ai/voices/store";
 import { hasYes, passagesOf, standingSources } from "./check";
-import { learnedVoice, voiceLabel } from "./own-voice";
 import { factsUsedBy } from "./proof";
 import { scriptKey } from "./script-key";
 import { picturesOf } from "./shots";

@@ -4,10 +4,6 @@ import { finishOrder } from "@genesiscz/utils/ai/media/make";
 import { billItem, type MediaOrder, type OrderState } from "@genesiscz/utils/ai/media/order";
 import { endYes, giveYes, stopOrder } from "@genesiscz/utils/ai/media/person";
 import { readOrder } from "@genesiscz/utils/ai/media/store";
-import { assertPersonConsent, personConsent } from "@genesiscz/utils/ai/voices/consent";
-import { forgetVoice } from "@genesiscz/utils/ai/voices/learn";
-import { voiceLearner } from "@genesiscz/utils/ai/voices/learners";
-import { getLearnedVoice } from "@genesiscz/utils/ai/voices/store";
 import { logger } from "@genesiscz/utils/logger";
 import { RpcError } from "@genesiscz/utils/rpc/errors";
 import { z } from "zod";
@@ -21,16 +17,6 @@ import { freeParts, needOf, nextTake } from "../studio/make";
 import { billOf, type Need, type OrderDoor, UNTIL, type Until } from "../studio/needs";
 import { endGoneOrders, GONE, isWanted, placeOf } from "../studio/orders";
 import { needRow, studioDetail } from "../studio/overview";
-import {
-    type LearnerOf,
-    learnerOfWay,
-    learnKey,
-    learnOwnVoice,
-    mayLearn,
-    ownVoiceLanguage,
-    ownVoiceState,
-    removeLearningFiles,
-} from "../studio/own-voice";
 import { acceptExtras, giveVerdict, pickTake, type ScriptChange, setScript } from "../studio/script";
 import { addFact, addSource, type LoadPage, loadPage } from "../studio/sources";
 import { stillOfShot } from "../studio/stills";
@@ -39,10 +25,9 @@ import type { StudioVideo } from "../studio/types";
 import { downloadOf, offersWithModel } from "../studio/voice-model";
 import { studioVoices } from "../studio/voices";
 import type { HandlerContext } from "./handlers";
-import { isOpen, type SavedJob } from "./job-store";
+import type { SavedJob } from "./job-store";
 import type { JobQueue } from "./jobs";
 import { type Changed, CLIPS_ERRORS } from "./protocol";
-import type { learnVoiceParams } from "./studio-protocol";
 
 const { log } = logger.scoped("clips-service");
 
@@ -52,10 +37,8 @@ export interface StudioDeps {
     loadPage: LoadPage;
     /** The model of a voice that has to be on this Mac first. */
     download: typeof downloadOf;
-    /** What learns a voice from a recording. */
-    learner: LearnerOf;
 }
-export const LIVE_STUDIO: StudioDeps = { openDoor, loadPage, download: downloadOf, learner: voiceLearner };
+export const LIVE_STUDIO: StudioDeps = { openDoor, loadPage, download: downloadOf };
 
 async function answered<T>(work: () => Promise<T>): Promise<T> {
     try {
@@ -88,7 +71,6 @@ const partParams = z
 const orderParams = z.object({ videoId: z.string(), orderId: z.string(), beside: z.literal(true) }).strict();
 const buildParams = z.object({ videoId: z.string(), confirmed: z.boolean(), reviewed: z.string().optional() }).strict();
 const voiceParams = z.object({ provider: z.string(), model: z.string() }).strict();
-type LearnParams = z.infer<typeof learnVoiceParams>;
 
 async function makePart(
     asked: z.infer<typeof partParams> | z.infer<typeof orderParams>,
@@ -358,60 +340,6 @@ export function studioHandlers({
                     by: by(),
                 });
                 return { jobId: job.id };
-            }),
-        "studio.ownVoice": () => answered(() => ownVoiceState(deps.learner)),
-        "studio.learnVoice": (params: LearnParams, { by }: HandlerContext) =>
-            answered(async () => {
-                const actor = by();
-                // The gate before this handler refused everybody but a person in the window.
-                const agent = actor.kind === "agent" ? (actor.name ?? "an agent") : null;
-                const consent = personConsent({ kind: params.consent, sendsTo: params.sendsTo, agent });
-                const { recording, name, way, loadsBytes } = params;
-                const language = ownVoiceLanguage(params.language);
-                const learner = learnerOfWay(way, deps.learner);
-                assertPersonConsent(consent, learner.sendsTo);
-                await mayLearn({ recording, way, loadsBytes, learner });
-                const job = jobs.add({
-                    kind: "voice.learn",
-                    key: `voice.learn:${learnKey(recording, way)}`,
-                    label: `Making the voice ${name}`,
-                    target: { url: name },
-                    by: actor,
-                    // The path of the recording lives in this process only, and ends with the job.
-                    run: async ({ signal, progress }) => {
-                        const voice = await learnOwnVoice({
-                            recording,
-                            name,
-                            language,
-                            way,
-                            consent,
-                            loadsBytes,
-                            signal,
-                            progress,
-                            learner,
-                        });
-                        changed({ what: "studio", id: null });
-                        const rows = await studioVoices({ language, find: deps.download });
-                        return { voice: rows.find((row) => row.learned?.id === voice.id) };
-                    },
-                });
-                return { jobId: job.id };
-            }),
-        "studio.forgetVoice": ({ id }: { id: string; confirmed: true }) =>
-            answered(async () => {
-                await forgetVoice(id, deps.learner(getLearnedVoice(id).provider));
-                changed({ what: "studio", id: null });
-                return {};
-            }),
-        "studio.removeLearningFiles": (_: { confirmed: true }) =>
-            answered(async () => {
-                if (jobs.list().some((job) => job.kind === "voice.learn" && isOpen({ job }))) {
-                    throw new Error("A voice is being made with these files. Wait until it is ready, or stop it.");
-                }
-
-                await removeLearningFiles(deps.learner);
-                changed({ what: "studio", id: null });
-                return {};
             }),
         "studio.again": (
             { videoId, scene, part }: { videoId: string; scene: string; part: string },

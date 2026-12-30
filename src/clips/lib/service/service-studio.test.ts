@@ -6,7 +6,6 @@ import { formatOfAspect } from "@genesiscz/utils/recording-editor/formats";
 import { projectPathFor, readProject, wholeProject, writeProject } from "@genesiscz/utils/recording-editor/project";
 import { readClip, saveClip } from "../clip";
 import { saveFacts } from "../facts";
-import { recordingFile } from "../studio/test-voice";
 import { factsWith, SOURCE } from "../test-facts";
 import { ONLY_STUDIO_METHODS, SHARED_METHODS } from "./__fixtures__/clips-service-methods";
 import { closeClipsWorld, openClipsWorld } from "./__fixtures__/clips-service-world";
@@ -306,28 +305,6 @@ describe("the clips service on its socket: the subjects that stand alone", () =>
             const load = await call("studio.loadVoice", loading);
             expect((await settled(load.jobId)).state).toBe("done");
             expect((await call("studio.voices", { language: "cs" })).voices[0].missing).toBeNull();
-
-            const { ways } = await call("studio.ownVoice", {});
-            const recording = recordingFile(join(folder, "his-recording.wav"), 12);
-            const learned = await call("studio.learnVoice", {
-                recording,
-                name: "Alice",
-                language: "cs",
-                way: ways[0].id,
-                consent: "own-voice",
-                loadsBytes: ways[0].missing?.bytes ?? 0,
-                confirmed: true,
-            });
-            const made = await settled(learned.jobId);
-            expect(made.state).toBe("done");
-            expect(made.result?.voice).toMatchObject({ title: "Alice, ZONOS3-Mini", group: "own" });
-            expect((await call("studio.ownVoice", {})).learningFiles?.size).toBe("42.9 MB");
-            await call("studio.removeLearningFiles", { confirmed: true });
-            expect((await call("studio.ownVoice", {})).learningFiles).toBeNull();
-            await call("studio.forgetVoice", { id: made.result?.voice?.voice.name ?? "", confirmed: true });
-            expect((await call("studio.voices", { language: "cs" })).voices.map(({ group }) => group)).not.toContain(
-                "own"
-            );
         };
         await studioOverTheSocket();
 
@@ -467,10 +444,6 @@ describe("the clips service on its socket: the subjects that stand alone", () =>
         expect(spend.limitUsd).toBe(0);
         await expect(call("who.set", { job: "words", choice: null })).rejects.toThrow("Somebody has to do this");
         expect((await call("who.limit", { usd: 2, confirmed: true })).spend.limitUsd).toBe(2);
-        const service = { provider: "elevenlabs" as const, on: true };
-        expect((await call("who.voiceService", service)).voiceServices).toMatchObject([
-            { provider: "elevenlabs", site: "elevenlabs.io", on: true },
-        ]);
         expect((await call("disk.get", {})).streamers.map(({ streamer }) => streamer)).toContain("streamer-a");
         await expect(call("clip.add", { url: "https://kick.com/streamer-a" })).rejects.toThrow("This is a channel");
         rmSync(clip.movie);

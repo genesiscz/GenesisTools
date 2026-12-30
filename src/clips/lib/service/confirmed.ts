@@ -41,18 +41,11 @@ const CONFIRMED_BY_PERSON: Partial<Record<ClipsMethod, (params: Record<string, u
     "studio.yes": () => true,
     // Some hundred megabytes on his disk and his network.
     "studio.loadVoice": (params) => params.confirmed === true,
-    // Whose voice it is and that a program may learn it, and the end of such a voice.
-    "studio.learnVoice": (params) => params.confirmed === true,
-    "studio.forgetVoice": (params) => params.confirmed === true,
-    // The next voice would load up to 5 GB again.
-    "studio.removeLearningFiles": (params) => params.confirmed === true,
     "studio.verdict": () => true,
     "studio.accept": () => true,
     // Who does a kind of work when that costs something, and how much the app may spend.
     "who.set": (params) => params.confirmed === true,
     "who.limit": () => true,
-    // A recording of a person may then be sent to that service.
-    "who.voiceService": () => true,
     "studio.build": (params) => params.confirmed === true,
     "compilation.build": (params) => params.confirmed === true,
     "compilation.export": (params) => params.confirmed === true,
@@ -69,7 +62,6 @@ const ONLY_THE_WINDOW: ReadonlySet<string> = new Set<ClipsMethod>([
     "recording.read",
     "studio.yes",
     "studio.loadVoice",
-    "studio.learnVoice",
     "studio.build",
     "who.set",
     "who.limit",

@@ -88,6 +88,7 @@ Troubleshooting for the paths that ignore it.
 | `tools say logs` | The last calls as a table. Flags in "Call log" below |
 | `tools say stats [--since <when>] [--json]` | Call statistics |
 | `tools say config` | The interactive profile manager. Needs a terminal |
+| `tools say voice …` | Voices that you learned from a recording. See "A voice of your own" below |
 
 `tools say models` lists what the AI layer can download, with `tools ai models download <id>` as the next step.
 `tools say` itself speaks only through the providers above.
@@ -188,6 +189,36 @@ Some fields matter only to some providers. Storing them on a profile that does n
   falls back to macOS, or fails with `--no-fallback`.
 - **No usable key**: the speaker prints `[say] <provider> has no usable key, falling back to macos.` and speaks with
   macOS. With `--no-fallback` it prints `[say] <provider> has no usable key.` and exits 1.
+
+### A voice of your own
+
+`tools say` can speak with a voice that was learned from 20 to 30 seconds of speech. The Voices window records you, or
+takes a file, and has the voices, the ways to learn and the profiles that speak with them. The terminal does the same:
+
+```bash
+tools say voice open                                 # the Voices window
+tools say voice learn                                # records you, then asks for the name, the language and the ways
+tools say voice learn <recording> --name "My voice"  # from a file; asks whose voice it is, and what it has to load
+tools say voice learn <recording> --name Alice --written-consent --way fingerprint,codes
+tools say voice list                                 # the voices, with their ids
+tools say voice use Alice --app claude               # the profile speaks with it; --back gives its earlier voice again
+tools say "Hello" --voice Alice                      # one time
+tools say voice forget <id>                          # to the trash, so it can be undone for a while
+tools say voice files --remove                       # what only learning needs; your voices stay and speak
+tools say voice service elevenlabs --on              # a second place that can learn, off until you turn it on
+```
+
+- **Only a person can learn a voice**, and only their own or one with a written consent. An agent is refused.
+- **It happens on this Mac**, with ZONOS3-Mini. The recording is not kept and not copied, and its path stands in no log.
+  `fingerprint` (43 MB) takes the sound of the voice. `codes` (5.2 GB, which can go again afterwards) takes it as it
+  speaks in the recording. Both at once make two voices, so you can compare them.
+- **The language is found for each text**: Czech, Slovak or English. A text in another language is spoken as the language
+  of the recording. `--language` says it instead. The `language` of the profile belongs to its earlier voice.
+- **When it cannot speak**, macOS says the text, unless `--no-fallback` is set. A voice that you forget gives each
+  profile its earlier voice back.
+- **ElevenLabs** sends the recording to elevenlabs.io once, after a question that names the site. The voice is kept there
+  and takes a place of your plan, and each sentence is paid. `voice forget` deletes it there for good.
+- The program that learns and speaks is built once on the Mac that uses it: `scripts/native/zonos3-build.sh`.
 
 ### Text overrides
 

@@ -6,10 +6,10 @@ import { admitNow } from "@genesiscz/utils/ai/media/gate";
 import { costsOf, makeMedia, THIS_MAC } from "@genesiscz/utils/ai/media/make";
 import { listOrders } from "@genesiscz/utils/ai/media/store";
 import { providerPlugin } from "@genesiscz/utils/ai/providers/registry";
-import { clipsVoiceListCommand } from "@genesiscz/utils/genesis-tools/tools/system";
+import { blockedLearners, learnedVoiceProblem } from "@genesiscz/utils/ai/voices/own-voice";
+import { voiceListCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import { contentOf } from "./made-files";
 import type { OrderDoor } from "./needs";
-import { blockedLearners, learnedVoiceProblem } from "./own-voice";
 import { missingModel } from "./voice-model";
 
 /** Whether a made file is still there, with the bytes that were made. */
@@ -45,7 +45,7 @@ export async function openDoor(): Promise<OrderDoor> {
         },
         unusable: (maker) => {
             const say = learnedVoiceProblem(maker, blocked);
-            return say ? { say, inTerminal: `${say} The voices of this Mac: ${clipsVoiceListCommand()}` } : null;
+            return say ? { say, inTerminal: `${say} The voices of this Mac: ${voiceListCommand()}` } : null;
         },
         make: (wish, signal) => makeMedia(wish, { app: "clips", signal }),
     };

@@ -29,7 +29,12 @@ export interface Zonos3Take {
 
 export interface Zonos3Engine {
     voices(): LearnedVoice[];
-    speak(input: { text: string; voice?: string; language?: string }): Promise<Zonos3Take>;
+    /** `language` can be worked out from the language of the voice. Without one it is that language. */
+    speak(input: {
+        text: string;
+        voice?: string;
+        language?: string | ((own: string) => Promise<string>);
+    }): Promise<Zonos3Take>;
     present(): boolean;
     server: () => Zonos3Server | null;
     stop(): Promise<void>;
@@ -111,15 +116,23 @@ export function createZonos3Engine({
                 throw new Error(`The voice "${voice.name}" was learned by ${voice.provider}, not by ZONOS3-Mini.`);
             }
 
-            const short = (language ?? voice.language).split("-")[0];
+            const speaker = speakerOf(voice);
+            const running = serverNow();
+            let asked = language ?? voice.language;
+
+            if (typeof asked === "function") {
+                // The model loads in the time that this question takes.
+                running.warm();
+                asked = await asked(voice.language);
+            }
+
+            const short = asked.split("-")[0];
             const code = LANGUAGES.get(short);
 
             if (!code) {
                 throw new Error(`ZONOS3-Mini speaks ${[...LANGUAGES.keys()].join(", ")} here, not ${short}.`);
             }
 
-            const speaker = speakerOf(voice);
-            const running = serverNow();
             let best: { wav: Uint8Array; fault: number; seconds: number } | undefined;
 
             for (let seed = 1; seed <= 1 + RETAKES; seed++) {

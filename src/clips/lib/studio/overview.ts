@@ -1,12 +1,12 @@
 import { heldBeside } from "@genesiscz/utils/ai/media/gate";
 import { listOrders, readLimit } from "@genesiscz/utils/ai/media/store";
+import { voiceLabel } from "@genesiscz/utils/ai/voices/own-voice";
 import { z } from "zod";
 import { clipIdOf, movieOf } from "./build";
 import { checkVideo, videoNeeds } from "./check";
 import { SEEN } from "./evidence";
 import { extrasNow, isAccepted } from "./extras";
 import { billOf, NEED_STATES, type Need, type OrderDoor, type Until } from "./needs";
-import { voiceLabel } from "./own-voice";
 import { creditsOf, madeByAiOf, movieState, postFaults } from "./post-rules";
 import { type StudioVideo, studioVideoSchema } from "./types";
 

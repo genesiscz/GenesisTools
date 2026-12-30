@@ -33,7 +33,6 @@ const JOB_FAILED: Readonly<Record<JobKind, string>> = {
     "studio.write": "The script could not be written.",
     "studio.judge": "The sentences could not be read against their pages.",
     "voice.load": "The voice model could not be loaded.",
-    "voice.learn": "The voice could not be made.",
     "compilation.build": "The clips could not be put together.",
     "compilation.export": "The finished video could not be made.",
     "publisher.connect": "The account could not be connected.",

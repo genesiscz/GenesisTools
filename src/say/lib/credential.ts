@@ -3,7 +3,7 @@ import { isGateOnly } from "@genesiscz/utils/ai/config/selectors";
 import { resolveProviderApiKey } from "@genesiscz/utils/ai/providers/resolve";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
-import type { SayProvider } from "@genesiscz/utils/macos/SayConfigManager";
+import { LOCAL_PROVIDERS, type SayProvider } from "@genesiscz/utils/macos/SayConfigManager";
 import { withVaultPurpose } from "@genesiscz/utils/security/vault-purpose";
 
 export type SayCredentialCheck =
@@ -28,7 +28,7 @@ export async function checkSayCredential(args: {
 }): Promise<SayCredentialCheck> {
     const { provider, fallback } = args;
 
-    if (provider === "macos") {
+    if (LOCAL_PROVIDERS.has(provider)) {
         return { kind: "ok" };
     }
 

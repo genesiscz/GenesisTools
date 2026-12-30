@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { usdText } from "@genesiscz/utils/ai/media/order";
+import { registerVoiceCommands } from "@genesiscz/utils/ai/voices/commands";
 import { isInteractive, suggestEnumFlag } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
@@ -24,7 +25,7 @@ import { listSeries, listVideos, newVideo, readVideo } from "../lib/studio/store
 import { LICENCES } from "../lib/studio/types";
 import { askEverything } from "./studio-ask";
 import { checkLines, videoLines } from "./studio-lines";
-import { registerOwnVoice, registerVoiceModel } from "./studio-voice";
+import { registerVoiceModel } from "./studio-voice";
 import { registerWriter } from "./studio-writer";
 
 interface JsonFlag {
@@ -428,5 +429,5 @@ export function registerStudioCommand(program: Command): void {
     registerWriter(studio);
     registerMaking(studio);
     registerVoiceModel(studio);
-    registerOwnVoice(studio);
+    registerVoiceCommands(studio);
 }

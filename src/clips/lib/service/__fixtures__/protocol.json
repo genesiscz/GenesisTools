@@ -17193,72 +17193,17 @@
                         "title": "Woman, Supertonic 3",
                         "group": "post",
                         "note": "A post says that the voice is made by AI.",
-                        "missing": { "bytes": 398960003, "size": "380.5 MB", "model": "Supertonic 3" },
-                        "learned": null
+                        "missing": { "bytes": 398960003, "size": "380.5 MB", "model": "Supertonic 3" }
                     },
                     {
                         "voice": { "accountId": "this-mac", "provider": "supertonic", "model": "supertonic-3", "name": "M1" },
                         "title": "Man, Supertonic 3",
                         "group": "post",
                         "note": "A post says that the voice is made by AI.",
-                        "missing": null,
-                        "learned": null
+                        "missing": null
                     }
                 ]
             }
-        },
-        "studio.ownVoice": {
-            "params": {},
-            "result": {
-                "ways": [
-                    {
-                        "id": "fingerprint",
-                        "title": "Quick: the sound of the voice",
-                        "note": null,
-                        "hint": "20 to 30 seconds in a quiet room, without music. The recording is not kept.",
-                        "sendsTo": null,
-                        "missing": { "bytes": 45385728, "size": "43.3 MB" },
-                        "why": null
-                    },
-                    {
-                        "id": "codes",
-                        "title": "Exact: the voice as it speaks in the recording",
-                        "note": "The files can go again afterwards.",
-                        "hint": "20 to 30 seconds in a quiet room, without music. The recording is not kept.",
-                        "sendsTo": null,
-                        "missing": { "bytes": 5583346368, "size": "5.2 GB" },
-                        "why": null
-                    }
-                ],
-                "learningFiles": { "bytes": 45385728, "size": "43.3 MB" }
-            }
-        },
-        "studio.removeLearningFiles": {
-            "params": {
-                "confirmed": true
-            },
-            "result": {}
-        },
-        "studio.learnVoice": {
-            "params": {
-                "recording": "/invented/recording.wav",
-                "name": "Alice",
-                "language": "cs",
-                "way": "fingerprint",
-                "consent": "own-voice",
-                "loadsBytes": 45385728,
-                "confirmed": true
-            },
-            "result": {
-                "jobId": "job-6"
-            }
-        },
-        "studio.forgetVoice": {
-            "params": {
-                "id": "alice-0a1b2c",
-                "confirmed": true
-            },
-            "result": {}
         },
         "studio.loadVoice": {
             "params": {

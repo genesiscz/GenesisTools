@@ -1,6 +1,7 @@
 import type { AITask, AITextToSpeechProvider, TTSOptions, TTSResult, TTSVoice } from "@genesiscz/utils/ai/types";
 import type { AIProviderType } from "@genesiscz/utils/config/ai.types";
 import { type Zonos3Engine, zonos3 } from "../local/runtimes/zonos3/engine";
+import { spokenLanguage } from "../voices/spoken-language";
 
 /** Speaks with a voice that was learned on this Mac, by ZONOS3-Mini. It answers WAV, whatever format was asked. */
 export class AIZonos3TextToSpeechProvider implements AITextToSpeechProvider {
@@ -17,8 +18,8 @@ export class AIZonos3TextToSpeechProvider implements AITextToSpeechProvider {
     }
 
     async synthesize(text: string, options?: TTSOptions): Promise<TTSResult> {
-        // A learned voice has a language, so "auto" is that one.
-        const language = options?.language === "auto" ? undefined : options?.language;
+        const asked = options?.language;
+        const language = asked === "auto" ? (own: string) => spokenLanguage(text, own) : asked;
         const { wav, note } = await this.engine.speak({ text, voice: options?.voice, language });
         return { audio: Buffer.from(wav), contentType: "audio/wav", ...(note ? { note } : {}) };
     }

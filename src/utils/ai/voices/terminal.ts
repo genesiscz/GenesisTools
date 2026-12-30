@@ -1,37 +1,33 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PcmCaptureError } from "@genesiscz/utils/ai/stt/capture/pcm-source";
+import { installedMicLauncher, PcmCaptureError } from "@genesiscz/utils/ai/stt/capture/pcm-source";
 import { recordPcmClip } from "@genesiscz/utils/ai/voice/record";
-import { personConsent } from "@genesiscz/utils/ai/voices/consent";
-import { voiceLearner } from "@genesiscz/utils/ai/voices/learners";
-import { prepareRecording, RECORDING_RATE } from "@genesiscz/utils/ai/voices/recording";
-import type { LearnedVoice, VoiceLearner } from "@genesiscz/utils/ai/voices/types";
 import { playBuffer } from "@genesiscz/utils/audio/playback";
 import { wavOfPcm16 } from "@genesiscz/utils/audio/wav";
 import { agentHere } from "@genesiscz/utils/cli/person";
 import { formatBytes, formatTimecode } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
-import { installedGenesisAppLauncher } from "@genesiscz/utils/macos/genesis-app";
 import { capsuleLevelFromRms } from "@genesiscz/utils/macos/voice-capsule";
 import * as p from "@genesiscz/utils/prompts/p";
 import { type EnterOrLeave, enterOrLeave } from "@genesiscz/utils/terminal/keys";
+import { personConsent } from "./consent";
+import { voiceLearner } from "./learners";
 import {
+    type LearnedWays,
     type LearnerOf,
+    learnEachWay,
     learnerOfWay,
-    learnOwnVoice,
     mayLearn,
     mayUseWay,
-    OWN_VOICE_LANGUAGES,
-    OWN_VOICE_WAYS,
-    type OwnVoiceWay,
     ownVoiceState,
-    voiceNameOf,
-} from "../lib/studio/own-voice";
+} from "./own-voice";
+import { AT_MOST_SEC, LANGUAGE_NAMES, LONG_ENOUGH_SEC, READ_THIS } from "./reading";
+import { prepareRecording, RECORDING_RATE } from "./recording";
+import { OWN_VOICE_LANGUAGES, OWN_VOICE_WAYS, type OwnVoiceLanguage, type OwnVoiceWay } from "./schemas";
+import type { LearnedVoice, VoiceLearner } from "./types";
 
 /** `voice learn` at the terminal: it records the person when no recording is given, and asks for what is missing. */
-
-type Language = (typeof OWN_VOICE_LANGUAGES)[number];
 
 /** What the person typed after the command. A flag without a value is asked, as one that is not there. */
 export interface LearnFlags {
@@ -41,39 +37,6 @@ export interface LearnFlags {
     writtenConsent?: boolean;
 }
 
-const LANGUAGE_NAMES: Readonly<Record<Language, string>> = { cs: "Czech", sk: "Slovak", en: "English" };
-
-/** About half a minute of speech, for a person who does not know what to say. */
-const READ_THIS: Readonly<Record<Language, readonly string[]>> = {
-    cs: [
-        "Dneska se podíváme na jednu věc, která zní úplně špatně, ale je to pravda.",
-        "Mrak, který vidíš nad hlavou, váží zhruba pět set tun.",
-        "To je asi jako sto slonů. A přesto nespadne. Jak je to možné?",
-        "Kapky jsou tak malé, že je vzduch skoro unese.",
-        "Padají pomaleji, než ty jdeš po schodech.",
-        "Napiš mi do komentářů, jestli bys to uhodl.",
-    ],
-    sk: [
-        "Dnes sa pozrieme na jednu vec, ktorá znie úplne zle, ale je to pravda.",
-        "Mrak, ktorý vidíš nad hlavou, váži zhruba päťsto ton.",
-        "To je asi ako sto slonov. A predsa nespadne. Ako je to možné?",
-        "Kvapky sú také malé, že ich vzduch takmer unesie.",
-        "Padajú pomalšie, než ty ideš po schodoch.",
-        "Napíš mi do komentárov, či by si to uhádol.",
-    ],
-    en: [
-        "Today we look at one thing that sounds completely wrong, and still it is true.",
-        "The cloud above your head weighs about five hundred tonnes.",
-        "That is about a hundred elephants. And it does not fall. How can that be?",
-        "The drops are so small that the air almost carries them.",
-        "They fall more slowly than you walk down the stairs.",
-        "Tell me in the comments if you would have guessed it.",
-    ],
-};
-
-/** The recorder keeps no more, and the driver of this Mac takes no more. */
-const AT_MOST_SEC = 30;
-const LONG_ENOUGH_SEC = 20;
 const BARS = 14;
 /** Below this a microphone gives only its own noise. */
 const HEARD_LEVEL = 0.15;
@@ -87,7 +50,7 @@ export interface VoiceTerminal {
 }
 
 const LIVE_TERMINAL: VoiceTerminal = {
-    record: recordPcmClip,
+    record: (ask) => recordPcmClip({ ...ask, micLauncher: installedMicLauncher() }),
     key: enterOrLeave,
     play: (file) => playBuffer(readFileSync(file), "audio/wav", { wait: true }),
     show: (text) => out.printErr(text),
@@ -127,7 +90,6 @@ async function takeOne({
     try {
         await terminal.record({
             output: pcm,
-            micLauncher: installedGenesisAppLauncher() ?? undefined,
             sampleRateHz: RECORDING_RATE,
             maxDurationMs: AT_MOST_SEC * 1000,
             signal: signal ? AbortSignal.any([signal, left.signal]) : left.signal,
@@ -175,7 +137,7 @@ export async function recordAtTerminal({
     terminal = LIVE_TERMINAL,
 }: {
     folder: string;
-    language: Language;
+    language: OwnVoiceLanguage;
     hint: string;
     signal?: AbortSignal;
     terminal?: VoiceTerminal;
@@ -279,7 +241,7 @@ function newLines(say: (line: string) => void): (share: number | null, words: st
 export interface LearnWays {
     recording: string;
     name: string;
-    language: Language;
+    language: OwnVoiceLanguage;
     ways: readonly OwnVoiceWay[];
     /** All the ways that he chose, for the names. Absent: `ways`. */
     among?: readonly OwnVoiceWay[];
@@ -307,10 +269,9 @@ export async function learnInTerminal({
     learnerOf = voiceLearner,
     signal,
     say = (line: string) => out.log.info(line),
-}: LearnWays): Promise<{ voices: LearnedVoice[]; failed: { way: OwnVoiceWay; why: string }[] }> {
+}: LearnWays): Promise<LearnedWays> {
     const kind = writtenConsent ? "written-consent" : "own-voice";
-    const voices: LearnedVoice[] = [];
-    const failed: { way: OwnVoiceWay; why: string }[] = [];
+    const [voices, failed]: [LearnedWays["voices"], LearnedWays["failed"]] = [[], []];
     // Refused before the question, so an agent never reads it as something to answer.
     const wanted = await Promise.all(
         ways.map(async (way) => {
@@ -330,27 +291,18 @@ export async function learnInTerminal({
 
         const consent = personConsent({ kind, sendsTo, agent });
 
-        for (const { way, learner, loadsBytes } of group) {
-            try {
-                voices.push(
-                    await learnOwnVoice({
-                        recording,
-                        name: voiceNameOf({ name, way, among }),
-                        language,
-                        way,
-                        consent,
-                        loadsBytes,
-                        signal,
-                        learner,
-                        progress: newLines(say),
-                    })
-                );
-            } catch (error) {
-                signal?.throwIfAborted();
-                // One way that fails takes nothing from the others.
-                failed.push({ way, why: error instanceof Error ? error.message : String(error) });
-            }
-        }
+        const learned = await learnEachWay({
+            recording,
+            name,
+            language,
+            wanted: group,
+            among,
+            consent,
+            signal,
+            progress: newLines(say),
+        });
+        voices.push(...learned.voices);
+        failed.push(...learned.failed);
     }
 
     return { voices, failed };
@@ -361,9 +313,9 @@ async function askMissing({
     flags,
     learnerOf,
 }: {
-    flags: { name: string; language: Language | null; ways: OwnVoiceWay[] | null };
+    flags: { name: string; language: OwnVoiceLanguage | null; ways: OwnVoiceWay[] | null };
     learnerOf: LearnerOf;
-}): Promise<{ name: string; language: Language; ways: OwnVoiceWay[] } | null> {
+}): Promise<{ name: string; language: OwnVoiceLanguage; ways: OwnVoiceWay[] } | null> {
     const name =
         flags.name ||
         (await p.text({

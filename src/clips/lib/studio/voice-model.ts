@@ -53,14 +53,3 @@ export function missingModel(offer: MediaOffer, find: typeof downloadOf = downlo
     const say = `The voice model ${offer.title} is not on this Mac yet. It is ${size}.`;
     return { bytes, size, say, inTerminal: `${say} Load it with: ${clipsVoiceModelCommand()}` };
 }
-
-/**
- * Who says yes to a download. An agent and a program need the flag, which an agent gives only after the person said yes.
- */
-export function downloadAnswer({ yes, isAgent, isTty }: { yes: boolean; isAgent: boolean; isTty: boolean }) {
-    if (yes) {
-        return "load" as const;
-    }
-
-    return isAgent || !isTty ? ("refuse" as const) : ("ask" as const);
-}

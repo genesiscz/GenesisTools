@@ -12,6 +12,7 @@ import { AIZonos3TextToSpeechProvider } from "../../../providers/AIZonos3TextToS
 import { personConsent } from "../../../voices/consent";
 import { forgetVoice, learnVoice } from "../../../voices/learn";
 import { prepareRecording, RECORDING_RATE } from "../../../voices/recording";
+import { spokenLanguage } from "../../../voices/spoken-language";
 import { getLearnedVoice, voiceDir, voicesDir } from "../../../voices/store";
 import { FAKE_SETS, fakeStore } from "./__fixtures__/fake-store";
 import { createZonos3Engine } from "./engine";
@@ -91,11 +92,48 @@ describe("a learned voice", () => {
         await expect(prepareRecording({ path: recording(8), into: scratch(), signal })).rejects.toThrow("stopped");
     });
 
-    test("speaks its own language when nobody names one", async () => {
+    test("speaks its own language when nobody names one, and a text in the language that was found in it", async () => {
         const voice = await learn();
-        const provider = new AIZonos3TextToSpeechProvider(engine);
-        await provider.synthesize("Ahoj.", { voice: voice.id, language: "auto" });
+        await new AIZonos3TextToSpeechProvider(engine).synthesize("Ahoj.", { voice: voice.id });
         expect(requests().at(-1)?.language).toBe("cs");
+
+        const owners: string[] = [];
+        const found = async (own: string) => {
+            owners.push(own);
+            return "en";
+        };
+        await engine.speak({ text: "The build is green.", voice: voice.id, language: found });
+        expect([requests().at(-1)?.language, owners]).toEqual(["en_us", ["cs"]]);
+
+        // The program was started for a sentence that never came, and it ends after the quiet time too.
+        await engine.stop();
+        await expect(engine.speak({ text: "Hallo.", voice: voice.id, language: async () => "de" })).rejects.toThrow(
+            "not de"
+        );
+        const { pid } = engine.server()?.address() ?? { pid: 0 };
+        expect(pid === 0 || (await gone(pid))).toBe(true);
+    });
+
+    test("an English message is read in English, and a short one of a sibling language by the voice", async () => {
+        const says = (language: string, confidence: number) => async () => ({ language, confidence });
+        const cases: [string, number, string, string][] = [
+            ["en", 0.45, "cs", "en"],
+            ["sk", 0.55, "cs", "cs"],
+            ["sk", 0.99, "cs", "sk"],
+            ["cs", 0.5, "en", "cs"],
+            ["de", 0.99, "sk", "sk"],
+        ];
+
+        for (const [language, confidence, own, want] of cases) {
+            expect([language, own, await spokenLanguage("…", own, says(language, confidence))]).toEqual([
+                language,
+                own,
+                want,
+            ]);
+        }
+
+        const broken = () => Promise.reject(new Error("not on this system"));
+        expect(await spokenLanguage("Hello.", "cs", broken)).toBe("cs");
     });
 
     test("a server that ends by itself leaves nothing that waits for it", async () => {

@@ -8,6 +8,7 @@ import { getProvidersForTask } from "@genesiscz/utils/ai/providers";
 import { ai } from "@genesiscz/utils/ai/tasks/facade";
 import { Synthesizer } from "@genesiscz/utils/ai/tasks/Synthesizer";
 import type { AIProviderType } from "@genesiscz/utils/ai/types.ts";
+import { learnedFor } from "@genesiscz/utils/ai/voices/say-voice";
 import { playBuffer } from "@genesiscz/utils/audio/playback";
 import { launcherConfigArgs } from "@genesiscz/utils/bun/launcher-config";
 import { runTool } from "@genesiscz/utils/cli";
@@ -19,6 +20,7 @@ import { logger, out } from "@genesiscz/utils/logger";
 import {
     DEFAULT_APP_NAME,
     isSettableField,
+    LOCAL_PROVIDERS,
     type SayAppConfig,
     SayConfigManager,
     type SayProvider,
@@ -73,7 +75,10 @@ const program = new Command()
     .description("Text-to-speech with pluggable backends (macOS, xAI Grok, OpenAI). Supports per-app config profiles.")
     .argument("[message...]", "Text to speak (omit to read --file or open the config TUI)")
     .option("--volume <n>", "Volume (0.0-1.0 or 0-100%)", parseFloat)
-    .option("--voice [name]", "Voice id (provider-specific). Pass --voice with no value to list available voices.")
+    .option(
+        "--voice [name]",
+        "Voice id (provider-specific), or the name of a voice that you learned. Pass --voice with no value to list available voices."
+    )
     .option(
         "--rate <n>",
         "Speed: 0..2 multiplier or 0..200%. 0=slowest, 1 (or 100)=default, 2 (or 200)=fastest. Provider speeds are matched to macOS native (~0.81×..1.86×) so the same --rate sounds identical on macOS and xAI.",
@@ -447,6 +452,12 @@ program
 
 registerCallLogCommands(program);
 
+// They load the drivers that learn a voice, so only the calls that need them pay for that: `say voice …` and the help.
+if (process.argv[2] === "voice" || process.argv.some((arg) => arg === "--help" || arg === "-h")) {
+    const { registerVoiceCommands } = await import("@genesiscz/utils/ai/voices/commands");
+    registerVoiceCommands(program);
+}
+
 program
     .command("config")
     .description("Manage per-app TTS profiles (add/edit/delete) interactively")
@@ -581,12 +592,12 @@ async function speakCached(args: SpeakCachedArgs): Promise<{ cacheHit: boolean }
     const outputPath = opts.output ? resolve(opts.output) : undefined;
 
     // Bypass the cache when:
-    //   - provider is macos (local & free)
+    //   - the voice is of this Mac (free), and nothing that a learned voice said stays after it is forgotten
     //   - the user explicitly asked for streaming — caching needs the whole
     //     buffer up front, which would silently negate `--stream` for cloud
     //     providers. Honor the flag instead.
     // `--output` needs a full buffer, so it never takes the stream-only path.
-    if ((provider === "macos" || stream === true) && !outputPath) {
+    if ((LOCAL_PROVIDERS.has(provider) || stream === true) && !outputPath) {
         // Booked once audio arrived (the synthesizer says so), so a stream that fails part-way still counts
         // and a request rejected before any audio (too long, unresolvable provider, HTTP refusal) does not.
         let produced = false;
@@ -608,7 +619,7 @@ async function speakCached(args: SpeakCachedArgs): Promise<{ cacheHit: boolean }
                 },
             });
         } finally {
-            if (produced && provider !== "macos") {
+            if (produced && !LOCAL_PROVIDERS.has(provider)) {
                 await bookUsage(onSynthesized);
             }
         }
@@ -616,8 +627,8 @@ async function speakCached(args: SpeakCachedArgs): Promise<{ cacheHit: boolean }
         return { cacheHit: false };
     }
 
-    // macos + --output, or cloud (with optional cache): need the buffer.
-    if (provider === "macos") {
+    // This Mac + --output, or cloud (with optional cache): need the buffer.
+    if (LOCAL_PROVIDERS.has(provider)) {
         const result = await ai.synthesize(text, {
             provider,
             voice: effective.voice ?? undefined,
@@ -627,7 +638,13 @@ async function speakCached(args: SpeakCachedArgs): Promise<{ cacheHit: boolean }
             model: effective.model ?? undefined,
             apiKey,
         });
-        writeAudioFile(outputPath as string, result.audio, result.contentType);
+
+        if (provider === "macos") {
+            writeAudioFile(outputPath as string, result.audio, result.contentType);
+        } else {
+            await writeVoiceFile(outputPath as string, result, { ...effective, provider });
+        }
+
         return { cacheHit: false };
     }
 
@@ -917,7 +934,7 @@ async function resolveEffective(args: {
         delete profile[f];
     }
 
-    return {
+    const effective: EffectiveSettings = {
         voice: typeof opts.voice === "string" ? opts.voice : (profile.voice ?? null),
         volume: opts.volume != null ? normalizeVolume(opts.volume) : (profile.volume ?? null),
         provider: opts.provider ?? profile.provider ?? null,
@@ -927,6 +944,15 @@ async function resolveEffective(args: {
         language: opts.language ?? profile.language ?? null,
         account: opts.account ?? profile.account ?? null,
     };
+    const learned = learnedFor(effective, { voice: typeof opts.voice === "string", provider: Boolean(opts.provider) });
+
+    if (!learned) {
+        return effective;
+    }
+
+    // The voice of a person knows its provider and its account. What a profile says about another one does not fit it.
+    const { voice, provider, model, account } = learned;
+    return { ...effective, voice, provider, model, account, language: opts.language ?? "auto" };
 }
 
 async function printVoiceList(filter?: SayProvider): Promise<void> {

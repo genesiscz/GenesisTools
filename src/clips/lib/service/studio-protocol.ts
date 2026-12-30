@@ -1,9 +1,7 @@
-import { CONSENT_KINDS } from "@genesiscz/utils/ai/voices/types";
 import { defineMethod } from "@genesiscz/utils/api-descriptor";
 import { z } from "zod";
 import { UNTIL } from "../studio/needs";
 import { needRowSchema, studioDetailSchema } from "../studio/overview";
-import { OWN_VOICE_WAYS, ownVoiceStateSchema } from "../studio/own-voice";
 import { scriptChangeSchema } from "../studio/script";
 import { foundSchema, LICENCES, seriesSchema } from "../studio/types";
 import { studioVoiceSchema } from "../studio/voices";
@@ -13,24 +11,6 @@ import { studioVoiceSchema } from "../studio/voices";
 const id = z.string().min(1);
 const until = z.enum(UNTIL);
 const job = z.object({ jobId: z.string() });
-
-export const learnVoiceParams = z
-    .object({
-        /** The path of the recording. It stands in no log and in no saved job. */
-        recording: z.string().min(1),
-        name: z.string().trim().min(1, "Give the voice a name.").max(60, "Give the voice a shorter name."),
-        /** The language of the video. One that no way speaks is refused in words, not by this shape. */
-        language: z.string().min(2),
-        way: z.enum(OWN_VOICE_WAYS),
-        consent: z.enum(CONSENT_KINDS),
-        /** The site that the window named beside the consent. A way that sends the recording anywhere else is refused. */
-        sendsTo: z.string().min(1).optional(),
-        /** The bytes to load that the person saw. More than that is refused. */
-        loadsBytes: z.number().int().nonnegative(),
-        /** Comes only from a click of a person in the window. */
-        confirmed: z.literal(true),
-    })
-    .strict();
 
 export const studioMethods = [
     defineMethod({
@@ -212,34 +192,6 @@ export const studioMethods = [
         params: z.object({ provider: id, model: id, confirmed: z.literal(true) }).strict(),
         result: job,
         doc: "Loads the model of a voice to this Mac, after a person saw how large it is and said yes. An agent must never send it.",
-        effect: "destructive",
-    }),
-    defineMethod({
-        name: "studio.ownVoice",
-        params: z.object({}).strict(),
-        result: ownVoiceStateSchema,
-        doc: "The ways to learn a voice from a recording: what each one has to load first, where it sends the recording, and why it cannot learn here when that is so. A service is among them only after a person turned it on.",
-        effect: "read",
-    }),
-    defineMethod({
-        name: "studio.learnVoice",
-        params: learnVoiceParams,
-        result: job,
-        doc: "Learns a voice from a recording, after a person said whose voice it is and saw what has to be loaded. The recording is not kept. An agent must never send it.",
-        effect: "destructive",
-    }),
-    defineMethod({
-        name: "studio.forgetVoice",
-        params: z.object({ id, confirmed: z.literal(true) }).strict(),
-        result: z.object({}),
-        doc: "Ends a learned voice (`learned.id` of studio.voices). Its folder goes to the trash of tools rm, so it can be undone for a while; a voice that a service holds is deleted there for good. An agent must never send it.",
-        effect: "destructive",
-    }),
-    defineMethod({
-        name: "studio.removeLearningFiles",
-        params: z.object({ confirmed: z.literal(true) }).strict(),
-        result: z.object({}),
-        doc: "Takes away the files that only learning a voice needs (`learningFiles` of studio.ownVoice), to the trash of tools rm. The learned voices stay and speak, and the next voice loads the files again. It is refused while a voice is made. An agent must never send it.",
         effect: "destructive",
     }),
     defineMethod({
