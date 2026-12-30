@@ -271,12 +271,12 @@ export function apiDoor(client: VitrinkaApiClient, pacing?: PacingOptions): Trac
 export const apiTransport: TrackerTransport<ApiSettings> = {
     settings: apiSettings,
     describe: ({ baseUrl }) => `the API at ${new URL(baseUrl).origin}`,
-    async open({ baseUrl, token }, { pacing, timeoutMs }, pass) {
+    async open({ baseUrl, token }, { pacing, timeoutMs, project }, pass) {
         const secret = await withVaultPurpose(VAULT_PURPOSE, () => resolveSecret(token));
 
         if (secret === undefined || secret === "") {
             throw new Error(
-                `the tracker's API token is not in the vault (${token.path}). Save it with '${toolCommand("work connector api", "tracker", "--base-url", baseUrl)}'.`
+                `the tracker's API token is not in the vault (${token.path}). Save it with '${toolCommand("work connector api", "tracker", ...(project !== undefined ? ["--project", project] : []), "--base-url", baseUrl)}'.`
             );
         }
 

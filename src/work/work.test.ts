@@ -1793,7 +1793,11 @@ describe("the tracker connector", () => {
                     api: { baseUrl, token: { type: "secure", path: "work/connectors/tracker/none" } },
                 },
             };
-            expect(await trackerConnector.reach?.(lost)).toMatchObject({ ok: false });
+            // The refusal names the project of the connector, so its command saves the token where it is missing.
+            expect(await trackerConnector.reach?.(lost)).toMatchObject({
+                ok: false,
+                detail: expect.stringContaining(`--project App --base-url ${baseUrl}`),
+            });
             expect(sent).toHaveLength(1);
         } finally {
             await server.stop(true);

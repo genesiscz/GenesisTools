@@ -787,12 +787,14 @@ export const trackerConnector: Connector<unknown> = {
         const way = wayOf(settings);
 
         try {
-            await way.open({ timeoutMs: CALL_TIMEOUT_MS, pacing: { maxAttempts: 1 }, readOnly: true }, (call) =>
-                call(
-                    "list",
-                    scoped(settings, { kind: "task", project: settings.project, lens: "all", limit: 1 }),
-                    `list one task of ${settings.project}`
-                )
+            await way.open(
+                { timeoutMs: CALL_TIMEOUT_MS, pacing: { maxAttempts: 1 }, readOnly: true, project: ctx.project },
+                (call) =>
+                    call(
+                        "list",
+                        scoped(settings, { kind: "task", project: settings.project, lens: "all", limit: 1 }),
+                        `list one task of ${settings.project}`
+                    )
             );
             return { ok: true, detail: `${way.describe()} answers for the project ${settings.project}` };
         } catch (error) {
@@ -805,6 +807,7 @@ export const trackerConnector: Connector<unknown> = {
         return wayOf(settings).open(
             {
                 timeoutMs: CALL_TIMEOUT_MS,
+                project: ctx.project,
                 ...(ctx.keepAlive !== undefined ? { pacing: { keepAlive: ctx.keepAlive } } : {}),
             },
             async (call) => {
@@ -957,6 +960,8 @@ export const trackerConnector: Connector<unknown> = {
 
     async pull(ask, ctx): Promise<RemoteItem[]> {
         const settings = trackerSettings.parse(ctx.settings);
-        return wayOf(settings).open({ timeoutMs: CALL_TIMEOUT_MS }, (call) => readTasks(call, settings, ask));
+        return wayOf(settings).open({ timeoutMs: CALL_TIMEOUT_MS, project: ctx.project }, (call) =>
+            readTasks(call, settings, ask)
+        );
     },
 };
