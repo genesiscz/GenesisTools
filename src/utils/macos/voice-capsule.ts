@@ -213,7 +213,11 @@ export function serializeCapsuleEvent(event: VoiceCapsuleEvent): string {
  * as full. That is what makes a syllable reach the top of the pill.
  */
 export function capsuleLevelFromPcm(pcm: Uint8Array): number {
-    const rms = pcmRms(pcm);
+    return capsuleLevelFromRms(pcmRms(pcm));
+}
+
+/** The same for a loudness that is measured already. */
+export function capsuleLevelFromRms(rms: number): number {
     if (rms <= 0) {
         return 0;
     }

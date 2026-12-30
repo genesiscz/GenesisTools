@@ -1,14 +1,33 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import {
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    statSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { mediaOffers } from "@genesiscz/utils/ai/catalog/media";
 import { forgetVoice } from "@genesiscz/utils/ai/voices/learn";
 import { listLearnedVoices } from "@genesiscz/utils/ai/voices/store";
 import type { VoiceLearner } from "@genesiscz/utils/ai/voices/types";
+import { testSpeech } from "@genesiscz/utils/audio/test-speech";
+import { pcm16 } from "@genesiscz/utils/audio/wav";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { learnInTerminal } from "../../commands/studio-voice";
+import * as p from "@genesiscz/utils/prompts/p";
+import { makeScriptedBackend, type ScriptedStep, step } from "@genesiscz/utils/prompts/p/__tests__/test-backend";
+import { getBackend } from "@genesiscz/utils/prompts/p/backend";
+import {
+    type LearnWays,
+    learnInTerminal,
+    learnWithQuestions,
+    type VoiceTerminal,
+} from "../../commands/own-voice-terminal";
 import { clipsDir } from "../paths";
 import { JobStore } from "../service/job-store";
 import { JobQueue } from "../service/jobs";
@@ -20,6 +39,7 @@ import {
     learnedVoiceProblem,
     learningFiles,
     mayLearn,
+    type OwnVoiceWay,
     ownVoiceLanguage,
     ownVoiceState,
     removeLearningFiles,
@@ -39,18 +59,77 @@ let folder = "";
 let recording = "";
 
 beforeEach(() => {
+    p.setBackend(prompts.backend);
     folder = mkdtempSync(join(tmpdir(), "clips-own-voice-"));
     env.testing.set("GENESIS_TOOLS_HOME", join(folder, "home"));
     recording = recordingFile(join(folder, "alice-says-it.wav"), 12);
 });
 
 afterEach(() => {
+    p.setBackend(ownBackend);
     env.testing.set("GENESIS_TOOLS_HOME", home);
     rmSync(folder, { recursive: true, force: true });
 });
 
-const flags = { name: "Alice", language: "cs", way: "fingerprint" };
+const flags = { name: "Alice", language: "cs", way: "fingerprint" } as const;
 const person = { kind: "person", name: null, session: null } as const;
+
+/** One way at the terminal, as most tests need it. */
+async function learnOne({
+    flags: { name, language, way, writtenConsent },
+    learner,
+    ...rest
+}: Pick<LearnWays, "recording" | "ask" | "agent" | "say"> & {
+    flags: { name: string; language: "cs"; way: OwnVoiceWay; writtenConsent?: boolean };
+    learner: VoiceLearner;
+}) {
+    const input = { ...rest, name, language, ways: [way], writtenConsent, learnerOf: () => learner };
+    const { voices, failed } = await learnInTerminal(input);
+
+    if (failed[0]) {
+        throw new Error(failed[0].why);
+    }
+
+    return voices[0] ?? null;
+}
+
+/** A terminal with nobody at it: it presses these keys, and each take is as many seconds of speech as the test says. */
+function playedTerminal(keys: ("enter" | "leave")[], seconds: number[]) {
+    const takes = { recorded: 0, played: 0, shown: [] as string[] };
+    const folders: string[] = [];
+    const terminal: VoiceTerminal = {
+        key: async () => keys.shift() ?? null,
+        play: async () => {
+            takes.played++;
+        },
+        show: (text) => takes.shown.push(text),
+        record: async ({ output, sampleRateHz = 0, onEvent, signal }) => {
+            const sec = seconds[takes.recorded++] ?? 0;
+            await Bun.sleep(1);
+            signal?.throwIfAborted();
+            folders.push(dirname(dirname(output)));
+            writeFileSync(output, pcm16([testSpeech(1, sec, sampleRateHz)]));
+            onEvent?.({ kind: "level", rms: 0.1, durationMs: sec * 1000 });
+            const bytes = statSync(output).size;
+            const clip = { path: output, bytes, sampleRateHz, durationMs: sec * 1000, peakRms: 0.1 };
+            return { ...clip, channels: 1, encoding: "s16le", endedBy: "stop" };
+        },
+    };
+    return { terminal, takes, folders };
+}
+
+const prompts = makeScriptedBackend();
+const ownBackend = getBackend();
+
+/** This learner for the ways of this Mac. The service is the played one, and it is off. */
+const onThisMac = (learner: VoiceLearner) => (provider: string) =>
+    provider === "elevenlabs" ? playedElevenLabs().learner : learner;
+
+/** What he answers, in order. A question that is not among them fails the test. */
+function answers(...steps: ScriptedStep[]) {
+    prompts.play(steps);
+    return prompts.asked;
+}
 
 describe("a voice of his own at the terminal", () => {
     test("the question names whose voice it is and the bytes, and a no loads nothing", async () => {
@@ -61,8 +140,8 @@ describe("a voice of his own at the terminal", () => {
             return false;
         };
 
-        expect(await learnInTerminal({ recording, flags, ask, agent: null, learner, say: () => {} })).toBeNull();
-        await learnInTerminal({
+        expect(await learnOne({ recording, flags, ask, agent: null, learner, say: () => {} })).toBeNull();
+        await learnOne({
             recording,
             flags: { ...flags, writtenConsent: true },
             ask,
@@ -84,24 +163,140 @@ describe("a voice of his own at the terminal", () => {
         let asked = 0;
         const ask = async () => ++asked > 0;
 
-        await expect(
-            learnInTerminal({ recording, flags, ask, agent: "claude-code", learner, say: () => {} })
-        ).rejects.toThrow("Only a person");
+        await expect(learnOne({ recording, flags, ask, agent: "claude-code", learner, say: () => {} })).rejects.toThrow(
+            "Only a person"
+        );
         expect([asked, state.loads.length, listLearnedVoices().length]).toEqual([0, 0, 0]);
 
-        const voice = await learnInTerminal({ recording, flags, ask, agent: null, learner, say: () => {} });
+        const voice = await learnOne({ recording, flags, ask, agent: null, learner, say: () => {} });
         expect(voice).toMatchObject({ name: "Alice", way: "fingerprint", consent: { kind: "own-voice" } });
         expect(state.loads).toEqual(["fingerprint"]);
         expect(listLearnedVoices().map(({ name }) => name)).toEqual(["Alice"]);
     });
 
-    test("a name of blanks is refused before the question", async () => {
+    test("without a recording it records him, asks for the rest, and learns both ways after one yes", async () => {
         const { learner, state } = fakeLearner();
-        const ask = () => Promise.reject(new Error("nothing is asked"));
-        await expect(
-            learnInTerminal({ recording, flags: { ...flags, name: "  " }, ask, agent: null, learner, say: () => {} })
-        ).rejects.toThrow("--name is empty");
-        expect(state.loads).toEqual([]);
+        const { terminal, takes, folders } = playedTerminal(["enter", "enter"], [24]);
+        const asked = answers(
+            step.select("listen"),
+            step.select("use"),
+            step.text(" Alice "),
+            step.select("sk"),
+            step.multiselect(["fingerprint", "codes"]),
+            step.confirm(true)
+        );
+        const voices = await learnWithQuestions({
+            flags: {},
+            agent: null,
+            learnerOf: onThisMac(learner),
+            terminal,
+            say: () => {},
+        });
+
+        expect(voices.map(({ name, language, way }) => [name, language, way])).toEqual([
+            ["Alice (quick)", "sk", "fingerprint"],
+            ["Alice (exact)", "sk", "codes"],
+        ]);
+        expect(asked.map(({ message }) => message)).toEqual([
+            "Recorded 0:24 of speech.",
+            "Recorded 0:24 of speech.",
+            "What is the voice called?",
+            "Which language is spoken in the recording?",
+            "How is it learned? Each way makes a voice of its own.",
+            "Is this your own voice, and may a program learn it? It loads 5.3 GB first.",
+        ]);
+        expect(asked[4]?.options?.map(({ hint }) => hint)).toEqual(["loads 42.9 MB", "loads 5.2 GB"]);
+        expect(state.loads).toEqual(["fingerprint", "codes"]);
+        // It said how long he spoke, it played the take when he asked, and nothing of the recording stays.
+        expect(takes.shown.some((line) => line.includes("0:24") && line.includes("Long enough"))).toBe(true);
+        expect([takes.played, folders.map((path) => existsSync(path))]).toEqual([1, [false]]);
+    });
+
+    test("a take that is too short is said and recorded again, and Escape learns nothing", async () => {
+        const { learner } = fakeLearner();
+        const { terminal, takes, folders } = playedTerminal(["enter", "enter", "enter", "leave"], [2, 24]);
+        answers();
+        const all = { flags: {}, agent: null, learnerOf: onThisMac(learner), terminal, say: () => {} };
+        expect(await learnWithQuestions(all)).toEqual([]);
+        expect([takes.recorded, listLearnedVoices().length, folders.some((path) => existsSync(path))]).toEqual([
+            2,
+            0,
+            false,
+        ]);
+    });
+
+    test("a no to the question learns nothing and says so", async () => {
+        const { learner, state } = fakeLearner();
+        const { terminal } = playedTerminal(["enter", "enter"], [24]);
+        answers(step.select("use"), step.confirm(false));
+        const told = spyOn(prompts.backend.log, "info");
+        const rest = { agent: null, learnerOf: onThisMac(learner), terminal, say: () => {} };
+        expect(await learnWithQuestions({ ...rest, flags: { ...flags } })).toEqual([]);
+        expect([state.loads, told.mock.calls.at(-1)]).toEqual([[], ["Nothing was learned."]]);
+    });
+
+    test("what a flag gives is not asked, and a wrong one is refused before he speaks", async () => {
+        const { learner } = fakeLearner();
+        const { terminal, takes } = playedTerminal(["enter", "enter"], [24]);
+        const rest = { agent: null, learnerOf: onThisMac(learner), terminal, say: () => {} };
+        const wrong = [
+            [{ way: "loud" }, "--way is fingerprint, codes, elevenlabs"],
+            [{ language: "de" }, "--language is cs, sk, en"],
+            [{ language: "cs,sk" }, "--language takes one language"],
+            [{ name: "  " }, "--name is empty"],
+            [{ way: "elevenlabs" }, "ElevenLabs is off"],
+        ] as const;
+
+        for (const [given, says] of wrong) {
+            await expect(learnWithQuestions({ ...rest, flags: given })).rejects.toThrow(says);
+        }
+
+        const blocked = fakeLearner();
+        blocked.state.blocked = true;
+        await expect(learnWithQuestions({ ...rest, learnerOf: onThisMac(blocked.learner), flags: {} })).rejects.toThrow(
+            "is not on this Mac yet"
+        );
+        await expect(learnWithQuestions({ ...rest, agent: "claude-code", flags: {} })).rejects.toThrow("Only a person");
+        expect(takes.recorded).toBe(0);
+
+        const asked = answers(step.select("use"), step.confirm(true));
+        const [voice] = await learnWithQuestions({ ...rest, flags: { ...flags } });
+        expect([voice?.name, asked.length]).toEqual(["Alice", 2]);
+    });
+
+    test("a way that fails leaves the others, and the same recording can be tried again", async () => {
+        const quick = fakeLearner();
+        const exact = fakeLearner();
+        exact.state.fail = "The encoder stopped at";
+        const { terminal, takes } = playedTerminal(["enter", "enter"], [24]);
+        const asked = answers(
+            step.select("use"),
+            step.confirm(true),
+            step.confirm(true),
+            step.confirm(true),
+            step.confirm(false)
+        );
+        // One driver for both ways, and only the exact one fails.
+        const learner: VoiceLearner = {
+            ...quick.learner,
+            learn: (input) => (input.way === "codes" ? exact : quick).learner.learn(input),
+        };
+        const before = process.exitCode;
+        const input = { ...flags, way: "fingerprint,codes" };
+        const voices = await learnWithQuestions({
+            flags: input,
+            agent: null,
+            learnerOf: onThisMac(learner),
+            terminal,
+            say: () => {},
+        });
+        const code = process.exitCode;
+        process.exitCode = before ?? 0;
+
+        expect([voices.map(({ name }) => name), takes.recorded, code]).toEqual([["Alice (quick)"], 1, 1]);
+        expect(asked.map(({ message }) => message).filter((message) => message.startsWith("Try again"))).toHaveLength(
+            2
+        );
     });
 
     test("a recording that cannot be looked at is said without its path", async () => {
@@ -118,7 +313,7 @@ describe("a voice of his own at the terminal", () => {
         const { learner, state } = fakeLearner();
         // A driver may name the file that the person gave, and not only the link that it was handed.
         state.fail = `The encoder stopped at ${recording} and`;
-        const failed = await learnInTerminal({
+        const failed = await learnOne({
             recording,
             flags,
             ask: async () => true,
@@ -174,7 +369,7 @@ describe("what a learned voice needs and how it is named", () => {
         const learnerOf = () => learner;
         const said: string[] = [];
         expect(learningFiles(learnerOf)).toBeNull();
-        await learnInTerminal({
+        await learnOne({
             recording,
             flags: { ...flags, way: "codes" },
             ask: async () => true,
@@ -201,7 +396,7 @@ describe("what a learned voice needs and how it is named", () => {
 
     test("a voice that is gone is said by its name, once for the video, and no other voice takes its place", async () => {
         const { learner } = fakeLearner();
-        const voice = await learnInTerminal({
+        const voice = await learnOne({
             recording,
             flags,
             ask: async () => true,
@@ -267,7 +462,7 @@ describe("what a learned voice needs and how it is named", () => {
 });
 
 describe("a service that learns the voice", () => {
-    const sent = { ...flags, way: "elevenlabs" };
+    const sent = { ...flags, way: "elevenlabs" } as const;
     const quiet = { recording, agent: null, say: () => {} };
     const learnerOf = (service: VoiceLearner) => (provider: string) =>
         provider === "elevenlabs" ? service : fakeLearner().learner;
@@ -277,9 +472,7 @@ describe("a service that learns the voice", () => {
         const ways = async () => (await ownVoiceState(learnerOf(learner))).ways.map(({ id }) => id);
         const ask = async () => true;
         expect(await ways()).toEqual(["fingerprint", "codes"]);
-        await expect(learnInTerminal({ ...quiet, recording, flags: sent, ask, learner })).rejects.toThrow(
-            "ElevenLabs is off"
-        );
+        await expect(learnOne({ ...quiet, recording, flags: sent, ask, learner })).rejects.toThrow("ElevenLabs is off");
 
         turnVoiceService("elevenlabs", true);
         expect(await ways()).toEqual(["fingerprint", "codes", "elevenlabs"]);
@@ -294,7 +487,7 @@ describe("a service that learns the voice", () => {
         const { learner, asked } = playedElevenLabs();
         const questions: string[] = [];
         const ask = async (question: string) => questions.push(question) < 1;
-        expect(await learnInTerminal({ ...quiet, recording, flags: sent, ask, learner })).toBeNull();
+        expect(await learnOne({ ...quiet, recording, flags: sent, ask, learner })).toBeNull();
         expect(questions).toEqual([
             "Is this your own voice, and may ElevenLabs learn it? The recording is sent to elevenlabs.io, and the voice stays there until you forget it.",
         ]);
@@ -304,7 +497,7 @@ describe("a service that learns the voice", () => {
     test("a held voice is a row with its price and its name, and a post says that AI made it, also when it is gone", async () => {
         turnVoiceService("elevenlabs", true);
         const { learner } = playedElevenLabs();
-        const voice = await learnInTerminal({ ...quiet, recording, flags: sent, ask: async () => true, learner });
+        const voice = await learnOne({ ...quiet, recording, flags: sent, ask: async () => true, learner });
         const rows = async () =>
             (await studioVoices({ language: "cs-CZ", find: () => undefined })).filter(({ group }) => group === "own");
         const [row] = await rows();
@@ -344,9 +537,7 @@ describe("a service that learns the voice", () => {
         writeFileSync(path, '{"version":7}');
         expect((await ownVoiceState(learnerOf(learner))).ways.map(({ id }) => id)).toEqual(["fingerprint", "codes"]);
         const ask = async () => true;
-        await expect(learnInTerminal({ ...quiet, recording, flags: sent, ask, learner })).rejects.toThrow(
-            "ElevenLabs is off"
-        );
+        await expect(learnOne({ ...quiet, recording, flags: sent, ask, learner })).rejects.toThrow("ElevenLabs is off");
         const why = `It is off, because the file with your choice cannot be read: ${path}`;
         expect(await voiceServices()).toEqual([
             { provider: "elevenlabs", title: "ElevenLabs", site: "elevenlabs.io", on: false, why, unread: true },

@@ -309,10 +309,13 @@ tools clips studio judge <video>   # a second look at every sentence: does the p
   Every post has to say that the voice is made by AI.
 - A voice of your own is learned from a recording of 20 to 30 seconds, on this Mac with ZONOS3-Mini. Nothing is sent
   anywhere. The recording is not kept and not copied, and its path stands in no log. In the window: "Make a voice from a recording…" in the menu of
-  the voice. In a terminal:
+  the voice, which takes a file. In a terminal `voice learn` alone records you: it shows something to read, a clock and
+  how loud you are, and Enter ends it. Then it asks for the name, the language and one or more ways. What a flag gives is
+  not asked:
 
   ```bash
-  tools clips studio voice learn <recording> --name "My voice"   # asks whose voice it is, and what it has to load
+  tools clips studio voice learn                                 # records you, then asks for the rest
+  tools clips studio voice learn <recording> --name "My voice"   # from a file; asks whose voice it is, and what it has to load
   tools clips studio voice learn <recording> --name Alice --written-consent --way codes
   tools clips studio voice list                                  # with the name that a video takes, and where the voice is kept
   tools clips studio voice forget <id>                           # to the trash, so it can be undone for a while
@@ -320,7 +323,7 @@ tools clips studio judge <video>   # a second look at every sentence: does the p
   tools clips studio voice service elevenlabs --on               # a second way to learn, off until you turn it on
   ```
 
-  Only a person can learn a voice. `--way fingerprint` (the default, 43 MB) takes the sound of the voice; `codes`
+  Only a person can learn a voice. `--way fingerprint,codes` makes two voices of one recording. `fingerprint` (43 MB) takes the sound of the voice; `codes`
   (5.2 GB, which can go again afterwards) takes it as it speaks in the recording. A video takes it with `studio set`:
   `{"voice": {"accountId": "this-mac", "provider": "zonos3", "model": "zonos3-mini", "name": "<id>"}}`. The program
   that learns and speaks is built by `scripts/native/zonos3-build.sh`. A voice that is gone is an error with its name,

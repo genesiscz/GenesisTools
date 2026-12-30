@@ -1,14 +1,11 @@
 import { outputAgentInstructions } from "@genesiscz/utils/ai/agent-instructions";
 import { providerPlugin } from "@genesiscz/utils/ai/providers/registry";
-import { personConsent } from "@genesiscz/utils/ai/voices/consent";
 import { forgetVoice } from "@genesiscz/utils/ai/voices/learn";
 import { voiceLearner } from "@genesiscz/utils/ai/voices/learners";
 import { getLearnedVoice, listLearnedVoices, spokenName } from "@genesiscz/utils/ai/voices/store";
-import type { LearnedVoice, VoiceLearner } from "@genesiscz/utils/ai/voices/types";
 import { isInteractive } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { agentHere, refuseWithoutPerson } from "@genesiscz/utils/cli/person";
-import { formatBytes } from "@genesiscz/utils/format";
 import {
     clipsVoiceFilesCommand,
     clipsVoiceForgetCommand,
@@ -18,29 +15,10 @@ import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import { createBoxTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
-import {
-    learnerOfWay,
-    learningFiles,
-    learnOwnVoice,
-    mayLearn,
-    OWN_VOICE_LANGUAGES,
-    OWN_VOICE_WAYS,
-    removeLearningFiles,
-} from "../lib/studio/own-voice";
+import { learningFiles, OWN_VOICE_LANGUAGES, OWN_VOICE_WAYS, removeLearningFiles } from "../lib/studio/own-voice";
 import { downloadAnswer, missingModel, offersWithModel } from "../lib/studio/voice-model";
 import { turnVoiceService, voiceServices } from "../lib/studio/voice-services";
-
-/** The question before a voice is learned: whose it is, what has to be loaded first and who gets the recording, in one. */
-function learnQuestion(written: boolean, bytes: number, { sendsTo, title }: VoiceLearner): string {
-    const whose = written
-        ? "Do you have the written consent of this person?"
-        : `Is this your own voice, and may ${sendsTo ? title : "a program"} learn it?`;
-    const loads = bytes > 0 ? [`It loads ${formatBytes(bytes)} first.`] : [];
-    const sends = sendsTo
-        ? [`The recording is sent to ${sendsTo}, and the voice stays there until you forget it.`]
-        : [];
-    return [whose, ...loads, ...sends].join(" ");
-}
+import { type LearnFlags, learnWithQuestions } from "./own-voice-terminal";
 
 /** Asks the person. An agent, and a run with nobody at the terminal, read what to ask and what to run after a yes. */
 async function saidYes({
@@ -82,86 +60,6 @@ async function saidYes({
     return true;
 }
 
-/** Each new line once: a load says every tenth part of it. */
-function newLines(say: (line: string) => void): (share: number | null, words: string) => void {
-    let last = "";
-    return (share, words) => {
-        const line = share === null ? words : `${words}, ${Math.floor(share * 10) * 10} %`;
-
-        if (line !== last) {
-            last = line;
-            say(line);
-        }
-    };
-}
-
-export interface LearnFlags {
-    name: string;
-    language: string;
-    way: string;
-    writtenConsent?: boolean;
-}
-
-/**
- * Asks and then learns. Who is at the terminal comes from the process (`agentHere`), and the command passes nothing else:
- * only a test gives its own answer and its own caller.
- */
-export async function learnInTerminal({
-    recording,
-    flags,
-    ask,
-    agent = agentHere(),
-    learner: given,
-    signal,
-    say = (line: string) => out.log.info(line),
-}: {
-    recording: string;
-    flags: LearnFlags;
-    ask(question: string): Promise<boolean>;
-    agent?: string | null;
-    learner?: VoiceLearner;
-    signal?: AbortSignal;
-    say?(line: string): void;
-}): Promise<LearnedVoice | null> {
-    const way = OWN_VOICE_WAYS.find((known) => known === flags.way);
-    const language = OWN_VOICE_LANGUAGES.find((known) => known === flags.language);
-
-    if (!way || !language) {
-        throw new Error(
-            !way ? `--way is ${OWN_VOICE_WAYS.join(", ")}` : `--language is ${OWN_VOICE_LANGUAGES.join(", ")}`
-        );
-    }
-
-    const name = flags.name.trim();
-
-    if (!name) {
-        throw new Error("--name is empty. Give the voice a name.");
-    }
-
-    const learner = given ?? learnerOfWay(way);
-    const kind = flags.writtenConsent ? "written-consent" : "own-voice";
-    // Refused before the question, so an agent never reads it as something to answer.
-    const loadsBytes = await mayLearn({ recording, way, loadsBytes: Number.POSITIVE_INFINITY, learner });
-    const consent = () => personConsent({ kind, sendsTo: learner.sendsTo, agent });
-    consent();
-
-    if (!(await ask(learnQuestion(Boolean(flags.writtenConsent), loadsBytes, learner)))) {
-        return null;
-    }
-
-    return learnOwnVoice({
-        recording,
-        name,
-        language,
-        way,
-        consent: consent(),
-        loadsBytes,
-        signal,
-        learner,
-        progress: newLines(say),
-    });
-}
-
 export function registerOwnVoice(studio: Command): void {
     const voice = studio.command("voice").description("voices learned from a recording");
 
@@ -190,30 +88,26 @@ export function registerOwnVoice(studio: Command): void {
         });
 
     voice
-        .command("learn <recording>")
+        .command("learn [recording]")
         .description(
-            "learn a voice from a recording of 20 to 30 seconds (1 to 2 minutes for elevenlabs); for a person only"
+            "learn a voice: records you when no recording is given, and asks for what is missing; for a person only"
         )
-        .requiredOption("--name <name>", "what the voice is called")
-        .option("--language <code>", `what is said in the recording: ${OWN_VOICE_LANGUAGES.join(", ")}`, "cs")
-        .option("--way <way>", `${OWN_VOICE_WAYS.join(", ")}; elevenlabs only after "voice service"`, "fingerprint")
+        .option("--name <name>", "what the voice is called")
+        .option("--language [code]", `what is said in the recording: ${OWN_VOICE_LANGUAGES.join(", ")}`)
+        .option(
+            "--way [ways]",
+            `${OWN_VOICE_WAYS.join(", ")}, or several with a comma; elevenlabs only after "voice service"`
+        )
         .option("--written-consent", "somebody else speaks, and you have the written consent")
-        .action(async (recording: string, flags: LearnFlags) => {
+        .action(async (recording: string | undefined, flags: LearnFlags) => {
             if (refuseWithoutPerson("Learning a voice")) {
                 return;
             }
 
-            const learned = await withInterrupt((signal) =>
-                learnInTerminal({
-                    recording,
-                    flags,
-                    signal,
-                    ask: (message) => p.confirm({ message, initialValue: false }),
-                })
-            );
-
-            if (learned) {
-                out.println(`The voice "${learned.name}" is learned. Its id is ${learned.id}.`);
+            for (const { name, id } of await withInterrupt((signal) =>
+                learnWithQuestions({ recording, flags, signal })
+            )) {
+                out.println(`The voice "${name}" is learned. Its id is ${id}.`);
             }
         });
 

@@ -35,19 +35,30 @@ export type OwnVoiceWay = (typeof OWN_VOICE_WAYS)[number];
 
 /** Which driver a way belongs to, and how a person reads it. The first one is chosen until the owner has heard more. */
 const WAYS: Readonly<
-    Record<OwnVoiceWay, { provider: LearnedVoiceProvider; way: string; title: string; note: string | null }>
+    Record<
+        OwnVoiceWay,
+        { provider: LearnedVoiceProvider; way: string; title: string; short: string; note: string | null }
+    >
 > = {
-    fingerprint: { provider: "zonos3", way: "fingerprint", title: "Quick: the sound of the voice", note: null },
+    fingerprint: {
+        provider: "zonos3",
+        way: "fingerprint",
+        title: "Quick: the sound of the voice",
+        short: "quick",
+        note: null,
+    },
     codes: {
         provider: "zonos3",
         way: "codes",
         title: "Exact: the voice as it speaks in the recording",
+        short: "exact",
         note: "The files can go again afterwards.",
     },
     elevenlabs: {
         provider: "elevenlabs",
         way: "instant",
         title: "ElevenLabs: learned at the service",
+        short: "ElevenLabs",
         note: "Takes one of the voices of your plan there.",
     },
 };
@@ -55,6 +66,10 @@ const WAYS: Readonly<
 export type LearnerOf = (provider: LearnedVoiceProvider) => VoiceLearner;
 export const learnerOfWay = (way: OwnVoiceWay, learnerOf: LearnerOf = voiceLearner): VoiceLearner =>
     learnerOf(WAYS[way].provider);
+
+/** Two voices of one recording stand in one menu, so each one says how it was learned. */
+export const voiceNameOf = ({ name, way, among }: { name: string; way: OwnVoiceWay; among: readonly OwnVoiceWay[] }) =>
+    among.length > 1 ? `${name} (${WAYS[way].short})` : name;
 
 /** For a window and a terminal alike: the driver's own reason names a build script. */
 export const NO_LEARNER_PROGRAM = "The program that learns a voice is not on this Mac yet.";
@@ -203,6 +218,21 @@ function isFile(recording: string): boolean {
     }
 }
 
+/** Refuses a service that is off and a program that is not here. It answers with the bytes that have to be loaded first. */
+export async function mayUseWay({ way, learner = learnerOfWay(way) }: Pick<LearnOwnVoice, "way" | "learner">) {
+    if (learner.sendsTo && !isServiceOn(WAYS[way].provider)) {
+        throw new Error(`${learner.title} is off. A person turns it on in the settings of Clips.`);
+    }
+
+    const needs = await learner.needs(WAYS[way].way);
+
+    if (needs.blocked) {
+        throw new Error(blockedWhy(learner, needs.why));
+    }
+
+    return needs.missing?.bytes ?? 0;
+}
+
 /** Refuses before anything is loaded: a missing file, a service that is off, more to load than the person saw. */
 export async function mayLearn({
     recording,
@@ -214,17 +244,7 @@ export async function mayLearn({
         throw new Error("The recording is not there any more. Choose it again.");
     }
 
-    if (learner.sendsTo && !isServiceOn(WAYS[way].provider)) {
-        throw new Error(`${learner.title} is off. A person turns it on in the settings of Clips.`);
-    }
-
-    const needs = await learner.needs(WAYS[way].way);
-
-    if (needs.blocked) {
-        throw new Error(blockedWhy(learner, needs.why));
-    }
-
-    const bytes = needs.missing?.bytes ?? 0;
+    const bytes = await mayUseWay({ way, learner });
 
     if (bytes > loadsBytes) {
         throw new Error(`It has to load ${formatBytes(bytes)} by now, more than you said yes to. Look again.`);
