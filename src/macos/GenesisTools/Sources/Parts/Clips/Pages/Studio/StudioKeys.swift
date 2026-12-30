@@ -87,7 +87,7 @@ extension StudioModel {
             return Act(title: "Look at sentence \(number(id))") { self.choose(id, source: true) }
         case .make:
             return Act(title: failure != nil ? "Try again, free" : isMadeOnce ? "Make it again, free" : "Make the video, free",
-                       off: voiceNeedsLoad ? "Load the voice first. The key is beside its size." : nil, tip: failure.map { "\($0.sentence) \($0.detail)" }) { self.make() }
+                       off: voiceNeedsLoad ? "Load the voice first. The key is beside its size." : studio?.voiceProblem, tip: failure.map { "\($0.sentence) \($0.detail)" }) { self.make() }
         case .open(let clip): return Act(title: "Open as a clip") { self.showClip(clip) }
         case .working, nil: return nil
         }

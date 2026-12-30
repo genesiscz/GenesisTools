@@ -649,6 +649,159 @@ final class ClipsStudioTests: ClipsWindowCase {
         }
     }
 
+    // MARK: A voice of his own
+
+    private func learnJob(_ state: String, message: Any = NSNull(), result: Any = NSNull()) throws -> ClipsJob {
+        let fields: [String: Any] = ["id": "job-learn", "kind": "voice.learn", "label": "Making the voice Alice", "progress": NSNull(), "state": state,
+                                     "message": message, "target": ["url": "Alice"], "result": result]
+        return try JSONDecoder().decode(ClipsJob.self, from: JSONSerialization.data(withJSONObject: fields))
+    }
+
+    private var madeVoice: [String: Any] {
+        ["voice": ["accountId": "this-mac", "provider": "zonos3", "model": "zonos3-mini", "name": "alice-0a1b2c"], "title": "Alice, ZONOS3-Mini",
+         "group": "own", "note": NSNull(), "missing": NSNull()]
+    }
+
+    /// The sheet with its ways, a recording, a name and a yes to whose voice it is.
+    private func filled(_ model: StudioModel) async throws {
+        model.openOwnVoice()
+        try await until("the ways") { model.ownDraft?.ways.isEmpty == false }
+        model.takeRecording(URL(fileURLWithPath: "/invented/talk.wav"))
+        model.ownDraft?.name = " Alice "
+        model.ownDraft?.consent = "own-voice"
+    }
+
+    func testAVoiceIsMadeOnlyWithAYesToWhoseItIsAndToTheSize() async throws {
+        let (model, backend) = try await openStudio()
+        model.openOwnVoice()
+        try await until("the ways") { model.ownDraft?.ways.isEmpty == false }
+        XCTAssertEqual(model.ownDraft?.ways.map(\.id), ["fingerprint", "codes"])
+        XCTAssertFalse(model.canMakeVoice)
+        model.takeRecording(URL(fileURLWithPath: "/invented/notes.txt"))
+        XCTAssertNil(model.ownDraft?.file)
+        XCTAssertEqual(model.ownDraft?.failure, "“notes.txt” is not a recording.")
+        model.takeRecording(URL(fileURLWithPath: "/invented/talk.wav"))
+        XCTAssertNil(model.ownDraft?.failure)
+        model.ownDraft?.name = " Alice "
+        XCTAssertNil(model.ownDraft?.consent, "no choice is made for him")
+        XCTAssertFalse(model.canMakeVoice)
+        model.makeVoice()
+        model.ownDraft?.consent = "written-consent"
+        XCTAssertTrue(model.canMakeVoice)
+        XCTAssertEqual(model.makeVoiceTitle, "Load 43.3 MB and make the voice")
+        model.ownDraft?.way = "codes"
+        XCTAssertEqual(model.makeVoiceTitle, "Load 5.2 GB and make the voice")
+        model.ownDraft?.way = "fingerprint"
+        XCTAssertTrue(backend.names("studio.learnVoice").isEmpty, "only the key sends it")
+
+        model.makeVoice()
+        XCTAssertEqual(model.voiceLine, .making(name: "Alice"), "the line answers the click at once")
+        XCTAssertFalse(model.canMakeVoice, "no second voice beside it")
+        try await until("the job") { model.ownRunning != nil }
+        let asked = try XCTUnwrap(backend.names("studio.learnVoice").first)
+        XCTAssertEqual(backend.names("studio.learnVoice").count, 1)
+        XCTAssertEqual([asked["recording"] as? String, asked["name"] as? String, asked["way"] as? String, asked["consent"] as? String],
+                       ["/invented/talk.wav", "Alice", "fingerprint", "written-consent"])
+        XCTAssertEqual(asked["loadsBytes"] as? Int, 45_385_728)
+        XCTAssertEqual(asked["confirmed"] as? Bool, true)
+
+        model.ownDraft = nil
+        XCTAssertEqual(model.voiceLine, .making(name: "Alice"), "the sheet can be closed")
+        model.hear(try learnJob("done", result: ["voice": madeVoice]))
+        XCTAssertEqual(model.voiceLine, .made(name: "Alice"))
+        XCTAssertTrue(backend.names("studio.set").isEmpty, "the video keeps its voice until a click")
+        model.useMadeVoice()
+        try await until("the change") { !backend.names("studio.set").isEmpty }
+        let change = try XCTUnwrap(backend.names("studio.set").last?["change"] as? [String: Any])
+        XCTAssertEqual((change["voice"] as? [String: Any])?["name"] as? String, "alice-0a1b2c")
+    }
+
+    func testAVoiceThatIsStoppedOrNotMadeSaysSoWhereHeIs() async throws {
+        let (model, backend) = try await openStudio()
+        try await filled(model)
+        model.makeVoice()
+        try await until("the job") { model.ownRunning != nil }
+        backend.answer("job.cancel", ["job": ["id": "job-learn", "kind": "voice.learn", "label": "", "progress": NSNull(), "state": "cancelled", "message": NSNull(), "target": ["url": "Alice"], "result": NSNull()] as [String: Any]])
+        model.stopOwnVoice()
+        try await until("the stop") { !backend.names("job.cancel").isEmpty }
+        model.hear(try learnJob("cancelled"))
+        XCTAssertNil(model.learningName)
+        XCTAssertNotNil(model.ownDraft, "the sheet keeps what he typed")
+        XCTAssertNil(model.ownDraft?.failure)
+
+        model.hear(try learnJob("failed", message: "The voice could not be made."))
+        XCTAssertEqual(model.ownDraft?.failure, "The voice could not be made.")
+        model.ownDraft = nil
+        model.hear(try learnJob("failed", message: "The voice could not be made."))
+        XCTAssertEqual(model.voiceLine, .notMade("The voice could not be made."))
+    }
+
+    func testAGoneVoiceIsSaidOnceAndNothingIsMadeWithAnother() async throws {
+        let why = "The voice \"Alice\" is not on this Mac. Choose another voice."
+        let (model, backend) = try await openStudio { backend in
+            self.ready(backend)
+            backend.setNeeds { need in if need["part"] as? String == "voice" { self.waitForModel(&need) } }
+            var video = backend.video, series = video["series"] as? [String: Any] ?? [:]
+            series["voice"] = self.madeVoice["voice"]
+            video["series"] = series
+            backend.video = video
+            backend.studio["voiceName"] = "Alice"
+            backend.studio["voiceProblem"] = why
+        }
+        XCTAssertEqual(model.voiceLine, .unusable(why))
+        XCTAssertEqual(model.nextAct?.off, why)
+        XCTAssertEqual(model.rows.compactMap(\.trouble), [], "once under the voice, never on each sentence")
+
+        model.forgetVoice(try JSONDecoder().decode(ClipsStudio.VoiceChoice.self, from: JSONSerialization.data(withJSONObject: madeVoice)))
+        try await until("the call") { !backend.names("studio.forgetVoice").isEmpty }
+        let asked = try XCTUnwrap(backend.names("studio.forgetVoice").first)
+        XCTAssertEqual(asked["id"] as? String, "alice-0a1b2c")
+        XCTAssertEqual(asked["confirmed"] as? Bool, true)
+    }
+
+    /// Pictures of the sheet and of the line under the voice, for CLIPS_VOICE_PICTURES=<folder>. Nothing is on the screen.
+    func testPicturesOfTheVoiceSheet() async throws {
+        guard let folder = ProcessInfo.processInfo.environment["CLIPS_VOICE_PICTURES"] else { throw XCTSkip("pictures, for CLIPS_VOICE_PICTURES=<folder>") }
+        for name in ["sheet-empty", "sheet-filled", "sheet-working", "line-making", "line-ready"] {
+            for size in [NSSize(width: 1440, height: 900), NSSize(width: 1100, height: 720)] {
+                let backend = try fixture()
+                backend.pages = try PagesFixture(file: Self.file)
+                let shell = ShellModel(work: ClipsWindowModel(backend: backend, player: ClipsPlayer(defaults: defaults, silent: true), defaults: defaults))
+                shell.start()
+                shell.go(.studio)
+                shell.studio.open("venuse")
+                try await until("the video") { !shell.studio.rows.isEmpty }
+                let studio = shell.studio
+                studio.openOwnVoice()
+                try await until("the ways") { studio.ownDraft?.ways.isEmpty == false }
+                if name != "sheet-empty" {
+                    studio.takeRecording(URL(fileURLWithPath: "/invented/my voice.wav"))
+                    studio.ownDraft?.seconds = 24
+                    studio.ownDraft?.name = "Alice"
+                    studio.ownDraft?.consent = "own-voice"
+                }
+                if name == "sheet-working" || name == "line-making" { studio.hear(try learnJob("running")) }
+                if name == "line-ready" { studio.hear(try learnJob("done", result: ["voice": madeVoice])) }
+                if name.hasPrefix("line") { studio.ownDraft = nil }
+                let page = ZStack {
+                    ShellView(shell: shell)
+                    if name.hasPrefix("sheet") {
+                        Color.black.opacity(0.45)
+                        OwnVoiceSheet(model: studio).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
+                }
+                let window = QuietWindow(AnyView(page), size: size)
+                defer { window.close() }
+                window.window.appearance = NSAppearance(named: .darkAqua)
+                await window.settle(3)
+                let view = try XCTUnwrap(window.window.contentView)
+                let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name)-\(Int(size.width)).png"))
+            }
+        }
+    }
+
     func testTheOpenVideoKeepsItsLayoutAtEachSize() async throws {
         let backend = try fixture()
         backend.pages = try PagesFixture(file: Self.file)

@@ -14,6 +14,12 @@ extension StudioModel {
         case loading(model: String, share: Double?)
         /// What a post says about this voice.
         case note(String)
+        /// The voice of the video cannot speak on this Mac.
+        case unusable(String)
+        case making(name: String)
+        /// A new voice that nothing speaks with yet.
+        case made(name: String)
+        case notMade(String)
     }
 
     var voiceChoice: ClipsStudio.VoiceChoice? {
@@ -28,6 +34,10 @@ extension StudioModel {
 
     var voiceLine: VoiceLine? {
         guard let voice = studio?.video.series.voice else { return nil }
+        if let making = learningName { return .making(name: making) }
+        if let made = ownMade, !made.names(voice) { return .made(name: ownName(made)) }
+        if let ownFailure, ownDraft == nil { return .notMade(ownFailure) }
+        if let problem = studio?.voiceProblem { return .unusable(problem) }
         if voice.isOfThisMac { return .tryOnly("\(voice.short) is a voice of this Mac, for a try only. A post with it is stopped.") }
         guard let choice = voiceChoice else { return voicesFailure.map { .unread($0) } }
         if let missing = choice.missing {
@@ -37,6 +47,9 @@ extension StudioModel {
         }
         return choice.note.map { .note($0) }
     }
+
+    /// "Alice, ZONOS3-Mini" is Alice.
+    private func ownName(_ choice: ClipsStudio.VoiceChoice) -> String { choice.title.components(separatedBy: ", ").dropLast().joined(separator: ", ") }
 
     /// The job of the load that is on the line, so that "Stop" can end it.
     var voiceJob: ClipsJob? { voiceChoice.flatMap { voiceLoads[key($0)] }.flatMap { $0.isOpen ? $0 : nil } }
@@ -54,11 +67,12 @@ extension StudioModel {
             voicesFailure = ClipsService.failure(error, of: ClipsAPI.StudioVoiceList.name)
             return
         }
-        // A window that opens while a model loads shows how far it is.
-        guard voiceChoices.contains(where: { $0.missing != nil }), can(ClipsAPI.Jobs.name) else { return }
+        // A window that opens while a model loads or a voice is made shows how far it is.
+        guard canLearnVoices || voiceChoices.contains(where: { $0.missing != nil }), can(ClipsAPI.Jobs.name) else { return }
         do {
-            for job in try await backend.call(ClipsAPI.Jobs.self, .init()).jobs where job.kind == "voice.load" && job.isOpen {
-                if let url = job.target.url { voiceLoads[url] = job }
+            for job in try await backend.call(ClipsAPI.Jobs.self, .init()).jobs where job.isOpen {
+                if job.kind == "voice.learn" { ownJob = job }
+                if job.kind == "voice.load", let url = job.target.url { voiceLoads[url] = job }
             }
         } catch where id == openId {
             // The key stays: a load that runs already answers it with its own job.

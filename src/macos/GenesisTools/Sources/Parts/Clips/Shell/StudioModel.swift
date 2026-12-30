@@ -70,6 +70,16 @@ final class StudioModel {
     /// The list of the voices could not be read.
     var voicesFailure: ClipsFailure?
 
+    // A voice of his own (StudioModel+OwnVoice).
+    /// The sheet, while it is open.
+    var ownDraft: OwnVoiceDraft?
+    var ownJob: ClipsJob?
+    /// The name of a voice that was asked for and has no job yet.
+    var ownAsked: String?
+    /// A voice that is ready and that nobody has chosen yet.
+    var ownMade: ClipsStudio.VoiceChoice?
+    var ownFailure: String?
+
     // What is made (StudioModel+Make).
     var bill: ClipsAPI.StudioMake.Bill?
     var question: (words: String, lost: [String])?
@@ -200,6 +210,7 @@ final class StudioModel {
         (showsSource, wantsMovie, isAsking) = (false, false, false)
         waiting = []
         (voiceFailure, voicesFailure) = (nil, nil)
+        (ownDraft, ownMade, ownFailure) = (nil, nil, nil)
     }
 
     /// Another page has the player now, so the movie is loaded again when this one comes back.

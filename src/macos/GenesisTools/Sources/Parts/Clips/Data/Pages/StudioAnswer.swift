@@ -149,6 +149,10 @@ struct ClipsStudio: Decodable, Equatable {
     }
 
     var video: Video
+    /// The name of the learned voice of the video, also when it is gone.
+    var voiceName: String? = nil
+    /// Why the voice of the video cannot speak on this Mac.
+    var voiceProblem: String? = nil
     let clipId: String
     /// "now": the movie says what the script says. "old", "cut-off" and "none": it has to be made. Nil: an older service.
     let movie: String?
