@@ -11,6 +11,7 @@ import { findRecentTranscripts, readCompleteLines, readTail } from "./monitor";
 import { priceUsage } from "./priced-usage";
 import { spendEventUsage, totalTokensOf } from "./reports/cost";
 import { parseNativeChunk } from "./reports/native";
+import { hasOnlyGrown, isUnchanged, type ReadSpan, stampRead } from "./resume";
 import type { PricingTable } from "./types";
 
 /**
@@ -87,10 +88,7 @@ export interface CompactEvent {
     unpriced?: boolean;
 }
 
-interface FileEntry {
-    size: number;
-    mtimeMs: number;
-    offset: number;
+interface FileEntry extends ReadSpan {
     events: CompactEvent[];
     recentIds: string[];
     state?: unknown;
@@ -270,13 +268,13 @@ export function collectSeriesEvents(options: CollectSeriesEventsOptions): Compac
             const cached = cache.files[file];
             let entry: FileEntry;
 
-            if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
+            if (cached && isUnchanged(file, cached, stat)) {
                 entry = cached;
-            } else {
-                entry = cached && stat.size > cached.size && cached.offset > 0 ? cached : freshEntry();
-                readAppendedBytes({ driver, entry, file, size: stat.size, tailReader, pricing: options.pricing });
-                entry.size = stat.size;
                 entry.mtimeMs = stat.mtimeMs;
+            } else {
+                entry = cached && hasOnlyGrown(file, cached, stat) ? cached : freshEntry();
+                readAppendedBytes({ driver, entry, file, size: stat.size, tailReader, pricing: options.pricing });
+                stampRead(file, entry, stat);
                 cache.files[file] = entry;
                 dirty = true;
             }

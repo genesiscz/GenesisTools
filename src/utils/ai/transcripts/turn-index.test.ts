@@ -195,6 +195,18 @@ describe("indexedClaudeEnvelope", () => {
         await expectSameAsFullParse(resolved, dir);
     });
 
+    test("a file that only got a new time keeps its index", async () => {
+        const { resolved, dir, file } = setup(conversation(40));
+        utimesSync(file, PINNED_MTIME, PINNED_MTIME);
+        const turns = turnIndexFor(file, { minBytes: 0, dir })?.turnOffsets.length;
+        utimesSync(file, PINNED_MTIME + 3600, PINNED_MTIME + 3600);
+
+        // A build may spend nothing here, so an index that starts over is not usable.
+        const budget = { bytes: 0, ms: 0 };
+        expect(turnIndexFor(file, { minBytes: 0, dir, budget })?.turnOffsets.length).toBe(turns);
+        await expectSameAsFullParse(resolved, dir);
+    });
+
     test("rebuilds after a rewrite inside a hashed window that keeps size, mtime and inode", async () => {
         // Round 0 is in the first 4 KiB, round 14 in the last 4 KiB before the indexed end.
         for (const round of [0, 14]) {

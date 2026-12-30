@@ -31,6 +31,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { claudeMessagesToTurns } from "./claude";
+import { prefixMarkOf } from "./file-scan";
 import type { ResolvedTranscript } from "./resolve";
 import {
     DEFAULT_TURN_LIMIT,
@@ -65,11 +66,13 @@ interface FileStamp {
 export interface TurnIndex {
     version: number;
     path: string;
-    /** Size, mtime and inode at the last read: equal means unchanged, the same size with a new mtime is a rewrite. */
+    /** Size, mtime and inode at the last read: equal means unchanged, the same size with a new mtime asks `prefixMark`. */
     stamp: FileStamp;
     headHash: string;
     /** Hash of the TAIL_BYTES before `indexedBytes`: an append keeps it, a rewrite in place changes it. */
     tailHash: string;
+    /** The prefix mark up to `indexedBytes` (`prefixMarkOf`); an index written before it existed lacks it. */
+    prefixMark?: string;
     /** Bytes covered: always the end of a complete line. */
     indexedBytes: number;
     /** Byte offset of the line that produced each turn, in turn order. */
@@ -424,8 +427,13 @@ function rebuildReason(input: {
         return "new bytes where the index ended";
     }
 
-    // The two hashes miss a rewrite between them; only the mtime tells it when the size stayed.
-    if (stamp.size === was.size && stamp.mtimeMs !== was.mtimeMs) {
+    // The two hashes miss a rewrite between them; only the mtime tells it when the size stayed. A session that is only
+    // open gets a new mtime every hour, so the bytes decide.
+    if (
+        stamp.size === was.size &&
+        stamp.mtimeMs !== was.mtimeMs &&
+        (index.prefixMark === undefined || index.prefixMark !== prefixMarkOf(path, index.indexedBytes))
+    ) {
         return "same size, new mtime";
     }
 
@@ -486,6 +494,7 @@ export function turnIndexFor(path: string, options: TurnIndexOptions = {}): Turn
     const save = (building: boolean): void => {
         built.stamp = stamp;
         built.tailHash = tailHashOf(path, built.indexedBytes);
+        built.prefixMark = prefixMarkOf(path, built.indexedBytes);
         if (building) {
             built.building = true;
         } else {
