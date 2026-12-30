@@ -1064,6 +1064,10 @@ describe("no-local-work-door", () => {
             'export * from "@app/work/doors/service";',
             'export * as door from "./doors/service.ts";',
             'const door = require("@app/work/doors/service");',
+            'const door = require ("@app/work/doors/service");',
+            'const door = require(/* the door */ "@app/work/doors/service");',
+            'const door = await import(\n    // the door\n    "./doors/service"\n);',
+            'export * /* all */ from "./doors/service";',
         ]) {
             expect({ source, rules: rules(source, "src/work/example.ts") }).toEqual({
                 source,
@@ -1081,6 +1085,19 @@ describe("no-local-work-door", () => {
 
         expect(rules('import { workServiceDoor } from "../../doors/service";')).toEqual([]);
         expect(rules('import { callWorkDoor } from "./doors";')).toEqual([]);
+    });
+
+    test("a type-only declaration is erased, so it is free", () => {
+        for (const source of [
+            'export type * from "@app/work/doors/service";',
+            'export type * as door from "./doors/service";',
+            'import type * as door from "./doors/service";',
+            'import type { callWorkHere } from "./doors/service";',
+            'export type { callWorkHere } from "./doors/service";',
+            'type Door = typeof import("@app/work/doors/service");',
+        ]) {
+            expect({ source, rules: rules(source, "src/work/example.ts") }).toEqual({ source, rules: [] });
+        }
     });
 });
 

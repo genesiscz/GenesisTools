@@ -896,16 +896,37 @@ export function execCallWithoutDeadline(node: SgNode): boolean {
 
 /** The service door of this machine's store: a name of its two calls, or its module as a whole. */
 const LOCAL_DOOR_CALLS = /\b(?:callWorkHere|depositWorkHere)\b/;
-const LOCAL_DOOR_WHOLE =
-    /(?:\*(?:\s+as\s+[\w$]+)?\s*from|^(?:import|require)\()\s*["'`][^"'`]*doors\/service(?:\.[jt]s)?["'`]/;
+const LOCAL_DOOR_MODULE = /^["'`][^"'`]*doors\/service(?:\.[jt]s)?["'`]$/;
+const LOCAL_DOOR_STAR = /\*(?:\s+as\s+[\w$]+)?\s*from\s*["'`][^"'`]*doors\/service(?:\.[jt]s)?["'`]/;
 const LOCAL_DOOR_LOADERS = new Set(["import", "require"]);
+/** `import type …` and `export type …`, which TypeScript erases. */
+const TYPE_ONLY_DECLARATION = /^(?:import|export)\s+type\b(?!\s*(?:from\b|,))/;
 
-export function importsLocalWorkDoor(text: string, node: SgNode): boolean {
+/** The text of a node with its comments blanked, so a comment inside a statement hides nothing. */
+function codeText(node: SgNode): string {
+    return node
+        .findAll({ rule: { kind: "comment" } })
+        .reduce((text, comment) => text.replace(comment.text(), " "), node.text());
+}
+
+export function importsLocalWorkDoor(_text: string, node: SgNode): boolean {
     if (node.kind() === "call_expression") {
-        return LOCAL_DOOR_LOADERS.has(node.field("function")?.text() ?? "") && LOCAL_DOOR_WHOLE.test(text);
+        // `typeof import("…")` is a type, which TypeScript erases.
+        if (node.ancestors().some((ancestor) => ancestor.kind() === "type_query")) {
+            return false;
+        }
+
+        const specifier = callArguments(node)[0]?.text() ?? "";
+        return LOCAL_DOOR_LOADERS.has(node.field("function")?.text() ?? "") && LOCAL_DOOR_MODULE.test(specifier);
     }
 
-    return LOCAL_DOOR_CALLS.test(text) || LOCAL_DOOR_WHOLE.test(text);
+    const code = codeText(node);
+
+    if (TYPE_ONLY_DECLARATION.test(code)) {
+        return false;
+    }
+
+    return LOCAL_DOOR_CALLS.test(code) || LOCAL_DOOR_STAR.test(code);
 }
 
 const RULES: Rule[] = [
