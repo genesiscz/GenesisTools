@@ -532,10 +532,10 @@ $4 input, $0.40 cached input, $5 cache write and $20 output per million tokens.
 Codex service tiers are read from `thread_settings_applied.thread_settings` and explicit `turn_context` fields, and
 survive incremental parser resumes. A recorded `service_tier: priority` or `fast` selects Fast rates. A missing tier
 uses standard rates and appears in `unspecifiedTierRequests`; today's configuration is never used to guess
-yesterday's tier. Region-specific billing is not inferred. The `monitor` and `series` caches store each event's cost
-from when it was parsed.
-A code change to the parser or the catalog bumps their version and drops them. A pricing override in `config.json`
-prices only events parsed after it.
+yesterday's tier. Region-specific billing is not inferred. The event store of `monitor` and `series` keeps the
+token counts of each event beside its cost. A new catalog price or a pricing override in `config.json` prices every event
+of the last 90 days again at the next run, without a read of any transcript. A code change to the parser bumps its version
+and fills the store again.
 
 ### Accounts
 
@@ -552,9 +552,10 @@ reach a Claude account through each session's last pin.
 
 Writes:
 
-- `ai-spend/cache/monitor-cache.json`: the `monitor` per-file cache.
-- `ai-spend/cache/events-cache.json`: the event cache of `series`, `pivot`, `waste`, `plans` and `monitor --month`.
-  It keeps a rolling 90 days and drops older events on every write.
+- `ai-spend/cache/spend-events.db` (SQLite): every usage event of the Claude, Codex and Grok transcripts, for `monitor`,
+  `series`, `pivot`, `waste`, `plans` and `monitor --month`. It keeps a rolling 90 days and drops older events once a day.
+  It replaced `monitor-cache.json` and `events-cache.json` in the same folder; nothing reads those two any more, so they
+  can go.
 - `ai-spend/cache/session-waste.json`: the `waste` items per transcript.
 - `workers/cost-ledger.jsonl`: the worker ledger. Workers append to it; `--backfill` appends and `--reprice` rewrites
   it after copying it to `cost-ledger.jsonl.bak`.
@@ -647,10 +648,8 @@ PROFILE=ai-spend tools ai-spend
 - **`--since 2w` read 30 days.** `summary` and `sessions` take only `Nd` or `YYYY-MM-DD`, and an unreadable
   value falls back to `30d` without an error. `pivot` and `waste` accept `2w`.
 - **A model shows `(unpriced)`, `unknown` or `null`.** The catalog has no rate for that id. Add it under `pricing` in
-  `~/.genesis-tools/ai-spend/config.json`. In the Codex reports, `knownCostUSD` is the priced subtotal. An override
-  prices only events parsed after it: days already in the `monitor`/`series` event cache (`pivot`, `waste`, `plans`,
-  `monitor --month`) keep their old cost. No command rebuilds that cache; move `ai-spend/cache/events-cache.json`
-  aside to price those days again.
+  `~/.genesis-tools/ai-spend/config.json`. In the Codex reports, `knownCostUSD` is the priced subtotal. The next
+  run prices every event of the last 90 days with it.
 - **`statusline` prints `No input provided` and exits 1 in a terminal.** It needs Claude Code's hook JSON on stdin.
   Test it with `echo '<hook json>' | tools ai-spend statusline`.
 - **`--model` or `--project` changed nothing.** They filter `summary`, `sessions` and `today` only. The command line

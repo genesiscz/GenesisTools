@@ -16,8 +16,9 @@ export * from "./spikes";
 
 /**
  * Every spend event since `from`, each with its session and account (design 2026-11-01, step U9). It reads the
- * ai-spend events cache, which keeps 90 days, and the pin journal, both read-only: the usage doors that call it are
- * diagnostics, so a transcript that grew is parsed for this answer and the cache is left to `tools ai-spend`.
+ * ai-spend event store, which keeps 90 days, and the pin journal, both read-only: the usage doors that call it are
+ * diagnostics, so a transcript that grew is parsed for this answer and the store is left to `tools ai-spend`, whose
+ * reports pass `keep`.
  */
 export async function loadAttributedSpend(input: {
     from: Date;
@@ -25,6 +26,8 @@ export async function loadAttributedSpend(input: {
     directory: readonly AccountKey[];
     /** Only the transcripts these agents wrote (`--harness`); omitted reads every agent. */
     sources?: readonly AgentId[];
+    /** Keep what this read finds in the store, so the next one does not parse it again. */
+    keep?: boolean;
 }): Promise<AttributedEvent[]> {
     const storage = new Storage("ai-spend");
     const pricing = await loadPricing(storage);
@@ -39,7 +42,7 @@ export async function loadAttributedSpend(input: {
         accounts: context.accounts,
         now: input.now,
         withFile: true,
-        readOnly: true,
+        readOnly: !input.keep,
     });
     const lookup = await loadSessionAccountLookup(input.directory);
     const attributed = attributeEvents(events, lookup);

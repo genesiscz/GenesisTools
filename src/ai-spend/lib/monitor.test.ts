@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
     appendFileSync,
@@ -17,6 +18,7 @@ import { registerBuiltInPlugins } from "@genesiscz/utils/ai/providers/plugins";
 import { CLAUDE_ALL_ACCOUNT_ID, UNBOUND_ACCOUNT_ID } from "@genesiscz/utils/ai/usage";
 import { claudeDriver, codexDriver, grokDriver } from "@genesiscz/utils/ai/usage/spend/drivers";
 import { isolateAgentHomeEnv, toolsHomeFixture } from "@genesiscz/utils/ai/usage/spend/drivers/test-env";
+import { spendStorePath } from "@genesiscz/utils/ai/usage/spend/event-store";
 import {
     type BuildMonitorOptions,
     buildMonitorReport,
@@ -48,6 +50,34 @@ function line(id: string, iso: string, usage: Record<string, number>): string {
         sessionId: "s1",
         message: { id, model: MODEL, usage },
     })}\n`;
+}
+
+/** Where the walk of the Claude trees stands. */
+function claudeSweep(storage: Storage): { sweepAt: number; unfinished?: unknown } {
+    const db = new Database(spendStorePath(storage), { readonly: true });
+
+    try {
+        const row = db.query<{ value: string }, []>("SELECT value FROM facts WHERE name = 'sweep:claude'").get();
+        return SafeJSON.parse(row?.value ?? "", { strict: true });
+    } finally {
+        db.close();
+    }
+}
+
+/** Says whether another connection has committed a change to the store since the last question. */
+function watchWrites(storage: Storage): { wrote(): boolean; close(): void } {
+    const db = new Database(spendStorePath(storage), { readonly: true });
+    const version = () => db.query<{ data_version: number }, []>("PRAGMA data_version").get()?.data_version;
+    let last = version();
+
+    return {
+        wrote() {
+            const before = last;
+            last = version();
+            return last !== before;
+        },
+        close: () => db.close(),
+    };
 }
 
 describe("local time helpers", () => {
@@ -110,9 +140,9 @@ describe("monitor report", () => {
 
     test("a cache that cannot be written costs the next run a parse, never this run its report", () => {
         const storage = new Storage("ai-spend-unwritable");
-        // A folder where the cache file belongs: the rename over it fails, as every write does on a full disk.
-        mkdirSync(join(storage.getCacheDir(), "monitor-cache.json", "occupied"), { recursive: true });
-        const options = { home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: 0, checkpointMs: 0 };
+        // A folder where the store belongs: it cannot be opened, as on a disk that takes no more bytes.
+        mkdirSync(join(spendStorePath(storage), "occupied"), { recursive: true });
+        const options = { home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: 0 };
 
         expect(buildMonitorReport(options).today.cost).toBeCloseTo(3.48, 5);
         expect(buildMonitorReport(options).parsedFiles).toBe(3);
@@ -262,73 +292,45 @@ describe("monitor report", () => {
         expect(buildMonitorReport(opts).today.tokens).toBe(cold.today.tokens + 12);
     });
 
-    test("an old cache is discarded, and the current one it writes is reused", () => {
+    test("a new price table gives new costs without a read of any transcript", () => {
         const storage = new Storage("ai-spend");
-        const cacheFile = join(storage.getCacheDir(), "monitor-cache.json");
+        const run = (pricing: PricingTable) => buildMonitorReport({ home, pricing, storage, sweepTtlMs: 0 });
+        expect(run(DEFAULT_PRICING).today.cost).toBeCloseTo(3.48, 5);
 
-        // A v3 row has no accountId, so its day sums cannot be attributed. The
-        // file is dropped rather than reported under a guessed account.
-        buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: 0 });
-        const written = SafeJSON.parse(readFileSync(cacheFile, "utf8"), { strict: true }) as { version: number };
-        expect(written.version).toBe(12);
-
-        // 10 is the last version before Claude's fast-tier rates: its rows hold standard-rate costs.
-        for (const version of [5, 10, 11]) {
-            writeFileSync(cacheFile, SafeJSON.stringify({ ...written, version }, { strict: true }));
-            const afterDowngrade = buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: 0 });
-            expect(afterDowngrade.parsedFiles).toBe(3);
-            expect(afterDowngrade.today.cost).toBeCloseTo(3.48, 5);
-        }
-
-        // Negative control: the v4 cache it just wrote IS reused.
-        const afterV4 = buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: 0 });
-        expect(afterV4.parsedFiles).toBe(0);
-        expect(afterV4.today.cost).toBeCloseTo(3.48, 5);
+        const base = DEFAULT_PRICING[MODEL];
+        const dearer = run({ ...DEFAULT_PRICING, [MODEL]: { ...base, input: base.input * 10 } });
+        expect(dearer.parsedFiles).toBe(0);
+        // The 1.25M input tokens cost $1.00 of the $3.48, and $10.00 now.
+        expect(dearer.today.cost).toBeCloseTo(3.48 + 9, 5);
+        expect(run(DEFAULT_PRICING).today.cost).toBeCloseTo(3.48, 5);
     });
 
-    test("rows of another shape under the current version are re-parsed, never a crash", () => {
+    test("a store with rows of another parser, or a damaged one, is filled again", () => {
         const storage = new Storage("ai-spend");
-        const cacheFile = join(storage.getCacheDir(), "monitor-cache.json");
+        const run = () => buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: 60 * 60 * 1000 });
+        run();
+        expect(run().parsedFiles).toBe(0);
 
-        buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: 0 });
-        const written = SafeJSON.parse(readFileSync(cacheFile, "utf8"), { strict: true }) as {
-            agents: Record<string, { files: Record<string, Record<string, unknown>> }>;
-        };
+        const db = new Database(spendStorePath(storage));
+        db.run("UPDATE facts SET value = 'older' WHERE name = 'parser'");
+        db.run("UPDATE events SET cost = 999");
+        db.close();
+        const healed = run();
+        expect({ parsed: healed.parsedFiles, cost: healed.today.cost.toFixed(5) }).toEqual({
+            parsed: 3,
+            cost: "3.48000",
+        });
 
-        // The shape of a v7 file written before the rows held `events`: `days` and no `events`.
-        for (const entry of Object.values(written.agents.claude?.files ?? {})) {
-            delete entry.events;
-            entry.days = { "2026-10-05": { cost: 999, tokens: 1 } };
+        for (const suffix of ["-wal", "-shm"]) {
+            rmSync(`${spendStorePath(storage)}${suffix}`, { force: true });
         }
-
-        writeFileSync(cacheFile, SafeJSON.stringify(written, { strict: true }));
-        const healed = buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: 0 });
-        expect(healed.parsedFiles).toBe(3);
-        expect(healed.today.cost).toBeCloseTo(3.48, 5);
-
-        // Negative control: the rows it wrote back are the right shape and ARE reused.
-        const reused = buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: 0 });
-        expect(reused.parsedFiles).toBe(0);
-        expect(reused.today.cost).toBeCloseTo(3.48, 5);
-    });
-
-    test("a row whose events are malformed is dropped and re-parsed by a forced sweep, inside the sweep TTL", () => {
-        const storage = new Storage("ai-spend");
-        const cacheFile = join(storage.getCacheDir(), "monitor-cache.json");
-
-        buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: 0 });
-        const written = SafeJSON.parse(readFileSync(cacheFile, "utf8"), { strict: true }) as {
-            agents: Record<string, { files: Record<string, Record<string, unknown>> }>;
-        };
-
-        for (const entry of Object.values(written.agents.claude?.files ?? {})) {
-            entry.events = [null];
-        }
-
-        writeFileSync(cacheFile, SafeJSON.stringify(written, { strict: true }));
-        const healed = buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: 60 * 60 * 1000 });
-        expect(healed.parsedFiles).toBe(3);
-        expect(healed.today.cost).toBeCloseTo(3.48, 5);
+        writeFileSync(spendStorePath(storage), "not a database ".repeat(2000));
+        const refilled = run();
+        expect({ parsed: refilled.parsedFiles, cost: refilled.today.cost.toFixed(5) }).toEqual({
+            parsed: 3,
+            cost: "3.48000",
+        });
+        expect(run().parsedFiles).toBe(0);
     });
 
     test("fast path within sweep TTL catches appends, new siblings, and new project dirs", () => {
@@ -390,7 +392,6 @@ describe("monitor report", () => {
                 pricing: DEFAULT_PRICING,
                 storage,
                 drivers: [claudeDriver],
-                checkpointMs: 0,
                 readTailFn: (path, _offset, _size) => {
                     if (++reads === 3) {
                         throw new Error("killed");
@@ -417,24 +418,19 @@ describe("monitor report", () => {
                 sweepTtlMs: 0,
                 ...extra,
             });
-        const sweptAt = (): number =>
-            SafeJSON.parse(readFileSync(join(storage.getCacheDir(), "monitor-cache.json"), "utf8"), { strict: true })
-                .agents.claude.sweepAt;
         run({});
-        const before = sweptAt();
+        const before = claudeSweep(storage).sweepAt;
 
         const cut = run({ sweepBudgetMs: 0 });
         expect(cut.recentFiles).toBe(3);
         expect(cut.today.cost).toBeCloseTo(3.48, 5);
-        expect(sweptAt()).toBeLessThanOrEqual(before);
+        expect(claudeSweep(storage).sweepAt).toBeLessThanOrEqual(before);
         expect(run({}).recentFiles).toBe(3);
     });
 
     test("sweeps that each run out of time go on where the last one stopped, and together reach every folder", () => {
         const storage = new Storage("ai-spend");
-        const cache = () =>
-            SafeJSON.parse(readFileSync(join(storage.getCacheDir(), "monitor-cache.json"), "utf8"), { strict: true })
-                .agents.claude;
+        const cache = () => claudeSweep(storage);
         const run = (sweepBudgetMs?: number): MonitorReport =>
             buildMonitorReport({
                 home,
@@ -470,9 +466,7 @@ describe("monitor report", () => {
 
     test("a run that dies between two files of a stopped sweep loses neither", () => {
         const storage = new Storage("ai-spend");
-        const sweptAt = (): number =>
-            SafeJSON.parse(readFileSync(join(storage.getCacheDir(), "monitor-cache.json"), "utf8"), { strict: true })
-                .agents.claude.sweepAt;
+        const sweptAt = (): number => claudeSweep(storage).sweepAt;
         const run = (extra: Partial<BuildMonitorOptions>): MonitorReport =>
             buildMonitorReport({
                 home,
@@ -504,7 +498,6 @@ describe("monitor report", () => {
             expect(() =>
                 run({
                     sweepBudgetMs: 7,
-                    checkpointMs: 0,
                     readTailFn: (path) => {
                         if (++reads === 2) {
                             throw new Error("killed");
@@ -541,25 +534,28 @@ describe("monitor report", () => {
         expect(run({}).recentFiles).toBe(4);
     });
 
-    test("a run that changed nothing does not rewrite the cache, and a run that parsed does", () => {
+    test("a run that changed nothing writes nothing, and a run that parsed does", () => {
         const storage = new Storage("ai-spend");
-        const cacheFile = join(storage.getCacheDir(), "monitor-cache.json");
         const ttl = 60 * 60 * 1000;
         buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: 0 });
-        // The cache is replaced atomically, so a write shows up as a new inode.
-        const written = statSync(cacheFile).ino;
+        const watched = watchWrites(storage);
 
-        buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: ttl });
-        expect(statSync(cacheFile).ino).toBe(written);
+        try {
+            buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: ttl });
+            expect(watched.wrote()).toBe(false);
 
-        appendFileSync(mainFile, line("msg-dirty", new Date().toISOString(), { output_tokens: 10 }));
-        expect(buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: ttl }).parsedFiles).toBe(1);
-        expect(statSync(cacheFile).ino).not.toBe(written);
+            appendFileSync(mainFile, line("msg-dirty", new Date().toISOString(), { output_tokens: 10 }));
+            expect(buildMonitorReport({ home, pricing: DEFAULT_PRICING, storage, sweepTtlMs: ttl }).parsedFiles).toBe(
+                1
+            );
+            expect(watched.wrote()).toBe(true);
+        } finally {
+            watched.close();
+        }
     });
 
     test("a transcript that only got a new time is not read again; other bytes of the same length are", () => {
         const storage = new Storage("ai-spend");
-        const cacheFile = join(storage.getCacheDir(), "monitor-cache.json");
         const ttl = 60 * 60 * 1000;
         const opened: number[] = [];
         const run = () =>
@@ -574,7 +570,6 @@ describe("monitor report", () => {
                 },
             });
         run();
-        const written = statSync(cacheFile).ino;
         opened.length = 0;
 
         const later = new Date(Date.now() + 3_600_000);
@@ -582,7 +577,6 @@ describe("monitor report", () => {
         const touched = run();
         expect({ opened, parsed: touched.parsedFiles }).toEqual({ opened: [], parsed: 0 });
         expect(touched.today.cost).toBeCloseTo(3.48, 5);
-        expect(statSync(cacheFile).ino).toBe(written);
 
         writeFileSync(
             mainFile,
