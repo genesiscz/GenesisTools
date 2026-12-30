@@ -58,7 +58,8 @@ export function sourceLinks(store: MeetingStore, sourceId: MeetingSourceId): Map
 
     for (const recordId of folders) {
         const path = store.path(recordId);
-        const identity = fileIdentity(path);
+        // A folder without a record (a folder of sound, a store file) is no miss worth a log line on every look.
+        const identity = existsSync(path) ? fileIdentity(path) : null;
 
         if (!identity) {
             continue;
