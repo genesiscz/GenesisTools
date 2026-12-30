@@ -28,6 +28,11 @@ function fingerprint(value: Awaited<ReturnType<typeof stat>>): string {
     return [value.dev, value.ino, value.size, value.mtimeMs, value.ctimeMs].join(":");
 }
 
+/** The digest of the source file a kept file was made from: a repaired file (`placed`) has other bytes than its source. */
+function sourceDigestOf(audio: PreservedSourceAudio): string {
+    return audio.placed?.fromSha256 ?? audio.sha256;
+}
+
 function sourceStillLinked(record: MeetingRecord, ref: SourceRef): boolean {
     return heldSourceMeetings(record).some(
         (held) => held.sourceId === ref.sourceId && held.sourceMeetingId === ref.sourceMeetingId
@@ -123,7 +128,7 @@ export async function preserveSourceAudio(options: {
         old &&
         (!expected || expected.sha256 === old.sha256) &&
         cached?.source === fingerprint(before) &&
-        cached.sha256 === old.sha256
+        cached.sha256 === sourceDigestOf(old)
     ) {
         const saved = await stat(old.path);
         if (cached.saved === fingerprint(saved)) {

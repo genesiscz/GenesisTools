@@ -1348,6 +1348,36 @@ describe("permanent source audio", () => {
         expect((await preserveSourceAudio(f.options)).audio.sourceMeetingId).toBe("source-one");
     });
 
+    test("a repaired file is known by the source it was made from, so the next look copies and hashes nothing", async () => {
+        const f = await fixture();
+        const first = await preserveSourceAudio(f.options);
+        const repaired = join(f.folder, "repaired.ogg");
+        writeFileSync(repaired, "repaired audio bytes", { mode: 0o600 });
+        await f.store.update(f.record.id, { command: "test", change: "placed" }, (current) => {
+            current.audio!.sources.wisprflow = {
+                ...first.audio,
+                path: repaired,
+                sha256: createHash("sha256").update("repaired audio bytes").digest("hex"),
+                bytes: statSync(repaired).size,
+                placed: {
+                    fromSha256: first.audio.sha256,
+                    shifts: [{ channel: "mic", fromSec: 0, toSec: 1, shiftSec: 1, lines: 1 }],
+                },
+            };
+        });
+        expect((await preserveSourceAudio(f.options)).status).toBe("already-preserved");
+
+        const copy = spyOn(cloneFiles, "cloneOrCopy");
+        try {
+            const again = await preserveSourceAudio(f.options);
+            expect(again.status).toBe("already-preserved");
+            expect(again.audio.path).toBe(repaired);
+            expect(copy).not.toHaveBeenCalled();
+        } finally {
+            copy.mockRestore();
+        }
+    });
+
     test("a repeated preservation writes no second history entry and lookup survives the provider file moving away", async () => {
         const f = await fixture();
         const first = await preserveSourceAudio(f.options);
