@@ -90,6 +90,57 @@ export function peopleIn(
         .filter((list) => list.length >= least);
 }
 
+/** The cut-out and the faces are read at the same pace, but not in the same frames. */
+export const TOP_NEAR_SEC = 0.15;
+/** Without a cut-out: hair and a cap end this far above the face, in heights of the face. */
+export const ABOVE_FACE = 0.7;
+/** So much of a head, from its top to its chin, can lie outside of a picture before a viewer sees it. */
+const HEAD_MISSING = 0.05;
+
+/** Where a head stands down the picture: from the top of hair, cap or headphones to the chin. */
+export interface Down {
+    top: number;
+    bottom: number;
+}
+
+/** The heads of each person of a camera down the picture, as far as the camera shows them. */
+export function headsDownIn(facts: FactsFile, span: { fromSec: number; toSec: number }, box: Box): Down[][] {
+    const tops = factsOf(facts, "matte").flatMap((fact) => fact.tops);
+    return peopleIn(facts, span, box).map((person) =>
+        person.map(({ head: { atSec, box: face } }) => {
+            // The cut-out has one top for each time: that of somebody else is not right above this face.
+            const near = tops.filter(
+                (top) =>
+                    Math.abs(top.atSec - atSec) <= TOP_NEAR_SEC &&
+                    top.y <= face.y &&
+                    top.y >= face.y - 1.5 * face.height
+            );
+            const top = near.length > 0 ? Math.min(...near.map(({ y }) => y)) : face.y - ABOVE_FACE * face.height;
+            return { top: Math.max(box.y, top), bottom: Math.min(box.y + box.height, face.y + face.height) };
+        })
+    );
+}
+
+const isCutDown = ({ top, bottom }: Down, y: number, height: number) =>
+    Math.max(0, y - top) + Math.max(0, bottom - y - height) > HEAD_MISSING * (bottom - top);
+
+/** Whether a picture cuts the top or the chin of somebody more often than a viewer forgives. */
+export const cutsHeadsDown = (persons: readonly Down[][], { y, height }: { y: number; height: number }): boolean =>
+    persons.some((heads) => heads.filter((head) => isCutDown(head, y, height)).length > CUT.pictures * heads.length);
+
+/** The upper edge of a picture this high that cuts the fewest heads, as near to `wanted` as that allows. */
+export function placeDown(persons: readonly Down[][], height: number, wanted: number): number {
+    const heads = persons.flat();
+    const places = [wanted, ...heads.flatMap(({ top, bottom }) => [top, bottom - height])];
+    const cut = (y: number) => heads.filter((head) => isCutDown(head, y, height)).length;
+    return places
+        .map((y) => ({ y, cut: cut(y) }))
+        .reduce((best, place) => {
+            const isNearer = Math.abs(place.y - wanted) < Math.abs(best.y - wanted);
+            return place.cut < best.cut || (place.cut === best.cut && isNearer) ? place : best;
+        }).y;
+}
+
 /** The heads of each person who is in a camera for most of a stretch, from the left. */
 export const personsIn = (facts: FactsFile, span: { fromSec: number; toSec: number }, box: Box): Across[][] =>
     peopleIn(facts, span, box).map((person) => person.map(({ across }) => across));

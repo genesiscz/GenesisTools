@@ -11,6 +11,8 @@ import { layoutRow } from "./layouts";
 import { partsWithPauses, pauseEnd, pauseFlags, pauseStart } from "./pauses";
 import { acrossOf, personsIn } from "./persons";
 import { SIZE } from "./pictures";
+import { sceneSpans } from "./spans";
+import { planSquare } from "./square-plan";
 import { reachOf } from "./whole-heads";
 
 const CANVAS = contextWith().canvas;
@@ -484,5 +486,48 @@ describe("what stays free of a text", () => {
         const at = { x: 0.3, y: 0.15, width: 0.4, height: 0.05 };
 
         expect(textRoom({ facts: factsWith([]), context }).placeBox([at], during)).toBeUndefined();
+    });
+});
+
+describe("a square picture, whose face window is wide and low", () => {
+    const square = { width: 1080, height: 1080 };
+    /** A face in a window at the lower right. Hair and headphones end 0.7 of its height above it. */
+    const planned = (camera: Box, face: Box, chosen?: number) => {
+        const facts = factsWith([scene(camera), ...heads(0, 30, () => face)]);
+        const scenes = sceneSpans({ facts, frame: { source: SOURCE, canvas: square, best: null } }).map((item) =>
+            chosen === undefined ? item : { ...item, layout: "split" as const, values: { height: chosen } }
+        );
+        const [span] = planSquare({ facts, source: SOURCE, canvas: square, scenes, may: () => true });
+        const part = partsOf(span).find(({ part }) => part === "camera");
+        return { layout: span.kind === "parts" ? span.layout : null, part };
+    };
+    const shows = (part: PlacedPart | undefined, face: Box, camera: Box) => {
+        expect(part?.source.y).toBeLessThanOrEqual(Math.max(camera.y, face.y - 0.7 * face.height) + 0.015);
+        expect((part?.source.y ?? 0) + (part?.source.height ?? 0)).toBeGreaterThanOrEqual(face.y + face.height - 0.015);
+    };
+
+    test("gives the face more of the height until the head is whole", () => {
+        const camera = { x: 0.7, y: 0.6, width: 0.3, height: 0.4 };
+        const face = { x: 0.82, y: 0.73, width: 0.07, height: 0.165 };
+        const { layout, part } = planned(camera, face);
+        expect(layout).toBe("split");
+        expect(part?.canvas.height).toBeGreaterThan(0.5);
+        expect(part?.canvas.height).toBeLessThanOrEqual(0.6);
+        shows(part, face, camera);
+    });
+
+    test("shows the face alone when no seam has the height for the head", () => {
+        const camera = { x: 0.7, y: 0.55, width: 0.3, height: 0.45 };
+        const face = { x: 0.82, y: 0.72, width: 0.07, height: 0.22 };
+        const { layout, part } = planned(camera, face);
+        expect(layout).toBe("camera-full");
+        shows(part, face, camera);
+    });
+
+    test("keeps the height that a person chose", () => {
+        const camera = { x: 0.7, y: 0.6, width: 0.3, height: 0.4 };
+        const { layout, part } = planned(camera, { x: 0.82, y: 0.73, width: 0.07, height: 0.165 }, 0.4);
+        expect(layout).toBe("split");
+        expect(part?.canvas.height).toBeCloseTo(0.4, 3);
     });
 });

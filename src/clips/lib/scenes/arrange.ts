@@ -99,6 +99,8 @@ export interface ArrangeInput {
     wishes?: StackWishes;
     /** He stands in front of the game without a window around him. */
     cutOut?: boolean;
+    /** No head loses its top or its chin (stack.ts). */
+    wholeHeads?: boolean;
     /** The two people in the camera, when it holds two. */
     people?: FoundPeople;
 }
@@ -269,6 +271,7 @@ function seamed(input: ArrangeInput, camera: Box): Stack {
     return {
         ...steadyStack({
             cutOut: input.cutOut,
+            wholeHeads: input.wholeHeads,
             facts,
             fact: { ...span, box: camera },
             source,
