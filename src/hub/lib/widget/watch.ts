@@ -4,6 +4,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { decisionFiles } from "@app/question/lib/decisions/read";
 import { logDir } from "@app/question/lib/log-store";
 import { sessionMessageQueueRoot } from "@genesiscz/utils/agent-sessions/message-queue";
+import { databaseStamp } from "@genesiscz/utils/database/read-snapshot";
 import {
     createWatcher,
     DEFAULT_IGNORE_PATTERNS,
@@ -22,6 +23,7 @@ import { prepareWidgetAsset } from "../composer/assets";
 import { widgetDispatcher } from "../composer/dispatch";
 import { type OutboxDispatcher, processWidgetOutbox } from "../composer/engine";
 import { recoverWidgetOutbox } from "../composer/outbox";
+import { rememberedWidgetSources } from "./remembered-sources";
 import {
     readWarmStartRoster,
     WIDGET_ROSTER_CACHE_HEARTBEAT_MS,
@@ -35,7 +37,7 @@ import {
     widgetSessionRoots,
 } from "./roster-index";
 import { WidgetRosterReader } from "./roster-reader";
-import { realWidgetSources, widgetSnapshot } from "./snapshot";
+import { widgetSnapshot } from "./snapshot";
 import { readWidgetState, widgetRoot } from "./storage";
 
 const prof = profiler.scope("widget");
@@ -117,13 +119,14 @@ export async function watchWidget({
             const dispatcher = dependencies.dispatcher ?? widgetDispatcher({ signal });
             const prepare = dependencies.prepare ?? prepareWidgetAsset;
             let roster: WidgetRosterReader | undefined;
+            const sources = rememberedWidgetSources();
             const readSnapshot: typeof widgetSnapshot =
                 dependencies.snapshot ??
                 ((options) =>
                     widgetSnapshot({
                         ...options,
                         sources: {
-                            ...realWidgetSources,
+                            ...sources,
                             sessions: async () => roster?.rows ?? [],
                             agents: async () => roster?.agents ?? { generatedAt: "", parents: [], orphans: [] },
                             rosterStatus: () => ({
@@ -175,7 +178,11 @@ export async function watchWidget({
                 last = SafeJSON.stringify(lastSnapshot, { strict: true });
                 await emit(lastSnapshot, last);
             };
+            /** The stores as they were when the last snapshot began to read them. */
+            let storesRead: string | undefined;
+            let storesNow: () => string = () => "";
             const refresh = async () => {
+                storesRead = storesNow();
                 const state = await readWidgetState(directory);
                 if (picked && state.selectedKey === picked) {
                     picked = undefined;
@@ -470,6 +477,18 @@ export async function watchWidget({
                                 directory.startsWith(parent.endsWith(sep) ? parent : parent + sep)
                         )
                 );
+                const stores = [paths.database, ...(paths.work !== null ? [paths.work] : [])];
+                const walFiles = new Set(stores.map((path) => `${path}-wal`));
+                storesNow = () => stores.map(databaseStamp).join("|");
+                // Every process that opens and closes a store makes and removes its WAL, also with nothing to write. The
+                // inbox polls of the open sessions do that about seven times a minute, and each one built a snapshot.
+                const inboxChanged = (events: { path: string }[]) => {
+                    if (events.every((event) => walFiles.has(event.path)) && storesNow() === storesRead) {
+                        return;
+                    }
+
+                    return requestRefresh();
+                };
                 const watchInbox = dependencies.watchInbox ?? createWatcher;
                 for (const sourceDirectory of roots) {
                     if (signal.aborted) {
@@ -478,16 +497,15 @@ export async function watchWidget({
                     try {
                         await mkdir(sourceDirectory, { recursive: true });
                         inboxSubscriptions.push(
-                            await watchInbox(sourceDirectory, requestRefresh, {
+                            await watchInbox(sourceDirectory, inboxChanged, {
                                 debounceMs: 100,
                                 // This process opens qa.db and work.db: the watch must never open and close their
                                 // lock-bearing files, so it ignores them and reads a write from the -wal file.
                                 ignorePatterns: [...DEFAULT_IGNORE_PATTERNS, ...SQLITE_LOCK_FILE_IGNORE_GLOBS],
                                 filter: (event) =>
                                     event.path === paths.config ||
-                                    event.path === `${paths.database}-wal` ||
+                                    walFiles.has(event.path) ||
                                     event.path === paths.decisions ||
-                                    (paths.work !== null && event.path === `${paths.work}-wal`) ||
                                     (dirname(event.path) === paths.answerLog && event.path.endsWith(".jsonl")),
                             })
                         );

@@ -20,12 +20,15 @@ import {
 } from "@app/question/lib/decisions/store";
 import { verifyUncertainDeliveries } from "@app/question/lib/decisions/verify-delivery";
 import { buildInbox } from "@app/question/lib/inbox/build";
+import { appendEntry } from "@app/question/lib/log-store";
 import { sendInboxMessage } from "@app/question/lib/message";
 import { postAskForm } from "@app/question/lib/pending/ask";
 import { MAX_ANSWER_IMAGE_BYTES } from "@app/question/lib/pending/form";
 import { getForm, listFormsSnapshot, openPendingStore } from "@app/question/lib/pending/store";
 import { MAX_MEDIA_CONTEXT_CHARS } from "@app/question/lib/pending/types";
-import { openReadModel, readQuestionSnapshot } from "@app/question/lib/read-model";
+import { markEntriesRead, openReadModel, queryEntries, readQuestionSnapshot } from "@app/question/lib/read-model";
+import type { QaEntry } from "@app/question/lib/types";
+import { INBOX_STALE_MS } from "@app/question/lib/waiting/set";
 import * as queueModule from "@genesiscz/utils/agent-sessions/message-queue";
 import {
     acknowledgeSessionMessage,
@@ -60,6 +63,7 @@ import {
 } from "../widget/card-images";
 import { readWidgetMessageBody, readWidgetReceiptContext } from "../widget/context";
 import { createWidgetHandoff } from "../widget/handoff";
+import { rememberedWidgetSources } from "../widget/remembered-sources";
 import { oneShotWidgetSources, readWidgetRosterCache, writeWidgetRosterCache } from "../widget/roster-cache";
 import { unplacedScopes, WidgetRosterReads, widgetRosterChange } from "../widget/roster-index";
 import { newestPaths, rosterRowPages, updateRosterPaths } from "../widget/roster-pages";
@@ -5183,21 +5187,146 @@ test("incoming answer, Decision and pending-form writes wake the Widget without 
             // The process opens qa.db, so the watch must never open and close its lock-bearing files: they are ignored
             // at the OS level, and a write is read from the -wal file.
             expect(subscriptions[0].ignorePatterns).toEqual(expect.arrayContaining([...SQLITE_LOCK_FILE_IGNORE_GLOBS]));
-            for (const file of [join(answerLog, "2026-01-01.jsonl"), decisions, `${database}-wal`]) {
+            const wal = `${database}-wal`;
+            for (const file of [join(answerLog, "2026-01-01.jsonl"), decisions, wal]) {
+                if (file === wal) {
+                    await writeFile(wal, "a commit");
+                }
                 const before = emitted;
                 await subscriptions[0].notify(file);
                 expect(emitted).toBeGreaterThan(before);
             }
             const before = emitted;
+            // The commit is read by now. A process that opens the store and closes it again only makes and removes an
+            // empty WAL: seven snapshots a minute came from that, with a store nobody wrote to all day (2026-12-30).
+            await subscriptions[0].notify(wal);
+            await writeFile(wal, "");
+            await writeFile(database, "the commit, moved into the store by a checkpoint");
+            await subscriptions[0].notify(wal);
+            expect(emitted).toBe(before + 1);
+            await unlink(wal);
+            await subscriptions[0].notify(wal);
+            expect(emitted).toBe(before + 1);
             await subscriptions[0].notify(database);
             await subscriptions[0].notify(`${database}-shm`);
             await subscriptions[0].notify(join(directory, "question", "unrelated.json"));
-            expect(emitted).toBe(before);
+            expect(emitted).toBe(before + 1);
         } finally {
             controller.abort();
             await withTimeout(worker, 3000);
         }
         expect(subscriptions.every((subscription) => subscription.closed)).toBe(true);
+    });
+});
+
+test("the resident sources read a store again only after it changed, and always show what it holds", async () => {
+    const directory = await root();
+    await env.testing.withOverrides({ GENESIS_TOOLS_HOME: directory }, async () => {
+        const now = Date.parse("2026-01-02T12:00:00.000Z");
+        const minute = 60_000;
+        const reads: string[] = [];
+        const freeze = <T>(value: T): T => {
+            if (value && typeof value === "object" && !Object.isFrozen(value)) {
+                Object.freeze(value);
+                Object.values(value).forEach(freeze);
+            }
+            return value;
+        };
+        const counted =
+            <Args extends unknown[], Value>(name: string, read: (...args: Args) => Value) =>
+            (...args: Args): Value => {
+                reads.push(name);
+                return freeze(read(...args));
+            };
+        const fixed = {
+            ...realWidgetSources,
+            sessions: async () => [],
+            agents: async () => ({ generatedAt: "", parents: [], orphans: [] }),
+            dialogs: () => [],
+        };
+        const resident = rememberedWidgetSources({
+            ...fixed,
+            decisions: counted("decisions", fixed.decisions),
+            forms: counted("forms", fixed.forms),
+            formHeads: counted("formHeads", fixed.formHeads!),
+            answers: counted("answers", fixed.answers),
+            answersOf: counted("answersOf", fixed.answersOf!),
+            inboxData: counted("inboxData", fixed.inboxData!),
+        });
+        /** Both snapshots of one moment; the resident one must equal the one that reads everything. */
+        const read = async (at: number) => {
+            reads.length = 0;
+            const options = { root: directory, warm: 16, now: at };
+            const snapshot = await widgetSnapshot({ ...options, sources: resident });
+            expect(snapshot).toEqual(await widgetSnapshot({ ...options, sources: fixed }));
+            return snapshot;
+        };
+        const entry = (id: string, ts: number): QaEntry => ({
+            id,
+            ts,
+            sessionId: "fixture-resident",
+            sessionTitle: "Fixture",
+            project: "fixture",
+            repoRoot: "/fixture",
+            cwd: "/fixture",
+            branch: null,
+            commitSha: null,
+            commitMessage: null,
+            agent: "codex",
+            isWorktree: false,
+            worktreePath: null,
+            aiAgent: null,
+            agentLabel: null,
+            tag: "question",
+            question: `Question ${id}`,
+            answerMd: `Answer ${id}`,
+            refs: [],
+            source: "cli",
+            turnUuid: null,
+        });
+
+        appendEntry(entry("one", now - 10 * minute));
+        await read(now);
+        expect(reads).toContain("inboxData");
+        expect(reads).toContain("decisions");
+        await read(now + 1000);
+        expect(reads).toEqual([]);
+
+        // An answer that is only in the log yet, then a read mark in the store, then a decision.
+        appendEntry(entry("two", now - 5 * minute));
+        await read(now + 2000);
+        expect(reads).toContain("inboxData");
+        expect(reads).not.toContain("decisions");
+        const store = openReadModel(join(directory, ".genesis-tools", "question", "qa.db"));
+        queryEntries(store);
+        markEntriesRead(store, ["two"]);
+        store.close();
+        await read(now + 3000);
+        expect(reads).toContain("inboxData");
+        const files = decisionFiles();
+        await postDecisions(
+            files.file,
+            files.events,
+            {
+                sessionId: "fixture-resident",
+                provider: "codex",
+                decisions: [{ prompt: "Which one?", options: ["a", "b"] }],
+            },
+            { env: {} }
+        );
+        await read(now + 4000);
+        expect(reads).toContain("decisions");
+        await read(now + 5000);
+        expect(reads).toEqual([]);
+
+        // Nothing is written, but the unread answer goes stale with the clock: its count is read again, once.
+        const stale = now - 10 * minute + INBOX_STALE_MS;
+        await read(stale);
+        expect(reads).toEqual([]);
+        await read(stale + 1);
+        expect(reads).toEqual(["inboxData"]);
+        await read(stale + 2);
+        expect(reads).toEqual([]);
     });
 });
 

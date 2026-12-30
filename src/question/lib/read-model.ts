@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node
 import { dirname, join } from "node:path";
 import { createTranscriptAnchor, transcriptAnchorSchema } from "@genesiscz/utils/agent/source-anchor";
 import { applyPragmas } from "@genesiscz/utils/database/pragmas";
-import { withDatabaseReadSnapshot } from "@genesiscz/utils/database/read-snapshot";
+import { databaseStamp, withDatabaseReadSnapshot } from "@genesiscz/utils/database/read-snapshot";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { parseJsonlChunk, readJsonlRows } from "@genesiscz/utils/jsonl";
 import { logger } from "@genesiscz/utils/logger";
@@ -146,10 +146,11 @@ function needsBackfill(db: Database): boolean {
 }
 
 /** Lazily ingest any JSONL bytes newer than the stored offset. No daemon. */
-function catchUp(db: Database, logBase?: string): void {
+/** The day files of the answer log, and one stamp that moves when any of them does; null without a log. */
+function logFiles(logBase?: string): { dir: string; files: { file: string; size: number }[]; stamp: string } | null {
     const dir = logDir(logBase);
     if (!existsSync(dir)) {
-        return;
+        return null;
     }
 
     const files = readdirSync(dir)
@@ -160,7 +161,21 @@ function catchUp(db: Database, logBase?: string): void {
             const stat = statSync(file);
             return { file, size: stat.size, stamp: `${name}:${stat.ino}:${stat.size}:${stat.mtimeMs}` };
         });
-    const stamp = files.map((entry) => entry.stamp).join("|");
+    return { dir, files, stamp: files.map((entry) => entry.stamp).join("|") };
+}
+
+/** Moves when an answer, a question form or a read mark changed: in the store, or in a log the store has not read yet. */
+export function questionStamp({ dbPath, logBase }: { dbPath: string; logBase?: string }): string {
+    return `${databaseStamp(dbPath)}|${logFiles(logBase)?.stamp ?? "no log"}`;
+}
+
+function catchUp(db: Database, logBase?: string): void {
+    const logged = logFiles(logBase);
+    if (!logged) {
+        return;
+    }
+
+    const { dir, files, stamp } = logged;
     if (caughtUp.get(db) === stamp && !needsBackfill(db)) {
         return;
     }

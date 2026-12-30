@@ -13,7 +13,11 @@ const MAX_STORE_BYTES = 32 * 1024 * 1024;
 const IDLE_MS = 60_000;
 const snapshots = new Map<string, { signature: string; db: Database; usedAt: number; file?: string }>();
 
-function signature(path: string): string {
+/**
+ * What a store holds, by the size and times of its file and of its WAL. It moves with every commit and every checkpoint.
+ * It does not move when a process opens and closes the store with nothing to write, which makes and removes an empty WAL.
+ */
+export function databaseStamp(path: string): string {
     return [path, `${path}-wal`]
         .map((file, index) => {
             const stat = statSync(file, { bigint: true, throwIfNoEntry: false });
@@ -71,7 +75,7 @@ export function withDatabaseReadSnapshot<T>({
             closeSnapshot(key);
         }
     }
-    const current = signature(path);
+    const current = databaseStamp(path);
     let entry = snapshots.get(path);
     if (entry && entry.signature !== current) {
         closeSnapshot(path);
@@ -81,7 +85,7 @@ export function withDatabaseReadSnapshot<T>({
     if (!entry) {
         const copy = prof.measure("clone", () => {
             for (let attempt = 0; attempt < 3; attempt++) {
-                const before = signature(path);
+                const before = databaseStamp(path);
                 if (!statSync(path, { throwIfNoEntry: false })) {
                     return { db: new Database(":memory:"), signature: before };
                 }
@@ -113,7 +117,7 @@ export function withDatabaseReadSnapshot<T>({
                     source.close();
                 }
 
-                if (signature(path) !== before) {
+                if (databaseStamp(path) !== before) {
                     logger.debug({ path, attempt }, "Store changed while copying the read snapshot");
                     if (file) {
                         removeCopy(file);

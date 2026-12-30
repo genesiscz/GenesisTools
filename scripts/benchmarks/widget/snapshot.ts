@@ -18,6 +18,7 @@
  */
 
 import { compareToBaseline, formatComparison, recordBaseline, recordRun } from "@app/benchmark/lib";
+import { rememberedWidgetSources } from "@app/hub/lib/widget/remembered-sources";
 import { readWarmStartRoster } from "@app/hub/lib/widget/roster-cache";
 import { realWidgetSources, widgetSnapshot } from "@app/hub/lib/widget/snapshot";
 import { runTool } from "@genesiscz/utils/cli";
@@ -55,6 +56,7 @@ const program = new Command()
     .option("--compare [name]", "compare the result with a baseline")
     .option("--dump <file>", "write the last snapshot as JSON")
     .option("--record-run <change>", "append this run to the baseline's history, naming the change it measures")
+    .option("--no-remember", "read every source again for each snapshot, as a one-shot snapshot does")
     .option("--json", "print the metrics and the check value as JSON")
     .action(
         async (options: {
@@ -64,6 +66,7 @@ const program = new Command()
             dump?: string;
             recordRun?: string;
             json?: boolean;
+            remember: boolean;
         }) => {
             if (options.baseline && options.compare) {
                 throw new InvalidArgumentError(
@@ -77,7 +80,7 @@ const program = new Command()
             }
 
             const sources = {
-                ...realWidgetSources,
+                ...(options.remember ? rememberedWidgetSources() : realWidgetSources),
                 sessions: async () => roster.rows,
                 agents: async () => roster.agents,
                 rosterStatus: () => ({ loading: false, error: undefined }),
