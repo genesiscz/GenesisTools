@@ -6157,12 +6157,12 @@ describe("background Widget roster", () => {
             expect(f.requests).toHaveLength(2);
             f.advance(1);
             expect(f.requests[2]).toEqual({ id: 3 });
-            // A quick run that burned 400 ms of CPU: twenty times that, so a busy stream stays under 5% of a core.
+            // A quick run that burned 400 ms of CPU: 30 times that, so a busy stream stays under 3.3% of a core.
             f.spendCpu(400);
             f.advance(50);
             f.reply(3);
             f.reader.request(["claude"]);
-            f.advance(7999);
+            f.advance(11_999);
             expect(f.requests).toHaveLength(3);
             f.advance(1);
             expect(f.requests).toHaveLength(4);
