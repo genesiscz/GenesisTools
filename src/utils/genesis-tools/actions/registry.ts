@@ -80,7 +80,8 @@ async function postActionNotice(notice: ActionNotice): Promise<void> {
 }
 
 export const LIVE_APP_DOOR: AppDoor = {
-    rpc: (method, params, opts) => genesisAppRpc(method, params, { timeoutMs: opts?.timeoutMs }),
+    rpc: (method, params, opts) =>
+        genesisAppRpc(method, params, { timeoutMs: opts?.timeoutMs, background: opts?.background }),
 };
 
 /** One bus per process, so an in-process listener hears every area's events. */

@@ -1,0 +1,571 @@
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
+import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
+import type { ResolvedBinding, ResolvedTarget } from "@genesiscz/utils/ai/core/types";
+import type { AccountUsageSnapshot } from "@genesiscz/utils/ai/providers/account-features";
+import { recordUsage } from "@genesiscz/utils/ai/usage";
+import type { UsageTag } from "@genesiscz/utils/ai/usage/types";
+import { writeSnapshotsCache } from "@genesiscz/utils/ai/usage-poll/legacy-cache";
+import { gatesAuditPath } from "@genesiscz/utils/audit/gates";
+import { env } from "@genesiscz/utils/env";
+import { createRequestJournal } from "@genesiscz/utils/genesis-tools/areas/person/journal";
+import type { NotificationEvent } from "@genesiscz/utils/notifications/types";
+import { APICallError } from "ai";
+import { consentNotice } from "./notice";
+import { type AiUseDeps, AiUseStopped, openAiUse } from "./open";
+import { readConsent, saveAnswer, setPool, takeBack } from "./store";
+import type { AiUse, Asker, ConsentAsk, ConsentRequest } from "./types";
+
+let home: string;
+beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "gt-ai-open-"));
+    env.testing.set("GENESIS_TOOLS_HOME", home);
+});
+afterEach(() => env.testing.unset("GENESIS_TOOLS_HOME"));
+
+const use: AiUse = {
+    tool: "clips",
+    toolTitle: "Clips",
+    use: "script",
+    title: "Write and check a script",
+    offers: [
+        { provider: "anthropic-sub", model: "sonnet", modelTitle: "Claude Sonnet 5.6, low effort" },
+        { provider: "anthropic", model: "sonnet", modelTitle: "Claude Sonnet 5.6, low effort" },
+    ],
+};
+
+const entry = (name: string, provider = "anthropic-sub"): AccountEntry =>
+    ({
+        id: `acc_${name}`,
+        name,
+        provider,
+        enabled: true,
+        billing: { mode: provider === "anthropic" ? "metered" : "subscription" },
+    }) as AccountEntry;
+
+interface World {
+    deps: AiUseDeps;
+    log: string[];
+    asked: { request: ConsentRequest; asker: Asker }[];
+    notices: NotificationEvent[];
+    journal: ReturnType<typeof createRequestJournal>;
+    /** What the next question answers. Absent leaves it open. */
+    answers: { status: "done" | "declined"; picked?: string[]; remember?: string }[];
+    accounts: AccountEntry[];
+    now: Date;
+    limits: AccountUsageSnapshot[];
+}
+
+function world(accounts: AccountEntry[] = [entry("work"), entry("personal")]): World {
+    const journal = createRequestJournal({ dir: join(home, "requests") });
+    const state: World = {
+        log: [],
+        asked: [],
+        notices: [],
+        journal,
+        answers: [],
+        accounts,
+        now: new Date(),
+        limits: [],
+        deps: undefined as never,
+    };
+    state.deps = {
+        accounts: async () => state.accounts,
+        target: async (account, model) =>
+            ({
+                account,
+                model: { id: model },
+                via: "test",
+                plugin: {
+                    id: account.provider,
+                    kind: account.provider === "anthropic" ? "api-key" : "subscription",
+                    bind: async () => {
+                        const saved = readConsent().tools.clips?.uses.script?.yes;
+                        if (!saved?.accounts.includes(account.id)) {
+                            throw new Error("bound before a yes");
+                        }
+
+                        state.log.push(`bind ${account.name}`);
+                        return { dispose: () => undefined };
+                    },
+                },
+            }) as unknown as ResolvedTarget,
+        lastKnown: async () => state.limits,
+        snapshots: async (wanted) => {
+            const saved = readConsent().tools.clips?.uses.script?.yes;
+            if (!wanted.every((account) => saved?.accounts.includes(account.id))) {
+                state.log.push("fresh read before a yes");
+                throw new Error("fresh read before a yes");
+            }
+
+            state.log.push(`fresh ${wanted.map((account) => account.name).join(",")}`);
+            return state.limits;
+        },
+        ask: async (request, asker) => {
+            state.log.push("ask");
+            state.asked.push({ request, asker });
+            await journal.postOnce({ input: consentNotice(request, state.now) });
+            const answer = state.answers.shift();
+            return answer
+                ? { id: request.id, reason: null, via: "app-window", ...answer }
+                : { id: request.id, status: "pending", reason: null };
+        },
+        journal: () => journal,
+        notify: async (event) => {
+            state.notices.push(event);
+        },
+        now: () => state.now,
+    };
+    return state;
+}
+
+const asking = (asker: Asker, extra: Partial<ConsentAsk> = {}): ConsentAsk => ({
+    use,
+    about: "It writes a script.",
+    counted: 26_000,
+    asker,
+    ...extra,
+});
+
+/** What the shared core does for a call: one row in the log with the run's tag. */
+async function spend(resolved: ResolvedBinding, tag: UsageTag, costUsd = 0.01): Promise<string> {
+    await recordUsage({
+        app: "clips",
+        accountId: resolved.account.id,
+        provider: resolved.account.provider,
+        modelId: resolved.model.id,
+        inputTokens: 36,
+        outputTokens: 2_910,
+        costUsd,
+        meta: { ...tag, cacheWriteTokens: 10_124 },
+    });
+    return resolved.account.name;
+}
+
+const limited = () =>
+    new APICallError({ message: "limit", url: "https://api.anthropic.com", requestBodyValues: {}, statusCode: 429 });
+
+async function stopOf(work: Promise<unknown>): Promise<AiUseStopped> {
+    try {
+        await work;
+    } catch (error) {
+        expect(error).toBeInstanceOf(AiUseStopped);
+        return error as AiUseStopped;
+    }
+
+    throw new Error("the run did not stop");
+}
+
+describe("asking before the first bind", () => {
+    test("a person is asked, and only the yes binds", async () => {
+        const w = world();
+        w.answers.push({ status: "done", picked: ["acc_work"], remember: "1h" });
+        const session = await openAiUse(asking("person", { prefer: ["acc_work"] }), { deps: w.deps });
+        expect(w.log).toEqual(["ask"]);
+        expect(await session.call((resolved, tag) => spend(resolved, tag))).toBe("work");
+        expect(w.log).toEqual(["ask", "bind work"]);
+        expect(session.account()).toEqual({ id: "acc_work", name: "work" });
+
+        const audit = readFileSync(gatesAuditPath(), "utf8");
+        expect(audit).toContain('"event":"allowed"');
+        expect(audit).toContain('"accounts":["acc_work"]');
+        expect(audit).not.toContain("It writes");
+
+        const second = await openAiUse(asking("background"), { deps: w.deps });
+        await second.call((resolved, tag) => spend(resolved, tag));
+        expect(w.asked).toHaveLength(1);
+    });
+
+    test("an agent does not wait, does not ask twice and finds the late yes", async () => {
+        const w = world();
+        expect((await stopOf(openAiUse(asking("agent"), { deps: w.deps }))).code).toBe("waiting");
+        expect((await stopOf(openAiUse(asking("agent"), { deps: w.deps }))).code).toBe("waiting");
+        expect(w.asked.map((a) => a.asker)).toEqual(["agent"]);
+        await w.journal.settle(w.asked[0].request.id, "done", null, {
+            via: "app-window",
+            picked: ["acc_personal"],
+            remember: "1h",
+        });
+        const session = await openAiUse(asking("agent"), { deps: w.deps });
+        expect(await session.call((resolved, tag) => spend(resolved, tag))).toBe("personal");
+        expect(w.asked).toHaveLength(1);
+    });
+
+    test("the background posts its question and stops", async () => {
+        const w = world();
+        expect((await stopOf(openAiUse(asking("background"), { deps: w.deps }))).code).toBe("waiting");
+        expect(w.asked[0].asker).toBe("background");
+        expect(w.log).toEqual(["ask"]);
+    });
+
+    test("a not now holds for an agent until midnight, and the person's next press asks again", async () => {
+        const w = world();
+        w.answers.push({ status: "declined" });
+        expect((await stopOf(openAiUse(asking("person"), { deps: w.deps }))).code).toBe("refused");
+        expect((await stopOf(openAiUse(asking("agent"), { deps: w.deps }))).code).toBe("refused");
+        expect(w.asked).toHaveLength(1);
+        w.answers.push({ status: "done", remember: "once" });
+        await openAiUse(asking("person"), { deps: w.deps });
+        expect(w.asked).toHaveLength(2);
+    });
+
+    test("an answer without 'how long' is a once, for one run", async () => {
+        const w = world();
+        w.answers.push({ status: "done" });
+        const session = await openAiUse(asking("person"), { deps: w.deps });
+        await session.call((resolved, tag) => spend(resolved, tag));
+        await session.call((resolved, tag) => spend(resolved, tag));
+        expect(readConsent().tools.clips.uses.script.yes).toMatchObject({ howLong: "once", accounts: ["acc_work"] });
+        await openAiUse(asking("background"), { deps: w.deps }).catch(() => undefined);
+        expect(w.asked).toHaveLength(2);
+    });
+});
+
+describe("before the answer only what is written on this Mac", () => {
+    const reading = (name: string, percentUsed: number, resetsAt: string, fetchedAt: Date) => ({
+        provider: "anthropic-sub",
+        accountId: `acc_${name}`,
+        accountName: name,
+        fetchedAt: fetchedAt.toISOString(),
+        limits: [{ key: "five_hour", label: "5h", kind: "session" as const, percentUsed, resetsAt }],
+    });
+
+    test("no bind, no token, no provider, and the last known limits say their age", async () => {
+        const w = world([entry("work"), entry("personal"), entry("spare")]);
+        const later = new Date(w.now.getTime() + 3_600_000).toISOString();
+        const over = new Date(w.now.getTime() - 60_000).toISOString();
+        await writeSnapshotsCache(
+            {
+                "anthropic-sub": {
+                    alias: "claude",
+                    displayName: "Claude",
+                    prominent: [],
+                    accounts: [
+                        reading("work", 34, later, new Date(w.now.getTime() - 3 * 3_600_000)),
+                        reading("personal", 100, over, new Date(w.now.getTime() - 3 * 3_600_000)),
+                    ],
+                },
+            },
+            w.now
+        );
+        // The real read of what is written here, not the invented one.
+        const { lastKnown: _invented, ...deps } = w.deps;
+        const network = spyOn(globalThis, "fetch").mockImplementation((() => {
+            w.log.push("network");
+            throw new Error("network before a yes");
+        }) as unknown as typeof fetch);
+        const config = spyOn(AiConfigStore, "load").mockImplementation(async () => {
+            w.log.push("config for a poll");
+            throw new Error("a poll before a yes");
+        });
+
+        try {
+            await stopOf(openAiUse(asking("agent"), { deps }));
+        } finally {
+            network.mockRestore();
+            config.mockRestore();
+        }
+
+        expect(w.log).toEqual(["ask"]);
+        const rooms = Object.fromEntries(w.asked[0].request.accounts.map((a) => [a.name, [a.room, a.stopped]]));
+        expect(rooms).toEqual({
+            work: ["5 h 34% used, read 3 h ago", null],
+            // Its window started anew since the reading, so it is not held against the account.
+            personal: ["Its limits are not known yet", null],
+            spare: ["Its limits are not known yet", null],
+        });
+        expect(w.asked[0].request.ticked).toEqual(["acc_work"]);
+    });
+
+    test("after a stop only an account of the yes is read fresh", async () => {
+        const w = world();
+        await saveAnswer(use, { yes: { accounts: ["acc_work"], howLong: "today", capUsd: null, via: "dialog" } });
+        w.answers.push({ status: "declined" });
+        const session = await openAiUse(asking("person"), { deps: w.deps });
+        await stopOf(
+            session.call(async () => {
+                throw limited();
+            })
+        );
+        expect(w.log).toEqual(["bind work", "fresh work", "ask"]);
+    });
+});
+
+describe("an account that is named for the run", () => {
+    const yesFor = (accounts: string[]) =>
+        saveAnswer(use, { yes: { accounts, howLong: "today", capUsd: null, via: "dialog" } });
+
+    test("is used first when the yes covers it", async () => {
+        const w = world();
+        await yesFor(["acc_work", "acc_personal"]);
+        const session = await openAiUse(asking("person", { prefer: ["acc_personal"] }), { deps: w.deps });
+        expect(session.account()?.name).toBe("personal");
+        expect(await session.call((resolved, tag) => spend(resolved, tag))).toBe("personal");
+        expect(w.asked).toHaveLength(0);
+    });
+
+    test("comes ticked first in the dialog when the yes does not cover it", async () => {
+        const w = world();
+        await yesFor(["acc_work"]);
+        w.answers.push({ status: "done", picked: ["acc_personal", "acc_work"], remember: "1h" });
+        const session = await openAiUse(asking("person", { prefer: ["acc_personal"] }), { deps: w.deps });
+        expect(w.asked[0].request.why).toEqual({ kind: "other-account" });
+        expect(w.asked[0].request.ticked[0]).toBe("acc_personal");
+        expect(await session.call((resolved, tag) => spend(resolved, tag))).toBe("personal");
+    });
+
+    test("is asked for when the question still open did not offer it ticked", async () => {
+        const w = world();
+        await stopOf(openAiUse(asking("agent"), { deps: w.deps }));
+        w.answers.push({ status: "done", picked: ["acc_personal"], remember: "1h" });
+        const session = await openAiUse(asking("person", { prefer: ["acc_personal"] }), {
+            deps: w.deps,
+            onWait: () => {
+                void w.journal.settle(w.asked[0].request.id, "done", null, {
+                    via: "app-window",
+                    picked: ["acc_work"],
+                    remember: "1h",
+                });
+            },
+        });
+        expect(w.asked.map((a) => a.request.why.kind)).toEqual(["first", "other-account"]);
+        expect(w.asked[1].request.ticked[0]).toBe("acc_personal");
+        expect(await session.call((resolved, tag) => spend(resolved, tag))).toBe("personal");
+    });
+});
+
+describe("accounts that cannot work", () => {
+    const HOUR = 3_600_000;
+    /** Old good numbers, with whatever the provider said since. */
+    const reading = (
+        w: World,
+        name: string,
+        used: { session: number; week: number },
+        extra: Partial<AccountUsageSnapshot> = {},
+        age = 0
+    ): AccountUsageSnapshot => ({
+        provider: "anthropic-sub",
+        accountId: `acc_${name}`,
+        accountName: name,
+        fetchedAt: new Date(w.now.getTime() - age).toISOString(),
+        limits: [
+            {
+                key: "five_hour",
+                label: "5h",
+                kind: "session",
+                percentUsed: used.session,
+                resetsAt: new Date(w.now.getTime() + 2 * HOUR).toISOString(),
+            },
+            {
+                key: "seven_day",
+                label: "Weekly",
+                kind: "weekly",
+                percentUsed: used.week,
+                resetsAt: new Date(w.now.getTime() + 50 * HOUR).toISOString(),
+            },
+        ],
+        ...extra,
+    });
+    const free = { plan: { name: "claude_free", status: "canceled" } };
+    const staleSince = (reason: string) => ({
+        stale: { lastSuccessAt: new Date(Date.now() - 48 * HOUR).toISOString(), reason },
+    });
+    const orgGone = staleSince(
+        'Quota headers 403: {"error":"OAuth authentication is not allowed for this organization"}'
+    );
+    const loginGone = staleSince("Usage API 401: invalid_grant");
+    const stoppedOf = (request: ConsentRequest) => request.accounts.map((a) => [a.name, a.stopped?.why ?? null]);
+
+    test("free ones by their room, then the limit ones by their end, then the dead ones", async () => {
+        const names = ["lapsed", "lost", "late", "soon", "tight", "roomy", "gone"];
+        const w = world(names.map((name) => entry(name)));
+        const full = (hours: number) => ({
+            limits: [
+                {
+                    key: "seven_day",
+                    label: "Weekly",
+                    kind: "weekly" as const,
+                    percentUsed: 100,
+                    resetsAt: new Date(w.now.getTime() + hours * HOUR).toISOString(),
+                },
+            ],
+        });
+        w.limits = [
+            reading(w, "lapsed", { session: 0, week: 1 }, free),
+            reading(w, "lost", { session: 0, week: 1 }, loginGone),
+            reading(w, "late", { session: 0, week: 100 }, full(90)),
+            reading(w, "soon", { session: 0, week: 100 }, full(5)),
+            reading(w, "tight", { session: 60, week: 40 }, {}, 3 * HOUR),
+            reading(w, "roomy", { session: 26, week: 3 }, {}, HOUR - 60_000),
+            reading(w, "gone", { session: 0, week: 2 }, orgGone),
+        ];
+        await stopOf(openAiUse(asking("agent"), { deps: w.deps }));
+        const { request } = w.asked[0];
+        expect(stoppedOf(request)).toEqual([
+            ["roomy", null],
+            ["tight", null],
+            ["soon", "limit"],
+            ["late", "limit"],
+            ["lapsed", "plan"],
+            ["lost", "login"],
+            ["gone", "plan"],
+        ]);
+        expect(request.accounts[0].room).toBe("5 h 26% used, week 3% used");
+        expect(request.accounts[1].room).toBe("5 h 60% used, week 40% used, read 3 h ago");
+        expect(request.ticked).toEqual(["acc_roomy"]);
+        const rows = consentNotice(request, w.now).rows ?? [];
+        expect(rows.slice(-3).map((row) => [row.title, row.detail, row.available])).toEqual([
+            ["lapsed", "Its plan is expired", false],
+            ["lost", "Needs a new login", false],
+            ["gone", "Its plan is expired", false],
+        ]);
+    });
+
+    test("a saved yes and a saved pool skip a dead account", async () => {
+        const w = world([entry("lapsed"), entry("work"), entry("personal")]);
+        w.limits = [reading(w, "lapsed", { session: 0, week: 0 }, free)];
+        await saveAnswer(use, {
+            yes: { accounts: ["acc_lapsed", "acc_work"], howLong: "today", capUsd: null, via: "dialog" },
+        });
+        const session = await openAiUse(asking("person", { prefer: ["acc_lapsed"] }), { deps: w.deps });
+        expect(session.account()?.name).toBe("work");
+        expect(await session.call((resolved, tag) => spend(resolved, tag))).toBe("work");
+        expect(w.asked).toHaveLength(0);
+
+        await takeBack("clips");
+        await setPool("clips", ["acc_lapsed", "acc_personal"], { toolTitle: "Clips", offers: use.offers });
+        await stopOf(openAiUse(asking("background"), { deps: w.deps }));
+        expect(w.asked[0].request.ticked).toEqual(["acc_personal"]);
+    });
+
+    test("a yes with only dead accounts asks again and says why", async () => {
+        const w = world();
+        w.limits = [reading(w, "work", { session: 0, week: 0 }, orgGone)];
+        await saveAnswer(use, { yes: { accounts: ["acc_work"], howLong: "today", capUsd: null, via: "dialog" } });
+        await stopOf(openAiUse(asking("background"), { deps: w.deps }));
+        const { request } = w.asked[0];
+        expect(request.why).toEqual({ kind: "stopped", accounts: [{ id: "acc_work", why: "plan", until: null }] });
+        expect(request.ticked).toEqual(["acc_personal"]);
+        const notice = consentNotice(request, w.now);
+        expect(notice.title).toBe("Your Claude plan is expired");
+        expect(notice.reason).toStartWith('The plan of "work" is expired.');
+    });
+
+    test("a count that was left out is not counted", async () => {
+        const w = world();
+        const ask = Object.assign(asking("person"), { counted: undefined });
+        await stopOf(openAiUse(ask, { deps: w.deps }));
+        expect(w.asked[0].request.guess).toBeNull();
+    });
+});
+
+describe("accounts in turn", () => {
+    const yesFor = (accounts: string[]) =>
+        saveAnswer(use, { yes: { accounts, howLong: "today", capUsd: null, via: "dialog" } });
+
+    test("a 429 on the first is answered by the second, and the run stays there", async () => {
+        const w = world();
+        await yesFor(["acc_work", "acc_personal"]);
+        const session = await openAiUse(asking("person"), { deps: w.deps });
+        const work = async (resolved: ResolvedBinding, tag: UsageTag) => {
+            if (resolved.account.id === "acc_work") {
+                throw limited();
+            }
+
+            return spend(resolved, tag);
+        };
+        expect(await session.call(work)).toBe("personal");
+        expect(await session.call(work)).toBe("personal");
+        expect(w.log).toEqual(["bind work", "bind personal", "bind personal"]);
+        expect(w.asked).toHaveLength(0);
+    });
+
+    test("all stopped asks again with why, and goes on with the same call", async () => {
+        const w = world([entry("work"), entry("personal")]);
+        await yesFor(["acc_work"]);
+        w.answers.push({ status: "done", picked: ["acc_personal"], remember: "1h" });
+        const session = await openAiUse(asking("person"), { deps: w.deps });
+        const name = await session.call(async (resolved, tag) => {
+            if (resolved.account.id === "acc_work") {
+                throw limited();
+            }
+
+            return spend(resolved, tag);
+        });
+        expect(name).toBe("personal");
+        expect(w.asked[0].request.why).toMatchObject({ kind: "stopped", accounts: [{ id: "acc_work" }] });
+    });
+
+    test("with no account left to offer the run stops at the limit and says so", async () => {
+        const w = world([entry("work")]);
+        const until = new Date(Date.now() + 3_600_000).toISOString();
+        w.limits = [
+            {
+                provider: "anthropic-sub",
+                accountId: "acc_work",
+                accountName: "work",
+                fetchedAt: new Date().toISOString(),
+                limits: [{ key: "five_hour", label: "5h", kind: "session", percentUsed: 100, resetsAt: until }],
+            },
+        ];
+        await yesFor(["acc_work"]);
+        const session = await openAiUse(asking("person"), { deps: w.deps });
+        const stop = await stopOf(
+            session.call(async () => {
+                throw limited();
+            })
+        );
+        expect(stop.code).toBe("limit");
+        expect(stop.until?.toISOString()).toBe(until);
+        expect(w.asked).toHaveLength(0);
+        expect(w.notices).toHaveLength(1);
+        expect(w.notices[0].title).toBe("Clips could not use your Claude account");
+    });
+
+    test("an account preferred by the work and not covered asks again", async () => {
+        const w = world();
+        await yesFor(["acc_work"]);
+        await stopOf(openAiUse(asking("background", { prefer: ["acc_personal"] }), { deps: w.deps }));
+        expect(w.asked[0].request.why).toEqual({ kind: "other-account" });
+    });
+
+    test("a spent money cap ends the yes and asks again", async () => {
+        const w = world([entry("api", "anthropic")]);
+        w.answers.push({ status: "done", picked: ["acc_api"], remember: "8h" });
+        const session = await openAiUse(asking("person"), { deps: w.deps });
+        await session.call((resolved, tag) => spend(resolved, tag, 0.99));
+        expect(readConsent().tools.clips.uses.script.yes?.capUsd).toBe(1);
+        expect((await stopOf(session.call((resolved, tag) => spend(resolved, tag)))).code).toBe("waiting");
+        expect(w.asked.map((a) => a.request.why.kind)).toEqual(["first", "over"]);
+    });
+});
+
+describe("telling", () => {
+    test("one notification names the account and counts the cached tokens", async () => {
+        const w = world();
+        await saveAnswer(use, { yes: { accounts: ["acc_work"], howLong: "today", capUsd: null, via: "dialog" } });
+        const session = await openAiUse(asking("person"), { deps: w.deps });
+        await session.call((resolved, tag) => spend(resolved, tag));
+        await session.close();
+        await session.close();
+        expect(w.notices).toHaveLength(1);
+        expect(w.notices[0]).toMatchObject({
+            id: "ai-use:clips:script",
+            title: "Clips used your Claude account",
+            message: '"work": 13,070 tokens. It writes a script. Today: 1 run, 13,070 tokens.',
+            only: ["system"],
+        });
+        expect(w.notices[0].execute).toContain("--usage-tool");
+    });
+
+    test("nothing answered, nothing is told", async () => {
+        const w = world();
+        await saveAnswer(use, { yes: { accounts: ["acc_work"], howLong: "today", capUsd: null, via: "dialog" } });
+        const session = await openAiUse(asking("person"), { deps: w.deps });
+        await session.close();
+        expect(w.notices).toHaveLength(0);
+    });
+});

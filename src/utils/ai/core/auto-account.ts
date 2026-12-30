@@ -1,4 +1,5 @@
 import { logger } from "@genesiscz/utils/logger";
+import { refusedByVault } from "@genesiscz/utils/security/keyring/vault-refused";
 import { APICallError, RetryError } from "ai";
 import { byId } from "../catalog";
 import { AiConfigStore } from "../config/AiConfigStore";
@@ -190,6 +191,12 @@ export interface RunWithAutoAccountOptions<T> {
     run: (resolved: ResolvedBinding) => Promise<T>;
     /** How the log names a refusal. Without it the provider's own words stand there, and they can quote the request. */
     refusalText?: (error: unknown) => string;
+    /** The `fetch` every bind gets, so a caller can keep the call to the hosts it allows. */
+    fetch?: typeof fetch;
+    /** How the log says why a candidate is next, instead of the ranking of `--account auto`. */
+    rankText?: string;
+    /** Each account that refused or did not bind, before the next one is tried. */
+    onRefusal?: (candidate: AutoCandidate, error: unknown) => void;
 }
 
 /**
@@ -204,16 +211,26 @@ export async function runWithAutoAccount<T>(options: RunWithAutoAccountOptions<T
 
     for (const [index, candidate] of candidates.entries()) {
         const { account, model } = candidate.target;
-        const rank = `pick ${index + 1} of ${candidates.length}: Claude, then Codex, then Grok, with weekly room left`;
+        const why = options.rankText ?? "Claude, then Codex, then Grok, with weekly room left";
+        const rank = `pick ${index + 1} of ${candidates.length}: ${why}`;
         log.tee.log.info(`${app}: AI account "${account.name}" (${model.id}): ${candidate.why}; ${rank}`);
 
         // A bind resolves this account's own credential (an expired or revoked grant throws here), so its
         // failure says nothing about the next account: try that one, and rethrow only when none is left.
         let binding: ResolvedBinding["binding"];
         try {
-            binding = await candidate.target.plugin.bind({ account });
+            binding = await candidate.target.plugin.bind({
+                account,
+                ...(options.fetch ? { fetch: options.fetch } : {}),
+            });
         } catch (error) {
+            // One vault holds the keys of every account: the next one is no way past its "no".
+            if (refusedByVault(error)) {
+                throw error;
+            }
+
             lastError = error;
+            options.onRefusal?.(candidate, error);
             log.tee.log.warn(
                 `${app}: AI account "${account.name}" has no usable credential (${String(error)}); trying the next one`
             );
@@ -228,6 +245,7 @@ export async function runWithAutoAccount<T>(options: RunWithAutoAccountOptions<T
             }
 
             lastError = error;
+            options.onRefusal?.(candidate, error);
             log.tee.log.warn(`${app}: AI account "${account.name}" refused (${textOf(error)}); trying the next one`);
         } finally {
             await binding.dispose?.();

@@ -122,6 +122,11 @@ export function aiUsageCommand(...words: string[]): string {
     return toolCommand(["ai usage", ...words].join(" "));
 }
 
+/** The hub's Usage window at the calls of one tool (`tool` is its name in the call log, "clips"). */
+export function hubUsageCallsCommand(tool: string): string {
+    return toolCommand("hub", "--usage-section", "calls", "--usage-tool", tool);
+}
+
 /** One session's analysis report, `tools ai sessions report <id>`; the id is a quoted argument, never shell syntax. */
 export function aiSessionReportCommand(sessionId: string): string {
     return toolCommand("ai sessions report", sessionId);

@@ -1,6 +1,10 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
-import { installedGenesisAppLauncher } from "@genesiscz/utils/macos/genesis-app";
+import { genesisAppBundlePath, installedGenesisAppLauncher } from "@genesiscz/utils/macos/genesis-app";
 import { hostEffectRefusal } from "@genesiscz/utils/test-process";
 import type { FileSink, Subprocess } from "bun";
 
@@ -87,6 +91,83 @@ export interface GenesisAppRpcOptions<T = unknown> {
      * to the app's stdin as one JSON line, and stdin closes when the input ends or the reply came.
      */
     input?: AsyncIterable<Record<string, unknown>>;
+    /**
+     * Start the app behind what the person does (`backgroundRpcCommand`): for a window that must not take the front.
+     * Not for a method with `input`.
+     */
+    background?: boolean;
+}
+
+/**
+ * A request through LaunchServices. A direct start of the app's program took the front after about 4 s, whatever its
+ * activation policy said (2026-12-29); `open -g` starts a new instance that stays behind. `-W` waits for that
+ * instance, and its reply comes back through a file.
+ */
+export function backgroundRpcCommand(input: {
+    bundle: string;
+    request: string;
+    stdoutPath: string;
+    stderrPath: string;
+    /** LaunchServices gives a new instance launchd's environment, so what it must see is named here. */
+    env: Record<string, string>;
+}): string[] {
+    return [
+        "/usr/bin/open",
+        "-W",
+        "-n",
+        "-g",
+        "-a",
+        input.bundle,
+        "--stdout",
+        input.stdoutPath,
+        "--stderr",
+        input.stderrPath,
+        ...Object.entries(input.env).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
+        "--args",
+        "--rpc",
+        input.request,
+    ];
+}
+
+/** The process of one request, and where its reply stands. */
+function spawnRequest(launcher: string, request: string, opts: GenesisAppRpcOptions) {
+    if (!opts.background) {
+        const proc = Bun.spawn([launcher, "--rpc", request], {
+            stdout: "pipe",
+            stderr: "pipe",
+            stdin: opts.input ? "pipe" : "ignore",
+        });
+        return {
+            proc,
+            reply: () => Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]),
+        };
+    }
+
+    const dir = mkdtempSync(join(tmpdir(), "gt-app-rpc-"));
+    const stdoutPath = join(dir, "reply");
+    const stderrPath = join(dir, "errors");
+    writeFileSync(stdoutPath, "");
+    writeFileSync(stderrPath, "");
+    // Killing `open` on a timeout leaves the instance; its own window deadline ends it.
+    const proc = Bun.spawn(
+        backgroundRpcCommand({
+            bundle: genesisAppBundlePath(),
+            request,
+            stdoutPath,
+            stderrPath,
+            env: env.tools.hasExplicitHome() ? { GENESIS_TOOLS_HOME: env.tools.getHome() } : {},
+        }),
+        { stdout: "ignore", stderr: "ignore", stdin: "ignore" }
+    );
+    return {
+        proc,
+        reply: async () => {
+            await proc.exited;
+            const texts = await Promise.all([Bun.file(stdoutPath).text(), Bun.file(stderrPath).text()]);
+            rmSync(dir, { recursive: true, force: true });
+            return texts;
+        },
+    };
 }
 
 /** Writes each message as a JSON line until the input ends or `stopped()` says the reply came, then closes stdin. */
@@ -141,11 +222,7 @@ export async function genesisAppRpc<T>(
     const request = SafeJSON.stringify(params ? { method, params: stripUndefined(params) } : { method });
     const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-    const proc = Bun.spawn([launcher, "--rpc", request], {
-        stdout: "pipe",
-        stderr: "pipe",
-        stdin: opts.input ? "pipe" : "ignore",
-    });
+    const { proc, reply } = spawnRequest(launcher, request, opts);
     let replied = false;
 
     if (opts.input && proc.stdin && typeof proc.stdin !== "number") {
@@ -159,10 +236,7 @@ export async function genesisAppRpc<T>(
     }, timeoutMs);
 
     try {
-        const [stdout, stderr] = await Promise.all([
-            new Response(proc.stdout).text(),
-            new Response(proc.stderr).text(),
-        ]);
+        const [stdout, stderr] = await reply();
         replied = true;
         const exitCode = await exitedOrLingering(proc);
 

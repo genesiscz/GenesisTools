@@ -1,12 +1,43 @@
 import { describe, expect, test } from "bun:test";
 import {
     appCannotAnswer,
+    backgroundRpcCommand,
     exitedOrLingering,
     isGenesisAppRpcAvailable,
     isNotifyPostResult,
     parseReply,
 } from "@genesiscz/utils/macos/genesis-app-rpc";
 import { parseNotificationOptions } from "@genesiscz/utils/macos/notifications";
+
+describe("backgroundRpcCommand", () => {
+    test("starts a new instance behind through LaunchServices and takes the reply from a file", () => {
+        expect(
+            backgroundRpcCommand({
+                bundle: "/Apps/GenesisTools.app",
+                request: '{"method":"request.present"}',
+                stdoutPath: "/tmp/reply",
+                stderrPath: "/tmp/errors",
+                env: { GENESIS_TOOLS_HOME: "/tmp/home" },
+            })
+        ).toEqual([
+            "/usr/bin/open",
+            "-W",
+            "-n",
+            "-g",
+            "-a",
+            "/Apps/GenesisTools.app",
+            "--stdout",
+            "/tmp/reply",
+            "--stderr",
+            "/tmp/errors",
+            "--env",
+            "GENESIS_TOOLS_HOME=/tmp/home",
+            "--args",
+            "--rpc",
+            '{"method":"request.present"}',
+        ]);
+    });
+});
 
 describe("appCannotAnswer", () => {
     test("only a missing app, a missing method and a foreign reply mean the app cannot answer", () => {
