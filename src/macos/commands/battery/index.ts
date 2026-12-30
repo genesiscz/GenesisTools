@@ -249,7 +249,7 @@ export function registerBatteryCommand(program: Command): void {
         .argument("[gate]", "a gate id, a <family>.* pattern or a family name")
         .option(
             "--assume <state>",
-            "battery,40 · ac · lid-closed · low-power · hot · keep-awake=<app|app> · adapter=<W>"
+            "battery,40 · ac · lid-closed · low-power · hot · in-use · away · keep-awake=<app|app> · adapter=<W>"
         )
         .option("--json", "the view and the matching gates as JSON")
         .action(async (gate: string | undefined, opts: { assume?: string; json?: boolean }) => {

@@ -245,7 +245,40 @@ export const CONDITIONS: { [K in ConditionKey]-?: ConditionDef<ConditionValues[K
         describe: (value, snapshot) =>
             `the wall gives ${signalValue(snapshot, "battery")?.flow.wallWatts} W (under ${value} W)`,
     },
+    inUse: {
+        signal: "presence",
+        token: "in-use",
+        label: "Somebody used the Mac in the last",
+        input: { kind: "number", unit: "min", min: 1, max: 240 },
+        schema: z.number().min(1).max(240),
+        test: (value, snapshot) => {
+            const presence = signalValue(snapshot, "presence");
+            if (!presence) {
+                return null;
+            }
+
+            if (presence.locked === true) {
+                return false;
+            }
+
+            // No idle time means a Mac too busy to answer, the worst moment to start heavy work.
+            return presence.idleSeconds === null || presence.idleSeconds < value * 60;
+        },
+        describe: (value, snapshot) => {
+            const idle = signalValue(snapshot, "presence")?.idleSeconds ?? null;
+            return idle === null
+                ? "the Mac did not say when it was last used"
+                : `somebody used the Mac ${idle < 60 ? `${idle} s` : `${Math.floor(idle / 60)} min`} ago (under ${value} min)`;
+        },
+    },
 };
+
+/** The presence of an empty chair: what `--assume away` means, and how a job that waited too long is decided. */
+export const NOBODY_THERE = { idleSeconds: 86_400, locked: false } as const;
+
+export function assumeNobodyThere(snapshot: PowerSnapshot): PowerSnapshot {
+    return { ...snapshot, signals: { ...snapshot.signals, presence: { ok: true, value: NOBODY_THERE } } };
+}
 
 function keepAwakeMatches(names: readonly string[], snapshot: PowerSnapshot): string[] {
     const wanted = new Set(names.map((name) => name.toLowerCase()));

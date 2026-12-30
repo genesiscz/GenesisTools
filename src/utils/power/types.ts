@@ -30,6 +30,8 @@ export interface PowerCondition {
     thermalNotNominal?: true;
     systemWattsAbove?: number;
     wallWattsBelow?: number;
+    /** The keyboard or the pointer was used in the last N minutes, and the screen is not locked. */
+    inUse?: number;
 }
 
 export interface PresetDef {

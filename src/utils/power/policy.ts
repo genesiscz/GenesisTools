@@ -38,6 +38,7 @@ export const powerConditionSchema = z
         thermalNotNominal: CONDITIONS.thermalNotNominal.schema.optional(),
         systemWattsAbove: CONDITIONS.systemWattsAbove.schema.optional(),
         wallWattsBelow: CONDITIONS.wallWattsBelow.schema.optional(),
+        inUse: CONDITIONS.inUse.schema.optional(),
     })
     .refine((condition) => Object.values(condition).some((value) => value !== undefined), {
         message: "a condition needs at least one key",
