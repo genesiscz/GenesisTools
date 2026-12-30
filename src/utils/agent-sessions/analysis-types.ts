@@ -134,6 +134,29 @@ export interface SessionQuotaReading {
     resetsAt: string | null;
 }
 
+/** Where a reader stopped in a transcript. JSON-safe, so a caller can store it; only the reader looks inside. */
+export interface CallCursor {
+    offset: number;
+    /** Digest of the bytes right before `offset`: a file that was written anew does not match it. */
+    mark: string;
+    /** What the harness's line parser carries from one line to the next. */
+    state?: unknown;
+}
+
+export type AppendedCalls =
+    | {
+          supported: true;
+          /**
+           * Each id once. An id can come back in a later answer, because its response was still being written: the later
+           * call replaces the earlier one and keeps its time.
+           */
+          calls: SessionCall[];
+          cursor: CallCursor;
+          /** False: the calls follow the ones the given cursor stood for. True: they are all calls of the file. */
+          restarted: boolean;
+      }
+    | { supported: false; reason: string };
+
 /** The analysis facts of one transcript. Each member reads the file it is given and never writes. */
 export interface SessionAnalysisReader {
     contextItems(transcriptPath: string, selection?: LoopSelection): Promise<SessionFacts<LoopContext>>;
@@ -142,6 +165,8 @@ export interface SessionAnalysisReader {
     lastContext(records: readonly Record<string, unknown>[]): number | null;
     /** Every model call, oldest first, each once (a repeated message id keeps its first row). */
     callTrace(transcriptPath: string): Promise<SessionFacts<SessionCall>>;
+    /** The calls written since `since`, reading only the new bytes; every call without it. For a poller. */
+    appendedCalls(transcriptPath: string, since?: CallCursor): Promise<AppendedCalls>;
     /** Every compaction, oldest first. */
     compactions(transcriptPath: string): Promise<SessionFacts<SessionCompaction>>;
     /** Quota readings the transcript itself carries, oldest first. */

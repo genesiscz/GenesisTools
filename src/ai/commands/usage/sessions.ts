@@ -117,7 +117,10 @@ export function registerAiUsageSessionsCommand(usage: Command): void {
         .option("--json", "Emit the rows as JSON")
         .option("--fresh", "Recompute instead of reading the daemon's cached answer (--json only)")
         .option("--no-cache-write", "Read the rows without updating the daemon cache or request stamp (--json only)")
-        .option("--cost", "Add spentUsd, usdPerHour and coldRebuildUsd to each row (reads each transcript)")
+        .option(
+            "--cost",
+            "Add spentUsd, usdPerHour and coldRebuildUsd to each row (reads what each transcript gained since the last ask)"
+        )
         .option(
             "--journal-only",
             "Leave out the live cmux tab of tmux-hosted sessions; for rows that will be cached (--json only)"
@@ -161,7 +164,10 @@ export function registerAiUsageSessionsCommand(usage: Command): void {
                     listRows: listAgentSessionRows,
                 });
                 // The cost fields ride only on request, so the rows Genesis polls keep their bytes.
-                out.result(opts.cost ? { ...answer, rows: await withSessionCost(answer.rows) } : answer);
+                const cacheWrite = opts.cacheWrite !== false;
+                out.result(
+                    opts.cost ? { ...answer, rows: await withSessionCost(answer.rows, { cacheWrite }) } : answer
+                );
                 return;
             }
 
