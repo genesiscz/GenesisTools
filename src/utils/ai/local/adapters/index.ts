@@ -1,6 +1,7 @@
 import type { LanguageModel } from "ai";
 import { MACOS_MEDIA } from "../../catalog/media/macos";
 import { SUPERTONIC_MEDIA } from "../../catalog/media/supertonic";
+import { ZONOS3_MEDIA } from "../../catalog/media/zonos3";
 import { AICoreMLProvider } from "../../providers/AICoreMLProvider";
 import { AIDarwinKitProvider } from "../../providers/AIDarwinKitProvider";
 import { AILocalProvider } from "../../providers/AILocalProvider";
@@ -20,6 +21,7 @@ import type { AIEmbeddingProvider, AITextToSpeechProvider, AITranscriptionProvid
 import { ArtifactStore } from "../artifacts";
 import { byTask, type LocalModelDescriptor } from "../descriptors";
 import { supertonic } from "../runtimes/sherpa/supertonic";
+import { zonos3Store } from "../runtimes/zonos3/files";
 
 /**
  * On-device and self-hosted runtimes, exposed to the provider-plugin layer.
@@ -110,6 +112,19 @@ const SPECS: LocalPluginSpec[] = [
             offers: SUPERTONIC_MEDIA,
             repeat: { how: "ask" },
             download: { present: () => supertonic.present(), load: (input) => supertonic.load(input) },
+        },
+    },
+    {
+        // Like supertonic: only media orders reach it, by the plugin id.
+        id: "zonos3",
+        capabilities: [],
+        media: {
+            offers: ZONOS3_MEDIA,
+            repeat: { how: "ask" },
+            download: {
+                present: () => zonos3Store.missingBytes("speak") === 0,
+                load: (input) => zonos3Store.load("speak", input),
+            },
         },
     },
 ];

@@ -1,0 +1,220 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pcm16, wavOfPcm16 } from "@genesiscz/utils/audio/wav";
+import { env } from "@genesiscz/utils/env";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { isProcessAlive } from "@genesiscz/utils/process-alive";
+import { personConsent } from "../../../voices/consent";
+import { forgetVoice, learnVoice } from "../../../voices/learn";
+import { prepareRecording } from "../../../voices/recording";
+import { getLearnedVoice, voiceDir } from "../../../voices/store";
+import { FAKE_SETS, fakeStore } from "./__fixtures__/fake-store";
+import { createZonos3Engine } from "./engine";
+import { createZonos3Store } from "./files";
+import { createZonos3Learner } from "./learner";
+import { expectedSeconds, lengthFault } from "./length";
+import { codeRows, readNpy } from "./npy";
+
+const scratch = () => mkdtempSync(join(tmpdir(), "zonos3-"));
+
+const dir = scratch();
+
+for (const { path } of Object.values(FAKE_SETS).flat()) {
+    writeFileSync(join(dir, path), path);
+}
+
+const store = fakeStore(dir);
+const learner = createZonos3Learner(store);
+const engine = createZonos3Engine({ store, idleMs: 400 });
+afterAll(() => engine.stop());
+
+/** One second of silence, then a tone. */
+function recording(seconds: number): string {
+    const rate = 8_000;
+    const tone = new Float32Array((seconds + 1) * rate);
+    tone.set(
+        Float32Array.from({ length: seconds * rate }, (_, index) => Math.sin(index / 3) / 2),
+        rate
+    );
+    const path = join(scratch(), "me.wav");
+    writeFileSync(path, wavOfPcm16(pcm16([tone]), rate));
+    return path;
+}
+
+const learn = (way?: string) =>
+    learnVoice({
+        provider: "zonos3",
+        recording: recording(8),
+        language: "cs",
+        name: "Můj hlas",
+        way,
+        consent: personConsent({ kind: "own-voice", agent: null }),
+        learner,
+    });
+
+const requests = () =>
+    readFileSync(join(dir, "requests.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => SafeJSON.parse(line, { strict: true }) as Record<string, unknown> & { pid: number });
+
+async function gone(pid: number): Promise<boolean> {
+    for (let tries = 0; tries < 100 && isProcessAlive(pid); tries++) {
+        await Bun.sleep(50);
+    }
+
+    return !isProcessAlive(pid);
+}
+
+describe.skipIf(!Bun.which("ffmpeg"))("a learned voice", () => {
+    test("a recording is cut from the first speech on to 30 s, and a short one is refused", async () => {
+        const prepared = await prepareRecording({ path: recording(40), into: scratch() });
+        expect(prepared.seconds).toBeCloseTo(30, 1);
+        expect(prepared.originalSeconds).toBeCloseTo(41, 1);
+        expect(prepareRecording({ path: recording(3), into: scratch() })).rejects.toThrow("at least 5 s");
+    });
+
+    test("is learned in both ways, keeps no recording, and only a person allows it", async () => {
+        expect(() => personConsent({ kind: "own-voice", agent: "claude-code" })).toThrow("Only a person");
+        const path = recording(8);
+        const forged = { by: "person", kind: "own-voice", at: "2026-12-30" } as const;
+        expect(
+            learnVoice({ provider: "zonos3", recording: path, language: "cs", name: "x", consent: forged, learner })
+        ).rejects.toThrow("consent of a person");
+
+        for (const way of ["codes", "fingerprint"]) {
+            const voice = await learn(way);
+            expect(voice.id).toStartWith("muj-hlas-");
+            expect(voice.recording.sha256).toBe(
+                createHash("sha256")
+                    .update(readFileSync(recording(8)))
+                    .digest("hex")
+            );
+            expect(readdirSync(voiceDir(voice.id)).sort()).toEqual(
+                [way === "codes" ? "codes.npy" : "embedding.npy", "voice.json"].sort()
+            );
+        }
+    });
+
+    test("speaks through a server of its own, sends the right speaker, and ends it after the quiet time", async () => {
+        const codes = await learn("codes");
+        const print = await learn("fingerprint");
+        const take = await engine.speak({ text: "Mrak váží 500 t.", voice: codes.id, language: "cs-CZ" });
+        expect(take.note).toBeNull();
+        await engine.speak({ text: "Druhá věta.", voice: print.id, language: "sk" });
+        await engine.speak({ text: "A cloud weighs 500 t.", voice: print.id, language: "en" });
+        const [first, second, third] = requests().slice(-3);
+        expect(third).toMatchObject({ language: "en_us" });
+        expect(first).toMatchObject({ language: "cs", seed: 1, speaker_mode: "reference", text_normalization: true });
+        expect(first!.speaker_reference_codes).toEqual(codeRows(readFileSync(join(voiceDir(codes.id), "codes.npy"))));
+        expect(second).toMatchObject({ language: "sk", speaker_mode: "embedding" });
+        expect(second!.pid).toBe(first!.pid);
+        const address = engine.server()!.address()!;
+        expect((await fetch(`${address.url}/v2/health`)).status).toBe(403);
+        expect(await gone(first!.pid)).toBe(true);
+        expect(engine.server()!.address()).toBeNull();
+    });
+
+    test("a take of the wrong length is made again, three times at most, and the answer says so", async () => {
+        const voice = await learn();
+        const before = () => requests().length;
+        let from = before();
+        expect((await engine.speak({ text: "Short words here. [off:2]", voice: voice.id })).note).toBeNull();
+        expect(
+            requests()
+                .slice(from)
+                .map(({ seed }) => seed)
+        ).toEqual([1, 2, 3]);
+        from = before();
+        const bad = await engine.speak({ text: "Short words here. [off:9]", voice: voice.id });
+        expect(requests().slice(from)).toHaveLength(4);
+        // The fake makes the last take the closest one.
+        expect(bad.note).toContain("36.0 s");
+    });
+
+    test("a voice that is gone is an error, and no other voice speaks", async () => {
+        const voice = await learn();
+        await forgetVoice(voice.id, learner);
+        expect(existsSync(voiceDir(voice.id))).toBe(false);
+        expect(() => getLearnedVoice(voice.id)).toThrow("No other voice");
+        expect(engine.speak({ text: "x", voice: voice.id })).rejects.toThrow("No other voice");
+        expect(engine.speak({ text: "x" })).rejects.toThrow("Name a learned voice");
+    });
+
+    test("its server ends with its process, also when the process is killed", async () => {
+        const voice = await learn();
+
+        for (const then of ["end", "stay"]) {
+            const child = Bun.spawn(
+                [process.execPath, "run", join(import.meta.dir, "__fixtures__/speak-once.ts"), dir, voice.id, then],
+                { stdout: "pipe", stderr: "pipe", env: env.getProcessEnv() }
+            );
+            const reader = child.stdout.getReader();
+            const said = new TextDecoder().decode((await reader.read()).value);
+            expect(said).toContain("spoken");
+            const { pid } = requests().at(-1)!;
+
+            if (then === "stay") {
+                expect(isProcessAlive(pid)).toBe(true);
+                child.kill("SIGKILL");
+            }
+
+            await child.exited;
+            expect(await gone(pid)).toBe(true);
+        }
+    }, 30_000);
+});
+
+describe("the files and arrays of ZONOS3", () => {
+    test("an array file that is not known is refused", () => {
+        const bytes = (header: string, body = 0) =>
+            Buffer.concat([
+                Buffer.from([0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59, 1, 0, header.length, 0]),
+                Buffer.from(header),
+                Buffer.alloc(body),
+            ]);
+        const header = (dtype: string, order: string, shape: string) =>
+            `{'descr': '${dtype}', 'fortran_order': ${order}, 'shape': ${shape}, }`;
+        expect(readNpy(bytes(header("<f4", "False", "(2,)"), 8), "x").shape).toEqual([2]);
+        expect(() => readNpy(Buffer.from("not an array"), "x")).toThrow("does not start");
+        expect(() => readNpy(bytes(header("<f8", "False", "(2,)"), 16), "x")).toThrow("<f8");
+        expect(() => readNpy(bytes(header("<f4", "True", "(2,)"), 8), "x")).toThrow("column order");
+        expect(() => readNpy(bytes(header("<f4", "False", "(3,)"), 8), "x")).toThrow("needs 12");
+        expect(() => codeRows(bytes(header("<i4", "False", "(1, 9)"), 36))).toThrow("rows of 10");
+    });
+
+    test("a take of 23 s for 11 s of words is off, and an ordinary one is not", () => {
+        const text = "Proč je obloha modrá? Sluneční světlo naráží do vzduchu a modrá barva se rozptýlí nejvíc.";
+        expect(expectedSeconds(text)).toBeGreaterThan(6);
+        expect(lengthFault(7.9, text)).toBe(0);
+        expect(lengthFault(23, text)).toBeGreaterThan(0);
+        expect(lengthFault(1.2, "Plyn je.")).toBe(0);
+    });
+
+    test("loads with the checksum, and takes away only the files of learning", async () => {
+        const folder = scratch();
+        const file = (path: string) => ({
+            path,
+            bytes: path.length,
+            sha256: createHash("sha256").update(path).digest("hex"),
+        });
+        const loaded = createZonos3Store({
+            dir: () => folder,
+            sets: { speak: [file("a.gguf")], fingerprint: [file("b.gguf")], codes: [file("c.gguf")] },
+            fetcher: async (url) => new TextEncoder().encode(url.split("/").at(-1)!).buffer as ArrayBuffer,
+        });
+        writeFileSync(join(folder, "b.gguf"), "cut");
+        expect(loaded.missingBytes("fingerprint")).toBe(6);
+
+        for (const set of ["speak", "fingerprint", "codes"] as const) {
+            await loaded.load(set);
+            expect(loaded.missingBytes(set)).toBe(0);
+        }
+
+        loaded.removeLearningFiles();
+        expect(readdirSync(folder)).toEqual(["a.gguf"]);
+    });
+});

@@ -1,6 +1,7 @@
 import type { AITextToSpeechProvider } from "../types";
 import { AIMacOSTextToSpeechProvider } from "./AIMacOSTextToSpeechProvider";
 import { AISupertonicTextToSpeechProvider } from "./AISupertonicTextToSpeechProvider";
+import { AIZonos3TextToSpeechProvider } from "./AIZonos3TextToSpeechProvider";
 import { AIElevenLabsTextToSpeechProvider } from "./elevenlabs/AIElevenLabsTextToSpeechProvider";
 import { AIOpenAITextToSpeechProvider } from "./openai/AIOpenAITextToSpeechProvider";
 import { AIXAITextToSpeechProvider } from "./xai/AIXAITextToSpeechProvider";
@@ -31,6 +32,7 @@ import { AIXAITextToSpeechProvider } from "./xai/AIXAITextToSpeechProvider";
 const ENGINES: Record<string, (options: SpeechEngineOptions) => AITextToSpeechProvider> = {
     macos: () => new AIMacOSTextToSpeechProvider(),
     supertonic: () => new AISupertonicTextToSpeechProvider(),
+    zonos3: () => new AIZonos3TextToSpeechProvider(),
     xai: ({ apiKey }) => new AIXAITextToSpeechProvider({ apiKey }),
     openai: ({ apiKey, modelId }) => new AIOpenAITextToSpeechProvider({ apiKey, modelId }),
     elevenlabs: ({ apiKey, modelId }) => new AIElevenLabsTextToSpeechProvider({ apiKey, modelId }),

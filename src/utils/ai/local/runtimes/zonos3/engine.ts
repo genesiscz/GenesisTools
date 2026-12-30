@@ -1,0 +1,158 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { formatBytes } from "@genesiscz/utils/format";
+import { logger } from "@genesiscz/utils/logger";
+import { getLearnedVoice, listLearnedVoices, voiceDir } from "../../../voices/store";
+import type { LearnedVoice } from "../../../voices/types";
+import { totalBytes, ZONOS3_BUILD_SCRIPT, ZONOS3_FILES, type Zonos3Store, zonos3Store } from "./files";
+import { lengthFault, wavSeconds } from "./length";
+import { checkFingerprint, codeRows } from "./npy";
+import { createZonos3Server, type Zonos3Server } from "./server";
+
+/** Our name of a language, and what the program calls it. */
+const LANGUAGES = new Map([
+    ["cs", "cs"],
+    ["sk", "sk"],
+    ["en", "en_us"],
+]);
+export const FINGERPRINT_FILE = "embedding.npy";
+export const CODES_FILE = "codes.npy";
+/** A take that is far off is made again with the next seed, this many times. */
+const RETAKES = 3;
+
+export interface Zonos3Take {
+    wav: Uint8Array;
+    /** Set when no take had a length that fits its words. */
+    note: string | null;
+}
+
+export interface Zonos3Engine {
+    voices(): LearnedVoice[];
+    speak(input: { text: string; voice?: string; language?: string }): Promise<Zonos3Take>;
+    present(): boolean;
+    server: () => Zonos3Server | null;
+    stop(): Promise<void>;
+}
+
+/** What the program is asked for one voice, read from its small file and checked. */
+function speakerOf(voice: LearnedVoice): Record<string, unknown> {
+    if (voice.way === "fingerprint") {
+        const bytes = readFileSync(join(voiceDir(voice.id), FINGERPRINT_FILE));
+        checkFingerprint(bytes);
+        return { speaker_mode: "embedding", speaker_embedding_base64: bytes.toString("base64") };
+    }
+
+    if (voice.way === "codes") {
+        const rows = codeRows(readFileSync(join(voiceDir(voice.id), CODES_FILE)));
+        return { speaker_mode: "reference", speaker_reference_codes: rows };
+    }
+
+    throw new Error(`The voice "${voice.name}" was learned in a way that is not known here: ${voice.way}`);
+}
+
+export function createZonos3Engine({
+    store = zonos3Store,
+    idleMs,
+    startTimeoutMs,
+}: {
+    store?: Zonos3Store;
+    idleMs?: number;
+    startTimeoutMs?: number;
+} = {}): Zonos3Engine {
+    let server: Zonos3Server | null = null;
+    let serverDir = "";
+
+    const present = (): boolean => store.missingBytes("speak") === 0 && store.command("zonos3-server") !== null;
+
+    const serverNow = (): Zonos3Server => {
+        if (store.missingBytes("speak") > 0) {
+            const size = formatBytes(totalBytes(ZONOS3_FILES.speak));
+            throw new Error(`The voice model ZONOS3-Mini is not on this Mac yet. It is ${size}.`);
+        }
+
+        const command = store.command("zonos3-server");
+
+        if (!command) {
+            throw new Error(`ZONOS3-Mini has no program on this Mac yet. It is built with ${ZONOS3_BUILD_SCRIPT}.`);
+        }
+
+        if (server && serverDir !== store.dir()) {
+            void server.stop();
+            server = null;
+        }
+
+        serverDir = store.dir();
+        server ??= createZonos3Server({
+            command,
+            model: store.path(ZONOS3_FILES.speak[0].path),
+            cwd: serverDir,
+            log: store.path("server.log"),
+            idleMs,
+            startTimeoutMs,
+        });
+        return server;
+    };
+
+    return {
+        present,
+        server: () => server,
+        stop: async () => server?.stop(),
+        voices: () => listLearnedVoices().filter((voice) => voice.provider === "zonos3"),
+
+        async speak({ text, voice: id, language }) {
+            if (!id) {
+                throw new Error("Name a learned voice: ZONOS3-Mini has no voice of its own here.");
+            }
+
+            const voice = getLearnedVoice(id);
+
+            if (voice.provider !== "zonos3") {
+                throw new Error(`The voice "${voice.name}" was learned by ${voice.provider}, not by ZONOS3-Mini.`);
+            }
+
+            const short = (language ?? voice.language).split("-")[0];
+            const code = LANGUAGES.get(short);
+
+            if (!code) {
+                throw new Error(`ZONOS3-Mini speaks ${[...LANGUAGES.keys()].join(", ")} here, not ${short}.`);
+            }
+
+            const speaker = speakerOf(voice);
+            const running = serverNow();
+            let best: { wav: Uint8Array; fault: number; seconds: number } | undefined;
+
+            for (let seed = 1; seed <= 1 + RETAKES; seed++) {
+                const wav = await running.generate({
+                    text,
+                    language: code,
+                    stream: false,
+                    format: "wav",
+                    seed,
+                    text_normalization: true,
+                    ...speaker,
+                });
+                const seconds = wavSeconds(wav);
+                const fault = lengthFault(seconds, text);
+
+                if (fault === 0) {
+                    return { wav, note: null };
+                }
+
+                logger.warn({ voice: voice.id, seed, seconds, characters: text.length }, "[zonos3] a take is off");
+
+                if (!best || fault < best.fault) {
+                    best = { wav, fault, seconds };
+                }
+            }
+
+            const taken = best as NonNullable<typeof best>;
+            return {
+                wav: taken.wav,
+                note: `None of ${1 + RETAKES} takes had a length that fits the words. The closest one lasts ${taken.seconds.toFixed(1)} s. Listen to it before you use it.`,
+            };
+        },
+    };
+}
+
+/** One for the process, so the model is loaded once. */
+export const zonos3 = createZonos3Engine();

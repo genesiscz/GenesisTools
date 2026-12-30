@@ -193,6 +193,8 @@ export interface TTSResult {
     contentType: string;
     /** The times of the words, only when `TTSOptions.words` asked for them and the engine names them. */
     words?: SpokenWord[];
+    /** One sentence for the person when the engine doubts what it made. */
+    note?: string;
 }
 
 export interface TTSVoice {

@@ -128,7 +128,8 @@ export type AIProviderType =
     | "xai"
     | "elevenlabs"
     | "macos"
-    | "supertonic";
+    | "supertonic"
+    | "zonos3";
 export type AITask = "transcribe" | "translate" | "summarize" | "classify" | "embed" | "sentiment" | "tts";
 
 /** All provider types that route to a cloud API (including the "cloud" auto-select alias) */

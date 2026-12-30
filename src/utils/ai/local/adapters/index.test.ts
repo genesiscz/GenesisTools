@@ -83,6 +83,8 @@ describe("local provider plugins", () => {
             "macos",
             "ollama",
             "supertonic",
+
+            "zonos3",
         ]);
 
         for (const candidate of localPlugins) {
