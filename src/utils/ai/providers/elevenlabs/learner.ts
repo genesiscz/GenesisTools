@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
-import { boundedCommand } from "@genesiscz/utils/process/bounded-command";
+import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { z } from "zod";
 import { AiConfigStore } from "../../config/AiConfigStore";
 import type { AccountEntry } from "../../config/schema";
@@ -37,14 +37,19 @@ export interface ElevenLabsLearnerDeps {
 
 async function mp3Of(recording: string, signal?: AbortSignal): Promise<Uint8Array<ArrayBuffer>> {
     const out = join(dirname(recording), "voice.mp3");
-    const made = await boundedCommand({
-        command: ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", recording, "-b:a", "192k", out],
-        timeoutMs: 60_000,
-        signal,
-    });
 
-    if (made.status !== 0) {
-        throw new Error(`The recording cannot be made smaller for ${TITLE}: ${made.stderr.trim().slice(-300)}`);
+    try {
+        await runVideoCommand({
+            command: ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", recording, "-b:a", "192k", out],
+            timeoutMs: 60_000,
+            signal,
+        });
+    } catch (error) {
+        signal?.throwIfAborted();
+        const why = error instanceof Error ? error.message : String(error);
+        throw new Error(`The recording cannot be made smaller for ${TITLE}: ${why.trim().slice(-300)}`, {
+            cause: error,
+        });
     }
 
     return new Uint8Array(readFileSync(out));
@@ -184,10 +189,16 @@ export function createElevenLabsLearner(given: Partial<ElevenLabsLearnerDeps> = 
             }
 
             if (made.requires_verification) {
-                await end(site, made.voice_id);
-                throw new Error(
-                    `${TITLE} wants a proof that this voice may be used, and that is possible only on its site. The new voice was deleted there again.`
-                );
+                const wants = `${TITLE} wants a proof that this voice may be used, and that is possible only on its site.`;
+                await end(site, made.voice_id).catch((error: unknown) => {
+                    throw new Error(
+                        `${wants} The new voice could not be deleted there. Delete "${name}" on its site.`,
+                        {
+                            cause: error,
+                        }
+                    );
+                });
+                throw new Error(`${wants} The new voice was deleted there again.`);
             }
 
             return {

@@ -28,15 +28,39 @@ extension StudioModel {
     }
 
     /// The sentences cannot be spoken before the model of their voice is on this Mac.
-    var voiceNeedsLoad: Bool { voiceChoice?.missing != nil && studio?.needs.contains { $0.waitsForModel == true } == true }
+    var voiceNeedsLoad: Bool { voiceChoice?.missing != nil && speechWaits }
+
+    /// A sentence that is not spoken yet waits for the voice. What is spoken already needs no voice any more.
+    private var speechWaits: Bool { studio?.needs.contains { $0.waitsForModel == true } == true }
+
+    /// Why nothing can be made with this voice, for the large key.
+    var voiceStops: String? { voiceNeedsLoad ? "Load the voice first. The key is beside its size." : speechWaits ? studio?.voiceProblem : nil }
 
     private func key(_ choice: ClipsStudio.VoiceChoice) -> String { "\(choice.voice.provider)/\(choice.voice.model)" }
 
-    var voiceLine: VoiceLine? {
+    var voiceLine: VoiceLine? { newVoiceLine ?? chosenVoiceLine }
+
+    /// The voice of the video has to be loaded, and the line above is about a new voice: the key of the load has a line of its own.
+    var loadLine: VoiceLine? {
+        guard newVoiceLine != nil else { return nil }
+        switch chosenVoiceLine {
+        case .missing, .loading: return chosenVoiceLine
+        default: return nil
+        }
+    }
+
+    /// A voice that is being made, is ready, or was not made.
+    private var newVoiceLine: VoiceLine? {
         guard let voice = studio?.video.series.voice else { return nil }
         if let making = learningName { return .making(name: making) }
         if let made = ownMade, !made.names(voice) { return .made(name: ownName(made)) }
         if let ownFailure, ownDraft == nil { return .notMade(ownFailure) }
+        return nil
+    }
+
+    /// The voice of the video.
+    private var chosenVoiceLine: VoiceLine? {
+        guard let voice = studio?.video.series.voice else { return nil }
         if let problem = studio?.voiceProblem { return .unusable(problem) }
         if voice.isOfThisMac { return .tryOnly("\(voice.short) is a voice of this Mac, for a try only. A post with it is stopped.") }
         guard let choice = voiceChoice else { return voicesFailure.map { .unread($0) } }

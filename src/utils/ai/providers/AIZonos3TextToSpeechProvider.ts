@@ -17,7 +17,9 @@ export class AIZonos3TextToSpeechProvider implements AITextToSpeechProvider {
     }
 
     async synthesize(text: string, options?: TTSOptions): Promise<TTSResult> {
-        const { wav, note } = await this.engine.speak({ text, voice: options?.voice, language: options?.language });
+        // A learned voice has a language, so "auto" is that one.
+        const language = options?.language === "auto" ? undefined : options?.language;
+        const { wav, note } = await this.engine.speak({ text, voice: options?.voice, language });
         return { audio: Buffer.from(wav), contentType: "audio/wav", ...(note ? { note } : {}) };
     }
 

@@ -155,9 +155,18 @@ final class ClipsReaderTests: ClipsWindowCase {
         XCTAssertEqual(offered.map(\.provider), ["elevenlabs"], "a service without an account is not named")
         model.turn(offered[0], on: false)
         model.turn(offered[0], on: true)
-        try await until("the answer") { model.who.value?.voiceServices?.first?.on == true }
+        XCTAssertTrue(model.isTurning, "the menu waits for the answer, so a second pick is not lost")
+        try await until("the answer") { model.who.value?.voiceServices?.first?.on == true && !model.isTurning }
         XCTAssertEqual(backend.calls.filter { $0 == "who.voiceService" }.count, 1)
         XCTAssertEqual(backend.asked["who.voiceService"]?["on"] as? Bool, true)
+        model.turn(try XCTUnwrap(model.who.value?.voiceServices?.first), on: false)
+        try await until("the second answer") { !model.isTurning }
+        XCTAssertEqual(backend.asked["who.voiceService"]?["on"] as? Bool, false)
+
+        let unread = service.merging(["why": "It is off, because the file with your choice cannot be read: x.json", "unread": true]) { _, new in new }
+        backend.pages = try pages(["who.get": who.merging(["voiceServices": [unread, absent]]) { _, new in new }])
+        await model.read()
+        XCTAssertEqual(model.who.value?.offeredVoiceServices.map(\.provider), ["elevenlabs"], "it does not vanish without a word")
     }
 
     func testAWholeStreamSettingThatCannotBeReadSaysSo() async throws {

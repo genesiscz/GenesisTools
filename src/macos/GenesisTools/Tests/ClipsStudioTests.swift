@@ -600,11 +600,11 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertEqual(model.voiceLine, .missing(model: "Supertonic 3", size: "380.5 MB", failure: .init(sentence: "The model did not load.", detail: "sha256 of model.onnx is wrong")))
     }
 
-    /// Pictures of the page in the three states, for CLIPS_VOICE_PICTURES=<folder>. Nothing is on the screen.
+    /// Pictures of the page in its states, for CLIPS_VOICE_PICTURES=<folder>. Nothing is on the screen.
     func testPicturesOfTheVoiceLine() async throws {
         guard let folder = ProcessInfo.processInfo.environment["CLIPS_VOICE_PICTURES"] else { throw XCTSkip("pictures, for CLIPS_VOICE_PICTURES=<folder>") }
         let answers = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.file)) as? [String: Any])
-        for (name, isMissing, isLoading) in [("missing", true, false), ("loading", true, true), ("there", false, false)] {
+        for (name, isMissing, isLoading) in [("missing", true, false), ("loading", true, true), ("there", false, false), ("missing-and-making", true, false)] {
             var all = answers
             var studio = try XCTUnwrap(all["studio.get"] as? [String: Any]), video = try XCTUnwrap(studio["video"] as? [String: Any]), series = try XCTUnwrap(video["series"] as? [String: Any])
             series["voice"] = ["accountId": "this-mac", "provider": "supertonic", "model": "supertonic-3", "name": "F1"]
@@ -637,6 +637,7 @@ final class ClipsStudioTests: ClipsWindowCase {
                 shell.studio.open("venuse")
                 try await until("the voices") { !shell.studio.rows.isEmpty && !shell.studio.voiceChoices.isEmpty }
                 if isLoading { shell.studio.hear(try job("running", 0.42)) }
+                if name == "missing-and-making" { shell.studio.hear(try learnJob("running", message: "Loading 5.2 GB", progress: 0.45)) }
                 let window = QuietWindow(AnyView(ShellView(shell: shell)), size: size)
                 defer { window.close() }
                 window.window.appearance = NSAppearance(named: .darkAqua)
@@ -745,6 +746,28 @@ final class ClipsStudioTests: ClipsWindowCase {
         model.ownDraft = nil
         model.hear(try learnJob("failed", message: failure.sentence, details: failure.detail))
         XCTAssertEqual(model.voiceLine, .notMade(failure))
+        XCTAssertNil(model.loadLine)
+    }
+
+    func testTheKeyOfTheLoadStaysWhileANewVoiceIsMade() async throws {
+        let (model, backend) = try await openStudio { backend in
+            self.ready(backend)
+            backend.setNeeds { need in if need["part"] as? String == "voice" { self.waitForModel(&need) } }
+        }
+        try await until("the voices") { !model.voiceChoices.isEmpty }
+        model.speak(with: model.voiceChoices[1].voice)
+        try await until("the voice of the script") { model.voiceChoice?.voice.name == "M1" }
+        let load = StudioModel.VoiceLine.missing(model: "Supertonic 3", size: "380.5 MB", failure: nil)
+        XCTAssertEqual([model.voiceLine, model.loadLine], [load, nil], "one line as long as there is one thing to say")
+
+        try await filled(model)
+        model.makeVoice()
+        try await until("the job") { model.ownRunning != nil }
+        XCTAssertEqual([model.voiceLine, model.loadLine], [.making(name: "Alice"), load])
+        model.hear(try learnJob("done", result: ["voice": madeVoice]))
+        XCTAssertEqual([model.voiceLine, model.loadLine], [.made(name: "Alice"), load])
+        XCTAssertEqual(model.nextAct?.off, "Load the voice first. The key is beside its size.")
+        XCTAssertTrue(backend.names("studio.loadVoice").isEmpty)
     }
 
     func testARecordingGoesToAServiceOnlyWithTheSiteThatHeRead() async throws {
@@ -825,6 +848,12 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertEqual(model.voiceLine, .unusable(why))
         XCTAssertEqual(model.nextAct?.off, why)
         XCTAssertEqual(model.rows.compactMap(\.trouble), [], "once under the voice, never on each sentence")
+
+        // Every sentence is spoken: the voice is still gone, and the video can be made.
+        backend.setNeeds { need in need["waitsForModel"] = nil; need["state"] = "have" }
+        await model.readVideo()
+        XCTAssertEqual(model.voiceLine, .unusable(why))
+        XCTAssertNil(model.voiceStops)
 
         model.forgetVoice(try JSONDecoder().decode(ClipsStudio.VoiceChoice.self, from: JSONSerialization.data(withJSONObject: madeVoice)))
         try await until("the call") { !backend.names("studio.forgetVoice").isEmpty }

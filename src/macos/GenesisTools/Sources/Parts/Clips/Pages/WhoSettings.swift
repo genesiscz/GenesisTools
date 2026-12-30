@@ -115,6 +115,7 @@ struct WhoSettings: View {
                 }
                 .accessibilityLabel("Learn a voice at \(service.title)")
                 .accessibilityValue(name)
+                .disabled(model.isTurning)
             }
             Text(verbatim: service.why ?? "A recording goes to \(service.site) only after you say yes to it.").font(ClipsFont.read(12)).foregroundStyle(skin(.second)).fixedSize(horizontal: false, vertical: true)
         }

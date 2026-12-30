@@ -1,6 +1,6 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { aiDataDir } from "../config/paths";
@@ -80,6 +80,22 @@ export function listLearnedVoices(): LearnedVoice[] {
         })
         .sort((a, b) => a.learnedAt.localeCompare(b.learnedAt));
 }
+
+/** What a video calls this voice: its folder here, or its id at the service that holds it. */
+export const spokenName = ({ id, held }: LearnedVoice): string => held?.voiceId ?? id;
+
+/** An empty file whose name is a hash, so it does not say whose voice it was. */
+const endedMark = (provider: string, name: string): string =>
+    join(voicesDir(), ".ended", createHash("sha256").update(`${provider}\0${name}`).digest("hex"));
+
+export function markEnded(voice: LearnedVoice): void {
+    const mark = endedMark(voice.provider, spokenName(voice));
+    mkdirSync(dirname(mark), { recursive: true, mode: 0o700 });
+    writeFileSync(mark, "", { mode: 0o600 });
+}
+
+/** Whether this voice was learned here once and then forgotten. What was spoken with it is still made by AI. */
+export const hasEnded = (provider: string, name: string): boolean => existsSync(endedMark(provider, name));
 
 /** A voice that is gone is an error, never another voice. */
 export function getLearnedVoice(id: string): LearnedVoice {

@@ -4,9 +4,9 @@ import { THIS_MAC } from "@genesiscz/utils/ai/media/make";
 import { providerPlugin } from "@genesiscz/utils/ai/providers/registry";
 import { speechEngineFor } from "@genesiscz/utils/ai/providers/speech-engines";
 import { voiceLearner } from "@genesiscz/utils/ai/voices/learners";
-import { listLearnedVoices } from "@genesiscz/utils/ai/voices/store";
+import { listLearnedVoices, spokenName } from "@genesiscz/utils/ai/voices/store";
 import { z } from "zod";
-import { learnedVoice, spokenName } from "./own-voice";
+import { learnedVoice } from "./own-voice";
 import { downloadOf, missingModel } from "./voice-model";
 
 /**

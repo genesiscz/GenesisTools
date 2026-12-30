@@ -1,4 +1,5 @@
 import type { MediaOffer, VoiceTerms } from "@genesiscz/utils/ai/catalog/media/types";
+import { hasEnded } from "@genesiscz/utils/ai/voices/store";
 import { hasYes, passagesOf, standingSources } from "./check";
 import { learnedVoice, voiceLabel } from "./own-voice";
 import { factsUsedBy } from "./proof";
@@ -16,12 +17,12 @@ const AI_VOICE_LINE: Readonly<Record<string, string>> = {
 };
 const NO_ROW: VoiceTerms = { publish: false, why: "Nobody has written down what this voice allows." };
 
-/** A voice as a movie keeps it. */
+/** A voice as a movie keeps it. One that was forgotten since still counts as learned: the movie speaks with it. */
 export const usedVoice = ({ provider, model, name }: Omit<UsedVoice, "learned">): UsedVoice => ({
     provider,
     model,
     name,
-    ...(learnedVoice(provider, name) ? { learned: true as const } : {}),
+    ...(learnedVoice(provider, name) || hasEnded(provider, name) ? { learned: true as const } : {}),
 });
 
 /** The voices that are heard: those of the last build, else those that the script asks for, and those in its music. */

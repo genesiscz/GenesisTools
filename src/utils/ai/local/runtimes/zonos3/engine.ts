@@ -146,10 +146,13 @@ export function createZonos3Engine({
                 }
             }
 
-            const taken = best as NonNullable<typeof best>;
+            if (!best) {
+                throw new Error("ZONOS3-Mini made no take of this sentence.");
+            }
+
             return {
-                wav: taken.wav,
-                note: `None of ${1 + RETAKES} takes had a length that fits the words. The closest one lasts ${taken.seconds.toFixed(1)} s. Listen to it before you use it.`,
+                wav: best.wav,
+                note: `None of ${1 + RETAKES} takes had a length that fits the words. The closest one lasts ${best.seconds.toFixed(1)} s. Listen to it before you use it.`,
             };
         },
     };

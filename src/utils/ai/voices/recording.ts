@@ -1,14 +1,17 @@
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { pcm16, wavOfPcm16 } from "@genesiscz/utils/audio/wav";
-import { boundedCommand } from "@genesiscz/utils/process/bounded-command";
+import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { extname, join } from "node:path";
+import { pcm16, samplesOfWav, wavOfPcm16 } from "@genesiscz/utils/audio/wav";
+import { runVideoCommand } from "@genesiscz/utils/video/process";
 import type { RecordingLimits } from "./types";
 
 export const RECORDING_RATE = 44_100;
 const LIMITS: RecordingLimits = { min: 5, max: 30, best: "15 to 30 s" };
 /** A recording that starts later than this is refused as one with nobody speaking. */
 const READ_AT_MOST_SEC = 600;
+const READ_TIMEOUT_MS = 120_000;
+/** Of 16-bit samples, with room for the header. A longer file is not read into the memory. */
+const WAV_AT_MOST_BYTES = READ_AT_MOST_SEC * RECORDING_RATE * 2 + 1024;
 /** What is quieter than this, against the loudest moment, is no speech. */
 const SILENT_SHARE = 0.012;
 const KEEP_SEC = 0.05;
@@ -22,14 +25,52 @@ export interface PreparedRecording {
     originalSeconds: number;
 }
 
-async function sha256Of(path: string): Promise<string> {
+/** Of the whole file, which can be a video of an hour, so it ends at a stop and at a deadline. */
+async function sha256Of(path: string, signal?: AbortSignal): Promise<string> {
     const hash = createHash("sha256");
+    const late = AbortSignal.timeout(READ_TIMEOUT_MS);
+    const stop = signal ? AbortSignal.any([signal, late]) : late;
 
-    for await (const chunk of createReadStream(path)) {
-        hash.update(chunk);
+    try {
+        for await (const chunk of createReadStream(path, { signal: stop })) {
+            hash.update(chunk);
+        }
+    } catch (error) {
+        stop.throwIfAborted();
+        throw error;
     }
 
+    stop.throwIfAborted();
     return hash.digest("hex");
+}
+
+/** A file in the form that we write needs no other program. ffmpeg reads every other one. */
+async function samplesOf({ path, into, signal }: { path: string; into: string; signal?: AbortSignal }) {
+    const mayBeReady = extname(path).toLowerCase() === ".wav" && statSync(path).size <= WAV_AT_MOST_BYTES;
+    const ready = mayBeReady ? samplesOfWav(readFileSync(path), RECORDING_RATE) : null;
+
+    if (ready) {
+        return ready;
+    }
+
+    const raw = join(into, "decoded.f32");
+    const rate = String(RECORDING_RATE);
+    const input = ["-nostdin", "-v", "error", "-y", "-i", path, "-vn", "-ac", "1", "-ar", rate];
+
+    try {
+        await runVideoCommand({
+            command: ["ffmpeg", ...input, "-t", String(READ_AT_MOST_SEC), "-f", "f32le", raw],
+            timeoutMs: READ_TIMEOUT_MS,
+            signal,
+        });
+    } catch (error) {
+        signal?.throwIfAborted();
+        const why = error instanceof Error ? error.message : String(error);
+        throw new Error(`This recording cannot be read: ${why.trim().slice(-300)}`, { cause: error });
+    }
+
+    // A copy, because the buffer of a read is not aligned for float values.
+    return new Float32Array(new Uint8Array(readFileSync(raw)).buffer);
 }
 
 /** Reads any file that ffmpeg reads. Nothing is transcribed. */
@@ -48,39 +89,7 @@ export async function prepareRecording({
         throw new Error(`There is no recording at ${path}`);
     }
 
-    const raw = join(into, "decoded.f32");
-    const decoded = await boundedCommand({
-        command: [
-            "ffmpeg",
-            "-nostdin",
-            "-v",
-            "error",
-            "-y",
-            "-i",
-            path,
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            String(RECORDING_RATE),
-            "-t",
-            String(READ_AT_MOST_SEC),
-            "-f",
-            "f32le",
-            raw,
-        ],
-        timeoutMs: 120_000,
-        signal,
-    });
-
-    if (decoded.status !== 0) {
-        throw new Error(
-            `This recording cannot be read: ${(decoded.error?.message ?? decoded.stderr).trim().slice(-300)}`
-        );
-    }
-
-    // A copy, because the buffer of a read is not aligned for float values.
-    const samples = new Float32Array(new Uint8Array(readFileSync(raw)).buffer);
+    const samples = await samplesOf({ path, into, signal });
     const loudest = samples.reduce((most, value) => Math.max(most, Math.abs(value)), 0);
     const speaks = (value: number) => Math.abs(value) > loudest * SILENT_SHARE;
     const first = samples.findIndex(speaks);
@@ -102,5 +111,6 @@ export async function prepareRecording({
 
     const out = join(into, "voice.wav");
     writeFileSync(out, wavOfPcm16(pcm16([samples.subarray(from, to)]), RECORDING_RATE), { mode: 0o600 });
-    return { path: out, seconds, sha256: await sha256Of(path), originalSeconds: samples.length / RECORDING_RATE };
+    const sha256 = await sha256Of(path, signal);
+    return { path: out, seconds, sha256, originalSeconds: samples.length / RECORDING_RATE };
 }

@@ -1,16 +1,18 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pcm16, wavOfPcm16 } from "@genesiscz/utils/audio/wav";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { findProcesses } from "@genesiscz/utils/process/processes";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
+import { AIZonos3TextToSpeechProvider } from "../../../providers/AIZonos3TextToSpeechProvider";
 import { personConsent } from "../../../voices/consent";
 import { forgetVoice, learnVoice } from "../../../voices/learn";
-import { prepareRecording } from "../../../voices/recording";
-import { getLearnedVoice, voiceDir } from "../../../voices/store";
+import { prepareRecording, RECORDING_RATE } from "../../../voices/recording";
+import { getLearnedVoice, voiceDir, voicesDir } from "../../../voices/store";
 import { FAKE_SETS, fakeStore } from "./__fixtures__/fake-store";
 import { createZonos3Engine } from "./engine";
 import { createZonos3Store } from "./files";
@@ -32,11 +34,10 @@ const engine = createZonos3Engine({ store, idleMs: 400 });
 afterAll(() => engine.stop());
 
 /** One second of silence, then a tone. */
-function recording(seconds: number): string {
-    const rate = 8_000;
+function recording(seconds: number, rate = RECORDING_RATE): string {
     const tone = new Float32Array((seconds + 1) * rate);
     tone.set(
-        Float32Array.from({ length: seconds * rate }, (_, index) => Math.sin(index / 3) / 2),
+        Float32Array.from({ length: seconds * rate }, (_, index) => Math.sin(index / 16) / 2),
         rate
     );
     const path = join(scratch(), "me.wav");
@@ -69,12 +70,63 @@ async function gone(pid: number): Promise<boolean> {
     return !isProcessAlive(pid);
 }
 
-describe.skipIf(!Bun.which("ffmpeg"))("a learned voice", () => {
+describe("a learned voice", () => {
     test("a recording is cut from the first speech on to 30 s, and a short one is refused", async () => {
         const prepared = await prepareRecording({ path: recording(40), into: scratch() });
         expect(prepared.seconds).toBeCloseTo(30, 1);
         expect(prepared.originalSeconds).toBeCloseTo(41, 1);
-        expect(prepareRecording({ path: recording(3), into: scratch() })).rejects.toThrow("at least 5 s");
+        await expect(prepareRecording({ path: recording(3), into: scratch() })).rejects.toThrow("at least 5 s");
+    });
+
+    test.skipIf(!Bun.which("ffmpeg"))("another form of recording is read by ffmpeg", async () => {
+        const prepared = await prepareRecording({ path: recording(8, 8_000), into: scratch() });
+        expect(prepared.seconds).toBeCloseTo(8, 0);
+        const text = join(scratch(), "notes.txt");
+        writeFileSync(text, "no sound");
+        await expect(prepareRecording({ path: text, into: scratch() })).rejects.toThrow("cannot be read: [");
+    });
+
+    test("a stop ends the read of a recording", async () => {
+        const signal = AbortSignal.abort(new Error("stopped"));
+        await expect(prepareRecording({ path: recording(8), into: scratch(), signal })).rejects.toThrow("stopped");
+    });
+
+    test("speaks its own language when nobody names one", async () => {
+        const voice = await learn();
+        const provider = new AIZonos3TextToSpeechProvider(engine);
+        await provider.synthesize("Ahoj.", { voice: voice.id, language: "auto" });
+        expect(requests().at(-1)?.language).toBe("cs");
+    });
+
+    test("a server that ends by itself leaves nothing that waits for it", async () => {
+        const voice = await learn();
+        await engine.speak({ text: "Ahoj.", voice: voice.id });
+        const ours = () => findProcesses({ command: dir }).map(({ pid }) => pid);
+        // The server, the shell that started it, and the one that waits for the end of this process.
+        expect(ours()).toHaveLength(3);
+        process.kill(requests().at(-1)?.pid ?? expect.unreachable("no server"), "SIGKILL");
+
+        for (let tries = 0; tries < 60 && ours().length > 0; tries++) {
+            await Bun.sleep(50);
+        }
+
+        expect(ours()).toEqual([]);
+    });
+
+    test.skipIf(process.getuid?.() === 0)("a voice whose folder cannot go is not said to be forgotten", async () => {
+        const voice = await learn();
+        mkdirSync(join(voicesDir(), ".ended"), { recursive: true });
+        chmodSync(voicesDir(), 0o500);
+
+        try {
+            await expect(forgetVoice(voice.id, learner)).rejects.toThrow("stays here");
+            expect(getLearnedVoice(voice.id).id).toBe(voice.id);
+        } finally {
+            chmodSync(voicesDir(), 0o700);
+        }
+
+        await forgetVoice(voice.id, learner);
+        expect(existsSync(voiceDir(voice.id))).toBe(false);
     });
 
     test("is learned in both ways, keeps no recording, and only a person allows it", async () => {

@@ -15,11 +15,24 @@ export const SECRET_NAME = new RegExp(SECRET_WORD, "i");
 /** Commands whose other words are private, as the path of a recording of a voice: no stored command line holds them. */
 const PRIVATE_COMMANDS: readonly (readonly [string, string])[] = [["voice", "learn"]];
 
-/** The places of those words in a command line. Flags stay: they say what was asked, and not about whom. */
-export function privateArgIndexes(args: readonly string[]): ReadonlySet<number> {
+/**
+ * The places of those words in a command line, and where in the word the private part begins. A flag keeps its name, which
+ * says what was asked and not about whom: only the value of `--name=Alice` is private.
+ */
+export function privateArgs(args: readonly string[]): ReadonlyMap<number, number> {
     const from = args.findIndex((word, at) =>
         PRIVATE_COMMANDS.some(([group, command]) => word === command && args[at - 1] === group)
     );
-    const after = from < 0 ? [] : args.flatMap((word, at) => (at > from && !word.startsWith("-") ? [at] : []));
-    return new Set(after);
+    const parts = new Map<number, number>();
+
+    for (const [at, word] of args.entries()) {
+        const value = word.startsWith("-") ? word.indexOf("=") + 1 : 0;
+        const isPrivate = value > 0 || !word.startsWith("-");
+
+        if (from >= 0 && at > from && isPrivate) {
+            parts.set(at, value);
+        }
+    }
+
+    return parts;
 }

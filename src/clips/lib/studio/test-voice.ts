@@ -1,6 +1,16 @@
+import { writeFileSync } from "node:fs";
 import type { ModelLoad } from "@genesiscz/utils/ai/local/artifacts/model-files";
 import { createElevenLabsLearner } from "@genesiscz/utils/ai/providers/elevenlabs/learner";
+import { RECORDING_RATE } from "@genesiscz/utils/ai/voices/recording";
 import type { VoiceLearner } from "@genesiscz/utils/ai/voices/types";
+import { testSpeech } from "@genesiscz/utils/audio/test-speech";
+import { pcm16, wavOfPcm16 } from "@genesiscz/utils/audio/wav";
+
+/** Somebody speaks. It has the form that needs no ffmpeg, because the machine of the CI has none. */
+export function recordingFile(path: string, seconds: number): string {
+    writeFileSync(path, wavOfPcm16(pcm16([testSpeech(1, seconds, RECORDING_RATE)]), RECORDING_RATE));
+    return path;
+}
 
 /** The real driver of ElevenLabs with a site that is played here. It writes down each request, and none leaves this Mac. */
 export function playedElevenLabs() {
@@ -40,8 +50,8 @@ export function playedElevenLabs() {
 }
 
 /**
- * A learner for tests: it loads nothing and runs no program. A real recording goes through ffmpeg before it gets here, as
- * in the product. `gate` holds the learning until a test lets it go or stops it.
+ * A learner for tests: it loads nothing and runs no program. A real recording is prepared before it gets here, as in the
+ * product. `gate` holds the learning until a test lets it go or stops it.
  */
 export function fakeLearner({ quick = 45_000_000, exact = 5_600_000_000 } = {}) {
     const state = {

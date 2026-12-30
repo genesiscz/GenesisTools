@@ -47,6 +47,8 @@ struct ClipsWho: Decodable, Equatable {
         let on: Bool
         /// Why it cannot be used now, such as an account that is missing.
         let why: String?
+        /// The file with his choice cannot be read, so nobody knows it. It counts as off.
+        var unread: Bool? = nil
         var id: String { provider }
     }
 
@@ -54,8 +56,9 @@ struct ClipsWho: Decodable, Equatable {
     let spend: Spend
     var voiceServices: [VoiceService]?
 
-    /// Those that a person can turn on or off here: with an account on this Mac, or on already.
-    var offeredVoiceServices: [VoiceService] { (voiceServices ?? []).filter { $0.on || $0.why == nil } }
+    /// Those that a person can turn on or off here: with an account on this Mac, or on already. One whose choice cannot be read
+    /// stays and says so.
+    var offeredVoiceServices: [VoiceService] { (voiceServices ?? []).filter { $0.on || $0.why == nil || $0.unread == true } }
 }
 
 /// What the clips take on this Mac.

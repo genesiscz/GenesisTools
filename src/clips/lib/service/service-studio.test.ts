@@ -6,7 +6,7 @@ import { formatOfAspect } from "@genesiscz/utils/recording-editor/formats";
 import { projectPathFor, readProject, wholeProject, writeProject } from "@genesiscz/utils/recording-editor/project";
 import { readClip, saveClip } from "../clip";
 import { saveFacts } from "../facts";
-import { speechFile } from "../studio/test-video";
+import { recordingFile } from "../studio/test-voice";
 import { factsWith, SOURCE } from "../test-facts";
 import { ONLY_STUDIO_METHODS, SHARED_METHODS } from "./__fixtures__/clips-service-methods";
 import { closeClipsWorld, openClipsWorld } from "./__fixtures__/clips-service-world";
@@ -308,7 +308,7 @@ describe("the clips service on its socket: the subjects that stand alone", () =>
             expect((await call("studio.voices", { language: "cs" })).voices[0].missing).toBeNull();
 
             const { ways } = await call("studio.ownVoice", {});
-            const recording = speechFile(join(folder, "his-recording.wav"), 12);
+            const recording = recordingFile(join(folder, "his-recording.wav"), 12);
             const learned = await call("studio.learnVoice", {
                 recording,
                 name: "Alice",

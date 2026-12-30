@@ -86,6 +86,7 @@ struct VideoPage: View {
                 }
                 if !model.rows.isEmpty, isNarrow { money }
                 if let line = model.voiceLine { VoiceLinePart(model: model, line: line) }
+                if let line = model.loadLine { VoiceLinePart(model: model, line: line) }
                 if let extras = studio.extras, !extras.yes { ExtrasPart(model: model, extras: extras) }
                 if case .open = model.next, model.unread > 0 {
                     Text(verbatim: "Before a post, \(model.unread == 1 ? "1 sentence needs" : "\(model.unread) sentences need") your yes beside the source.").font(ClipsFont.read(12.5)).foregroundStyle(skin(.second)).lineLimit(1)

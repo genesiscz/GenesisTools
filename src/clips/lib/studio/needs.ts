@@ -137,7 +137,10 @@ export function needsOf(input: {
         const gone =
             ask.kind === "speech" && maker ? door.unusable?.({ provider: maker.provider, name: ask.voice }) : null;
 
-        if (gone && order?.state !== "ready" && !(order && ORDER_NEEDS[order.state] === "working")) {
+        const isMade = order?.state === "ready";
+        const isWorking = order !== null && !rests(order) && ORDER_NEEDS[order.state] === "working";
+
+        if (gone && !isMade && !isWorking) {
             const { say: why, inTerminal } = gone;
             return { scene: scene.id, part, wish, order, state: "asks", why, inTerminal, waitsForModel: true };
         }

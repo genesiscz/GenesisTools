@@ -6,9 +6,10 @@ import { everyPercent } from "@genesiscz/utils/ai/local/artifacts/model-files";
 import type { PersonConsent } from "@genesiscz/utils/ai/voices/consent";
 import { learnVoice } from "@genesiscz/utils/ai/voices/learn";
 import { voiceLearner, voiceLearners } from "@genesiscz/utils/ai/voices/learners";
-import { listLearnedVoices } from "@genesiscz/utils/ai/voices/store";
+import { listLearnedVoices, spokenName } from "@genesiscz/utils/ai/voices/store";
 import type { LearnedVoice, LearnedVoiceProvider, VoiceLearner } from "@genesiscz/utils/ai/voices/types";
 import { formatBytes } from "@genesiscz/utils/format";
+import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import { isServiceOn } from "./voice-services";
 
@@ -134,9 +135,6 @@ const isLocal = (provider: string) => localLearners().some((learner) => learner.
 /** The id of a learned voice is its name and six random signs: see newVoiceId. */
 const nameFromId = (id: string) => id.replace(/-[0-9a-f]{6}$/, "");
 
-/** What a video calls this voice: its folder here, or its id at the service that holds it. */
-export const spokenName = ({ id, held }: LearnedVoice): string => held?.voiceId ?? id;
-
 /** The learned voice that a video names, or undefined for every other voice and for one that is gone. */
 export const learnedVoice = (provider: string, name: string): LearnedVoice | undefined =>
     listLearnedVoices().find((voice) => voice.provider === provider && spokenName(voice) === name);
@@ -194,6 +192,17 @@ export interface LearnOwnVoice {
     learner?: VoiceLearner;
 }
 
+/** Whether there is a file. What the system says about one that it cannot look at holds the path, so it is not passed on. */
+function isFile(recording: string): boolean {
+    try {
+        return statSync(recording, { throwIfNoEntry: false })?.isFile() === true;
+    } catch (error) {
+        const code = error instanceof Error && "code" in error ? error.code : null;
+        logger.warn({ code }, "[clips-voice] the recording cannot be looked at");
+        throw new Error("This recording cannot be opened. Choose another file.");
+    }
+}
+
 /** Refuses before anything is loaded: a missing file, a service that is off, more to load than the person saw. */
 export async function mayLearn({
     recording,
@@ -201,7 +210,7 @@ export async function mayLearn({
     loadsBytes,
     learner = learnerOfWay(way),
 }: Pick<LearnOwnVoice, "recording" | "way" | "loadsBytes" | "learner">): Promise<number> {
-    if (!statSync(recording, { throwIfNoEntry: false })?.isFile()) {
+    if (!isFile(recording)) {
         throw new Error("The recording is not there any more. Choose it again.");
     }
 

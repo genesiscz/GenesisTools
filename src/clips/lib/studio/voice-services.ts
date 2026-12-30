@@ -1,5 +1,6 @@
 import { voiceLearner, voiceLearners } from "@genesiscz/utils/ai/voices/learners";
 import { LEARNED_VOICE_PROVIDERS, type LearnedVoiceProvider } from "@genesiscz/utils/ai/voices/types";
+import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import { changeJsonFile, readJsonFile } from "../json-file";
 import { clipsDir } from "../paths";
@@ -22,16 +23,39 @@ export const voiceServiceSchema = z.object({
     on: z.boolean(),
     /** One sentence for a person when it cannot be used now, such as an account that is missing. */
     why: z.string().nullable(),
+    /** Nobody knows what he chose, because the file with it cannot be read. It counts as off. */
+    unread: z.literal(true).optional(),
 });
 export type VoiceService = z.infer<typeof voiceServiceSchema>;
 
-export const isServiceOn = (provider: LearnedVoiceProvider): boolean =>
-    readJsonFile(settingsPath(), settingsSchema)?.services[provider]?.on === true;
+/** Null when the file cannot be read. A recording never leaves this Mac because of a broken file. */
+function chosenFor(provider: LearnedVoiceProvider): { on: boolean } | null {
+    try {
+        return { on: readJsonFile(settingsPath(), settingsSchema)?.services[provider]?.on === true };
+    } catch (error) {
+        logger.warn({ error }, "[clips-voice] the choice of the voice services cannot be read");
+        return null;
+    }
+}
+
+export const isServiceOn = (provider: LearnedVoiceProvider): boolean => chosenFor(provider)?.on === true;
 
 export async function voiceServices(): Promise<VoiceService[]> {
     const rows = voiceLearners().map(async (learner): Promise<VoiceService[]> => {
         const { provider, title, sendsTo: site } = learner;
-        return site ? [{ provider, title, site, on: isServiceOn(provider), why: (await learner.needs()).why }] : [];
+
+        if (!site) {
+            return [];
+        }
+
+        const chosen = chosenFor(provider);
+
+        if (!chosen) {
+            const why = `It is off, because the file with your choice cannot be read: ${settingsPath()}`;
+            return [{ provider, title, site, on: false, why, unread: true }];
+        }
+
+        return [{ provider, title, site, on: chosen.on, why: (await learner.needs()).why }];
     });
     return (await Promise.all(rows)).flat();
 }

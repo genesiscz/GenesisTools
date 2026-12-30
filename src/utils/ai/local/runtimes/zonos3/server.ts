@@ -17,16 +17,22 @@ const REQUEST_TIMEOUT_MS = 5 * 60_000;
 
 /**
  * Runs the server and ends it when the pipe to this process closes, which also happens when this process is killed with
- * no chance to clean up. A shell that only waits costs nothing and polls nothing.
+ * no chance to clean up. A shell that only waits costs nothing and polls nothing. Nothing is ever written to the pipe, so
+ * the `read` ends only when it closes.
  */
 const WATCHED = [
     '"$@" &',
     "child=$!",
     "exec 3<&0",
-    '( cat <&3 >/dev/null 2>&1; kill "$child" 2>/dev/null',
+    '( read -r _ <&3; kill "$child" 2>/dev/null',
     '  for i in 1 2 3 4 5; do kill -0 "$child" 2>/dev/null || exit 0; sleep 1; done',
     '  kill -9 "$child" 2>/dev/null ) &',
+    "watcher=$!",
     'wait "$child"',
+    "code=$?",
+    // A server that ended by itself needs no watcher, and its number may soon belong to another program.
+    'kill "$watcher" 2>/dev/null',
+    'exit "$code"',
 ].join("\n");
 
 export interface Zonos3ServerOptions {
@@ -54,7 +60,7 @@ interface Running {
     proc: ReturnType<typeof spawnWatched>;
 }
 
-function spawnWatched(command: string[], cwd: string, log: number, token: string) {
+function spawnWatched({ command, cwd, log, token }: { command: string[]; cwd: string; log: number; token: string }) {
     return Bun.spawn(["/bin/sh", "-c", WATCHED, "sh", ...command], {
         cwd,
         stdin: "pipe",
@@ -103,22 +109,10 @@ export function createZonos3Server(options: Zonos3ServerOptions): Zonos3Server {
         const token = randomBytes(32).toString("hex");
         const url = `http://127.0.0.1:${port}`;
         const log = openSync(options.log, "w", 0o600);
-        const proc = spawnWatched(
-            [
-                ...options.command,
-                options.model,
-                "--host",
-                "127.0.0.1",
-                "--port",
-                String(port),
-                // Without this it looks for voices of other people beside the folder where it runs.
-                "--tts-default-voices-dir",
-                "",
-            ],
-            options.cwd,
-            log,
-            token
-        );
+        // Without a folder of voices it looks for those of other people beside the folder where it runs.
+        const place = ["--host", "127.0.0.1", "--port", String(port), "--tts-default-voices-dir", ""];
+        const command = [...options.command, options.model, ...place];
+        const proc = spawnWatched({ command, cwd: options.cwd, log, token });
         closeSync(log);
         noteChild(proc.pid);
         const server: Running = { url, token, proc };

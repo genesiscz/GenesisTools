@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mediaOffers } from "@genesiscz/utils/ai/catalog/media";
@@ -29,9 +29,9 @@ import {
 import { madeByAiOf, usedVoice, voiceLines } from "./post-rules";
 import { setScript } from "./script";
 import { newVideo, readVideo } from "./store";
-import { fakeDoor, sentence, speechFile } from "./test-video";
-import { fakeLearner, playedElevenLabs } from "./test-voice";
-import { turnVoiceService } from "./voice-services";
+import { fakeDoor, sentence } from "./test-video";
+import { fakeLearner, playedElevenLabs, recordingFile } from "./test-voice";
+import { turnVoiceService, voiceServices } from "./voice-services";
 import { studioVoices } from "./voices";
 
 const home = process.env.GENESIS_TOOLS_HOME ?? "";
@@ -41,7 +41,7 @@ let recording = "";
 beforeEach(() => {
     folder = mkdtempSync(join(tmpdir(), "clips-own-voice-"));
     env.testing.set("GENESIS_TOOLS_HOME", join(folder, "home"));
-    recording = speechFile(join(folder, "alice-says-it.wav"), 12);
+    recording = recordingFile(join(folder, "alice-says-it.wav"), 12);
 });
 
 afterEach(() => {
@@ -93,6 +93,25 @@ describe("a voice of his own at the terminal", () => {
         expect(voice).toMatchObject({ name: "Alice", way: "fingerprint", consent: { kind: "own-voice" } });
         expect(state.loads).toEqual(["fingerprint"]);
         expect(listLearnedVoices().map(({ name }) => name)).toEqual(["Alice"]);
+    });
+
+    test("a name of blanks is refused before the question", async () => {
+        const { learner, state } = fakeLearner();
+        const ask = () => Promise.reject(new Error("nothing is asked"));
+        await expect(
+            learnInTerminal({ recording, flags: { ...flags, name: "  " }, ask, agent: null, learner, say: () => {} })
+        ).rejects.toThrow("--name is empty");
+        expect(state.loads).toEqual([]);
+    });
+
+    test("a recording that cannot be looked at is said without its path", async () => {
+        const { learner } = fakeLearner();
+        // Too long for every file system, so the look at it fails with a message that repeats it.
+        const long = join(folder, `alice-${"x".repeat(300)}.wav`);
+        const failed = await mayLearn({ recording: long, way: "fingerprint", loadsBytes: 0, learner }).catch(
+            (error: Error) => error.message
+        );
+        expect(failed).toBe("This recording cannot be opened. Choose another file.");
     });
 
     test("no error keeps the path or the name of the recording", async () => {
@@ -225,11 +244,24 @@ describe("what a learned voice needs and how it is named", () => {
                 return say ? { say, inTerminal: say } : null;
             },
         };
-        const needs = needsOf({ video: readVideo(videoId), door, until: "voice", mayPay: () => true });
-        expect(needs.map(({ state, why, waitsForModel }) => [state, why, waitsForModel])).toEqual([
-            ["asks", 'The voice "alice" is not on this Mac. Choose another voice.', true],
-            ["asks", 'The voice "alice" is not on this Mac. Choose another voice.', true],
-        ]);
+        const now = () => {
+            const needs = needsOf({ video: readVideo(videoId), door, until: "voice", mayPay: () => true });
+            return needs.map(({ state, why, waitsForModel }) => [state, why, waitsForModel]);
+        };
+        const says: ReturnType<typeof now>[number] = [
+            "asks",
+            'The voice "alice" is not on this Mac. Choose another voice.',
+            true,
+        ];
+        expect(now()).toEqual([says, says]);
+
+        // One order serves both sentences, which say the same. A part that is on its way goes on, and a stopped one rests.
+        const [need] = needsOf({ video: readVideo(videoId), door, until: "voice", mayPay: () => true });
+        const order = await door.make(need?.wish ?? expect.unreachable("no wish"), new AbortController().signal);
+        order.state = "queued";
+        expect(now().map(([state]) => state)).toEqual(["working", "working"]);
+        order.stoppedAt = "2026-12-30T09:00:00.000Z";
+        expect(now()).toEqual([says, says]);
         expect(madeByAiOf(readVideo(videoId)).reason).toBe("a generated voice (alice)");
     });
 });
@@ -291,10 +323,8 @@ describe("a service that learns the voice", () => {
             learnedVoiceProblem({ provider: "elevenlabs", name: "v_site" }, new Set()),
         ]).toEqual(["v_site", null]);
 
-        const lineOf = (name: string, learned = false) => {
-            const used = { provider: "elevenlabs", model: "eleven_v4", name };
-            return voiceLines("cs", [learned ? { ...used, learned: true as const } : usedVoice(used)], mediaOffers());
-        };
+        const lineOf = (name: string) =>
+            voiceLines("cs", [usedVoice({ provider: "elevenlabs", model: "eleven_v4", name })], mediaOffers());
         expect(lineOf("v_new")).toEqual(["Hlas vytvořila umělá inteligence."]);
         expect(lineOf("v_site")).toEqual([]);
 
@@ -302,7 +332,25 @@ describe("a service that learns the voice", () => {
         expect(await rows()).toHaveLength(1);
         await forgetVoice(voice?.id ?? "", learner);
         expect(await rows()).toEqual([]);
-        expect(lineOf("v_new", true)).toEqual(["Hlas vytvořila umělá inteligence."]);
+        // The sentences that it spoke are still there, and a new build of them says so too.
+        expect([lineOf("v_new"), lineOf("v_site")]).toEqual([["Hlas vytvořila umělá inteligence."], []]);
+    });
+
+    test("a choice that cannot be read counts as off, and only its own row says so", async () => {
+        turnVoiceService("elevenlabs", true);
+        const { learner } = playedElevenLabs();
+        const path = clipsDir("voice-services.json");
+        mkdirSync(clipsDir(), { recursive: true });
+        writeFileSync(path, '{"version":7}');
+        expect((await ownVoiceState(learnerOf(learner))).ways.map(({ id }) => id)).toEqual(["fingerprint", "codes"]);
+        const ask = async () => true;
+        await expect(learnInTerminal({ ...quiet, recording, flags: sent, ask, learner })).rejects.toThrow(
+            "ElevenLabs is off"
+        );
+        const why = `It is off, because the file with your choice cannot be read: ${path}`;
+        expect(await voiceServices()).toEqual([
+            { provider: "elevenlabs", title: "ElevenLabs", site: "elevenlabs.io", on: false, why, unread: true },
+        ]);
     });
 });
 

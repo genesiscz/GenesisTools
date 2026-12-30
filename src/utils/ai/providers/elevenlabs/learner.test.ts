@@ -7,7 +7,10 @@ import type { AccountEntry } from "../../config/schema";
 import { createZonos3Learner } from "../../local/runtimes/zonos3/learner";
 import { personConsent } from "../../voices/consent";
 import { forgetVoice, learnVoice } from "../../voices/learn";
+import { RECORDING_RATE } from "../../voices/recording";
 import { listLearnedVoices, voiceDir } from "../../voices/store";
+import type { VoiceLearner } from "../../voices/types";
+import type { ElevenLabsClient } from "./ElevenLabsClient";
 import { createElevenLabsLearner } from "./learner";
 
 const account: AccountEntry = {
@@ -45,9 +48,9 @@ beforeEach(() => {
 });
 
 /** The whole site: a request that no answer stands for fails the test, and none can leave this Mac. */
-const learner = createElevenLabsLearner({
+const played = {
     accounts: async () => accounts,
-    site: async () => ({
+    site: async (): Promise<Pick<ElevenLabsClient, "fetch">> => ({
         fetch: async (path, init) => {
             const method = init?.method ?? "GET";
             asked.push({ method, path, ...(init?.body instanceof FormData ? { form: init.body } : {}) });
@@ -60,13 +63,13 @@ const learner = createElevenLabsLearner({
             return answer();
         },
     }),
-});
+};
+const learner = createElevenLabsLearner({ ...played, mp3: async () => new Uint8Array([1, 2, 3]) });
 
 function recording(seconds: number): string {
-    const rate = 8_000;
-    const tone = Float32Array.from({ length: seconds * rate }, (_, index) => Math.sin(index / 3) / 2);
+    const tone = Float32Array.from({ length: seconds * RECORDING_RATE }, (_, index) => Math.sin(index / 16) / 2);
     const path = join(mkdtempSync(join(tmpdir(), "elevenlabs-")), "private-name.wav");
-    writeFileSync(path, wavOfPcm16(pcm16([tone]), rate));
+    writeFileSync(path, wavOfPcm16(pcm16([tone]), RECORDING_RATE));
     return path;
 }
 
@@ -74,10 +77,12 @@ const learn = ({
     sendsTo = "elevenlabs.io",
     seconds = 12,
     signal,
+    by = learner,
 }: {
     sendsTo?: string;
     seconds?: number;
     signal?: AbortSignal;
+    by?: VoiceLearner;
 } = {}) =>
     learnVoice({
         provider: "elevenlabs",
@@ -86,7 +91,7 @@ const learn = ({
         name: "Můj hlas",
         consent: personConsent({ kind: "own-voice", sendsTo, agent: null }),
         signal,
-        learner,
+        learner: by,
     });
 
 const requests = () => asked.map(({ method, path }) => `${method} ${path}`);
@@ -113,8 +118,13 @@ describe("a voice that ElevenLabs learns", () => {
         const file = form?.get("files[]");
         expect([form?.get("name"), form?.get("labels")]).toEqual(["Můj hlas", '{"language":"cs"}']);
         // The name of his file says who and where, and the site does not need it.
-        expect(file instanceof File && file.name).toBe("voice.mp3");
-        // 12 s at 192 kbps.
+        expect(file instanceof File && [file.name, file.size]).toEqual(["voice.mp3", 3]);
+        await forgetVoice(voice.id, learner);
+    });
+
+    test.skipIf(!Bun.which("ffmpeg"))("the site gets an MP3 of 192 kbps", async () => {
+        const voice = await learn({ by: createElevenLabsLearner(played) });
+        const file = asked[1]?.form?.get("files[]");
         expect(file instanceof File ? file.size : 0).toBeWithin(250_000, 330_000);
         await forgetVoice(voice.id, learner);
     });
@@ -159,6 +169,9 @@ describe("a voice that ElevenLabs learns", () => {
         answers[LEARN] = () => Response.json({ voice_id: "v_new", requires_verification: true });
         expect(await refusalOf(learn())).toContain("wants a proof");
         expect(requests().at(-1)).toBe(FORGET);
+
+        answers[FORGET] = () => new Response("no", { status: 500 });
+        expect(await refusalOf(learn())).toContain('Delete "Můj hlas" on its site');
     });
 
     test("a stop during the upload leaves no voice there and none here", async () => {

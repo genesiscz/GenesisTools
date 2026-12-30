@@ -5,7 +5,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { assertPersonConsent, type PersonConsent } from "./consent";
 import { voiceLearner } from "./learners";
 import { prepareRecording } from "./recording";
-import { getLearnedVoice, newVoiceId, saveVoice, voiceDir } from "./store";
+import { getLearnedVoice, markEnded, newVoiceId, saveVoice, voiceDir } from "./store";
 import { trashVoiceFiles } from "./trash";
 import type { LearnedVoice, LearnedVoiceProvider, VoiceLearner } from "./types";
 
@@ -94,5 +94,6 @@ async function endAtService(voice: LearnedVoice, learner: VoiceLearner): Promise
 export async function forgetVoice(id: string, learner?: VoiceLearner): Promise<void> {
     const voice = getLearnedVoice(id);
     await (learner ?? voiceLearner(voice.provider)).forget?.(voice);
+    markEnded(voice);
     trashVoiceFiles([voiceDir(id)], "ai-learned-voice");
 }

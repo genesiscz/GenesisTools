@@ -3,7 +3,7 @@ import { providerPlugin } from "@genesiscz/utils/ai/providers/registry";
 import { personConsent } from "@genesiscz/utils/ai/voices/consent";
 import { forgetVoice } from "@genesiscz/utils/ai/voices/learn";
 import { voiceLearner } from "@genesiscz/utils/ai/voices/learners";
-import { getLearnedVoice, listLearnedVoices } from "@genesiscz/utils/ai/voices/store";
+import { getLearnedVoice, listLearnedVoices, spokenName } from "@genesiscz/utils/ai/voices/store";
 import type { LearnedVoice, VoiceLearner } from "@genesiscz/utils/ai/voices/types";
 import { isInteractive } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
@@ -26,7 +26,6 @@ import {
     OWN_VOICE_LANGUAGES,
     OWN_VOICE_WAYS,
     removeLearningFiles,
-    spokenName,
 } from "../lib/studio/own-voice";
 import { downloadAnswer, missingModel, offersWithModel } from "../lib/studio/voice-model";
 import { turnVoiceService, voiceServices } from "../lib/studio/voice-services";
@@ -133,6 +132,12 @@ export async function learnInTerminal({
         );
     }
 
+    const name = flags.name.trim();
+
+    if (!name) {
+        throw new Error("--name is empty. Give the voice a name.");
+    }
+
     const learner = given ?? learnerOfWay(way);
     const kind = flags.writtenConsent ? "written-consent" : "own-voice";
     // Refused before the question, so an agent never reads it as something to answer.
@@ -146,7 +151,7 @@ export async function learnInTerminal({
 
     return learnOwnVoice({
         recording,
-        name: flags.name.trim(),
+        name,
         language,
         way,
         consent: consent(),
