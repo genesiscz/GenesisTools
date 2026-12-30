@@ -13,7 +13,8 @@ import type {
 } from "@genesiscz/utils/meetings/sources";
 import { MEETING_SOURCE_IDS } from "@genesiscz/utils/meetings/sources";
 import { z } from "zod";
-import { preservedSourceAudio, preserveSourceAudio } from "./source-audio";
+import { present, preservedSourceAudio, preserveSourceAudio } from "./source-audio";
+import { type LinkedRecord, sourceLinks } from "./source-links";
 
 const { log } = logger.scoped("meetings-audio-discovery");
 
@@ -67,6 +68,11 @@ export async function withSourceAudioRecordLock<T>(options: {
     });
 }
 
+/** The records behind some links; one that went away since the links were read is left out. */
+function readLinked(store: MeetingStore, links: readonly LinkedRecord[] = []): MeetingRecord[] {
+    return links.flatMap(({ recordId }) => store.read(recordId) ?? []);
+}
+
 /** All automatic discovery and explicit backfill creation share this source-id lock and reread under it. */
 export async function sourceAudioRecords(options: {
     store: MeetingStore;
@@ -81,7 +87,7 @@ export async function sourceAudioRecords(options: {
         sourceId: source.id,
         sourceMeetingId,
         fn: async () => {
-            const existing = linkedIndex(store.list(), source.id).get(sourceMeetingId) ?? [];
+            const existing = readLinked(store, sourceLinks(store, source.id).get(sourceMeetingId));
             if (existing.length) {
                 return existing;
             }
@@ -108,8 +114,9 @@ export async function sourceAudioRecords(options: {
 }
 
 /**
- * Filesystem discovery is cheap enough for every watch tick: one store snapshot per pass, no metadata load for a
- * preserved record, and one provider row only for a file with no record yet. The locked reread stays for record
+ * Filesystem discovery is cheap enough for every watch tick: the links of the records (`sourceLinks`, which reads a
+ * record only when its file changed), no metadata load for a preserved record, and one provider row only for a file
+ * with no record yet. A record is read in full only to preserve audio into it. The locked reread stays for record
  * creation. The live recording is asked again right before each copy and before its publication.
  */
 export async function discoverSourceAudio(options: {
@@ -126,21 +133,21 @@ export async function discoverSourceAudio(options: {
     }
 
     const passLive = await live?.(source.id);
-    const linked = linkedIndex(store.list(), source.id);
+    const links = sourceLinks(store, source.id);
     for (const file of files) {
         if (file.sourceMeetingId === passLive) {
             pending += 1;
             continue;
         }
         const ref = { sourceId: source.id, sourceMeetingId: file.sourceMeetingId };
-        const existing = linked.get(file.sourceMeetingId) ?? [];
+        const known = links.get(file.sourceMeetingId) ?? [];
         try {
             const currentFile = await lstat(file.path);
-            const upToDate = (record: MeetingRecord) => {
-                const audio = preservedSourceAudio(record, ref);
-                return audio && audio.bytes === currentFile.size && currentFile.mtimeMs <= Date.parse(audio.savedAt);
+            const isCurrent = (audio: LinkedRecord["audio"]) => {
+                const kept = present(audio);
+                return kept && kept.bytes === currentFile.size && currentFile.mtimeMs <= Date.parse(kept.savedAt);
             };
-            if (existing.length && existing.every(upToDate)) {
+            if (known.length && known.every(({ audio }) => isCurrent(audio))) {
                 continue;
             }
 
@@ -148,6 +155,7 @@ export async function discoverSourceAudio(options: {
                 pending += 1;
                 continue;
             }
+            const existing = readLinked(store, known);
             // An orphan file (no local metadata) stays pending without the source lock or another store read.
             const meeting = existing.length ? undefined : ((await source.load(file.sourceMeetingId)) ?? undefined);
             if (!existing.length && meeting?.sourceMeetingId !== file.sourceMeetingId) {
@@ -160,10 +168,8 @@ export async function discoverSourceAudio(options: {
             if (!records.length) {
                 pending += 1;
             }
-            const current: MeetingRecord[] = [];
             for (const record of records) {
-                if (upToDate(record)) {
-                    current.push(record);
+                if (isCurrent(preservedSourceAudio(record, ref))) {
                     continue;
                 }
                 const result = await preserveSourceAudio({
@@ -173,10 +179,8 @@ export async function discoverSourceAudio(options: {
                     sourcePath: file.path,
                     beforePublish: () => refuseLive({ live, ...ref }),
                 });
-                current.push(result.record);
                 preserved += result.status === "preserved" ? 1 : 0;
             }
-            linked.set(file.sourceMeetingId, current);
         } catch (error) {
             pending += 1;
             log.warn({ error, source: source.id, sourceMeetingId: file.sourceMeetingId }, "audio discovery will retry");

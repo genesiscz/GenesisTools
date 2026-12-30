@@ -66,17 +66,21 @@ export function preservedSourceAudio(
     record: MeetingRecord,
     ref = sourceRefOf(record)
 ): PreservedSourceAudio | undefined {
-    if (!ref) {
-        return undefined;
-    }
+    return ref ? present(savedSourceAudio(record, ref)) : undefined;
+}
+
+/** What the record says it saved for one source meeting, without a look at the file (`present` does that). */
+export function savedSourceAudio(
+    record: MeetingRecord,
+    ref: { sourceId: string; sourceMeetingId: string }
+): PreservedSourceAudio | undefined {
     const slot = record.audio?.sources[ref.sourceId];
-    return present(
-        slot?.pieces
-            ? slot.pieces.find((piece) => piece.sourceMeetingId === ref.sourceMeetingId)
-            : slot?.sourceMeetingId === ref.sourceMeetingId
-              ? slot
-              : undefined
-    );
+
+    if (slot?.pieces) {
+        return slot.pieces.find((piece) => piece.sourceMeetingId === ref.sourceMeetingId);
+    }
+
+    return slot?.sourceMeetingId === ref.sourceMeetingId ? slot : undefined;
 }
 
 /**
