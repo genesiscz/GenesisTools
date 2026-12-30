@@ -69,20 +69,9 @@ final class StudioModel {
     var voiceFailure: ClipsFailure?
     /// The list of the voices could not be read.
     var voicesFailure: ClipsFailure?
-
-    // A voice of his own (StudioModel+OwnVoice).
-    /// The sheet, while it is open.
-    var ownDraft: OwnVoiceDraft?
-    var ownJob: ClipsJob?
-    /// The name of a voice that was asked for and has no job yet.
-    var ownAsked: String?
-    /// A voice that is ready and that nobody has chosen yet.
-    var ownMade: ClipsStudio.VoiceChoice?
-    var ownFailure: ClipsFailure?
-    /// The ways to learn a voice, as the service said them last. The sheet opens with them, so no row comes later.
-    var ownWays: [ClipsAPI.StudioOwnVoice.Way] = []
-    /// What is loaded only to learn a voice. It can go again.
-    var ownFiles: ClipsAPI.StudioOwnVoice.Size?
+    /// The Voices window was opened from here, so its changes are read when this window is in front again.
+    @ObservationIgnored var opensVoices = false
+    @ObservationIgnored var openVoicesWindow: (@escaping @MainActor (Error) -> Void) -> Void = { VoicesLaunch.open(failed: $0) }
 
     // What is made (StudioModel+Make).
     var bill: ClipsAPI.StudioMake.Bill?
@@ -214,7 +203,6 @@ final class StudioModel {
         (showsSource, wantsMovie, isAsking) = (false, false, false)
         waiting = []
         (voiceFailure, voicesFailure) = (nil, nil)
-        (ownDraft, ownMade, ownFailure) = (nil, nil, nil)
     }
 
     /// Another page has the player now, so the movie is loaded again when this one comes back.

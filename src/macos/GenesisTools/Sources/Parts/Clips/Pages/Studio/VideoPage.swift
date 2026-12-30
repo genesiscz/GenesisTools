@@ -24,7 +24,6 @@ struct VideoPage: View {
         }
         .padding(.horizontal, ClipsMeasure.edge)
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .sheet(isPresented: Binding(get: { model.ownDraft != nil }, set: { if !$0 { model.ownDraft = nil } })) { OwnVoiceSheet(model: model) }
     }
 
     /// A long question has smaller letters, so that all of it stands there.
@@ -86,7 +85,6 @@ struct VideoPage: View {
                 }
                 if !model.rows.isEmpty, isNarrow { money }
                 if let line = model.voiceLine { VoiceLinePart(model: model, line: line) }
-                if let line = model.loadLine { VoiceLinePart(model: model, line: line) }
                 if let extras = studio.extras, !extras.yes { ExtrasPart(model: model, extras: extras) }
                 if case .open = model.next, model.unread > 0 {
                     Text(verbatim: "Before a post, \(model.unread == 1 ? "1 sentence needs" : "\(model.unread) sentences need") your yes beside the source.").font(ClipsFont.read(12.5)).foregroundStyle(skin(.second)).lineLimit(1)
@@ -145,9 +143,6 @@ private struct VoiceMenu: View {
     let voice: ClipsStudio.Voice
     /// The name of a learned voice: its own name in the script is an id.
     let goneName: String?
-    /// What the menu asks about before it goes.
-    private enum Going { case voice(ClipsStudio.VoiceChoice), files(String) }
-    @State private var going: Going?
 
     var body: some View {
         let _ = RenderProbe.hit("clips.voiceMenu")
@@ -160,32 +155,6 @@ private struct VoiceMenu: View {
             }
         }
         .accessibilityLabel("Voice: \(name)")
-        .alert(question, isPresented: Binding(get: { going != nil }, set: { if !$0 { going = nil } }), presenting: going) { going in
-            Button("Cancel", role: .cancel) {}
-            switch going {
-            case .voice(let choice): Button("Forget it", role: .destructive) { model.forgetVoice(choice) }
-            case .files: Button("Remove them", role: .destructive) { model.removeLearningFiles() }
-            }
-        } message: { going in
-            switch going {
-            case .voice(let choice): Text(verbatim: choice.learned?.heldAt.map { "\(choice.title) is deleted at \($0), and that cannot be undone." } ?? "\(choice.title) goes to the trash, so it can be undone for a while.")
-            case .files(let size): Text(verbatim: "\(size) goes to the trash. Your voices stay and speak. The next voice that you make loads the files again.")
-            }
-        }
-    }
-
-    private var question: String {
-        if case .files = going { return "Remove the files that learn a voice?" }
-        return "Forget this voice?"
-    }
-
-    /// A voice from a recording is made here, and the chosen one is forgotten here.
-    private func ownVoiceItems() -> [MenuButtonItem] {
-        guard model.canLearnVoices else { return [] }
-        let chosen = model.voiceChoice.flatMap { $0.group == "own" ? $0 : nil }
-        let forget: [MenuButtonItem] = chosen.map { one in [.action("Forget this voice…") { going = .voice(one) }] } ?? []
-        let files: [MenuButtonItem] = model.canRemoveLearningFiles ? model.ownFiles.map { files in [.action("Remove the files for learning, \(files.size)…") { going = .files(files.size) }] } ?? [] : []
-        return [.divider, .action("Make a voice from a recording…") { model.openOwnVoice() }] + forget + files
     }
 
     private func chosen(_ title: String, _ group: String) -> [MenuButtonItem] {
@@ -204,7 +173,7 @@ private struct VoiceMenu: View {
             + own.map { one in
                 .action(one.name, checked: voice.isOfThisMac && one.name == voice.name) { model.speak(with: .init(accountId: "this-mac", provider: "macos", model: "system", name: one.name)) }
             }
-            + ownVoiceItems()
+            + [.divider, .action("Make a voice from a recording…") { model.openVoices() }]
     }
 }
 
@@ -228,11 +197,6 @@ private struct VoiceLinePart: View {
                 details(failure)
                 Button("Try again") { model.readVoicesAgain() }.buttonStyle(.clipsKey()).fixedSize().instantTooltip("Reads the voices again")
             case .loading: Button("Stop") { model.stopVoice() }.buttonStyle(.clipsKey()).fixedSize().disabled(model.voiceJob == nil).instantTooltip("Stop the load")
-            case .making: Button("Stop") { model.stopOwnVoice() }.buttonStyle(.clipsKey()).fixedSize().disabled(model.ownRunning == nil).instantTooltip("Stop making the voice")
-            case .made: Button("Use it") { model.useMadeVoice() }.buttonStyle(.clipsKey()).fixedSize().instantTooltip("The video speaks with this voice")
-            case .notMade(let failure):
-                details(failure)
-                Button("Dismiss") { model.ownFailure = nil }.buttonStyle(.clipsKey()).fixedSize()
             case .tryOnly, .note, .unusable: EmptyView()
             }
         }
@@ -247,9 +211,6 @@ private struct VoiceLinePart: View {
     private var words: String {
         switch line {
         case .tryOnly(let words), .note(let words), .unusable(let words): words
-        case .notMade(let failure): failure.sentence
-        case .making(let name): model.makingWords ?? "Making the voice \(name)."
-        case .made(let name): "The voice \(name) is ready."
         case .missing(let name, let size, let failure): failure.map { "\($0.sentence) \(name) takes \(size)." } ?? "\(name) is not on this Mac yet. It loads once and takes \(size)."
         case .unread(let failure): "The voices could not be read. \(failure.sentence)"
         case .loading(let name, let share): share.map { "Loading \(name), \(Int($0 * 100)) %." } ?? "Loading \(name)."

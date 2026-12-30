@@ -189,13 +189,11 @@ extension StudioModel {
     func lost() {
         (jobs, waiting, wantsMovie) = ([:], [], false)
         (voiceLoads, voiceAsked) = ([:], nil)
-        (ownJob, ownAsked) = (nil, nil)
     }
 
     func hear(_ job: ClipsJob) {
         if job.kind == ClipPreview.jobKind { return preview.heard(job) }
         if job.kind == "voice.load" { return heardVoice(job) }
-        if job.kind == "voice.learn" { return heardOwnVoice(job) }
         guard job.kind.hasPrefix("studio."), let studio, job.target.clipId == studio.clipId else { return }
         if job.isOpen {
             jobs[job.id] = job

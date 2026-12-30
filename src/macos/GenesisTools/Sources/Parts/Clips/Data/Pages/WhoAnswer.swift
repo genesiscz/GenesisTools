@@ -38,27 +38,8 @@ struct ClipsWho: Decodable, Equatable {
         let since: String?
     }
 
-    /// A service that can learn a voice from a recording that is sent to it. Off until a person turns it on.
-    struct VoiceService: Decodable, Equatable, Identifiable {
-        let provider: String
-        let title: String
-        /// Where the recording goes.
-        let site: String
-        let on: Bool
-        /// Why it cannot be used now, such as an account that is missing.
-        let why: String?
-        /// The file with his choice cannot be read, so nobody knows it. It counts as off.
-        var unread: Bool? = nil
-        var id: String { provider }
-    }
-
     let rows: [Row]
     let spend: Spend
-    var voiceServices: [VoiceService]?
-
-    /// Those that a person can turn on or off here: with an account on this Mac, or on already. One whose choice cannot be read
-    /// stays and says so.
-    var offeredVoiceServices: [VoiceService] { (voiceServices ?? []).filter { $0.on || $0.why == nil || $0.unread == true } }
 }
 
 /// What the clips take on this Mac.
@@ -121,12 +102,6 @@ extension ClipsAPI {
     enum WhoLimit: ClipsMethod {
         static let name = "who.limit"
         struct Params: Encodable { let usd: Double; let confirmed: Bool }
-        typealias Result = ClipsWho
-    }
-
-    enum WhoVoiceService: ClipsMethod {
-        static let name = "who.voiceService"
-        struct Params: Encodable { let provider: String; let on: Bool }
         typealias Result = ClipsWho
     }
 

@@ -305,7 +305,7 @@ struct ClipsDetail: Decodable, Equatable {
 struct ClipsJob: Decodable, Equatable, Identifiable {
     enum State: String, Decodable { case queued, running, done, failed, cancelled }
     struct Target: Decodable, Equatable { let vodId: String?; let clipId: String?; let url: String? }
-    struct Made: Decodable, Equatable { let vodId: String?; let clipId: String?; let path: String?; var loudness: ClipsLoudness?; var lost: String?; var voice: ClipsStudio.VoiceChoice? }
+    struct Made: Decodable, Equatable { let vodId: String?; let clipId: String?; let path: String?; var loudness: ClipsLoudness?; var lost: String? }
     let id: String
     let kind: String
     let label: String

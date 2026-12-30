@@ -56,9 +56,6 @@ struct ClipsStudio: Decodable, Equatable {
         let note: String?
         /// The model that is not on this Mac yet.
         let missing: Missing?
-        /// A voice made from a recording: its own id, and the service that holds it, if one does.
-        struct Learned: Decodable, Equatable { let id: String; let heldAt: String? }
-        var learned: Learned?
 
         func names(_ other: Voice) -> Bool { voice.provider == other.provider && voice.model == other.model && voice.name == other.name }
     }
@@ -152,15 +149,15 @@ struct ClipsStudio: Decodable, Equatable {
     }
 
     var video: Video
-    /// The name of the learned voice of the video, also when it is gone.
-    var voiceName: String? = nil
-    /// Why the voice of the video cannot speak on this Mac.
-    var voiceProblem: String? = nil
     let clipId: String
     /// "now": the movie says what the script says. "old", "cut-off" and "none": it has to be made. Nil: an older service.
     let movie: String?
     let check: Check
     var extras: Extras? = nil
+    /// The name of the learned voice of the video, also when it is gone.
+    var voiceName: String? = nil
+    /// Why the voice of the video cannot speak on this Mac.
+    var voiceProblem: String? = nil
     let needs: [Need]
     let maxUsd: Double
     let limit: Limit

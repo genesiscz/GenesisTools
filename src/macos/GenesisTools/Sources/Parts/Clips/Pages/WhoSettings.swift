@@ -66,7 +66,6 @@ struct WhoSettings: View {
                 if row.job == "titles", row.now == nil, showsHow { how.padding(.top, 6) }
                 if row.job == "titles" { turns.padding(.top, 6) }
                 if row.job == "words", let mode = model.wholeStream { wholeStreams(mode).padding(.top, 6) }
-                if row.job == "voice" { ForEach(model.who.value?.offeredVoiceServices ?? []) { service in learns(service).padding(.top, 6) } }
                 if row.job == "words", model.wholeStream == nil, let failure = model.wholeStreamFailure { unread(failure).padding(.top, 6) }
             }
             Spacer(minLength: 12)
@@ -99,25 +98,6 @@ struct WhoSettings: View {
                 .disabled(model.isSavingWholeStream)
             }
             Text(verbatim: Self.byItselfWords).font(ClipsFont.read(12)).foregroundStyle(skin(.second)).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    /// A service that learns a voice from a recording. Off until he turns it on, and the recording still waits for his yes.
-    private func learns(_ service: ClipsWho.VoiceService) -> some View {
-        let name = service.on ? "On" : "Off"
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
-                Text(verbatim: "Learn a voice at \(service.title):").font(ClipsFont.read(12.5)).foregroundStyle(skin(.text))
-                MenuButton(style: .clipsKey(.plain, .small), items: {
-                    [("Off", false), ("On", true)].map { title, on in MenuButtonItem.action(title, checked: on == service.on) { model.turn(service, on: on) } }
-                }) {
-                    KeyLabel(title: name, symbol: "chevron.down")
-                }
-                .accessibilityLabel("Learn a voice at \(service.title)")
-                .accessibilityValue(name)
-                .disabled(model.isTurning)
-            }
-            Text(verbatim: service.why ?? "A recording goes to \(service.site) only after you say yes to it.").font(ClipsFont.read(12)).foregroundStyle(skin(.second)).fixedSize(horizontal: false, vertical: true)
         }
     }
 

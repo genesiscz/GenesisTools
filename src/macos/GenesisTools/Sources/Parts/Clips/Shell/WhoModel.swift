@@ -27,8 +27,6 @@ final class WhoModel {
     private(set) var wholeStreamFailure: ClipsFailure?
     /// A change is on its way. Another one waits for it, so a refusal can put back what the service really has.
     private(set) var isSavingWholeStream = false
-    /// A service is being turned on or off. The menu waits, so the last pick is never lost against an older state.
-    private(set) var isTurning = false
     /// How many changes were sent: an answer that was asked for before the last one is older than what the page shows.
     private var wholeStreamChanges = 0
 
@@ -92,22 +90,10 @@ final class WhoModel {
         send { [backend] in try await backend.call(ClipsAPI.WhoLimit.self, .init(usd: usd, confirmed: true)) }
     }
 
-    /// Nothing is sent to the service by this: it only becomes a way to learn a voice.
-    func turn(_ service: ClipsWho.VoiceService, on: Bool) {
-        guard !isTurning, service.on != on else { return }
-        isTurning = true
-        let sent = send { [backend] in try await backend.call(ClipsAPI.WhoVoiceService.self, .init(provider: service.provider, on: on)) }
-        Task {
-            await sent.value
-            isTurning = false
-        }
-    }
-
-    @discardableResult
-    private func send(_ call: @escaping () async throws -> ClipsWho) -> Task<Void, Never> {
+    private func send(_ call: @escaping () async throws -> ClipsWho) {
         HubMainBusy.measure("clips.who.set")
         problem = nil
-        return Task {
+        Task {
             do {
                 let span = HubPerf.begin("clips.who.send", awaits: true)
                 defer { span.end() }
