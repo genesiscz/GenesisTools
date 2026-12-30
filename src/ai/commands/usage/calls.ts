@@ -1,6 +1,6 @@
 import { providerAliasOf } from "@genesiscz/utils/ai/providers/aliases";
 import {
-    type CallsCosts,
+    type CallsRow,
     queryCalls,
     type UsageCallsData,
     type UsageCallsOptions,
@@ -12,7 +12,7 @@ import type { Command } from "commander";
 import pc from "picocolors";
 import { emit, guarded, printWarnings } from "./limits";
 
-function cost(costs: CallsCosts, usd: number, unpriced: number, calls: number): string {
+function cost({ costs, costUsd: usd, unpriced, calls, estimated }: CallsRow): string {
     if (unpriced === calls) {
         return pc.dim("no known price");
     }
@@ -20,7 +20,7 @@ function cost(costs: CallsCosts, usd: number, unpriced: number, calls: number): 
     const amount = `$${usd.toFixed(2)}${unpriced > 0 ? ` (${unpriced} without a price)` : ""}`;
 
     if (costs === "money") {
-        return amount;
+        return estimated > 0 ? `about ${amount}` : amount;
     }
 
     return costs === "plan" ? `in your plan, ${amount} at list price` : `${amount} at list price`;
@@ -40,7 +40,7 @@ function renderCalls(envelope: UsageEnvelope<UsageCallsData>): void {
             row.use ?? pc.dim("not said"),
             `${providerAliasOf(row.provider)}/${row.accountName}`,
             row.tokens.toLocaleString("en-US"),
-            cost(row.costs, row.costUsd, row.unpriced, row.calls),
+            cost(row),
             String(row.runs),
             new Date(row.lastAt).toLocaleString(),
         ]);

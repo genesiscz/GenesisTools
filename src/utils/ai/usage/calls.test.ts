@@ -116,6 +116,17 @@ describe("accounts of queryCalls", () => {
         expect(data.rows[0]?.costs).toBe("unknown");
     });
 
+    test("a cost that no provider named is counted as an estimate", async () => {
+        const paid = { accountId: "acc_key", provider: "anthropic", inputTokens: 4, outputTokens: 3 };
+        const usage = { ...paid, app: "clips", modelId: "claude-sonnet" };
+        await recordUsage({ ...usage, at: "2026-03-01T10:00:00Z", costUsd: 0.01 });
+        await recordUsage({ ...usage, at: "2026-03-01T10:01:00Z", costUsd: 0.02, costSource: "catalog" });
+        const { rows, total } = (await calls({})).data;
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ costs: "money", calls: 2, estimated: 1 });
+        expect(total.estimated).toBe(1);
+    });
+
     test("an account is picked with its provider, not by its id alone", async () => {
         const usage = { app: "clips", modelId: "claude-sonnet", inputTokens: 4, outputTokens: 3, costUsd: 0.01 };
         await recordUsage({ ...usage, at: "2026-03-01T10:00:00Z", accountId: "gone", provider: "anthropic" });

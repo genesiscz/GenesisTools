@@ -40,12 +40,12 @@ final class HubUsageTests: XCTestCase {
      "warnings":[{"code":"sessions-under-spend","message":"The sessions of Claude Code, Codex and Grok are not listed here. They stand under Spend."}],
      "data":{"rows":[
        {"tool":"clips","use":"script","accountId":"acc_work","accountName":"work","provider":"anthropic-sub","costs":"plan",
-        "calls":9,"tokens":13070,"costUsd":0.05,"unpriced":0,"runs":2,"lastAt":"2026-03-02T14:00:00.000Z"},
+        "calls":9,"tokens":13070,"costUsd":0.05,"unpriced":0,"estimated":9,"runs":2,"lastAt":"2026-03-02T14:00:00.000Z"},
        {"tool":"ask","use":null,"accountId":"acc_paid","accountName":"personal","provider":"openai","costs":"money",
-        "calls":1,"tokens":500,"costUsd":0.2,"unpriced":0,"runs":0,"lastAt":"2026-03-02T13:00:00.000Z"}],
+        "calls":1,"tokens":500,"costUsd":0.2,"unpriced":0,"estimated":1,"runs":0,"lastAt":"2026-03-02T13:00:00.000Z"}],
       "runs":[{"run":"r1","tool":"clips","use":"script","about":"It writes the script of the cloud video.","accountIds":["acc_work"],"accountNames":["work"],
         "at":"2026-03-02T14:00:00.000Z","calls":5,"tokens":9000,"costUsd":0.03,"unpriced":0}],
-      "total":{"calls":10,"tokens":13570,"costUsd":0.25,"unpriced":0}}}
+      "total":{"calls":10,"tokens":13570,"costUsd":0.25,"unpriced":0,"estimated":10}}}
     """
 
     @MainActor
@@ -83,7 +83,7 @@ final class HubUsageTests: XCTestCase {
         let data = try UsageClient.decodeEnvelope(Data(Self.callsJSON.utf8), as: UsageCallsData.self, door: .calls(.week)).data
         let all = UsageCallsSelection(data, tool: nil, account: nil)
         XCTAssertEqual(all.total.tokens, 13570)
-        XCTAssertEqual(all.totalCost, "\(UsageFormat.usd(0.2)) + in your plan, \(UsageFormat.usd(0.05)) at list price")
+        XCTAssertEqual(all.totalCost, "about \(UsageFormat.usd(0.2)) + in your plan, \(UsageFormat.usd(0.05)) at list price")
         let clips = UsageCallsSelection(data, tool: "clips", account: nil)
         XCTAssertEqual(clips.rows.map(\.tool), ["clips"])
         XCTAssertEqual(clips.total.calls, 9)

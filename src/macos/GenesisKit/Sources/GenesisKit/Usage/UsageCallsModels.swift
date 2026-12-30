@@ -21,12 +21,15 @@ public struct UsageCallsSum: Codable, Equatable, Sendable {
     public let costUsd: Double
     /// Calls with no known price; `costUsd` leaves them out.
     public let unpriced: Int
+    /// Calls whose cost is tokens times the list price, because the provider named none.
+    public let estimated: Int
 
-    public init(calls: Int, tokens: Double, costUsd: Double, unpriced: Int) {
+    public init(calls: Int, tokens: Double, costUsd: Double, unpriced: Int, estimated: Int) {
         self.calls = calls
         self.tokens = tokens
         self.costUsd = costUsd
         self.unpriced = unpriced
+        self.estimated = estimated
     }
 }
 
@@ -37,12 +40,13 @@ public struct UsageCallsRow: Codable, Equatable, Sendable, Identifiable {
     public let accountId: String
     public let accountName: String
     public let provider: String
-    /// "plan": inside a subscription, the cost is the list price. "money": the cost is paid. "unknown": no account matches.
+    /// "plan": inside a subscription, the cost is the list price. "money": the account pays per call. "unknown": no account matches.
     public let costs: String
     public let calls: Int
     public let tokens: Double
     public let costUsd: Double
     public let unpriced: Int
+    public let estimated: Int
     public let runs: Int
     public let lastAt: String
 

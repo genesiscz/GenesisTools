@@ -35,11 +35,13 @@ export interface CallsSum {
     costUsd: number;
     /** Calls with no known price; `costUsd` leaves them out. */
     unpriced: number;
+    /** Calls whose cost is tokens times the list price, because the provider named none. No bill says this number. */
+    estimated: number;
 }
 
 /**
- * "plan": inside a subscription, `costUsd` is the list price. "money": the account pays per call, and `costUsd` is the
- * provider's number when it names one, else tokens times the list price. "unknown": a free account, or one that is not
+ * "plan": inside a subscription, `costUsd` is the list price. "money": the account pays per call, and `costUsd` is what
+ * it was charged, but for the `estimated` calls. "unknown": a free account, or one that is not
  * configured.
  */
 export type CallsCosts = "plan" | "money" | "unknown";
@@ -92,7 +94,7 @@ function text(value: unknown): string | null {
 }
 
 function emptySum(): CallsSum {
-    return { calls: 0, tokens: 0, costUsd: 0, unpriced: 0 };
+    return { calls: 0, tokens: 0, costUsd: 0, unpriced: 0, estimated: 0 };
 }
 
 function add(sum: CallsSum, event: UsageEvent): void {
@@ -100,6 +102,7 @@ function add(sum: CallsSum, event: UsageEvent): void {
     sum.tokens += tokensWithCache(event);
     sum.costUsd += event.costUsd ?? 0;
     sum.unpriced += event.costUsd === undefined ? 1 : 0;
+    sum.estimated += event.costSource === "catalog" ? 1 : 0;
 }
 
 /** An emitter may have written the account name instead of its id. */

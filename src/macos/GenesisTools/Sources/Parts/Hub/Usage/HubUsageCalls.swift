@@ -19,17 +19,19 @@ struct UsageCallsSelection: Equatable {
             (tool == nil || name == tool) && ofTool.count >= UsageDoor.callsRunsPerTool
         }
         total = UsageCallsSum(calls: rows.reduce(0) { $0 + $1.calls }, tokens: rows.reduce(0) { $0 + $1.tokens },
-                              costUsd: rows.reduce(0) { $0 + $1.costUsd }, unpriced: rows.reduce(0) { $0 + $1.unpriced })
+                              costUsd: rows.reduce(0) { $0 + $1.costUsd }, unpriced: rows.reduce(0) { $0 + $1.unpriced },
+                              estimated: rows.reduce(0) { $0 + $1.estimated })
     }
 
-    /// A subscription's cost is the list price of tokens the plan already covers; only a metered account is paid.
-    static func cost(_ usd: Double, costs: String, calls: Int, unpriced: Int) -> String {
+    /// A subscription's cost is the list price of tokens the plan already covers; only a metered account is paid,
+    /// and a price that its provider did not name is "about" that much.
+    static func cost(_ usd: Double, costs: String, calls: Int, unpriced: Int, estimated: Int = 0) -> String {
         if calls > 0, unpriced >= calls { return "no price known" }
         let amount = UsageFormat.usd(usd)
         var text: String
         switch costs {
         case "plan": text = "in your plan, \(amount) at list price"
-        case "money": text = amount
+        case "money": text = estimated > 0 ? "about \(amount)" : amount
         default: text = "\(amount) at list price"
         }
         if unpriced > 0 { text += ", \(Plural.count(unpriced, "call")) unpriced" }
@@ -42,7 +44,7 @@ struct UsageCallsSelection: Equatable {
         let parts = ["money", "plan", "unknown"].compactMap { kind -> String? in
             guard let group = kinds[kind] else { return nil }
             return Self.cost(group.reduce(0) { $0 + $1.costUsd }, costs: kind, calls: group.reduce(0) { $0 + $1.calls },
-                             unpriced: group.reduce(0) { $0 + $1.unpriced })
+                             unpriced: group.reduce(0) { $0 + $1.unpriced }, estimated: group.reduce(0) { $0 + $1.estimated })
         }
         return parts.joined(separator: " + ")
     }
@@ -153,7 +155,7 @@ struct UsageCallsSection: View {
                         Text(verbatim: row.accountName).lineLimit(1)
                     }
                     Text(verbatim: UsageFormat.tokens(row.tokens)).monospacedDigit()
-                    Text(verbatim: UsageCallsSelection.cost(row.costUsd, costs: row.costs, calls: row.calls, unpriced: row.unpriced))
+                    Text(verbatim: UsageCallsSelection.cost(row.costUsd, costs: row.costs, calls: row.calls, unpriced: row.unpriced, estimated: row.estimated))
                     Text(verbatim: String(row.runs)).monospacedDigit()
                     Text(verbatim: UsageFormat.clock(UsageTime.date(row.lastAt)))
                 }
