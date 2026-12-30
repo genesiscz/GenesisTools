@@ -26,7 +26,11 @@ describe("metrics histogram", () => {
             db.run("INSERT INTO events VALUES (1, 0, ?, '{}')", [value]);
         }
 
-        const built = buildRawPartSql(1, { project: "p", metric: "m" }, { groups: [], marks: [], kind: "buckets" });
+        const built = buildRawPartSql(
+            1,
+            { project: "p", metric: "m" },
+            { groups: [], marks: [], kind: "buckets", declared: [] }
+        );
         const keys = db
             .query<{ bucket: string }, typeof built.params>(built.sql)
             .all(...built.params)

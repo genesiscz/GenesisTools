@@ -131,6 +131,8 @@ export interface TotalsQueryContext {
     marks: readonly CheckpointMark[];
     groups: readonly string[];
     aggregates: readonly MetricAggregate[];
+    /** The metric's declared (indexed) dims. */
+    declared: readonly string[];
 }
 
 export function queryWithTotals(
@@ -144,7 +146,7 @@ export function queryWithTotals(
     const percentiles = aggregates.filter((aggregate) => percentileOf(aggregate) !== undefined);
     const merged = new Map<string, Group>();
 
-    const read = (built: BuiltSql, kind: PartKind): void => {
+    const read = (built: BuiltSql): void => {
         for (const row of db.query<Record<string, unknown>, typeof built.params>(built.sql).all(...built.params)) {
             const values = groups.map((_, index) => groupValueOf(row[`g${index}`]));
             const key = values.map((value) => `${typeof value}:${String(value)}`).join("\u0000");
@@ -155,8 +157,12 @@ export function queryWithTotals(
                 merged.set(key, group);
             }
 
-            if (kind === "buckets") {
+            if (row.bucket !== undefined) {
                 addHistogram(group.histogram, { [String(row.bucket)]: Number(row.count) });
+            }
+
+            // A totals histogram row carries no sum: its values come from the totals' own query.
+            if (row.sum === undefined) {
                 continue;
             }
 
@@ -170,13 +176,11 @@ export function queryWithTotals(
     };
 
     const kinds: PartKind[] = percentiles.length > 0 ? ["values", "buckets"] : ["values"];
+    const rawKind: PartKind = percentiles.length > 0 ? "buckets" : "values";
+    read(buildRawPartSql(metricId, query, { groups, marks, kind: rawKind, declared: context.declared }));
 
-    for (const kind of kinds) {
-        read(buildRawPartSql(metricId, query, { groups, marks, kind }), kind);
-
-        if (days.length > 0) {
-            read(buildTotalsPartSql(metricId, query, { groups, days, kind }), kind);
-        }
+    for (const kind of days.length > 0 ? kinds : []) {
+        read(buildTotalsPartSql(metricId, query, { groups, days, kind }));
     }
 
     for (const where of query.where ?? []) {

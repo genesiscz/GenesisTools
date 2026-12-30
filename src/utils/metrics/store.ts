@@ -647,6 +647,7 @@ export class MetricsStore {
                 marks,
                 groups: base.groupBy,
                 aggregates: base.aggregates,
+                declared: this.aggregateOptions(id).declared,
             }));
         }
 

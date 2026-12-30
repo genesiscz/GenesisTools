@@ -513,25 +513,32 @@ export type PartKind = "values" | "buckets";
 
 /**
  * The single events of a query that also reads daily totals: the same filters and group keys as `buildAggregateSql`,
- * without its sort and limit, since the two parts are merged before those apply. Aliases are `g0`, `g1`, …, and
- * `count`, `sum`, `min`, `max`, or `bucket` and `count`.
+ * without its sort and limit, since the two parts are merged before those apply. Aliases are `g0`, `g1`, …, then
+ * `count`, `sum`, `min`, `max`, and with buckets `bucket`, one row per group and bucket.
  */
 export function buildRawPartSql(
     metricId: number,
     query: MetricQuery,
-    context: { groups: readonly string[]; marks: readonly CheckpointMark[]; kind: PartKind }
+    context: {
+        groups: readonly string[];
+        marks: readonly CheckpointMark[];
+        kind: PartKind;
+        declared: readonly string[];
+    }
 ): BuiltSql {
     const params: SQLQueryBindings[] = [];
     const groups = context.groups.map((name, index) => `${groupExpr(name, context.marks, params)} AS g${index}`);
     const refs = context.groups.map((_, index) => `g${index}`);
-    const select =
-        context.kind === "values"
-            ? ["COUNT(*) AS count", "SUM(value) AS sum", "MIN(value) AS min", "MAX(value) AS max"]
-            : [`${BUCKET_EXPR} AS bucket`, "COUNT(*) AS count"];
+    // With buckets the values come along, so the events are read once for both.
+    const select = ["COUNT(*) AS count", "SUM(value) AS sum", "MIN(value) AS min", "MAX(value) AS max"];
+
+    if (context.kind === "buckets") {
+        select.push(`${BUCKET_EXPR} AS bucket`);
+    }
     const where = filterSql(metricId, query, context.marks, params);
     const by = context.kind === "values" ? refs : [...refs, "bucket"];
     return {
-        sql: `SELECT ${[...groups, ...select].join(", ")} FROM events WHERE ${where}${groupBySql(by)}`,
+        sql: `SELECT ${[...groups, ...select].join(", ")} FROM events${indexHint(metricId, query, context.declared)} WHERE ${where}${groupBySql(by)}`,
         params,
     };
 }
