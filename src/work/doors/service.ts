@@ -14,7 +14,10 @@ import {
 } from "@genesiscz/utils/work/door";
 import { callWork } from "@genesiscz/utils/work/handlers";
 import { needsRefusal, SLOT_NEEDS } from "@genesiscz/utils/work/hosting/needs";
+import type { ItemState } from "@genesiscz/utils/work/model/vocab";
 import { journalHead } from "@genesiscz/utils/work/store/rows";
+import { assumeStates } from "@genesiscz/utils/work/store/view";
+import { hideProjects } from "@genesiscz/utils/work/tree";
 import { actorOf } from "../adapters/actor";
 import { hostHere, type StoreHost } from "../hosts";
 import { openSession } from "../session";
@@ -35,12 +38,18 @@ function noPeople(verb: string, caller: Caller, host: StoreHost): Reply<never> |
 
 /**
  * One call in this process. `quiet` is the CLI's choice: it prints the rule problems of the session; others do not.
- * `host`: the host of this home when absent; a test passes its own.
+ * `host`: the host of this home when absent; a test passes its own. `hidden`: projects the tree reads of this call
+ * leave out. `assumed`: the state another store holds for an item, which the reads of this call take instead.
  */
 export async function callWorkHere(
     method: WorkMethodName,
     params: unknown,
-    options: WorkDoorCall & { quiet?: boolean; host?: StoreHost } = {}
+    options: WorkDoorCall & {
+        quiet?: boolean;
+        host?: StoreHost;
+        hidden?: readonly string[];
+        assumed?: ReadonlyMap<string, ItemState>;
+    } = {}
 ): Promise<Reply<unknown>> {
     const read = workMethods[method].effect === "read";
     const caller = options.caller ?? { kind: "here" };
@@ -63,6 +72,8 @@ export async function callWorkHere(
     );
 
     try {
+        hideProjects(opened.session.ctx.db, options.hidden ?? []);
+        assumeStates(opened.session.ctx.db, options.assumed ?? new Map());
         const syncSince =
             !read && !options.dryRun && !CONNECTOR_METHODS.has(method) ? journalHead(opened.session.ctx.db) : undefined;
         const reply = await callWork(method, params, opened.session);

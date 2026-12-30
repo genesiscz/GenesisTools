@@ -4,7 +4,7 @@ import { mentionName } from "../mentions";
 import type { Change } from "../model/change";
 import { type IdentitySource, identityOf } from "../model/identity";
 import type { Claim, Item, ItemId, Pointer, Reference } from "../model/item";
-import { OPEN_STATES } from "../model/vocab";
+import { type ItemState, OPEN_STATES } from "../model/vocab";
 import { localMinute } from "../snooze";
 import {
     type ItemRow,
@@ -187,6 +187,40 @@ export interface AssigneeMatch {
 }
 
 /** One way an item's creator matches: a session, or any actor of a kind (an owner, an agent). */
+/** The items of `projects` that block an open item of another project: those a store can hold an old copy of. */
+export function blockersFrom(db: Database, projects: readonly string[]): { id: string; project: string }[] {
+    const list = SafeJSON.stringify(projects, { strict: true });
+    return db
+        .query<{ id: string; project: string }, [string, string]>(
+            `SELECT DISTINCT s.id, s.project FROM refs b
+             JOIN items s ON s.id = b.from_id JOIN items t ON t.id = b.to_id
+             WHERE b.kind = 'blocks' AND t.state IN (${OPEN_SQL})
+               AND s.project IN (SELECT value FROM json_each(?))
+               AND t.project NOT IN (SELECT value FROM json_each(?))`
+        )
+        .all(list, list);
+}
+
+/**
+ * Makes this connection read these items in these states, as another store holds them; nothing is written. A temporary
+ * view stands in front of the table, so every read of the connection agrees.
+ */
+export function assumeStates(db: Database, states: ReadonlyMap<string, ItemState>): void {
+    // A view takes no parameters, so only a plain id goes into its text.
+    const known = [...states].filter(([id]) => /^\w+$/.test(id));
+
+    if (known.length === 0) {
+        return;
+    }
+
+    const cases = known.map(([id, state]) => `WHEN '${id}' THEN '${state}'`).join(" ");
+    const columns = db
+        .query<{ name: string }, []>("SELECT name FROM pragma_table_info('items')")
+        .all()
+        .map(({ name }) => (name === "state" ? `CASE id ${cases} ELSE state END AS state` : `"${name}"`));
+    db.run(`CREATE TEMP VIEW items AS SELECT ${columns.join(", ")} FROM main.items`);
+}
+
 export interface CreatorMatch {
     session?: string;
     kind?: "owner" | "agent";

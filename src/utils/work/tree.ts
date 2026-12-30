@@ -175,7 +175,23 @@ function bySibling(a: Slim, b: Slim): number {
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
+const hiddenProjects = new WeakMap<Database, ReadonlySet<string>>();
+
+/**
+ * Leaves these projects out of the outline, the facets and the child counts of this connection, as if the store did
+ * not hold them: for a store with an old copy of a project that now lives on a server.
+ */
+export function hideProjects(db: Database, projects: readonly string[]): void {
+    hiddenProjects.set(db, new Set(projects));
+}
+
+/** The projects `hideProjects` left out of this connection, for a read that filters its own rows. */
+export function hiddenOn(db: Database): string[] {
+    return [...(hiddenProjects.get(db) ?? [])];
+}
+
 function loadGraph(db: Database): Graph {
+    const hidden = hiddenProjects.get(db);
     const items = new Map<string, Slim>();
 
     for (const row of db
@@ -188,7 +204,9 @@ function loadGraph(db: Database): Graph {
                ON s.item = i.id`
         )
         .all()) {
-        items.set(row.id, row);
+        if (hidden?.has(row.project) !== true) {
+            items.set(row.id, row);
+        }
     }
 
     const byProject = new Map<string, Slim[]>();
@@ -861,15 +879,16 @@ export function familyOf(db: Database, ids: readonly string[]): Map<string, { pa
     }
 
     const counts = db
-        .query<{ id: string; n: number }, [string, string]>(`
+        .query<{ id: string; n: number }, [string, string, string]>(`
         SELECT above AS id, COUNT(DISTINCT below) AS n FROM (
             SELECT to_id AS above, from_id AS below FROM refs
             WHERE kind = 'parent' AND to_id IN (SELECT value FROM json_each(?))
             UNION ALL
             SELECT from_id, to_id FROM refs WHERE kind = 'member' AND from_id IN (SELECT value FROM json_each(?))
-        ) GROUP BY above
+        ) WHERE below NOT IN (SELECT id FROM items WHERE project IN (SELECT value FROM json_each(?)))
+        GROUP BY above
     `)
-        .all(list, list);
+        .all(list, list, SafeJSON.stringify([...(hiddenProjects.get(db) ?? [])], { strict: true }));
 
     for (const row of counts) {
         (family.get(row.id) as { children: number }).children = row.n;
@@ -926,6 +945,13 @@ export function facets(
     } else if (query.projects !== undefined && query.projects.length > 0 && query.all !== true) {
         where = " WHERE project IN (SELECT value FROM json_each(?))";
         params.push(SafeJSON.stringify(query.projects, { strict: true }));
+    }
+
+    const hidden = hiddenProjects.get(db);
+
+    if (hidden !== undefined && hidden.size > 0) {
+        where += `${where === "" ? " WHERE" : " AND"} project NOT IN (SELECT value FROM json_each(?))`;
+        params.push(SafeJSON.stringify([...hidden], { strict: true }));
     }
 
     const rows = db

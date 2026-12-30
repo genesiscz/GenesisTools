@@ -558,12 +558,32 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
             ],
         }),
         changes: defineFormatter<ChangesResult>({
-            text: (d) =>
-                d.changes.length === 0
-                    ? [`(no changes; head ${d.head})`]
-                    : d.changes.map(
-                          (c) => `${c.seq}  ${minuteOf(c.ts)}  ${c.project}  ${c.item}  ${c.actor}  ${c.summary}`
-                      ),
+            text: (d) => {
+                // A read over several stores: a seq names its store, and the next read takes a cursor of them all.
+                const rows = d.changes.map(
+                    (c) =>
+                        `${c.store === undefined ? "" : `${c.store}:`}${c.seq}  ${minuteOf(c.ts)}  ${c.project}  ${c.item}  ${c.actor}  ${c.summary}`
+                );
+                const cursors = [
+                    ["since", d.heads],
+                    ["before", d.befores],
+                ] as const;
+                const next = cursors.flatMap(([flag, seqs]) =>
+                    seqs === undefined
+                        ? []
+                        : [
+                              `--${flag} ${Object.entries(seqs)
+                                  .map(([store, seq]) => `${store}:${seq}`)
+                                  .join(",")}`,
+                          ]
+                );
+
+                if (rows.length === 0) {
+                    return [next.length > 0 ? `(no changes; ${next[0]})` : `(no changes; head ${d.head})`];
+                }
+
+                return next.length > 0 ? [...rows, `next: ${next.join("  |  ")}`] : rows;
+            },
             table: (d) => ({
                 columns: [
                     { key: "seq", title: "Seq" },

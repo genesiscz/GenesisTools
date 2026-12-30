@@ -118,6 +118,7 @@ import {
     sqlView,
     type WaitMatch,
 } from "./store/view";
+import { storeCursor } from "./store-cursor";
 import {
     canonicalTags,
     deleteFromRegistry,
@@ -132,7 +133,7 @@ import {
 } from "./tags";
 import { findTemplate, parseTemplates, templatedAdd, WORK_TEMPLATES_KEY } from "./templates";
 import { textLinksOf } from "./text-links";
-import { type Facets, facets, familyOf, type OutlineResult, outline } from "./tree";
+import { type Facets, facets, familyOf, hiddenOn, type OutlineResult, outline } from "./tree";
 import { reminderSubjectCount, resolveReminderSettings, runRemindersOnce } from "./triggers/reminders";
 import {
     armedItems,
@@ -1492,8 +1493,24 @@ export const workHandlers: WorkHandlers = {
 
     async changes(p, session) {
         const item = p.item === undefined ? undefined : (sqlView(session.ctx.db).resolve(p.item)?.item.id ?? p.item);
-        // The CLI gives every value as text: a number there is a seq.
-        const since = typeof p.since === "string" && /^\d+$/.test(p.since) ? Number(p.since) : p.since;
+        // The CLI gives every value as text: a number there is a seq. A cursor of several stores that reaches one
+        // store counts its `local` entry: the door turns it into a number for any other.
+        const seqOf = (value: number | string): number | string | undefined => {
+            const cursor = storeCursor(value);
+
+            if (cursor !== undefined) {
+                return cursor.get("local");
+            }
+
+            return typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+        };
+        const since = p.since === undefined ? undefined : seqOf(p.since);
+        const before = p.before === undefined ? undefined : seqOf(p.before);
+
+        if ((p.since !== undefined && since === undefined) || (p.before !== undefined && typeof before !== "number")) {
+            return failReply("changes", [errorDiagnostic("BAD_CURSOR", "The cursor has no entry of this store.")]);
+        }
+
         const feed = changesFeed(
             session.ctx.db,
             strip({
@@ -1503,8 +1520,10 @@ export const workHandlers: WorkHandlers = {
                 actor: p.actor,
                 kinds: p.kinds,
                 since,
-                before: p.before,
+                before: typeof before === "number" ? before : undefined,
+                follow: p.follow,
                 limit: p.limit,
+                without: hiddenOn(session.ctx.db),
             })
         );
         // A `paired` row names its outside item with the tracker's name and address, as the read of one item does.

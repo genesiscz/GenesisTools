@@ -9,6 +9,7 @@ import { PAIRING_STATES, SYNCED_FACTS } from "./connectors/types";
 import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES, WAIT_KINDS } from "./model/vocab";
 import { ACCESS_LEVELS } from "./people/types";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, NOTIFY_SURFACES, notifyRuleSchema } from "./rules/config";
+import { storeCursor } from "./store-cursor";
 import { MACHINE_SETTING_PATHS, TRIGGER_EFFECTS } from "./triggers/types";
 import {
     aboutSchema,
@@ -405,14 +406,33 @@ export const workMethods = {
                     z.number().int().nonnegative(),
                     z
                         .string()
-                        .refine((text) => /^\d+$/.test(text) || !Number.isNaN(Date.parse(text)), {
-                            error: "neither a sequence number nor a time",
-                        })
+                        .refine(
+                            (text) =>
+                                /^\d+$/.test(text) ||
+                                storeCursor(text) !== undefined ||
+                                !Number.isNaN(Date.parse(text)),
+                            {
+                                error: "neither a sequence number nor a time (a cursor of several stores reads local:1234,team:88)",
+                            }
+                        )
                         .meta({ examples: ["2026-11-17T12:00:00.000Z"] }),
                 ])
                 .optional()
-                .describe("after this seq (a number), or at or after this time (ISO)"),
-            before: z.number().int().positive().optional().describe("before this seq: the next page"),
+                .describe(
+                    "after this seq (a number, or local:1234,team:88 for several stores), or at or after this time (ISO)"
+                ),
+            before: z
+                .union([
+                    z.number().int().positive(),
+                    z
+                        .string()
+                        .refine((text) => /^[1-9]\d*$/.test(text) || storeCursor(text) !== undefined, {
+                            error: "neither a sequence number nor a cursor of several stores",
+                        })
+                        .meta({ examples: ["local:1234,team:88"] }),
+                ])
+                .optional()
+                .describe("before this seq (a number, or local:1234,team:88 for several stores): the next page"),
             limit: z.number().int().positive().max(500).optional().describe("default 100"),
             follow: z
                 .boolean()
@@ -420,9 +440,9 @@ export const workMethods = {
                 .describe("with since and no before: the oldest matches first, to read on from head"),
         }),
         result: changesResultSchema,
-        resultName: `${reply}, data: { changes: { seq, ts, item, project, kind, actor, surface?, request?, summary, data?, title?, toTitle?, session? }[], head }`,
+        resultName: `${reply}, data: { changes: { seq, ts, item, project, kind, actor, surface?, request?, summary, data?, title?, toTitle?, session?, store? }[], head, heads?, befores? }`,
         effect: "read",
-        doc: "The journal across projects, newest first, with one summary line per change; head is the cursor for the next since. A since read cut at its limit gives the newest matches; with follow it gives the oldest matches after since, so reading on from head skips nothing.",
+        doc: "The journal across projects, newest first, with one summary line per change; head is the cursor for the next since. A read over several stores gives each row its store, and heads and befores with the next since and before cursor of each (as local:1234,team:88). A since read cut at its limit gives the newest matches; with follow it gives the oldest matches after since, so reading on from head skips nothing.",
     }),
     triage: defineMethod({
         name: "triage",
