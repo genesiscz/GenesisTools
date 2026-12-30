@@ -98,18 +98,27 @@ describe("decideQuietRun", () => {
 
     it("leaves someone at work alone while the last snapshot is fresh, and a busy Mac until it is a day old", () => {
         expect(decideQuietRun({ ...quiet, away: false })).toMatchObject({ run: false });
-        expect(decideQuietRun({ ...quiet, loadPerCore: 1.5 })).toMatchObject({ run: false });
-        expect(decideQuietRun({ ...quiet, loadPerCore: 1.5, snapshotAgeMs: OVERDUE_MS })).toMatchObject({
+        const due = { ...quiet, away: false, snapshotAgeMs: PRESENT_INTERVAL_MS };
+        expect(decideQuietRun(due)).toMatchObject({ run: true, full: false });
+        expect(decideQuietRun({ ...due, loadPerCore: 1.5 })).toMatchObject({ run: false });
+        expect(decideQuietRun({ ...due, loadPerCore: 1.5, snapshotAgeMs: OVERDUE_MS })).toMatchObject({
             run: true,
             full: false,
         });
+    });
+
+    it("works behind busy agents when nobody is there, up to a limit", () => {
+        const weekly = { ...quiet, fullWalkAgeMs: FULL_WALK_EVERY_MS };
+        expect(decideQuietRun({ ...quiet, loadPerCore: 3.1 })).toMatchObject({ run: true, full: false });
+        expect(decideQuietRun({ ...weekly, loadPerCore: 3.1 })).toMatchObject({ run: true, full: true });
+        expect(decideQuietRun({ ...weekly, loadPerCore: 4.1 })).toMatchObject({ run: false });
     });
 
     it("never starts the first full walk in front of the user or on a busy Mac", () => {
         const first = { ...quiet, snapshotAgeMs: null, fullWalkAgeMs: null };
         expect(decideQuietRun(first)).toMatchObject({ run: true, full: true });
         expect(decideQuietRun({ ...first, away: false })).toMatchObject({ run: false });
-        expect(decideQuietRun({ ...first, loadPerCore: 2 })).toMatchObject({ run: false });
+        expect(decideQuietRun({ ...first, loadPerCore: 5 })).toMatchObject({ run: false });
     });
 
     it("stops waiting for an empty chair after three weeks", () => {

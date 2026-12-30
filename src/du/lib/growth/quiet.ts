@@ -14,8 +14,11 @@ export interface QuietInput {
 export type QuietDecision = { run: true; full: boolean; reason: string } | { run: false; reason: string };
 
 const HOUR_MS = 3_600_000;
-/** Above it the Mac has more work than cores, and a walk only makes that worse. */
+/** Above it the Mac has more work than cores, and a walk only makes that worse for the person in front of it. */
 export const MAX_LOAD_PER_CORE = 1;
+/** With nobody there, two walkers at background priority only wait behind the other work. A Mac on which agents work
+ *  all night never gets below 1, so that limit left the weekly full walk to the day it is overdue, in front of the user. */
+export const MAX_LOAD_PER_CORE_AWAY = 4;
 /** While someone works at the Mac, a snapshot this fresh is enough. */
 export const PRESENT_INTERVAL_MS = 6 * HOUR_MS;
 /** After this long a snapshot is worth more than a perfect moment. */
@@ -27,19 +30,20 @@ export const FULL_WALK_OVERDUE_MS = 3 * FULL_WALK_EVERY_MS;
 export function decideQuietRun(input: QuietInput): QuietDecision {
     const { away, loadPerCore, snapshotAgeMs, fullWalkAgeMs } = input;
     const overdue = snapshotAgeMs === null || snapshotAgeMs >= OVERDUE_MS;
+    const busy = loadPerCore > (away ? MAX_LOAD_PER_CORE_AWAY : MAX_LOAD_PER_CORE);
 
-    if (loadPerCore > MAX_LOAD_PER_CORE && !overdue) {
+    if (busy && !overdue) {
         return { run: false, reason: `the Mac is busy (load ${loadPerCore.toFixed(1)} per core)` };
     }
 
     // The first walk lists everything, minutes of disk work, so it waits for an empty chair too.
     if (fullWalkAgeMs === null) {
-        return away && loadPerCore <= MAX_LOAD_PER_CORE
+        return away && !busy
             ? { run: true, full: true, reason: "the first full walk" }
             : { run: false, reason: "the first full walk waits until nobody uses the Mac" };
     }
 
-    if (away && loadPerCore <= MAX_LOAD_PER_CORE && fullWalkAgeMs >= FULL_WALK_EVERY_MS) {
+    if (away && !busy && fullWalkAgeMs >= FULL_WALK_EVERY_MS) {
         return { run: true, full: true, reason: "the weekly full walk" };
     }
 
