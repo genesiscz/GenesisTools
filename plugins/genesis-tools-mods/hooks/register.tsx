@@ -82,6 +82,7 @@ import {
 } from "./links";
 import { liveDue, setLiveSeconds, startLiveClock } from "./live";
 import { noteActive } from "./pace";
+import { REDRAWS } from "./redraws";
 import { noteRedraw, profiled } from "./render-profile";
 import { resumeGuard } from "./resume-guard";
 import {
@@ -238,29 +239,28 @@ function sameDiffs(held: Diffs, read: Diffs): boolean {
 const DIFFS_REDRAW_MS = 250;
 /** A live redraw due this soon takes the place of a held read's redraw. */
 const LIVE_SOON_MS = 1_000;
-let diffsRedrawDue = false;
+const redrawDue = { band: false, rows: false };
 
 /** Asks for one redraw when `refresh` changes what is held; reads that end within `DIFFS_REDRAW_MS` share it. */
-function redrawOnChange(reader: Host, refresh: Promise<boolean>): void {
+function redrawOnChange(reader: Host, refresh: Promise<boolean>, of: "band" | "rows"): void {
     if (!redrawAfter.has(refresh)) {
         redrawAfter.add(refresh);
         void refresh.then(async (changed) => {
-            if (!changed || diffsRedrawDue) {
+            if (!changed || redrawDue[of]) {
                 return;
             }
 
-            diffsRedrawDue = true;
+            redrawDue[of] = true;
 
             try {
                 await reader.sleep?.(DIFFS_REDRAW_MS);
             } finally {
-                diffsRedrawDue = false;
-                const due = liveDue();
+                redrawDue[of] = false;
+                const due = liveDue(of);
 
-                // The live clock redraws within a second anyway: a band part whose time moved draws then, and a
-                // redraw now would draw every row of the transcript twice a second (2026-12-09, mods.render).
+                // The live clock redraws within a second anyway: a band part whose time moved draws then.
                 if (due === undefined || due - Date.now() > LIVE_SOON_MS) {
-                    reader.redraw("held-read");
+                    reader.redraw(of === "rows" ? "held-read" : "held-band");
                 }
             }
         });
@@ -272,7 +272,12 @@ function redrawOnChange(reader: Host, refresh: Promise<boolean>): void {
  * answers at once draws them in this pass. Every read still running then asks for a redraw when it changes a value.
  * With no engine clock (a test that mocks none), those first reads are waited for.
  */
-async function firstReads(host: Host, reader: Host, reads: readonly Held<unknown>[]): Promise<void> {
+async function firstReads(
+    host: Host,
+    reader: Host,
+    reads: readonly Held<unknown>[],
+    of: "band" | "rows"
+): Promise<void> {
     const ended = new Set<Promise<boolean>>();
     const missing = reads.flatMap((held) => (held.value === undefined && held.refresh ? [held.refresh] : []));
 
@@ -297,7 +302,7 @@ async function firstReads(host: Host, reader: Host, reads: readonly Held<unknown
     for (const held of reads) {
         // A first read that ended in the wait is drawn by this pass: no redraw for it.
         if (held.refresh && !(held.value === undefined && ended.has(held.refresh))) {
-            redrawOnChange(reader, held.refresh);
+            redrawOnChange(reader, held.refresh, of);
         }
     }
 }
@@ -316,7 +321,7 @@ async function diffsToDraw(host: Host, calls: readonly { id: string; input: unkn
     const held = heldDiffs(key, () =>
         timedPart(reader, "diffs.read", fullDiffs(reader, calls), { calls: calls.length })
     );
-    await firstReads(host, reader, [held]);
+    await firstReads(host, reader, [held], "rows");
 
     return held.value ?? heldDiffs.peek(key);
 }
@@ -467,10 +472,6 @@ const foldAll = atom({ plugin: "genesis-tools-mods", key: "foldAll" } as const, 
 /** The git-sync calls whose hidden diff the person opened, as `<row>|<call>`; the newest 500. */
 /** Counts the redraws that leave the transcript's rows alone: the band, the panes and the spinner read it as they draw. */
 const bandTick = atom({ plugin: "genesis-tools-mods", key: "bandTick" } as const, 0);
-/** The reasons of a redraw that only the band, a pane or the spinner shows: never a reason to draw the rows again. */
-const BAND_ONLY = new Set(["cache-band", "tmp-usage", "spinner"]);
-/** The reasons that draw the rows at once, also while the transcript is scrolled back: the person pressed a switch. */
-const ROWS_NOW = new Set(["view"]);
 /** Whether the transcript is scrolled back, as the band's last drawing said, and whether its rows wait for a redraw. */
 let isScrolledBack = false;
 let rowsAreStale = false;
@@ -961,8 +962,10 @@ function hostOf($: EngineInterface): Host {
             // draws again while the person scrolls moves the transcript (anthropics/claude-code#102893). So a change
             // that only the band shows, and any change while the person reads further up, draws the band alone; the
             // rows that waited draw once when the transcript is back at its foot.
-            if (why !== undefined && (BAND_ONLY.has(why) || (isScrolledBack && !ROWS_NOW.has(why)))) {
-                rowsAreStale ||= !BAND_ONLY.has(why);
+            const reach = why === undefined ? "rows-now" : REDRAWS[why];
+
+            if (reach === "band" || (reach === "rows" && isScrolledBack)) {
+                rowsAreStale ||= reach === "rows";
                 noteRedraw("band-only");
                 // A state write is refused while a hook draws: then the old way.
                 void update($, bandTick, (count) => count + 1).catch(() => $.ui.invalidate("ui.render"));
@@ -1419,102 +1422,103 @@ export const register: Register = (on) => {
     on("ui.render", { component: "AbovePrompt" }, ($, e, next) =>
         stoppable(
             next.signal,
-            async () => {
-                if (e.props.hasSurvey) {
-                    return next(e);
-                }
+            () =>
+                profiled(hostOf($), "Band", async () => {
+                    if (e.props.hasSurvey) {
+                        return next(e);
+                    }
 
-                docksPanes = e.viewport?.isFullscreen ?? docksPanes;
-                terminalRows = e.viewport?.rows ?? terminalRows;
-                // The band draws again as the transcript leaves or reaches its foot (`view.isScrolledBack`): at the
-                // foot, the rows that waited while the person read further up draw once.
-                const scrolledBack = e.props.view?.isScrolledBack === true;
+                    docksPanes = e.viewport?.isFullscreen ?? docksPanes;
+                    terminalRows = e.viewport?.rows ?? terminalRows;
+                    // The band draws again as the transcript leaves or reaches its foot (`view.isScrolledBack`): at the
+                    // foot, the rows that waited while the person read further up draw once.
+                    const scrolledBack = e.props.view?.isScrolledBack === true;
 
-                if (isScrolledBack && !scrolledBack && rowsAreStale) {
-                    rowsAreStale = false;
-                    noteRedraw("scroll.foot");
-                    $.ui.invalidate("ui.render");
-                }
+                    if (isScrolledBack && !scrolledBack && rowsAreStale) {
+                        rowsAreStale = false;
+                        noteRedraw("scroll.foot");
+                        $.ui.invalidate("ui.render");
+                    }
 
-                isScrolledBack = scrolledBack;
-                // The read makes this band draw again on a band-only redraw (`Host.redraw`).
-                await read($, bandTick);
-                // The panes a press reads later; this drawing does not wait for them.
-                void notePanes($);
-                const host = hostOf($);
-                const reader = backgroundHost ?? host;
-                // `mods.live.seconds` for the times this band draws; a changed setting counts from the next draw.
-                void settingsOf(reader).then(
-                    (settings) => setLiveSeconds(settings.live.seconds),
-                    () => undefined
-                );
-                const ui = $.ui.resolve(e);
-                const columns = e.props.bodyColumns;
-                // Each part as last read, read again behind this draw (`heldBand`); the key names the drawing's surface
-                // and the width the part fits.
-                const at = (part: string) => `${e.surface} ${part}`;
-                const row = (part: string, draw: () => Promise<RenderElement | null>) =>
-                    heldBandRows(at(part), () => timedPart(reader, `band.${part}`, draw()));
-                const chip = (part: string, draw: () => Promise<BandChip | null>) =>
-                    heldBandChips(at(part), () => timedPart(reader, `band.${part}`, draw()));
-                const parts = {
-                    hooks: row("hooks", () => hooksChip(reader, ui)),
-                    decisions: chip("decisions", () => decisionsChip(reader, ui)),
-                    inbox: chip("inbox", () => inboxChip(reader, ui)),
-                    codemode: chip("codemode", async () => repeatChip(ui, (await settingsOf(reader)).codemode)),
-                    view: chip("view", () => viewChip(reader, ui)),
-                    context: chip("context", () => contextChip(reader, ui)),
-                    stall: row("stall", () => stallRow(reader, ui)),
-                    cache: row("cache", () => cacheRow(reader, ui)),
-                    agents: row(`agents ${columns}`, () => agentsRow(reader, ui, columns)),
-                    tmp: row("tmp", () => tmpRow(reader, ui)),
-                };
-                await firstReads(host, reader, Object.values(parts));
-                const shownRow = (held: Held<RenderElement | null>, part: string) =>
-                    held.value ?? heldBandRows.peek(at(part)) ?? null;
-                const shownChip = (held: Held<BandChip | null>, part: string) =>
-                    held.value ?? heldBandChips.peek(at(part)) ?? null;
-                const hooks = shownRow(parts.hooks, "hooks");
-                const rest = [
-                    shownRow(parts.stall, "stall"),
-                    shownRow(parts.cache, "cache"),
-                    shownRow(parts.agents, `agents ${columns}`),
-                    shownRow(parts.tmp, "tmp"),
-                ];
-                const chips = [
-                    shownChip(parts.decisions, "decisions"),
-                    shownChip(parts.inbox, "inbox"),
-                    shownChip(parts.codemode, "codemode"),
-                    hooks ? { element: hooks, width: hooksChipWidth() } : null,
-                    shownChip(parts.context, "context"),
-                    // Last, so the 🔧 sits at the band's top right.
-                    shownChip(parts.view, "view"),
-                ].filter((held) => held !== null);
-                // The first row gives the chips their text and a column before each. `bodyColumns` already leaves out the
-                // engine's five columns at the right end, which hold its `[-]`.
-                const reserve = chips.reduce((sum, held) => sum + held.width + 1, 0);
-                const gitKey = at(`git ${columns} ${reserve}`);
-                const gitHeld = heldBandGit(gitKey, () =>
-                    timedPart(reader, "band.git", gitRows(reader, ui, { columns, firstReserve: reserve }))
-                );
-                await firstReads(host, reader, [gitHeld]);
-                const git = gitHeld.value ?? heldBandGit.peek(gitKey) ?? [];
+                    isScrolledBack = scrolledBack;
+                    // The read makes this band draw again on a band-only redraw (`Host.redraw`).
+                    await read($, bandTick);
+                    // The panes a press reads later; this drawing does not wait for them.
+                    void notePanes($);
+                    const host = hostOf($);
+                    const reader = backgroundHost ?? host;
+                    // `mods.live.seconds` for the times this band draws; a changed setting counts from the next draw.
+                    void settingsOf(reader).then(
+                        (settings) => setLiveSeconds(settings.live.seconds),
+                        () => undefined
+                    );
+                    const ui = $.ui.resolve(e);
+                    const columns = e.props.bodyColumns;
+                    // Each part as last read, read again behind this draw (`heldBand`); the key names the drawing's surface
+                    // and the width the part fits.
+                    const at = (part: string) => `${e.surface} ${part}`;
+                    const row = (part: string, draw: () => Promise<RenderElement | null>) =>
+                        heldBandRows(at(part), () => timedPart(reader, `band.${part}`, draw()));
+                    const chip = (part: string, draw: () => Promise<BandChip | null>) =>
+                        heldBandChips(at(part), () => timedPart(reader, `band.${part}`, draw()));
+                    const parts = {
+                        hooks: row("hooks", () => hooksChip(reader, ui)),
+                        decisions: chip("decisions", () => decisionsChip(reader, ui)),
+                        inbox: chip("inbox", () => inboxChip(reader, ui)),
+                        codemode: chip("codemode", async () => repeatChip(ui, (await settingsOf(reader)).codemode)),
+                        view: chip("view", () => viewChip(reader, ui)),
+                        context: chip("context", () => contextChip(reader, ui)),
+                        stall: row("stall", () => stallRow(reader, ui)),
+                        cache: row("cache", () => cacheRow(reader, ui)),
+                        agents: row(`agents ${columns}`, () => agentsRow(reader, ui, columns)),
+                        tmp: row("tmp", () => tmpRow(reader, ui)),
+                    };
+                    await firstReads(host, reader, Object.values(parts), "band");
+                    const shownRow = (held: Held<RenderElement | null>, part: string) =>
+                        held.value ?? heldBandRows.peek(at(part)) ?? null;
+                    const shownChip = (held: Held<BandChip | null>, part: string) =>
+                        held.value ?? heldBandChips.peek(at(part)) ?? null;
+                    const hooks = shownRow(parts.hooks, "hooks");
+                    const rest = [
+                        shownRow(parts.stall, "stall"),
+                        shownRow(parts.cache, "cache"),
+                        shownRow(parts.agents, `agents ${columns}`),
+                        shownRow(parts.tmp, "tmp"),
+                    ];
+                    const chips = [
+                        shownChip(parts.decisions, "decisions"),
+                        shownChip(parts.inbox, "inbox"),
+                        shownChip(parts.codemode, "codemode"),
+                        hooks ? { element: hooks, width: hooksChipWidth() } : null,
+                        shownChip(parts.context, "context"),
+                        // Last, so the 🔧 sits at the band's top right.
+                        shownChip(parts.view, "view"),
+                    ].filter((held) => held !== null);
+                    // The first row gives the chips their text and a column before each. `bodyColumns` already leaves out the
+                    // engine's five columns at the right end, which hold its `[-]`.
+                    const reserve = chips.reduce((sum, held) => sum + held.width + 1, 0);
+                    const gitKey = at(`git ${columns} ${reserve}`);
+                    const gitHeld = heldBandGit(gitKey, () =>
+                        timedPart(reader, "band.git", gitRows(reader, ui, { columns, firstReserve: reserve }))
+                    );
+                    await firstReads(host, reader, [gitHeld], "band");
+                    const git = gitHeld.value ?? heldBandGit.peek(gitKey) ?? [];
 
-                // The chips share the first git row; every other checkout's row has the whole width.
-                return bandTree(
-                    ui,
-                    [
-                        topRow(
-                            ui,
-                            git[0] ?? null,
-                            chips.map((chip) => chip.element)
-                        ),
-                        ...git.slice(1),
-                        ...rest,
-                    ],
-                    await next(e)
-                );
-            },
+                    // The chips share the first git row; every other checkout's row has the whole width.
+                    return bandTree(
+                        ui,
+                        [
+                            topRow(
+                                ui,
+                                git[0] ?? null,
+                                chips.map((chip) => chip.element)
+                            ),
+                            ...git.slice(1),
+                            ...rest,
+                        ],
+                        await next(e)
+                    );
+                }),
             () => abandoned($, e)
         )
     );

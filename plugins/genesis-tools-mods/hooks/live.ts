@@ -2,12 +2,16 @@
 // and drawing one notes when that text next changes. `startLiveClock` checks once a second and redraws this plugin's
 // views only when a drawn time has changed, so nothing redraws while no live time is on screen: a closed sidebar, a
 // band whose times count in minutes. A redraw draws the times again, which notes the next change.
+// Only `liveWallAgo` stands on the transcript's rows. The band and the sidebars draw the others, so a change of one of
+// those redraws no row (`redraws.ts`).
 import { type Host, shortDuration } from "./shared";
 
 const HOUR = 3_600_000;
 
-/** When the earliest live time drawn since the last tick changes its text. */
+/** When the earliest live time of the band or a sidebar drawn since the last tick changes its text. */
 let due: number | undefined;
+/** The same for the times on the transcript's rows. */
+let rowsDue: number | undefined;
 let started = false;
 /** `mods.live.seconds`: below this many ms a live time counts in seconds, above it in whole minutes. */
 let secondsUnder = 60_000;
@@ -30,7 +34,7 @@ function untilNextUp(ms: number): number {
 export function liveSince(at: number, now = Date.now()): string {
     const ms = Math.max(0, now - at);
 
-    // A time over a minute moves once a minute (`mods.live.seconds`): each change redraws every row of the transcript.
+    // A time over a minute moves once a minute (`mods.live.seconds`): each change draws the whole band again.
     if (ms >= secondsUnder && ms < HOUR) {
         changesAt(now + 60_000 - (ms % 60_000));
         return `${Math.floor(ms / 60_000)}m`;
@@ -55,13 +59,15 @@ export function liveAgo(at: number, options: { unit?: "second" | "minute"; now?:
 }
 
 /**
- * Whole wall-clock minutes from `at` to now: `just now`, `4m ago`, `2h ago`. Every such text changes at the same
- * minute boundary, so a hundred rows drawn with it cost one redraw a minute, not one each at its own second.
+ * Whole wall-clock minutes from `at` to now: `just now`, `4m ago`, `2h ago`, for the transcript's rows. Every such text
+ * changes at the same minute boundary, so a hundred rows drawn with it cost one redraw a minute, not one each at its own
+ * second; rows older than an hour ask for one an hour.
  */
 export function liveWallAgo(at: number, now = Date.now()): string {
     const minute = Math.floor(now / 60_000);
     const minutes = Math.max(0, minute - Math.floor(at / 60_000));
-    changesAt((minute + 1) * 60_000);
+    const next = (minutes < 60 ? minute + 1 : minute + 60 - (minutes % 60)) * 60_000;
+    rowsDue = rowsDue === undefined ? next : Math.min(rowsDue, next);
 
     if (minutes < 1) {
         return "just now";
@@ -91,28 +97,41 @@ export function liveLeft(until: number, options: { unit?: "second" | "minute"; n
     return shortDuration(ms);
 }
 
-/** Once a second: when a drawn live time has changed, redraw. Started once per loaded module. */
+/** Redraws what a drawn live time that changed stands on: the band and the sidebars, or the rows and the band. */
+export function tickLive(host: Pick<Host, "redraw">, now = Date.now()): void {
+    if (rowsDue !== undefined && now >= rowsDue) {
+        // The band draws with the rows, so its times are noted again too.
+        rowsDue = undefined;
+        due = undefined;
+        host.redraw("live");
+        return;
+    }
+
+    if (due !== undefined && now >= due) {
+        due = undefined;
+        host.redraw("live-band");
+    }
+}
+
+/** Runs `tickLive` once a second. Started once per loaded module. */
 export function startLiveClock(host: Host): void {
     if (started) {
         return;
     }
 
     started = true;
-    host.every(1_000, () => {
-        if (due !== undefined && Date.now() >= due) {
-            due = undefined;
-            host.redraw("live");
-        }
-    });
+    host.every(1_000, () => tickLive(host));
 }
 
-/** When the next redraw is due; a test reads it. */
-export function liveDue(): number | undefined {
-    return due;
+/** When the next redraw for a time is due, of the band or of the rows. */
+export function liveDue(of: "band" | "rows"): number | undefined {
+    // A redraw of the rows draws the band too.
+    return of === "rows" ? rowsDue : Math.min(due ?? Infinity, rowsDue ?? Infinity);
 }
 
 /** Forgets the due time: a test starts over. */
 export function forgetLive(): void {
     due = undefined;
+    rowsDue = undefined;
     secondsUnder = 60_000;
 }

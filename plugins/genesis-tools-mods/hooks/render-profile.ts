@@ -19,6 +19,8 @@ export const RENDER_DEFINITION: MetricDefinition = {
         unit: "ms",
         description: "Time a mods render hook took, by component and phase, summed per window or one slow render",
         dims: ["session", "component", "phase", "kind"],
+        // About 260,000 events a day: a session's own renders matter for days, how long a part draws for years.
+        keep: { days: 14, dims: ["component", "phase", "kind"], context: { count: "sum", max: "max" } },
     },
 };
 

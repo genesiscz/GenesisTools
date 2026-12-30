@@ -29,6 +29,15 @@ export interface MetricDefinition {
         unit?: string;
         description?: string;
         dims?: readonly string[];
+        /**
+         * For a metric with many events a day: how many days its single events stay, and what the total of each older
+         * day keeps, for ever (`MetricKeep` in `src/utils/metrics/types.ts`). Absent: every event stays.
+         */
+        keep?: {
+            days: number;
+            dims: readonly string[];
+            context?: Readonly<Record<string, "sum" | "max">>;
+        };
     };
 }
 

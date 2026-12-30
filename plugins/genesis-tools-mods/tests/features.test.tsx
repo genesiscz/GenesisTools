@@ -103,7 +103,16 @@ import {
     takeLinkedPullRequestNote,
     targetFor,
 } from "../hooks/links";
-import { forgetLive, liveAgo, liveDue, liveLeft, liveSince, liveWallAgo, setLiveSeconds } from "../hooks/live";
+import {
+    forgetLive,
+    liveAgo,
+    liveDue,
+    liveLeft,
+    liveSince,
+    liveWallAgo,
+    setLiveSeconds,
+    tickLive,
+} from "../hooks/live";
 import { bareDescription } from "../hooks/model-label";
 import { takesSeveral } from "../hooks/option-labels";
 import { everyWhileActive, noteActive } from "../hooks/pace";
@@ -118,6 +127,7 @@ import {
     titleMatches,
     urlProject,
 } from "../hooks/pr-repos";
+import { REDRAWS, type RedrawReason } from "../hooks/redraws";
 import { modsSettings } from "../hooks/settings";
 import {
     afterTools,
@@ -335,7 +345,7 @@ test("a timer rests in a session where nothing happens, and catches up at once w
             tick = fn;
         },
     };
-    const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const settle = () => new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
     everyWhileActive(host, 3 * minute, () => {
         runs++;
     });
@@ -1745,33 +1755,33 @@ test("live times: the text, and when it next changes", async () => {
     setLiveSeconds("always");
     expect(liveAgo(now - 14_250, { now })).toBe("14s ago");
     // "14s" reads "15s" in 750 ms.
-    expect(liveDue()).toBe(now + 750);
+    expect(liveDue("band")).toBe(now + 750);
     expect(liveSince(now - 125_000, now)).toBe("2m 05s");
     expect(liveLeft(now + 4 * 60_000 + 500, { now })).toBe("4m 00s");
-    expect(liveDue()).toBe(now + 500);
+    expect(liveDue("band")).toBe(now + 500);
 
     // `mods.live.seconds` `last-minute` (the default): over a minute a time moves once a minute, since each change
-    // redraws every row of the transcript; under a minute it counts in seconds.
+    // draws the whole band again; under a minute it counts in seconds.
     forgetLive();
     expect(liveSince(now - 125_000, now)).toBe("2m");
-    expect(liveDue()).toBe(now + 55_000);
+    expect(liveDue("band")).toBe(now + 55_000);
     expect(liveSince(now - 14_250, now)).toBe("14s");
     forgetLive();
     expect(liveLeft(now + 4 * 60_000 + 500, { now })).toBe("5m");
-    expect(liveDue()).toBe(now + 500);
+    expect(liveDue("band")).toBe(now + 500);
     forgetLive();
     // 1m 20s left reads "2m" until 1m 00s is left, then counts in seconds.
     expect(liveLeft(now + 80_000, { now })).toBe("2m");
-    expect(liveDue()).toBe(now + 20_000);
+    expect(liveDue("band")).toBe(now + 20_000);
     expect(liveLeft(now + 42_000, { now })).toBe("42s");
 
     // Minutes only change once a minute, so a dim chip does not redraw every second.
     forgetLive();
     expect(liveLeft(now + 4 * 60_000 + 500, { now, unit: "minute" })).toBe("5m");
-    expect(liveDue()).toBe(now + 500);
+    expect(liveDue("band")).toBe(now + 500);
     forgetLive();
     expect(liveAgo(now - 3 * 60_000 - 1_000, { now, unit: "minute" })).toBe("3m ago");
-    expect(liveDue()).toBe(now + 59_000);
+    expect(liveDue("band")).toBe(now + 59_000);
 });
 
 test("tool time: wall-clock minutes, so every row changes at the same minute", async () => {
@@ -1785,12 +1795,39 @@ test("tool time: wall-clock minutes, so every row changes at the same minute", a
     expect(liveWallAgo(now - 5 * minute, now)).toBe("5m ago");
     expect(liveWallAgo(now - 125 * minute, now)).toBe("2h ago");
     // Each call noted the same due time: the next whole minute.
-    expect(liveDue()).toBe(1_001 * minute);
+    expect(liveDue("rows")).toBe(1_001 * minute);
+
+    // With only rows older than an hour, the next change is the next whole hour: 125 minutes read "2h ago" for 55 more.
+    forgetLive();
+    expect(liveWallAgo(now - 125 * minute, now)).toBe("2h ago");
+    expect(liveDue("rows")).toBe(1_055 * minute);
+    expect(liveWallAgo(now - 125 * minute, 1_055 * minute)).toBe("3h ago");
 
     const at = new Date(2026, 10, 13, 9, 5, 7).getTime();
     expect(clockOf(at)).toBe("09:05:07");
     expect(callTimeText(at, { ago: false })).toBe("09:05:07");
     expect(callTimeText(at, { ago: true, now: at + 3 * minute })).toBe("09:05:07 (3m ago)");
+    forgetLive();
+});
+
+test("live times: a time of the band redraws the band, and only a row's time redraws the rows", () => {
+    const now = 1_000 * 60_000;
+    const asked: (string | undefined)[] = [];
+    const host = { redraw: (why?: RedrawReason) => void asked.push(why) };
+
+    forgetLive();
+    liveAgo(now - 14_000, { now });
+    tickLive(host, now + 999);
+    expect(asked).toEqual([]);
+    tickLive(host, now + 1_000);
+    expect(asked.map((why) => why && REDRAWS[why as RedrawReason])).toEqual(["band"]);
+
+    // A row's minute draws the band too, so the band asks for no second redraw.
+    liveAgo(now - 14_000, { now });
+    liveWallAgo(now - 5 * 60_000, now);
+    tickLive(host, now + 60_000);
+    tickLive(host, now + 61_000);
+    expect(asked.slice(1).map((why) => why && REDRAWS[why as RedrawReason])).toEqual(["rows"]);
     forgetLive();
 });
 
@@ -5883,6 +5920,91 @@ function agentRow(id: string, description: string, status: AgentRow["status"]): 
         hasRow: true,
     };
 }
+
+test("a change of the band draws the band again and no row of the transcript", async ($, on) => {
+    const clock = mock.clock(on);
+    mock.store(on);
+    mock.env(on, { HOME: "/home/test" });
+    on("fs.read", async (_$, e) => {
+        if (e.path.endsWith("/hooks.json")) {
+            return { value: JSON.stringify({ mods: { git: { enabled: true }, askRow: { enabled: true } } }) };
+        }
+
+        throw new Error(`no file ${e.path}`);
+    });
+    on("fs.list", async () => ({ value: [] }));
+    on("fs.exists", async () => ({ value: false }));
+    on("fs.stat", async (_$, e) => {
+        throw new Error(`no file ${e.path}`);
+    });
+    on("session.id", async () => ({ value: "sess-rows" }));
+    on("session.cwd", async () => ({ value: "/repo" }));
+    on("session.messages", async () => ({ value: [] }));
+    on("agent.list", async () => ({ value: [] }));
+    on("ui.panes", async () => ({ value: [] }));
+    on("ui.status", async () => ({ value: undefined }));
+    on("process.run", async () => ({
+        value: { exitCode: 0, stdout: "", stderr: "", isStdoutTruncated: false, isStderrTruncated: false },
+    }));
+    on("session.start", async (_$, e) => ({ cwd: e.cwd }));
+    on("command.register", async (_$, e) => ({ value: { command: e.name } }));
+    const drawn = { band: 0, row: 0 };
+    on("ui.render", { component: "AbovePrompt" }, async ($, e) => {
+        drawn.band += 1;
+        const { Text } = $.ui.resolve(e);
+
+        return <Text>engine band</Text>;
+    });
+    on("ui.render", { component: "ToolUse" }, async ($, e) => {
+        drawn.row += 1;
+        const { Text } = $.ui.resolve(e);
+
+        return <Text>engine row</Text>;
+    });
+
+    await $.session.start({ cwd: "/repo", surface: "terminal", isInteractive: true });
+    await clock.settle();
+    const row = await $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "ToolUse",
+        requestId: "toolu_row",
+        props: {
+            tool_use_id: "toolu_row",
+            tool: "Read",
+            input: { file_path: "/repo/a.ts" },
+            isRunning: false,
+            isErrored: false,
+            isInterrupted: false,
+        },
+    });
+    const band = await $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "AbovePrompt",
+        props: {
+            hasSurvey: false,
+            isCollapsed: false,
+            isWorking: true,
+            maxRows: 10,
+            bodyColumns: 120,
+            scroll: { offset: 0, bodyRows: 10 },
+            view: {},
+        },
+        requestId: "band",
+    });
+    await clock.advance(1_000);
+    const before = { ...drawn };
+
+    // Every press and every reading of the git band asks for a redraw of the band.
+    await $.command.run({ ...gitCommand, args: "off" });
+    await clock.advance(1_000);
+
+    expect(drawn.band).toBeGreaterThan(before.band);
+    expect(drawn.row).toBe(before.row);
+    await band.unmount();
+    await row.unmount();
+});
 
 test("the band above the prompt draws while every engine call of its rows is held, and redraws when the held reads end", async ($, on) => {
     const clock = mock.clock(on);
