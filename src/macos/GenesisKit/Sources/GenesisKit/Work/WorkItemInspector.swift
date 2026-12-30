@@ -325,7 +325,10 @@ public struct WorkItemInspector: View {
                 WorkTagField(tags: tags, derived: tags.filter(WorkTagField.stateTags.contains),
                              disabled: model.pending.contains(ref), keyCap: cap(.tags),
                              options: { [project = item.project] in try await model.tagOptions($0, project: project) },
-                             change: { next in await model.write(.setTags(ref: ref, tags: next)) })
+                             change: { [project = item.project] next in
+                                 await model.writeTags(ref: ref, tags: next, project: project)
+                             })
+                    .sharing(model.tagWrites(for: ref))
                     .accessibilityIdentifier("work.detail.tags")
             } else if let tags = item.tags, !tags.isEmpty {
                 Text(verbatim: tags.joined(separator: " · ")).font(.system(size: 11))
@@ -336,9 +339,6 @@ public struct WorkItemInspector: View {
 
     private func actions(_ detail: WorkItemDetail, ref: String) -> some View {
         let state = detail.item.state
-        let handoffClaim = detail.item.type == "handoff" || detail.refs.contains {
-            ($0.kind == "member-of" && $0.outgoing) || ($0.kind == "member" && !$0.outgoing)
-        }
         let claimed = detail.item.worker?.isEmpty == false || state == "active"
         let pending = model.pending.contains(ref)
         let handoffs = model.snapshot?.openHandoffs.filter { handoff in
@@ -360,7 +360,7 @@ public struct WorkItemInspector: View {
                         await model.write(.claim(ref: ref))
                     }
                 }
-                if state == "active" || (handoffClaim && claimed && ["open", "reopened"].contains(state)) {
+                if detail.offersRelease {
                     action("Release", symbol: "person.crop.circle.badge.minus", id: "release", pending: pending) {
                         await model.write(.release(ref: ref))
                     }
@@ -413,7 +413,7 @@ public struct WorkItemInspector: View {
                 }
                 .font(.system(size: 11)).accessibilityIdentifier("work.detail.saving")
             }
-            if ["open", "active", "reopened"].contains(state), handoffClaim {
+            if ["open", "active", "reopened"].contains(state), detail.claimsThroughHandoff {
                 Text("Claiming or releasing applies to the handoff and its tasks.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

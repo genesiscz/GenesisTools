@@ -240,12 +240,20 @@ final class WorkTagWrites: ObservableObject {
     private var newest = 0
     private var inFlight = 0
     private(set) var last: Task<Void, Never>?
+    /// A read the list did not follow came in; the list goes back to the item's own tags when the lag ends.
+    private var skippedRead = false
+    private(set) var settling: Task<Void, Never>?
+    /// `readLag`, shorter in a test.
+    var lag = WorkTagWrites.readLag
 
     /// Shows `next` at once and writes it after the edit before it. A refused newest edit goes back to what the store has.
     func save(_ next: [String], write: @escaping @MainActor ([String]) async -> Bool) {
         newest += 1
         inFlight += 1
         shown = next
+        // A read seen before this edit says nothing about it.
+        settling?.cancel()
+        skippedRead = false
         let turn = newest
         let before = last
         last = Task {
@@ -258,6 +266,7 @@ final class WorkTagWrites: ObservableObject {
             } else if turn == newest {
                 shown = stored
             }
+            if inFlight == 0, skippedRead { settle(after: lag) }
         }
     }
 
@@ -265,12 +274,35 @@ final class WorkTagWrites: ObservableObject {
     static let readLag: TimeInterval = 10
 
     /// The item's tags were read again (`own`, without the state's tags). While a write runs, the edit on screen stays,
-    /// and shortly after it a read that lacks the taken list is older than the write and is ignored.
+    /// and shortly after it a read that lacks the taken list can be older than the write. Such a read is not lost: the
+    /// list goes back to the item's own tags, the newest read, when the lag ends.
     func itemRead(_ own: [String]? = nil, now: Date = Date()) {
-        guard inFlight == 0 else { return }
-        if let own, let stored, let storedAt, Set(own) != Set(stored), now.timeIntervalSince(storedAt) < Self.readLag {
+        guard inFlight == 0 else {
+            if let own, let shown, Set(own) != Set(shown) { skippedRead = true }
             return
         }
+        if let own, let stored, let storedAt, Set(own) != Set(stored) {
+            let left = lag - now.timeIntervalSince(storedAt)
+            if left > 0 {
+                settle(after: left)
+                return
+            }
+        }
+        followItem()
+    }
+
+    private func settle(after seconds: TimeInterval) {
+        settling?.cancel()
+        settling = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, let self, self.inFlight == 0 else { return }
+            self.followItem()
+        }
+    }
+
+    private func followItem() {
+        settling?.cancel()
+        skippedRead = false
         shown = nil
         stored = nil
         storedAt = nil
@@ -289,8 +321,9 @@ public struct WorkTagField: View {
     var disabled: Bool
     /// The key that opens the tags menu, shown on the button.
     var keyCap: String?
-    @State private var picking = false
-    @StateObject private var writes = WorkTagWrites()
+    /// The model's list for an existing item, shared with its tags menu; nil for a new item.
+    private var shared: WorkTagWrites?
+    @StateObject private var own = WorkTagWrites()
 
     public init(tags: [String], derived: [String] = [], disabled: Bool = false, keyCap: String? = nil,
                 options: @escaping @MainActor (String) async throws -> [WorkTagValue],
@@ -306,35 +339,57 @@ public struct WorkTagField: View {
     /// The tags a state gives (`STATE_TAGS` in src/utils/work/model/vocab.ts).
     public static let stateTags: Set<String> = ["awaits-owner"]
 
-    public var body: some View {
-        let own = writes.shown ?? tags.filter { !derived.contains($0) }
-        WrapLayout(spacing: 6, lineSpacing: 6) {
-            ForEach(derived, id: \.self) { WorkTagChip(name: $0).instantTooltip("The store sets this tag from the state") }
-            ForEach(own, id: \.self) { tag in
-                WorkTagChip(name: tag, remove: disabled ? nil : { name in save(own.filter { $0 != name }) })
-            }
-            Button { picking = true } label: {
-                HStack(spacing: 5) {
-                    Label(own.isEmpty && derived.isEmpty ? "Add tags" : "Edit", systemImage: "tag")
-                    if let keyCap { WorkKeyCap(keyCap) }
-                }
-                .font(.system(size: 11)).padding(.horizontal, 6).frame(minHeight: 20)
-            }
-            .buttonStyle(.genHoverPlain())
-            .disabled(disabled)
-            .instantTooltip("Choose tags from the registry or create one")
-            .accessibilityIdentifier("work.tags.edit")
-            .popover(isPresented: $picking, arrowEdge: .bottom) {
-                WorkTagPicker(tags: own, options: options, change: save) { picking = false }
-            }
-        }
-        .onChange(of: tags) { _, read in writes.itemRead(read.filter { !derived.contains($0) }) }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Tags")
+    /// The field that builds its edits on `writes`, so it and the tags menu never drop each other's tag.
+    func sharing(_ writes: WorkTagWrites) -> Self {
+        var field = self
+        field.shared = writes
+        return field
     }
 
-    /// The chips show `next` while the write runs; a refused write gives the item's own tags back.
-    private func save(_ next: [String]) {
-        writes.save(next) { await change(derived + $0) }
+    public var body: some View {
+        Chips(field: self, writes: shared ?? own)
+    }
+
+    private struct Chips: View {
+        let field: WorkTagField
+        @ObservedObject var writes: WorkTagWrites
+        @State private var picking = false
+
+        private var read: [String] { field.tags.filter { !field.derived.contains($0) } }
+
+        var body: some View {
+            let own = writes.shown ?? read
+            let derived = field.derived, disabled = field.disabled, keyCap = field.keyCap, options = field.options
+            return WrapLayout(spacing: 6, lineSpacing: 6) {
+                ForEach(derived, id: \.self) { WorkTagChip(name: $0).instantTooltip("The store sets this tag from the state") }
+                ForEach(own, id: \.self) { tag in
+                    WorkTagChip(name: tag, remove: disabled ? nil : { name in save(own.filter { $0 != name }) })
+                }
+                Button { picking = true } label: {
+                    HStack(spacing: 5) {
+                        Label(own.isEmpty && derived.isEmpty ? "Add tags" : "Edit", systemImage: "tag")
+                        if let keyCap { WorkKeyCap(keyCap) }
+                    }
+                    .font(.system(size: 11)).padding(.horizontal, 6).frame(minHeight: 20)
+                }
+                .buttonStyle(.genHoverPlain())
+                .disabled(disabled)
+                .instantTooltip("Choose tags from the registry or create one")
+                .accessibilityIdentifier("work.tags.edit")
+                .popover(isPresented: $picking, arrowEdge: .bottom) {
+                    WorkTagPicker(tags: own, options: options, change: save) { picking = false }
+                }
+            }
+            // The shared list can hold an edit from before this field appeared.
+            .onAppear { writes.itemRead(read) }
+            .onChange(of: field.tags) { _, tags in writes.itemRead(tags.filter { !field.derived.contains($0) }) }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Tags")
+        }
+
+        /// The chips show `next` while the write runs; a refused write gives the item's own tags back.
+        private func save(_ next: [String]) {
+            writes.save(next) { [change = field.change, derived = field.derived] in await change(derived + $0) }
+        }
     }
 }
