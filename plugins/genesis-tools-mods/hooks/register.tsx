@@ -1722,7 +1722,8 @@ export const register: Register = (on) => {
                               callTimeOf(
                                   $,
                                   hostOf($),
-                                  e.props.calls.map((call) => call.tool_use_id)
+                                  e.props.calls.map((call) => call.tool_use_id),
+                                  { isRunning: e.props.isActive }
                               )
                           );
 
@@ -1799,7 +1800,7 @@ export const register: Register = (on) => {
                         timedPart(hostOf($), "call.diffs", withCallDiffs($, e.props, ui, engine))
                     );
 
-                    const time = await phase("time", () => callTimeOf($, hostOf($), [tool_use_id]));
+                    const time = await phase("time", () => callTimeOf($, hostOf($), [tool_use_id], { isRunning }));
 
                     return phase("ask", () =>
                         askOnRow(hostOf($), ui, drawn, {

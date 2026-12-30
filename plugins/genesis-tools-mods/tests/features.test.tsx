@@ -169,7 +169,7 @@ import {
     worktreeMaxAgeS,
     worktreeSize,
 } from "../hooks/tmp-usage";
-import { callTimeText, clockOf, toolTimeClock } from "../hooks/tool-time";
+import { callTimeOf, callTimeText, clockOf, toolTimeClock } from "../hooks/tool-time";
 
 /** A Mac where every GenesisTools link opens, on an invented link host. */
 const ALL_LINKS: GenesisProbe = {
@@ -1829,6 +1829,48 @@ test("live times: a time of the band redraws the band, and only a row's time red
     tickLive(host, now + 61_000);
     expect(asked.slice(1).map((why) => why && REDRAWS[why as RedrawReason])).toEqual(["rows"]);
     forgetLive();
+});
+
+test("tool time: a finished row with no noted start asks the session state once, a running one again", async () => {
+    let asked = 0;
+    let startedAt: number | undefined;
+    const engine = {
+        state: {
+            get: async () => {
+                asked++;
+                return { value: startedAt, version: 0 };
+            },
+        },
+    } as unknown as Parameters<typeof callTimeOf>[0];
+    const host: Host = {
+        ...checkoutHost(),
+        read: async (path) => {
+            if (path.endsWith("/hooks.json")) {
+                return JSON.stringify({ mods: { toolTime: { enabled: true, ago: false } } });
+            }
+            throw new Error(`no file ${path}`);
+        },
+    };
+    forgetSettings();
+
+    try {
+        const running = ["toolu_time_a", "toolu_time_b"];
+        expect(await callTimeOf(engine, host, running, { isRunning: true })).toBeUndefined();
+        expect(await callTimeOf(engine, host, running, { isRunning: true })).toBeUndefined();
+        expect(asked).toBe(4);
+
+        startedAt = new Date(2026, 10, 13, 9, 5, 7).getTime();
+        expect(await callTimeOf(engine, host, running)).toBe("09:05:07");
+        startedAt = undefined;
+        asked = 0;
+
+        const resumed = ["toolu_time_c", "toolu_time_d"];
+        expect(await callTimeOf(engine, host, resumed)).toBeUndefined();
+        expect(await callTimeOf(engine, host, resumed)).toBeUndefined();
+        expect(asked).toBe(2);
+    } finally {
+        forgetSettings();
+    }
 });
 
 for (const askRow of [false, true]) {
