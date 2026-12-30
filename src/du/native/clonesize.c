@@ -529,6 +529,9 @@ static void note_read_error(const char *op, const char *path, int err) {
     fprintf(stderr, "%s failed in %s: %s\n", op, path, strerror(err));
 }
 
+/** A folder with r but no x opens and then refuses its listing: a denial the report names, like one that does not open. */
+static int is_denial(int err) { return err == EACCES || err == EPERM; }
+
 static void note_denied(const char *path, int is_dir) {
     pthread_mutex_lock(&g_denied_mtx);
     if (is_dir) g_denied_dirs++; else g_denied_files++;
@@ -2467,12 +2470,17 @@ void clonesize_free(char *p) { free(p); }
 // its own attribute list. Directories named in --prune-name are not entered.
 // Progress goes to stderr as one JSON line per BIG_PROGRESS_EVERY files, so a
 // caller reading the pipe can drive a spinner while the walk runs.
+//
+// --dir-state FILE (repeatable) takes the directory state an --index walk left behind (see "Directory state" below).
+// A directory whose change time still equals the recorded one, and whose largest file was below the floor, holds no
+// candidate: it costs one lstat() instead of a listing of every file in it. Every file this pass reports still comes
+// from a listing made now, so a stale state can only leave a candidate out, never name a wrong one.
 // ---------------------------------------------------------------------------
 typedef struct { char *path; uint64_t dlen, alloc, fileid, mtime_ns, cloneid; uint32_t nlink, flags; int cloud; } BigRec;
 // --dusize: a hard-linked inode seen by one thread; the names of one inode meet when the threads' lists are merged.
 typedef struct { uint64_t fileid, alloc; } LinkRec;
 typedef struct {
-    BigRec *recs; size_t n, cap; uint64_t files, dirs;
+    BigRec *recs; size_t n, cap; uint64_t files, dirs, reused;
     // --dusize only: the allocated bytes of this thread's single-name files, and its hard-linked inodes.
     uint64_t alloc_sum; LinkRec *links; size_t nlinks, linkcap;
 } BigOut;
@@ -2505,6 +2513,10 @@ static int g_big_nexts = 0;
 static const char *g_big_keep[MAX_BIG_NAMES];   // a name with one of these prefixes is listed whatever its size or type
 static int g_big_nkeep = 0;
 static int g_big_compressed_only = 0;           // list only UF_COMPRESSED files
+static const char *g_big_states[MAX_BIG_NAMES];  // --dir-state files
+static int g_big_nstates = 0;
+static const char *g_big_state_note[MAX_BIG_NAMES];   // "used", or why the file could not serve
+static int g_big_states_ready = 0;               // how many of them this walk can use
 
 // The extension as `tools compress` reads it: after the last dot, or the whole name when there is none.
 static int big_ext_ok(const char *name) {
@@ -2573,14 +2585,62 @@ static void big_push(BigOut *o, char *path, uint64_t dlen, uint64_t alloc, uint6
 // `dirpath/name`, with no second slash when dirpath already ends in one (a root of "/" or "/x/").
 static char *idx_child_path(const char *dirpath, const char *name);
 
+static void big_load_states(const char *const *roots, int nroots);
+static int big_reuse_dir(BigOut *o, const char *dirpath, int dircloud);
+static void big_free_states(void);
+
+/** Counts files the walk has seen and prints the progress line whenever the total passes a multiple of its step. */
+static void big_note_files(BigOut *o, uint64_t n, const char *dirpath) {
+    o->files += n;
+    uint64_t seen = __atomic_add_fetch(&g_big_progress, n, __ATOMIC_RELAXED);
+    // The progress line is the listing's alone: `tools du size` answers like `du -sk`, which prints none.
+    if (g_big_sum_only || seen / BIG_PROGRESS_EVERY == (seen - n) / BIG_PROGRESS_EVERY) return;
+    char *desc = json_escape(dirpath);
+    fprintf(stderr, "{\"progress\":true,\"files\":%llu,\"dir\":\"%s\"}\n", (unsigned long long)seen, desc);
+    free(desc);
+}
+
+/** Queues a subdirectory unless this walk stays out of it. Returns 1 for a dataless folder its parent has to count. */
+static int big_enter(const char *dirpath, const char *name, uint32_t fflags, int dircloud) {
+    if (g_nprune && is_pruned_name(name)) return 0;
+    // A doubled slash would miss the foreign-mount list (`/x//Data` is not `/x/Data`) and cross it.
+    char *sub = idx_child_path(dirpath, name);
+    if (is_cloud_root(dirpath, name)) {
+        if (g_big_cloud_only) note_cloud_root(sub);
+        if (g_big_sum_only) __atomic_add_fetch(&g_big_cloud_pruned, 1, __ATOMIC_RELAXED);
+        free(sub);
+        return 0;
+    }
+    // Same pruning as the scan walk: without it --bigfiles descends
+    // into every other volume mounted inside a root, so cross-volume
+    // pairs join duplicate sets that clonefile can never share.
+    if ((g_nexcludes || g_nforeign) && is_excluded(sub)) {
+        if (g_big_sum_only) __atomic_add_fetch(&g_big_mounts_skipped, 1, __ATOMIC_RELAXED);
+        free(sub);
+        return 0;
+    }
+    int childcloud = dircloud, dataless = 0;
+    if (!childcloud && is_domain_candidate(dirpath, name)) childcloud = domain_bucket_for(sub);
+    if (g_skip_cloud && (fflags & SF_DATALESS)) {
+        if (childcloud && childcloud != dircloud) cloud_add(childcloud, 0, 0, 1, 0, 0);
+        else dataless = 1;
+        if (g_big_sum_only) __atomic_add_fetch(&g_big_cloud_pruned, 1, __ATOMIC_RELAXED);
+        free(sub);
+        return dataless;
+    }
+    q_push(sub, -1, -1, 0, childcloud);
+    return 0;
+}
+
 static void big_process_dir(BigOut *o, const char *dirpath, int dircloud) {
+    if (g_big_states_ready && big_reuse_dir(o, dirpath, dircloud)) return;
     int dfd = open(dirpath, O_RDONLY | O_DIRECTORY | O_NONBLOCK);
     if (dfd < 0) {
         // A denial is a hole the report NAMES, so it stays its own counter.
         // Everything else (EMFILE, ENFILE, EIO, ENOENT, ENOTDIR) drops the
         // whole subtree with nothing said: without this the walk exits 0 and
         // the caller accepts a truncated candidate list as a complete one.
-        if (errno == EACCES || errno == EPERM) note_denied(dirpath, 1);
+        if (is_denial(errno)) note_denied(dirpath, 1);
         else note_read_error("open", dirpath, errno);
         return;
     }
@@ -2589,7 +2649,11 @@ static void big_process_dir(BigOut *o, const char *dirpath, int dircloud) {
     char buf[64 * 1024];
     for (;;) {
         int n = getattrlistbulk(dfd, &g_big_al, buf, sizeof buf, g_big_alopt);
-        if (n < 0) { note_read_error("getattrlistbulk", dirpath, errno); break; }
+        if (n < 0) {
+            if (is_denial(errno)) note_denied(dirpath, 1);
+            else note_read_error("getattrlistbulk", dirpath, errno);
+            break;
+        }
         if (n == 0) break;
         char *p = buf;
         for (int e = 0; e < n; e++) {
@@ -2614,33 +2678,7 @@ static void big_process_dir(BigOut *o, const char *dirpath, int dircloud) {
 
             if (objtype == VDIR) {
                 if (name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0'))) continue;
-                if (g_nprune && is_pruned_name(name)) continue;
-                // A doubled slash would miss the foreign-mount list (`/x//Data` is not `/x/Data`) and cross it.
-                char *sub = idx_child_path(dirpath, name);
-                if (is_cloud_root(dirpath, name)) {
-                    if (g_big_cloud_only) note_cloud_root(sub);
-                    if (g_big_sum_only) __atomic_add_fetch(&g_big_cloud_pruned, 1, __ATOMIC_RELAXED);
-                    free(sub);
-                    continue;
-                }
-                // Same pruning as the scan walk: without it --bigfiles descends
-                // into every other volume mounted inside a root, so cross-volume
-                // pairs join duplicate sets that clonefile can never share.
-                if ((g_nexcludes || g_nforeign) && is_excluded(sub)) {
-                    if (g_big_sum_only) __atomic_add_fetch(&g_big_mounts_skipped, 1, __ATOMIC_RELAXED);
-                    free(sub);
-                    continue;
-                }
-                int childcloud = dircloud;
-                if (!childcloud && is_domain_candidate(dirpath, name)) childcloud = domain_bucket_for(sub);
-                if (g_skip_cloud && (fflags & SF_DATALESS)) {
-                    if (childcloud && childcloud != dircloud) cloud_add(childcloud, 0, 0, 1, 0, 0);
-                    else c_ddirs++;
-                    if (g_big_sum_only) __atomic_add_fetch(&g_big_cloud_pruned, 1, __ATOMIC_RELAXED);
-                    free(sub);
-                    continue;
-                }
-                q_push(sub, -1, -1, 0, childcloud);
+                c_ddirs += (uint64_t)big_enter(dirpath, name, fflags, dircloud);
                 continue;
             }
             if (objtype != VREG) continue;
@@ -2652,15 +2690,7 @@ static void big_process_dir(BigOut *o, const char *dirpath, int dircloud) {
                 if (dataless) { c_dataless++; c_only += (uint64_t)dlen; }
             }
 
-            o->files++;
-            // The progress line is the listing's alone: `tools du size` answers like `du -sk`, which prints none.
-            uint64_t seen = __atomic_add_fetch(&g_big_progress, 1, __ATOMIC_RELAXED);
-            if (!g_big_sum_only && seen % BIG_PROGRESS_EVERY == 0) {
-                char *desc = json_escape(dirpath);
-                fprintf(stderr, "{\"progress\":true,\"files\":%llu,\"dir\":\"%s\"}\n",
-                        (unsigned long long)seen, desc);
-                free(desc);
-            }
+            big_note_files(o, 1, dirpath);
             if (g_big_sum_only) {
                 // What du counts: the allocated blocks of every regular file, a hard-linked inode once (its names are
                 // kept per thread and summed once at the end). A placeholder's blocks count as reported, as du does.
@@ -2745,6 +2775,7 @@ static char *big_run_json(const char *const *roots, int nroots, int threads, uns
     for (int i = 0; i < nroots; i++) add_foreign_mounts(roots[i]);
     g_big_progress = 0;
     double t0 = now_s();
+    big_load_states(roots, nroots);
     g_big_outs = calloc(nthreads, sizeof(BigOut));
     if (!g_big_outs) { perror("calloc bigwalk"); exit(1); }
     for (int i = 0; i < nroots; i++) q_push(strdup(roots[i]), -1, -1, 0, root_domain_bucket(roots[i]));
@@ -2752,8 +2783,11 @@ static char *big_run_json(const char *const *roots, int nroots, int threads, uns
     run_workers(nthreads, big_worker, (char *)g_big_outs, sizeof(BigOut));
 
     size_t total = 0;
-    uint64_t files = 0, dirs = 0;
-    for (int i = 0; i < nthreads; i++) { total += g_big_outs[i].n; files += g_big_outs[i].files; dirs += g_big_outs[i].dirs; }
+    uint64_t files = 0, dirs = 0, reused = 0;
+    for (int i = 0; i < nthreads; i++) {
+        total += g_big_outs[i].n; files += g_big_outs[i].files; dirs += g_big_outs[i].dirs; reused += g_big_outs[i].reused;
+    }
+    big_free_states();
     BigRec *all = malloc((total ? total : 1) * sizeof(BigRec));
     if (!all) { perror("malloc bigall"); exit(1); }
     size_t k = 0;
@@ -2787,6 +2821,11 @@ static char *big_run_json(const char *const *roots, int nroots, int threads, uns
     BEMIT("\"denied_dirs\":%llu,\"read_errors\":%llu,\"dataless_skipped\":%llu,",
           (unsigned long long)g_denied_dirs, (unsigned long long)g_read_errors,
           (unsigned long long)g_big_dataless_skipped);
+    if (g_big_nstates) {
+        BEMIT("\"dirs_reused\":%llu,\"dir_states\":[", (unsigned long long)reused);
+        for (int i = 0; i < g_big_nstates; i++) BEMIT("%s\"%s\"", i ? "," : "", g_big_state_note[i]);
+        BEMIT("],");
+    }
     if (cloud_only) {
         char *cj = cloud_json();
         BEMIT("\"cloud_backed\":%s,\"skipped_cloud\":[", cj);
@@ -3070,11 +3109,18 @@ typedef struct {
 } IdxStateRec;
 #define IDX_REC_REUSABLE 1u    // stands in for the listing while the change time holds
 #define IDX_REC_SUMS     2u    // the sums fit their fields
+/** A mapped state file and its lookup. `rec` stays NULL until the lookup stands, so a walk tests that one field. */
+typedef struct {
+    const IdxStateHead *head;
+    size_t   bytes;
+    const IdxStateRec *rec;
+    const char *names;
+    uint32_t *slot, mask;      // open addressing by fileid; a slot holds record + 1
+    int32_t  *first, *next;    // each record's children
+    dev_t    dev;              // --bigfiles only: the volume its inode numbers belong to
+} DirState;
 static const char *g_idx_state_in = NULL, *g_idx_state_out = NULL;
-static const IdxStateRec *g_srec = NULL;
-static const char *g_snames = NULL;
-static uint32_t  g_nsrec = 0, *g_sslot = NULL, g_smask = 0;   // open addressing by fileid; a slot holds record + 1
-static int32_t  *g_sfirst = NULL, *g_snext = NULL;            // each record's children
+static DirState  g_ist;
 static uint64_t  g_idx_reused = 0;
 static const char *g_idx_state_note = "off";                  // what became of --state-in, for the last line
 
@@ -3311,57 +3357,133 @@ static uint64_t idx_fnv(uint64_t h, const char *s) {
 }
 
 /** What a state file must agree on with this walk: anything that changes which directories are seen or what is summed. */
-static uint64_t idx_state_key(const char *root) {
+static uint64_t idx_state_key(const char *root, int with_private, int with_excludes) {
     uint64_t h = idx_fnv(14695981039346656037ull, root);
-    h = idx_fnv(h, g_idx_private ? "private" : "plain");
+    h = idx_fnv(h, with_private ? "private" : "plain");
     h = idx_fnv(h, g_skip_cloud ? "skip-cloud" : "cloud");
-    for (int i = 0; i < g_nexcludes; i++) h = idx_fnv(h, g_excludes[i]);
+    for (int i = 0; with_excludes && i < g_nexcludes; i++) h = idx_fnv(h, g_excludes[i]);
     return h;
 }
 
-/** Maps the state file and builds its lookup. Any mismatch leaves the walk full and says why in the last line. */
-static void idx_load_state(const char *root, uint64_t fsid) {
-    int fd = open(g_idx_state_in, O_RDONLY);
+static void dirstate_free(DirState *ds) {
+    if (ds->head) munmap((void *)ds->head, ds->bytes);
+    free(ds->slot); free(ds->first); free(ds->next);
+    memset(ds, 0, sizeof *ds);
+}
+
+/** Maps a state file and checks its shape. Returns NULL, or why it cannot serve. */
+static const char *dirstate_map(const char *path, DirState *ds) {
+    int fd = open(path, O_RDONLY);
     struct stat st;
-    if (fd < 0 || fstat(fd, &st) != 0) { g_idx_state_note = "missing"; if (fd >= 0) close(fd); return; }
-    if ((uint64_t)st.st_size < sizeof(IdxStateHead)) { g_idx_state_note = "damaged"; close(fd); return; }
+    if (fd < 0 || fstat(fd, &st) != 0) { if (fd >= 0) close(fd); return "missing"; }
+    if ((uint64_t)st.st_size < sizeof(IdxStateHead)) { close(fd); return "damaged"; }
     const char *map = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
-    if (map == MAP_FAILED) { g_idx_state_note = "unreadable"; return; }
+    if (map == MAP_FAILED) return "unreadable";
     const IdxStateHead *h = (const IdxStateHead *)map;
-    if (h->magic != IDX_STATE_MAGIC || h->nrec >= INT32_MAX || h->names > UINT32_MAX ||
-        (uint64_t)st.st_size != sizeof(*h) + h->nrec * sizeof(IdxStateRec) + h->names) { g_idx_state_note = "damaged"; return; }
-    if (h->key != idx_state_key(root) || h->fsid != fsid) { g_idx_state_note = "other-options"; return; }
-    const IdxStateRec *rec = (const IdxStateRec *)(map + sizeof(*h));
-    const char *names = (const char *)(rec + h->nrec);
-    uint32_t n = (uint32_t)h->nrec, slots = 1024;
-    if (h->names == 0 || names[h->names - 1] != '\0') { g_idx_state_note = "damaged"; return; }
+    ds->head = h;
+    ds->bytes = (size_t)st.st_size;
+    if (h->magic != IDX_STATE_MAGIC || h->nrec == 0 || h->nrec >= INT32_MAX || h->names == 0 || h->names > UINT32_MAX ||
+        (uint64_t)st.st_size != sizeof(*h) + h->nrec * sizeof(IdxStateRec) + h->names) return "damaged";
+    ds->names = (const char *)((const IdxStateRec *)(map + sizeof(*h)) + h->nrec);
+    return ds->names[h->names - 1] == '\0' && ((const IdxStateRec *)(map + sizeof(*h)))->name < h->names ? NULL : "damaged";
+}
+
+/** Builds the lookup of a mapped state. Returns NULL, or why it cannot serve. */
+static const char *dirstate_build(DirState *ds) {
+    const IdxStateRec *rec = (const IdxStateRec *)(ds->head + 1);
+    uint32_t n = (uint32_t)ds->head->nrec, slots = 1024;
     while (slots < n * 2u && slots < (1u << 31)) slots <<= 1;
-    g_sslot = calloc(slots, sizeof(uint32_t));
-    g_sfirst = malloc((size_t)n * sizeof(int32_t));
-    g_snext = malloc((size_t)n * sizeof(int32_t));
-    if (!g_sslot || !g_sfirst || !g_snext) { g_idx_state_note = "no-memory"; return; }
-    g_smask = slots - 1;
-    memset(g_sfirst, 0xff, (size_t)n * sizeof(int32_t));
+    ds->slot = calloc(slots, sizeof(uint32_t));
+    ds->first = malloc((size_t)n * sizeof(int32_t));
+    ds->next = malloc((size_t)n * sizeof(int32_t));
+    if (!ds->slot || !ds->first || !ds->next) return "no-memory";
+    ds->mask = slots - 1;
+    memset(ds->first, 0xff, (size_t)n * sizeof(int32_t));
     for (uint32_t i = 0; i < n; i++) {
-        g_snext[i] = -1;
-        if (rec[i].name >= h->names || rec[i].parent >= (int32_t)i) { g_idx_state_note = "damaged"; return; }
-        if (rec[i].parent >= 0) { g_snext[i] = g_sfirst[rec[i].parent]; g_sfirst[rec[i].parent] = (int32_t)i; }
-        uint32_t s = (uint32_t)idx_mix(rec[i].fileid) & g_smask;
-        while (g_sslot[s]) s = (s + 1) & g_smask;
-        g_sslot[s] = i + 1;
+        ds->next[i] = -1;
+        if (rec[i].name >= ds->head->names || rec[i].parent >= (int32_t)i) return "damaged";
+        if (rec[i].parent >= 0) { ds->next[i] = ds->first[rec[i].parent]; ds->first[rec[i].parent] = (int32_t)i; }
+        uint32_t s = (uint32_t)idx_mix(rec[i].fileid) & ds->mask;
+        while (ds->slot[s]) s = (s + 1) & ds->mask;
+        ds->slot[s] = i + 1;
     }
-    g_nsrec = n;
-    g_snames = names;
-    g_srec = rec;
-    g_idx_state_note = "used";
+    ds->rec = rec;
+    return NULL;
 }
 
 /** The state's record of a directory that carries every bit of `flags`, or -1. */
-static int32_t idx_state_rec(uint64_t fileid, uint32_t flags) {
-    uint32_t s = (uint32_t)idx_mix(fileid) & g_smask;
-    while (g_sslot[s] && g_srec[g_sslot[s] - 1].fileid != fileid) s = (s + 1) & g_smask;
-    return g_sslot[s] && (g_srec[g_sslot[s] - 1].flags & flags) == flags ? (int32_t)(g_sslot[s] - 1) : -1;
+static int32_t dirstate_rec(const DirState *ds, uint64_t fileid, uint32_t flags) {
+    uint32_t s = (uint32_t)idx_mix(fileid) & ds->mask;
+    while (ds->slot[s] && ds->rec[ds->slot[s] - 1].fileid != fileid) s = (s + 1) & ds->mask;
+    return ds->slot[s] && (ds->rec[ds->slot[s] - 1].flags & flags) == flags ? (int32_t)(ds->slot[s] - 1) : -1;
+}
+
+/** Any mismatch leaves the walk full and says why in the last line. */
+static void idx_load_state(const char *root, uint64_t fsid) {
+    const char *why = dirstate_map(g_idx_state_in, &g_ist);
+    if (!why && (g_ist.head->key != idx_state_key(root, g_idx_private, 1) || g_ist.head->fsid != fsid)) why = "other-options";
+    if (!why) why = dirstate_build(&g_ist);
+    if (why) dirstate_free(&g_ist);
+    g_idx_state_note = why ? why : "used";
+}
+
+static DirState g_bst[MAX_BIG_NAMES];
+
+/**
+ * The --dir-state files a --bigfiles walk of these roots can use. A state written with --exclude lacks folders without
+ * saying so, and one of another volume names other inodes, so both are refused; private sizes do not matter here.
+ */
+static void big_load_states(const char *const *roots, int nroots) {
+    g_big_states_ready = 0;
+    for (int i = 0; i < g_big_nstates; i++) {
+        DirState *ds = &g_bst[g_big_states_ready];
+        const char *why = dirstate_map(g_big_states[i], ds);
+        if (!why) {
+            const char *of = ds->names + ((const IdxStateRec *)(ds->head + 1))->name;
+            if (ds->head->key != idx_state_key(of, 1, 0) && ds->head->key != idx_state_key(of, 0, 0)) why = "other-options";
+        }
+        if (!why) {
+            why = "other-volume";
+            for (int r = 0; r < nroots && why; r++) {
+                struct stat st;
+                struct statfs sfs;
+                if (stat(roots[r], &st) != 0 || statfs(roots[r], &sfs) != 0) continue;
+                if (ds->head->fsid != (((uint64_t)(uint32_t)sfs.f_fsid.val[0] << 32) | (uint32_t)sfs.f_fsid.val[1])) continue;
+                ds->dev = st.st_dev;
+                why = NULL;
+            }
+        }
+        if (!why) why = dirstate_build(ds);
+        if (why) dirstate_free(ds);
+        else g_big_states_ready++;
+        g_big_state_note[i] = why ? why : "used";
+    }
+}
+
+static void big_free_states(void) {
+    for (int i = 0; i < g_big_states_ready; i++) dirstate_free(&g_bst[i]);
+    g_big_states_ready = 0;
+}
+
+/** Skips the listing of a directory that provably holds no file at the floor. Returns 0 to list it. */
+static int big_reuse_dir(BigOut *o, const char *dirpath, int dircloud) {
+    struct stat st;
+    // A listing also counts what a cloud folder holds, so those are never skipped.
+    if (dircloud || lstat(dirpath, &st) != 0 || !S_ISDIR(st.st_mode) || (st.st_flags & SF_DATALESS)) return 0;
+    int64_t ctime_ns = (int64_t)st.st_ctimespec.tv_sec * 1000000000ll + st.st_ctimespec.tv_nsec;
+    for (int i = 0; i < g_big_states_ready; i++) {
+        const DirState *ds = &g_bst[i];
+        int32_t r = st.st_dev == ds->dev ? dirstate_rec(ds, (uint64_t)st.st_ino, IDX_REC_REUSABLE) : -1;
+        if (r < 0 || ds->rec[r].ctime_ns != ctime_ns || ds->rec[r].max_file >= g_big_min) continue;
+        o->dirs++;
+        o->reused++;
+        if (ds->rec[r].files) big_note_files(o, ds->rec[r].files, dirpath);
+        // Its record is reusable, so no subfolder of it was a mount, a cloud root or a placeholder.
+        for (int32_t c = ds->first[r]; c >= 0; c = ds->next[c]) big_enter(dirpath, ds->names + ds->rec[c].name, 0, dircloud);
+        return 1;
+    }
+    return 0;
 }
 
 /** Copies a record's sums into `me` and counts the directory. The caller holds the worker's lock. */
@@ -3384,18 +3506,18 @@ static void idx_take_rec(IdxOut *t, INode *me, const IdxStateRec *rec) {
 /** The same for a child seen in its parent's listing, when it has no subdirectories. The caller holds the worker's lock. */
 static int idx_reuse_leaf(IdxOut *t, int node, int64_t ctime_ns) {
     INode *me = inode(node);
-    int32_t r = idx_state_rec(me->fileid, IDX_REC_REUSABLE);
-    if (r < 0 || g_sfirst[r] >= 0 || g_srec[r].ctime_ns != ctime_ns) return 0;
-    idx_take_rec(t, me, &g_srec[r]);
+    int32_t r = dirstate_rec(&g_ist, me->fileid, IDX_REC_REUSABLE);
+    if (r < 0 || g_ist.first[r] >= 0 || g_ist.rec[r].ctime_ns != ctime_ns) return 0;
+    idx_take_rec(t, me, &g_ist.rec[r]);
     return 1;
 }
 
 /** Fills `node` from the state when its directory has not changed since it was listed. Returns 0 to list it. */
 static int idx_reuse_dir(IdxOut *t, const char *dirpath, int node) {
     INode *me = inode(node);
-    int32_t r = idx_state_rec(me->fileid, IDX_REC_REUSABLE);
+    int32_t r = dirstate_rec(&g_ist, me->fileid, IDX_REC_REUSABLE);
     if (r < 0) return 0;
-    const IdxStateRec *rec = &g_srec[r];
+    const IdxStateRec *rec = &g_ist.rec[r];
     // One lstat() per subdirectory beats listing this one for their change times: 35 s against 51 s for 1.66 million
     // folders, because a listing pays for every file in it too (2026-12-29, benchmarks-du.md).
     struct stat st;
@@ -3405,11 +3527,11 @@ static int idx_reuse_dir(IdxOut *t, const char *dirpath, int node) {
     if (!idx_claim(t)) return 0;   // given up meanwhile: the listing path sees it too and ends the worker
     me->dir_mtime_ms = (int64_t)st.st_mtimespec.tv_sec * 1000 + st.st_mtimespec.tv_nsec / 1000000;
     idx_take_rec(t, me, rec);
-    for (int32_t c = g_sfirst[r]; c >= 0; c = g_snext[c]) {
-        const char *name = g_snames + g_srec[c].name;
+    for (int32_t c = g_ist.first[r]; c >= 0; c = g_ist.next[c]) {
+        const char *name = g_ist.names + g_ist.rec[c].name;
         char *sub = idx_child_path(dirpath, name);
         uint32_t fl = g_nforeign && idx_in_list(sub, g_foreign_mounts, g_nforeign) ? IDX_F_MOUNT : 0;
-        int child = idx_intern(node, name, g_srec[c].fileid, 0, fl);
+        int child = idx_intern(node, name, g_ist.rec[c].fileid, 0, fl);
         if (fl) { free(sub); continue; }
         if (__atomic_load_n(&g_idx_ngated, __ATOMIC_ACQUIRE) && idx_is_gated(node)) { idx_report_blocked(child, sub, 0); free(sub); continue; }
         q_push(sub, -1, child, 0, 0);
@@ -3425,7 +3547,7 @@ static int idx_save_state(const char *root, uint64_t fsid) {
     if (!f) { fprintf(stderr, "index state %s: %s\n", g_idx_state_out, strerror(errno)); return 0; }
     setvbuf(f, NULL, _IOFBF, 1 << 20);
     int nn = g_inn;
-    IdxStateHead h = { IDX_STATE_MAGIC, idx_state_key(root), fsid, (uint64_t)nn, 0, (int64_t)time(NULL) };
+    IdxStateHead h = { IDX_STATE_MAGIC, idx_state_key(root, g_idx_private, 1), fsid, (uint64_t)nn, 0, (int64_t)time(NULL) };
     for (int id = 0; id < nn; id++) h.names += strlen(inode(id)->name) + 1;
     int ok = h.names <= UINT32_MAX && fwrite(&h, sizeof h, 1, f) == 1;
     uint32_t at = 0;
@@ -3452,7 +3574,7 @@ static int idx_save_state(const char *root, uint64_t fsid) {
 // Returns 1 when the watchdog gave the directory up (the worker must then exit).
 static int idx_process_dir(IdxOut *t, const char *dirpath, int node) {
     INode *me = inode(node);
-    if (g_srec && idx_reuse_dir(t, dirpath, node)) return 0;
+    if (g_ist.rec && idx_reuse_dir(t, dirpath, node)) return 0;
     if (g_idx_test_block && strcmp(dirpath, g_idx_test_block) == 0) for (;;) sleep(3600);
     if (g_idx_test_busy && strcmp(dirpath, g_idx_test_busy) == 0) {
         // A slow listing that works the whole time (as PRIVATESIZE over big fragmented files does).
@@ -3483,8 +3605,8 @@ static int idx_process_dir(IdxOut *t, const char *dirpath, int node) {
         // A child named by the state file has no mtime from its parent's listing.
         me->dir_mtime_ms = (int64_t)dst.st_mtimespec.tv_sec * 1000 + dst.st_mtimespec.tv_nsec / 1000000;
     }
-    int32_t same = keep_state && g_srec ? idx_state_rec(me->fileid, IDX_REC_SUMS) : -1;
-    if (same >= 0 && g_srec[same].ctime_ns != me->ctime_ns) same = -1;
+    int32_t same = keep_state && g_ist.rec ? dirstate_rec(&g_ist, me->fileid, IDX_REC_SUMS) : -1;
+    if (same >= 0 && g_ist.rec[same].ctime_ns != me->ctime_ns) same = -1;
     int with_priv = g_idx_private && same < 0;
     uint64_t alloc_sum = 0, dlen_sum = 0, priv_sum = 0, files = 0, max_file = 0;
     uint64_t compressed_files = 0, compressed_logical = 0, compressed_alloc = 0;
@@ -3496,7 +3618,8 @@ static int idx_process_dir(IdxOut *t, const char *dirpath, int node) {
         int list_err = errno;
         if (!idx_claim(t)) { close(dfd); return 1; }
         if (n < 0) {
-            if (list_err == ENOENT || list_err == ENOTDIR) __atomic_add_fetch(&g_idx_vanished, 1, __ATOMIC_RELAXED);
+            if (is_denial(list_err)) { me->flags |= IDX_F_DENIED; __atomic_add_fetch(&g_idx_denied, 1, __ATOMIC_RELAXED); }
+            else if (list_err == ENOENT || list_err == ENOTDIR) __atomic_add_fetch(&g_idx_vanished, 1, __ATOMIC_RELAXED);
             else { me->flags |= IDX_F_INCOMPLETE; note_read_error("getattrlistbulk", dirpath, list_err); }
             pthread_mutex_unlock(&t->mtx);
             break;
@@ -3547,7 +3670,7 @@ static int idx_process_dir(IdxOut *t, const char *dirpath, int node) {
                     continue;
                 }
                 // An unchanged folder without subfolders needs no call of its own: this listing carries its change time.
-                if (g_srec && idx_reuse_leaf(t, child, csec * 1000000000ll + cnsec)) { free(sub); continue; }
+                if (g_ist.rec && idx_reuse_leaf(t, child, csec * 1000000000ll + cnsec)) { free(sub); continue; }
                 q_push(sub, -1, child, 0, 0);
                 continue;
             }
@@ -3587,8 +3710,8 @@ static int idx_process_dir(IdxOut *t, const char *dirpath, int node) {
     me->compressed_logical = compressed_logical;
     me->compressed_alloc = compressed_alloc;
     if (g_idx_private && !with_priv) {
-        int64_t grown = (int64_t)alloc_sum - (int64_t)(g_srec[same].alloc_blk * IDX_BLOCK);
-        int64_t kept = (int64_t)(g_srec[same].priv_blk * IDX_BLOCK) + grown;
+        int64_t grown = (int64_t)alloc_sum - (int64_t)(g_ist.rec[same].alloc_blk * IDX_BLOCK);
+        int64_t kept = (int64_t)(g_ist.rec[same].priv_blk * IDX_BLOCK) + grown;
         priv_sum = kept > 0 ? (uint64_t)kept : 0;
     }
     me->priv = priv_sum;
@@ -3971,6 +4094,7 @@ static void usage(const char *me) {
         "  --ext EXT            with --bigfiles: list only files with this extension (repeatable, any case)\n"
         "  --keep-prefix P      with --bigfiles: list a file whose name starts with P whatever its size or extension\n"
         "  --compressed-only    with --bigfiles: list only UF_COMPRESSED (decmpfs) files\n"
+        "  --dir-state FILE     with --bigfiles: skip a folder this --index state proves unchanged and below --min-bytes (repeatable)\n"
         "  --cache-dir DIR      extent-cache directory (omit to disable the cache)\n"
         "  --no-cache           ignore the cache when reading (still writes it)\n"
         "  --include-cloud      walk ~/Library/CloudStorage and iCloud Drive, and open cloud-backed files\n"
@@ -4036,6 +4160,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--no-private"))             g_idx_private = 0;
         else if (!strcmp(a, "--stall-seconds") && i + 1 < argc) g_idx_stall_s = atof(argv[++i]);
         else if (!strcmp(a, "--compressed-only"))       g_big_compressed_only = 1;
+        else if (!strcmp(a, "--dir-state") && i + 1 < argc) {
+            if (push_big_name(g_big_states, &g_big_nstates, a, argv[++i]) != 0) { free(roots); return 2; }
+        }
         else if (!strcmp(a, "--ext") && i + 1 < argc) {
             if (push_big_name(g_big_exts, &g_big_nexts, a, argv[++i]) != 0) { free(roots); return 2; }
         }
@@ -4097,6 +4224,12 @@ int main(int argc, char **argv) {
     }
 
     if (bigfiles || cloudfiles) {
+        // Both list files below --min-bytes, which a state cannot rule out.
+        if (g_big_nstates && (cloudfiles || g_big_nkeep)) {
+            fprintf(stderr, "clonesize: --dir-state does not go with --cloudfiles or --keep-prefix\n");
+            free(roots);
+            return 2;
+        }
         char *b = big_run_json(roots, nroots, g_nthreads, (unsigned long long)g_min_blocks, prune, nprune, cloudfiles);
         free(roots);
         if (!b) return 1;

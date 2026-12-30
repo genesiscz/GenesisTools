@@ -85,6 +85,9 @@ export interface PlanReclaimOpts {
      *  warm fleet runs both did 1,053 sha256 calls before this hook existed),
      *  and an injected store candidate was a guaranteed miss every time. */
     onDiscovered?: (roots: string[], keepRoots: string[]) => Promise<void> | void;
+    /** Called with the discovered roots right before the collapse. Returns the folder states the walk may trust, so it
+     *  lists only what changed (see `CollapseArgs.dirStates`). Unset: every folder is listed. */
+    dirStates?: (roots: string[]) => Promise<string[]>;
 }
 
 export function defaultSelector(dirs: string[]): ReclaimSelector {
@@ -228,6 +231,7 @@ export async function planReclaim(selector: ReclaimSelector, opts: PlanReclaimOp
         );
     }
 
+    const dirStates = await opts.dirStates?.(discovered.roots);
     const onPhase = opts.onPhase;
     // Reset when the hash stage reports, so "collapse" only covers turning the
     // duplicate groups into sets and never re-counts the walk and hash time.
@@ -247,6 +251,7 @@ export async function planReclaim(selector: ReclaimSelector, opts: PlanReclaimOp
             ...(opts.onDirEntered !== undefined ? { onDirEntered: opts.onDirEntered } : {}),
             ...(opts.onWalkProgress !== undefined ? { onWalkProgress: opts.onWalkProgress } : {}),
             ...(opts.cache !== undefined ? { cache: opts.cache } : {}),
+            ...(dirStates !== undefined ? { dirStates } : {}),
             ...(onPhase !== undefined
                 ? {
                       onStage: (s: { name: "walk" | "hash"; detail: string; elapsedMs: number }) => {

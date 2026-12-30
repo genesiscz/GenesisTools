@@ -1,3 +1,4 @@
+import { dirStatesCovering } from "@app/du/lib/growth/dir-states";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { WalkProgress } from "@genesiscz/utils/fs/disk-usage";
 import { logger } from "@genesiscz/utils/logger";
@@ -122,6 +123,9 @@ export interface PlanRunArgs {
     reuseSnapshot: boolean;
     /** `--no-daemon` sets this false; the persisted opt-out is checked too. */
     registerDaemon: boolean;
+    /** Skip the folders that `tools du growth` recorded and that did not change since. The daily run sets it; a plan
+     *  that a person asked for lists everything. */
+    skipUnchanged?: boolean;
     hooks?: PlanRunHooks;
 }
 
@@ -161,6 +165,7 @@ export async function runReclaimPlan(args: PlanRunArgs): Promise<PlanRunResult> 
             ...(hooks.onWalkProgress !== undefined ? { onWalkProgress: hooks.onWalkProgress } : {}),
             ...(hooks.onPhase !== undefined ? { onPhase: hooks.onPhase } : {}),
             ...(args.reuseSnapshot ? { snapshot: snapshotHook(args.selector) } : {}),
+            ...(args.skipUnchanged ? { dirStates: dirStatesCovering } : {}),
             // Keep-partner stores hold the injected candidates, and
             // FileMetaCache.get has no DB fallback, so a scope that is not
             // loaded is a guaranteed miss and a re-hash on every warm run.

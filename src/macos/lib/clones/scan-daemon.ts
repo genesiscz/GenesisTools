@@ -1,3 +1,4 @@
+import { dirStatesCovering } from "@app/du/lib/growth/dir-states";
 import { newProcessId, writeMeta } from "@app/macos/lib/clones/audit";
 import {
     type AutoReclaimDeps,
@@ -142,7 +143,8 @@ async function scanWatchedDirs(
     // a follow-up `optimize` cache hit serves an unfiltered plan against a
     // filter-aware request.
     const rootStamps = stampRoots(roots);
-    const sets = (await collapseDuplicates({ roots, minSize: minReal, exclude, pruneNames: [".git"] })).sets;
+    const dirStates = await dirStatesCovering(roots);
+    const sets = (await collapseDuplicates({ roots, minSize: minReal, exclude, pruneNames: [".git"], dirStates })).sets;
     const reclaimable = sets.reduce((s, x) => s + x.reclaimable, 0);
     const params = planCacheParams({ roots, minSize: minReal, exclude, nodeModules: Boolean(cfg.nodeModules) });
 

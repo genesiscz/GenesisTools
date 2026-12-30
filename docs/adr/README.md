@@ -238,3 +238,9 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | --- | --- | --- | --- |
 | 0157 | [X is read through a ladder of drivers that say what they can give, and the answers are merged](0157-x-is-read-through-drivers-that-say-what-they-can-give.md) | Accepted | 2026-12-29 |
 | 0158 | [An agent looks at a video in two calls: its facts with a plan, then pictures](0158-an-agent-looks-at-a-video-in-two-calls.md) | Accepted | 2026-12-29 |
+
+## Disk space
+
+| Number | Decision | Status | Date |
+| --- | --- | --- | --- |
+| 0164 | [The daily clones scan reads the folder states of du growth](0164-the-daily-clones-scan-reads-the-folder-states-of-du-growth.md) | Accepted | 2026-12-30 |
