@@ -218,9 +218,17 @@ export const changeRowSchema = z.object({
     toTitle: z.string().optional(),
     session: z.string().optional(),
     pairing: pairingFaceSchema.optional(),
+    /** Which store holds the change; only in a read over several stores, where a seq alone is not one change. */
+    store: z.string().optional(),
 });
 
-export const changesResultSchema = z.object({ changes: z.array(changeRowSchema), head: z.number().int() });
+export const changesResultSchema = z.object({
+    changes: z.array(changeRowSchema),
+    head: z.number().int(),
+    /** Per store, of a read over several: the next `since`, and the next `before` of a newest-first read. */
+    heads: z.record(z.string(), z.number().int()).optional(),
+    befores: z.record(z.string(), z.number().int()).optional(),
+});
 
 /** How many items match the filters of a list (`count`, w_5spr2xrb). */
 export const countResultSchema = z.object({ count: z.number().int().nonnegative() });

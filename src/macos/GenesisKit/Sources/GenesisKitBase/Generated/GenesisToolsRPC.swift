@@ -12834,6 +12834,22 @@ public enum WorkChangesParamsSince: Codable, Sendable {
     }
 }
 
+public enum WorkChangesParamsBefore: Codable, Sendable {
+    case option0(Int)
+    case option1(String)
+    public init(from decoder: Decoder) throws {
+        if let value = try? Int(from: decoder) { self = .option0(value); return }
+        if let value = try? String(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No WorkChangesParamsBefore variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
 public struct WorkChangesParamsCall: Codable, Sendable {
     public var `request`: String?
     public var `dryRun`: Bool?
@@ -12873,11 +12889,11 @@ public struct WorkChangesParams: Codable, Sendable {
     public var `actor`: String?
     public var `kinds`: [String]?
     public var `since`: WorkChangesParamsSince?
-    public var `before`: Int?
+    public var `before`: WorkChangesParamsBefore?
     public var `limit`: Int?
     public var `follow`: Bool?
     public var `call`: WorkChangesParamsCall?
-    public init(`project`: String? = nil, `projects`: [String]? = nil, `item`: String? = nil, `actor`: String? = nil, `kinds`: [String]? = nil, `since`: WorkChangesParamsSince? = nil, `before`: Int? = nil, `limit`: Int? = nil, `follow`: Bool? = nil, `call`: WorkChangesParamsCall? = nil) {
+    public init(`project`: String? = nil, `projects`: [String]? = nil, `item`: String? = nil, `actor`: String? = nil, `kinds`: [String]? = nil, `since`: WorkChangesParamsSince? = nil, `before`: WorkChangesParamsBefore? = nil, `limit`: Int? = nil, `follow`: Bool? = nil, `call`: WorkChangesParamsCall? = nil) {
         self.`project` = `project`
         self.`projects` = `projects`
         self.`item` = `item`
@@ -12898,7 +12914,7 @@ public struct WorkChangesParams: Codable, Sendable {
         self.`actor` = try box.decodeIfPresent(String.self, forKey: .`actor`)
         self.`kinds` = try box.decodeIfPresent([String].self, forKey: .`kinds`)
         self.`since` = try box.decodeIfPresent(WorkChangesParamsSince.self, forKey: .`since`)
-        self.`before` = try box.decodeIfPresent(Int.self, forKey: .`before`)
+        self.`before` = try box.decodeIfPresent(WorkChangesParamsBefore.self, forKey: .`before`)
         self.`limit` = try box.decodeIfPresent(Int.self, forKey: .`limit`)
         self.`follow` = try box.decodeIfPresent(Bool.self, forKey: .`follow`)
         self.`call` = try box.decodeIfPresent(WorkChangesParamsCall.self, forKey: .`call`)
@@ -12968,7 +12984,8 @@ public struct WorkChangesResultOption0ValueDataChangesItem: Codable, Sendable {
     public var `toTitle`: String?
     public var `session`: String?
     public var `pairing`: WorkChangesResultOption0ValueDataChangesItemPairing?
-    public init(`seq`: Int, `ts`: String, `item`: String, `project`: String, `kind`: String, `actor`: String, `surface`: String? = nil, `request`: String? = nil, `summary`: String, `data`: GenesisToolsJSON? = nil, `title`: String? = nil, `outside`: Bool? = nil, `toTitle`: String? = nil, `session`: String? = nil, `pairing`: WorkChangesResultOption0ValueDataChangesItemPairing? = nil) {
+    public var `store`: String?
+    public init(`seq`: Int, `ts`: String, `item`: String, `project`: String, `kind`: String, `actor`: String, `surface`: String? = nil, `request`: String? = nil, `summary`: String, `data`: GenesisToolsJSON? = nil, `title`: String? = nil, `outside`: Bool? = nil, `toTitle`: String? = nil, `session`: String? = nil, `pairing`: WorkChangesResultOption0ValueDataChangesItemPairing? = nil, `store`: String? = nil) {
         self.`seq` = `seq`
         self.`ts` = `ts`
         self.`item` = `item`
@@ -12984,8 +13001,9 @@ public struct WorkChangesResultOption0ValueDataChangesItem: Codable, Sendable {
         self.`toTitle` = `toTitle`
         self.`session` = `session`
         self.`pairing` = `pairing`
+        self.`store` = `store`
     }
-    private enum CodingKeys: String, CodingKey { case `seq`; case `ts`; case `item`; case `project`; case `kind`; case `actor`; case `surface`; case `request`; case `summary`; case `data`; case `title`; case `outside`; case `toTitle`; case `session`; case `pairing` }
+    private enum CodingKeys: String, CodingKey { case `seq`; case `ts`; case `item`; case `project`; case `kind`; case `actor`; case `surface`; case `request`; case `summary`; case `data`; case `title`; case `outside`; case `toTitle`; case `session`; case `pairing`; case `store` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`seq` = try box.decode(Int.self, forKey: .`seq`)
@@ -13003,6 +13021,7 @@ public struct WorkChangesResultOption0ValueDataChangesItem: Codable, Sendable {
         self.`toTitle` = try box.decodeIfPresent(String.self, forKey: .`toTitle`)
         self.`session` = try box.decodeIfPresent(String.self, forKey: .`session`)
         self.`pairing` = try box.decodeIfPresent(WorkChangesResultOption0ValueDataChangesItemPairing.self, forKey: .`pairing`)
+        self.`store` = try box.decodeIfPresent(String.self, forKey: .`store`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -13021,26 +13040,35 @@ public struct WorkChangesResultOption0ValueDataChangesItem: Codable, Sendable {
         try box.encodeIfPresent(`toTitle`, forKey: .`toTitle`)
         try box.encodeIfPresent(`session`, forKey: .`session`)
         try box.encodeIfPresent(`pairing`, forKey: .`pairing`)
+        try box.encodeIfPresent(`store`, forKey: .`store`)
     }
 }
 
 public struct WorkChangesResultOption0ValueData: Codable, Sendable {
     public var `changes`: [WorkChangesResultOption0ValueDataChangesItem]
     public var `head`: Int
-    public init(`changes`: [WorkChangesResultOption0ValueDataChangesItem], `head`: Int) {
+    public var `heads`: [String: Int]?
+    public var `befores`: [String: Int]?
+    public init(`changes`: [WorkChangesResultOption0ValueDataChangesItem], `head`: Int, `heads`: [String: Int]? = nil, `befores`: [String: Int]? = nil) {
         self.`changes` = `changes`
         self.`head` = `head`
+        self.`heads` = `heads`
+        self.`befores` = `befores`
     }
-    private enum CodingKeys: String, CodingKey { case `changes`; case `head` }
+    private enum CodingKeys: String, CodingKey { case `changes`; case `head`; case `heads`; case `befores` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`changes` = try box.decode([WorkChangesResultOption0ValueDataChangesItem].self, forKey: .`changes`)
         self.`head` = try box.decode(Int.self, forKey: .`head`)
+        self.`heads` = try box.decodeIfPresent([String: Int].self, forKey: .`heads`)
+        self.`befores` = try box.decodeIfPresent([String: Int].self, forKey: .`befores`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`changes`, forKey: .`changes`)
         try box.encode(`head`, forKey: .`head`)
+        try box.encodeIfPresent(`heads`, forKey: .`heads`)
+        try box.encodeIfPresent(`befores`, forKey: .`befores`)
     }
 }
 

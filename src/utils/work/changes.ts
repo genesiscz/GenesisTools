@@ -32,12 +32,16 @@ export interface ChangeRow {
     session?: string;
     /** The outside item a `paired` change names, with its tracker's name and its address (`pairingsForChanges`). */
     pairing?: PairingFace;
+    /** Which store holds the change, in a read over several. */
+    store?: string;
 }
 
 export interface ChangesQuery {
     project?: string;
     projects?: string[];
     item?: string;
+    /** Leave the changes of these projects out: old copies of projects that another store holds. */
+    without?: readonly string[];
     /** "owner", a session id, a session title or a harness. */
     actor?: string;
     kinds?: string[];
@@ -58,6 +62,9 @@ export interface ChangesResult {
      * seq it gave, so the next read carries on there.
      */
     head: number;
+    /** Per store, of a read over several (`store-cursor.ts`). */
+    heads?: Record<string, number>;
+    befores?: Record<string, number>;
 }
 
 const DEFAULT_LIMIT = 100;
@@ -156,6 +163,11 @@ export function changesFeed(db: Database, query: ChangesQuery = {}): ChangesResu
     if (projects.length > 0) {
         clauses.push(`i.project IN (${projects.map(() => "?").join(", ")})`);
         params.push(...projects);
+    }
+
+    if (query.without !== undefined && query.without.length > 0) {
+        clauses.push(`COALESCE(i.project, '') NOT IN (${query.without.map(() => "?").join(", ")})`);
+        params.push(...query.without);
     }
 
     if (query.item !== undefined) {

@@ -11,6 +11,7 @@ import type { Caller, SecretSlot, WorkDoor, WorkDoorCall } from "@genesiscz/util
 import { refersToEarlierCall } from "@genesiscz/utils/work/handlers";
 import { actorHere } from "../adapters/actor";
 import { LOCAL_STORE, loadStores, storesPath } from "../lib/stores";
+import { blockedReadHere, everyStoreRead, paramsOfStore } from "./every";
 import { remoteDoor } from "./remote";
 import { routeOf, type StoreRoute, sameStore } from "./route";
 import { callWorkHere, depositWorkHere } from "./service";
@@ -133,6 +134,12 @@ export async function callWorkDoor(
     options: WorkDoorCall & { quiet?: boolean } = {}
 ): Promise<Reply<unknown>> {
     const { store, ...rest } = options;
+    const everywhere = store === undefined ? everyStoreRead(method, params, rest) : undefined;
+
+    if (everywhere !== undefined) {
+        return everywhere();
+    }
+
     const routes = namedProjects(method, params).map((project) =>
         routeHere({
             ...(store !== undefined ? { store } : {}),
@@ -158,11 +165,19 @@ export async function callWorkDoor(
         ]);
     }
 
-    if (route.kind === "server") {
-        return remoteDoor(route).call(method, params, rest);
+    const own = paramsOfStore(method, params, route.kind === "server" ? route.name : LOCAL_STORE);
+
+    if (!("params" in own)) {
+        return own;
     }
 
-    return callWorkHere(method, params, rest);
+    if (route.kind === "server") {
+        return remoteDoor(route).call(method, own.params, rest);
+    }
+
+    // With --store local the call asks for this machine's facts as they are.
+    const blocked = store === undefined ? blockedReadHere(method, own.params, rest) : undefined;
+    return blocked === undefined ? callWorkHere(method, own.params, rest) : blocked();
 }
 
 export async function depositWorkDoor(

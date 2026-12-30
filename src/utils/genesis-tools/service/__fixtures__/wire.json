@@ -7038,7 +7038,9 @@
         "ok": true,
         "data": {
           "changes": [],
-          "head": -9007199254740991
+          "head": -9007199254740991,
+          "heads": {},
+          "befores": {}
         },
         "diagnostics": [],
         "next": [],
@@ -7065,7 +7067,7 @@
         "fixture"
       ],
       "since": "2026-11-17T12:00:00.000Z",
-      "before": 1,
+      "before": "local:1234,team:88",
       "limit": 1,
       "follow": true,
       "call": {
@@ -7105,10 +7107,13 @@
                 "displayName": "fixture",
                 "remoteKey": "fixture",
                 "url": "fixture"
-              }
+              },
+              "store": "fixture"
             }
           ],
-          "head": -9007199254740991
+          "head": -9007199254740991,
+          "heads": {},
+          "befores": {}
         },
         "diagnostics": [
           {
@@ -7180,7 +7185,9 @@
         "ok": true,
         "data": {
           "changes": [],
-          "head": -9007199254740991
+          "head": -9007199254740991,
+          "heads": {},
+          "befores": {}
         },
         "diagnostics": [],
         "next": [],

@@ -47,7 +47,7 @@ tools work facets [--project <p> | --projects <p,…>] [--root <ref>]
 tools work openers   (how a path of this Mac opens from a link: the openers, and the opener of each kind of path)
 tools work sessions [--project <p>] [--q "<text>"] [--live] [--hours <n>] [--limit <n>]   (sessions by name, live first;
      a session T3 Code runs goes by the title of its T3 thread)
-tools work changes [--project <p>] [--item <ref>] [--actor <who>] [--kinds <k,…>] [--since <seq|time>] [--before <seq>] [--follow]
+tools work changes [--project <p>] [--item <ref>] [--actor <who>] [--kinds <k,…>] [--since <seq|cursor|time>] [--before <seq|cursor>] [--follow]
 tools work link|unlink <ref> <related|duplicate-of|recheck-of|follow-up-of|blocks> <ref>
 tools work list [--project <p>] [--under <ref> [--deep]] [--top] [--q "<text>"] [--spotted-in <handoff>]
      [--state <s,…>] [--type <t,…>]
@@ -106,7 +106,8 @@ every level as a flat list, `list --top` only the tops, and `show` prints the pa
 `move` puts an item under another parent (`--no-parent` takes it out) and gives it a place in the manual order
 (`--before <ref>`, `--after <ref>`). The order is one for the whole store, so the tree and a board column agree. A
 caller that reorders siblings passes `ifParent`, the parent it saw them under, and a move made from a stale tree is
-refused with `MOVE_STALE`. A move changes no revision and no update time, and a connector does not send it. `--start`, `--due` (both
+refused with `MOVE_STALE`. A caller may also pass `ifRank`, the rank it saw the item hold: an item reordered since is
+refused with `MOVE_STALE`. A re-rank of a crowded spot keeps the order, so it does not make `ifRank` stale. A move changes no revision and no update time, and a connector does not send it. `--start`, `--due` (both
 `YYYY-MM-DD`) and `--estimate` (hours) are optional planning fields; `--no-due` clears one. Every door that makes an
 item takes them: `add`, `spot`, `handoff` (for its tasks), `batch`, the MCP tools (`work_spot`, `work_write`), and
 each task of `handoff_post` and of the `add_tasks` action of `handoff_action` (`start`, `due`, `estimate`).
@@ -123,7 +124,9 @@ or reopened, unclaimed, not blocked, no open item below it) and `hours` (its est
 day, and `any` only the ones with it. Tags match without case. `changes` reads the journal newest first, one summary
 line per change; `head` is the cursor for the next `--since`. A `--since` read cut at
 its limit gives the newest matches. With `--follow` it gives the oldest matches after `--since` (and no `--before`),
-so reading on from `head` skips nothing.
+so reading on from `head` skips nothing. A read over several stores (below) gives each change its `store`, and
+`heads` and `befores`: the next `--since` and `--before` of each store, passed back as `local:1234,team:88`. A plain
+number is a seq of one store and is read from that store alone.
 
 ## UI state
 
@@ -140,7 +143,8 @@ journal entry and starts no sync.
 
 `show` gives each comment its `id` (the seq of its change). `comment-edit <ref> <id> "<text>"` changes its text and
 `comment-delete <ref> <id>` takes it back; only the comment's writer (the same session) or the owner may, else
-`NOT_YOUR_COMMENT`. The journal keeps every version: the new change carries the text it replaced. `show` folds the
+`NOT_YOUR_COMMENT`. `--if-text "<text>"` names the text the comment must still hold, compared without the outer spaces:
+a comment with other words is refused with `COMMENT_STALE`. The journal keeps every version: the new change carries the text it replaced. `show` folds the
 changes into the comment: the newest text, `edited` (when), or `deleted: true` with no text. `proof-edit <ref> "<text>"`
 gives the proof of the item's newest finish a new text, by the same rule (`NOT_YOUR_PROOF`), and `show` gives the finish
 its newest proof with `proof.edited`. `watch <ref>` marks an
@@ -154,7 +158,9 @@ A tag is a word on an item; tags compare without case everywhere. The registry (
 the word: saved or ad hoc, a colour, a note, and a scope (every project, or one). `tags` lists the saved tags,
 `--q <part>` every tag that holds the part (saved first, then by use), `--all` every tag; each row counts its items
 and its open items and names the other spellings in use. `tag-set <name> [--saved] [--color <c>] [--note <t>]
-[--scope <project>]` changes the registry only. `tag-rename <from> <to> [--project <p>]` rewrites every item that
+[--scope <project>]` changes the registry only. `--if-saved`, `--if-color <c>` and `--if-note <t>` name what that scope's registry row must
+still hold (`--no-if-color` and `--no-if-note` mean none): a row that differs is refused with `TAG_STALE` and nothing is
+written. `tag-rename <from> <to> [--project <p>]` rewrites every item that
 carries the tag, in any spelling, in one write; a name that exists merges the two. `tag-delete <name>` removes it
 from every item and from the registry. `add --tags` and `edit --tags` write a known tag in its registry spelling.
 The tag a state gives (`awaits-owner`) is the store's and is not in the registry. ADR 0057.
@@ -261,7 +267,20 @@ before.
 The CLI, the MCP tools, the REPL, the app and the triggers call one routed door (`src/work/doors/`). Each method command
 and `connector` command takes `--store <name|local>`, which wins over the project's binding. Without it, the projects
 that a call names decide (`project`, `projects`, the `scope` of `tagSet`, the calls of a `batch`), else the project
-of the folder. A call whose projects are in different stores is refused (`STORE_MIXED`). The trigger daemon and the
+of the folder. A call whose projects are in different stores is refused (`STORE_MIXED`).
+
+A read that means every project when it names none (`list`, `count`, `triage`, `sessions`, `triggers`, `watching`,
+`outline`, `facets`, `tags`, `sprints`, `projects`, `changes`; the table in `src/work/doors/every.ts`) asks this machine's store
+and each server that a project is bound to, and makes one reply. A bound project is read from its server only: an old
+local copy does not show and does not count. This machine's triggers all show, because its daemon runs them. A store
+that does not answer is named in a `STORE_MISSING` warning; when none answers, the read fails. With `--store`, one
+store is read. No write goes to more than one store.
+
+An item of a bound project can block an item of a local one. `list`, `count` and `outline` then ask the server for the
+blocker's state (also when the call names one local project), so a blocker that is done there no longer blocks. When the
+server does not hold the item or does not answer, the local copy's state stays.
+
+The trigger daemon and the
 dashboard of this Mac always use the local store, and so do `dump`, `doctor`, `migrate` and `config set`. A command that
 needs this machine (`triggersInstall`, `machineSet`) in a bound project needs `--store local`. `finish --run-check`
 runs no command for an item of a server.
