@@ -287,6 +287,17 @@ describe("the ceiling is a share of the run, not a fixed number of seconds", () 
         expect(report.violations).toEqual([]);
     });
 
+    test("one of two runners has the ceiling of the whole suite, not half of it", () => {
+        // 412 s summed on one of two runners, and a file of 26.7 s: 6 % of the half is 25 s, 6 % of the whole is 49 s.
+        const half = suite(77, 5_000, 26_700);
+
+        expect(analyze(half).violations).toHaveLength(1);
+        expect(analyze(half, { shards: 2 }).violations).toHaveLength(0);
+        expect(analyze(suite(77, 5_000, 60_000), { shards: 2 }).violations).toHaveLength(1);
+        // The floor stays where it is.
+        expect(analyze(suite(2, 1_000, 21_000), { shards: 2 }).ceilingMs).toBe(20_000);
+    });
+
     test("an explicit --ceiling-ms still wins, so one number can be pinned for a bisect", () => {
         const report = analyze(suite(100, 5_000, 26_000), { ceilingMs: 25_000 });
 

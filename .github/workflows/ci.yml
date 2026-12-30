@@ -353,7 +353,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          bun scripts/ci/test-runtime-guard.ts "test-${{ runner.os }}.log"
+          bun scripts/ci/test-runtime-guard.ts "test-${{ runner.os }}.log" --shards ${{ matrix.shards }}
           code=$?
           set -e
           if [ "$code" -gt 1 ]; then
