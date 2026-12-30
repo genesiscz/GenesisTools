@@ -120,7 +120,14 @@ export function startLiveClock(host: Host): void {
     }
 
     started = true;
-    host.every(1_000, () => tickLive(host));
+    // Rows drawn before a reload of the mods hold times this module has not noted: the first tick draws them once, which
+    // notes them, or their "4m ago" would stand until something else draws the rows.
+    let isFirst = true;
+    host.every(1_000, () => {
+        rowsDue = isFirst ? 0 : rowsDue;
+        isFirst = false;
+        tickLive(host);
+    });
 }
 
 /** When the next redraw for a time is due, of the band or of the rows. */
@@ -133,5 +140,6 @@ export function liveDue(of: "band" | "rows"): number | undefined {
 export function forgetLive(): void {
     due = undefined;
     rowsDue = undefined;
+    started = false;
     secondsUnder = 60_000;
 }

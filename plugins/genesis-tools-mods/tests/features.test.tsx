@@ -111,6 +111,7 @@ import {
     liveSince,
     liveWallAgo,
     setLiveSeconds,
+    startLiveClock,
     tickLive,
 } from "../hooks/live";
 import { bareDescription } from "../hooks/model-label";
@@ -1807,6 +1808,23 @@ test("tool time: wall-clock minutes, so every row changes at the same minute", a
     expect(clockOf(at)).toBe("09:05:07");
     expect(callTimeText(at, { ago: false })).toBe("09:05:07");
     expect(callTimeText(at, { ago: true, now: at + 3 * minute })).toBe("09:05:07 (3m ago)");
+    forgetLive();
+});
+
+test("live times: the clock of a freshly loaded mod draws the rows once, so their times move on", () => {
+    const asked: (string | undefined)[] = [];
+    let tick: () => void = () => undefined;
+    forgetLive();
+    startLiveClock({
+        ...checkoutHost(),
+        every: (_ms, fn) => {
+            tick = fn;
+        },
+        redraw: (why) => void asked.push(why),
+    });
+    tick();
+    tick();
+    expect(asked).toEqual(["live"]);
     forgetLive();
 });
 
