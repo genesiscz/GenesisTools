@@ -1,5 +1,6 @@
 import type { LanguageModel } from "ai";
 import { MACOS_MEDIA } from "../../catalog/media/macos";
+import { SUPERTONIC_MEDIA } from "../../catalog/media/supertonic";
 import { AICoreMLProvider } from "../../providers/AICoreMLProvider";
 import { AIDarwinKitProvider } from "../../providers/AIDarwinKitProvider";
 import { AILocalProvider } from "../../providers/AILocalProvider";
@@ -18,6 +19,7 @@ import { toTranscriptionModel } from "../../providers/transcription-adapter";
 import type { AIEmbeddingProvider, AITextToSpeechProvider, AITranscriptionProvider } from "../../types";
 import { ArtifactStore } from "../artifacts";
 import { byTask, type LocalModelDescriptor } from "../descriptors";
+import { supertonic } from "../runtimes/sherpa/supertonic";
 
 /**
  * On-device and self-hosted runtimes, exposed to the provider-plugin layer.
@@ -98,6 +100,17 @@ const SPECS: LocalPluginSpec[] = [
         capabilities: ["tts"],
         createSpeaker: () => new AIMacOSTextToSpeechProvider(),
         media: { offers: MACOS_MEDIA, repeat: { how: "ask" } },
+    },
+    {
+        // No "tts" capability on purpose: capability-based selection is how `tools say` picks a voice, and these
+        // voices are only for media orders (the Studio), which reach the engine by the plugin id.
+        id: "supertonic",
+        capabilities: [],
+        media: {
+            offers: SUPERTONIC_MEDIA,
+            repeat: { how: "ask" },
+            download: { present: () => supertonic.present(), load: (input) => supertonic.load(input) },
+        },
     },
 ];
 

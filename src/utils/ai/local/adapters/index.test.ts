@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -7,6 +8,7 @@ import type { EmbeddingModel } from "ai";
 import type { AccountEntry } from "../../config/schema";
 import type { ProviderPlugin } from "../../providers/plugin-types";
 import { ArtifactStore, HfSource } from "../artifacts";
+import { createSupertonic } from "../runtimes/sherpa/supertonic";
 import { descriptorsFor, localPlugins, modelStatesFor } from "./index";
 
 function account(provider: string): AccountEntry {
@@ -74,7 +76,14 @@ function plugin(id: string): ProviderPlugin {
 
 describe("local provider plugins", () => {
     test("cover every on-device runtime and need no credential", () => {
-        expect(localPlugins.map((p) => p.id).sort()).toEqual(["coreml", "darwinkit", "local-hf", "macos", "ollama"]);
+        expect(localPlugins.map((p) => p.id).sort()).toEqual([
+            "coreml",
+            "darwinkit",
+            "local-hf",
+            "macos",
+            "ollama",
+            "supertonic",
+        ]);
 
         for (const candidate of localPlugins) {
             expect(candidate.kind).toBe("local");
@@ -240,5 +249,106 @@ describe("descriptor-driven model listing", () => {
         } finally {
             rmSync(base, { recursive: true, force: true });
         }
+    });
+});
+
+describe("supertonic", () => {
+    const bytes = (text: string) => new TextEncoder().encode(text);
+    const contents: Record<string, Uint8Array> = {
+        LICENSE: bytes("licence"),
+        "onnx/unicode_indexer.json": bytes("[7,8,9]"),
+        "voice_styles/F1.json": bytes(
+            '{"style_ttl":{"dims":[1,1,2],"data":[[[1,2]]]},"style_dp":{"dims":[1,1,1],"data":[[[3]]]}}'
+        ),
+        "voice_styles/M1.json": bytes(
+            '{"style_ttl":{"dims":[1,1,2],"data":[[[4,5]]]},"style_dp":{"dims":[1,1,1],"data":[[[6]]]}}'
+        ),
+    };
+    const files = Object.entries(contents).map(([path, data]) => ({
+        path,
+        bytes: data.length,
+        sha256: createHash("sha256").update(data).digest("hex"),
+    }));
+
+    function fake() {
+        const dir = mkdtempSync(join(tmpdir(), "supertonic-"));
+        const fetched: string[] = [];
+        const asked: unknown[] = [];
+        let engines = 0;
+        const model = createSupertonic({
+            dir: () => dir,
+            files,
+            fetcher: async (url) => {
+                const path = url.split(/\/resolve\/[0-9a-f]+\//)[1] ?? "";
+                fetched.push(path);
+                return new Response(Buffer.from(contents[path]!));
+            },
+            sherpa: () => ({
+                GenerationConfig: class {
+                    constructor(readonly options: unknown) {}
+                },
+                OfflineTts: {
+                    createAsync: async () => {
+                        engines++;
+                        return {
+                            generateAsync: async (request) => {
+                                asked.push((request.generationConfig as { options: unknown }).options);
+                                return { samples: new Float32Array([0, 0.5]), sampleRate: 44_100 };
+                            },
+                        };
+                    },
+                },
+            }),
+        });
+        return { dir, fetched, asked, model, engines: () => engines };
+    }
+
+    const ask = { text: "Mrak.", voice: "M1", language: "cs" };
+
+    test("without the files it says what is missing and downloads nothing by itself", async () => {
+        const { dir, fetched, model } = fake();
+
+        try {
+            expect(model.present()).toBe(false);
+            await expect(model.speak(ask)).rejects.toThrow(/not on this Mac yet. It is .*voice-model/);
+            expect(fetched).toEqual([]);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test("a load fetches each file, replaces a cut one, and one engine speaks with the converted files", async () => {
+        const { dir, fetched, asked, model, engines } = fake();
+
+        try {
+            await model.load();
+            expect(model.present()).toBe(true);
+            writeFileSync(join(dir, "LICENSE"), "lic");
+            expect(model.present()).toBe(false);
+            await model.load();
+            expect(fetched).toEqual([...files.map(({ path }) => path), "LICENSE"]);
+
+            const [first] = await Promise.all([model.speak(ask), model.speak({ ...ask, voice: "F1" })]);
+            expect(first.sampleRate).toBe(44_100);
+            expect(engines()).toBe(1);
+            expect(asked).toEqual([
+                { sid: 1, speed: 1.05, numSteps: 8, extra: { lang: "cs" } },
+                { sid: 0, speed: 1.05, numSteps: 8, extra: { lang: "cs" } },
+            ]);
+            const indexer = new Int32Array(new Uint8Array(readFileSync(join(dir, "unicode_indexer.bin"))).buffer);
+            expect([...indexer]).toEqual([7, 8, 9]);
+            const styles = new Uint8Array(readFileSync(join(dir, "voice.bin"))).buffer;
+            expect([...new BigInt64Array(styles, 0, 6)].map(Number)).toEqual([2, 1, 2, 2, 1, 1]);
+            expect([...new Float32Array(styles, 48)]).toEqual([1, 2, 4, 5, 3, 6]);
+            await expect(model.speak({ ...ask, voice: "X9" })).rejects.toThrow("no voice X9");
+            await expect(model.speak({ ...ask, language: "de" })).rejects.toThrow("not de");
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test("tools say does not find it: the voices are for media orders only", () => {
+        expect([...plugin("supertonic").capabilities]).toEqual([]);
+        expect(plugin("supertonic").media?.download?.present()).toBe(false);
     });
 });
