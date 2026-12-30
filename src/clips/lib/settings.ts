@@ -37,6 +37,19 @@ export async function setCleanChat(on: boolean): Promise<void> {
     await storage.setConfigValue("cleanChat", on);
 }
 
+/** Who writes down a whole recording that has no words: the person with a press, or the app. */
+export const WHOLE_STREAM = ["button", "by-itself"] as const;
+export type WholeStream = (typeof WHOLE_STREAM)[number];
+
+export async function wholeStreamWords(): Promise<WholeStream> {
+    const saved = await storage.getConfigValue<string>("words.wholeStream");
+    return WHOLE_STREAM.find((mode) => mode === saved) ?? "button";
+}
+
+export async function setWholeStreamWords(mode: WholeStream): Promise<void> {
+    await storage.setConfigValue("words.wholeStream", mode);
+}
+
 /** How loud every export comes out. The apps' level at first: a quiet post loses against the one beside it. */
 export async function exportLoudness(): Promise<ExportLoudness> {
     const saved = await storage.getConfigValue<string>("export.loudness");

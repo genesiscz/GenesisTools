@@ -2,7 +2,9 @@ import { RpcError } from "@genesiscz/utils/rpc/errors";
 import { appGateKey } from "@genesiscz/utils/security/keyring/app-gate";
 import { z } from "zod";
 import { buildActivity } from "../activity";
+import { askerOf, heldForLimit } from "../ai-uses";
 import { readCandidates } from "../candidates";
+import type { Actor } from "../decision";
 import { wordsNote } from "../reader/moments";
 import { planReading, type ReadMomentsInput, readMoments, wordsOfRecording } from "../reader/read-moments";
 import { shareOfWords } from "../reader/track";
@@ -18,7 +20,7 @@ import { type Changed, CLIPS_ERRORS, type Job } from "./protocol";
 /** What reaches the network and the model; a test passes a fake. */
 export interface ReadingDeps {
     words: typeof wordsOfRecording;
-    run(input: Omit<ReadMomentsInput, "door">): Promise<void>;
+    run(input: Omit<ReadMomentsInput, "door"> & { by: Actor }): Promise<void>;
     /** Whose plan it uses, or why nobody's. */
     account: typeof claudeNow;
     /** A person pressed the key once more after his "no", so GenesisTools may open its window again. */
@@ -27,9 +29,20 @@ export interface ReadingDeps {
 
 export const LIVE_READING: ReadingDeps = {
     words: wordsOfRecording,
-    async run(input) {
-        const { file } = await readMoments({ ...input, door: () => openTitleDoor() });
-        await buildActivity({ url: file.vod.url, signal: input.signal });
+    async run({ by, ...input }) {
+        const { vodId, track, signal } = input;
+        const door = () => {
+            const { inputTokens, outputTokens } = planReading(vodId, track);
+            return openTitleDoor({
+                use: "read",
+                about: `It reads the words of "${streamName(vodId)}" and chooses the moments.`,
+                counted: inputTokens + outputTokens,
+                asker: askerOf(by),
+                signal,
+            });
+        };
+        const { file } = await readMoments({ ...input, door });
+        await buildActivity({ url: file.vod.url, signal });
     },
     account: claudeNow,
     askAgain: () => appGateKey.askAgain(),
@@ -50,7 +63,7 @@ export function readHandlers({
     changed: (change: Changed) => void;
     reading: ReadingDeps;
 }) {
-    jobs.handle("recording.read", readParams, async ({ vodId }, { signal, progress }) => {
+    jobs.handle("recording.read", readParams, async ({ vodId }, { signal, progress, by }) => {
         const track = await reading.words(vodId, { signal });
 
         if (track.from === null) {
@@ -60,9 +73,9 @@ export function readHandlers({
         progress(0, "Asking GenesisTools for your Claude account");
 
         try {
-            await reading.run({ vodId, track, signal, onProgress: progress });
+            await reading.run({ vodId, track, signal, onProgress: progress, by });
         } catch (error) {
-            throw refusedByVault(error) ? new Error(NOT_ALLOWED, { cause: error }) : error;
+            throw refusedByVault(error) ? new Error(NOT_ALLOWED, { cause: error }) : heldForLimit(error, by);
         }
 
         changed({ what: "recording", id: vodId });

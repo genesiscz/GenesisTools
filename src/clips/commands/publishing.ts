@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { isInteractive, suggestCommand, suggestEnumFlag } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { refuseWithoutPerson } from "@genesiscz/utils/cli/person";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
@@ -25,6 +26,9 @@ import {
     setExportLoudness,
     setProfilesDir,
     setReadsByItself,
+    setWholeStreamWords,
+    WHOLE_STREAM,
+    wholeStreamWords,
 } from "../lib/settings";
 
 const SCOPES = ["mixed", "streamer", "client"] as const;
@@ -394,6 +398,7 @@ interface ConfigFlags {
     cleanChat?: string;
     exportLoudness?: ExportLoudness;
     reader?: string;
+    streamWords?: string | boolean;
     json?: boolean;
 }
 
@@ -413,6 +418,10 @@ function registerConfig(program: Command): void {
                 "apps: every export is as loud as the apps play a post (-14 LUFS); as-is: as it was rendered"
             ).choices(EXPORT_LOUDNESS)
         )
+        .option(
+            "--stream-words [mode]",
+            `who writes down a whole stream that has no words (${WHOLE_STREAM.join(", ")}); only a person changes it`
+        )
         .option("--json", "print as JSON")
         .action(async (flags: ConfigFlags) => {
             // Every value is checked before the first one is saved.
@@ -422,6 +431,21 @@ function registerConfig(program: Command): void {
 
             if (flags.reader !== undefined && flags.reader !== "on" && flags.reader !== "off") {
                 throw new Error("--reader takes on or off");
+            }
+
+            const streamWords = WHOLE_STREAM.find((mode) => mode === flags.streamWords);
+
+            if (flags.streamWords !== undefined) {
+                if (!streamWords) {
+                    const given = typeof flags.streamWords === "string" ? flags.streamWords : undefined;
+                    out.println(suggestEnumFlag("tools clips", "--stream-words", WHOLE_STREAM, { given }));
+                    process.exitCode = 1;
+                    return;
+                }
+
+                if (refuseWithoutPerson("Who writes down a whole stream")) {
+                    return;
+                }
             }
 
             if (flags.profilesDir) {
@@ -436,6 +460,10 @@ function registerConfig(program: Command): void {
                 await setExportLoudness(flags.exportLoudness);
             }
 
+            if (streamWords) {
+                await setWholeStreamWords(streamWords);
+            }
+
             if (flags.reader !== undefined) {
                 await setReadsByItself(flags.reader === "on");
             }
@@ -445,6 +473,7 @@ function registerConfig(program: Command): void {
                 cleanChat: await cleanChat(),
                 exportLoudness: await exportLoudness(),
                 reader: await readsByItself(),
+                streamWords: await wholeStreamWords(),
             };
 
             if (quiet(flags)) {
@@ -455,6 +484,9 @@ function registerConfig(program: Command): void {
             out.println(`profilesDir: ${settings.profilesDir ?? "not set (no programme rules are known)"}`);
             out.println(
                 `reader: ${settings.reader ? "on (Claude reads the words of each recording that clips are prepared from)" : `off (${toolCommand("clips read")} <recording> starts it)`}`
+            );
+            out.println(
+                `streamWords: ${settings.streamWords === "by-itself" ? "by-itself (the app writes down a stream that has no words)" : "button (a press on the page of the recording starts it)"}`
             );
             out.println(`cleanChat: ${settings.cleanChat ? "on (no swearing from chat on screen)" : "off"}`);
             out.println(

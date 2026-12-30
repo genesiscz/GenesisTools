@@ -64,6 +64,8 @@ export const JOB_KINDS = [
     "recording.measure",
     /** Claude reads its words. A cancelled one goes on with the next piece when it is asked for again. */
     "recording.read",
+    /** This Mac writes down the whole recording, part by part. A stopped one goes on with the next part. */
+    "recording.transcribe",
     "clip.cut",
     /** Makes a clip of a file or of the address of a clip. Its steps come as a job "prepare" of their own. */
     "clip.add",

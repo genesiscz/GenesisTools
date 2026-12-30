@@ -1,6 +1,7 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { formatTimecode } from "@genesiscz/utils/format";
+import { askerHere } from "../ai-uses";
 import { type Candidate, type CandidatesFile, readCandidates } from "../candidates";
 import { findCandidates } from "../find";
 import { resolveSource } from "../prepare/source";
@@ -122,6 +123,14 @@ export async function readFor(source: string, { signal: outer }: { signal?: Abor
         return { plan: plan.say, command: toolCommand(`clips read ${url} --yes`), read: null };
     }
 
-    await readMoments({ ...{ vodId, track, signal }, door: () => openTitleDoor() });
+    const door = () =>
+        openTitleDoor({
+            use: "read",
+            about: `It reads the words of "${url}" and chooses the moments.`,
+            counted: plan.inputTokens + plan.outputTokens,
+            asker: askerHere(),
+            signal,
+        });
+    await readMoments({ vodId, track, signal, door });
     return { plan: plan.say, command: null, read: await momentsOf(url, { signal: outer }) };
 }

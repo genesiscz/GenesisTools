@@ -577,6 +577,9 @@ describe("the clips service on its socket", () => {
         const near = { vodId: "twitch-1000001", fromSec: 10, toSec: 40 };
         expect(await call("recording.near", near)).toEqual({ sound: null, chat: null, loading: true });
         await expect(call("recording.near", { ...near, toSec: 700 })).rejects.toThrow("10 minutes");
+        expect(await call("recording.transcribe", { vodId: "twitch-1000001" })).toMatchObject({ status: "confirm" });
+        expect(await call("words.settings.set", { wholeStream: "button" })).toEqual({ wholeStream: "button" });
+        expect(await call("words.settings.get", {})).toEqual({ wholeStream: "button" });
         await expect(call("recording.signals", { vodId: "twitch-1000001" })).rejects.toThrow("Nobody measured");
         const long = await call("recording.measure", { vodId: "twitch-1000001", groups: ["voice", "faces"] });
         expect(long).toMatchObject({ job: null, plan: { say: "about 10 min and 700 MB to load" } });

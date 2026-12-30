@@ -15,6 +15,7 @@ import { isOpen, type SavedJob } from "./job-store";
 import type { JobQueue } from "./jobs";
 import type { Changed } from "./protocol";
 import { STOPPED_IN_THE_MIDDLE } from "./queue-rules";
+import { transcribeByItselfQuietly } from "./transcribe-handlers";
 
 const requestSchema = z.object({
     source: z.string().min(1),
@@ -158,6 +159,10 @@ export class PrepareRuns {
         const row = await ("words" in params
             ? prepareWords(params.words, options)
             : prepareClips(params.request, options));
+        if (row.sourceId && "request" in params) {
+            await transcribeByItselfQuietly(jobs, row.sourceId);
+        }
+
         return row.sourceId ? { vodId: row.sourceId } : null;
     }
 

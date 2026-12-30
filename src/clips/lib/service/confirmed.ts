@@ -21,6 +21,9 @@ const CONFIRMED_BY_PERSON: Partial<Record<ClipsMethod, (params: Record<string, u
     "prepare.words": (params) => params.confirmed === true,
     // It uses the plan of his Claude subscription.
     "recording.read": (params) => params.confirmed === true,
+    // It works his Mac for a long time, and the setting decides what the app does by itself.
+    "recording.transcribe": (params) => params.confirmed === true,
+    "words.settings.set": () => true,
     "post.forget": () => true,
     // Which names are one person is his word: it decides whose rules count for a post and whose streams are watched.
     "streamer.join": () => true,

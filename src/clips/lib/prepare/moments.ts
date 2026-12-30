@@ -9,7 +9,7 @@ import { readClip } from "../clip";
 import { clipIdFrom, savedClip } from "../cut";
 import { findCandidates } from "../find";
 import { soundLevels } from "../loudness";
-import { readMoments, wordsOfRecording } from "../reader/read-moments";
+import { planReading, readMoments, wordsOfRecording } from "../reader/read-moments";
 import { savedReading } from "../reader/reader";
 import { readsByItself } from "../settings";
 import { openTitleDoor } from "../titles-door";
@@ -53,7 +53,18 @@ async function readWords({ vod, words }: CandidatesFile, signal?: AbortSignal): 
             return false;
         }
 
-        await readMoments({ vodId: vod.id, track, door: () => openTitleDoor(), signal });
+        const door = () => {
+            const { inputTokens, outputTokens } = planReading(vod.id, track);
+            return openTitleDoor({
+                use: "read",
+                about: `It reads the words of "${vod.title}" and chooses the moments.`,
+                counted: inputTokens + outputTokens,
+                // A preparation, also in the night, waits for nobody.
+                asker: "background",
+                signal,
+            });
+        };
+        await readMoments({ vodId: vod.id, track, door, signal });
         return true;
     } catch (error) {
         signal?.throwIfAborted();

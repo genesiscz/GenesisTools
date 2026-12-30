@@ -1,5 +1,6 @@
 import { defineMethod } from "@genesiscz/utils/api-descriptor";
 import { z } from "zod";
+import { WHOLE_STREAM } from "../../../settings";
 import { shape } from "../../shape";
 
 /**
@@ -28,7 +29,23 @@ const written = z.object({
 
 const spans = z.array(z.object({ fromSec: z.number(), toSec: z.number(), text: z.string() }));
 
+const wordsSettings = z.object({ wholeStream: z.enum(WHOLE_STREAM) });
+
 export const wordsMethods = [
+    defineMethod({
+        name: "words.settings.get",
+        params: z.object({}).strict(),
+        result: wordsSettings,
+        doc: 'Who writes down a whole recording without words: "button", the person with a press, or "by-itself", the app when a recording is opened or prepared.',
+        effect: "read",
+    }),
+    defineMethod({
+        name: "words.settings.set",
+        params: wordsSettings.strict(),
+        result: wordsSettings,
+        doc: "Changes that setting. Only a person does.",
+        effect: "reversible",
+    }),
     defineMethod({
         name: "clip.words.loose",
         params: z.object({ clipId, pauseSec: z.number().min(0.2).max(10).optional() }).strict(),

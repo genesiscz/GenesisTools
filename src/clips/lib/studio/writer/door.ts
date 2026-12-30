@@ -1,20 +1,14 @@
 import { MODEL_ROLES } from "@genesiscz/utils/ai/catalog/roles";
-import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
+import { AiUseStopped } from "@genesiscz/utils/ai/consent/open";
+import type { Asker } from "@genesiscz/utils/ai/consent/types";
 import { callLLMStructured } from "@genesiscz/utils/ai/core/call";
-import { resolveAllowedTarget } from "@genesiscz/utils/ai/core/model-access";
 import { logger } from "@genesiscz/utils/logger";
 import { NoObjectGeneratedError } from "ai";
 import { z } from "zod";
+import { type ClipsUseDeps, openClipsUse } from "../../ai-uses";
 import { readJsonFile, writeJsonFile } from "../../json-file";
 import { clipsDir } from "../../paths";
-import {
-    atLowEffort,
-    onlyAnthropic,
-    refusalSentence,
-    savedTitleAccount,
-    TITLE_PROVIDER,
-    titleAccount,
-} from "../../titles-door";
+import { atLowEffort, onlyAnthropic, refusalSentence, TITLE_PROVIDER } from "../../titles-door";
 import { refusedByVault } from "../../vault-refused";
 import type { Maker } from "../types";
 
@@ -43,6 +37,8 @@ export interface Asked<S extends z.ZodType> {
 }
 
 export interface ModelDoor {
+    /** Ends the run with the account, which tells what was used. */
+    close?(): Promise<void>;
     model: string;
     account: string;
     ask<S extends z.ZodType>(asked: Asked<S>): Promise<{ object: z.output<S>; call: Call }>;
@@ -166,6 +162,10 @@ export function doorOver({
                         throw error;
                     }
 
+                    if (error instanceof AiUseStopped) {
+                        throw new NoModelAnswer(error.message, { cause: error });
+                    }
+
                     const sentence = refusalSentence(error);
                     log.warn({ error, step }, "model call failed");
                     throw sentence ? new NoModelAnswer(sentence, { cause: error }) : error;
@@ -175,50 +175,44 @@ export function doorOver({
     };
 }
 
-export async function openModelDoor(maker: Maker | null = null, vault: VaultGate = {}): Promise<ModelDoor> {
-    const store = await AiConfigStore.readOnly();
+export interface ModelAsk extends VaultGate, ClipsUseDeps {
+    /** One plain sentence about this piece of work, for the dialog. */
+    about: string;
+    asker: Asker;
+    signal?: AbortSignal;
+    onWait?: (say: string) => void;
+}
 
+/** Asks for the account first, when nobody said yes yet; the vault comes after it, with the first call. */
+export async function openModelDoor(maker: Maker | null, ask: ModelAsk): Promise<ModelDoor> {
     if (maker && maker.provider !== TITLE_PROVIDER) {
         throw new NoModelAnswer(
             `The series names the provider ${maker.provider}. The writer and the judge use a Claude subscription only.`
         );
     }
 
-    let target: Awaited<ReturnType<typeof resolveAllowedTarget>>;
-    let name: string;
+    let session: Awaited<ReturnType<typeof openClipsUse>>;
 
     try {
-        const account = titleAccount(store, { flag: maker?.accountId ?? null, setting: await savedTitleAccount() });
-        name = account.name;
-        target = await behindVault(
-            () =>
-                resolveAllowedTarget({
-                    access: "subscriptions",
-                    app: APP,
-                    account: account.id,
-                    model: WRITER_MODEL,
-                    store,
-                }),
-            vault
-        );
+        session = await openClipsUse({
+            use: "script",
+            about: ask.about,
+            counted: null,
+            asker: ask.asker,
+            account: maker?.accountId,
+            signal: ask.signal,
+            onWait: ask.onWait,
+            deps: ask.deps,
+            fetch: onlyAnthropic(fetch),
+        });
     } catch (error) {
-        if (error instanceof NoModelAnswer) {
-            throw error;
-        }
-
         throw new NoModelAnswer(`No Claude subscription account can be used: ${reasonOf(error)}`, { cause: error });
     }
 
-    if (target.plugin.id !== TITLE_PROVIDER) {
-        throw new NoModelAnswer(`The account resolves to ${target.plugin.id}, not to a Claude subscription.`);
-    }
-
-    const transport: Transport = async ({ system, prompt, schema, signal }) => {
-        const binding = await target.plugin.bind({ account: target.account, fetch: onlyAnthropic(fetch) });
-
-        try {
+    const transport: Transport = ({ system, prompt, schema, signal }) =>
+        session.call((resolved, usageTag) => {
             const language = (modelId: string) => {
-                const model = binding.language(modelId);
+                const model = resolved.binding.language(modelId);
 
                 if (typeof model === "string") {
                     throw new Error("The Claude binding gave no model");
@@ -226,9 +220,10 @@ export async function openModelDoor(maker: Maker | null = null, vault: VaultGate
 
                 return atLowEffort(model as Parameters<typeof atLowEffort>[0]);
             };
-            return await callLLMStructured({
-                model: { ...target, binding: { ...binding, language } },
+            return callLLMStructured({
+                model: { ...resolved, binding: { ...resolved.binding, language } },
                 app: APP,
+                usageTag,
                 systemPrompt: system,
                 userPrompt: prompt,
                 schema,
@@ -236,11 +231,15 @@ export async function openModelDoor(maker: Maker | null = null, vault: VaultGate
                 maxRetries: 0,
                 abortSignal: signal,
             });
-        } finally {
-            binding.dispose?.();
-        }
+        });
+    const door = doorOver({ model: WRITER_MODEL, account: "", transport, vault: ask });
+    return {
+        ...door,
+        get account() {
+            return session.account()?.name ?? "";
+        },
+        close: () => session.close().catch((error) => log.warn({ error }, "what was used could not be told")),
     };
-    return doorOver({ model: target.model.id, account: name, transport, vault });
 }
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));

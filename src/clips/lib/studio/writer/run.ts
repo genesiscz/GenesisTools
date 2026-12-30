@@ -1,3 +1,5 @@
+import type { Asker } from "@genesiscz/utils/ai/consent/types";
+import { askerHere } from "../../ai-uses";
 import { type LoadPage, loadPage } from "../sources";
 import { readVideo } from "../store";
 import { type ModelDoor, openModelDoor } from "./door";
@@ -27,21 +29,50 @@ export interface WriteOptions {
     brave?: boolean;
     /** A person at the terminal asks for the vault window again. */
     askVault?: boolean;
+    /** Who asks for the account. Without it: who started this process. */
+    asker?: Asker;
     signal?: AbortSignal;
     onStep?: (message: string) => void;
 }
 
-const modelFor = (
+interface Asking {
+    askVault?: boolean;
+    asker?: Asker;
+    signal?: AbortSignal;
+    onWait?: (say: string) => void;
+}
+
+const ABOUT = {
+    writer: (question: string) => `It writes the script of "${question}".`,
+    judge: (question: string) => `It checks each sentence of "${question}" against its pages.`,
+};
+
+function modelFor(
     deps: WriterDeps,
     videoId: string,
-    role: "writer" | "judge",
-    askAgain?: boolean
-): Promise<ModelDoor> => deps.openModel(readVideo(videoId).series.makers[role], { askAgain });
+    role: keyof typeof ABOUT,
+    { askVault, asker = askerHere(), signal, onWait }: Asking
+): Promise<ModelDoor> {
+    const video = readVideo(videoId);
+    return deps.openModel(video.series.makers[role], {
+        askAgain: askVault,
+        about: ABOUT[role](video.question),
+        asker,
+        signal,
+        onWait,
+    });
+}
 
 export async function writeVideo(options: WriteOptions, deps: WriterDeps = LIVE_WRITER): Promise<WriteAnswer> {
-    const { brave: withBrave = false, askVault, ...request } = options;
-    const door = await modelFor(deps, request.videoId, "writer", askVault);
-    return writeScript({ ...request, door, drivers: deps.drivers(withBrave), load: deps.loadPage });
+    const { brave: withBrave = false, askVault, asker, ...request } = options;
+    const { videoId, signal, onStep: onWait } = request;
+    const door = await modelFor(deps, videoId, "writer", { askVault, asker, signal, onWait });
+
+    try {
+        return await writeScript({ ...request, door, drivers: deps.drivers(withBrave), load: deps.loadPage });
+    } finally {
+        await door.close?.();
+    }
 }
 
 export async function judgeStudioVideo(
@@ -49,11 +80,18 @@ export async function judgeStudioVideo(
         videoId: string;
         again?: boolean;
         askVault?: boolean;
+        asker?: Asker;
         signal?: AbortSignal;
         onSentence?: (done: number, of: number) => void;
     },
     deps: WriterDeps = LIVE_WRITER
 ): Promise<JudgeAnswer> {
-    const { askVault, ...request } = options;
-    return judgeVideo({ ...request, door: await modelFor(deps, options.videoId, "judge", askVault) });
+    const { askVault, asker, ...request } = options;
+    const door = await modelFor(deps, options.videoId, "judge", { askVault, asker, signal: request.signal });
+
+    try {
+        return await judgeVideo({ ...request, door });
+    } finally {
+        await door.close?.();
+    }
 }

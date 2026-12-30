@@ -1,5 +1,15 @@
 {
     "methods": {
+        "recording.transcribe": {
+            "params": { "vodId": "twitch-1000001" },
+            "result": {
+                "status": "confirm",
+                "soundSec": 18000,
+                "workSec": 1729,
+                "say": "This Mac can write down what he says, for free, in about 28m 49s."
+            },
+            "otherResults": [{ "status": "present" }]
+        },
         "recording.read": {
             "params": {
                 "vodId": "youtube-abcdefghijk"

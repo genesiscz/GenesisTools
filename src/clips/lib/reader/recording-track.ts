@@ -6,6 +6,7 @@ import { loadEntries } from "../archive";
 import { readJsonFile } from "../json-file";
 import { clipsDir } from "../paths";
 import { transcribeWork } from "../prepare/words";
+import { wholeStreamWords } from "../settings";
 import { type SourceSite, youtubeVideoId } from "../sites";
 import { captionFile, downloadCaptions, ownSubtitles } from "../youtube";
 import { type Mark, markOf, parseTrack, type TrackLine } from "./track";
@@ -160,14 +161,21 @@ export function savedTrack(vod: ReadVod): RecordingTrack | null {
     return savedTranscript(vod) ?? (twins ? trackOfTwins(twins) : null);
 }
 
-export function noTrack({ durationSec }: Pick<ReadVod, "durationSec">): NoTrack {
+export function noTrack(
+    { durationSec }: Pick<ReadVod, "durationSec">,
+    { byItself = false }: { byItself?: boolean } = {}
+): NoTrack {
     const workSec = transcribeWork(durationSec);
     const length = (sec: number) => formatDuration(sec, "s", "hms");
     return {
         from: null,
         soundSec: Math.round(durationSec),
         workSec,
-        say: `This recording has no words. A transcription of its ${length(durationSec)} takes about ${length(workSec)} on this Mac, and it never starts by itself.`,
+        say: `This recording has no words. A transcription of its ${length(durationSec)} takes about ${length(workSec)} on this Mac, and ${
+            byItself
+                ? "with your setting the app starts it by itself when the recording is opened or prepared."
+                : "it never starts by itself."
+        }`,
     };
 }
 
@@ -183,8 +191,12 @@ export async function trackOf(
         signal,
     }: { levels?: () => Promise<readonly number[] | null>; named?: TwinSearch["named"]; signal?: AbortSignal } = {}
 ): Promise<RecordingTrack | NoTrack> {
+    // Only a Twitch or Kick recording is written down by itself.
+    const none = async () =>
+        noTrack(vod, { byItself: vod.site !== "youtube" && (await wholeStreamWords()) === "by-itself" });
+
     if (vod.site === "youtube") {
-        return (await youtubeTrack(vod.url, vod.id, signal)) ?? savedTranscript(vod) ?? noTrack(vod);
+        return (await youtubeTrack(vod.url, vod.id, signal)) ?? savedTranscript(vod) ?? (await none());
     }
 
     const known = savedTranscript(vod);
@@ -196,7 +208,7 @@ export async function trackOf(
     const heard = await levels?.();
 
     if (!heard) {
-        return savedTrack(vod) ?? noTrack(vod);
+        return savedTrack(vod) ?? (await none());
     }
 
     const twins = await findTwins({ vod, levels: heard, named, signal });
@@ -207,5 +219,5 @@ export async function trackOf(
         }
     }
 
-    return trackOfTwins(twins) ?? noTrack(vod);
+    return trackOfTwins(twins) ?? (await none());
 }

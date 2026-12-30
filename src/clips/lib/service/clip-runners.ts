@@ -1,6 +1,7 @@
 import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import { buildActivity } from "../activity";
+import { askerOf, heldForLimit } from "../ai-uses";
 import { AUDIENCES } from "../audience/levels";
 import type { Clip } from "../clip";
 import { lastChangeOf } from "../clip-exports";
@@ -29,9 +30,11 @@ import type { JobQueue } from "./jobs";
 import { hasWords } from "./overview";
 import type { Changed } from "./protocol";
 import { assertMayWait, type WaitingChange, waitingChange } from "./scan-first";
+import { transcribeByItselfQuietly } from "./transcribe-handlers";
 
 const { log } = logger.scoped("clips-service");
 const clipId = z.string().min(1);
+const NOTE_WORDS = { cards: "words to explain", voice: "an inner voice", claims: "the claims to check" } as const;
 
 /**
  * The work behind each kind of clip job. It gets only what the job file holds, and reads the clip when it starts: a job
@@ -70,6 +73,11 @@ export function registerClipRunners({
         const { vod } = await buildActivity({ url, signal });
         changed({ what: "recording", id: vod.id });
         addChat(jobs, vod.id, by);
+
+        if (by.kind === "person") {
+            await transcribeByItselfQuietly(jobs, vod.id);
+        }
+
         return { vodId: vod.id };
     });
     const chatSchema = z.object({ url: z.string(), fromSec: z.number().optional(), toSec: z.number().optional() });
@@ -163,10 +171,20 @@ export function registerClipRunners({
         return told(id);
     });
     const titlesSchema = z.object({ clipId, again: z.boolean().optional() });
-    jobs.handle("clip.titles", titlesSchema, async ({ clipId: id, again }, { signal }) => {
+    jobs.handle("clip.titles", titlesSchema, async ({ clipId: id, again }, { signal, by }) => {
         const clip = clipOf(id);
         const { durationSec, movie } = clip;
-        await makeTitles({ movie, clip, durationSec, again, door: deps.titleDoor, signal });
+        const door = () =>
+            deps.titleDoor({
+                use: "titles",
+                about: `It writes three hooks and a title for "${clip.title}".`,
+                counted: null,
+                asker: askerOf(by),
+                signal,
+            });
+        await makeTitles({ movie, clip, durationSec, again, door, signal }).catch((error) => {
+            throw heldForLimit(error, by);
+        });
         await followMove(clip, [titlesPathFor(movie)]);
         return { ...told(id), path: titlesPathFor(movie) };
     });
@@ -187,11 +205,21 @@ export function registerClipRunners({
     jobs.handle(
         "clip.notes",
         z.object({ clipId, kind: z.enum(NOTE_KINDS) }),
-        async ({ clipId: id, kind }, { signal }) => {
+        async ({ clipId: id, kind }, { signal, by }) => {
             const clip = clipOf(id);
             const { movie, durationSec } = clip;
             const viewers = viewersOf(clip.source.chat);
-            await askNotes({ kind, movie, clip, durationSec, viewers, door: deps.titleDoor, signal });
+            const door = () =>
+                deps.titleDoor({
+                    use: "notes",
+                    about: `It asks for ${NOTE_WORDS[kind]} for "${clip.title}".`,
+                    counted: null,
+                    asker: askerOf(by),
+                    signal,
+                });
+            await askNotes({ kind, movie, clip, durationSec, viewers, door, signal }).catch((error) => {
+                throw heldForLimit(error, by);
+            });
             await followMove(clip, [notesPathFor(movie)]);
             await askedAgain(movie);
             return told(id);

@@ -2,20 +2,21 @@ import { MODEL_ROLES } from "@genesiscz/utils/ai/catalog/roles";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
 import { callLLMStructured } from "@genesiscz/utils/ai/core/call";
-import { resolveAllowedTarget } from "@genesiscz/utils/ai/core/model-access";
 import { fromTaskDefault } from "@genesiscz/utils/ai/core/resolve";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { aiAccountsListCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
 import { logger } from "@genesiscz/utils/logger";
-import { Storage } from "@genesiscz/utils/storage/storage";
 import { APICallError, defaultSettingsMiddleware, NoObjectGeneratedError, RetryError, wrapLanguageModel } from "ai";
+import { type ClipsAsk, openClipsUse, saveClipsAccount, savedTitleAccount } from "./ai-uses";
 import { BadAnswerError, type TitleDoor } from "./titles";
+
+export { savedTitleAccount };
 
 const { log } = logger.scoped("clips-titles");
 
 /**
- * The only door to a model for clips titles (the owner's decision D4): Claude Sonnet 5.6 at low effort, through one
- * Claude subscription account. There is no second account, provider or API key to fall back to.
+ * The only door to a model for clips texts (the owner's decision D4): Claude Sonnet 5.6 at low effort, through a
+ * Claude subscription that the person allowed for this kind of work. There is no API key to fall back to.
  */
 export const TITLE_PROVIDER = "anthropic-sub";
 export const TITLE_EFFORT = "low";
@@ -25,16 +26,9 @@ const API_HOST = "api.anthropic.com";
 /** Thinking is counted in it too; the answer itself is a few hundred tokens. */
 const MAX_OUTPUT_TOKENS = 4_000;
 
-const storage = new Storage(APP);
-
-export async function savedTitleAccount(): Promise<string | null> {
-    return (await storage.getConfigValue<string>("titlesAccount")) ?? null;
-}
-
 export async function saveTitleAccount(account: string): Promise<void> {
     const store = await AiConfigStore.readOnly();
-    subscriptionAccount(store, account, "--save-account");
-    await storage.setConfigValue("titlesAccount", account);
+    await saveClipsAccount(subscriptionAccount(store, account, "--save-account").id);
 }
 
 const nameOne = () =>
@@ -124,48 +118,48 @@ export function refusalSentence(error: unknown): string | null {
     return status === undefined ? null : `The model call failed (HTTP ${status}).`;
 }
 
-export async function openTitleDoor(options: { account?: string | null } = {}): Promise<TitleDoor> {
-    const store = await AiConfigStore.readOnly();
-    const account = titleAccount(store, { flag: options.account, setting: await savedTitleAccount() });
-    const target = await resolveAllowedTarget({
-        access: "subscriptions",
-        app: APP,
-        account: account.id,
+export type TitleAsk = Omit<ClipsAsk, "fetch">;
+
+/** The account that a flag names, by id or name, checked to be a Claude subscription. */
+async function namedAccount(flag: string): Promise<string> {
+    return subscriptionAccount(await AiConfigStore.readOnly(), flag, "--account").id;
+}
+
+/** Asks for the account first, when nobody said yes yet. Each question to the model goes through the accounts of the yes. */
+export async function openTitleDoor(ask: TitleAsk): Promise<TitleDoor> {
+    const account = ask.account ? await namedAccount(ask.account) : null;
+    const session = await openClipsUse({ ...ask, account, fetch: onlyAnthropic(fetch) });
+    const door: TitleDoor = {
+        provider: TITLE_PROVIDER,
         model: TITLE_MODEL,
-        store,
-    });
-
-    if (target.plugin.id !== TITLE_PROVIDER) {
-        throw new Error(`Titles use a Claude subscription only, and the account resolves to ${target.plugin.id}.`);
-    }
-
-    return {
-        provider: target.plugin.id,
-        model: target.model.id,
         effort: TITLE_EFFORT,
+        close: () => session.close().catch((error) => log.warn({ error }, "what was used could not be told")),
         async ask({ system, prompt, schema, signal }) {
-            const binding = await target.plugin.bind({ account: target.account, fetch: onlyAnthropic(fetch) });
-
             try {
-                const language = (modelId: string) => {
-                    const model = binding.language(modelId);
+                // The call lets the provider's error through as it is: the session needs it to try the next account.
+                const reply = await session.call((resolved, usageTag) => {
+                    door.model = resolved.model.id;
+                    const language = (modelId: string) => {
+                        const model = resolved.binding.language(modelId);
 
-                    if (typeof model === "string") {
-                        throw new Error("The Claude binding gave no model");
-                    }
+                        if (typeof model === "string") {
+                            throw new Error("The Claude binding gave no model");
+                        }
 
-                    return atLowEffort(model as Parameters<typeof atLowEffort>[0]);
-                };
-                const reply = await callLLMStructured({
-                    model: { ...target, binding: { ...binding, language } },
-                    app: APP,
-                    systemPrompt: system,
-                    userPrompt: prompt,
-                    schema,
-                    maxTokens: MAX_OUTPUT_TOKENS,
-                    // A full account answers 429 for hours, and there is no other one to try.
-                    maxRetries: 0,
-                    abortSignal: signal,
+                        return atLowEffort(model as Parameters<typeof atLowEffort>[0]);
+                    };
+                    return callLLMStructured({
+                        model: { ...resolved, binding: { ...resolved.binding, language } },
+                        app: APP,
+                        usageTag,
+                        systemPrompt: system,
+                        userPrompt: prompt,
+                        schema,
+                        maxTokens: MAX_OUTPUT_TOKENS,
+                        // A full account answers 429 for hours; the session goes to the next one instead.
+                        maxRetries: 0,
+                        abortSignal: signal,
+                    });
                 });
                 return { object: reply.object, costUsd: reply.costUsd ?? null };
             } catch (error) {
@@ -176,9 +170,8 @@ export async function openTitleDoor(options: { account?: string | null } = {}): 
                 const sentence = refusalSentence(error);
                 log.warn({ error, sentence }, "the titles call failed");
                 throw sentence ? new Error(sentence, { cause: error }) : error;
-            } finally {
-                binding.dispose?.();
             }
         },
     };
+    return door;
 }

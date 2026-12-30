@@ -41,6 +41,8 @@ export type TitlesFile = z.infer<typeof titlesSchema>;
 
 /** The one way to a model. The real one is `titles-door.ts`; a test passes its own. */
 export interface TitleDoor {
+    /** Ends the run with the account, which tells what was used. Whoever opened the door calls it. */
+    close?(): Promise<void>;
     provider: string;
     model: string;
     effort: string;
@@ -251,41 +253,50 @@ export async function makeTitles(input: MakeTitlesInput): Promise<{ file: Titles
     const system = systemPrompt(input.clip?.language ?? null);
     const prompt = userPrompt({ streamer, reasons: reasonsOf(input.clip?.candidateId ?? null).map(clean), lines });
     const door = await input.door();
-    const started = performance.now();
-    const answers: Asked[] = [await askOnce(door, system, prompt, input.signal)];
-    let checked = answers[0].answer ? checkAnswer(answers[0].answer, context) : null;
 
-    if (!checked || checked.leftOut.length > 0) {
-        const failed = checked?.leftOut.map((item) => `- "${item.text}" ${item.why}`) ?? [`- ${answers[0].problem}`];
-        const retry = [prompt, "", "Your last answer had these faults. Answer all of it again:", ...failed].join("\n");
-        answers.push(await askOnce(door, system, retry, input.signal));
-        const second = answers[1].answer ? checkAnswer(answers[1].answer, context) : null;
+    try {
+        const started = performance.now();
+        const answers: Asked[] = [await askOnce(door, system, prompt, input.signal)];
+        let checked = answers[0].answer ? checkAnswer(answers[0].answer, context) : null;
 
-        if (second) {
-            const hooks = [...second.hooks, ...(checked?.hooks ?? [])]
-                .filter((hook, index, all) => all.findIndex((other) => other.text === hook.text) === index)
-                .slice(0, HOOK_COUNT);
-            checked = { hooks, title: second.title ?? checked?.title ?? null, leftOut: second.leftOut };
+        if (!checked || checked.leftOut.length > 0) {
+            const failed = checked?.leftOut.map((item) => `- "${item.text}" ${item.why}`) ?? [
+                `- ${answers[0].problem}`,
+            ];
+            const retry = [prompt, "", "Your last answer had these faults. Answer all of it again:", ...failed].join(
+                "\n"
+            );
+            answers.push(await askOnce(door, system, retry, input.signal));
+            const second = answers[1].answer ? checkAnswer(answers[1].answer, context) : null;
+
+            if (second) {
+                const hooks = [...second.hooks, ...(checked?.hooks ?? [])]
+                    .filter((hook, index, all) => all.findIndex((other) => other.text === hook.text) === index)
+                    .slice(0, HOOK_COUNT);
+                checked = { hooks, title: second.title ?? checked?.title ?? null, leftOut: second.leftOut };
+            }
         }
-    }
 
-    if (!checked || (checked.hooks.length === 0 && !checked.title)) {
-        const why = checked?.leftOut[0]?.why ?? answers.at(-1)?.problem ?? "no part of it holds";
-        throw new Error(`The model gave no usable answer in two tries (${why}). Nothing was saved.`);
-    }
+        if (!checked || (checked.hooks.length === 0 && !checked.title)) {
+            const why = checked?.leftOut[0]?.why ?? answers.at(-1)?.problem ?? "no part of it holds";
+            throw new Error(`The model gave no usable answer in two tries (${why}). Nothing was saved.`);
+        }
 
-    const costs = answers.map((answer) => answer.costUsd);
-    const file = writeJsonFile(titlesPathFor(input.movie), titlesSchema, {
-        version: 1,
-        movie: input.movie,
-        model: door.model,
-        provider: door.provider,
-        effort: door.effort,
-        askedAt: new Date().toISOString(),
-        calls: answers.length,
-        durationMs: Math.round(performance.now() - started),
-        costUsd: costs.every((cost) => cost !== null) ? costs.reduce((sum, cost) => sum + cost, 0) : null,
-        ...checked,
-    });
-    return { file, saved: false };
+        const costs = answers.map((answer) => answer.costUsd);
+        const file = writeJsonFile(titlesPathFor(input.movie), titlesSchema, {
+            version: 1,
+            movie: input.movie,
+            model: door.model,
+            provider: door.provider,
+            effort: door.effort,
+            askedAt: new Date().toISOString(),
+            calls: answers.length,
+            durationMs: Math.round(performance.now() - started),
+            costUsd: costs.every((cost) => cost !== null) ? costs.reduce((sum, cost) => sum + cost, 0) : null,
+            ...checked,
+        });
+        return { file, saved: false };
+    } finally {
+        await door.close?.();
+    }
 }

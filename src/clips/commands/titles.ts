@@ -1,8 +1,11 @@
+import { basename } from "node:path";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
+import { refuseWithoutPerson } from "@genesiscz/utils/cli/person";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
+import { askerHere } from "../lib/ai-uses";
 import { CLIP_PLATFORMS, readChannels } from "../lib/channels";
 import { clipOfMovie, readClip } from "../lib/clip";
 import { movieOf } from "../lib/clip-proposals";
@@ -67,6 +70,11 @@ export function registerTitleCommands(program: Command): void {
         .option("--json", "print as JSON")
         .action(async (value: string | undefined, flags: TitleFlags) => {
             if (flags.saveAccount) {
+                // It is the person's word about which account clips may use.
+                if (refuseWithoutPerson("Saving the account for clips")) {
+                    return;
+                }
+
                 await saveTitleAccount(flags.saveAccount);
                 out.println("Saved the account for clips titles.");
 
@@ -88,7 +96,16 @@ export function registerTitleCommands(program: Command): void {
                         clip,
                         durationSec: durationOf(movie, clip?.durationSec),
                         again: flags.again,
-                        door: () => openTitleDoor({ account: flags.account }),
+                        door: () =>
+                            openTitleDoor({
+                                use: "titles",
+                                about: `It writes three hooks and a title for "${clip?.title ?? basename(movie)}".`,
+                                counted: null,
+                                asker: askerHere(),
+                                account: flags.account,
+                                signal,
+                                onWait: (say) => out.log.info(say),
+                            }),
                         signal,
                     }),
                 { handleTermination: true }
