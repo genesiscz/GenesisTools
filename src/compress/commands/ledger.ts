@@ -244,7 +244,7 @@ async function runDaily(options: { dryRun?: boolean; json?: boolean }): Promise<
  * when the agents-objects step failed or found another pass holding its lock, in the JSON form too: a script reads
  * the status, not the text.
  */
-export function reportDailyPass({ compression, objectStore }: DailyPassReport, json: boolean): void {
+export function reportDailyPass({ compression, objectStore, metricsKeep }: DailyPassReport, json: boolean): void {
     const summary = compression.map(({ target, report }) => ({
         target: target.name,
         compressed: report.compressed.length,
@@ -253,12 +253,19 @@ export function reportDailyPass({ compression, objectStore }: DailyPassReport, j
         failed: report.failed,
     }));
 
-    if (summary.some((item) => item.failed.length > 0) || !objectStore || objectStore.skipped === "locked") {
+    const keepFailed = (metricsKeep?.failed.length ?? 0) > 0;
+
+    if (
+        summary.some((item) => item.failed.length > 0) ||
+        !objectStore ||
+        objectStore.skipped === "locked" ||
+        keepFailed
+    ) {
         process.exitCode = 1;
     }
 
     if (json) {
-        out.result({ targets: summary, objectStore });
+        out.result({ targets: summary, objectStore, metricsKeep: metricsKeep ?? null });
         return;
     }
 
@@ -269,6 +276,12 @@ export function reportDailyPass({ compression, objectStore }: DailyPassReport, j
     }
 
     out.println(`${pc.bold("agents-objects")}: ${objectStore ? summaryLine(objectStore) : "failed, see the day log"}`);
+
+    if (metricsKeep) {
+        out.println(
+            `${pc.bold("metrics-keep")}: ${metricsKeep.moved.toLocaleString("en-US")} single events moved into daily totals, ${metricsKeep.failed.length} failed`
+        );
+    }
 }
 
 export function registerLedgerCommands(program: Command): void {
