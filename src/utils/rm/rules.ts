@@ -128,7 +128,12 @@ export interface RmRuleContext {
     scratchRoots: readonly string[];
     /** The pending request whose aside folder the target is, holds, or sits in; null when none. */
     asidePending: (target: RmTarget) => string | null;
-    git: (target: RmTarget) => RmGitFacts;
+    git: (target: RmTarget, outsideRepos?: Set<string>) => RmGitFacts;
+    /**
+     * Set while one pass judges every target of a request (`ruleCoverage`), and never for a run or for the check after an
+     * approval, which ask git each time.
+     */
+    pass?: RmRulePass;
     nestedRepos: (target: RmTarget) => string[];
     /** The temp roots the tmp-small rule covers, resolved (`/private/tmp`, the per-user temp folder). */
     tempRoots: readonly string[];
@@ -138,6 +143,15 @@ export interface RmRuleContext {
     scratchLive: (session: string, dir: string) => boolean;
     /** Commands a reason may name, passed in by the GenesisTools caller (`src/utils/genesis-tools/tools/hints.ts`). */
     hints?: RmRuleHints;
+}
+
+/** What the targets of one pass share. */
+export interface RmRulePass {
+    /**
+     * The folders of which git said that they lie in no repository. A pass over a request of 8,159 files in one folder
+     * asked git 8,159 times, every five minutes: 1.5 million processes in a day (2026-12-30).
+     */
+    outsideRepos: Set<string>;
 }
 
 /** One Bash command of the session that the change log says wrote a path. */
@@ -965,7 +979,7 @@ export function recheckAfterWait(
 export function evaluateTarget(target: RmTarget, ctx: RmRuleContext): RmVerdict {
     let facts: RmGitFacts | undefined;
     const git = (): RmGitFacts => {
-        facts ??= target.kind === "missing" ? NO_GIT : ctx.git(target);
+        facts ??= target.kind === "missing" ? NO_GIT : ctx.git(target, ctx.pass?.outsideRepos);
         return facts;
     };
     let nested: string[] | undefined;
@@ -985,7 +999,11 @@ export function evaluateTarget(target: RmTarget, ctx: RmRuleContext): RmVerdict 
         const verdict = rule.evaluate(target, once, git);
 
         if (verdict) {
-            logger.debug({ path: target.path, rule: verdict.rule, kind: verdict.kind }, "rm: verdict");
+            // A pass over a request says it once for all targets: one line per target was 388 MB of a day's log.
+            if (!ctx.pass) {
+                logger.debug({ path: target.path, rule: verdict.rule, kind: verdict.kind }, "rm: verdict");
+            }
+
             return verdict.kind === "ask"
                 ? { ...verdict, unsaved: holdsUnsavedWork(verdict, target, once, git) }
                 : verdict;
@@ -1036,8 +1054,11 @@ function countZ(output: string): number {
     return output.split("\0").filter(Boolean).length;
 }
 
-/** What git knows about a target: the work tree around it, its tracked and untracked files, unsaved clone work. */
-export function probeGit(target: RmTarget): RmGitFacts {
+/**
+ * What git knows about a target: the work tree around it, its tracked and untracked files, unsaved clone work. A folder in
+ * `outsideRepos` is not asked about again; one that git calls no repository is added to it.
+ */
+export function probeGit(target: RmTarget, outsideRepos?: Set<string>): RmGitFacts {
     const facts: RmGitFacts = { ...NO_GIT };
     const dotGit = join(target.path, ".git");
     const isRepoRoot = target.kind === "dir" && existsSync(dotGit);
@@ -1054,7 +1075,16 @@ export function probeGit(target: RmTarget): RmGitFacts {
     }
 
     const around = target.kind === "dir" && !isRepoRoot ? target.path : dirname(target.path);
+
+    if (outsideRepos?.has(around)) {
+        return facts;
+    }
+
     const root = git(around, ["rev-parse", "--show-toplevel"]);
+
+    if (root === null) {
+        outsideRepos?.add(around);
+    }
 
     if (root === NO_ANSWER) {
         facts.unanswered = true;
