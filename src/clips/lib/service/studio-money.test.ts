@@ -16,6 +16,7 @@ import { setScript } from "../studio/script";
 import { wordsKey } from "../studio/spoken";
 import { newVideo, readVideo } from "../studio/store";
 import { sentence, toneFile, yesTo } from "../studio/test-video";
+import { FolderWatch } from "./folder-watch";
 import type { ClipsMethod } from "./protocol";
 import { type ClipsService, startClipsService } from "./service";
 import { asWindow, quietClock, quietMac } from "./test-service";
@@ -270,6 +271,18 @@ describe("money and the scripts of the Studio", () => {
         }));
         await stop();
         expect(isWatched).toBe(false);
+    });
+
+    test("a system that never lets go of the folder does not hold the end of the service", async () => {
+        const watch = new FolderWatch(
+            () => {},
+            async () => ({ unsubscribe: () => new Promise<void>(() => {}) }),
+            10
+        );
+        await watch.start();
+        expect(await Promise.race([watch.stop().then(() => "ended"), Bun.sleep(2_000).then(() => "held")])).toBe(
+            "ended"
+        );
     });
 
     test("only a person may call a recording his own voice", async () => {
