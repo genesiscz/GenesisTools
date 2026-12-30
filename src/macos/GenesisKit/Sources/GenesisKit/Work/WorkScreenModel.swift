@@ -1037,6 +1037,17 @@ public final class WorkScreenModel: ObservableObject {
         return writes
     }
 
+    /// The write of a tag edit. The controls show the edit already, so another write of the item delays it and does not
+    /// refuse it. `project` is the item's, because the screen can show another item when the turn comes.
+    func writeTags(ref: String, tags: [String], project: String?) async -> Bool {
+        guard await awaitTurn(ref) else {
+            noticeStack.push(.init(text: "The tags of \(ref) were not saved: another change of it still runs",
+                                   tone: .error))
+            return false
+        }
+        return await write(.setTags(ref: ref, tags: tags), history: nil, in: project)
+    }
+
     /// Closes `request` only while it is still the open menu.
     public func closeMenu(_ request: WorkMenuRequest?) {
         if let request, menu == request {
@@ -1457,9 +1468,10 @@ public final class WorkScreenModel: ObservableObject {
     private enum MoveHistory { case undo, redo }
 
     private func write(_ action: WorkScreenAction, history: MoveHistory?, inverse: WorkScreenAction? = nil,
-                       retry: WorkMoveStep? = nil) async -> Bool {
+                       retry: WorkMoveStep? = nil, in owner: String? = nil) async -> Bool {
         let project: String?
-        if case let .create(newItem) = action { project = newItem.project }
+        if let owner { project = owner }
+        else if case let .create(newItem) = action { project = newItem.project }
         else { project = itemRef == action.ref ? (itemDetail?.item.project ?? self.project) : self.project }
         guard let project, !action.refs.contains(where: pending.contains) else { return false }
         let item = rowInfo(for: action.ref)

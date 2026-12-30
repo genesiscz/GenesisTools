@@ -913,27 +913,40 @@ public struct WorkItemsView: View, Equatable {
             .liveRow(selected: selected)
         }
 
-        /// A narrow leaf row puts its marks and facts under the title; every other row has them in columns or beside it.
+        /// A narrow leaf row has no severity and ref columns. Its marks and facts go under the title, or stay on the
+        /// title's line when rows are one line. Every other row has them in columns or beside it.
         private var stacked: Bool { compact && selectable && summary == nil }
 
         @ViewBuilder private func label(_ worker: WorkSessionFace?) -> some View {
-            if stacked {
+            if stacked, oneLine {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    stateGlyph(value.state).frameProbe("work.row.state.\(value.ref)")
+                    typeMark
+                    // The facts keep the title's line and give way by their parts; the title cuts its tail.
+                    WorkRowLine(spacing: 8) {
+                        HStack(spacing: 6) {
+                            stackedTitle.layoutPriority(1)
+                            titleMarks
+                        }
+                        facts(worker).frameProbe("work.row.facts.\(value.ref)")
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .contentShape(Rectangle())
+            } else if stacked {
                 VStack(alignment: .leading, spacing: 3) {
                     // The state and the type stay before the title on its first line; the title wraps only when it
                     // is long. The marks and the facts take the line under it, when the row has any.
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         stateGlyph(value.state).frameProbe("work.row.state.\(value.ref)")
                         typeMark
-                        Text(verbatim: value.title).font(.system(size: 12)).lineLimit(oneLine ? 1 : 3)
-                            .help(value.title)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .frameProbe("work.row.title.\(value.ref)")
+                        stackedTitle.frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if hasMarksOrFacts(worker) {
                         HStack(spacing: 6) {
                             titleMarks
                             Spacer(minLength: 4)
-                            facts(worker)
+                            facts(worker).frameProbe("work.row.facts.\(value.ref)")
                         }
                     }
                 }
@@ -973,6 +986,13 @@ public struct WorkItemsView: View, Equatable {
                 .frame(maxWidth: .infinity, minHeight: oneLine ? 28 : 26, alignment: .leading)
                 .contentShape(Rectangle())
             }
+        }
+
+        /// The title of a narrow leaf row.
+        private var stackedTitle: some View {
+            Text(verbatim: value.title).font(.system(size: 12)).lineLimit(oneLine ? 1 : 3)
+                .help(value.title)
+                .frameProbe("work.row.title.\(value.ref)")
         }
 
         /// The ref's column on a one-line row: a whole "w_ucx2q532" in the mono face.

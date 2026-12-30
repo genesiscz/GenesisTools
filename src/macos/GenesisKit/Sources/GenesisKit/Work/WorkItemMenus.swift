@@ -197,7 +197,9 @@ struct WorkTagMenu: View {
         WorkTagPicker(tags: writes.shown ?? own,
                       options: { [project = item.project] in try await model.tagOptions($0, project: project) },
                       change: { next in
-                          writes.save(next) { await model.write(.setTags(ref: item.id, tags: derived + $0)) }
+                          writes.save(next) {
+                              await model.writeTags(ref: item.id, tags: derived + $0, project: item.project)
+                          }
                       },
                       close: { model.closeMenu() })
             .onAppear { writes.itemRead(own) }
@@ -463,7 +465,8 @@ struct WorkWorkerMenu: View {
 
     private var choices: [WorkMenuChoice] {
         let assignee = item.assignee
-        let active = item.state == "active"
+        // `item` is the model's open item, so its links say whether a handoff holds the claim.
+        let releases = model.itemDetail?.offersRelease == true
         let busy = model.pending.contains(item.id)
         let me = WorkMenuChoice(id: "me", label: "Me", hint: "claims it", symbol: "person.crop.circle.badge.checkmark",
                                 refusal: mine?.refusal, disabled: busy || mine == nil) {
@@ -476,11 +479,11 @@ struct WorkWorkerMenu: View {
                 finish([.edit(ref: item.id, edit: WorkItemEdit(assignee: .set(session.sessionId)))])
             }
         }
-        let nobody = WorkMenuChoice(id: "nobody", label: "Nobody", hint: active ? "releases it" : "clears the assignee",
+        let nobody = WorkMenuChoice(id: "nobody", label: "Nobody", hint: releases ? "releases it" : "clears the assignee",
                                     symbol: "person.slash",
-                                    refusal: !active && assignee == nil ? "Nobody holds it now." : nil,
+                                    refusal: !releases && assignee == nil ? "Nobody holds it now." : nil,
                                     disabled: busy) {
-            finish((active ? [.release(ref: item.id)] : [])
+            finish((releases ? [.release(ref: item.id)] : [])
                 + (assignee == nil ? [] : [.edit(ref: item.id, edit: WorkItemEdit(assignee: .clear))]))
         }
         return [me] + sessions + [nobody]

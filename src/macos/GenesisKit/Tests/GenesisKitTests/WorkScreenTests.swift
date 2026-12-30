@@ -1395,6 +1395,43 @@ final class WorkScreenTests: XCTestCase {
         XCTAssertLessThan(title.height, 22, "a short title keeps to one line at 300 pt: \(title)")
     }
 
+    /// A narrow row keeps its due day on the title's line while rows are one line, and puts it under the title else.
+    func testANarrowRowKeepsItsFactsOnTheTitleLineWhileRowsAreOneLine() async throws {
+        let row = WorkRowValue(ref: "w_due00001", state: "open", type: "bug", title: "Fix it", due: "2026-12-18")
+        let snapshot = WorkSnapshotValue(project: "App", containers: [
+            WorkContainerValue(ref: "h_due00001", type: "handoff", state: "active", title: "Receipts", open: 1, total: 1,
+                               members: [row]),
+        ], triage: [])
+        let suite = "genesiskit-tests-work-narrow-due-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = WorkOutlinePreferences(store: defaults)
+        preferences.dragToMove = false
+        FrameProbe.enabled = true
+        defer { FrameProbe.enabled = false; FrameProbe.reset() }
+        for oneLine in [true, false] {
+            preferences.oneLineRows = oneLine
+            FrameProbe.reset()
+            let size = NSSize(width: 400, height: 500)
+            let view = WorkItemsView(snapshot: snapshot,
+                                     projection: WorkItemsProjection(snapshot: snapshot, expanded: ["h_due00001"]),
+                                     filter: .default, selection: nil, pending: [], outlinePreferences: preferences,
+                                     select: { _ in }, toggleExpansion: { _, _ in }, showMore: {}, clearFilters: {},
+                                     retryIndex: {}, perform: { _ in false })
+                .frame(width: size.width, height: size.height, alignment: .top)
+            let window = QuietWindow(AnyView(view), size: size)
+            await window.settle(0.6)
+            window.close()
+            let title = try XCTUnwrap(FrameProbe.frames["work.row.title.w_due00001"], "the title, one line \(oneLine)")
+            let facts = try XCTUnwrap(FrameProbe.frames["work.row.facts.w_due00001"], "the facts, one line \(oneLine)")
+            if oneLine {
+                XCTAssertLessThan(facts.minY, title.maxY, "the facts share the title's line: \(title) \(facts)")
+            } else {
+                XCTAssertGreaterThanOrEqual(facts.minY, title.maxY - 0.5, "the facts go under it: \(title) \(facts)")
+            }
+        }
+    }
+
     func testThePlanTreeRendersItsLevelsAndCounts() throws {
         let (snapshot, outline) = planFixture()
         let items = WorkItemsProjection(snapshot: snapshot, outline: outline, openDepth: .max)
@@ -1977,6 +2014,59 @@ extension WorkScreenTests {
         await writes.last?.value
         writes.itemRead(["docs"], now: Date().addingTimeInterval(WorkTagWrites.readLag + 1))
         XCTAssertNil(writes.shown, "a later read wins, also when another surface changed the tags")
+    }
+
+    /// A read inside the lag is not lost: the list follows the item when the lag ends.
+    func testATagReadInsideTheLagIsFollowedWhenTheLagEnds() async {
+        let writes = WorkTagWrites()
+        writes.lag = 0.05
+        writes.save(["perf"]) { _ in true }
+        await writes.last?.value
+        writes.itemRead(["docs"])
+        XCTAssertEqual(writes.shown, ["perf"])
+        await writes.settling?.value
+        XCTAssertNil(writes.shown)
+
+        writes.save(["ui"]) { _ in true }
+        writes.itemRead(["docs"])
+        await writes.last?.value
+        XCTAssertEqual(writes.shown, ["ui"])
+        await writes.settling?.value
+        XCTAssertNil(writes.shown, "a read during the write counts too")
+    }
+
+    func testATagEditWaitsForAnotherWriteOfItsItem() async {
+        let source = FakeWorkSource(planFixture().0)
+        let model = WorkScreenModel(source: source)
+        await awaitSnapshot(model) { model.activate() }
+        defer { model.deactivate() }
+        source.holdWrite = true
+        let claim = Task { await model.write(.claim(ref: "w_feat0001")) }
+        while source.resumeWrite == nil { await Task.yield() }
+        source.holdWrite = false
+        let tags = Task { await model.writeTags(ref: "w_feat0001", tags: ["perf"], project: "App") }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(source.performed, [.claim(ref: "w_feat0001")])
+        source.resumeWrite?.resume()
+        let taken = await [claim.value, tags.value]
+        XCTAssertEqual(taken, [true, true])
+        XCTAssertEqual(source.performed, [.claim(ref: "w_feat0001"), .setTags(ref: "w_feat0001", tags: ["perf"])])
+    }
+
+    func testAClaimedOpenHandoffOffersARelease() {
+        func offers(_ type: String, _ state: String, worker: String?, refs: [WorkItemDetail.Ref] = []) -> Bool {
+            var item = WorkItemDetail.Item(id: "w_one", title: "One", type: type, state: state)
+            item.worker = worker
+            return WorkItemDetail(item: item, refs: refs).offersRelease
+        }
+        XCTAssertTrue(offers("task", "active", worker: nil))
+        XCTAssertTrue(offers("handoff", "open", worker: "alice"))
+        XCTAssertTrue(offers("handoff", "reopened", worker: "alice"))
+        XCTAssertTrue(offers("task", "open", worker: "alice",
+                             refs: [.init(kind: "member-of", other: "h_one", outgoing: true)]))
+        XCTAssertFalse(offers("task", "open", worker: "alice"))
+        XCTAssertFalse(offers("handoff", "open", worker: nil))
+        XCTAssertFalse(offers("handoff", "done", worker: "alice"))
     }
 
     func testTheModelKeepsOneTagEditListPerItem() {

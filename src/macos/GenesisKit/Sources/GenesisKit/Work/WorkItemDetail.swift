@@ -318,6 +318,20 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
     /// is among the ancestors but is no parent.
     public var planParent: String? { refs.first { $0.kind == "parent" && $0.outgoing }?.other }
 
+    /// Whether a claim of this item is a handoff's: it is a handoff or one of its tasks.
+    public var claimsThroughHandoff: Bool {
+        item.type == "handoff" || refs.contains {
+            ($0.kind == "member-of" && $0.outgoing) || ($0.kind == "member" && !$0.outgoing)
+        }
+    }
+
+    /// Whether a release gives a claim back: the item is active, or it is an open handoff (or one of its tasks) that a
+    /// worker holds.
+    public var offersRelease: Bool {
+        if item.state == "active" { return true }
+        return claimsThroughHandoff && item.worker?.isEmpty == false && ["open", "reopened"].contains(item.state)
+    }
+
     /// The rows of the History: one row for one action (`oneRowPerAction`).
     public var history: [Event] { Self.oneRowPerAction(log) }
 
