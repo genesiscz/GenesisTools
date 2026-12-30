@@ -7,7 +7,9 @@ extension StudioModel {
     enum VoiceLine: Equatable {
         /// A voice of the system: for a try only.
         case tryOnly(String)
-        case missing(model: String, size: String, failure: String?)
+        case missing(model: String, size: String, failure: ClipsFailure?)
+        /// Nobody knows whether the voice can speak, because the list did not come.
+        case unread(ClipsFailure)
         /// The share is nil until the job says how far it is.
         case loading(model: String, share: Double?)
         /// What a post says about this voice.
@@ -27,7 +29,7 @@ extension StudioModel {
     var voiceLine: VoiceLine? {
         guard let voice = studio?.video.series.voice else { return nil }
         if voice.isOfThisMac { return .tryOnly("\(voice.short) is a voice of this Mac, for a try only. A post with it is stopped.") }
-        guard let choice = voiceChoice else { return nil }
+        guard let choice = voiceChoice else { return voicesFailure.map { .unread($0) } }
         if let missing = choice.missing {
             if let job = voiceLoads[key(choice)] { return .loading(model: missing.model, share: job.progress) }
             if voiceAsked == key(choice) { return .loading(model: missing.model, share: nil) }
@@ -43,12 +45,30 @@ extension StudioModel {
         guard can(ClipsAPI.StudioVoiceList.name), let id = openId else { return }
         let span = HubPerf.begin("clips.studio.voices", language, awaits: true)
         defer { span.end() }
-        guard let voices = try? await backend.call(ClipsAPI.StudioVoiceList.self, .init(language: language)).voices, id == openId else { return }
-        voiceChoices = voices
-        // A window that opens while a model loads shows how far it is.
-        if voices.contains(where: { $0.missing != nil }), can(ClipsAPI.Jobs.name), let jobs = try? await backend.call(ClipsAPI.Jobs.self, .init()).jobs {
-            for job in jobs where job.kind == "voice.load" && job.isOpen { if let url = job.target.url { voiceLoads[url] = job } }
+        do {
+            let voices = try await backend.call(ClipsAPI.StudioVoiceList.self, .init(language: language)).voices
+            guard id == openId else { return }
+            (voiceChoices, voicesFailure) = (voices, nil)
+        } catch {
+            guard id == openId else { return }
+            voicesFailure = ClipsService.failure(error, of: ClipsAPI.StudioVoiceList.name)
+            return
         }
+        // A window that opens while a model loads shows how far it is.
+        guard voiceChoices.contains(where: { $0.missing != nil }), can(ClipsAPI.Jobs.name) else { return }
+        do {
+            for job in try await backend.call(ClipsAPI.Jobs.self, .init()).jobs where job.kind == "voice.load" && job.isOpen {
+                if let url = job.target.url { voiceLoads[url] = job }
+            }
+        } catch where id == openId {
+            // The key stays: a load that runs already answers it with its own job.
+            voiceFailure = ClipsService.failure(error, of: ClipsAPI.Jobs.name)
+        } catch {}
+    }
+
+    func readVoicesAgain() {
+        HubMainBusy.measure("clips.studio.readVoices")
+        Task { await readVoices() }
     }
 
     /// Only the key beside the size calls this.
@@ -68,7 +88,7 @@ extension StudioModel {
                                                  target: .init(vodId: nil, clipId: nil, url: asked), result: nil)
                 }
             } catch {
-                voiceFailure = ClipsService.failure(error, of: ClipsAPI.StudioLoadVoice.name).sentence
+                voiceFailure = ClipsService.failure(error, of: ClipsAPI.StudioLoadVoice.name)
             }
             voiceAsked = nil
         }
@@ -90,7 +110,7 @@ extension StudioModel {
         ended.insert(job.id)
         if job.state != .done {
             voiceLoads[url] = nil
-            if job.state == .failed { voiceFailure = job.message ?? "The voice model did not load." }
+            if job.state == .failed { voiceFailure = ClipsFailure(sentence: job.message ?? "The voice model did not load.", detail: job.details ?? "") }
             return
         }
         // The line keeps the finished load until the service says that the model is here, so it never says "not here" in between.

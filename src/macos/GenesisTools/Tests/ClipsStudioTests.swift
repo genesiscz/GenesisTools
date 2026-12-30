@@ -516,8 +516,9 @@ final class ClipsStudioTests: ClipsWindowCase {
 
     // MARK: Voices
 
-    private func job(_ state: String, _ progress: Any = NSNull()) throws -> ClipsJob {
-        let fields: [String: Any] = ["id": "job-voice", "kind": "voice.load", "label": "Loading", "progress": progress, "state": state, "message": NSNull(),
+    private func job(_ state: String, _ progress: Any = NSNull(), message: String? = nil, details: String? = nil) throws -> ClipsJob {
+        let fields: [String: Any] = ["id": "job-voice", "kind": "voice.load", "label": "Loading", "progress": progress, "state": state,
+                                     "message": message as Any? ?? NSNull(), "details": details as Any? ?? NSNull(),
                                      "target": ["url": "supertonic/supertonic-3"], "result": NSNull()]
         return try JSONDecoder().decode(ClipsJob.self, from: JSONSerialization.data(withJSONObject: fields))
     }
@@ -572,6 +573,31 @@ final class ClipsStudioTests: ClipsWindowCase {
         model.hear(try job("done", 1))
         try await until("the model is here") { model.voiceLine == .note("A post says that the voice is made by AI.") }
         XCTAssertNil(model.voiceJob)
+    }
+
+    func testAFailedVoiceSaysWhatTheProgramSaidAndCanBeTriedAgain() async throws {
+        let lost = ClipsFailure(sentence: "Clips did not answer.", detail: "studio.voices: the socket closed")
+        let (model, backend) = try await openStudio { backend in
+            self.ready(backend)
+            backend.failures["studio.voices"] = lost
+            var video = backend.studio["video"] as? [String: Any] ?? [:], series = video["series"] as? [String: Any] ?? [:]
+            series["voice"] = ["accountId": "this-mac", "provider": "supertonic", "model": "supertonic-3", "name": "M1"]
+            video["series"] = series
+            backend.studio["video"] = video
+        }
+        try await until("the failure of the list") { model.voiceLine == .unread(lost) }
+
+        backend.failures["studio.voices"] = nil
+        model.readVoicesAgain()
+        try await until("the voices") { model.voiceLine == .missing(model: "Supertonic 3", size: "380.5 MB", failure: nil) }
+
+        let refused = ClipsFailure(sentence: "All work is stopped.", detail: "studio.loadVoice answered -32002")
+        backend.failures["studio.loadVoice"] = refused
+        model.loadVoice()
+        try await until("the refusal") { model.voiceLine == .missing(model: "Supertonic 3", size: "380.5 MB", failure: refused) }
+
+        model.hear(try job("failed", message: "The model did not load.", details: "sha256 of model.onnx is wrong"))
+        XCTAssertEqual(model.voiceLine, .missing(model: "Supertonic 3", size: "380.5 MB", failure: .init(sentence: "The model did not load.", detail: "sha256 of model.onnx is wrong")))
     }
 
     /// Pictures of the page in the three states, for CLIPS_VOICE_PICTURES=<folder>. Nothing is on the screen.

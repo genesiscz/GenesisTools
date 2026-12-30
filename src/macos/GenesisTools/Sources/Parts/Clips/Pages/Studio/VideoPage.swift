@@ -186,8 +186,13 @@ private struct VoiceLinePart: View {
             Text(verbatim: words).font(ClipsFont.read(12.5)).monospacedDigit().foregroundStyle(skin(.second)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             switch line {
-            case .missing: Button("Load it") { model.loadVoice() }.buttonStyle(.clipsKey()).fixedSize().disabled(!model.can(ClipsAPI.StudioLoadVoice.name))
+            case .missing(_, _, let failure):
+                details(failure)
+                Button("Load it") { model.loadVoice() }.buttonStyle(.clipsKey()).fixedSize().disabled(!model.can(ClipsAPI.StudioLoadVoice.name))
                     .instantTooltip("Loads the voice model to this Mac")
+            case .unread(let failure):
+                details(failure)
+                Button("Try again") { model.readVoicesAgain() }.buttonStyle(.clipsKey()).fixedSize().instantTooltip("Reads the voices again")
             case .loading: Button("Stop") { model.stopVoice() }.buttonStyle(.clipsKey()).fixedSize().disabled(model.voiceJob == nil).instantTooltip("Stop the load")
             case .tryOnly, .note: EmptyView()
             }
@@ -195,10 +200,16 @@ private struct VoiceLinePart: View {
         .frame(height: ClipsKeyStyle.Size.small.height + ClipsKeyStyle.Size.small.edge)
     }
 
+    /// What the program said.
+    @ViewBuilder private func details(_ failure: ClipsFailure?) -> some View {
+        if let failure, !failure.detail.isEmpty { DetailKey(text: failure.detail) }
+    }
+
     private var words: String {
         switch line {
         case .tryOnly(let words), .note(let words): words
-        case .missing(let name, let size, let failure): failure.map { "\($0) \(name) takes \(size)." } ?? "\(name) is not on this Mac yet. It loads once and takes \(size)."
+        case .missing(let name, let size, let failure): failure.map { "\($0.sentence) \(name) takes \(size)." } ?? "\(name) is not on this Mac yet. It loads once and takes \(size)."
+        case .unread(let failure): "The voices could not be read. \(failure.sentence)"
         case .loading(let name, let share): share.map { "Loading \(name), \(Int($0 * 100)) %." } ?? "Loading \(name)."
         }
     }

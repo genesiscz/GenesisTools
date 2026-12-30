@@ -66,7 +66,9 @@ final class StudioModel {
     var voiceLoads: [String: ClipsJob] = [:]
     /// The model whose load was asked for and has no job yet.
     var voiceAsked: String?
-    var voiceFailure: String?
+    var voiceFailure: ClipsFailure?
+    /// The list of the voices could not be read.
+    var voicesFailure: ClipsFailure?
 
     // What is made (StudioModel+Make).
     var bill: ClipsAPI.StudioMake.Bill?
@@ -197,7 +199,7 @@ final class StudioModel {
         (stills, large, marks, jobs) = ([:], [:], [:], [:])
         (showsSource, wantsMovie, isAsking) = (false, false, false)
         waiting = []
-        voiceFailure = nil
+        (voiceFailure, voicesFailure) = (nil, nil)
     }
 
     /// Another page has the player now, so the movie is loaded again when this one comes back.
