@@ -49,13 +49,19 @@ type Speaks = Pick<SayAppConfig, "voice" | "provider" | "account" | "model" | "l
 
 /**
  * What a message is spoken with when its voice is a learned one, else null. The name of a learned voice that somebody types
- * wins over the provider of a profile. A saved voice of another provider keeps its provider, so a learned voice with the
+ * wins over the provider of a profile. A saved voice of another provider or account keeps it, so a learned voice with the
  * name of a system voice takes nothing over.
  */
-export function learnedFor({ voice, provider }: Speaks, typed: { voice: boolean; provider: boolean }): SayVoice | null {
-    const learned = voice ? sayVoiceOf(voice) : null;
-    const isFree = !provider || (typed.voice && !typed.provider);
-    return learned && (isFree || provider === learned.provider) ? learned : null;
+export function learnedFor(speaks: Speaks, typed: { voice: boolean; provider: boolean }): SayVoice | null {
+    const learned = speaks.voice ? sayVoiceOf(speaks.voice) : null;
+
+    if (!learned || (typed.voice && !typed.provider)) {
+        return learned;
+    }
+
+    const { provider, account } = speaks;
+    const fits = provider ? provider === learned.provider : !account || account === learned.account;
+    return fits ? learned : null;
 }
 
 const SAVED = { voice: false, provider: false } as const;
@@ -102,6 +108,29 @@ export interface TypedSpeaker {
 }
 
 /**
+ * The learned voice when it fits what was typed beside it. Another provider means somebody else. Another account of the same
+ * provider is refused, because it is never replaced by the one that holds the voice.
+ */
+function fitting(learned: SayVoice | null, { provider, account }: TypedSpeaker): SayVoice | null {
+    if (!learned || (provider ?? account?.provider ?? learned.provider) !== learned.provider) {
+        return null;
+    }
+
+    if (account && account.id !== learned.account) {
+        throw new Error(`the account ${account.name} does not hold the voice ${learned.name}, another account does`);
+    }
+
+    return learned;
+}
+
+function typedVoice({ voice, ...beside }: TypedSpeaker): SayVoice | null {
+    const provider = beside.provider ?? beside.account?.provider;
+    return voice
+        ? fitting(learnedFor({ voice, provider }, { voice: true, provider: Boolean(provider) }), beside)
+        : null;
+}
+
+/**
  * Who speaks for a profile: the one answer for `tools say`, for the callers of `speakWithProfile` and for the Voices window.
  * With `learned` that voice speaks, with the provider, model and account that it brings. Without it the profile does, and
  * nothing in there comes from a learned voice.
@@ -123,21 +152,9 @@ export async function saySpeaker({
     });
     const isNamed = NAMES_A_SPEAKER.some((field) => own?.[field] != null);
     const saved = over(own ?? base, isNamed ? withoutLearned(base) : base);
-    const provider = typed.provider ?? typed.account?.provider;
-    const found = typed.voice
-        ? learnedFor({ voice: typed.voice, provider }, { voice: true, provider: Boolean(provider) })
-        : typed.dropsVoice
-          ? null
-          : learnedFor(saved, SAVED);
-    const learned = found && (!provider || provider === found.provider) ? found : null;
-
-    if (learned && typed.account && typed.account.id !== learned.account) {
-        throw new Error(
-            `the account ${typed.account.name} does not hold the voice ${learned.name}, another account does`
-        );
-    }
-
-    const isOther = Boolean(typed.voice || provider || typed.dropsVoice);
+    const { voice, provider, account, dropsVoice } = typed;
+    const learned = voice ? typedVoice(typed) : dropsVoice ? null : fitting(learnedFor(saved, SAVED), typed);
+    const isOther = Boolean(voice || provider || account || dropsVoice);
     return { profile: !learned && isOther ? over(withoutLearned(own ?? base), withoutLearned(base)) : saved, learned };
 }
 
@@ -177,20 +194,34 @@ export async function endVoice({
     learner?: VoiceLearner;
     manager?: SayConfigManager;
 }): Promise<void> {
-    const spoken: string[] = [];
+    const spoken: SayAppConfig[] = [];
 
-    for (const { name, voice } of await manager.listApps()) {
-        if (voice && (await saySpeaker({ app: name, manager })).learned?.id === id) {
-            spoken.push(name);
+    for (const profile of await manager.listApps()) {
+        if (profile.voice && (await saySpeaker({ app: profile.name, manager })).learned?.id === id) {
+            spoken.push({ ...profile });
         }
     }
 
-    // It throws when it cannot be read, and then the voice is still there.
-    readVoiceSettings();
-    await forgetVoice(id, learner);
+    const { sayBefore } = readVoiceSettings();
 
-    for (const app of spoken) {
-        await speakForSay({ app, id: null, manager });
+    try {
+        for (const { name } of spoken) {
+            await speakForSay({ app: name, id: null, manager });
+        }
+
+        await forgetVoice(id, learner);
+    } catch (error) {
+        try {
+            for (const { name, ...profile } of spoken) {
+                await manager.patchApp(name, profile);
+            }
+
+            changeVoiceSettings((settings) => ({ ...settings, sayBefore }));
+        } catch (undo) {
+            logger.error({ error: undo, voice: id }, "[voices] the voice stays, but not every profile has it back");
+        }
+
+        throw error;
     }
 }
 
@@ -229,21 +260,24 @@ export async function speakForSay({
 
 /**
  * Saves a change that somebody typed for a profile. The name of a learned voice brings its provider and its account along.
- * Another voice than the learned one of the profile starts from what was there before that one.
+ * Another voice than the learned one of the profile starts from what was there before that one. `account` is the one that
+ * `patch` names, looked up.
  */
 export async function changeSayProfile({
     app,
     patch,
+    account,
     unset = [],
     manager = new SayConfigManager(),
 }: {
     app: string;
     patch: Partial<Omit<SayAppConfig, "name">>;
+    account?: TypedSpeaker["account"];
     unset?: readonly SettableField[];
     manager?: SayConfigManager;
 }): Promise<void> {
-    const typed = { voice: true, provider: Boolean(patch.provider) };
-    const learned = patch.voice ? learnedFor({ voice: patch.voice, provider: patch.provider }, typed) : null;
+    const { voice, provider } = patch;
+    const learned = typedVoice({ voice: voice ?? undefined, provider: provider ?? undefined, account });
 
     if (learned) {
         const { voice: _voice, provider: _provider, account: _account, model: _model, ...rest } = patch;

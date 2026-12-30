@@ -169,6 +169,7 @@ const program = new Command()
             await changeSayProfile({
                 app: saveApp as string,
                 patch: patch as Partial<SayAppConfig>,
+                account: typedAccount(chosen?.asked),
                 unset: unsetList,
                 manager: mgr,
             });
@@ -421,7 +422,13 @@ const program = new Command()
         }
 
         if (opts.save && saveApp && patch) {
-            await changeSayProfile({ app: saveApp, patch, unset: unsetList, manager: mgr });
+            await changeSayProfile({
+                app: saveApp,
+                patch,
+                account: typedAccount(asked),
+                unset: unsetList,
+                manager: mgr,
+            });
             out.println(pc.green(`[say] saved profile "${saveApp}"`));
         }
     });
@@ -462,9 +469,23 @@ program
 
 registerCallLogCommands(program);
 
-// They load the drivers that learn a voice, so only the calls that need them pay for that: `say voice …`, also behind an
-// option of `say`, and the help. A message with one of these words only loads more.
-if (process.argv.slice(2).some((arg) => arg === "voice" || arg === "--help" || arg === "-h")) {
+/** The first word that is no option of `say` and no value of one: a command, or the message. */
+function firstWord(args: string[]): string | undefined {
+    for (let at = 0; at < args.length; at++) {
+        if (!args[at].startsWith("-")) {
+            return args[at];
+        }
+
+        const option = program.options.find(({ short, long }) => args[at] === short || args[at] === long);
+        const takesNext = option?.required || (option?.optional && !args[at + 1]?.startsWith("-"));
+        at += takesNext ? 1 : 0;
+    }
+}
+
+const typedWords = process.argv.slice(2);
+
+// They load the drivers that learn a voice, so only the calls that need them pay for that: `say voice …` and the help.
+if (firstWord(typedWords) === "voice" || typedWords.some((arg) => arg === "--help" || arg === "-h")) {
     const { registerVoiceCommands } = await import("@genesiscz/utils/ai/voices/commands");
     registerVoiceCommands(program);
 }
@@ -916,6 +937,9 @@ function buildPatchFromCLI(cmd: Command, opts: SayOptions): Partial<SayAppConfig
 const findAccount = (selector: string): Promise<SayAccount | Error> =>
     findSayAccount(selector).catch((err: unknown) => (err instanceof Error ? err : new Error(String(err))));
 
+const typedAccount = (asked: SayAccount | null | undefined) =>
+    asked ? { id: asked.entry.id, name: asked.entry.name, provider: asked.provider } : undefined;
+
 /** The settings of this message, and the account that was typed. `error`: that account is not there or does not fit the voice. */
 async function chooseSpeaker(args: {
     mgr: SayConfigManager;
@@ -928,7 +952,7 @@ async function chooseSpeaker(args: {
     const typed = {
         voice: typeof opts.voice === "string" ? opts.voice : undefined,
         provider: opts.provider,
-        account: asked ? { id: asked.entry.id, name: asked.entry.name, provider: asked.provider } : undefined,
+        account: typedAccount(asked),
         dropsVoice: unsetList.includes("voice") || unsetList.includes("provider"),
     };
 

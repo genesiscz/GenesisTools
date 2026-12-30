@@ -27,7 +27,7 @@ import {
     withoutRecording,
 } from "./own-voice";
 import { READ_THIS } from "./reading";
-import { changeSayProfile, learnedFor, sayProfiles, saySpeaker, sayVoiceOf, speakForSay } from "./say-voice";
+import { changeSayProfile, endVoice, learnedFor, sayProfiles, saySpeaker, sayVoiceOf, speakForSay } from "./say-voice";
 import {
     type LearnedVoiceRow,
     type LearningNow,
@@ -719,6 +719,62 @@ describe("tools say with a learned voice", () => {
         }
         // A voice of this Mac needs no account, so an account means a voice of its own with that name.
         expect((await saySpeaker({ typed: { account: account("acc_b"), voice: "Bob" }, manager })).learned).toBeNull();
+    });
+
+    test("a save keeps the account that was typed, also when a learned voice of another provider has that name", async () => {
+        const manager = new SayConfigManager();
+        saveVoice(
+            {
+                ...getLearnedVoice((await learnedHere("Bob")).id),
+                id: "alice-held",
+                name: "Alice",
+                provider: "elevenlabs",
+                held: { accountId: "acc_a", voiceId: "v_alice" },
+            },
+            []
+        );
+        const save = (account: { id: string; name: string; provider: "elevenlabs" | "xai" }) =>
+            changeSayProfile({ app: "claude", patch: { voice: "Alice", account: account.name }, account, manager });
+
+        await save({ id: "acc_x", name: "other", provider: "xai" });
+        expect(await manager.getApp("claude")).toMatchObject({ voice: "Alice", account: "other", provider: null });
+        expect((await saySpeaker({ app: "claude", manager })).learned).toBeNull();
+        await expect(save({ id: "acc_b", name: "b", provider: "elevenlabs" })).rejects.toThrow(
+            "does not hold the voice"
+        );
+        expect(await manager.getApp("claude")).toMatchObject({ account: "other" });
+        await save({ id: "acc_a", name: "a", provider: "elevenlabs" });
+        expect(await manager.getApp("claude")).toMatchObject({ provider: "elevenlabs", account: "acc_a" });
+    });
+
+    test("a voice whose profiles cannot go back stays, and they still speak with it", async () => {
+        const manager = new SayConfigManager();
+        await manager.patchApp("claude", { voice: "eve", provider: "xai" });
+        await manager.patchApp("codex", { voice: "Daniel", provider: "macos" });
+        const { id } = await learnedHere();
+        await speakForSay({ app: "claude", id, manager });
+        await speakForSay({ app: "codex", id, manager });
+        const patch = manager.patchApp.bind(manager);
+        let writes = 0;
+        const disk = spyOn(manager, "patchApp").mockImplementation(async (...change) => {
+            if (++writes === 2) {
+                throw new Error("the disk is full");
+            }
+
+            return patch(...change);
+        });
+
+        await expect(endVoice({ id, learner: fakeLearner().learner, manager })).rejects.toThrow("the disk is full");
+        disk.mockRestore();
+        expect(listLearnedVoices().map((voice) => voice.id)).toEqual([id]);
+        expect((await sayProfiles(manager)).filter(({ voiceId }) => voiceId === id).map(({ app }) => app)).toEqual([
+            "claude",
+            "codex",
+        ]);
+
+        await endVoice({ id, learner: fakeLearner().learner, manager });
+        expect(await manager.getApp("claude")).toMatchObject({ voice: "eve", provider: "xai" });
+        expect(await manager.getApp("codex")).toMatchObject({ voice: "Daniel", provider: "macos" });
     });
 
     test("a saved name brings its provider along, and another voice takes the learned one away whole", async () => {
