@@ -63,6 +63,6 @@ describe.skipIf(skip.onWindows || process.platform !== "darwin")("--performance"
     });
 
     test("an unknown mode is refused", () => {
-        expect(Bun.spawnSync([ensureBinary(), "--performance", "turbo", root]).exitCode).toBe(2);
+        expect(Bun.spawnSync([ensureBinary(), "--performance", "turbo", root], { env: process.env }).exitCode).toBe(2);
     });
 });
