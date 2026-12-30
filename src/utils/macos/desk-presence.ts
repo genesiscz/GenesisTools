@@ -2,6 +2,8 @@ import { logger } from "@genesiscz/utils/logger";
 import { boundedCommand } from "@genesiscz/utils/process/bounded-command";
 
 const log = logger.child({ component: "macos:desk-presence" });
+/** By its full path: the scheduler's PATH has no /usr/sbin, and an unread idle time counts as "somebody is there". */
+const IOREG = "/usr/sbin/ioreg";
 
 /** Whether someone sits at this Mac: seconds since the last key or pointer event, and whether the screen is locked. */
 export interface DeskPresence {
@@ -30,10 +32,10 @@ export function parseScreenLocked(plist: string): boolean | null {
 export async function readDeskPresence(): Promise<DeskPresence> {
     const [idle, root] = await Promise.all([
         boundedCommand({
-            command: ["ioreg", "-c", "IOHIDSystem", "-r", "-d", "1", "-k", "HIDIdleTime"],
+            command: [IOREG, "-c", "IOHIDSystem", "-r", "-d", "1", "-k", "HIDIdleTime"],
             timeoutMs: 3000,
         }),
-        boundedCommand({ command: ["ioreg", "-n", "Root", "-d1", "-a"], timeoutMs: 3000 }),
+        boundedCommand({ command: [IOREG, "-n", "Root", "-d1", "-a"], timeoutMs: 3000 }),
     ]);
     const presence: DeskPresence = {
         idleSeconds: idle.status === 0 ? parseIdleSeconds(idle.stdout) : null,
