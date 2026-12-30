@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -17,6 +17,7 @@ import {
     saveOpen,
     setPool,
     stateOf,
+    stillHolds,
     takeBack,
     takeOnce,
 } from "./store";
@@ -148,6 +149,21 @@ const request: ConsentRequest = {
     ticked: ["acc_work"],
 };
 const now = new Date(2026, 11, 29, 18, 0);
+
+test("a take back ends an earlier yes and leaves a later one, also in one millisecond", async () => {
+    setSystemTime(new Date("2026-03-02T10:00:00.000Z"));
+    try {
+        const give = () =>
+            saveAnswer(use, { yes: { accounts: ["acc_work"], howLong: "1h", capUsd: null, via: "dialog" } });
+        const earlier = await give();
+        await takeBack("clips");
+        const later = await give();
+        const saved = readConsent().tools.clips.uses.script;
+        expect([earlier, later].map((yes) => yes && stillHolds(saved, yes, new Date()))).toEqual([false, true]);
+    } finally {
+        setSystemTime();
+    }
+});
 
 describe("the dialog", () => {
     test("the first time", () => {

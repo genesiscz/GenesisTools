@@ -203,6 +203,8 @@ export function analyze(
     // An explicit --ceiling-ms still wins, so a bisect can pin one number; otherwise the
     // ceiling is a share of what this same run measured. A runner of a split suite saw only its part, and the share is
     // one of the whole: two runners without this had half the ceiling each, and an unchanged file of 27 s turned red.
+    // The parts are not equal, so a ceiling is off by up to a quarter (48 s and 30 s where the whole suite gives 39 s).
+    // That is close enough for an alarm about one file that grows; the exact number needs a job that reads both logs.
     const share = options.ceilingShare ?? DEFAULT_CEILING_SHARE;
     const shards = options.shards ?? 1;
     const ceiling = options.ceilingMs ?? Math.max(MIN_CEILING_MS, Math.round(summedMs * shards * share));

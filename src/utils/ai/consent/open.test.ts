@@ -16,7 +16,7 @@ import type { NotificationEvent } from "@genesiscz/utils/notifications/types";
 import { APICallError } from "ai";
 import { consentNotice } from "./notice";
 import { type AiUseDeps, AiUseStopped, openAiUse } from "./open";
-import { readConsent, saveAnswer, setPool, takeBack } from "./store";
+import { readConsent, saveAnswer, saveOpen, setPool, takeBack } from "./store";
 import type { AiUse, Asker, ConsentAsk, ConsentRequest } from "./types";
 
 let home: string;
@@ -545,6 +545,20 @@ describe("accounts in turn", () => {
         expect((await stopOf(session.call((resolved, tag) => spend(resolved, tag)))).code).toBe("waiting");
         expect(w.asked.map((a) => a.request.why.kind)).toEqual(["first", "over"]);
     });
+
+    test("a spent money cap leaves the newer yes of another run", async () => {
+        const w = world([entry("api", "anthropic"), entry("work")]);
+        const once = (account: string, capUsd: number | null) =>
+            saveAnswer(use, { yes: { accounts: [account], howLong: "once", capUsd, via: "dialog" } });
+        await once("acc_api", 1);
+        const paid = await openAiUse(asking("background"), { deps: w.deps });
+        await paid.call((resolved, tag) => spend(resolved, tag, 0.99));
+        await once("acc_work", null);
+        const other = await openAiUse(asking("background"), { deps: w.deps });
+        expect((await stopOf(paid.call((resolved, tag) => spend(resolved, tag)))).code).toBe("waiting");
+        await other.call((resolved, tag) => spend(resolved, tag));
+        expect(w.log).toEqual(["bind api", "ask", "bind work"]);
+    });
 });
 
 describe("a yes that ends while the session is open", () => {
@@ -574,7 +588,6 @@ describe("a yes that ends while the session is open", () => {
         expect(w.log).toEqual(["bind work", "bind work"]);
 
         await takeBack("clips");
-        await Bun.sleep(2);
         await once();
         const third = await openAiUse(asking("background"), { deps: w.deps });
         expect((await stopOf(first.call((resolved, tag) => spend(resolved, tag)))).code).toBe("waiting");
@@ -607,6 +620,17 @@ describe("a yes that ends while the session is open", () => {
         w.answers.push({ status: "done", picked: [], remember: "1h" });
         const stop = await stopOf(openAiUse(asking("person", { prefer: ["acc_personal"] }), { deps: w.deps }));
         expect(stop.code).toBe("no-account");
+    });
+
+    test("an answer with no account takes no older yes when its question was replaced", async () => {
+        const w = world();
+        await yesFor(["acc_work"]);
+        w.deps.ask = async (request) => {
+            await saveOpen(use, "a-newer-question");
+            return { id: request.id, reason: null, via: "app-window", status: "done", picked: [], remember: "1h" };
+        };
+        const asked = asking("person", { prefer: ["acc_personal"] });
+        expect((await stopOf(openAiUse(asked, { deps: w.deps }))).code).toBe("no-account");
     });
 
     test("a named account that cannot answer is not replaced by another", async () => {

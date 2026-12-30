@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLIP_PROVIDERS } from "@app/video/clips/providers";
 import type { ClipProvider } from "@app/video/clips/types";
+import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { projectPathFor, wholeProject, writeProject } from "@genesiscz/utils/recording-editor/project";
 import { RpcSocketClient } from "@genesiscz/utils/rpc/socket-client";
@@ -96,9 +97,9 @@ export async function closeClipsWorld() {
     await posting?.sites.stop();
 
     if (home === undefined) {
-        delete process.env.GENESIS_TOOLS_HOME;
+        env.testing.unset("GENESIS_TOOLS_HOME");
     } else {
-        process.env.GENESIS_TOOLS_HOME = home;
+        env.testing.set("GENESIS_TOOLS_HOME", home);
     }
 
     if (folder) {
@@ -113,11 +114,12 @@ export async function closeClipsWorld() {
 
 /** One invented home with a movie, its facts, a clip, channels and a clips service on its socket, with a client on it. */
 export async function openClipsWorld() {
-    home = process.env.GENESIS_TOOLS_HOME;
+    home = env.get("GENESIS_TOOLS_HOME");
     posting = fakePosting();
     folder = mkdtempSync(join(tmpdir(), "clips-svc-"));
-    process.env.GENESIS_TOOLS_HOME = join(folder, "home");
-    mkdirSync(process.env.GENESIS_TOOLS_HOME);
+    const sandbox = join(folder, "home");
+    env.testing.set("GENESIS_TOOLS_HOME", sandbox);
+    mkdirSync(sandbox);
     const movie = join(folder, "streamer-a.mp4");
     writeFileSync(movie, "");
     writeProject(projectPathFor(movie), wholeProject({ video: movie, durationUs: 30_000_000, ...SOURCE }));

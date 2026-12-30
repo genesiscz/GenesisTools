@@ -135,7 +135,7 @@ export function stillHolds(entry: UseEntry | undefined, held: Yes, now: Date): b
         return false;
     }
 
-    return !entry.takenBackAt || Date.parse(entry.takenBackAt) <= Date.parse(held.givenAt);
+    return !entry.takenBackAt || Date.parse(entry.takenBackAt) < Date.parse(held.givenAt);
 }
 
 export function stateOf(file: ConsentFile, tool: string, use: string, now: Date): UseState {
@@ -233,8 +233,11 @@ export async function saveAnswer(
         }
 
         const { accounts, howLong, capUsd, via } = answer.yes;
-        // A late answer counts from when it was given, not from when it is read.
-        const given = answer.yes.at ? new Date(answer.yes.at) : now;
+        // A late answer counts from when it was given, not from when it is read. A yes after a take back is always
+        // the later one, also in the same millisecond or after the clock went back.
+        const answeredAt = answer.yes.at ? Date.parse(answer.yes.at) : now.getTime();
+        const takenBackAt = entry.takenBackAt ? Date.parse(entry.takenBackAt) : Number.NEGATIVE_INFINITY;
+        const given = new Date(Math.max(answeredAt, takenBackAt + 1));
         const yes: Yes = {
             id: `yes_${randomBytes(4).toString("hex")}`,
             accounts: [...accounts],
@@ -292,6 +295,22 @@ export async function takeBack(tool: string, use?: string): Promise<TakenBack[]>
         }
 
         return taken;
+    });
+}
+
+/** A yes whose money is spent. False: a newer yes stands in its place, and that one stays. */
+export async function endYes(yesId: string): Promise<boolean> {
+    return change((file) => {
+        for (const tool of Object.values(file.tools)) {
+            for (const entry of Object.values(tool.uses)) {
+                if (entry.yes?.id === yesId) {
+                    entry.yes = null;
+                    return true;
+                }
+            }
+        }
+
+        return false;
     });
 }
 

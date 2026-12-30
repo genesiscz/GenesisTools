@@ -30,13 +30,13 @@ import { guessTokens } from "./guess";
 import { unusableAccounts } from "./health";
 import { providerWord } from "./notice";
 import {
+    endYes,
     QuestionGone,
     readConsent,
     saveAnswer,
     saveOpen,
     stateOf,
     stillHolds,
-    takeBack,
     takeOnce,
     type Yes,
 } from "./store";
@@ -370,6 +370,11 @@ export async function openAiUse(
         };
     }
 
+    /** What an answer allows. Without "how long" the surface had no menu: a "once", for what was sent with a tick. */
+    function chosenIn(outcome: RequestOutcome, ticked: readonly string[]): string[] {
+        return known(outcome.remember ? (outcome.picked ?? [...ticked]) : [...ticked]);
+    }
+
     /** Writes an answer down. Returns the yes; null when it was a no or no answer at all. */
     async function record(
         outcome: RequestOutcome,
@@ -378,8 +383,7 @@ export async function openAiUse(
         request: string
     ): Promise<Yes | null> {
         if (outcome.status === "done") {
-            // Without "how long" the surface had no menu: a "once", for what was sent with a tick.
-            const ids = known(outcome.remember ? (outcome.picked ?? [...ticked]) : [...ticked]);
+            const ids = chosenIn(outcome, ticked);
             if (ids.length === 0) {
                 await saveAnswer(use, { no: { until: null } }, request);
                 return null;
@@ -466,10 +470,10 @@ export async function openAiUse(
                 throw error;
             }
 
-            // Another run that waited for the same question can have written its yes already. Only an allowing
-            // answer looks for it; a no or no answer at all ends below with its own words.
+            // Another run that waited for the same question can have written its yes already. Only an answer that
+            // allows an account looks for it; every other one ends below with its own words.
             const state = stateOf(readConsent(), use.tool, use.use, deps.now());
-            if (outcome.status === "done") {
+            if (outcome.status === "done" && chosenIn(outcome, ticked).length > 0) {
                 if (state.kind === "yes") {
                     return state.yes;
                 }
@@ -684,13 +688,13 @@ export async function openAiUse(
             const affordable = turn.filter(underCap);
             if (affordable.length === 0) {
                 if (turn.length > 0) {
-                    // The money of this yes is spent, so the yes is over.
-                    await takeBack(use.tool, use.use);
+                    // The money of this yes is spent, so the yes is over. A newer one belongs to its own run.
+                    const wasNewest = await endYes(yes.id);
                     if (questions >= MAX_QUESTIONS) {
                         throw new AiUseStopped("limit", "The money you allowed is spent.");
                     }
 
-                    yes = await fresh({ kind: "over" });
+                    yes = wasNewest ? await fresh({ kind: "over" }) : await findYes();
                     continue;
                 }
 
