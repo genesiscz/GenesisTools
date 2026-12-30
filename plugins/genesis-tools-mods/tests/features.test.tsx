@@ -106,6 +106,7 @@ import {
 import { forgetLive, liveAgo, liveDue, liveLeft, liveSince, liveWallAgo, setLiveSeconds } from "../hooks/live";
 import { bareDescription } from "../hooks/model-label";
 import { takesSeveral } from "../hooks/option-labels";
+import { everyWhileActive, noteActive } from "../hooks/pace";
 import {
     checkoutOf,
     forgetRepoMentions,
@@ -146,11 +147,13 @@ import {
     changesSize,
     lockedToSession,
     markSizeStale,
+    noteTouched,
     pacedKbs,
     projectOf,
     samePath,
     sessionTotalKb,
     sizeAgeText,
+    statusMaxAge,
     statusOf,
     takeDueStale,
     worktreeMaxAgeS,
@@ -320,6 +323,63 @@ test("project lookup retries nonzero results and caches a successful lookup", as
     expect(await projectOf(host)).toMatchObject({ project: "main", main: "/work/main" });
     expect(await projectOf(host)).toMatchObject({ project: "main", main: "/work/main" });
     expect(calls).toBe(2);
+});
+
+test("a timer rests in a session where nothing happens, and catches up at once when something does", async () => {
+    const minute = 60_000;
+    let tick: () => void = () => undefined;
+    let runs = 0;
+    const host: Host = {
+        ...checkoutHost(),
+        every: (_ms, fn) => {
+            tick = fn;
+        },
+    };
+    const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    everyWhileActive(host, 3 * minute, () => {
+        runs++;
+    });
+
+    try {
+        noteActive();
+        tick();
+        await settle();
+        expect(runs).toBe(1);
+
+        // 31 minutes without a call, a request or a command: the setting's default is 30.
+        noteActive(Date.now() - 31 * minute);
+        tick();
+        tick();
+        await settle();
+        expect(runs).toBe(1);
+
+        noteActive();
+        expect(runs).toBe(2);
+        noteActive();
+        expect(runs).toBe(2);
+    } finally {
+        noteActive();
+    }
+});
+
+test("session files: a worktree's status is as old as its size until a call of the session touches it", () => {
+    const now = Date.now();
+    expect(statusMaxAge("/work/untouched", now)).toBe(30 * 60_000);
+
+    const trees = ["/work/touched-wt", "/work/other-wt"];
+    const call = (tool: string, input: object) => ({ tool, ...input }) as Parameters<typeof noteTouched>[0];
+    noteTouched(call("Bash", { command: "git -C /work/touched-wt status" }), trees, "/work/main");
+    noteTouched(call("Read", { file_path: "/work/touched-wt/a.ts" }), trees, "/work/touched-wt");
+    expect(statusMaxAge("/work/touched-wt")).toBe(30 * 60_000);
+
+    noteTouched(call("Bash", { command: "touch /work/touched-wt/new.ts" }), trees, "/work/main");
+    expect(statusMaxAge("/work/touched-wt")).toBeLessThan(1000);
+    // The next reading, five minutes later, takes only an answer that came after the call.
+    expect(statusMaxAge("/work/touched-wt", Date.now() + 5 * 60_000)).toBeLessThan(5 * 60_000 + 1000);
+    expect(statusMaxAge("/work/other-wt")).toBe(30 * 60_000);
+    // A call that names no worktree touches the one it runs in.
+    noteTouched(call("Bash", { command: "bun run build" }), trees, "/work/other-wt/src");
+    expect(statusMaxAge("/work/other-wt")).toBeLessThan(1000);
 });
 
 test("session files restore measured sizes, persist new sizes and pace known worktrees", async () => {

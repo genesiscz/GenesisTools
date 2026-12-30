@@ -35,6 +35,7 @@ import {
 } from "./checkouts";
 import { type GenesisProbe, genesisProbe, hubLink } from "./genesis";
 import { liveAgo } from "./live";
+import { everyWhileActive } from "./pace";
 import { checkoutOf, checkoutRoot } from "./pr-repos";
 import { type Feature, type Host, isRecord, jsonOf, logMod, logReading, namedPaths, settingsOf } from "./shared";
 import { type SharedRunResult, sharedRun } from "./shared-run";
@@ -492,7 +493,7 @@ const SHARED_GIT_MS = 30_000;
  * quiet 3 hours of 20 sessions on 2026-10-30, with a 30 s share). A row is then at most two periods behind a change
  * made outside every session; a change a session's own tool made is read fresh and shared at once.
  */
-const TIMER_SHARED_MS = EVERY_MS;
+export const TIMER_SHARED_MS = EVERY_MS;
 
 async function gitText(host: Host, argv: string[], root: string, ttlMs: number): Promise<string | undefined> {
     const done = await sharedRun(host, { argv, cwd: root, ttlMs, timeoutMs: 15_000 });
@@ -679,6 +680,11 @@ export function onlyReads(command: string): boolean {
         .every((step) => READ_ONLY_STEP.test(step));
 }
 
+/** Whether a call can have changed what git shows: not Read, Grep, Glob and the like, nor a shell command that only reads. */
+export function canChangeFiles(e: ToolCallInput): boolean {
+    return TOOLS_THAT_WRITE.has(e.tool) && !(e.tool === "Bash" && onlyReads(e.command));
+}
+
 /** The shown checkouts a tool call can have changed: those holding a path it names, else the session's own. */
 function rootsOfCall(e: ToolCallInput, cwdRoot: string | undefined): string[] {
     const named = namedPaths(
@@ -837,7 +843,7 @@ export async function recordCheckout(host: Host, input: object): Promise<void> {
 export const gitBand: Feature = {
     panelOnly: true,
     async start(host) {
-        host.every(EVERY_MS, () => {
+        everyWhileActive(host, EVERY_MS, () => {
             void isOn(host).then((yes) => {
                 if (yes) {
                     backgroundRefresh(host, "timer");
@@ -904,8 +910,7 @@ export const gitBand: Feature = {
         try {
             const moved = (await checkoutMoves.get(e)) ?? false;
 
-            // Read, Grep, Glob and the like, and a shell command that only reads, change nothing git shows.
-            if (!moved && (!TOOLS_THAT_WRITE.has(e.tool) || (e.tool === "Bash" && onlyReads(e.command)))) {
+            if (!moved && !canChangeFiles(e)) {
                 return;
             }
 

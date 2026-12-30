@@ -65,6 +65,7 @@ const DEFAULT_MODS: ModsConfig = {
     },
     cacheBand: { enabled: false, warnMinutes: 10, cautionMinutes: 20, others: true },
     tmpUsage: { enabled: false, minutes: 5 },
+    polls: { idleMinutes: 30 },
     agentsBand: { enabled: false, warnMinutes: 60 },
     hooks: { tokens: false, dedupe: false, metrics: true },
     log: { readings: false },
@@ -96,6 +97,7 @@ function mergeMods(stored: unknown, problems: string[]): ModsConfig {
     const row = partOf(held.agentRow);
     const cache = partOf(held.cacheBand);
     const tmp = partOf(held.tmpUsage);
+    const polls = partOf(held.polls);
     const agents = partOf(held.agentsBand);
     const hooks = partOf(held.hooks);
     const log = partOf(held.log);
@@ -223,6 +225,9 @@ function mergeMods(stored: unknown, problems: string[]): ModsConfig {
             enabled: boolOr(tmp.enabled, base.tmpUsage.enabled),
             minutes: minutesOr(problems, "mods.tmpUsage.minutes", tmp.minutes, base.tmpUsage.minutes, 120),
         },
+        polls: {
+            idleMinutes: limitedOr(problems, "polls.idleMinutes", polls.idleMinutes, base.polls.idleMinutes),
+        },
         agentsBand: {
             enabled: boolOr(agents.enabled, base.agentsBand.enabled),
             warnMinutes: minutesOr(
@@ -309,6 +314,11 @@ const MOD_NUMBER_LIMITS: Record<string, { max: number; min?: number; why: string
     "cacheBand.warnMinutes": { max: 59, why: "the cache lives 60 minutes" },
     "cacheBand.cautionMinutes": { max: 59, why: "the cache lives 60 minutes" },
     "tmpUsage.minutes": { max: 120, why: "a reading older than 2 hours says little" },
+    "polls.idleMinutes": {
+        min: 0,
+        max: 24 * 60,
+        why: "0 keeps the timers of an idle session running; the most is a day",
+    },
     "git.checkouts": { max: 6, why: "each checkout takes a row above the prompt" },
     "codemode.foldAt": { min: 2, max: 1000, why: "a script of one call has nothing to fold" },
     "codemode.repeatAt": { min: 0, max: 1000, why: "0 turns the repeat mark off" },
@@ -482,6 +492,7 @@ export const MODS_HOOK_SECTION: HookConfigSection<ModsConfig> = {
         "mods.git.<labels|checkouts|cwd|expand|name|earlier>",
         "mods.cacheBand.<enabled|warnMinutes|cautionMinutes|others>",
         "mods.tmpUsage.<enabled|minutes>",
+        "mods.polls.<idleMinutes>",
         "mods.agentsBand.<enabled|warnMinutes>",
         "mods.hooks.<tokens|dedupe|metrics>",
         "mods.sidebar.<hints|feedback|focus>",

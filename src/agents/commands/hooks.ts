@@ -995,6 +995,11 @@ function registerMods(hooks: Command): void {
                     `yellow under ${mods.cacheBand.cautionMinutes} min · red under ${mods.cacheBand.warnMinutes} min · others ${mods.cacheBand.others ? "on" : "off"}`,
                 ],
                 ["mods.tmpUsage", mods.tmpUsage.enabled, `every ${mods.tmpUsage.minutes} min`],
+                [
+                    "mods.polls",
+                    mods.polls.idleMinutes > 0,
+                    `the git and disk timers slow down after ${mods.polls.idleMinutes} min without work`,
+                ],
                 ["mods.agentsBand", mods.agentsBand.enabled, `red past ${mods.agentsBand.warnMinutes} min`],
                 ["mods.hooks.tokens", mods.hooks.tokens, ""],
                 ["mods.hooks.dedupe", mods.hooks.dedupe, ""],

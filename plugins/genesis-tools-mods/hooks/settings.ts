@@ -89,6 +89,11 @@ export interface ModsSettings {
     };
     cacheBand: { enabled: boolean; warnMinutes: number; cautionMinutes: number; others: boolean };
     tmpUsage: { enabled: boolean; minutes: number };
+    /**
+     * `idleMinutes`: once the session did nothing for so long, the timers of the git band and the disk row run every
+     * 30 minutes (`pace.ts`), and at once when it works again. 0 never slows them down.
+     */
+    polls: { idleMinutes: number };
     agentsBand: { enabled: boolean; warnMinutes: number };
     /** `metrics`: each injection also goes to the `tools metrics` spool as `agent-context / hook.injection`. */
     hooks: { tokens: boolean; dedupe: boolean; metrics: boolean };
@@ -318,6 +323,7 @@ export function modsSettings(hooksFile: string | undefined): ModsSettings {
             enabled: bool(tmp.enabled, d.tmpUsage.enabled),
             minutes: whole(tmp.minutes, 1, 120, d.tmpUsage.minutes),
         },
+        polls: { idleMinutes: whole(part("polls").idleMinutes, 0, 24 * 60, d.polls.idleMinutes) },
         agentsBand: {
             enabled: bool(agents.enabled, d.agentsBand.enabled),
             warnMinutes: whole(agents.warnMinutes, 1, 24 * 60, d.agentsBand.warnMinutes),

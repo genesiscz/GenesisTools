@@ -81,6 +81,7 @@ import {
     takeLinkedPullRequestNote,
 } from "./links";
 import { liveDue, setLiveSeconds, startLiveClock } from "./live";
+import { noteActive } from "./pace";
 import { noteRedraw, profiled } from "./render-profile";
 import { resumeGuard } from "./resume-guard";
 import {
@@ -1161,12 +1162,14 @@ export const register: Register = (on) => {
 
     on("command.run", async ($, e, next) => {
         const command = FEATURES.flatMap((feature) => feature.commands ?? []).find((held) => held.name === e.command);
+        noteActive();
 
         return command ? command.run(hostOf($), e.args ?? "") : next(e);
     });
 
     on("tool.call", async ($, e, next) => {
         const host = hostOf($);
+        noteActive();
         // Before the call runs, so its PostToolUse hook sees the mark; a no-op once this module set it.
         await announceSession($);
         const refusal = await guardOf(host, e);
@@ -1253,6 +1256,7 @@ export const register: Register = (on) => {
     // Two stages over the model's stream: the Agent arguments get the model, the main loop's reply text its links.
     on("turn.step", async function* ($, e, next) {
         const host = hostOf($);
+        noteActive();
 
         for (const feature of liveFeatures()) {
             void feature.beforeStep?.(host, e).catch(() => undefined);

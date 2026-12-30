@@ -1,7 +1,7 @@
 import { dlopen, FFIType } from "bun:ffi";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { closeSync, openSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -53,6 +53,34 @@ test("a claude edit is tracked from tool_input.file_path", async () => {
     ).toBe(0);
 
     expect((await readJson<{ files: string[] }>("sessions", "s1.json")).files).toEqual(["/repo/a.ts"]);
+});
+
+test("another edit of a file already listed moves the time of the session file and does not write it again", async () => {
+    const edit = (path: string) =>
+        runHook({
+            session_id: "s-again",
+            hook_event_name: "PostToolUse",
+            tool_name: "Edit",
+            tool_input: { file_path: path },
+            transcript_path: CLAUDE_TRANSCRIPT,
+        });
+    const file = join(home, ".genesis-tools", "claude-code", "sessions", "s-again.json");
+    await edit("/repo/a.ts");
+    const longAgo = new Date(Date.now() - 24 * 3_600_000);
+    await utimes(file, longAgo, longAgo);
+    const first = await stat(file);
+
+    expect(await edit("/repo/a.ts")).toBe(0);
+    const again = await stat(file);
+    // A write goes through a temporary file, so it would be another inode.
+    expect(again.ino).toBe(first.ino);
+    expect(again.mtimeMs).toBeGreaterThan(Date.now() - 60_000);
+
+    expect(await edit("/repo/b.ts")).toBe(0);
+    expect((await readJson<{ files: string[] }>("sessions", "s-again.json")).files).toEqual([
+        "/repo/a.ts",
+        "/repo/b.ts",
+    ]);
 });
 
 test("an edit tool that names its path in another field is still tracked", async () => {

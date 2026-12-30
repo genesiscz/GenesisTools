@@ -487,6 +487,11 @@ export interface ModsConfig {
      * holds) and the free disk, every `minutes`; the row opens the Session files sidebar.
      */
     tmpUsage: { enabled: boolean; minutes: number };
+    /**
+     * `idleMinutes`: once the session did nothing for so long, the timers of the git band and the disk row run every
+     * 30 minutes, and at once when it works again. 0 never slows them down.
+     */
+    polls: { idleMinutes: number };
     /** One band row per working subagent: model, age, idle time, tool calls; red past `warnMinutes`. */
     agentsBand: { enabled: boolean; warnMinutes: number };
     /**
