@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fadeAtEnd } from "@genesiscz/utils/audio/speech-end";
 import { levelSpeech } from "@genesiscz/utils/audio/speech-level";
 import { formatBytes } from "@genesiscz/utils/format";
 import { logger } from "@genesiscz/utils/logger";
@@ -41,7 +42,14 @@ export interface Zonos3Engine {
     stop(): Promise<void>;
 }
 
-const levelled = (wav: Uint8Array) => levelSpeech(Buffer.from(wav.buffer, wav.byteOffset, wav.byteLength));
+/**
+ * The model can stop inside the last sound. Of 40 short takes on 2026-12-31 the last sound of 32 faded by 28 dB or more,
+ * and 8 stopped before that. The same seed gives the same take, so a sentence that is cut stays cut until another one.
+ */
+const FADED_DB = 28;
+const isCut = (wav: Buffer): boolean => (fadeAtEnd(wav) ?? FADED_DB) < FADED_DB;
+/** Less than each wrong length: a cut sound is the smaller fault of the two. */
+const CUT_FAULT = 0.1;
 
 /** What the program is asked for one voice, read from its small file and checked. */
 function speakerOf(voice: LearnedVoice): Record<string, unknown> {
@@ -136,10 +144,10 @@ export function createZonos3Engine({
                 throw new Error(`ZONOS3-Mini speaks ${[...LANGUAGES.keys()].join(", ")} here, not ${short}.`);
             }
 
-            let best: { wav: Uint8Array; fault: number; seconds: number } | undefined;
+            let best: { wav: Buffer; fault: number; seconds: number; fits: boolean } | undefined;
 
             for (let seed = 1; seed <= 1 + RETAKES; seed++) {
-                const wav = await running.generate({
+                const made = await running.generate({
                     text,
                     language: code,
                     stream: false,
@@ -148,17 +156,19 @@ export function createZonos3Engine({
                     text_normalization: true,
                     ...speaker,
                 });
+                const wav = Buffer.from(made.buffer, made.byteOffset, made.byteLength);
                 const seconds = wavSeconds(wav);
-                const fault = lengthFault(seconds, text);
+                const [off, cut] = [lengthFault(seconds, text), isCut(wav)];
+                const fault = off + (cut ? CUT_FAULT : 0);
 
                 if (fault === 0) {
-                    return { wav: levelled(wav), note: null };
+                    return { wav: levelSpeech(wav), note: null };
                 }
 
-                logger.warn({ voice: voice.id, seed, seconds, characters: text.length }, "[zonos3] a take is off");
+                logger.warn({ voice: voice.id, seed, seconds, cut, characters: text.length }, "[zonos3] a take is off");
 
                 if (!best || fault < best.fault) {
-                    best = { wav, fault, seconds };
+                    best = { wav, fault, seconds, fits: off === 0 };
                 }
             }
 
@@ -166,9 +176,12 @@ export function createZonos3Engine({
                 throw new Error("ZONOS3-Mini made no take of this sentence.");
             }
 
+            const fault = best.fits
+                ? "was spoken to its end. The last sound of this one can be cut."
+                : `had a length that fits the words. The closest one lasts ${best.seconds.toFixed(1)} s.`;
             return {
-                wav: levelled(best.wav),
-                note: `None of ${1 + RETAKES} takes had a length that fits the words. The closest one lasts ${best.seconds.toFixed(1)} s. Listen to it before you use it.`,
+                wav: levelSpeech(best.wav),
+                note: `None of ${1 + RETAKES} takes ${fault} Listen to it before you use it.`,
             };
         },
     };

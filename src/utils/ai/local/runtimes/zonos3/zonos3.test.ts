@@ -225,6 +225,17 @@ describe("a learned voice", () => {
         expect(bad.note).toContain("36.0 s");
     });
 
+    test("a take that stops inside its last sound is made again, and the answer says when none is whole", async () => {
+        const voice = await learn();
+        const from = requests().length;
+        expect((await engine.speak({ text: "Short words here. [cut:2]", voice: voice.id })).note).toBeNull();
+        expect(requests().slice(from)).toHaveLength(3);
+        const cut = await engine.speak({ text: "Short words here. [cut:9]", voice: voice.id });
+        expect(cut.note).toContain("last sound of this one can be cut");
+        const long = await engine.speak({ text: "Short words here. [off:9] [cut:9]", voice: voice.id });
+        expect(long.note).toContain("length that fits");
+    });
+
     test("a voice that is gone is an error, and no other voice speaks", async () => {
         const voice = await learn();
         await forgetVoice(voice.id, learner);
