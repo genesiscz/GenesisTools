@@ -3,6 +3,7 @@ import { drawingNamed } from "../drawings";
 import { faultsOf, numbersIn } from "../evidence";
 import { readScene } from "../scenes/guide";
 import { mendScene } from "../scenes/mend";
+import { withCuesApart } from "../spoken";
 import { sourceText } from "../store";
 import type { StudioScene, StudioVideo } from "../types";
 import { clockOf, formFaults } from "./form";
@@ -147,7 +148,13 @@ export function draftOf(answer: ScriptAnswer, video: StudioVideo): Draft {
             shots.push({ id: "a", fromWord: 0, see: plainAfter("") });
         }
 
-        return { id, say: scene.say.trim(), sayAs: scene.sayAs?.trim() || null, shots, claims: scene.claims };
+        return withCuesApart({
+            id,
+            say: scene.say.trim(),
+            sayAs: scene.sayAs?.trim() || null,
+            shots,
+            claims: scene.claims,
+        });
     });
 
     const unproved = new Set<string>();

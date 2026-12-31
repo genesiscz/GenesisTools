@@ -1,10 +1,22 @@
+import { plainWords } from "@genesiscz/utils/ai/cues/read";
 import { hashOf } from "@genesiscz/utils/ai/media/order";
 import type { SpokenWord } from "@genesiscz/utils/ai/types";
 import { spelled } from "./spelling";
 import type { StudioScene } from "./types";
 
-/** What the voice gets. Digits stay in the captions. */
-export const spokenForm = ({ say, sayAs }: Pick<StudioScene, "say" | "sayAs">) => sayAs ?? say;
+type Said = Pick<StudioScene, "say" | "sayAs">;
+
+/** What the voice gets, with its cues: "[whisper] pět set tun". Digits stay in the captions. */
+export const voiceText = ({ say, sayAs }: Said) => sayAs ?? say;
+/** The words that somebody hears. A cue is none of them. */
+export const spokenForm = (scene: Said) => plainWords(voiceText(scene));
+
+/** Cues that somebody wrote into the captions go to the voice, so nobody reads "[whisper]" in a video. */
+export function withCuesApart<Scene extends Said>(scene: Scene): Scene {
+    const say = plainWords(scene.say);
+    return say === scene.say ? scene : { ...scene, say, sayAs: scene.sayAs ?? scene.say };
+}
+
 /** The name of the words that a recording speaks. */
 export const wordsKey = (say: string): string => hashOf(spelled(say)).slice(0, 16);
 
@@ -20,7 +32,7 @@ export function voiceNeed(
             : { is: "own-is-old" };
     }
 
-    return { is: "order", prompt: spokenForm(scene) };
+    return { is: "order", prompt: voiceText(scene) };
 }
 
 /** What an engine may read wrongly (Piper says "té" for "t"): digits, formulas, units and signs. The writer puts them into words, so no normalizer is needed. */

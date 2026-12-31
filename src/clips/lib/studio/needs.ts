@@ -8,7 +8,7 @@ import {
     servedBy,
     type Wish,
 } from "@genesiscz/utils/ai/media/order";
-import { spokenForm, unspoken, voiceNeed } from "./spoken";
+import { spokenForm, unspoken, voiceNeed, voiceText } from "./spoken";
 import type { Maker, StudioScene, StudioVideo } from "./types";
 
 export const UNTIL = ["voice", "pictures", "draft", "final"] as const;
@@ -188,10 +188,14 @@ export function needsOf(input: {
     };
 
     return video.scenes.flatMap((scene) => {
-        const words = spokenForm(scene);
         const own = voiceNeed(scene);
-        const made = need(scene, "voice", voice, { kind: "speech", prompt: words, voice: voice.name, language });
-        const digits = unspoken(words);
+        const made = need(scene, "voice", voice, {
+            kind: "speech",
+            prompt: voiceText(scene),
+            voice: voice.name,
+            language,
+        });
+        const digits = unspoken(spokenForm(scene));
         const sound: Need =
             own.is === "own-is-old"
                 ? {

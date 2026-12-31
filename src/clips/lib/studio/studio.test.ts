@@ -476,6 +476,28 @@ describe("what a video needs", () => {
         expect(states(videoWith([sentence("s1", "It weighs 500 t.")]), door)).toEqual(["s1/voice write-as-spoken"]);
     });
 
+    test("a cue is for the voice alone: no caption, no fault, no new yes, and a new take", async () => {
+        const plain = sentence("s1", "It weighs 500 t.", { sayAs: "It weighs five hundred tonnes." });
+        const cued = sentence("s1", "It weighs 500 t.", {
+            sayAs: "[whisper] It weighs *five hundred* tonnes. [pause 2s]",
+        });
+        const door = fakeDoor(join(home, "cues"));
+        expect(voiceNeed(cued)).toMatchObject({ is: "order", prompt: cued.sayAs });
+        expect(states(videoWith([cued]), door)).toEqual(["s1/voice to-make"]);
+        expect(proofKey({ scene: cued, facts: [] })).toBe(proofKey({ scene: plain, facts: [] }));
+        expect(scriptKey(videoWith([cued]))).not.toBe(scriptKey(videoWith([plain])));
+        const [seen, said] = [cued, plain].map((scene) =>
+            checkSentence({ scene, isHook: false, series: SCIENCE, facts: [], sources: [], text: () => "" })
+        );
+        expect(seen).toEqual(said);
+
+        // Whoever writes a cue into the captions means the voice.
+        const { id, revision } = await newVideo({ series: "science", question: "A whispered one" });
+        const { verdict: _verdict, ...scene } = sentence("s1", "[sad] One cloud.");
+        await setScript({ videoId: id, revision, change: { scenes: [scene] } });
+        expect(readVideo(id).scenes[0]).toMatchObject({ say: "One cloud.", sayAs: "[sad] One cloud." });
+    });
+
     test("a paid picture waits for a yes to the sentence, and a movement for its picture", () => {
         const see: See = { from: "motion", words: "a cloud", cast: [], action: "it moves" };
         const scene = sentence("s1", "One cloud.", { shots: [{ id: "a", fromWord: 0, see }] });

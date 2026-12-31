@@ -1,3 +1,5 @@
+import { isHeldCue } from "@genesiscz/utils/ai/cues/catalog";
+import { cueLines, cuesFor } from "@genesiscz/utils/ai/cues/guide";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
 import type { Fact, StudioVideo } from "../types";
@@ -108,6 +110,19 @@ const HOW_A_SHORT_WORKS = [
     "The last sentence points out of the video, to something the viewer can look at or try, like 'Koukni nahoru!' or 'Look up tonight.'",
 ];
 
+/** Only for a voice that can do more than pauses, and only what it can do. */
+function cuesForWriter({ provider, model }: StudioVideo["series"]["voice"]): string[] {
+    const can = cuesFor(provider, model).map(({ id }) => id);
+
+    if (!can.some(isHeldCue)) {
+        return [];
+    }
+
+    return [
+        `CUES. The voice also reads cues in square brackets, and only sayAs may hold them (then it repeats the words of say). ${cueLines(can).join(". ")}. A cue holds until [normal]: "[whisper] Nikdo to neví. [normal]". Take two to four in the whole script, where a speaker would change his voice: at the surprise, and [pause 0.4s] before the last sentence. A cue never stands in the middle of a clause.`,
+    ];
+}
+
 export function scriptAsk({
     video,
     facts,
@@ -139,6 +154,7 @@ export function scriptAsk({
             "A claim of the FIRST sentence, and every claim of kind cause, needs facts from 2 DIFFERENT sites. When only one site says a cause, say it as a plain fact (kind fact) or leave it out. A question states nothing and has no claims.",
             "",
             "VOICE. say is what the captions show, with digits: '500 t'. sayAs is what the voice reads, with the same words but every digit, unit and sign written out: 'pět set tun'. sayAs is null when say has no digit and no unit.",
+            ...cuesForWriter(video.series.voice),
             "",
             'CODE CHECKS. Code holds each claim against its quote. Say "not", "no" or "without" only where the quote says it, and where the quote says it, your sentence says it too. Where the page doubts (may, about, up to), your sentence doubts too. A strong word (only, all, every, never, first, biggest) needs a quote that is as strong.',
             `PICTURES. Each sentence has 1 to 3 shots. fromWord is the index (from 0) of the word of say at which the shot begins; the first is 0, later ones are higher. Each shot names a drawing and its valuesJson (a JSON object as text). A shot stands at most 4 seconds, so a sentence of more than 11 words needs 2 shots. Take "scene" for nearly every shot: a viewer stays for a place where something happens, not for a slide. A plain drawing is only for a sentence that is about one number. Never the same place with the same camera twice in a row, also across sentences. Words written in the pictures are in ${language}. Numbers in a picture are only numbers of the sentence. source-line is only for the very last shot, alone or as the board of a scene.`,

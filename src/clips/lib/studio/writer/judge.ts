@@ -1,3 +1,4 @@
+import { plainWords } from "@genesiscz/utils/ai/cues/read";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
@@ -121,7 +122,12 @@ export function questionOf(video: StudioVideo, scene: StudioScene): Question {
             ? [`${see.drawing} ${SafeJSON.stringify(see.values)}`]
             : []
     );
-    return { say: scene.say, sayAs: scene.sayAs, drawn: [...drawn, ...sums], passages: [...new Set(passages)] };
+    return {
+        say: scene.say,
+        sayAs: scene.sayAs && plainWords(scene.sayAs),
+        drawn: [...drawn, ...sums],
+        passages: [...new Set(passages)],
+    };
 }
 
 export interface SentenceAnswer extends Judged {
