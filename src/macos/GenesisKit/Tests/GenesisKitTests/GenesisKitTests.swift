@@ -152,6 +152,10 @@ final class SpinningArcTests: XCTestCase {
 
     func testSpinAttachesStopsAndReattachesWithoutChangingTrim() throws {
         _ = NSApplication.shared
+        // A test window is never ordered in, so nothing would see it.
+        let sees = LoopingLayerView.sees
+        LoopingLayerView.sees = { _ in true }
+        defer { LoopingLayerView.sees = sees }
         let window = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 40, height: 40),
                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -161,9 +165,10 @@ final class SpinningArcTests: XCTestCase {
         let arc = try XCTUnwrap(view.layer?.sublayers?.first as? CAShapeLayer)
         XCTAssertNil(arc.animation(forKey: "genesis.spin"))
         window.contentView = view
-        let spin = try XCTUnwrap(arc.animation(forKey: "genesis.spin") as? CABasicAnimation)
-        XCTAssertEqual(spin.duration, 1.65)
-        XCTAssertEqual(try XCTUnwrap(spin.toValue as? Double), -2 * .pi)
+        let spin = try XCTUnwrap(arc.animation(forKey: "genesis.spin") as? CAKeyframeAnimation)
+        XCTAssertEqual(spin.calculationMode, .discrete, "a smooth turn makes WindowServer redraw at every refresh")
+        XCTAssertEqual(spin.values?.count, 13)
+        XCTAssertEqual(spin.duration, 13 / WorkingMotion.stepsPerSecond)
         XCTAssertEqual(spin.repeatCount, .infinity)
         view.removeFromSuperview()
         XCTAssertNil(arc.animation(forKey: "genesis.spin"))
@@ -173,6 +178,45 @@ final class SpinningArcTests: XCTestCase {
         XCTAssertNil(arc.animation(forKey: "genesis.spin"))
         XCTAssertEqual(arc.strokeStart, 0.12)
         XCTAssertEqual(arc.strokeEnd, 0.78)
+        view.configure(color: NSColor.blue.cgColor, lineWidth: 2, trim: 0.12...0.78, period: 1.65, spinning: true, motion: .smooth)
+        XCTAssertNotNil(arc.animation(forKey: "genesis.spin") as? CABasicAnimation, "smooth is one setting away")
+        view.configure(color: NSColor.blue.cgColor, lineWidth: 2, trim: 0.12...0.78, period: 1.65, spinning: true, motion: .still)
+        XCTAssertNil(arc.animation(forKey: "genesis.spin"))
+    }
+
+    func testMarksThatStartAtDifferentMomentsStepInTheSameFrame() {
+        let step = 1 / WorkingMotion.stepsPerSecond
+        for (count, now) in [(13, 1000.0), (13, 1000.07), (9, 98_765.432), (2, 0.4)] {
+            let animation = LayerSteps.animation(keyPath: "opacity", values: (0..<count).map(Double.init), now: now)
+            let steps = animation.beginTime / step
+            XCTAssertEqual(steps, steps.rounded(), accuracy: 1e-6, "a mark that begins between two steps adds its own redraws")
+            XCTAssertLessThanOrEqual(animation.beginTime, now)
+            XCTAssertEqual(animation.duration / Double(count), step, accuracy: 1e-9)
+        }
+    }
+
+    func testAMarkNobodyCanSeeStandsStillAndMovesAgainWhenItIsSeen() throws {
+        _ = NSApplication.shared
+        let sees = LoopingLayerView.sees
+        var visible = false
+        LoopingLayerView.sees = { _ in visible }
+        defer { LoopingLayerView.sees = sees }
+        let window = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 40, height: 40),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let ring = SpinningArc.ArcView(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+        ring.configure(color: NSColor.blue.cgColor, lineWidth: 2, trim: 0.12...0.78, period: 1.65, spinning: true)
+        window.contentView = ring
+        let arc = try XCTUnwrap(ring.layer?.sublayers?.first)
+        XCTAssertEqual(arc.animationKeys() ?? [], [], "a covered window keeps no animation")
+        visible = true
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertEqual(arc.animationKeys(), ["genesis.spin"])
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        XCTAssertEqual(arc.animationKeys() ?? [], [], "displays asleep")
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        XCTAssertEqual(arc.animationKeys(), ["genesis.spin"])
     }
 }
 

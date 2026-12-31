@@ -357,7 +357,8 @@ public final class EdgePanelController<Content: View> {
             placement: placement, size: size,
             screen: screen.frame, visible: screen.visibleFrame,
             sideCenterY: sideCenterY ?? screen.visibleFrame.midY + 55, topCenterX: topCenterX)
-        if lastTarget == target, lastPresentation == presentation, !reduceMotion { return }
+        let settled = transition == nil && panel.isVisible && panel.frame == target && motion.presentation == presentation
+        if lastTarget == target, lastPresentation == presentation, !reduceMotion || settled { return }
         lastTarget = target
         lastPresentation = presentation
         generation += 1
@@ -369,6 +370,7 @@ public final class EdgePanelController<Content: View> {
         let wasReshaping = transition?.reshape == true
         end(outcome: "interrupted")
         isExpanded = expanded
+        if presentation != .compact, !panel.hasShadow { panel.hasShadow = true }
         let branch = reduceMotion || !panel.isVisible || from == target ? "settle"
             : motion.presentation == presentation && (!wasTransitioning || wasReshaping) ? "reshape" : "begin"
         PerfLog.mark("edge.request window=\(panel.windowNumber) edge=\(placement.rawValue) shown=\(motion.presentation) to=\(presentation) \(branch) from=\(Int(from.width))x\(Int(from.height)) target=\(Int(target.width))x\(Int(target.height)) transitioning=\(wasTransitioning)")
@@ -383,7 +385,7 @@ public final class EdgePanelController<Content: View> {
             // Only a change of content may keep the larger window while it shrinks, so that the old content stays
             // visible until the outline is small. A new size for the same content takes its window at once.
             let shrinking = motion.presentation != presentation
-                && fromWindow.insetBy(dx: -0.5, dy: -0.5).contains(target)
+                && EdgePanelGeometry.shrinks(from: fromWindow, to: target)
             begin(token: token, presentation: presentation, from: from, fromPath: fromPath, fromWindow: fromWindow,
                 to: target, shrinking: shrinking)
         }
@@ -401,7 +403,12 @@ public final class EdgePanelController<Content: View> {
         root.clipping = false
         if panel.frame != frame { panel.setFrame(frame, display: true) }
         CATransaction.commit()
-        panel.invalidateShadow()
+        // WindowServer draws a clear window with a system shadow again, whole and with the shadow, at each update near it:
+        // 40 to 58 times a second for three still panels, and never without the shadow (2026-12-31). The resting rail
+        // is on screen all day, so it has only its hairline; an open panel lifts off the page with a shadow.
+        let shadow = placement == .top || presentation != .compact
+        if panel.hasShadow != shadow { panel.hasShadow = shadow }
+        if shadow { panel.invalidateShadow() }
     }
 
     private func begin(

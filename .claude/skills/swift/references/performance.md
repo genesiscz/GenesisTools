@@ -26,6 +26,22 @@ are in [genesistools.md](genesistools.md)). Add a new entry at the end of its se
   `fillMode = .backwards`.
 - **Measured:** A/B, one spinner in a small window, 15 s: 0.73 s CPU → 0.00 s. Three pulsing dots:
   0.74 s → 0.00 s. A widget app: 24.3% → 2.1% CPU (2026-10-08).
+- **The app's CPU is half of it.** WindowServer draws the window again for each new value, and an endless
+  `CABasicAnimation` has one at every refresh: three rings in a resting widget had their display redrawn 65 to 75
+  times a second all day, at 0% CPU in the app. An endless mark uses `LayerSteps` (discrete values on one machine
+  clock, so all marks step in one frame) and `LoopingLayerView` (stops when the window is covered or the displays
+  sleep). `preferredFrameRateRange` with a maximum of 30 changed nothing, 15 gave 26 a second, 12 discrete steps 14.
+  Measure redraws a second and the redrawn area too, never only the process (2026-12-31).
+
+### A clear window with a system shadow is redrawn all the time
+- **Symptom:** a small panel that shows nothing new is redrawn 40 to 58 times a second, whole and with its shadow.
+- **Why:** WindowServer makes the shadow from the pixels of a window that is not opaque, and draws such a window again
+  at each update of its display. Overlapping shadows of neighbouring panels join into one large area.
+- **Fix:** `hasShadow = false` for a panel that stays on screen all day; a shadow only while it is open. Where the look
+  needs one, draw it in the content with a `shadowPath` in a larger window (0 to 0.5 redraws a second).
+- **Measured:** three still panels of 44 pt, three runs: with a shadow about 2 million points a second, without one 0
+  (2026-12-31). WindowServer's own CPU and answer time did not change with it on a busy Mac, so count this as waste
+  removed, not as the cure for a slow Mac.
 
 ### Do not animate a first load or a bulk change
 - `withAnimation(.spring)` around assigning a whole list builds an animated insertion (transition plus

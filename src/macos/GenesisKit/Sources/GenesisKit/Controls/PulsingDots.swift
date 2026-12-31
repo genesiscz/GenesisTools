@@ -7,9 +7,11 @@ import SwiftUI
 /// per-dot delay, without its cost: SwiftUI animates in the app, so every display frame re-evaluated
 /// the view graph and laid out the window while an agent worked. A layer animation runs in the
 /// render server and the app does nothing between frames (measured on the widget's ring, 2026-10-08:
-/// 0.72 s of CPU per 15 s for one SwiftUI ring, none for the layer one).
+/// 0.72 s of CPU per 15 s for one SwiftUI ring, none for the layer one). WindowServer pays for each new position, so
+/// the dots move in a few steps a second on one clock (`LayerSteps`) and stand still while nobody can see them.
 public struct PulsingDots: NSViewRepresentable {
     @GenReduceMotion private var reduceMotion
+    @Environment(\.workingMotion) private var motion
     public var color: Color
     public var count: Int
     public var diameter: CGFloat
@@ -34,7 +36,8 @@ public struct PulsingDots: NSViewRepresentable {
 
     public func updateNSView(_ view: DotsView, context: Context) {
         view.configure(
-            DotsView.Style(color: NSColor(color).cgColor, count: count, diameter: diameter, spacing: spacing, period: reduceMotion ? 0 : period, stagger: stagger)
+            DotsView.Style(color: NSColor(color).cgColor, count: count, diameter: diameter, spacing: spacing, period: reduceMotion || motion == .still ? 0 : period,
+                           stagger: stagger, motion: motion)
         )
     }
 
@@ -42,7 +45,7 @@ public struct PulsingDots: NSViewRepresentable {
         CGSize(width: CGFloat(count) * diameter + CGFloat(max(0, count - 1)) * spacing, height: diameter)
     }
 
-    public final class DotsView: NSView {
+    public final class DotsView: LoopingLayerView {
         struct Style: Equatable {
             var color: CGColor
             var count: Int
@@ -50,6 +53,7 @@ public struct PulsingDots: NSViewRepresentable {
             var spacing: CGFloat
             var period: Double
             var stagger: Double
+            var motion = WorkingMotion.steps
         }
 
         private var style: Style?
@@ -78,7 +82,7 @@ public struct PulsingDots: NSViewRepresentable {
                 return dot
             }
             needsLayout = true
-            restartPulse()
+            restartLoop()
         }
 
         override public func layout() {
@@ -96,21 +100,25 @@ public struct PulsingDots: NSViewRepresentable {
             CATransaction.commit()
         }
 
-        override public func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            // A layer drops its animations when its view leaves the window; dots that come back pulse again.
-            restartPulse()
-        }
-
-        private func restartPulse() {
+        override func restartLoop() {
             guard let style else { return }
             let now = CACurrentMediaTime()
             for (index, dot) in dots.enumerated() {
-                dot.removeAnimation(forKey: Self.pulseKey)
+                dot.removeAllAnimations()
                 // A static indicator stays legible when motion is disabled.
                 dot.transform = style.period > 0 ? CATransform3DMakeScale(0.55, 0.55, 1) : CATransform3DIdentity
                 dot.opacity = style.period > 0 ? 0.4 : 0.8
-                guard window != nil, style.period > 0 else { continue }
+                guard seen, style.period > 0 else { continue }
+                if style.motion == .steps {
+                    // Every dot shares the clock; the stagger is a whole number of steps.
+                    let steps = LayerSteps.count(period: style.period * 2)
+                    let shift = index * max(1, Int((style.stagger * WorkingMotion.stepsPerSecond).rounded())) % steps
+                    let rise = (0..<steps).map { (1 - cos(2 * .pi * Double(($0 + steps - shift) % steps) / Double(steps))) / 2 }
+                    for (path, low) in [("transform.scale", 0.55), ("opacity", 0.4)] {
+                        dot.add(LayerSteps.animation(keyPath: path, values: rise.map { low + (1 - low) * $0 }), forKey: path)
+                    }
+                    continue
+                }
                 let scale = CABasicAnimation(keyPath: "transform.scale")
                 scale.fromValue = 0.55
                 scale.toValue = 1
