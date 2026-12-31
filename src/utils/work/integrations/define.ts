@@ -26,6 +26,16 @@ export function defineIntegration<
     }
 
     const { reads } = spec;
+
+    // The types say both already. A cast or a value from elsewhere must not turn them off.
+    if (spec.privacy !== "work" && reads !== undefined && reads.scopes !== "named") {
+        throw new Error(`integration "${spec.id}": a personal source reads named scopes only`);
+    }
+
+    if (spec.connector !== undefined && spec.connector.id !== spec.id) {
+        throw new Error(`integration "${spec.id}": its connector has the id "${spec.connector.id}"`);
+    }
+
     return {
         id: spec.id,
         label: spec.label,
@@ -63,6 +73,9 @@ function count(tally: RunTally, reason: string, id: string): void {
 }
 
 const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
+
+/** A title and a place stand in a row, so a line break in them would look like a row of its own. */
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /** The start of a local day. */
 const dayStart = (day: string) => new Date(`${day}T00:00:00`);
@@ -138,12 +151,20 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
     }
 
     const entries: IntakeEntry[] = [];
-
-    for (const { id, scope, at, raw } of page.things) {
+    const look = (id: string) => {
         if (!tally.seen.has(`thing ${id}`)) {
             tally.seen.add(`thing ${id}`);
             tally.read++;
         }
+    };
+
+    for (const id of page.unreadable) {
+        look(id);
+        count(tally, "not-readable", id);
+    }
+
+    for (const { id, scope, at, raw } of page.things) {
+        look(id);
 
         const mapped = scope !== null && Object.hasOwn(config.scopes, scope) ? config.scopes[scope] : undefined;
 
@@ -176,11 +197,18 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
                 continue;
             }
 
-            const { said, formerly = [], title, type, due, waitsFor } = finding;
+            const { said, formerly = [], type, due, waitsFor } = finding;
+            const title = oneLine(finding.title);
+
+            if (title === "") {
+                count(tally, "no-title", finding.id);
+                continue;
+            }
+
             const keyOf = (own: string) => `${spec.id}:${own}`;
             const origin = originSchema.safeParse({
                 ...said,
-                place: clip(said.place, PLACE_MAX),
+                place: clip(oneLine(said.place), PLACE_MAX),
                 quote: said.quote === null ? null : clip(said.quote, ORIGIN_QUOTE_MAX),
                 key: keyOf(finding.id),
                 label: spec.label,
@@ -199,14 +227,23 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
                 continue;
             }
 
-            tally.seen.add(`key ${origin.data.key}`);
+            for (const key of keys) {
+                tally.seen.add(`key ${key}`);
+            }
+
+            const day = due === undefined ? undefined : z.iso.date().safeParse(due);
+
+            if (day?.success === false) {
+                count(tally, "bad-due", finding.id);
+            }
+
             entries.push({
                 title: clip(title, TITLE_MAX),
                 type,
                 project,
                 origin: origin.data,
                 formerly: keys.slice(1),
-                ...(due !== undefined ? { due } : {}),
+                ...(day?.success ? { due: day.data } : {}),
                 ...(waitsFor !== undefined ? { waitsFor } : {}),
             });
         }

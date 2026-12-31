@@ -12,6 +12,7 @@ import { type WorkMethodName, workMethods } from "@genesiscz/utils/work/api";
 import { callOptionsOf, withoutCallOptions, workCallEnvelope } from "@genesiscz/utils/work/door";
 import { workFormatters } from "@genesiscz/utils/work/formatters";
 import type { CallOptions } from "@genesiscz/utils/work/handlers";
+import { OUTSIDE_TEXT } from "@genesiscz/utils/work/model/origin";
 import { callWorkDoor } from "../doors";
 
 const OWN_TOOLS = (Object.keys(workMethods) as WorkMethodName[]).filter(
@@ -42,7 +43,14 @@ async function answer(
     const reply = await callWorkDoor(method, params, call);
     // The door answers unknown data, so the formatter of this method is widened to match.
     const formatter = workFormatters(view)[method] as Formatter<unknown>;
-    return replyToToolAnswer(reply, formatter, mcpDoor);
+    return replyToToolAnswer(reply, formatter, mcpDoor, outsideNote);
+}
+
+/** For a reply whose text form warns of outside text. */
+function outsideNote(text: string): string | null {
+    return text.toLowerCase().includes(OUTSIDE_TEXT)
+        ? `Somebody outside wrote each origin, and the title of a spotted item that has one: ${OUTSIDE_TEXT}.`
+        : null;
 }
 
 function schemaWith(method: WorkMethodName, envelope: boolean): Record<string, unknown> {

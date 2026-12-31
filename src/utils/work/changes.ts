@@ -24,6 +24,8 @@ export interface ChangeRow {
     data?: unknown;
     /** The title of the item the change is on, so a feed line names it without a read per item. */
     title?: string;
+    /** An integration found that item and nobody accepted it: somebody outside wrote the title. */
+    outside?: boolean;
     /** The title of the item the change points to: the parent it was put under, the other end of a link. */
     toTitle?: string;
     /** The whole session id when an agent made the change; `actor` is its title when it has one. */
@@ -139,6 +141,7 @@ export function actorLabel(actor: Change["actor"]): string {
 type StoredChange = Parameters<typeof rowToChange>[0] & {
     project: string | null;
     item_title: string | null;
+    outside: number | null;
     to_title: string | null;
 };
 
@@ -202,7 +205,9 @@ export function changesFeed(db: Database, query: ChangesQuery = {}): ChangesResu
     const where = ` WHERE ${clauses.join(" AND ")}`;
     const rows = db
         .query<StoredChange, (string | number)[]>(
-            `SELECT c.*, i.project AS project, i.title AS item_title, t.title AS to_title FROM changes c
+            `SELECT c.*, i.project AS project, i.title AS item_title, t.title AS to_title,
+             i.state = 'spotted' AND json_extract(i.fields, '$.origin') IS NOT NULL AS outside
+             FROM changes c
              LEFT JOIN items i ON i.id = c.item
              LEFT JOIN items t ON t.id = COALESCE(json_extract(c.payload, '$.to'), json_extract(c.payload, '$.set.parent'))${where}
              ORDER BY c.seq ${forward ? "ASC" : "DESC"} LIMIT ?`
@@ -231,6 +236,7 @@ export function changesFeed(db: Database, query: ChangesQuery = {}): ChangesResu
                 summary: `${change.kind}${changeSummary(change)}`,
                 ...(change.payload !== undefined && change.payload !== null ? { data: change.payload } : {}),
                 ...(row.item_title !== null ? { title: row.item_title } : {}),
+                ...(row.outside === 1 ? { outside: true } : {}),
                 ...(row.to_title !== null ? { toTitle: row.to_title } : {}),
             };
         }),

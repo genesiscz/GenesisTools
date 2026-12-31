@@ -214,6 +214,7 @@ export const changeRowSchema = z.object({
     summary: z.string(),
     data: z.unknown().optional(),
     title: z.string().optional(),
+    outside: z.boolean().optional(),
     toTitle: z.string().optional(),
     session: z.string().optional(),
     pairing: pairingFaceSchema.optional(),

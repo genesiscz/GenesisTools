@@ -9,6 +9,8 @@ export const WORK_SCHEMA_SCOPE = "work";
 
 /** The origin key of a row, as the unique index holds it. json_valid first: one damaged row must not stop the migration. */
 export const ORIGIN_KEY_SQL = "CASE WHEN json_valid(fields) THEN json_extract(fields, '$.origin.key') END";
+/** The other keys of a row, as the partial index names them: only a joined recording has some. */
+export const ORIGIN_ALSO_SQL = "CASE WHEN json_valid(fields) THEN json_extract(fields, '$.origin.also') END";
 
 export const WORK_MIGRATIONS: Migration[] = [
     {
@@ -367,6 +369,7 @@ export const WORK_MIGRATIONS: Migration[] = [
             db.run(
                 `CREATE UNIQUE INDEX items_origin_key ON items (${ORIGIN_KEY_SQL}) WHERE ${ORIGIN_KEY_SQL} IS NOT NULL`
             );
+            db.run(`CREATE INDEX items_origin_also ON items (id) WHERE ${ORIGIN_ALSO_SQL} IS NOT NULL`);
             // Run state of this Mac, like trigger_state: not journaled.
             db.run(`CREATE TABLE intake_state (
                 integration TEXT PRIMARY KEY,

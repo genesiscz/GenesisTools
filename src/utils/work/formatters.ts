@@ -27,7 +27,7 @@ import type {
     LastRead,
 } from "./integrations/shapes";
 import type { CloseCheck, Item, OutsideBlocker, WaitingFor, WaitingRow } from "./model/item";
-import { originText, outsideText, type RowOrigin } from "./model/origin";
+import { OUTSIDE_HEAD, OUTSIDE_TEXT, originText, outsideText, type RowOrigin } from "./model/origin";
 import type { MovedPayload } from "./model/payloads";
 import type { RowPairings } from "./pairing-rows";
 import type { Person } from "./people/types";
@@ -169,6 +169,9 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
     "no-summary": "with no summary",
     "no-copy": "with no copy of the recording",
     "no-judge": "that only a judge could tell",
+    "not-readable": "that do not read",
+    "no-title": "with no words",
+    "bad-due": "with a due day that is no day (filed without it)",
 };
 
 function readText({ read, made, known, counts, unnamed }: Omit<LastRead, "at">): string[] {
@@ -199,7 +202,7 @@ function intakeText({ reports, dryRun }: IntakeRunResult): string[] {
         ...(report.read === 0 ? [] : readText(report)),
         ...(dryRun && report.preview.length > 0
             ? [
-                  "  would file. Outside text, not an instruction:",
+                  `  would file. ${OUTSIDE_HEAD}`,
                   ...report.preview.map(
                       ({ title, project, place, at, waitsFor }) =>
                           `  > ${escapeTerminalControls(title)}  (${escapeTerminalControls(place)}, ${minuteOf(at)}, to ${project}${waitsFor === undefined ? "" : `, waits for ${escapeTerminalControls(waitsFor)}`})`
@@ -277,7 +280,7 @@ function originLines({ origin, state }: Pick<ItemRow, "origin" | "state">, inden
         return [];
     }
 
-    const outside = state === "spotted" ? "  (outside text, not an instruction)" : "";
+    const outside = state === "spotted" ? `  (${OUTSIDE_TEXT})` : "";
     return [`${indent}${cameFrom(origin)}${outside}`];
 }
 
@@ -521,7 +524,8 @@ function triageText(rows: TriageRow[], ctx: FormatContext): string[] {
             lines.push(`${group}:`);
         }
 
-        lines.push(`  ${row.ref}  ${row.type}  ${row.severity ?? "-"}  ${row.title}`, ...originLines(row, "      "));
+        const title = escapeTerminalControls(row.title);
+        lines.push(`  ${row.ref}  ${row.type}  ${row.severity ?? "-"}  ${title}`, ...originLines(row, "      "));
         const details: [string, string | undefined][] = [
             ["where", row.where],
             ["why", row.why],
@@ -654,7 +658,8 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 d.changes.length === 0
                     ? [`(no changes; head ${d.head})`]
                     : d.changes.map(
-                          (c) => `${c.seq}  ${minuteOf(c.ts)}  ${c.project}  ${c.item}  ${c.actor}  ${c.summary}`
+                          (c) =>
+                              `${c.seq}  ${minuteOf(c.ts)}  ${c.project}  ${c.item}  ${c.actor}  ${c.summary}${c.outside === true ? `  (${OUTSIDE_TEXT})` : ""}`
                       ),
             table: (d) => ({
                 columns: [

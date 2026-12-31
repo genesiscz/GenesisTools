@@ -5,7 +5,7 @@ import type { Change, ChangeKind, ChangeOrigin, ContextStamp } from "../model/ch
 import type { Actor, Claim, Item, ItemFields, ItemId, Pointer, Reference, WorkerStamp } from "../model/item";
 import { asItemId } from "../model/item";
 import type { ItemState, ItemType, RefKind, Severity } from "../model/vocab";
-import { ORIGIN_KEY_SQL } from "./schema";
+import { ORIGIN_ALSO_SQL, ORIGIN_KEY_SQL } from "./schema";
 
 export interface ItemRow {
     id: string;
@@ -148,21 +148,29 @@ export function selectItem(db: Database, id: string): Item | null {
 /**
  * Did somebody take the item up, and nobody took that back? The journal says it: the item moved into a state of open work
  * after it was last spotted. The state cannot say it, because a finish takes a spotted item to done or fixed in one move.
+ * A move that a connector wrote is the outside state, not somebody's yes.
  */
 export function selectAccepted(db: Database, item: string): boolean {
     const last = db
         .query<{ state: string }, [string]>(
             `SELECT json_extract(payload, '$.to') AS state FROM changes
-             WHERE item = ? AND kind = 'moved'
+             WHERE item = ? AND kind = 'moved' AND json_extract(origin, '$.via') <> 'connector'
              AND json_extract(payload, '$.to') IN ('spotted', 'open', 'active', 'reopened') ORDER BY seq DESC LIMIT 1`
         )
         .get(item);
     return last !== null && last.state !== "spotted";
 }
 
-/** The item with this origin key, through the unique index. */
+/** The item with this origin key, through the unique index; else the one that names it among its other keys. */
 export function selectItemOfOrigin(db: Database, key: string): ItemId | null {
-    const row = db.query<{ id: string }, [string]>(`SELECT id FROM items WHERE ${ORIGIN_KEY_SQL} = ?`).get(key);
+    const row =
+        db.query<{ id: string }, [string]>(`SELECT id FROM items WHERE ${ORIGIN_KEY_SQL} = ?`).get(key) ??
+        db
+            .query<{ id: string }, [string]>(
+                `SELECT id FROM items WHERE ${ORIGIN_ALSO_SQL} IS NOT NULL
+                 AND EXISTS (SELECT 1 FROM json_each(${ORIGIN_ALSO_SQL}) AS other WHERE other.value = ?)`
+            )
+            .get(key);
     return row === null ? null : asItemId(row.id);
 }
 

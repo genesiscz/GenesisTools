@@ -1182,7 +1182,8 @@ export class MeetingStore {
         return { records: records.sort((a, b) => b.start.localeCompare(a.start)), olderMeetings };
     }
 
-    read(id: string): MeetingRecord | undefined {
+    /** quiet: a record that is left out says nothing in the log, for a caller that counts it by itself. */
+    read(id: string, { quiet = false }: { quiet?: boolean } = {}): MeetingRecord | undefined {
         const path = this.path(id);
 
         if (!existsSync(path)) {
@@ -1199,13 +1200,22 @@ export class MeetingStore {
         const parsed = meetingRecordSchema.safeParse(raw);
 
         if (!parsed.success) {
-            log.warn({ path, issues: parsed.error.issues }, "meeting record does not validate; left out");
+            if (!quiet) {
+                log.warn({ path, issues: parsed.error.issues }, "meeting record does not validate; left out");
+            }
+
             return undefined;
         }
 
         // Version 2 exists for the join: a version-2 record without one, or a join on version 1, is not one we wrote.
         if ((parsed.data.version === JOINED_RECORD_VERSION) !== (parsed.data.join !== undefined)) {
-            log.warn({ path, version: parsed.data.version }, "meeting record's version and join disagree; left out");
+            if (!quiet) {
+                log.warn(
+                    { path, version: parsed.data.version },
+                    "meeting record's version and join disagree; left out"
+                );
+            }
+
             return undefined;
         }
 

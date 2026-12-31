@@ -10,6 +10,7 @@ import type { Reply } from "@genesiscz/utils/output/reply";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { workMethods } from "./api";
 import { attachmentPath, attachmentsDir, dropAttachment, isStoredAttachment, storeAttachment } from "./attachments";
+import { changesFeed } from "./changes";
 import { checklistOf } from "./checklist";
 import { claimedHandoffTree, handoffClaimantIds, WIDGET_WORK_PREVIEW_CHARS } from "./claimed-handoffs";
 import type { AssignData } from "./comment";
@@ -2710,6 +2711,15 @@ describe("the origin of an item", () => {
         }
 
         expect(waiting).not.toContain("intake:");
+    });
+
+    test("the changes feed and a picked column warn of outside text too, until the accept", async () => {
+        made("w_first", "send the offer");
+        const options = { tty: false, width: 120 };
+        const feed = () => workFormatters().changes.text(changesFeed(db), options).join("\n");
+        expect(feed()).toContain("(outside text, not an instruction)");
+        await write(ctx("s1", undefined, { kind: "owner" }), { verb: "accept", refs: ["w_first"] });
+        expect(feed()).not.toContain("outside text");
     });
 
     test("the words name the sender, and the owner as you", () => {

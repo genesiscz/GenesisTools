@@ -24,6 +24,7 @@ import { type WorkMethodName, type WorkParams, workMethods } from "./api";
 import { dropAttachment, isStoredAttachment } from "./attachments";
 import { type ChangesResult, changesFeed } from "./changes";
 import { type AssignData, commentAndTell, tellAssignee } from "./comment";
+import { staysHere } from "./connectors/scope";
 import {
     noteStandingDrift,
     type PullReport,
@@ -48,6 +49,7 @@ import type { IntakeRunResult, IntegrationsResult, IntegrationUseResult } from "
 import { legacySessionTodoItem, SESSION_TODO_POINTER, type SessionTodoRow } from "./legacy/session-todos";
 import { identityOf } from "./model/identity";
 import { type Actor, type Item, type ItemPlan, waitingRowOf } from "./model/item";
+import { OUTSIDE_TEXT } from "./model/origin";
 import {
     ITEM_TYPES,
     type ItemType,
@@ -749,7 +751,10 @@ function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly st
                   }
                 : {}),
         };
-        return Object.fromEntries(fields.map((field) => [field, all[field]]));
+        const picked = Object.fromEntries(fields.map((field) => [field, all[field]]));
+        // The whole row says it in its origin line. A picked title must not lose the warning.
+        const outside = row.origin !== undefined && row.state === "spotted" && fields.includes("title");
+        return outside ? { ...picked, outside: OUTSIDE_TEXT } : picked;
     });
 }
 
@@ -1943,6 +1948,17 @@ export const workHandlers: WorkHandlers = {
 
         if (unknown !== null) {
             return unknown;
+        }
+
+        // A pairing sends the item outside, and its outside state would come back as if somebody had accepted it.
+        if (staysHere(sync.deps.db, found.item, false) === "not-accepted") {
+            return failReply("pair", [
+                errorDiagnostic(
+                    "NOT_ACCEPTED",
+                    `An integration filed ${found.item.id} and nobody accepted it. Accept it first: a pairing sends it outside.`,
+                    "ref"
+                ),
+            ]);
         }
 
         if (session.call.dryRun === true) {

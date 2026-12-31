@@ -10,9 +10,10 @@ import { applyChange } from "../store/apply";
 import { openWorkDb } from "../store/db";
 import { type IntakeEntry, itemOfEntry } from "../store/decide";
 import { selectItem } from "../store/rows";
-import { ORIGIN_KEY_SQL } from "../store/schema";
+import { ORIGIN_ALSO_SQL, ORIGIN_KEY_SQL } from "../store/schema";
 import { sqlView } from "../store/view";
 import { defineIntegration, defineIntegrations } from "./define";
+import { intakeRun, integrationUse } from "./doors";
 import { type IntakeDeps, type IntakeOptions, intakeActor, runIntake } from "./run";
 import { configOf, integrationsDocument, withChange } from "./settings";
 import type { IntegrationConfig } from "./shapes";
@@ -35,6 +36,7 @@ const minutes = (n: number) => new Date(NOW.getTime() + n * 60_000);
 
 let db: Database;
 let notes: Note[];
+let unreadable: string[];
 let reads: number;
 
 /** A source over an array: `n` is the order of arrival. */
@@ -58,7 +60,8 @@ const source: Integration<"notes"> = defineIntegration({
                 at: note.at,
                 raw: note,
             }));
-            return { kind: "page", things, end: things.at(-1)?.after ?? null, more: rest.length > limit };
+            const end = things.at(-1)?.after ?? null;
+            return { kind: "page", things, unreadable, end, more: rest.length > limit };
         },
         find: ({ findings }) => findings,
     },
@@ -147,6 +150,7 @@ const items = () =>
 beforeEach(() => {
     db = openWorkDb(":memory:");
     notes = [];
+    unreadable = [];
     reads = 0;
 });
 
@@ -201,6 +205,34 @@ describe("one pass", () => {
             item("other", { said: { ...said, remote: "T-8" } }),
         ]);
         expect(await run()).toMatchObject({ made: 1, known: 2 });
+    });
+
+    test("a recording that was joined first keeps the keys of its parts, in the same page and later", async () => {
+        const joined = item("joined#a", { formerly: ["part1#a", "part2#a"] });
+        note([joined, item("part1#a")]);
+        expect(await run()).toMatchObject({ made: 1 });
+        note([item("part2#a")]);
+        expect(await run()).toMatchObject({ made: 0, known: 1 });
+        expect(items()).toHaveLength(1);
+    });
+
+    test("what does not read is counted, and what stands beside it is filed", async () => {
+        unreadable = ["cut", "cut", "old"];
+        note([item("1#a")]);
+        expect(await run()).toMatchObject({ outcome: "ran", read: 3, made: 1, counts: { "not-readable": 2 } });
+    });
+
+    test("cuts a long title and place, keeps each on one line, and leaves out a due day that is no day", async () => {
+        const said = { who: null, quote: null, link: null, remote: null, at: "2026-12-30T09:00:00.000Z" };
+        note([
+            item("1#a", { title: "t".repeat(500), said: { ...said, place: "p".repeat(500) }, due: "soon" }),
+            item("1#b", { title: "one\n  w_forged  bug\ttwo ", said: { ...said, place: "Design\nroom" } }),
+            item("1#c", { title: " \n " }),
+        ]);
+        expect(await run()).toMatchObject({ made: 2, counts: { "no-title": 1, "bad-due": 1 } });
+        const [long, lines] = items();
+        expect([long.title.length, long.fields.origin?.place.length, long.fields.due]).toEqual([200, 200, undefined]);
+        expect([lines.title, lines.fields.origin?.place]).toEqual(["one w_forged bug two", "Design room"]);
     });
 
     test("counts what it leaves out, once for each thing, and names the scopes nobody named", async () => {
@@ -282,6 +314,13 @@ describe("the first day and the cursor", () => {
         const scopes = { ...CONFIG.scopes, app: { project: "App", from: "2026-12-17" } };
         expect(await run({ config: { ...CONFIG, scopes } })).toMatchObject({ read: 1, made: 1 });
     });
+
+    test("a change of the settings reads again too", async () => {
+        note([item("1#a")]);
+        await run();
+        expect(await run()).toMatchObject({ read: 0 });
+        expect(await run({ config: { ...CONFIG, settings: { me: "bob" } } })).toMatchObject({ read: 1, known: 1 });
+    });
 });
 
 describe("a dry run", () => {
@@ -296,6 +335,15 @@ describe("a dry run", () => {
         expect(report.preview.map(({ title }) => title)).toEqual(["do 2#a", "do 3#a"]);
         expect(db.query("SELECT * FROM intake_state").all()).toEqual(before);
         expect(items()).toHaveLength(1);
+    });
+
+    test("before a setup it names what there is to pick from, and the command that sets it up", async () => {
+        note([item("1#a")]);
+        const report = await run({ config: null }, { dryRun: true });
+        expect(report).toMatchObject({ outcome: "blocked", unnamed: ["web"], made: 0 });
+        expect(report.fix?.command).toContain("--enabled true --project <project> --scopes");
+        expect(await run({ config: null })).toMatchObject({ outcome: "off", read: 0 });
+        expect(items()).toEqual([]);
     });
 });
 
@@ -368,11 +416,60 @@ test("only the intake reaches take-in", async () => {
     expect(items()).toEqual([]);
 });
 
+describe("through the methods", () => {
+    const agent = (extra: Partial<WorkContext> = {}) => {
+        const path = join(makeTempDir("work-integrations"), "integrations.json");
+        const integrationsPort = {
+            table: () => [source],
+            document: () => integrationsDocument(path),
+            isLocal: () => true,
+            scheduled: async () => true,
+            install: () => Promise.reject(new Error("not used")),
+            uninstall: () => Promise.reject(new Error("not used")),
+        };
+        const actor = { ...intakeActor("notes"), kind: "agent" as const, harness: "claude", sessionId: "s1" };
+        const ports = { delivery: DELIVERY, integrations: integrationsPort };
+        return { path, ask: { ctx: ctx({ actor, ports, ...extra }), dryRun: false } };
+    };
+    const wish = { integration: "notes", enabled: true, project: "Home", scopes: { web: "Shop" } };
+
+    test("an agent names what may be read only with the owner's words, and turns it off without them", async () => {
+        const { ask, path } = agent();
+        expect(await integrationUse(wish, ask)).toMatchObject({ ok: false, diagnostics: [{ code: "OWNER_REQUIRED" }] });
+        expect(await Bun.file(path).exists()).toBe(false);
+
+        const said = { ...ask, ctx: { ...ask.ctx, ownerSaid: "read the web notes" } };
+        expect((await integrationUse(wish, said)).ok).toBe(true);
+        const words = { words: "read the web notes", at: NOW.toISOString() };
+        expect(await Bun.file(path).json()).toMatchObject({ integrations: { notes: { ownerSaid: words } } });
+
+        expect((await integrationUse({ integration: "notes", enabled: false }, ask)).ok).toBe(true);
+        expect(await Bun.file(path).json()).toMatchObject({
+            integrations: { notes: { enabled: false, ownerSaid: words } },
+        });
+    });
+
+    test("a run that failed is a failed reply, so a script and the daemon see it", async () => {
+        const { ask } = agent({ ownerSaid: "read the web notes" });
+        await integrationUse(wish, ask);
+        note([item("1#a")]);
+        db.run("CREATE TRIGGER full BEFORE INSERT ON items BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+        const failed = await intakeRun({ force: true }, ask);
+        expect(failed).toMatchObject({ ok: false, diagnostics: [{ code: "INTAKE_FAILED" }] });
+        db.run("DROP TRIGGER full");
+        expect(await intakeRun({ force: true }, ask)).toMatchObject({ ok: true, data: { reports: [{ made: 1 }] } });
+    });
+});
+
 test("the search for an origin key uses the unique index", () => {
     const plan = db
         .query<{ detail: string }, [string]>(`EXPLAIN QUERY PLAN SELECT id FROM items WHERE ${ORIGIN_KEY_SQL} = ?`)
         .all("notes:x");
     expect(plan.map(({ detail }) => detail).join()).toContain("items_origin_key");
+    const others = db
+        .query<{ detail: string }, []>(`EXPLAIN QUERY PLAN SELECT id FROM items WHERE ${ORIGIN_ALSO_SQL} IS NOT NULL`)
+        .all();
+    expect(others.map(({ detail }) => detail).join()).toContain("items_origin_also");
 });
 
 describe("the owner's file", () => {
@@ -417,22 +514,21 @@ describe("the owner's file", () => {
 
 test("a definition that breaks a rule of the contract does not compile", () => {
     const base = { label: "X", glyph: "chat", settings: z.object({}) } as const;
-    const page = async () => ({ kind: "page", things: [], end: null, more: false }) as const;
+    const page = async () => ({ kind: "page", things: [], unreadable: [], end: null, more: false }) as const;
     const chat = defineIntegration({ ...base, id: "chat", privacy: "personal" });
 
-    const other = {} as Connector<unknown> & { readonly id: "d" };
+    const other = { id: "d" } as Connector<unknown> & { readonly id: "d" };
     const said = { who: null, place: "x", quote: null, link: null, remote: null, at: "x" };
     const maybe = { kind: "maybe", id: "1", text: "x", said } as const;
 
     // @ts-expect-error: the key of a row is the id of its integration.
     defineIntegrations({ mail: chat });
-    defineIntegration({
-        ...base,
-        id: "a",
-        privacy: "personal",
-        // @ts-expect-error: a personal source reads only the scopes that the owner named.
-        reads: { everyMinutes: 5, scopes: "any", cursor: z.string(), read: page, find: () => [] },
-    });
+    const any = { everyMinutes: 5, scopes: "any", cursor: z.string(), read: page, find: () => [] } as const;
+    // @ts-expect-error: a personal source reads only the scopes that the owner named.
+    expect(() => defineIntegration({ ...base, id: "a", privacy: "personal", reads: any })).toThrow("named scopes");
+    const either = "personal" as "personal" | "work";
+    // @ts-expect-error: a source that may be personal is held to the same.
+    expect(() => defineIntegration({ ...base, id: "a", privacy: either, reads: any })).toThrow("named scopes");
     defineIntegration({
         ...base,
         id: "b",
@@ -447,6 +543,6 @@ test("a definition that breaks a rule of the contract does not compile", () => {
         },
     });
     // @ts-expect-error: the connector of an integration has its id.
-    defineIntegration({ ...base, id: "c", privacy: "work", connector: other });
+    expect(() => defineIntegration({ ...base, id: "c", privacy: "work", connector: other })).toThrow('the id "d"');
     expect(() => defineIntegration({ ...base, id: "Bad Id", privacy: "work" })).toThrow("lower-case");
 });

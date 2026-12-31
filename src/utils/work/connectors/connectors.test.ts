@@ -772,6 +772,80 @@ describe("what never leaves this Mac", () => {
         expect((await write(ctx("s1"), { verb: "reopen", ref: own, why: "not yet" })).ok).toBe(true);
     });
 
+    test("a session is no lead of a found item through a place that it gave the item", async () => {
+        const add = async (session: string, title: string) => {
+            const reply = await write(ctx(session), { verb: "add", type: "epic", title });
+            return reply.ok ? reply.data.items[0].id : expect.unreachable("no item");
+        };
+        const mine = await add("s1", "the session's own");
+        const places: [string, (id: ItemId) => Parameters<typeof write>[1]][] = [
+            ["edit", (id) => ({ verb: "edit", ref: id, parent: mine })],
+            ["move", (id) => ({ verb: "move", ref: id, parent: mine })],
+        ];
+
+        for (const [name, command] of places) {
+            const id = filed(name, `meetings:app/r2#${name}`);
+            await write(ctx("s1"), command(id));
+            const accept = await write(ctx("s1"), { verb: "accept", refs: [id] });
+            expect(accept).toMatchObject({ ok: false, diagnostics: [{ code: "ROLE_REFUSED" }] });
+            expect(selectItem(db, id)?.state).toBe("spotted");
+        }
+
+        // The place that the owner gave it does count.
+        const placed = filed("placed", "meetings:app/r2#placed");
+        expect((await write(owner(), { verb: "edit", ref: placed, parent: mine })).ok).toBe(true);
+        expect((await write(ctx("s1"), { verb: "accept", refs: [placed] })).ok).toBe(true);
+        // And its own find is still its own to place and accept.
+        const own = await spot("s2", "bug", "a find of another session");
+        await write(ctx("s1"), { verb: "edit", ref: own, parent: mine });
+        expect((await write(ctx("s1"), { verb: "accept", refs: [own] })).ok).toBe(true);
+    });
+
+    test("a state that a connector wrote is nobody's accept", async () => {
+        const id = filed("moved outside", "meetings:app/r3#1");
+        applyChange(db, {
+            v: 1,
+            ts: new Date().toISOString(),
+            item: id,
+            actor: actor("s1"),
+            kind: "moved",
+            origin: { via: "connector", id: "fake" },
+            payload: { from: "spotted", to: "open" },
+        });
+        await runSyncOnce(deps(), { all: true });
+        expect(fake.pushed).toEqual([]);
+        await take(id, "unaccept");
+        await take(id, "accept");
+        await runSyncOnce(deps());
+        expect(fake.pushed.map(({ item }) => item.title)).toEqual(["moved outside"]);
+    });
+
+    test("a child goes out without a parent that stays here, and gets it when the parent goes out", async () => {
+        fake.can = { ...fake.can, parents: true };
+        const parent = filed("found parent", "meetings:app/r4#1");
+        const dropped = await spot("s1", "bug", "dropped parent");
+        const child = await spot("s1", "bug", "child");
+        const orphan = await spot("s1", "bug", "orphan");
+        await write(owner(), { verb: "edit", ref: child, parent });
+        await write(owner(), { verb: "edit", ref: orphan, parent: dropped });
+        await take(dropped, "drop");
+
+        const first = await runSyncOnce(deps());
+        expect(first.failed).toBe(0);
+        expect(fake.pushed.map(({ item, parentKey }) => [item.title, parentKey ?? null]).sort()).toEqual([
+            ["child", null],
+            ["orphan", null],
+        ]);
+
+        fake.pushed = [];
+        await take(parent, "accept");
+        await runSyncOnce(deps());
+        expect(fake.pushed.map(({ item, parentKey }) => [item.title, parentKey ?? null])).toEqual([
+            ["found parent", null],
+            ["child", `R-${parent}`],
+        ]);
+    });
+
     test("a paired item that nobody accepted keeps its ticket as it is", async () => {
         const id = filed("paired by hand", "meetings:app/r1#1");
         applyChange(db, {
@@ -1127,6 +1201,15 @@ describe("the connector methods", () => {
             },
         };
     }
+
+    test("an item that an integration filed is not paired before the accept", async () => {
+        const id = filed("found", "meetings:app/r5#1");
+        const pair = () => callWork("pair", { ref: id, connector: "fake", key: "R-1" }, session(true));
+        expect(await pair()).toMatchObject({ ok: false, diagnostics: [{ code: "NOT_ACCEPTED" }] });
+        expect(selectPairings(db, { item: id })).toEqual([]);
+        await write(ctx("owner-s", "owner"), { verb: "accept", refs: [id] });
+        expect((await pair()).ok).toBe(true);
+    });
 
     test("a pull dry run reads the tree and lists the items it would make, under their outside parents, writing nothing", async () => {
         fake.remote.set("E", { remoteKey: "E", title: "epic", state: "open", parentKey: null });

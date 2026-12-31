@@ -13,6 +13,8 @@ export const integrationConfigSchema = z.strictObject({
     settings: z.record(z.string(), z.unknown()).default({}),
     /** One level for each outside action. An action with no key asks. */
     approvals: z.record(z.string(), z.enum(["allow", "ask", "off"])).default({}),
+    /** The owner's words that an agent acted on when it last changed this section. */
+    ownerSaid: z.strictObject({ words: z.string(), at: z.iso.datetime() }).optional(),
 });
 export type IntegrationConfig = z.output<typeof integrationConfigSchema>;
 

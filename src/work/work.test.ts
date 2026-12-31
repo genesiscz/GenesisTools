@@ -7,6 +7,7 @@ import { executeHandoffActions, getHandoff, type HandoffDeps, postHandoff } from
 import { byFor, freshEnv, type TestEnv } from "@app/handoff/test-utils";
 import { getConfigPath, getTask } from "@genesiscz/utils/daemon/config";
 import { unregisterTask } from "@genesiscz/utils/daemon/register";
+import { workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import {
@@ -2046,6 +2047,19 @@ describe("store follow-ups on the CLI (followups round 2026-12-09)", () => {
             aliases: command.aliases(),
         };
     }
+
+    test("the command that a refusal of an integration prints parses as it stands", async () => {
+        const { Command } = await import("commander");
+        const program = new Command().exitOverride();
+        registerWorkCommands(program);
+        const seen: unknown[] = [];
+        program.commands
+            .find((command) => command.aliases().includes("integration-use"))
+            ?.action((integration, options) => void seen.push(integration, options.project));
+        const words = workIntegrationUseCommand("meetings", "--project Home").split(" ");
+        await program.parseAsync(words.slice(words.indexOf("integration-use")), { from: "user" });
+        expect(seen).toEqual(["meetings", "Home"]);
+    });
 
     test("assignee: add, edit, list and outline take --assignee, and edit clears it with --no-assignee", async () => {
         expect((await commandOf("add")).flags).toContain("--assignee");

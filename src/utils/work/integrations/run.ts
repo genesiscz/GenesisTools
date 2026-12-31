@@ -4,7 +4,7 @@ import { workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/
 import { INTAKE_ACTOR } from "../model/identity";
 import type { Actor } from "../model/item";
 import type { IntakeEntry, WorkCommand } from "../store/decide";
-import { readWith } from "./settings";
+import { backfillDay, readWith } from "./settings";
 import type { IntakeOutcome, IntegrationConfig } from "./shapes";
 import type { IntakeStore } from "./state";
 import type { Counts, Integration, RunTally } from "./types";
@@ -42,6 +42,15 @@ export interface IntakeReport {
     /** A dry run: what a real one would file. */
     preview: IntakeEntry[];
 }
+
+const notSetUp = (now: Date): IntegrationConfig => ({
+    enabled: false,
+    project: "<project>",
+    from: backfillDay(now),
+    scopes: {},
+    settings: {},
+    approvals: {},
+});
 
 export type TakeIn = Extract<WorkCommand, { verb: "take-in" }>;
 
@@ -82,8 +91,10 @@ export async function runIntake(
     options: IntakeOptions
 ): Promise<IntakeReport> {
     const { id, reads } = integration;
-    const { store, config, owner, now } = deps;
+    const { store, owner, now } = deps;
     const { dryRun, signal } = options;
+    // A dry run answers before a setup too: it names the places that there are, so the owner can pick from them.
+    const config = deps.config ?? (dryRun ? notSetUp(now()) : null);
     const report: IntakeReport = {
         integration: id,
         outcome: "ran",
@@ -101,7 +112,7 @@ export async function runIntake(
         return { ...report, outcome: "reads-nothing" };
     }
 
-    if (!config?.enabled) {
+    if (config === null || (!config.enabled && !dryRun)) {
         return { ...report, outcome: "off" };
     }
 
@@ -176,7 +187,10 @@ export async function runIntake(
         report.outcome = "blocked";
         report.problem = "Nobody named what it may read, so nothing is read.";
         report.fix = {
-            command: workIntegrationUseCommand(id, `--scopes '{"<name>": "<project>"}'`),
+            command: workIntegrationUseCommand(
+                id,
+                `${deps.config === null ? "--enabled true --project <project> " : ""}--scopes '{"<name>": "<project>"}'`
+            ),
             sentence: "Name each place that may be read, with the project of its items.",
         };
     }

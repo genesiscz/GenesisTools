@@ -43,9 +43,11 @@ export interface RecordedMeeting {
 }
 
 export interface NextStepsReader {
+    /** False on a Mac that never recorded or imported a meeting. */
+    hasRecords: boolean;
     /** The records that changed after the mark, oldest change first. It asks the file times only. */
     changed(after: RecordMark | null, limit: number): { records: RecordMark[]; more: boolean };
-    /** null: the record does not read. */
+    /** null: the record does not fit its schema. It throws for a file that does not parse; so can `summary`. */
     meeting(record: string): RecordedMeeting | null;
 }
 
@@ -62,6 +64,8 @@ export async function nextStepsReader(
 ): Promise<NextStepsReader> {
     const headings = (await config.read()).global.summary;
     return {
+        hasRecords: existsSync(store.root),
+
         changed(after, limit) {
             const records = (existsSync(store.root) ? readdirSync(store.root) : [])
                 .filter((id) => existsSync(store.path(id)))
@@ -77,7 +81,8 @@ export async function nextStepsReader(
         },
 
         meeting(id) {
-            const record = store.read(id);
+            // Quiet: the name of a record holds its title, and nobody looked at its project yet.
+            const record = store.read(id, { quiet: true });
 
             if (record === undefined) {
                 return null;

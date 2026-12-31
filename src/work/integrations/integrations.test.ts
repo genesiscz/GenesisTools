@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import type { NextStepsReader, RecordedSummary } from "@app/meetings/lib/next-steps";
+import { type NextStepsReader, nextStepsReader, type RecordedSummary } from "@app/meetings/lib/next-steps";
 import { saveSourceCopy } from "@app/meetings/lib/source-copy";
 import { env } from "@genesiscz/utils/env";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
@@ -38,6 +38,26 @@ async function call<M extends WorkMethodName & keyof WorkResults>(
 
 const refusal = async (method: WorkMethodName, params: Record<string, unknown>) =>
     (await callWorkDoor(method, params, DOOR)).diagnostics.map(({ code }) => code);
+
+test("a Mac with no meeting records says so, and not that nothing is new", async () => {
+    const reader: NextStepsReader = {
+        hasRecords: false,
+        changed: () => ({ records: [], more: false }),
+        meeting: () => null,
+    };
+    const config: IntegrationConfig = {
+        enabled: true,
+        project: "Home",
+        from: "2020-01-01",
+        scopes: { "Shop-calls": { project: "Shop", from: "2020-01-01" } },
+        settings: {},
+        approvals: {},
+    };
+    const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
+    const input = { config, cursor: null, since: null, limit: 10, signal: AbortSignal.timeout(1000), tally };
+    const found = await meetingsIntegration(async () => reader).reads?.page(input, () => true);
+    expect(found).toMatchObject({ kind: "blocked", code: "nothing-to-read" });
+});
 
 describe("meetings through the door", () => {
     let before = "";
@@ -147,6 +167,49 @@ describe("meetings through the door", () => {
         ]);
     });
 
+    test("a record that does not read is counted, and stops nothing", async () => {
+        const store = new MeetingStore();
+        const summary = "## Next steps\n- (Alice Example) Paint the hull";
+        const cut = await meeting("r4", { project: "Shop-calls", summary });
+        const odd = await meeting("r5", { project: "Shop-calls", summary });
+        await meeting("r6", { project: "Shop-calls", summary: "## Next steps\n- (Alice Example) Paint the mast" });
+        await Bun.write(store.path(cut), '{"id": "cut');
+        await Bun.write(store.path(odd), '{"id": 7}');
+        expect((await call("intakeRun", { force: true })).reports[0]).toMatchObject({
+            outcome: "ran",
+            read: 3,
+            made: 1,
+            counts: { "not-readable": 2 },
+        });
+    });
+
+    test("the real reader names the parts of a joined recording, and knows an account that is not his", async () => {
+        const id = await meeting("r7", { project: "Shop-calls", summary: "## Next steps\n- (Alice Example) Oil it" });
+        const part = (sourceMeetingId: string) => ({ sourceId: "wispr", sourceMeetingId });
+        const readAs = async (extra: object) => {
+            const store = new MeetingStore();
+            const read = store.read.bind(store);
+            store.read = (ref, options) => {
+                const record = read(ref, options);
+                return record && Object.assign(record, extra);
+            };
+            return (await nextStepsReader(store)).meeting(id);
+        };
+
+        expect(await readAs({ join: { parts: [part("r8"), part("r9")] } })).toMatchObject({
+            recording: "wispr/r7",
+            parts: ["wispr/r8", "wispr/r9"],
+        });
+        expect((await readAs({}))?.summary()).toMatchObject({
+            accountKnown: true,
+            steps: [{ who: { account: true } }],
+        });
+        expect((await readAs({ recordedBy: "Bob Example" }))?.summary()).toMatchObject({
+            accountKnown: false,
+            steps: [{ who: { account: false } }],
+        });
+    });
+
     test("a project whose items are on a server cannot take them", async () => {
         await updateStores((file) => {
             file.stores.team = {
@@ -174,6 +237,7 @@ describe("whose step it is", () => {
     async function page(summary: RecordedSummary | null, settings: Record<string, unknown>, project = "Shop-calls") {
         let opened = 0;
         const reader: NextStepsReader = {
+            hasRecords: true,
             changed: () => ({ records: [{ changedMs: 1, id: "m1" }], more: false }),
             meeting: () => ({
                 recording: "wispr/r1",

@@ -7097,6 +7097,7 @@
               "summary": "fixture",
               "data": null,
               "title": "fixture",
+              "outside": true,
               "toTitle": "fixture",
               "session": "fixture",
               "pairing": {

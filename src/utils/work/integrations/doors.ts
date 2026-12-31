@@ -6,6 +6,7 @@ import {
     type Diagnostic,
     errorDiagnostic,
     failReply,
+    infoDiagnostic,
     okReply,
     type Reply,
     warningDiagnostic,
@@ -157,6 +158,16 @@ export async function integrationUse(
         return unknown(verb, port, id);
     }
 
+    const only = Object.entries(change).filter(([, value]) => value !== undefined);
+    const turnsOff = change.enabled === false && only.length === 1;
+
+    // What may be read is the owner's say. An agent acts on his words, and the file keeps them.
+    if (ctx.actor.kind === "agent" && !turnsOff && !dryRun && !ctx.ownerSaid?.trim()) {
+        const message =
+            'Only the owner says what an integration may read. Ask him, then repeat with --owner-said "<his words>" (MCP: ownerSaid).';
+        return failReply(verb, [errorDiagnostic("OWNER_REQUIRED", message)]);
+    }
+
     const document = port.document();
     const now = new Date(ctx.now?.() ?? Date.now());
 
@@ -172,7 +183,7 @@ export async function integrationUse(
             return refuse("SECTION_UNREADABLE", `The section ${id} of ${document.path} does not parse: ${problem}`);
         }
 
-        const changed = withChange(config, change, now);
+        const changed = withChange(config, change, now, ctx.ownerSaid?.trim() || null);
 
         if (changed === null) {
             const command = workIntegrationUseCommand(id, "--project <project>");
@@ -302,6 +313,23 @@ export async function intakeRun(
             }
         );
         reports.push(reportOf(problem === null ? report : { ...report, outcome: "blocked", problem }));
+    }
+
+    const failed = reports.filter(({ outcome }) => outcome === "failed");
+
+    // A run that failed is no answer: the daemon and a script see it by the exit code. The counts stay in the store.
+    if (failed.length > 0) {
+        return failReply(
+            verb,
+            reports.map(({ integration, outcome, problem, made }) =>
+                outcome === "failed"
+                    ? errorDiagnostic(
+                          "INTAKE_FAILED",
+                          `${integration}: ${problem ?? "failed"} (${made} filed before it)`
+                      )
+                    : infoDiagnostic("INTAKE_REPORT", `${integration}: ${outcome}, ${made} filed`)
+            )
+        );
     }
 
     return okReply(verb, { dryRun, reports }, dryRun ? { dryRun } : {});
