@@ -28,7 +28,7 @@ import {
 import { sqlView } from "../store/view";
 import { connectorConfigOf } from "./config";
 import { parentsFirst } from "./order";
-import { type ConnectorScope, outOfScope, outsideRefs, referencedItems, staysHere } from "./scope";
+import { type ConnectorScope, isLinkKind, outOfScope, outsideRefs, referencedItems, staysHere } from "./scope";
 import {
     type Connector,
     type ConnectorContext,
@@ -136,6 +136,11 @@ export function waitingToSync(db: Database, connector: string, project: string):
         )
         .get(connector, project, CURSOR);
     return row?.waiting ?? 0;
+}
+
+/** The last change that a sync pass read. */
+function savedCursor(db: Database): number {
+    return db.query<{ seq: number }, [string]>("SELECT seq FROM cursors WHERE consumer = ?").get(CURSOR)?.seq ?? 0;
 }
 
 /** Takes the lease of the sync cursor; false when another runner holds it. */
@@ -321,6 +326,22 @@ function neverMade(db: Database, id: ItemId, project: string, { createTypes }: C
     );
 }
 
+/**
+ * Does this pass send an item again, because its parent or a link target is made outside only now? A push by hand
+ * (`--release`, `pair`) was allowed for its own item only. So it takes a paired item that has nothing else to send; one
+ * with a change of its own waits for the next pass, which judges that change and sends both.
+ */
+function follows(db: Database, mode: PushMode, pairing: Pairing | undefined): boolean {
+    if (!pairing?.remoteKey) {
+        return false;
+    }
+
+    return (
+        mode.kind === "sync" ||
+        (pairing.state === "in-sync" && pushActors(db, pairing.item, savedCursor(db), true).length === 0)
+    );
+}
+
 function planPushes(input: {
     deps: SyncDeps;
     items: Item[];
@@ -337,7 +358,7 @@ function planPushes(input: {
     const live = mode.kind !== "sync" || !mode.preview;
     const planned: Planned[] = [];
     const left = noneLeftOut();
-    // An item that is made outside only now: its children that are there already went out with no parent.
+    // An item that is made outside only now: what is there already went out without this parent or this link target.
     const queue: ItemId[] = items.map(({ id: ref }) => ref);
     const followed = new Set<ItemId>();
     const taken = new Set<ItemId>();
@@ -355,7 +376,7 @@ function planPushes(input: {
             continue;
         }
 
-        if (mode.kind === "release" && pairing?.state !== "held") {
+        if (mode.kind === "release" && pairing?.state !== "held" && !followed.has(item.id)) {
             continue;
         }
 
@@ -470,11 +491,13 @@ function planPushes(input: {
         );
         taken.add(item.id);
 
-        if (connector.can.parents && !pairing?.remoteKey) {
-            for (const child of selectRefsTo(db, item.id).filter((ref) => ref.kind === "parent")) {
-                if (selectPairings(db, { item: child.from, connector: id })[0]?.remoteKey) {
-                    followed.add(child.from);
-                    queue.push(child.from);
+        if (!pairing?.remoteKey) {
+            for (const { from, kind } of selectRefsTo(db, item.id)) {
+                const names = kind === "parent" ? connector.can.parents : isLinkKind(kind) && connector.can.links;
+
+                if (names && follows(db, mode, selectPairings(db, { item: from, connector: id })[0])) {
+                    followed.add(from);
+                    queue.push(from);
                 }
             }
         }
@@ -644,13 +667,12 @@ async function pushProject({
             const incompleteLinks: Planned[] = [];
             for (const entry of scheduled) {
                 const { intent, references } = entry;
-                const refs = outsideRefs(db, intent.item.id, id, references);
+                // What stays on this Mac never gets an outside key, so the item goes out without that parent or link.
+                const leftOut = (target: ItemId) => neverMade(db, target, project, config);
+                const refs = outsideRefs(db, intent.item.id, id, references, leftOut);
                 const named = references.find((ref) => ref.kind === "parent");
-                // A parent that stays on this Mac never gets an outside key, so its child goes out without one.
                 const parent =
-                    named !== undefined && refs.parentKey === undefined && neverMade(db, named.to, project, config)
-                        ? undefined
-                        : named;
+                    named !== undefined && refs.parentKey === undefined && leftOut(named.to) ? undefined : named;
                 if (connector.can.parents && parent && refs.parentKey === undefined && !intent.pairing?.remoteKey) {
                     const note = "parent has no outside key; retry after its creation";
                     writePairing(db, deps, {
@@ -668,8 +690,13 @@ async function pushProject({
                 if (connector.can.links) {
                     intent.links = refs.links;
                     intent.linksComplete = refs.linksComplete;
-                    const links = references.filter((ref) => ref.kind !== "parent" && entry.waitsFor.includes(ref.to));
-                    if ((refs.links?.length ?? 0) < links.length) {
+                    const waits = references.some(
+                        ({ kind, to }) =>
+                            isLinkKind(kind) &&
+                            !selectPairings(db, { item: to, connector: id })[0]?.remoteKey &&
+                            !leftOut(to)
+                    );
+                    if (waits) {
                         incompleteLinks.push(entry);
                     }
                 }
@@ -966,8 +993,7 @@ export async function previewSync(deps: SyncDeps, options: SyncOptions = {}): Pr
         cursor: -1,
         preview: { create: [], update: [], hold: [] },
     };
-    const start =
-        db.query<{ seq: number }, [string]>("SELECT seq FROM cursors WHERE consumer = ?").get(CURSOR)?.seq ?? 0;
+    const start = savedCursor(db);
     const retryBefore = new Date(Date.parse(deps.now()) - RETRY_AFTER_MS).toISOString();
     const highWater = journalHead(db);
     report.cursor = highWater;

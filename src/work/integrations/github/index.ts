@@ -4,6 +4,8 @@ import { assignedCursor, assignedPage, findAssigned } from "@genesiscz/utils/wor
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
+import { githubIssueKind } from "../../triggers/github-issue";
+import { githubPrKind } from "../../triggers/github-pr";
 
 const settingsSchema = z.strictObject({
     /** Also the reviews that a team of his is asked for. Off: only the ones that name him. */
@@ -32,6 +34,7 @@ export function githubIntegration(
         glyph: "code",
         privacy: "work",
         settings: settingsSchema,
+        evidence: { request: githubPrKind(), issue: githubIssueKind() },
         reads: {
             everyMinutes: 10,
             // Named, although it is his work: else each open-source project that asks him becomes an item.
@@ -57,7 +60,18 @@ export function githubIntegration(
                     throw error;
                 }
             },
-            find: findAssigned,
+            find(work, { teams }) {
+                const { kind, role, url: target, me } = work;
+
+                if (role !== "review") {
+                    const on = kind === "issue" ? "closed" : "ended";
+                    return findAssigned(work, { kind, target, on, effect: "finish" });
+                }
+
+                // A review that a team is asked for does not name him, so there the last open request counts.
+                const arg = teams ? {} : { arg: me };
+                return findAssigned(work, { kind, target, on: "review-done", ...arg, effect: "finish" });
+            },
         },
     });
 }

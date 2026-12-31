@@ -8,6 +8,7 @@ import { assignedCursor, assignedPage, findAssigned, noAnswer } from "@genesiscz
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Blocked, Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
+import { adoItemKind } from "../../triggers/ado-item";
 
 const settingsSchema = z.strictObject({
     /** The config.json that `tools azure-devops configure` wrote. The daemon has no folder of a project to find it in. */
@@ -34,6 +35,7 @@ export function azureDevopsIntegration(reads?: AdoReads): Integration<"azure-dev
         glyph: "tracker",
         privacy: "work",
         settings: settingsSchema,
+        evidence: { item: adoItemKind() },
         reads: {
             everyMinutes: 10,
             scopes: "named",
@@ -84,7 +86,7 @@ export function azureDevopsIntegration(reads?: AdoReads): Integration<"azure-dev
                     throw error;
                 }
             },
-            find: findAssigned,
+            find: (work) => findAssigned(work, { kind: "item", target: work.url, on: "closed", effect: "finish" }),
         },
     });
 }

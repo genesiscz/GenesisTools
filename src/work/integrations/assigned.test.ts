@@ -45,6 +45,10 @@ async function read({ reads }: Integration, config: IntegrationConfig, limit = 2
     return { blocked: null, tally, entries };
 }
 
+/** The event outside that ends each item. */
+const ends = ({ entries }: { entries: Page["entries"][number][] }) =>
+    entries.map(({ watch }) => [watch?.kind, watch?.on, watch?.arg, watch?.effect]);
+
 const seen = ({ entries }: { entries: Page["entries"][number][] }) =>
     entries.map(({ title, origin: { key, who, place, link } }) => ({ title, key, who, place, link }));
 
@@ -93,13 +97,20 @@ describe("github", () => {
     const config = configOf(["acme/web"]);
 
     test("files a review that waits for him and what is assigned to him, with its page and its author", async () => {
+        const link = (id: number) => `https://github.com/acme/web/pull/${id}`;
+        const issue = "https://github.com/acme/web/issues/2";
         const { reads } = fake({
             review: [row(1, second(1))],
-            issues: [row(2, second(2), { title: "the login is slow", user: { login: "alice" } })],
+            issues: [row(2, second(2), { title: "the login is slow", user: { login: "alice" }, html_url: issue })],
             pulls: [row(3, second(3), { user: null })],
         });
-        const link = (id: number) => `https://github.com/acme/web/pull/${id}`;
-        expect(seen(await read(github(reads), config))).toEqual([
+        const found = await read(github(reads), config);
+        expect(ends(found)).toEqual([
+            ["github-pr", "review-done", "alice", "finish"],
+            ["github-issue", "closed", undefined, "finish"],
+            ["github-pr", "ended", undefined, "finish"],
+        ]);
+        expect(seen(found)).toEqual([
             {
                 title: "Review: change 1",
                 key: "github:1/review",
@@ -112,7 +123,7 @@ describe("github", () => {
                 key: "github:2/assigned",
                 who: { name: "alice", self: true },
                 place: "acme/web#2",
-                link: link(2),
+                link: issue,
             },
             { title: "change 3", key: "github:3/assigned", who: null, place: "acme/web#3", link: link(3) },
         ]);
@@ -147,8 +158,10 @@ describe("github", () => {
         const alone = fake({});
         await read(github(alone.reads), config);
         expect(alone.asked[0]).toContain("is:open is:pr user-review-requested:@me");
-        const teams = fake({});
-        await read(github(teams.reads), configOf(["acme/web"], { teams: true }));
+        const teams = fake({ review: [row(1, second(1))] });
+        const found = await read(github(teams.reads), configOf(["acme/web"], { teams: true }));
+        // The request may name a team of his and not him, so the item ends when nobody is asked any more.
+        expect(ends(found)).toEqual([["github-pr", "review-done", undefined, "finish"]]);
         expect(teams.asked[0]).toContain("is:open is:pr review-requested:@me");
     });
 
@@ -191,6 +204,12 @@ describe("gitlab", () => {
                     return Response.json({ username: "alice" });
                 }
 
+                if (url.pathname.endsWith("/reviewers")) {
+                    const iid = Number(url.pathname.split("/").at(-2));
+                    const state = iid === 9 ? "approved" : "unreviewed";
+                    return Response.json([{ state, user: { username: "alice" } }]);
+                }
+
                 const list = url.searchParams.has("reviewer_username") ? "review" : url.pathname.split("/").at(-1);
                 return Response.json(answers.get(list ?? "") ?? [], { headers: { "x-next-page": "" } });
             },
@@ -201,8 +220,9 @@ describe("gitlab", () => {
     const gitlab = () => gitlabIntegration(async () => ({ host: `http://127.0.0.1:${server.port}`, token: "t" }));
     const row = (id: number, updated: string, mark: string, author = "bob") => ({
         id,
+        iid: id,
         title: `change ${id}`,
-        web_url: `https://gitlab.example.com/acme/web/${id}`,
+        web_url: `https://gitlab.example.com/acme/web/-/${mark === "!" ? "merge_requests" : "issues"}/${id}`,
         updated_at: updated,
         author: { username: author },
         references: { full: `acme/web${mark}${id}` },
@@ -212,7 +232,13 @@ describe("gitlab", () => {
         answers.set("review", [row(1, "2026-12-31T10:03:00.000+02:00", "!")]);
         answers.set("merge_requests", [row(2, at(1), "!")]);
         answers.set("issues", [row(2, at(2), "#", "alice")]);
-        const found = seen(await read(gitlab(), configOf(["acme/web"])));
+        const all = await read(gitlab(), configOf(["acme/web"]));
+        const found = seen(all);
+        expect(ends(all)).toEqual([
+            ["gitlab-mr", "ended", undefined, "finish"],
+            ["gitlab-issue", "closed", undefined, "finish"],
+            ["gitlab-mr", "review-done", "alice", "finish"],
+        ]);
         const host = `127.0.0.1:${server.port}`;
         expect(found.map(({ title, key, place }) => [title, key, place])).toEqual([
             ["change 2", `gitlab:${host}/mr-2/assigned`, "acme/web!2"],
@@ -223,6 +249,14 @@ describe("gitlab", () => {
         const mine = asked.find(({ searchParams }) => searchParams.get("not[author_username]") === "alice");
         expect(mine?.searchParams.get("state")).toBe("opened");
         expect(mine?.searchParams.get("sort")).toBe("asc");
+    });
+
+    test("a review that he gave already is counted, not filed", async () => {
+        answers.clear();
+        answers.set("review", [row(8, at(1), "!"), row(9, at(2), "!")]);
+        const { entries, tally } = await read(gitlab(), configOf(["acme/web"]));
+        expect(entries.map(({ title }) => title)).toEqual(["Review: change 8"]);
+        expect(tally.counts).toEqual({ "reviewed-already": 1 });
     });
 
     test("a missing token, a refused one and a host that does not answer say so", async () => {
@@ -294,6 +328,8 @@ describe("azure devops", () => {
                 link: "https://dev.azure.com/acme/Portal/_workitems/edit/2",
             },
         ]);
+        const again = await read(azureDevopsIntegration(fake(1).reads), adoConfig());
+        expect(ends(again)).toEqual([["ado-item", "closed", undefined, "finish"]]);
         expect(asked[0]).toContain("[System.State] NOT IN ('Closed', 'Done', 'Completed', 'Removed')");
     });
 

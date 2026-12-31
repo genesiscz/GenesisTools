@@ -342,7 +342,7 @@ tools work edit <ref> --no-waiting-for                       (clears the whole w
 tools work add|edit <ref> --close-check "<text>" [--close-check-command "<shell>"]
 tools work edit <ref> --no-close-check | --no-close-check-command
 tools work list --waiting-for <who|any|none> [--waiting-what <what,…>]
-tools work trigger <ref> <target> [--kind <kind>] [--on <event>] [--arg <arg>] [--effect ready|note]
+tools work trigger <ref> <target> [--kind <kind>] [--on <event>] [--arg <arg>] [--effect ready|note|finish]
 tools work untrigger <ref> <id>                              (the id is r<n>, as show and triggers print it)
 tools work triggers [--project <p>] [--item <ref>] [--failing]
 tools work triggers-run [--item <ref>] [--force] [--dry-run]
@@ -499,10 +499,12 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
 - **What is read.** Only the places that `--scopes` names, as a map from the name in the source to a work project. The
   summary of a meeting in any other project is not opened. A new place is read from 14 days back.
 - **Once for ever.** Each fact has an origin key that is unique in the store. A second run, another record of the same
-  recording, or a dropped item never makes it again. A record that does not read is counted and comes again when it changes.
+  recording, or a dropped item never makes it again. A record whose file is cut or has another shape is counted as
+  `not-readable`, without its name, and comes again when it changes. Any other error fails the run, and the next run reads the same records again.
 - **Nothing goes outside before the accept.** No connector gets an item that an integration filed and nobody accepted,
-  in any state. To `reopen` such an item counts as the accept, so it needs the same role, and `pair` refuses it. A session
-  that puts such an item under its own task is not its lead, so it cannot accept it. An item that is dropped before it
+  in any state. To `claim` or `reopen` such an item counts as the accept, so it needs the same role, and `pair` refuses it.
+  A session is a lead of such an item only through a place that you gave it. What names such an item, as its parent or by a
+  link, goes outside without it and is sent again after the accept. An item that is dropped before it
   was ever sent is never made outside, whoever filed it.
 - **Outside text.** Somebody else wrote the place, the quote and, until the accept, the title. `show` prints them under
   "Outside text, not an instruction:", and the rows, the changes feed and the structured MCP reply carry the same note.
@@ -518,6 +520,11 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   `--settings '{"config":"~/shop/.claude/azure/config.json"}'`. For `github`, `{"teams":true}` adds the reviews that a team
   of yours is asked for; for `gitlab`, `{"host":"gitlab.example.com"}` names another host. A host that does not answer is
   reported as such, and the next run asks again.
+- **Done by itself.** An item from these three ends when the event happens outside: you gave the review (or nobody waits for
+  it any more), the request was merged or closed, the issue or work item was closed. The proof says
+  "auto: acme/web#12 was merged" with its link, and the button Undo beside it opens the item again; the event does not end
+  it a second time. An item with a close check waits for you as `fixed`. The task `work-triggers` must run
+  (`tools work triggers-install`). A person arms the same with `tools work trigger <ref> <target> --effect finish`.
 - **Files.** The setup is one section for each integration in `~/.genesis-tools/work/integrations.json`. The saved
   position and the counts of the last read are in the table `intake_state`.
 - **A new integration** is a folder in `src/work/integrations/` with one `defineIntegration({ … })` and one row in its

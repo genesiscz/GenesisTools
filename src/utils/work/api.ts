@@ -969,24 +969,26 @@ export const workMethods = {
                 .min(1)
                 .optional()
                 .describe(
-                    "the trigger kind (gitlab-mr, github-pr, ado-item, date); default: the kind that accepts the target"
+                    "the trigger kind (gitlab-mr, github-pr, gitlab-issue, github-issue, ado-item, date); default: the kind that accepts the target"
                 ),
             on: z
                 .string()
                 .min(1)
                 .optional()
                 .describe(
-                    "the event: merged, approved, new-commit, closed, pipeline-passed, pipeline-failed, state-changed, state-is, reached; default the kind's first"
+                    "the event: merged, approved, new-commit, closed, ended, review-done, pipeline-passed, pipeline-failed, state-changed, state-is, reached; default the kind's first"
                 ),
             arg: z
                 .string()
                 .min(1)
                 .optional()
-                .describe("the event's argument: the user of approved, the state of state-is"),
+                .describe("the event's argument: the user of approved or review-done, the state of state-is"),
             effect: z
                 .enum(TRIGGER_EFFECTS)
                 .optional()
-                .describe("ready (default): the firing clears the wait; note: it only tells the inbox"),
+                .describe(
+                    "ready (default): the firing clears the wait; note: it only tells the inbox; finish: the event ends the item and is its proof"
+                ),
             ifRev,
         }),
         result: z.unknown(),
@@ -1167,7 +1169,7 @@ export const workMethods = {
                 .min(1)
                 .optional()
                 .describe(
-                    "the trigger kind (gitlab-mr, github-pr, ado-item); default: the kind that accepts the target"
+                    "the trigger kind (gitlab-mr, github-pr, gitlab-issue, github-issue, ado-item); default: the kind that accepts the target"
                 ),
             on: z
                 .string()

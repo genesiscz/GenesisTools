@@ -44,12 +44,12 @@ export interface StoreView {
     memberships(id: string): Membership[];
     parentOf(id: string): ItemId | null;
     claims(where: { item?: string; sessionIds?: string[]; active?: boolean }): Claim[];
-    /** ownLinks false: a place that the lineage itself gave the item, or something above it, makes no lead. */
+    /** places "owner": only a place that an owner gave the item, and each thing above it, makes a lead. */
     roleEvidence(
         id: string,
         self: string | null,
         lineage: readonly string[],
-        ownLinks?: boolean
+        places?: "all" | "owner"
     ): { worker: boolean; lead: boolean };
     changes(id: string): Change[];
     pointers(id: string): Pointer[];
@@ -133,9 +133,9 @@ export function sqlView(db: Database): StoreView {
                 .map((ref) => ({ handoff: ref.from, slot: ref.slot as string })),
         parentOf: (id) => selectRefsFrom(db, id).find((ref) => ref.kind === "parent")?.to ?? null,
         claims: (where) => selectClaims(db, where),
-        roleEvidence(id, self, lineage, ownLinks = true) {
+        roleEvidence(id, self, lineage, places = "all") {
             const evidence = db
-                .query<{ worker: number; lead: number }, [string, string, number, string | null, string]>(`
+                .query<{ worker: number; lead: number }, [string, string, string, string | null, string]>(`
                 WITH RECURSIVE leads AS (SELECT value FROM json_each(?)),
                 start(id) AS (VALUES (?)),
                 ancestors(id) AS (
@@ -147,7 +147,7 @@ export function sqlView(db: Database): StoreView {
                         OR (r.kind IN ('parent', 'spotted-in') AND r.from_id = a.id)
                     JOIN items i ON i.id = CASE r.kind WHEN 'member' THEN r.from_id ELSE r.to_id END
                     WHERE EXISTS (SELECT 1 FROM leads)
-                        AND (? = 1 OR COALESCE(${sessionKeySql("r.by")}, '') NOT IN (SELECT value FROM leads))
+                        AND (? = 'all' OR json_extract(r.by, '$.kind') = 'owner')
                 )
                 SELECT EXISTS (
                     SELECT 1 FROM claims c
@@ -166,7 +166,7 @@ export function sqlView(db: Database): StoreView {
                 ) AS lead
                 FROM start
             `)
-                .get(SafeJSON.stringify(lineage), id, ownLinks ? 1 : 0, self, id);
+                .get(SafeJSON.stringify(lineage), id, places, self, id);
             return { worker: evidence?.worker === 1, lead: evidence?.lead === 1 };
         },
         changes: (id) => selectChanges(db, id),

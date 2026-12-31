@@ -4,8 +4,11 @@
  * reach the library through `WorkPorts.triggers`; a new kind is one folder and one row there.
  */
 
-export const TRIGGER_EFFECTS = ["ready", "note"] as const;
+/** ready clears the item's wait. note only tells. finish: what it waited for ends the item, with the event as the proof. */
+export const TRIGGER_EFFECTS = ["ready", "note", "finish"] as const;
 export type TriggerEffect = (typeof TRIGGER_EFFECTS)[number];
+/** How the proof of an item starts that an event ended: nobody said that it is done, so a surface offers the undo. */
+export const EVENT_PROOF = "auto: ";
 
 /** Saved in item.fields.triggers. One-shot: it leaves the item in the change that fires it. */
 export interface TriggerDef {

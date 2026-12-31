@@ -4,7 +4,12 @@
  */
 import type { CiStatus } from "@genesiscz/utils/git/origins/prs";
 import { SafeJSON } from "@genesiscz/utils/json";
-import type { TriggerDef, TriggerEventSpec, TriggerObservation } from "@genesiscz/utils/work/triggers/types";
+import type {
+    TriggerDef,
+    TriggerEventSpec,
+    TriggerKind,
+    TriggerObservation,
+} from "@genesiscz/utils/work/triggers/types";
 
 /**
  * A read shared by every trigger on the same target within `ttlMs`. A failed read is not kept, nor one whose
@@ -74,6 +79,9 @@ export const PR_EVENTS = [
     { id: "approved", label: "approved", arg: "user" },
     { id: "new-commit", label: "gets a new commit" },
     { id: "closed", label: "closed without a merge" },
+    // Evidence that an item is done: nobody waits for the review any more, or the request itself is over.
+    { id: "ended", label: "is merged or closed" },
+    { id: "review-done", label: "has its review", arg: "user" },
     // CI events (w_9lvdobmb): the rolled-up pipeline or checks of the request's head commit.
     { id: "pipeline-passed", label: "pipeline passes" },
     { id: "pipeline-failed", label: "pipeline fails" },
@@ -96,6 +104,8 @@ export interface PrFacts {
      * (yet) approved, null when the forge gives none (a GitHub repository that requires no review).
      */
     approvals(): Promise<{ by: string[]; decided: boolean | null }>;
+    /** The users, and on GitHub the teams, whose review the request still waits for. */
+    reviewersAsked(): Promise<string[]>;
     /** The head commit's pipeline or checks rolled into one status; null when it has none. */
     ci(): Promise<CiStatus | null>;
 }
@@ -127,6 +137,23 @@ export async function observePr(def: TriggerDef, previous: string | null, facts:
 
     if (def.on === "closed") {
         return facts.state === "closed" ? fire(`${facts.name} was closed without a merge`) : wait;
+    }
+
+    if (def.on === "ended" || (def.on === "review-done" && facts.state !== "open")) {
+        const how = facts.state === "merged" ? "was merged" : "was closed without a merge";
+        return facts.state === "open" ? wait : fire(`${facts.name} ${how}`);
+    }
+
+    if (def.on === "review-done") {
+        const asked = await facts.reviewersAsked();
+        const wanted = def.arg?.toLowerCase();
+
+        if (wanted === undefined) {
+            return asked.length === 0 ? fire(`${facts.name} waits for no review any more`) : wait;
+        }
+
+        const waits = asked.some((user) => user.toLowerCase() === wanted);
+        return waits ? wait : fire(`${facts.name} waits for no review by ${def.arg} any more`);
     }
 
     if (def.on === "new-commit") {
@@ -161,4 +188,44 @@ export async function observePr(def: TriggerDef, previous: string | null, facts:
     }
 
     return { ok: false, error: `no event ${def.on} on a pull request`, retryable: false };
+}
+
+/** A trigger kind over the issues of one forge: the one event is that the issue is closed. */
+export function issueKind<Target>(spec: {
+    id: string;
+    label: string;
+    /** null: not the URL of such an issue. */
+    parse(input: string): { target: Target; url: string; name: string } | null;
+    /** How it was closed ("was closed as not planned"); null while it is open. */
+    closed(target: Target): Promise<string | null>;
+}): TriggerKind {
+    const once = readOnce<string | null>();
+
+    return {
+        id: spec.id,
+        label: spec.label,
+        events: [{ id: "closed", label: "is closed" }],
+        network: true,
+        accepts: (input) => spec.parse(input.trim()) !== null,
+        async normalize(input) {
+            const parsed = spec.parse(input.trim());
+            return parsed === null
+                ? { ok: false, error: `${input} is not a ${spec.label}: give its URL.` }
+                : { ok: true, target: parsed.url, label: parsed.name };
+        },
+        async observe(def, _previous, { signal }) {
+            const parsed = spec.parse(def.target);
+
+            if (parsed === null) {
+                return { ok: false, error: `${def.target} is not the URL of a ${spec.label}`, retryable: false };
+            }
+
+            const how = await untilAborted(
+                signal,
+                once(def.target, () => spec.closed(parsed.target), signal)
+            );
+            const fired = how === null ? null : { event: def.on, text: `${parsed.name} ${how}` };
+            return { ok: true, snapshot: how === null ? "open" : "closed", fired };
+        },
+    };
 }

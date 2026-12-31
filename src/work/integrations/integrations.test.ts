@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type NextStepsReader, nextStepsReader, type RecordedSummary } from "@app/meetings/lib/next-steps";
 import { saveSourceCopy } from "@app/meetings/lib/source-copy";
 import { env } from "@genesiscz/utils/env";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { makeTempDir } from "@genesiscz/utils/paths";
@@ -13,6 +14,8 @@ import type { IntegrationConfig } from "@genesiscz/utils/work/integrations/shape
 import type { RunTally } from "@genesiscz/utils/work/integrations/types";
 import { callWorkDoor } from "../doors";
 import { updateStores } from "../lib/stores";
+import { TRIGGER_KINDS } from "../triggers";
+import { INTEGRATIONS } from ".";
 import { meetingsIntegration } from "./meetings";
 
 const DOOR: WorkDoorCall = {
@@ -307,6 +310,37 @@ describe("whose step it is", () => {
         expect((await page(nobody, { me: ["Bob Example"] })).filed).toEqual([["Check the crane", "owner"]]);
     });
 
+    test("a record that is cut is counted, and any other error fails the read, so the next one reads it again", async () => {
+        const reading = async (error: Error) => {
+            const reader: NextStepsReader = {
+                hasRecords: true,
+                changed: () => ({ records: [{ changedMs: 1, id: "rec1" }], more: false }),
+                meeting: () => {
+                    throw error;
+                },
+            };
+            const source = meetingsIntegration(async () => reader);
+            const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
+            const scopes = { "Shop-calls": { project: "Shop", from: "2020-01-01" } };
+            const config = { enabled: true, project: "Home", from: "2020-01-01", scopes, settings: {}, approvals: {} };
+            const signal = AbortSignal.timeout(1000);
+            await source.reads?.page({ config, cursor: null, since: null, limit: 10, signal, tally }, () => true);
+            return tally.counts;
+        };
+        for (const text of ['{"title":"Harbor sy', '{"title":', ""]) {
+            const cut = await Promise.try(() => SafeJSON.parse(text)).then(
+                () => expect.unreachable(),
+                (error) => error
+            );
+            expect(await reading(cut)).toEqual({ "not-readable": 1 });
+        }
+
+        await expect(reading(Object.assign(new Error("too many open files"), { code: "EMFILE" }))).rejects.toThrow(
+            "too many"
+        );
+        await expect(reading(new TypeError("undefined is not a function"))).rejects.toThrow(TypeError);
+    });
+
     test("the summary of a meeting whose project nobody named is never opened", async () => {
         expect(await page(known, {}, "Family")).toMatchObject({
             filed: [],
@@ -323,4 +357,13 @@ describe("whose step it is", () => {
         expect(await key("Send  the offer.")).toBe(await key("send the Offer"));
         expect(await key("Send the offer")).not.toBe(await key("Send the offers"));
     });
+});
+
+test("the evidence of every integration is a trigger kind that the triggers run knows", () => {
+    for (const { evidence } of Object.values(INTEGRATIONS)) {
+        for (const { id, events } of Object.values(evidence)) {
+            const known = Object.values(TRIGGER_KINDS).find((kind) => kind.id === id);
+            expect(known?.events).toEqual(events);
+        }
+    }
 });

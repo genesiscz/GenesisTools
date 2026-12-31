@@ -88,6 +88,12 @@ export const SafeJSON = {
     },
 } as const;
 
+/** The text was at fault, and not the read of it (EMFILE, no permission) or a defect in the code after the parse. */
+export function isJsonParseError(error: unknown): boolean {
+    // comment-json's tokenizer throws a plain Error with the line, for a string that a cut file does not close.
+    return error instanceof SyntaxError || (error instanceof Error && "lineNumber" in error && "description" in error);
+}
+
 /**
  * Safely parse a JSON string with comment support.
  * Returns `fallback` (or null) on parse failure.

@@ -237,7 +237,12 @@ describe("item detail model", () => {
             change("moved", { from: "done", to: "open", why: "again" }, 2),
             change("moved", { from: "open", to: "done", proof: { text: "tests pass", commits: ["abc", 5] } }, 3),
         ];
-        expect(proofOf(log)).toMatchObject({ text: "tests pass", commits: ["abc"], state: "done" });
+        expect(proofOf(log)).toMatchObject({ text: "tests pass", commits: ["abc"], state: "done", byEvent: false });
+        // A session that writes the same words is no event.
+        const auto = change("moved", { from: "open", to: "done", proof: { text: "auto: acme/web#12 was merged" } }, 4);
+        expect(proofOf([...log, auto])?.byEvent).toBe(false);
+        const event = { ...auto, actor: { ...auto.actor, kind: "connector" as const, harness: "work-triggers" } };
+        expect(proofOf([...log, event])?.byEvent).toBe(true);
         expect(proofOf([change("moved", { from: "open", to: "active" })])).toBeNull();
     });
 

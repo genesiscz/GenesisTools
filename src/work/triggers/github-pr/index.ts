@@ -21,6 +21,8 @@ export interface GitHubPrView {
     reviewDecision: string;
     /** The newest review of each reviewer. */
     latestReviews: { login: string; state: string }[];
+    /** The logins and team names whose review is still asked for. A review that comes in takes its reviewer out. */
+    reviewRequests: string[];
     /** The head commit's checks (statusCheckRollup) rolled into one status; null without checks. */
     ci: CiStatus | null;
 }
@@ -32,7 +34,15 @@ export interface GitHubPrReaders {
 
 const URL_SHAPE = /^https?:\/\/([^/]+)\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)(?:[/?#].*)?$/i;
 const SHORT_SHAPE = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
-const PR_FIELDS = ["state", "mergedAt", "reviewDecision", "headRefOid", "latestReviews", "statusCheckRollup"] as const;
+const PR_FIELDS = [
+    "state",
+    "mergedAt",
+    "reviewDecision",
+    "headRefOid",
+    "latestReviews",
+    "reviewRequests",
+    "statusCheckRollup",
+] as const;
 
 export function parsePrTarget(url: string): PrTarget | null {
     const match = URL_SHAPE.exec(url.trim());
@@ -63,6 +73,22 @@ function reviewsOf(value: unknown): GitHubPrView["latestReviews"] {
         const login = author !== null && "login" in author ? text(author.login) : "";
         const state = "state" in review ? text(review.state) : "";
         return login.length > 0 ? [{ login, state }] : [];
+    });
+}
+
+/** gh gives a user as { login } and a team as { name, slug }. */
+function requestsOf(value: unknown): string[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+
+    return value.flatMap((entry: unknown) => {
+        if (typeof entry !== "object" || entry === null) {
+            return [];
+        }
+
+        const name = "login" in entry ? text(entry.login) : "name" in entry ? text(entry.name) : "";
+        return name.length > 0 ? [name] : [];
     });
 }
 
@@ -104,6 +130,7 @@ export const GITHUB_READERS: GitHubPrReaders = {
             headRefOid: text(value.pr.headRefOid),
             reviewDecision: text(value.pr.reviewDecision),
             latestReviews: reviewsOf(value.pr.latestReviews),
+            reviewRequests: requestsOf(value.pr.reviewRequests),
             ci: ciOf(value.pr.statusCheckRollup),
         };
     },
@@ -170,6 +197,7 @@ export function githubPrKind(readers: GitHubPrReaders = GITHUB_READERS): Trigger
                     by: pr.latestReviews.filter((review) => review.state === "APPROVED").map((review) => review.login),
                     decided: reviewVerdict(pr),
                 }),
+                reviewersAsked: async () => pr.reviewRequests,
                 ci: async () => pr.ci,
             });
         },

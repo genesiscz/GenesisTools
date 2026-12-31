@@ -5,6 +5,8 @@ import { assignedCursor, assignedPage, findAssigned, noAnswer } from "@genesiscz
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
+import { gitlabIssueKind } from "../../triggers/gitlab-issue";
+import { gitlabMrKind } from "../../triggers/gitlab-mr";
 
 const settingsSchema = z.strictObject({
     /** "gitlab.example.com". Without it: the host that `tools gitlab` uses. */
@@ -32,11 +34,12 @@ export function gitlabIntegration(connect: (host?: string) => Promise<GitLabApi>
         glyph: "code",
         privacy: "work",
         settings: settingsSchema,
+        evidence: { request: gitlabMrKind(), issue: gitlabIssueKind() },
         reads: {
             everyMinutes: 10,
             scopes: "named",
             cursor: assignedCursor,
-            async read({ settings, cursor, from, limit, signal }) {
+            async read({ settings, cursor, from, named, limit, signal }) {
                 let api: GitLabApi;
 
                 try {
@@ -48,7 +51,8 @@ export function gitlabIntegration(connect: (host?: string) => Promise<GitLabApi>
 
                 try {
                     const { gitLabWork } = await import("@app/gitlab/lib/my-work");
-                    const lists = await gitLabWork(api, cursor === null ? from : new Date(cursor.at), signal);
+                    const since = cursor === null ? from : new Date(cursor.at);
+                    const lists = await gitLabWork({ api, since, named, signal });
                     return await assignedPage({ lists, cursor, limit });
                 } catch (error) {
                     if (error instanceof HttpError && error.status === 401) {
@@ -64,7 +68,12 @@ export function gitlabIntegration(connect: (host?: string) => Promise<GitLabApi>
                     throw error;
                 }
             },
-            find: findAssigned,
+            find(work) {
+                const { kind, role, url: target, me } = work;
+                const review = role === "review";
+                const on = review ? "review-done" : kind === "issue" ? "closed" : "ended";
+                return findAssigned(work, { kind, target, on, ...(review ? { arg: me } : {}), effect: "finish" });
+            },
         },
     });
 }

@@ -21,6 +21,7 @@ import {
     type RefKind,
 } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
+import { EVENT_PROOF } from "@genesiscz/utils/work/triggers/types";
 import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
 
 export { allowedVerbs, VERB_ORDER } from "@app/work/ui/lib/verbs";
@@ -277,6 +278,12 @@ export function describeChange(change: { kind: string; payload: unknown }, conte
             return { title: `created it as ${text(p.type) ?? "an item"}`, meta: text(p.state) };
         case "edited": {
             const set = record(p.set);
+
+            // Only an intake writes an origin: the fact came again, and its other names are kept with the first one.
+            if (record(set.fields).origin !== undefined) {
+                return { title: "found it again, under another name" };
+            }
+
             const keys = Object.keys(set);
             const entries = editEntries(set);
             const diffKey = keys.find((key) => TEXT_KEYS.has(key));
@@ -911,6 +918,8 @@ export interface ProofView {
     ts: string;
     actor: string;
     state: string;
+    /** An event outside ended the item (a merge), and no person said that it is done. */
+    byEvent: boolean;
 }
 
 export function proofOf(log: readonly Change[]): ProofView | null {
@@ -926,7 +935,8 @@ export function proofOf(log: readonly Change[]): ProofView | null {
             const commits = Array.isArray(proof.commits)
                 ? proof.commits.filter((sha): sha is string => typeof sha === "string")
                 : [];
-            return { text: said, commits, ts: change.ts, actor: actorLabel(change.actor), state: to };
+            const byEvent = change.actor.kind === "connector" && said.startsWith(EVENT_PROOF);
+            return { text: said, commits, ts: change.ts, actor: actorLabel(change.actor), state: to, byEvent };
         }
     }
 

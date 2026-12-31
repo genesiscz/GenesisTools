@@ -70,12 +70,12 @@ export async function gitHubWork(ask: {
     }
 
     const me = await reads.login(signal);
-    const queries: { role: AssignedRole; q: string }[] = [
-        { role: "review", q: `is:pr ${ask.teams ? "review-requested" : "user-review-requested"}:@me` },
-        { role: "assigned", q: "is:issue assignee:@me" },
-        { role: "assigned", q: "is:pr assignee:@me -author:@me" },
+    const queries: { role: AssignedRole; kind: "request" | "issue"; q: string }[] = [
+        { role: "review", kind: "request", q: `is:pr ${ask.teams ? "review-requested" : "user-review-requested"}:@me` },
+        { role: "assigned", kind: "issue", q: "is:issue assignee:@me" },
+        { role: "assigned", kind: "request", q: "is:pr assignee:@me -author:@me" },
     ];
-    return queries.map(({ role, q }) => async (page) => {
+    return queries.map(({ role, kind, q }) => async (page) => {
         const answer = await reads.search({ q: `is:open ${q} updated:${range.from}..${range.to}`, page, signal });
 
         // To go on would move the cursor past matches that nobody saw.
@@ -95,6 +95,8 @@ export async function gitHubWork(ask: {
                 title,
                 url: html_url,
                 author,
+                kind,
+                me,
             };
         });
         return { rows, last: page * PER_PAGE >= Math.min(answer.total_count, SEARCH_MAX) };

@@ -3,6 +3,7 @@
  * anything here, and `personal` keeps it so: the compiler refuses a finding of this source that a model must judge.
  */
 import type { NextStepsReader, RecordedMeeting, RecordedSummary, RecordMark } from "@app/meetings/lib/next-steps";
+import { isJsonParseError } from "@genesiscz/utils/json";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Finding, Integration, Thing, WithheldReason } from "@genesiscz/utils/work/integrations/types";
@@ -78,7 +79,7 @@ function stepsOf(raw: Raw, { me, others }: Settings): Finding<never, "personal">
     });
 }
 
-/** null: the record or its copied summary does not read. One such record must not stop the others. */
+/** null: the record or its copied summary is cut or of another shape. One such record must not stop the others. */
 function thingOf(
     reader: NextStepsReader,
     after: RecordMark,
@@ -95,7 +96,13 @@ function thingOf(
         const open = project !== null && named.has(project);
         const raw: Raw = { ...meeting, record: after.id, summary: open ? meeting.summary() : null };
         return { id: recording ?? after.id, after, scope: project, at: start, raw };
-    } catch {
+    } catch (error) {
+        // Every other error fails the run, which reads the record again: the mark must not pass what a full disk or a
+        // defect in this code hid.
+        if (!isJsonParseError(error)) {
+            throw error;
+        }
+
         // The error of a cut file can quote it, so it goes nowhere. The run counts the record.
         return null;
     }

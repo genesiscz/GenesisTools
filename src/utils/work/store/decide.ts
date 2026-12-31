@@ -37,7 +37,7 @@ import { allows, DEFAULT_RULES, type ResolvedRules } from "../rules/resolve";
 import { roleAskOf, rolesOf } from "../rules/roles";
 import { SNOOZE_WHO } from "../snooze";
 import { retagged } from "../tags";
-import type { ReminderId, TriggerDef } from "../triggers/types";
+import { EVENT_PROOF, type ReminderId, type TriggerDef } from "../triggers/types";
 import { claimKeyOf, type Membership, type Resolved, type StoreView } from "./view";
 
 /** What an integration may file. It never judges a severity, so an entry has none. */
@@ -54,6 +54,8 @@ export interface IntakeEntry {
     due?: string;
     /** Someone else owes it: the item waits for them. */
     waitsFor?: string;
+    /** The event outside that ends the item, or says something about it. */
+    watch?: Pick<TriggerDef, "kind" | "target" | "on" | "arg" | "effect">;
 }
 
 /** The wait params of add and edit. The store builds WaitingFor from them and stamps `since`; null clears a part. */
@@ -2550,10 +2552,10 @@ function guardRoles(input: {
             return null;
         }
 
-        // The accept lets an item that an integration filed leave this Mac. A session that puts the item under a task of
-        // its own would else be its lead, and accept it.
+        // The accept lets an item that an integration filed leave this Mac. A session would else accept it as its lead,
+        // through a place that itself or another session gave the item.
         const intake = verb === "accept" && item.fields.origin !== undefined && !view.accepted(item.id);
-        const roles = rolesOf(view, item, ask, !intake);
+        const roles = rolesOf(view, item, ask, intake ? "owner" : "all");
         // The built-in rules let a worker defer and a poster close its own unjudged find; a project rule says no more.
         const builtIn = resolvedRule.from === "default";
 
@@ -2629,11 +2631,21 @@ function guardRoles(input: {
         }
         case "add":
         case "delivered":
-        // A firing is the trigger's own write, as a delivery receipt is: the edit that armed it passed the rule.
-        case "trigger-fired":
         // A reminder is the triggers run's own notice (w_q6oyrv10): it changes nothing on the item.
         case "remind":
             return null;
+        case "trigger-fired": {
+            // A firing is the trigger's own write, as a delivery receipt is: the edit that armed it passed the rule. One
+            // that ends the item is a finish too: where the rule wants a role, the item waits for the owner.
+            const item = view.resolve(command.ref)?.item;
+            const def = item?.fields.triggers?.find((held) => held.id === command.trigger);
+
+            if (item !== undefined && def?.effect === "finish" && check(command.ref, "finish") !== null) {
+                waits.push({ item: item.id, needs: ["owner"], held: [] });
+            }
+
+            return null;
+        }
         case "take-in":
             return env.actor.kind === "connector"
                 ? null
@@ -2745,14 +2757,14 @@ function guardRoles(input: {
             return check(command.ref, "log");
         case "comment":
             return check(command.ref, "comment");
-        case "claim":
         case "release":
-            return check(command.ref, command.verb);
+            return check(command.ref, "release");
+        case "claim":
         case "reopen": {
             const item = view.resolve(command.ref)?.item;
-            // To reopen what an integration found and nobody accepted is the accept: from then on a connector gets it.
+            // To take up what an integration found and nobody accepted is the accept: from then on a connector gets it.
             const accepts = item?.fields.origin !== undefined && !view.accepted(item.id);
-            return check(command.ref, accepts ? "accept" : "reopen", { asked: "reopen" });
+            return check(command.ref, accepts ? "accept" : command.verb, { asked: command.verb });
         }
         case "retag":
             return first(command.refs.map((ref) => check(ref, "edit")));
@@ -2993,20 +3005,30 @@ export function itemOfEntry(
 
 /**
  * Every new item is spotted: a routing rule of the project accepts nothing here, because the accept is what lets an item
- * leave this Mac. A known one is never changed by a second sighting.
+ * leave this Mac. A second sighting changes nothing of a known one but its keys: it takes the names that nobody holds, so
+ * that each of them is known from then on (a recording that was joined from parts, and then its other part).
  */
 function decideTakeIn(cmd: Extract<WorkCommand, { verb: "take-in" }>, view: StoreView, env: WriteEnv): Decision {
     const made = new Map<string, ItemId>();
     const known: ItemId[] = [];
     const changes: NewChange[] = [];
+    const more = new Map<ItemId, string[]>();
 
     for (const entry of cmd.entries) {
-        const { origin, formerly, title, type, project, due, waitsFor } = entry;
+        const { origin, formerly, title, type, project, due, waitsFor, watch } = entry;
+        const keys = [origin.key, ...formerly];
         const held =
-            [origin.key, ...formerly].map((key) => made.get(key)).find((id) => id !== undefined) ??
+            keys.map((key) => made.get(key)).find((id) => id !== undefined) ??
             itemOfEntry(cmd.integration, entry, view);
 
         if (held !== null) {
+            const free = keys.filter((key) => !made.has(key) && view.itemOfOrigin(key) === null);
+
+            for (const key of free) {
+                made.set(key, held);
+            }
+
+            more.set(held, [...(more.get(held) ?? []), ...free]);
             known.push(held);
             continue;
         }
@@ -3022,10 +3044,12 @@ function decideTakeIn(cmd: Extract<WorkCommand, { verb: "take-in" }>, view: Stor
                 origin: formerly.length > 0 ? { ...origin, also: [...formerly] } : origin,
                 ...(due !== undefined ? { due } : {}),
                 ...(waitsFor !== undefined ? { waitingFor: { who: waitsFor, what: "other", since: env.now } } : {}),
+                // The id is the revision of a new item, as `trigger` makes it.
+                ...(watch !== undefined ? { triggers: [{ id: "r1", ...watch, addedTs: env.now }] } : {}),
             },
         };
 
-        for (const key of [origin.key, ...formerly]) {
+        for (const key of keys) {
             made.set(key, id);
         }
 
@@ -3038,9 +3062,36 @@ function decideTakeIn(cmd: Extract<WorkCommand, { verb: "take-in" }>, view: Stor
         });
     }
 
+    for (const [id, keys] of more) {
+        const { origin } =
+            changes
+                .map(({ item, payload }) => (item === id ? (payload as CreatedPayload).fields : {}))
+                .find((fields) => fields?.origin) ??
+            view.item(id)?.fields ??
+            {};
+
+        // An item that somebody paired by hand has no origin, and its ticket names it.
+        if (origin !== undefined && keys.length > 0) {
+            const also = [...(origin.also ?? []), ...keys];
+            changes.push({
+                ...base(env, id),
+                origin: { via: "connector", id: `intake:${cmd.integration}` },
+                kind: "edited",
+                payload: { set: { fields: { origin: { ...origin, also } } } },
+            });
+        }
+    }
+
     return changes.length === 0
         ? noopDecision(known, "ALREADY_KNOWN", `The store holds all ${known.length} of them.`)
-        : { ok: true, changes, legacy: [], items: [...made.values(), ...known], diagnostics: [], next: [] };
+        : {
+              ok: true,
+              changes,
+              legacy: [],
+              items: [...new Set([...made.values(), ...known])],
+              diagnostics: [],
+              next: [],
+          };
 }
 
 function noopDecision(items: ItemId[], code: string, message: string): Decision {
@@ -3147,9 +3198,44 @@ function decideUntrigger(cmd: Extract<WorkCommand, { verb: "untrigger" }>, view:
     };
 }
 
+/** The states that an event outside can end. A fixed item waits for the owner already. */
+const ENDED_BY_EVENT: ReadonlySet<ItemState> = new Set(["spotted", "open", "active", "reopened"]);
+
+/**
+ * The finish that an event proves ("auto: acme/web#12 was merged"); null when nothing ends here. A close check is a
+ * question that a person wrote, and an event cannot answer it, so such an item waits for the owner with the proof. What
+ * a handoff holds is ticked there.
+ */
+function endedByEvent(
+    cmd: Extract<WorkCommand, { verb: "trigger-fired" }>,
+    def: TriggerDef,
+    view: StoreView,
+    env: WriteEnv
+): Extract<Decision, { ok: true }> | null {
+    const resolved = view.resolve(cmd.ref);
+
+    if (def.effect !== "finish" || resolved === null) {
+        return null;
+    }
+
+    const { item } = resolved;
+
+    if (!ENDED_BY_EVENT.has(item.state) || logSlots(view, resolved, env).length > 0 || logOwns(env, item)) {
+        return null;
+    }
+
+    const url = cmd.url ?? (/^https?:/.test(def.target) ? def.target : undefined);
+    const proof = `${EVENT_PROOF}${url === undefined ? cmd.text : `[${cmd.text}](${url})`}`;
+    const asks: OwnerWait = { item: item.id, needs: ["owner"], held: [] };
+    const waits = item.fields.closeCheck === undefined ? env.waits : new Map([...(env.waits ?? []), [item.id, asks]]);
+    const finished = decideFinish({ verb: "finish", ref: item.id, proof }, view, { ...env, waits });
+    return finished.ok ? finished : null;
+}
+
 /**
  * A firing reads the item inside the write's transaction: a def that is gone (fired by another run, removed) writes
- * nothing, so two runs at once fire once. Effect `ready` clears the wait and the triggers that wait made.
+ * nothing, so two runs at once fire once. Effect `ready` clears the wait and the triggers that wait made; `finish`
+ * ends the item in the same decision.
  */
 function decideTriggerFired(
     cmd: Extract<WorkCommand, { verb: "trigger-fired" }>,
@@ -3178,9 +3264,17 @@ function decideTriggerFired(
         ...(clears ? { waitingFor: null } : {}),
         ...(cleared.length > 0 ? { blockers: left.length > 0 ? left : null } : {}),
     };
-    const said = clears
-        ? `${cmd.text}; ${wait.until !== undefined ? "the snooze ends" : `the wait for ${wait.who} (${wait.what}) is cleared`}`
-        : cmd.text;
+    const ended = endedByEvent(cmd, def, view, env);
+    const did = clears
+        ? wait.until !== undefined
+            ? "the snooze ends"
+            : `the wait for ${wait.who} (${wait.what}) is cleared`
+        : ended === null
+          ? null
+          : ended.diagnostics.some(({ code }) => code === "AWAITS_OWNER")
+            ? "the item is fixed and waits for the owner's confirm"
+            : "the item is done";
+    const said = did === null ? cmd.text : `${cmd.text}; ${did}`;
     const payload: TriggeredPayload = {
         trigger: def,
         event: cmd.event,
@@ -3193,11 +3287,11 @@ function decideTriggerFired(
     };
     return {
         ok: true,
-        changes: [{ ...base(env, item.id), kind: "triggered", payload }],
+        changes: [{ ...base(env, item.id), kind: "triggered", payload }, ...(ended?.changes ?? [])],
         legacy: [],
         items: [item.id],
-        diagnostics: [],
-        next: [],
+        diagnostics: ended?.diagnostics ?? [],
+        next: ended?.next ?? [],
     };
 }
 

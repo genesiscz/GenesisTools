@@ -277,6 +277,7 @@ export async function intakeRun(
     }
 
     const view = sqlView(ctx.db);
+    const store = intakeStore(ctx.db);
     const signal = AbortSignal.timeout(RUN_LIMIT_MS);
     const reports: IntakeRunResult["reports"] = [];
 
@@ -286,7 +287,7 @@ export async function intakeRun(
         const report = await runIntake(
             integration,
             {
-                store: intakeStore(ctx.db),
+                store,
                 config,
                 isLocal: (project) => port.isLocal(project),
                 holds: (entry) => itemOfEntry(integration.id, entry, view) !== null,
@@ -297,7 +298,7 @@ export async function intakeRun(
                         throw new Error(reply.diagnostics.map(({ message }) => message).join("; "));
                     }
 
-                    const made = reply.data.changes.length;
+                    const made = store.made(reply.data.changes);
                     return { made, known: command.entries.length - made };
                 },
                 owner: randomUUID(),

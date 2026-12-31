@@ -16,7 +16,7 @@ import { callWork, unwrapWork } from "@app/work/ui/lib/api";
 import { useCan } from "@app/work/ui/lib/can";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { Term } from "@app/work/ui/lib/glossary";
-import { useWorkWrite, whileHeld, writeWork } from "@app/work/ui/lib/hooks";
+import { useStateVerb, useWorkWrite, whileHeld, writeWork } from "@app/work/ui/lib/hooks";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { pushUndo } from "@app/work/ui/lib/undo";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
@@ -24,7 +24,7 @@ import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
-import { Check, Copy, Pencil } from "lucide-react";
+import { Check, Copy, Pencil, Undo2 } from "lucide-react";
 import { useState } from "react";
 import { clearDraft, useDraft } from "./drafts";
 import { outsideCopyQuery, pointerView, proofOf, SHA_CHARS, shortSha } from "./model";
@@ -109,6 +109,7 @@ export function ProofBlock({ data }: { data: ShowResult }) {
     const people = usePeople(data.item.project);
     const [settings] = useWorkSettings(data.item.project);
     const [editing, setEditing] = useState(false);
+    const reopen = useStateVerb("reopen", data.item.project);
     // An edit of the proof left by Escape, a close or a reload waits until it is saved or thrown away (W-01).
     const proofDraft = useDraft(data.item.id, "proof");
 
@@ -166,11 +167,27 @@ export function ProofBlock({ data }: { data: ShowResult }) {
                         edited {formatDate(edited, "relative")}
                     </span>
                 )}
+                {!editing && proof.byEvent && data.item.state === proof.state && (
+                    <Button
+                        size="sm"
+                        variant="secondary"
+                        className="ml-auto"
+                        title="Nobody said that it is done: the event outside ended it. This opens the item again."
+                        reason={reopen.isPending ? "Saving…" : undefined}
+                        onClick={() =>
+                            reopen.mutate({ params: { ref: data.item.id, why: "Undo: it is not done yet." } })
+                        }
+                        data-e2e="work-event-undo"
+                    >
+                        <Undo2 className="size-3.5" aria-hidden="true" />
+                        Undo
+                    </Button>
+                )}
                 {!editing && (
                     <Button
                         size="sm"
                         variant="ghost"
-                        className="ml-auto"
+                        className={cn(!(proof.byEvent && data.item.state === proof.state) && "ml-auto")}
                         onClick={() => setEditing(true)}
                         aria-label="Edit the proof"
                     >

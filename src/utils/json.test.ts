@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { sha256Json } from "./hash";
-import { parseConcatenatedJson, parseJSON, SafeJSON } from "./json";
+import { isJsonParseError, parseConcatenatedJson, parseJSON, SafeJSON } from "./json";
 import { jsonItems, jsonMembers, jsonStringPrefix, jsonValueEnd, withJsonNulls } from "./json-spans";
 
 describe("SafeJSON", () => {
@@ -27,6 +27,23 @@ describe("SafeJSON", () => {
 
     it("throws for text that is neither JSON nor JSON with comments", () => {
         expect(() => SafeJSON.parse("{ not json")).toThrow();
+    });
+
+    it("a text at fault is told apart from a failed read and from a defect, for each way that a file is cut", () => {
+        const errorOf = (run: () => unknown) => {
+            try {
+                return run();
+            } catch (error) {
+                return error;
+            }
+        };
+
+        for (const text of ["", "[1,", '{"a": tru', '{"a":"x', "\u0000\u0000", "{ not json", '{"a":1}}']) {
+            expect(isJsonParseError(errorOf(() => SafeJSON.parse(text)))).toBe(true);
+        }
+
+        expect(isJsonParseError(Object.assign(new Error("EMFILE"), { code: "EMFILE" }))).toBe(false);
+        expect(isJsonParseError(new TypeError("undefined is not a function"))).toBe(false);
     });
 
     it("parses // comments, /* */ comments, trailing commas", () => {

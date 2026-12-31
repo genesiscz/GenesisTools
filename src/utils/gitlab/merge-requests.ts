@@ -172,3 +172,12 @@ export async function fetchMrApprovals(api: ProjectApi, iid: number): Promise<Mr
 
     return { approved: raw.approved, approvedBy: raw.approved_by.map((a) => a.user.username) };
 }
+
+/** The reviewers who did not review yet. A new request for a review puts a reviewer back into this list. */
+export async function fetchMrReviewersAsked(api: ProjectApi, iid: number): Promise<string[]> {
+    const raw = await restGet<{ state: string; user: { username: string } }[]>(api, `${mrBase(api)}/${iid}/reviewers`);
+
+    return raw
+        .filter(({ state }) => state === "unreviewed" || state === "review_started")
+        .map(({ user }) => user.username);
+}

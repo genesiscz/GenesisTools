@@ -4,7 +4,7 @@
  */
 import { isTransportError } from "@genesiscz/utils/net/transport-codes";
 import { z } from "zod";
-import type { Blocked, Finding, ReadPage } from "./types";
+import type { Blocked, Finding, ReadPage, Watch } from "./types";
 
 /** review: he is asked for a review. assigned: it is assigned to him, and it is not his own pull request. */
 export type AssignedRole = "review" | "assigned";
@@ -22,6 +22,12 @@ export interface AssignedWork {
     title: string;
     url: string;
     author: { name: string; self: boolean } | null;
+    /** request: a pull or merge request. */
+    kind: "request" | "issue";
+    /** The owner's login in this tracker. */
+    me: string;
+    /** He is a reviewer, and his review is in: nothing waits for him. */
+    reviewed?: true;
 }
 
 export const assignedCursor = z.strictObject({ at: z.string(), id: z.string() });
@@ -92,7 +98,14 @@ export function noAnswer(error: unknown, host: string): Blocked | null {
     };
 }
 
-export function findAssigned({ id, role, title, author, place, url, at }: AssignedWork): Finding<never, "work">[] {
+/** watch: the event that ends the item. */
+export function findAssigned<W extends string>(work: AssignedWork, watch: Watch<W>): Finding<W, "work">[] {
+    const { id, role, title, author, place, url, at } = work;
+
+    if (work.reviewed) {
+        return [{ kind: "withheld", id, why: "reviewed-already" }];
+    }
+
     return [
         {
             kind: "item",
@@ -100,6 +113,7 @@ export function findAssigned({ id, role, title, author, place, url, at }: Assign
             title: role === "review" ? `Review: ${title}` : title,
             type: "task",
             said: { who: author, place, quote: null, link: url, remote: null, at },
+            watch,
         },
     ];
 }

@@ -43,7 +43,7 @@ public struct WorkTriggerDef: Equatable, Sendable, Decodable, Identifiable {
     public var on: String
     /// The event's argument: the user of "approved", the state of "state-is".
     public var arg: String?
-    /// "ready" clears the wait; "note" only tells the inbox.
+    /// "ready" clears the wait; "note" only tells the inbox; "finish" ends the item, with the event as its proof.
     public var effect: String
     /// A review wait armed it; it leaves when that wait is cleared or replaced.
     public var fromWait: Bool
