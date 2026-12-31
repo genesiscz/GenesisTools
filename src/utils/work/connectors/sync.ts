@@ -17,7 +17,14 @@ import { type LoadProjectRules, loadRulesForItems } from "../rules/load";
 import { allows, defaultWrite, type RuleLayerInput } from "../rules/resolve";
 import { type RoleAsk, roleAskOf, rolesOf } from "../rules/roles";
 import { applyChange } from "../store/apply";
-import { journalHead, selectChangesAfter, selectItem, selectPairings, selectRefsFrom } from "../store/rows";
+import {
+    journalHead,
+    selectChangesAfter,
+    selectItem,
+    selectPairings,
+    selectRefsFrom,
+    selectRefsTo,
+} from "../store/rows";
 import { sqlView } from "../store/view";
 import { connectorConfigOf } from "./config";
 import { parentsFirst } from "./order";
@@ -305,6 +312,15 @@ interface LeftOut {
 
 const noneLeftOut = (): LeftOut => ({ noCreateTypes: 0, handoffTasks: 0, notUnder: 0, notAccepted: 0, dropped: 0 });
 
+/** The item stays on this Mac, or the connector makes no item of its type: waiting for its outside key has no end. */
+function neverMade(db: Database, id: ItemId, project: string, { createTypes }: ConnectorConfig): boolean {
+    const item = selectItem(db, id);
+    return (
+        item !== null &&
+        (staysHere(db, item, false) !== null || (item.project === project && !createTypes.includes(item.type)))
+    );
+}
+
 function planPushes(input: {
     deps: SyncDeps;
     items: Item[];
@@ -321,9 +337,13 @@ function planPushes(input: {
     const live = mode.kind !== "sync" || !mode.preview;
     const planned: Planned[] = [];
     const left = noneLeftOut();
+    // An item that is made outside only now: its children that are there already went out with no parent.
+    const queue: ItemId[] = items.map(({ id: ref }) => ref);
+    const followed = new Set<ItemId>();
+    const taken = new Set<ItemId>();
 
-    for (const candidate of items) {
-        const item = selectItem(db, candidate.id);
+    for (const candidate of queue) {
+        const item = taken.has(candidate) ? null : selectItem(db, candidate);
 
         if (item === null || item.project !== project) {
             continue;
@@ -400,6 +420,7 @@ function planPushes(input: {
             // A held item comes back in every pass, so a later sync still says why it was not made or updated.
             if (
                 !mode.touched.has(item.id) &&
+                !followed.has(item.id) &&
                 !(mode.all && pairing) &&
                 pairing?.state !== "held" &&
                 (pairing?.state !== "failed" || pairing.updatedTs > mode.retryBefore)
@@ -447,6 +468,17 @@ function planPushes(input: {
                 id: target,
             })
         );
+        taken.add(item.id);
+
+        if (connector.can.parents && !pairing?.remoteKey) {
+            for (const child of selectRefsTo(db, item.id).filter((ref) => ref.kind === "parent")) {
+                if (selectPairings(db, { item: child.from, connector: id })[0]?.remoteKey) {
+                    followed.add(child.from);
+                    queue.push(child.from);
+                }
+            }
+        }
+
         planned.push({
             intent: { item, pairing, labels, ...(mode.kind === "resolve" ? { force: mode.force } : {}) },
             generation: pairingGeneration(db, item.id, id),
@@ -613,7 +645,12 @@ async function pushProject({
             for (const entry of scheduled) {
                 const { intent, references } = entry;
                 const refs = outsideRefs(db, intent.item.id, id, references);
-                const parent = references.find((ref) => ref.kind === "parent");
+                const named = references.find((ref) => ref.kind === "parent");
+                // A parent that stays on this Mac never gets an outside key, so its child goes out without one.
+                const parent =
+                    named !== undefined && refs.parentKey === undefined && neverMade(db, named.to, project, config)
+                        ? undefined
+                        : named;
                 if (connector.can.parents && parent && refs.parentKey === undefined && !intent.pairing?.remoteKey) {
                     const note = "parent has no outside key; retry after its creation";
                     writePairing(db, deps, {

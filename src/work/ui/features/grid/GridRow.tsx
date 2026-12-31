@@ -614,7 +614,10 @@ export const ItemRow = memo(function ItemRow({
                         className="max-w-max flex-[1_1_0] text-[0.75rem]"
                     />
                 )}
-                {!editing && <OriginLine origin={node.origin} className="max-w-max flex-[1_1_0] text-[0.75rem]" />}
+                {!editing && (
+                    // It shrinks with the title, and a long title still leaves the picture and the first words.
+                    <OriginLine origin={node.origin} className="min-w-16 flex-initial text-[0.75rem]" />
+                )}
                 {!project && seenTs !== undefined && node.updatedTs > seenTs && (
                     <span
                         role="img"

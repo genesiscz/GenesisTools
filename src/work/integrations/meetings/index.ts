@@ -2,10 +2,10 @@
  * Next steps of recorded meetings. The app that recorded a meeting writes them into its summary, so no model reads
  * anything here, and `personal` keeps it so: the compiler refuses a finding of this source that a model must judge.
  */
-import type { NextStepsReader, RecordedMeeting, RecordedSummary } from "@app/meetings/lib/next-steps";
+import type { NextStepsReader, RecordedMeeting, RecordedSummary, RecordMark } from "@app/meetings/lib/next-steps";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
-import type { Finding, Integration, WithheldReason } from "@genesiscz/utils/work/integrations/types";
+import type { Finding, Integration, Thing, WithheldReason } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
 
 const settingsSchema = z.strictObject({
@@ -78,6 +78,29 @@ function stepsOf(raw: Raw, { me, others }: Settings): Finding<never, "personal">
     });
 }
 
+/** null: the record or its copied summary does not read. One such record must not stop the others. */
+function thingOf(
+    reader: NextStepsReader,
+    after: RecordMark,
+    named: ReadonlySet<string>
+): Thing<RecordMark, Raw> | null {
+    try {
+        const meeting = reader.meeting(after.id);
+
+        if (meeting === null) {
+            return null;
+        }
+
+        const { project, recording, start } = meeting;
+        const open = project !== null && named.has(project);
+        const raw: Raw = { ...meeting, record: after.id, summary: open ? meeting.summary() : null };
+        return { id: recording ?? after.id, after, scope: project, at: start, raw };
+    } catch {
+        // The error of a cut file can quote it, so it goes nowhere. The run counts the record.
+        return null;
+    }
+}
+
 /** The meetings tool loads on the first read only: every `tools work` command imports this file. */
 const meetingsTool = async () => (await import("@app/meetings/lib/next-steps")).nextStepsReader();
 
@@ -94,20 +117,34 @@ export function meetingsIntegration(load: () => Promise<NextStepsReader> = meeti
             cursor: z.strictObject({ changedMs: z.number(), id: z.string() }),
             async read({ cursor, named, limit }) {
                 const reader = await load();
+
+                if (!reader.hasRecords) {
+                    return {
+                        kind: "blocked",
+                        code: "nothing-to-read",
+                        reason: "This Mac holds no meeting records.",
+                        fix: {
+                            command: "tools meetings watch",
+                            sentence: "Record or import the meetings with the meetings tool first.",
+                        },
+                    };
+                }
+
                 const { records, more } = reader.changed(cursor, limit);
-                const things = records.flatMap((after) => {
-                    const meeting = reader.meeting(after.id);
+                const things: Thing<RecordMark, Raw>[] = [];
+                const unreadable: string[] = [];
 
-                    if (meeting === null) {
-                        return [];
+                for (const after of records) {
+                    const thing = thingOf(reader, after, named);
+
+                    if (thing === null) {
+                        unreadable.push(after.id);
+                    } else {
+                        things.push(thing);
                     }
+                }
 
-                    const { project, recording, start } = meeting;
-                    const open = project !== null && named.has(project);
-                    const raw: Raw = { ...meeting, record: after.id, summary: open ? meeting.summary() : null };
-                    return [{ id: recording ?? after.id, after, scope: project, at: start, raw }];
-                });
-                return { kind: "page", things, end: records.at(-1) ?? null, more };
+                return { kind: "page", things, unreadable, end: records.at(-1) ?? null, more };
             },
             find: stepsOf,
         },

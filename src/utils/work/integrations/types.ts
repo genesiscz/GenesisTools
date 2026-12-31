@@ -16,7 +16,7 @@ export type PrivacyKind = "work" | "personal";
 /** "No grant" is never "nothing new": a source that cannot read says why, and how a person fixes it. */
 export interface Blocked {
     kind: "blocked";
-    code: UnavailableCode | "bad-settings" | "bad-cursor" | "project-not-here";
+    code: UnavailableCode | "bad-settings" | "bad-cursor" | "project-not-here" | "nothing-to-read";
     reason: string;
     fix: Fix | null;
 }
@@ -49,9 +49,16 @@ export interface Thing<C, Raw> {
     raw: Raw;
 }
 
-export type ReadResult<C, Raw> =
-    /** end: after everything the source looked at, also what it left out. null when there was nothing. */
-    { kind: "page"; things: readonly Thing<C, Raw>[]; end: C | null; more: boolean } | Blocked;
+export interface ReadPage<C, Raw> {
+    kind: "page";
+    things: readonly Thing<C, Raw>[];
+    /** The ids of the things that are there and do not parse. They are counted, and each comes again when it changes. */
+    unreadable: readonly string[];
+    /** After everything the source looked at, also what it left out. null when there was nothing. */
+    end: C | null;
+    more: boolean;
+}
+export type ReadResult<C, Raw> = ReadPage<C, Raw> | Blocked;
 
 /** Who said what, where and when. The engine turns it into an Origin. */
 export type Said = Omit<Origin, "key" | "label" | "glyph">;
@@ -90,12 +97,12 @@ export type Finding<W extends string, P extends PrivacyKind> =
     /** It is not filed, and why. The thing comes again when it changes. */
     | { kind: "withheld"; id: string; why: WithheldReason }
     /** Only a judge can tell. No judge is built yet, so it is counted as "no-judge". A personal source has no such finding. */
-    | (P extends "work" ? Fact & { kind: "maybe"; text: string; before?: string } : never);
+    | ([P] extends ["work"] ? Fact & { kind: "maybe"; text: string; before?: string } : never);
 
 export interface ReadsSpec<S, C, Raw, W extends string, P extends PrivacyKind> {
     everyMinutes: number;
     /** named: only the scopes that the owner named are read. any: all of it is the owner's work (assigned to him). */
-    scopes: P extends "personal" ? "named" : "named" | "any";
+    scopes: [P] extends ["work"] ? "named" | "any" : "named";
     /** The cursor comes back from disk as unknown, and this schema parses it. */
     cursor: z.ZodType<C>;
     read(ctx: ReadContext<S, C>): Promise<ReadResult<C, Raw>>;

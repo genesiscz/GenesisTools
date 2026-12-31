@@ -74,6 +74,11 @@ export interface IntegrationChange {
     settings?: Readonly<Record<string, unknown>>;
 }
 
+/** The first day of what is new: `BACKFILL_DAYS` back, as a local day. */
+export function backfillDay(now: Date): string {
+    return formatLocalDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - BACKFILL_DAYS));
+}
+
 /**
  * A section after the owner changed it; null when no project is named. A new scope starts `BACKFILL_DAYS` back, and it keeps
  * that day, so a Mac that was off for three weeks loses nothing. When the integration is turned on again, no first day is
@@ -82,7 +87,8 @@ export interface IntegrationChange {
 export function withChange(
     current: IntegrationConfig | null,
     change: IntegrationChange,
-    now: Date
+    now: Date,
+    ownerSaid: string | null = null
 ): IntegrationConfig | null {
     const project = change.project ?? current?.project;
 
@@ -90,7 +96,7 @@ export function withChange(
         return null;
     }
 
-    const day = formatLocalDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - BACKFILL_DAYS));
+    const day = backfillDay(now);
     const enabled = change.enabled ?? current?.enabled ?? false;
     const turnedOn = enabled && current?.enabled !== true;
     const firstDay = (held: string | undefined) => (held === undefined || (turnedOn && held < day) ? day : held);
@@ -110,5 +116,10 @@ export function withChange(
         ),
         settings: { ...current?.settings, ...change.settings },
         approvals: current?.approvals ?? {},
+        ...(ownerSaid !== null
+            ? { ownerSaid: { words: ownerSaid, at: now.toISOString() } }
+            : current?.ownerSaid !== undefined
+              ? { ownerSaid: current.ownerSaid }
+              : {}),
     };
 }

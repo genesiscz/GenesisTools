@@ -12964,10 +12964,11 @@ public struct WorkChangesResultOption0ValueDataChangesItem: Codable, Sendable {
     public var `summary`: String
     public var `data`: GenesisToolsJSON?
     public var `title`: String?
+    public var `outside`: Bool?
     public var `toTitle`: String?
     public var `session`: String?
     public var `pairing`: WorkChangesResultOption0ValueDataChangesItemPairing?
-    public init(`seq`: Int, `ts`: String, `item`: String, `project`: String, `kind`: String, `actor`: String, `surface`: String? = nil, `request`: String? = nil, `summary`: String, `data`: GenesisToolsJSON? = nil, `title`: String? = nil, `toTitle`: String? = nil, `session`: String? = nil, `pairing`: WorkChangesResultOption0ValueDataChangesItemPairing? = nil) {
+    public init(`seq`: Int, `ts`: String, `item`: String, `project`: String, `kind`: String, `actor`: String, `surface`: String? = nil, `request`: String? = nil, `summary`: String, `data`: GenesisToolsJSON? = nil, `title`: String? = nil, `outside`: Bool? = nil, `toTitle`: String? = nil, `session`: String? = nil, `pairing`: WorkChangesResultOption0ValueDataChangesItemPairing? = nil) {
         self.`seq` = `seq`
         self.`ts` = `ts`
         self.`item` = `item`
@@ -12979,11 +12980,12 @@ public struct WorkChangesResultOption0ValueDataChangesItem: Codable, Sendable {
         self.`summary` = `summary`
         self.`data` = `data`
         self.`title` = `title`
+        self.`outside` = `outside`
         self.`toTitle` = `toTitle`
         self.`session` = `session`
         self.`pairing` = `pairing`
     }
-    private enum CodingKeys: String, CodingKey { case `seq`; case `ts`; case `item`; case `project`; case `kind`; case `actor`; case `surface`; case `request`; case `summary`; case `data`; case `title`; case `toTitle`; case `session`; case `pairing` }
+    private enum CodingKeys: String, CodingKey { case `seq`; case `ts`; case `item`; case `project`; case `kind`; case `actor`; case `surface`; case `request`; case `summary`; case `data`; case `title`; case `outside`; case `toTitle`; case `session`; case `pairing` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`seq` = try box.decode(Int.self, forKey: .`seq`)
@@ -12997,6 +12999,7 @@ public struct WorkChangesResultOption0ValueDataChangesItem: Codable, Sendable {
         self.`summary` = try box.decode(String.self, forKey: .`summary`)
         self.`data` = try box.decodeIfPresent(GenesisToolsJSON.self, forKey: .`data`)
         self.`title` = try box.decodeIfPresent(String.self, forKey: .`title`)
+        self.`outside` = try box.decodeIfPresent(Bool.self, forKey: .`outside`)
         self.`toTitle` = try box.decodeIfPresent(String.self, forKey: .`toTitle`)
         self.`session` = try box.decodeIfPresent(String.self, forKey: .`session`)
         self.`pairing` = try box.decodeIfPresent(WorkChangesResultOption0ValueDataChangesItemPairing.self, forKey: .`pairing`)
@@ -13014,6 +13017,7 @@ public struct WorkChangesResultOption0ValueDataChangesItem: Codable, Sendable {
         try box.encode(`summary`, forKey: .`summary`)
         try box.encodeIfPresent(`data`, forKey: .`data`)
         try box.encodeIfPresent(`title`, forKey: .`title`)
+        try box.encodeIfPresent(`outside`, forKey: .`outside`)
         try box.encodeIfPresent(`toTitle`, forKey: .`toTitle`)
         try box.encodeIfPresent(`session`, forKey: .`session`)
         try box.encodeIfPresent(`pairing`, forKey: .`pairing`)

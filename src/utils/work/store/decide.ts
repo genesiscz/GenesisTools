@@ -2550,7 +2550,10 @@ function guardRoles(input: {
             return null;
         }
 
-        const roles = rolesOf(view, item, ask);
+        // The accept lets an item that an integration filed leave this Mac. A session that puts the item under a task of
+        // its own would else be its lead, and accept it.
+        const intake = verb === "accept" && item.fields.origin !== undefined && !view.accepted(item.id);
+        const roles = rolesOf(view, item, ask, !intake);
         // The built-in rules let a worker defer and a poster close its own unjudged find; a project rule says no more.
         const builtIn = resolvedRule.from === "default";
 
@@ -2587,7 +2590,7 @@ function guardRoles(input: {
         const needs = rule.length === 0 ? "nobody" : rule.join(" or ");
         // A verb that another verb's rule judges (confirm by finish) is named as the caller asked for it.
         const said = leniency.asked ?? verb;
-        const refusal = `${said} of ${item.id} (type ${item.type}) needs ${needs}; this session is ${roles.length > 0 ? roles.join(", ") : "none of these"}.`;
+        const refusal = `${said} of ${item.id} (type ${item.type}) needs ${needs}; this session is ${roles.length > 0 ? roles.join(", ") : "none of these"}.${intake ? " An integration found it, and a place that this session gave it makes no lead." : ""}`;
         const hint =
             verdict.kind === "offer"
                 ? ` Repeat with --override "<why this session does it>" (MCP: override) to do it anyway; the journal keeps who did it and why.`
@@ -3016,12 +3019,16 @@ function decideTakeIn(cmd: Extract<WorkCommand, { verb: "take-in" }>, view: Stor
             title,
             tags: [],
             fields: {
-                origin,
+                origin: formerly.length > 0 ? { ...origin, also: [...formerly] } : origin,
                 ...(due !== undefined ? { due } : {}),
-                ...(waitsFor !== undefined ? { waitingFor: { who: waitsFor, what: "other", since: origin.at } } : {}),
+                ...(waitsFor !== undefined ? { waitingFor: { who: waitsFor, what: "other", since: env.now } } : {}),
             },
         };
-        made.set(origin.key, id);
+
+        for (const key of [origin.key, ...formerly]) {
+            made.set(key, id);
+        }
+
         changes.push({
             ...base(env, id),
             // The journal's word for a change from outside: a sync does not look at such a change.

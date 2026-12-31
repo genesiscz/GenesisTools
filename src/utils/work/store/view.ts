@@ -44,7 +44,13 @@ export interface StoreView {
     memberships(id: string): Membership[];
     parentOf(id: string): ItemId | null;
     claims(where: { item?: string; sessionIds?: string[]; active?: boolean }): Claim[];
-    roleEvidence(id: string, self: string | null, lineage: readonly string[]): { worker: boolean; lead: boolean };
+    /** ownLinks false: a place that the lineage itself gave the item, or something above it, makes no lead. */
+    roleEvidence(
+        id: string,
+        self: string | null,
+        lineage: readonly string[],
+        ownLinks?: boolean
+    ): { worker: boolean; lead: boolean };
     changes(id: string): Change[];
     pointers(id: string): Pointer[];
     /** The highest rank of the store. */
@@ -91,8 +97,9 @@ export function claimKeyOf(actor: IdentitySource): string {
 /** The role evidence key of a claim: the stored key itself (claimKeyOf). */
 const CLAIM_KEY = "c.session_id";
 /** The role evidence key of an item's creator, as identityOf(...).session computes it from the journal actor. */
-const CREATOR_KEY =
-    "CASE WHEN json_extract(i.created_by, '$.person.id') IS NULL THEN json_extract(i.created_by, '$.sessionId') ELSE json_extract(i.created_by, '$.person.id') || '/' || json_extract(i.created_by, '$.sessionId') END";
+const sessionKeySql = (actor: string) =>
+    `CASE WHEN json_extract(${actor}, '$.person.id') IS NULL THEN json_extract(${actor}, '$.sessionId') ELSE json_extract(${actor}, '$.person.id') || '/' || json_extract(${actor}, '$.sessionId') END`;
+const CREATOR_KEY = sessionKeySql("i.created_by");
 
 export function sqlView(db: Database): StoreView {
     const view: StoreView = {
@@ -126,9 +133,9 @@ export function sqlView(db: Database): StoreView {
                 .map((ref) => ({ handoff: ref.from, slot: ref.slot as string })),
         parentOf: (id) => selectRefsFrom(db, id).find((ref) => ref.kind === "parent")?.to ?? null,
         claims: (where) => selectClaims(db, where),
-        roleEvidence(id, self, lineage) {
+        roleEvidence(id, self, lineage, ownLinks = true) {
             const evidence = db
-                .query<{ worker: number; lead: number }, [string, string, string | null, string]>(`
+                .query<{ worker: number; lead: number }, [string, string, number, string | null, string]>(`
                 WITH RECURSIVE leads AS (SELECT value FROM json_each(?)),
                 start(id) AS (VALUES (?)),
                 ancestors(id) AS (
@@ -140,6 +147,7 @@ export function sqlView(db: Database): StoreView {
                         OR (r.kind IN ('parent', 'spotted-in') AND r.from_id = a.id)
                     JOIN items i ON i.id = CASE r.kind WHEN 'member' THEN r.from_id ELSE r.to_id END
                     WHERE EXISTS (SELECT 1 FROM leads)
+                        AND (? = 1 OR COALESCE(${sessionKeySql("r.by")}, '') NOT IN (SELECT value FROM leads))
                 )
                 SELECT EXISTS (
                     SELECT 1 FROM claims c
@@ -158,7 +166,7 @@ export function sqlView(db: Database): StoreView {
                 ) AS lead
                 FROM start
             `)
-                .get(SafeJSON.stringify(lineage), id, self, id);
+                .get(SafeJSON.stringify(lineage), id, ownLinks ? 1 : 0, self, id);
             return { worker: evidence?.worker === 1, lead: evidence?.lead === 1 };
         },
         changes: (id) => selectChanges(db, id),
