@@ -99,7 +99,7 @@ final class StudioFake: ClipsBackend {
                     return scene
                 }
                 // The real check finds less in new words than a reader does, so here they have no fault.
-                check["scenes"] = next.map { scene -> [String: Any] in
+                check["scenes"] = scenes.map { scene -> [String: Any] in
                     let id = scene["id"] as? String ?? "", row = known.first { $0["scene"] as? String == id && $0["say"] as? String == scene["say"] as? String }
                     return (row ?? ["scene": id, "say": scene["say"] ?? "", "faults": [Any](), "seen": "words", "key": "key of \(scene["say"] ?? "")", "yes": NSNull()]).merging(seen[id].map { ["seen": $0] } ?? [:]) { _, own in own }
                 }

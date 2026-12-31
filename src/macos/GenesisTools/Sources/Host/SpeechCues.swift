@@ -25,20 +25,42 @@ package struct SpeechCue: Decodable, Equatable, Identifiable {
 }
 
 extension SpeechCue {
-    private static var bracket: Regex<Substring> { #/\[[^\[\]\n]{1,60}\]/# }
+    /// The words that the service reads as a cue (src/utils/ai/cues/catalog.ts). VoicesWindowTests reads its list of them.
+    private static let names = """
+        slow slowly slower fast quickly faster rushed whisper whispers whispering whispered quietly loud loudly shouting shouts \
+        happy happily cheerful cheerfully excited excitedly hyped sad sadly sorrowful angry angrily annoyed \
+        serious seriously deep dramatic dramatically calm calmly gently scared fearful nervous nervously \
+        surprised amazed shocked unsure confused hesitant hesitantly hesitates casual conversational relaxed \
+        laugh laughs laughing laughter chuckles sigh sighs sighing
+        """
 
-    /// The words without what stands in brackets or between stars, to compare or count them at once. What a caption holds is
-    /// decided by the service.
+    /// "[INFO]" and "[sarcastic]" are words that the voice reads, so they are no cue here either.
+    private static let written: NSRegularExpression? = {
+        let time = #"(?:[ \t]+\d+(?:[.,]\d+)?[ \t]*(?:ms|secs?|seconds?|s)?)?"#
+        let held = #"(?:(?:slightly|a[ \t]+little|a[ \t]+bit|very|really|extremely)[ \t]+)?/?(?:\#(names.split(separator: " ").joined(separator: "|")))"#
+        let one = #"(?:(?:(?:short|long)[ \t]+)?(?:pause|break)\#(time)|tight\#(time)|/tight|normal|/|\#(held))"#
+        return try? NSRegularExpression(pattern: #"\[[ \t]*\#(one)(?:[ \t]*,[ \t]*\#(one))*[ \t]*\]"#, options: .caseInsensitive)
+    }()
+
+    private static func places(in text: String) -> [Range<String.Index>] {
+        written?.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range, in: text) } ?? []
+    }
+
+    /// The words without their cues and stars, to compare or count them at once. What a caption holds is decided by the service.
     package static func plain(_ text: String) -> String {
-        text.replacing(bracket, with: " ")
-            .replacing(#/(^|[^\p{L}\p{N}*])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?![\p{L}\p{N}*])/#) { "\($0.output.1)\($0.output.2)" }
+        var words = text
+        let cues = places(in: text)
+        for cue in cues.reversed() { words.replaceSubrange(cue, with: " ") }
+        words = words.replacing(#/(^|[^\p{L}\p{N}*])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?![\p{L}\p{N}*])/#) { "\($0.output.1)\($0.output.2)" }
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        // "Wait [pause], here" has its comma at the word again.
+        return cues.isEmpty ? words : words.replacing(#/ +(?=[,.!?…;:])/#, with: "")
     }
 
     /// Other words between the cues, and each cue as it stands: the "0.5" of a pause is no number of the sentence.
     package static func between(_ text: String, _ change: (String) -> String) -> String {
         var (done, from) = ("", text.startIndex)
-        for cue in text.ranges(of: bracket) {
+        for cue in places(in: text) {
             done += change(String(text[from..<cue.lowerBound])) + text[cue]
             from = cue.upperBound
         }
@@ -47,7 +69,13 @@ extension SpeechCue {
 
     /// The cues that a text begins with. They hold for other words too.
     package static func opening(of text: String) -> String {
-        text.prefixMatch(of: #/(?:\[[^\[\]\n]{1,60}\]\s*)+/#).map { String($0.output) } ?? ""
+        var end = text.startIndex
+        for cue in places(in: text) {
+            guard text[end..<cue.lowerBound].allSatisfy(\.isWhitespace) else { break }
+            end = cue.upperBound
+        }
+        guard end > text.startIndex else { return "" }
+        return String(text[..<end] + text[end...].prefix(while: \.isWhitespace))
     }
 }
 
@@ -162,23 +190,12 @@ package struct CueBar: View {
     @ViewBuilder private var shown: some View {
         switch part {
         case .all:
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) { menus(groups[...]); Spacer(minLength: 12); keys }
-                VStack(alignment: .leading, spacing: 6) { lines; HStack(spacing: 6) { keys } }
+            CueLines {
+                menus
+                HStack(spacing: 6) { keys }.layoutValue(key: CueLines.StandsRight.self, value: true)
             }
-        case .cues: lines
+        case .cues: CueLines { menus }
         case .keys: HStack(spacing: 6) { keys }
-        }
-    }
-
-    /// A voice that does everything has six menus, and a small window has no room for them in one line.
-    private var lines: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) { menus(groups[...]) }
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) { menus(groups.prefix((groups.count + 1) / 2)) }
-                HStack(spacing: 6) { menus(groups.dropFirst((groups.count + 1) / 2)) }
-            }
         }
     }
 
@@ -190,7 +207,7 @@ package struct CueBar: View {
         view.didChangeText()
     }
 
-    private func menus(_ groups: ArraySlice<Group>) -> some View {
+    private var menus: some View {
         ForEach(groups) { group in
             if group.cues.count == 1, let cue = group.cues.first {
                 Button(cue.title) { write(cue) }.fixedSize().help(cue.about)
@@ -237,6 +254,60 @@ package struct CueBar: View {
             }
             guard text == before else { return }
             text = edit(before, nil)?.applied(to: before) ?? before
+        }
+    }
+}
+
+/// The menus from the left, in a next line when the width ends, and the keys at the right end, or under the menus when there is
+/// no room beside them. A `ViewThatFits` would build every menu again for each measurement.
+struct CueLines: Layout {
+    struct StandsRight: LayoutValueKey { static let defaultValue = false }
+    private static let gap: CGFloat = 6, apart: CGFloat = 12
+
+    struct Line {
+        var places: [(index: Int, x: CGFloat)] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    static func lines(_ sizes: [CGSize], right: Set<Int>, in width: CGFloat) -> [Line] {
+        var lines = [Line()]
+        func add(_ index: Int, at x: CGFloat?) {
+            if x == nil, !lines[lines.count - 1].places.isEmpty { lines.append(Line()) }
+            var line = lines[lines.count - 1]
+            line.places.append((index, x ?? 0))
+            (line.width, line.height) = ((x ?? 0) + sizes[index].width, max(line.height, sizes[index].height))
+            lines[lines.count - 1] = line
+        }
+        for index in sizes.indices where !right.contains(index) {
+            let last = lines[lines.count - 1], next = last.width + gap
+            add(index, at: !last.places.isEmpty && next + sizes[index].width <= width ? next : nil)
+        }
+        for index in right.sorted() {
+            let next = lines[0].width + apart
+            add(index, at: lines.count == 1 && next + sizes[index].width <= width ? max(next, width.isFinite ? width - sizes[index].width : 0) : nil)
+        }
+        return lines
+    }
+
+    private func lines(_ width: CGFloat?, _ subviews: Subviews) -> [Line] {
+        let right = subviews.indices.filter { subviews[$0][StandsRight.self] }
+        return Self.lines(subviews.map { $0.sizeThatFits(.unspecified) }, right: Set(right), in: width ?? .infinity)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let lines = lines(proposal.width, subviews)
+        return CGSize(width: lines.map(\.width).max() ?? 0, height: lines.map(\.height).reduce(0, +) + Self.gap * CGFloat(lines.count - 1))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for line in lines(bounds.width, subviews) {
+            for (index, x) in line.places {
+                let size = subviews[index].sizeThatFits(.unspecified)
+                subviews[index].place(at: CGPoint(x: bounds.minX + x, y: y + (line.height - size.height) / 2), proposal: ProposedViewSize(size))
+            }
+            y += line.height + Self.gap
         }
     }
 }

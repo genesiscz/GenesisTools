@@ -63,6 +63,8 @@ final class VoicesModel {
     var spokenLanguage: VoicesState.Language = .en
     /// What the voice on the page can be asked for in the sentence.
     private(set) var cues: [SpeechCue] = []
+    /// Why the menus of the cues are not there. The voice speaks without them too.
+    private(set) var cuesFailure: FailureReport?
     @ObservationIgnored private var knownCues: [String: [SpeechCue]] = [:]
     private(set) var isSpeaking = false
     var voiceNote: Note?
@@ -168,17 +170,21 @@ final class VoicesModel {
 
     /// Voices of one model can all be asked for the same.
     private func readCues(of voice: VoicesState.Voice) async {
-        let speaker = "\(voice.provider) \(voice.model)"
-        cues = knownCues[speaker] ?? []
+        let speaker = "\(voice.provider ?? "") \(voice.model ?? "")"
+        (cues, cuesFailure) = (knownCues[speaker] ?? [], nil)
         guard voice.canListen, knownCues[speaker] == nil else { return }
         do {
             let answer = try await client.cues(of: voice)
             knownCues[speaker] = answer
             if self.voice?.id == voice.id { cues = answer }
         } catch {
-            // The voice speaks without them too.
-            HubPerf.log("voices.cues: \(error.localizedDescription)")
+            guard self.voice?.id == voice.id else { return }
+            cuesFailure = report(error, outcome: "The pauses and moods of this voice did not load", action: "Read what a voice can be asked for")
         }
+    }
+
+    func readCuesAgain() async {
+        if let voice { await readCues(of: voice) }
     }
 
     var voice: VoicesState.Voice? {

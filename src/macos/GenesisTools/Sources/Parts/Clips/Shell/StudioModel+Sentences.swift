@@ -62,16 +62,16 @@ extension StudioModel {
         return own
     }
 
-    private func readCues() {
+    func readCues() {
         guard let voice = studio?.video.series.voice, voice != cuesVoice else { return }
-        (voiceCues, cuesVoice) = ([], voice)
+        (voiceCues, cuesVoice, cuesFailure) = ([], voice, nil)
         Task {
             do {
                 let cues = try await voices.cues(voice)
                 if cuesVoice == voice { voiceCues = cues }
             } catch {
-                // It can be asked for again with the next sentence.
-                if cuesVoice == voice { cuesVoice = nil }
+                // It can be asked for again, with the key beside the reason or with the next sentence.
+                if cuesVoice == voice { (cuesVoice, cuesFailure) = (nil, ClipsService.failure(error, of: "voices.cues").sentence) }
                 HubPerf.log("clips.studio.cues: \(error.localizedDescription)")
             }
         }
@@ -80,10 +80,17 @@ extension StudioModel {
     func type(_ say: String) {
         guard var now = draft, now.say != say else { return }
         now.say = say
-        let idea = StudioNumbers.spoken(say, language, opening: now.spoken)
+        let idea = StudioNumbers.spoken(say, language, opening: Self.ownOpening(draft)), isRead = StudioNumbers.spoken(say, language) == nil
         // Older spoken words under a new sentence would let the voice say something else than the captions.
-        if idea == nil || !now.isSpokenOwn || now.scene.flatMap({ id in studio?.video.scenes.first { $0.id == id } })?.sayAs == now.spoken { (now.spoken, now.isSpokenOwn) = (idea, false) }
+        if isRead || !now.isSpokenOwn || now.scene.flatMap({ id in studio?.video.scenes.first { $0.id == id } })?.sayAs == now.spoken { (now.spoken, now.isSpokenOwn) = (idea, false) }
         draft = now
+    }
+
+    /// The cues before the words of the voice that do not stand in the caption too. Those of the caption come with its words.
+    private static func ownOpening(_ draft: Draft?) -> String {
+        let all = SpeechCue.opening(of: draft?.spoken ?? ""), typed = SpeechCue.opening(of: draft?.say ?? "")
+        if all.hasSuffix(typed) { return String(all.dropLast(typed.count)) }
+        return all.hasPrefix(typed) ? String(all.dropFirst(typed.count)) : all
     }
 
     func type(spoken: String) {

@@ -30,11 +30,13 @@ final class VoicesWindowTests: XCTestCase {
         var holds = false
         /// Whose cues were asked for.
         var speakers: [String] = []
+        var cuesRefusal: AreaAnswer.Refusal?
 
         init(_ held: VoicesState) { self.held = held }
 
         func cues(of voice: VoicesState.Voice) async throws -> [SpeechCue] {
-            speakers.append("\(voice.provider) \(voice.model)")
+            speakers.append("\(voice.provider ?? "-") \(voice.model ?? "-")")
+            if let cuesRefusal { throw cuesRefusal }
             return try VoicesWindowTests.cues()
         }
 
@@ -118,10 +120,11 @@ final class VoicesWindowTests: XCTestCase {
 
     private func state() throws -> VoicesState { try JSONDecoder().decode(VoicesState.self, from: Data(contentsOf: Self.answer)) }
 
-    private func opened(_ change: (inout VoicesState) -> Void = { _ in }) async throws -> (VoicesModel, Client, Tone) {
+    private func opened(cuesRefusal: AreaAnswer.Refusal? = nil, _ change: (inout VoicesState) -> Void = { _ in }) async throws -> (VoicesModel, Client, Tone) {
         var held = try state()
         change(&held)
         let client = Client(held), tone = Tone()
+        client.cuesRefusal = cuesRefusal
         let model = VoicesModel(client: client, source: tone, defaults: defaults)
         await model.read()
         return (model, client, tone)
@@ -289,6 +292,34 @@ final class VoicesWindowTests: XCTestCase {
         XCTAssertEqual(model.cues.prefix(3).map(\.title), ["Pause", "Tight", "Slow"])
     }
 
+    func testCuesThatDidNotLoadSayWhyAndCanBeReadAgain() async throws {
+        let (model, client, _) = try await opened(cuesRefusal: .init(message: "The service did not answer."))
+        try await until("the reason") { model.cuesFailure != nil }
+        XCTAssertTrue(model.cues.isEmpty)
+        client.cuesRefusal = nil
+        await model.readCuesAgain()
+        XCTAssertNil(model.cuesFailure)
+        XCTAssertFalse(model.cues.isEmpty)
+    }
+
+    func testAnOlderServiceStillGivesItsVoices() throws {
+        var answer = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.answer)) as? [String: Any])
+        answer["voices"] = (answer["voices"] as? [[String: Any]])?.map { $0.filter { !["provider", "model"].contains($0.key) } }
+        let state = try JSONDecoder().decode(VoicesState.self, from: JSONSerialization.data(withJSONObject: answer))
+        XCTAssertFalse(state.voices.isEmpty)
+        XCTAssertNil(state.voices.first?.provider)
+    }
+
+    func testTheMenusOfTheCuesTakeAsManyLinesAsTheyNeed() {
+        let sizes = [80, 70, 90, 60, 160].map { CGSize(width: $0, height: 24) }
+        let places = { (width: CGFloat) in CueLines.lines(sizes, right: [4], in: width).map { line in line.places.map { "\($0.index)@\(Int($0.x))" } } }
+        XCTAssertEqual(places(600), [["0@0", "1@86", "2@162", "3@258", "4@440"]], "the keys stand at the right end")
+        XCTAssertEqual(places(400), [["0@0", "1@86", "2@162", "3@258"], ["4@0"]])
+        XCTAssertEqual(places(200), [["0@0", "1@86"], ["2@0", "3@96"], ["4@0"]])
+        XCTAssertEqual(places(50), [["0@0"], ["1@0"], ["2@0"], ["3@0"], ["4@0"]], "one that is too wide has a line of its own")
+        XCTAssertEqual(places(.infinity), [["0@0", "1@86", "2@162", "3@258", "4@330"]])
+    }
+
     func testACueGoesToTheCursorOrAroundTheChosenWords() throws {
         let cues = try Self.cues(), text = "Ahoj, to jsem já. Uvidíme se zítra.", first = NSRange(location: 0, length: 17)
         let write = { (id: String, chosen: NSRange?) -> String? in cues.first { $0.id == id }?.edit(text, chosen: chosen)?.applied(to: text) }
@@ -320,7 +351,13 @@ final class VoicesWindowTests: XCTestCase {
         XCTAssertNil(stress.edit("", chosen: NSRange(location: 0, length: 0)))
     }
 
-    func testTheWordsOfATextStandWithoutItsCues() {
+    func testTheWordsOfATextStandWithoutItsCues() throws {
+        struct Pair: Decodable { let text: String, plain: String }
+        let file = Self.answer.deletingLastPathComponent().appendingPathComponent("../../cues/__fixtures__/plain.json").standardizedFileURL
+        for pair in try JSONDecoder().decode([Pair].self, from: Data(contentsOf: file)) {
+            XCTAssertEqual(SpeechCue.plain(pair.text), pair.plain, "the service reads \(pair.text) like this")
+        }
+        XCTAssertEqual(SpeechCue.opening(of: "[INFO] [sad] Sbohem."), "", "a word in brackets is spoken")
         XCTAssertEqual(SpeechCue.plain("[whisper] Já to *nikdy* neřekl. [pause 0.5s] Fakt."), "Já to nikdy neřekl. Fakt.")
         XCTAssertEqual(SpeechCue.plain("Dva * tři * čtyři."), "Dva * tři * čtyři.")
         XCTAssertEqual(SpeechCue.opening(of: "[slow] [sad] Sbohem. [normal] Ahoj."), "[slow] [sad] ")
@@ -549,14 +586,15 @@ final class VoicesWindowTests: XCTestCase {
     func testPictures() async throws {
         guard let folder = ProcessInfo.processInfo.environment["VOICES_PICTURES"] else { throw XCTSkip("pictures, for VOICES_PICTURES=<folder>") }
         let all: [(String, VoicesModel.Place, VoicesRequest.Show?)] = [
-            ("voice", .voice("alice-exact-1a2b3c4d"), nil), ("voice-held", .voice("bob-held-9c0d1e2f"), nil), ("models", .settings, nil), ("models-all", .settings, nil),
+            ("voice", .voice("alice-exact-1a2b3c4d"), nil), ("voice-no-cues", .voice("alice-exact-1a2b3c4d"), nil), ("voice-held", .voice("bob-held-9c0d1e2f"), nil), ("models", .settings, nil), ("models-all", .settings, nil),
             ("models-loading", .settings, .loading), ("new", .new, nil), ("new-service-off", .new, nil),
             ("new-recording", .new, .recording), ("new-taken", .new, .taken), ("new-making", .new, .making), ("new-failed", .new, .failed),
         ]
         for (name, place, show) in all {
             for (look, size) in [("dark", VoicesRequest([]).size), ("light", VoicesWindow.minimumSize)] {
                 let isTall = name == "new-service-off" || name.hasPrefix("models-")
-                let (model, _, _) = try await opened { if name == "new-service-off" { Self.serviceOff(&$0) } else if name == "models-all" { Self.everythingHere(&$0) } }
+                let refusal = name == "voice-no-cues" ? AreaAnswer.Refusal(message: "The service did not answer.") : nil
+                let (model, _, _) = try await opened(cuesRefusal: refusal) { if name == "new-service-off" { Self.serviceOff(&$0) } else if name == "models-all" { Self.everythingHere(&$0) } }
                 let window = VoicesWindow.makeWindow(model: model, size: isTall ? NSSize(width: 860, height: 1180) : size)
                 window.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua)
                 window.orderInForSnapshot()

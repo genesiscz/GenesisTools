@@ -52,10 +52,18 @@ enum StudioNumbers {
         return text == say ? nil : text
     }
 
-    /// Spoken words with another number in the place of a wrong one, so that their cues stay. Nil when it does not stand there once.
-    static func renumbered(_ spoken: String, from wrong: Double, to right: Double, _ language: String) -> String? {
-        guard let old = word(wrong, language), let new = word(right, language), spoken.components(separatedBy: old).count == 2 else { return nil }
-        return spoken.replacingOccurrences(of: old, with: new)
+    /// The words of the voice with another number at one place of the sentence, so that their cues stay. Nil when the voice does not
+    /// say every number of the sentence in its order and as it is written here: then nobody knows which words are this number.
+    static func renumbered(_ spoken: String, of say: String, at place: Int, to right: Double, _ language: String) -> String? {
+        guard let new = word(right, language) else { return nil }
+        var said: [Range<String.Index>] = []
+        for number in found(in: say, language) {
+            guard let old = word(number.value, language),
+                  let range = spoken.range(of: #"(?<![\p{L}\p{N}])\#(NSRegularExpression.escapedPattern(for: old))(?![\p{L}\p{N}])"#, options: .regularExpression,
+                                           range: (said.last?.upperBound ?? spoken.startIndex)..<spoken.endIndex) else { return nil }
+            said.append(range)
+        }
+        return said.indices.contains(place) ? spoken.replacingCharacters(in: said[place], with: new) : nil
     }
 
     private static func word(_ value: Double, _ language: String) -> String? {
@@ -274,14 +282,18 @@ extension StudioRow {
     /// The sentence with the number of the page in the place of the wrong one, in its words and in what they claim.
     static func fixed(_ scene: StudioScene, _ fix: Fix, _ language: String) -> StudioScene {
         /// The wrong number inside the claim, when the text holds the claim; else its first place.
+        let place = { (text: String) -> Int? in
+            let found = StudioNumbers.found(in: text, language), wrong = found.indices.filter { found[$0].value == fix.wrong }
+            guard let claim = text.range(of: fix.part) else { return wrong.first }
+            return wrong.first { claim.lowerBound <= found[$0].range.lowerBound && found[$0].range.upperBound <= claim.upperBound } ?? wrong.first
+        }
         let put = { (text: String) -> String in
-            let found = StudioNumbers.found(in: text, language).filter { $0.value == fix.wrong }
-            let claim = text.range(of: fix.part)
-            guard let wrong = found.first(where: { number in claim.map { $0.lowerBound <= number.range.lowerBound && number.range.upperBound <= $0.upperBound } ?? false }) ?? found.first else { return text }
-            return text.replacingCharacters(in: wrong.range, with: StudioNumbers.written(fix.right, language))
+            guard let place = place(text) else { return text }
+            return text.replacingCharacters(in: StudioNumbers.found(in: text, language)[place].range, with: StudioNumbers.written(fix.right, language))
         }
         let say = put(scene.say), cued = scene.sayAs.flatMap { SpeechCue.plain($0) == $0 ? nil : $0 }
-        let spoken = cued.flatMap { StudioNumbers.renumbered($0, from: fix.wrong, to: fix.right, language) } ?? StudioNumbers.spoken(say, language, opening: cued)
+        let kept = cued.flatMap { cued in place(scene.say).flatMap { StudioNumbers.renumbered(cued, of: scene.say, at: $0, to: fix.right, language) } }
+        let spoken = kept ?? StudioNumbers.spoken(say, language, opening: cued)
         return scene.says(say, as: spoken).claiming(scene.claimFields.map { claim in
             claim["part"]?.string == fix.part ? claim.setting("part", .text(put(fix.part))) : claim
         })

@@ -274,6 +274,37 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertEqual(backend.scenes.prefix(2).map { $0["say"] as? String }, ["Merkur je Slunci nejblíž.", "Ve dne je tam horko."])
         XCTAssertEqual(backend.names("studio.set").count, 2)
         XCTAssertTrue(told.isEmpty)
+
+        // The older script of this window has no word of the other change, so it does not go back in its place.
+        model.undo()
+        await model.settled()
+        XCTAssertEqual(backend.scenes.prefix(2).map { $0["say"] as? String }, ["Merkur je Slunci nejblíž.", "Ve dne je tam horko."])
+        XCTAssertEqual(told, ["Somebody else changed the script since then, so it stays as it is."])
+        XCTAssertNil(model.undoTitle)
+        XCTAssertNil(model.redoTitle)
+
+        model.edit("s2")
+        model.type("Ve dne je tam velké horko.")
+        model.save()
+        await model.settled()
+        model.undo()
+        await model.settled()
+        XCTAssertEqual(backend.scenes.prefix(2).map { $0["say"] as? String }, ["Merkur je Slunci nejblíž.", "Ve dne je tam horko."], "the next change can be taken back again")
+    }
+
+    func testAnUndoStopsWhenSomebodyElseChangedTheScriptBeforeIt() async throws {
+        let (model, backend) = try await openStudio()
+        model.edit("s2")
+        model.type("Ve dne je tam horko.")
+        model.save()
+        await model.settled()
+        backend.scenes[0]["say"] = "Merkur je Slunci nejblíž."
+        backend.revision += 1
+        model.undo()
+        await model.settled()
+        XCTAssertEqual(backend.scenes.prefix(2).map { $0["say"] as? String }, ["Merkur je Slunci nejblíž.", "Ve dne je tam horko."])
+        XCTAssertEqual(told, ["Somebody else changed the script since then, so it stays as it is."])
+        XCTAssertNil(model.redoTitle)
     }
 
     func testANewSentenceIsTakenBackAlthoughTheServiceFilledItIn() async throws {
@@ -334,8 +365,7 @@ final class ClipsStudioTests: ClipsWindowCase {
         model.type("[whisper] Je to 5 km. [pause 0.5s] Fakt.")
         XCTAssertEqual(model.draft?.spoken, "[whisper] Je to pět kilometrů. [pause 0.5s] Fakt.")
         model.type("[sad] Je to daleko.")
-        XCTAssertEqual(model.draft?.spoken, "[whisper] [sad] Je to daleko.", "the cue of the field below stays too")
-        model.type(spoken: "")
+        XCTAssertNil(model.draft?.spoken, "the whisper stood in the caption, and it went with it")
         model.save()
         await model.settled()
         XCTAssertEqual([backend.scenes[0]["say"] as? String, backend.scenes[0]["sayAs"] as? String], ["Je to daleko.", "[sad] Je to daleko."])
@@ -349,17 +379,42 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertEqual(model.draft?.spoken, "[sad] Ve dne má až čtyři sta dvacet stupňů.", "the mood of the sentence stays")
         model.type("Ve dne je tam horko.")
         XCTAssertEqual(model.draft?.spoken, "[sad] Ve dne je tam horko.")
+        model.type("[whisper] Ve dne má až 420 stupňů.")
+        XCTAssertEqual(model.draft?.spoken, "[sad] [whisper] Ve dne má až čtyři sta dvacet stupňů.", "the cue of the field below stays too")
+        model.type("[loud] Ve dne má až 420 stupňů.")
+        XCTAssertEqual(model.draft?.spoken, "[sad] [loud] Ve dne má až čtyři sta dvacet stupňů.")
+    }
+
+    func testCuesThatDidNotLoadSayWhyAndCanBeReadAgain() async throws {
+        let (model, _) = try await openStudio()
+        let pause = try JSONDecoder().decode(SpeechCue.self, from: Data(#"{"id":"pause","group":"Pauses","title":"Pause","about":"","before":"[pause 0.5s] ","after":""}"#.utf8))
+        model.voices.cues = { _ in throw ClipsFailure(sentence: "The service did not answer.") }
+        model.edit("s1")
+        try await until("the reason") { model.cuesFailure != nil }
+        XCTAssertEqual(model.cuesFailure, "The service did not answer.")
+        XCTAssertTrue(model.voiceCues.isEmpty)
+        model.voices.cues = { _ in [pause] }
+        model.readCues()
+        try await until("the cues") { !model.voiceCues.isEmpty }
+        XCTAssertNil(model.cuesFailure)
     }
 
     func testANumberOfThePageKeepsTheCuesOfTheVoice() throws {
+        var say = "Má 500 t vody."
         let scene = { (sayAs: String) throws -> StudioScene in
-            let json: [String: Any] = ["id": "s1", "say": "Má 500 t vody.", "sayAs": sayAs, "shots": [Any](), "claims": [Any]()]
+            let json: [String: Any] = ["id": "s1", "say": say, "sayAs": sayAs, "shots": [Any](), "claims": [Any]()]
             return try JSONDecoder().decode(StudioScene.self, from: JSONSerialization.data(withJSONObject: json))
         }
         let fix = StudioRow.Fix(part: "500 t", wrong: 500, right: 700)
         XCTAssertEqual(StudioRow.fixed(try scene("Má [loud] pět set tun [/loud] vody."), fix, "cs").sayAs, "Má [loud] sedm set tun [/loud] vody.")
         XCTAssertEqual(StudioRow.fixed(try scene("[sad] Má půl tisíce tun vody."), fix, "cs").sayAs, "[sad] Má sedm set tun vody.")
         XCTAssertEqual(StudioRow.fixed(try scene("Má pět set tun vody."), fix, "cs").sayAs, "Má sedm set tun vody.")
+
+        // The number inside the claim, not the first one of its kind, and never a part of another word or number.
+        say = "Má 5 měsíců a 5 prstenců, ne 15."
+        let second = StudioRow.Fix(part: "5 prstenců", wrong: 5, right: 7)
+        XCTAssertEqual(StudioRow.fixed(try scene("[sad] Má pět měsíců a [loud] pět prstenců, ne patnáct."), second, "cs").sayAs, "[sad] Má pět měsíců a [loud] sedm prstenců, ne patnáct.")
+        XCTAssertEqual(StudioRow.fixed(try scene("[sad] Má napětí a pět prstenců, ne patnáct."), second, "cs").sayAs, "[sad] Má pět měsíců a sedm prstenců, ne patnáct.", "the voice says another sentence, so it is made again")
     }
 
     // MARK: Money
@@ -699,7 +754,7 @@ final class ClipsStudioTests: ClipsWindowCase {
         let cues = try JSONDecoder().decode(SpeechCue.Answer.self, from: Data(contentsOf: Self.root.appendingPathComponent("src/utils/ai/voices/__fixtures__/cues.json"))).cues
         let more = Data(#"[{"id":"emphasis","group":"Words","title":"Stress","about":"","before":"*","after":"*"},{"id":"laugh","group":"Sounds","title":"Laugh","about":"","before":"[laugh] ","after":""}]"#.utf8)
         let everyCue = try cues + JSONDecoder().decode([SpeechCue].self, from: more)
-        for (name, isMissing, isLoading) in [("missing", true, false), ("loading", true, true), ("there", false, false), ("cues", false, false), ("cues-all", false, false)] {
+        for (name, isMissing, isLoading) in [("missing", true, false), ("loading", true, true), ("there", false, false), ("cues", false, false), ("cues-all", false, false), ("cues-failed", false, false)] {
             var all = answers
             var studio = try XCTUnwrap(all["studio.get"] as? [String: Any]), video = try XCTUnwrap(studio["video"] as? [String: Any]), series = try XCTUnwrap(video["series"] as? [String: Any])
             series["voice"] = ["accountId": "this-mac", "provider": "supertonic", "model": "supertonic-3", "name": "F1"]
@@ -733,7 +788,10 @@ final class ClipsStudioTests: ClipsWindowCase {
                 try await until("the voices") { !shell.studio.rows.isEmpty && !shell.studio.voiceChoices.isEmpty }
                 if isLoading { shell.studio.hear(try job("running", 0.42)) }
                 if name.hasPrefix("cues") {
-                    shell.studio.voices.cues = { _ in name == "cues" ? cues : everyCue }
+                    shell.studio.voices.cues = { _ in
+                        if name == "cues-failed" { throw ClipsFailure(sentence: "Clips did not answer. Try it again.") }
+                        return name == "cues" ? cues : everyCue
+                    }
                     shell.studio.edit("s1")
                     shell.studio.type("[whisper] " + (shell.studio.draft?.say ?? ""))
                 }

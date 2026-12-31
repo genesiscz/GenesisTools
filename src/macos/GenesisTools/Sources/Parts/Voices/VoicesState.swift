@@ -21,8 +21,9 @@ struct VoicesState: Decodable, Equatable {
         let way: String
         /// The model or the service that learned it.
         let learner: String
-        let provider: String
-        let model: String
+        /// Nil from a service that is older than this window: then the voice has no menus for its cues.
+        let provider: String?
+        let model: String?
         let language: String
         let languageCode: Language
         let learnedAt: String

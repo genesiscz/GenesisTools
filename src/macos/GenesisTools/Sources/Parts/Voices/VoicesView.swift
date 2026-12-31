@@ -139,6 +139,9 @@ private struct VoicePage: View {
         if voice.canListen {
             TextField("Sentence", text: $model.sentence, axis: .vertical).lineLimit(2...8).labelsHidden().accessibilityLabel("The sentence that the voice says").focused($isTyping)
             CueBar(cues: model.cues, text: $model.sentence) { isTyping = true }.buttonStyle(.kit(.soft))
+            if let failure = model.cuesFailure {
+                FailureInline(failure, form: .compact, identifier: "voices.cues") { Task { await model.readCuesAgain() } }
+            }
             HStack {
                 Picker("Language", selection: Binding(get: { model.spokenLanguage }, set: { model.speak(in: $0) })) {
                     ForEach(state.reading, id: \.language) { Text(verbatim: $0.title).tag($0.language) }
