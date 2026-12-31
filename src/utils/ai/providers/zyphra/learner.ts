@@ -18,6 +18,8 @@ import { ZONOS3_SMALL_MODEL, ZYPHRA_PROVIDER_ID, ZyphraClient } from "./ZyphraCl
 
 const SITE = "zyphra.com";
 const TITLE = "ZONOS3-Small";
+/** The accounts have the name of the company, and a person looks for it there. */
+const COMPANY = "Zyphra";
 const WAY = "zyphra";
 const DELETE_TIMEOUT_MS = 30_000;
 const UPLOAD_TIMEOUT_MS = 180_000;
@@ -77,12 +79,12 @@ export function createZyphraLearner(given: Partial<ZyphraLearnerDeps> = {}): Voi
 
         async needs() {
             const ready = (await deps.accounts()).length > 0;
-            const why = ready ? null : noServiceAccount(TITLE);
+            const why = ready ? null : noServiceAccount(COMPANY);
             return { missing: null, costs: "money", ready, blocked: !ready, why };
         },
 
         async learn({ recording, name, signal, progress }) {
-            const account = learningAccount(await deps.accounts(), TITLE);
+            const account = learningAccount(await deps.accounts(), COMPANY);
             const site = await deps.site(account);
             const form = new FormData();
             form.append("name", name);
@@ -133,7 +135,7 @@ export function createZyphraLearner(given: Partial<ZyphraLearnerDeps> = {}): Voi
                 return;
             }
 
-            const site = await deps.site(holdingAccount({ accounts: await deps.accounts(), voice, title: TITLE }));
+            const site = await deps.site(holdingAccount({ accounts: await deps.accounts(), voice, title: COMPANY }));
             const response = await site.fetch(`/audio/cloned-voices/${encodeURIComponent(held.voiceId)}`, {
                 method: "DELETE",
                 signal: AbortSignal.timeout(DELETE_TIMEOUT_MS),
