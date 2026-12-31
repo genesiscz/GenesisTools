@@ -4,6 +4,7 @@ import { isTaskRegistered, registerTask, unregisterTask } from "@app/daemon/lib/
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import { dispatchNotification } from "@genesiscz/utils/notifications";
+import { bunProgram } from "@genesiscz/utils/process/program-on-path";
 import { shellCommandLine } from "@genesiscz/utils/shell/quote";
 import { createBoxTable, formatDotStatus, renderCliHeader } from "@genesiscz/utils/table";
 import type { Command } from "commander";
@@ -86,7 +87,7 @@ export const NOTIFY_TASK_EVERY = daemonEvery(1);
 async function registerDaemonTask(): Promise<void> {
     await registerTask({
         name: NOTIFY_TASK_NAME,
-        command: shellCommandLine([Bun.which("bun") ?? "bun", "run", DAEMON_SCRIPT]),
+        command: shellCommandLine([bunProgram(), "run", DAEMON_SCRIPT]),
         every: NOTIFY_TASK_EVERY,
         retries: 0,
         timeoutMs: 120_000,

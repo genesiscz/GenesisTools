@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { isTaskRegistered, registerTask, unregisterTask } from "@app/daemon/lib/register";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
+import { bunProgram } from "@genesiscz/utils/process/program-on-path";
 import { shellCommandLine } from "@genesiscz/utils/shell/quote";
 import { NOTICE_IDS, noticeItem, postNotice } from "../notices/notices";
 import { loadDecisionsHookConfig } from "./hook-config";
@@ -68,7 +69,7 @@ export async function checkStaleDecisions({ notify }: { notify: boolean }): Prom
 export async function installStaleTask(): Promise<void> {
     await registerTask({
         name: STALE_TASK_NAME,
-        command: shellCommandLine([Bun.which("bun") ?? "bun", "run", QUESTION_ENTRY, "stale", "--notify"]),
+        command: shellCommandLine([bunProgram(), "run", QUESTION_ENTRY, "stale", "--notify"]),
         every: STALE_TASK_EVERY,
         retries: 0,
         timeoutMs: 60_000,

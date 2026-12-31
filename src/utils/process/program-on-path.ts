@@ -1,0 +1,26 @@
+import { env } from "@genesiscz/utils/env";
+
+/** The folder of the pool's shims (`tools pool install`), also the one of another home. */
+const SHIM_FOLDER = /[\\/]pool[\\/]bin[\\/]?$/;
+
+/** PATH without the pool's shims, for a PATH that is saved for later or that must name the real programs. */
+export function pathWithoutShims(path: string = env.getProcessEnv().PATH ?? ""): string {
+    const separator = process.platform === "win32" ? ";" : ":";
+    return path
+        .split(separator)
+        .filter((folder) => !SHIM_FOLDER.test(folder))
+        .join(separator);
+}
+
+/** The program of this name on PATH, never a shim of the pool. */
+export function programOnPath(name: string, path?: string): string | null {
+    return Bun.which(name, { PATH: pathWithoutShims(path) });
+}
+
+/**
+ * The bun to save in a launchd job, a daemon task or a launcher. Not `process.execPath`: inside `tools …` that is a
+ * `gt-<tool>` copy, and for a Homebrew bun it is a path with a version in it, which the next upgrade removes.
+ */
+export function bunProgram(): string {
+    return programOnPath("bun") ?? process.execPath;
+}

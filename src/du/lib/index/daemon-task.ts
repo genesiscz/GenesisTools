@@ -6,6 +6,7 @@ import { registerTask, unregisterTask } from "@app/daemon/lib/register";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { getMainRepoRootSync } from "@genesiscz/utils/git/worktree";
 import { logger } from "@genesiscz/utils/logger";
+import { bunProgram } from "@genesiscz/utils/process/program-on-path";
 import { escapeShellArg } from "@genesiscz/utils/string";
 import type { ScheduleStatus } from "./types";
 
@@ -25,7 +26,7 @@ function scriptPath(): string {
 }
 
 export function resolveIndexDaemonCommand(): string {
-    const absBun = Bun.which("bun") ?? process.execPath;
+    const absBun = bunProgram();
     return `${escapeShellArg(absBun)} run ${escapeShellArg(scriptPath())}`;
 }
 

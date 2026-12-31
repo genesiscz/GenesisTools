@@ -21,6 +21,7 @@ import { wrapWithGenesisApp } from "@genesiscz/utils/macos/genesis-app";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { refuseHostEffectInTest } from "@genesiscz/utils/test-process";
 import { boundedCommand } from "./bounded-command";
+import { programOnPath } from "./program-on-path";
 
 const realLaunchAgentsDir = (): string => join(homedir(), "Library", "LaunchAgents");
 let launchAgentsDir: () => string = realLaunchAgentsDir;
@@ -106,7 +107,7 @@ export function resolveCommandForLaunchd(
     const first = resolved[0];
 
     if (first && !first.includes("/")) {
-        const abs = Bun.which(first) ?? (first === "bun" ? process.execPath : undefined);
+        const abs = programOnPath(first) ?? (first === "bun" ? process.execPath : undefined);
 
         if (abs) {
             resolved[0] = abs;

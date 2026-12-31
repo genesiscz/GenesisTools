@@ -17,6 +17,7 @@ import {
     runLaunchctlCommand,
     writeLaunchdPlist,
 } from "@genesiscz/utils/process/launchd-agent";
+import { pathWithoutShims, programOnPath } from "@genesiscz/utils/process/program-on-path";
 import { skip } from "@genesiscz/utils/test/skip";
 import { hostEffectRefusal } from "@genesiscz/utils/test-process";
 
@@ -240,3 +241,13 @@ describe("runLaunchctlCommand", () => {
         expect(result).toEqual({ exitCode: 3, stdout: "out\n", stderr: "err\n" });
     });
 });
+
+test.skipIf(process.platform === "win32")(
+    "a program that is saved for later is the real one, never a shim of the pool",
+    () => {
+        const bin = join(mkdtempSync(join(tmpdir(), "saved-path-")), "pool", "bin");
+        expect(pathWithoutShims(`${bin}:/usr/bin:/x/pool/bin/:/bin`)).toBe("/usr/bin:/bin");
+        expect(programOnPath("sh", `${bin}:/bin`)).toBe("/bin/sh");
+        expect(programOnPath("sh", bin)).toBeNull();
+    }
+);

@@ -9,6 +9,7 @@ import { batteryPower } from "@genesiscz/utils/compress/transparent-run";
 import { isTaskRegistered, registerTask, unregisterTask } from "@genesiscz/utils/daemon/register";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { logger } from "@genesiscz/utils/logger";
+import { bunProgram } from "@genesiscz/utils/process/program-on-path";
 import { shellCommandLine } from "@genesiscz/utils/shell/quote";
 import type {
     PowerSource,
@@ -37,7 +38,7 @@ function triggerTask(): TriggerTask {
     return {
         task: TRIGGER_TASK_NAME,
         every: TRIGGERS_EVERY,
-        command: shellCommandLine([Bun.which("bun") ?? "bun", "run", daemon]),
+        command: shellCommandLine([bunProgram(), "run", daemon]),
     };
 }
 

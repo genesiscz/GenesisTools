@@ -8,6 +8,7 @@ import {
     renderLaunchdPlist,
     uninstallLaunchd as uninstallAgent,
 } from "@genesiscz/utils/process/launchd-agent";
+import { bunProgram } from "@genesiscz/utils/process/program-on-path";
 
 export const LAUNCHD_LABEL = "com.genesis-tools.youtube-server";
 
@@ -33,7 +34,7 @@ export function generateLaunchdPlist(opts: Required<InstallLaunchdOptions>): str
 
 /** Restores the previous plist when the load fails (`installLaunchd` in the shared module). */
 export async function installLaunchd(opts: InstallLaunchdOptions): Promise<void> {
-    const bunPath = opts.bunPath ?? Bun.which("bun") ?? process.execPath;
+    const bunPath = opts.bunPath ?? bunProgram();
     const entryPath = opts.entryPath ?? resolve(import.meta.dir, "index.ts");
     mkdirSync(SERVER_BASE_DIR, { recursive: true });
     // RunAtLoad already started the server on load; a kickstart -k would kill and restart it at once.

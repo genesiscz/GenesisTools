@@ -4,9 +4,9 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { chromiumBrowsers } from "@genesiscz/utils/browser-extension/profiles";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
-import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { bunProgram, pathWithoutShims } from "@genesiscz/utils/process/program-on-path";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/storage";
 import { browserExtensionStorage } from "../config";
 import { NATIVE_HOST_NAME } from "./messages";
@@ -104,8 +104,8 @@ export async function installHost(): Promise<InstallResult> {
     atomicWriteFileSync(
         launcher,
         launcherSource({
-            bunPath: Bun.which("bun") ?? process.execPath,
-            pathEnv: env.getProcessEnv().PATH ?? "",
+            bunPath: bunProgram(),
+            pathEnv: pathWithoutShims(),
             hostEntry: HOST_ENTRY,
         }),
         { mode: 0o755 }

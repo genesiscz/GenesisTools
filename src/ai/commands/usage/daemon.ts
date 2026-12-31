@@ -4,6 +4,7 @@ import { getDaemonStatus } from "@app/daemon/lib/launchd";
 import { isTaskRegistered, registerTask, unregisterTask } from "@app/daemon/lib/register";
 import { launcherConfigFlag } from "@genesiscz/utils/bun/launcher-config";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { bunProgram } from "@genesiscz/utils/process/program-on-path";
 import * as p from "@genesiscz/utils/prompts/p";
 import { shellCommandLine } from "@genesiscz/utils/shell/quote";
 import type { Command } from "commander";
@@ -18,7 +19,7 @@ export const LEGACY_USAGE_TASK_NAME = "claude-usage-poll";
 const POLL_SCRIPT = resolve(import.meta.dir, "./poll-daemon.ts");
 
 function bunPath(): string {
-    return Bun.which("bun") ?? "bun";
+    return bunProgram();
 }
 
 export function validateRetentionMin(raw: string): number | null {

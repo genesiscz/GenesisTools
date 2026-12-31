@@ -5,6 +5,7 @@ import { getTask } from "@app/daemon/lib/config";
 import { isTaskRegistered, registerTask, unregisterTask } from "@app/daemon/lib/register";
 import { getMainRepoRootSync } from "@genesiscz/utils/git/worktree";
 import { logger } from "@genesiscz/utils/logger";
+import { bunProgram } from "@genesiscz/utils/process/program-on-path";
 import { escapeShellArg } from "@genesiscz/utils/string";
 
 const log = logger.child({ component: "clones:daemon-tasks" });
@@ -31,7 +32,7 @@ function scriptPath(fileName: string): string {
 }
 
 function resolveScriptCommand(fileName: string): string {
-    const absBun = Bun.which("bun") ?? process.execPath;
+    const absBun = bunProgram();
     const absScript = scriptPath(fileName);
     // The registered command is run via shell by `tools daemon`. Quote BOTH
     // paths so spaces / quotes / shell metachars in absBun or absScript

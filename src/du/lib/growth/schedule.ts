@@ -5,6 +5,7 @@ import { getTask } from "@app/daemon/lib/config";
 import { registerTask, unregisterTask } from "@app/daemon/lib/register";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { getMainRepoRootSync } from "@genesiscz/utils/git/worktree";
+import { bunProgram } from "@genesiscz/utils/process/program-on-path";
 import { escapeShellArg } from "@genesiscz/utils/string";
 import type { ScheduleStatus } from "../index/types";
 
@@ -21,7 +22,7 @@ function scriptPath(): string {
 }
 
 export async function scheduleGrowthTask(): Promise<void> {
-    const bun = Bun.which("bun") ?? process.execPath;
+    const bun = bunProgram();
     await registerTask({
         name: GROWTH_TASK_NAME,
         command: `${escapeShellArg(bun)} run ${escapeShellArg(scriptPath())}`,

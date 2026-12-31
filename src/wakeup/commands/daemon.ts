@@ -3,6 +3,7 @@ import { getDaemonStatus } from "@app/daemon/lib/launchd";
 import { isTaskRegistered, registerTask, unregisterTask } from "@app/daemon/lib/register";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { bunProgram } from "@genesiscz/utils/process/program-on-path";
 import * as p from "@genesiscz/utils/prompts/p";
 import type { Command } from "commander";
 import pc from "picocolors";
@@ -11,7 +12,7 @@ const TASK_NAME = "wakeup-server";
 const SERVER_SCRIPT = resolve(import.meta.dir, "../index.ts");
 
 function bunPath(): string {
-    return Bun.which("bun") ?? "bun";
+    return bunProgram();
 }
 
 function buildRegisterCommand(opts: {

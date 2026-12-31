@@ -11,6 +11,7 @@ import {
     renderLaunchdPlist,
     uninstallLaunchd as uninstallAgent,
 } from "@genesiscz/utils/process/launchd-agent";
+import { bunProgram } from "@genesiscz/utils/process/program-on-path";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 
 const LABEL = "com.genesis-tools.daemon";
@@ -44,7 +45,7 @@ export const DAEMON_STDERR_LOG = join(DAEMON_LOG_DIR, "daemon-stderr.log");
  *  throttled: a 0.2 s dry run took 125.6 s once at load average 35 (2026-10-12).
  *  Both streams go to `daemon-stderr.log` on purpose (commit 7c178b7fc5): one file holds the whole run. */
 export function daemonLaunchdOptions(): LaunchdInstallOptions {
-    const bunPath = Bun.which("bun") ?? "/usr/local/bin/bun";
+    const bunPath = bunProgram();
 
     return {
         label: LABEL,

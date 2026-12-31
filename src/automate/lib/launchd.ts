@@ -11,6 +11,7 @@ import {
     renderLaunchdPlist,
     uninstallLaunchd as uninstallAgent,
 } from "@genesiscz/utils/process/launchd-agent";
+import { bunProgram } from "@genesiscz/utils/process/program-on-path";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 
 const LABEL = "com.genesis-tools.automate";
@@ -20,7 +21,7 @@ export const DAEMON_STDOUT_LOG = join(DAEMON_LOG_DIR, "daemon-stdout.log");
 export const DAEMON_STDERR_LOG = join(DAEMON_LOG_DIR, "daemon-stderr.log");
 
 export function automateLaunchdOptions(): LaunchdInstallOptions {
-    const bunPath = Bun.which("bun") ?? "/usr/local/bin/bun";
+    const bunPath = bunProgram();
 
     return {
         label: LABEL,
