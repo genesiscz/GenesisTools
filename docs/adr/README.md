@@ -198,6 +198,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0134 | [A term item says something to do, and a run makes its term items afresh](0134-meetings-a-term-item-says-something-to-do.md) | Accepted | 2026-12-26 | 1,763 of 2,065 term items on 72 meetings had no proposal, most of them words that were heard right, and a wrong proposal of an older run stayed open for ever |
 | 0136 | [One queue asks the open speaker questions of all meetings, the widest answer first](0136-meetings-one-queue-of-questions-over-all-meetings.md) | Accepted | 2026-12-26 | 59 meetings held 247 open speaker questions, 25 of them were about 4,402 of the 6,155 open lines, and nothing said which meeting to open first |
 | 0137 | [The continuous sound proves that it hears before it takes over from the screen pieces](0137-meetings-the-continuous-sound-proves-itself-before-it-takes-over.md) | Accepted | 2026-12-26 | One slow start left the sound of a 6.5 hour recording in the screen pieces, with a hole between each two |
+| 0171 | [An outside tool is defined once, and what it finds is filed as a spotted item, each fact once for ever](0171-one-definition-per-outside-tool.md) | Accepted | 2026-12-31 | The owner wants what other tools know about his work on one list, and one shape for every such tool |
 
 ## Live computer use
 
