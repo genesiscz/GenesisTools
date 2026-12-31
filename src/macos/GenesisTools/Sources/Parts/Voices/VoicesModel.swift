@@ -170,7 +170,7 @@ final class VoicesModel {
 
     /// Voices of one model can all be asked for the same.
     private func readCues(of voice: VoicesState.Voice) async {
-        let speaker = "\(voice.provider ?? "") \(voice.model ?? "")"
+        let speaker = "\(voice.provider) \(voice.model)"
         (cues, cuesFailure) = (knownCues[speaker] ?? [], nil)
         guard voice.canListen, knownCues[speaker] == nil else { return }
         do {

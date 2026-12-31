@@ -52,18 +52,28 @@ enum StudioNumbers {
         return text == say ? nil : text
     }
 
-    /// The words of the voice with another number at one place of the sentence, so that their cues stay. Nil when the voice does not
-    /// say every number of the sentence in its order and as it is written here: then nobody knows which words are this number.
+    /// The words of the voice with another number at one place of the sentence, so that their cues stay. Nil when nobody can know which
+    /// words are this number: the voice does not say every number of the sentence in its order and as it is written here, or it says
+    /// this one once more, as "jedna" in "dvacet jedna".
     static func renumbered(_ spoken: String, of say: String, at place: Int, to right: Double, _ language: String) -> String? {
-        guard let new = word(right, language) else { return nil }
+        let numbers = found(in: say, language)
+        guard numbers.indices.contains(place), let new = word(right, language) else { return nil }
+        let first = { (value: Double, start: String.Index) -> Range<String.Index>? in
+            guard let old = word(value, language) else { return nil }
+            // A hyphen joins the words of one number: "one" stands in "twenty-one" too.
+            return spoken.range(of: #"(?<![\p{L}\p{N}-])\#(NSRegularExpression.escapedPattern(for: old))(?![\p{L}\p{N}-])"#, options: .regularExpression, range: start..<spoken.endIndex)
+        }
         var said: [Range<String.Index>] = []
-        for number in found(in: say, language) {
-            guard let old = word(number.value, language),
-                  let range = spoken.range(of: #"(?<![\p{L}\p{N}])\#(NSRegularExpression.escapedPattern(for: old))(?![\p{L}\p{N}])"#, options: .regularExpression,
-                                           range: (said.last?.upperBound ?? spoken.startIndex)..<spoken.endIndex) else { return nil }
+        for number in numbers {
+            guard let range = first(number.value, said.last?.upperBound ?? spoken.startIndex) else { return nil }
             said.append(range)
         }
-        return said.indices.contains(place) ? spoken.replacingCharacters(in: said[place], with: new) : nil
+        var start = spoken.startIndex
+        while let range = first(numbers[place].value, start) {
+            guard said.contains(where: { $0.overlaps(range) }) else { return nil }
+            start = range.upperBound
+        }
+        return spoken.replacingCharacters(in: said[place], with: new)
     }
 
     private static func word(_ value: Double, _ language: String) -> String? {

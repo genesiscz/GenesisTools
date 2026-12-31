@@ -35,7 +35,7 @@ final class VoicesWindowTests: XCTestCase {
         init(_ held: VoicesState) { self.held = held }
 
         func cues(of voice: VoicesState.Voice) async throws -> [SpeechCue] {
-            speakers.append("\(voice.provider ?? "-") \(voice.model ?? "-")")
+            speakers.append("\(voice.provider) \(voice.model)")
             if let cuesRefusal { throw cuesRefusal }
             return try VoicesWindowTests.cues()
         }
@@ -300,14 +300,6 @@ final class VoicesWindowTests: XCTestCase {
         await model.readCuesAgain()
         XCTAssertNil(model.cuesFailure)
         XCTAssertFalse(model.cues.isEmpty)
-    }
-
-    func testAnOlderServiceStillGivesItsVoices() throws {
-        var answer = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.answer)) as? [String: Any])
-        answer["voices"] = (answer["voices"] as? [[String: Any]])?.map { $0.filter { !["provider", "model"].contains($0.key) } }
-        let state = try JSONDecoder().decode(VoicesState.self, from: JSONSerialization.data(withJSONObject: answer))
-        XCTAssertFalse(state.voices.isEmpty)
-        XCTAssertNil(state.voices.first?.provider)
     }
 
     func testTheMenusOfTheCuesTakeAsManyLinesAsTheyNeed() {

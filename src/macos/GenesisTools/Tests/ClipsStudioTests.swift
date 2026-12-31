@@ -415,6 +415,15 @@ final class ClipsStudioTests: ClipsWindowCase {
         let second = StudioRow.Fix(part: "5 prstenců", wrong: 5, right: 7)
         XCTAssertEqual(StudioRow.fixed(try scene("[sad] Má pět měsíců a [loud] pět prstenců, ne patnáct."), second, "cs").sayAs, "[sad] Má pět měsíců a [loud] sedm prstenců, ne patnáct.")
         XCTAssertEqual(StudioRow.fixed(try scene("[sad] Má napětí a pět prstenců, ne patnáct."), second, "cs").sayAs, "[sad] Má pět měsíců a sedm prstenců, ne patnáct.", "the voice says another sentence, so it is made again")
+
+        // A number in words beside the digits: a part of it is not the number that changes.
+        let one = StudioRow.Fix(part: "1", wrong: 1, right: 2)
+        say = "The twenty-one items cost 1 dollar."
+        XCTAssertEqual(StudioRow.fixed(try scene("[sad] The twenty-one items cost [loud] one dollar."), one, "en").sayAs, "[sad] The twenty-one items cost [loud] two dollar.")
+        say = "Dvacet jedna korun, ne 1."
+        XCTAssertEqual(StudioRow.fixed(try scene("[sad] Dvacet jedna korun, [loud] ne jedna."), one, "cs").sayAs, "[sad] Dvacet jedna korun, ne dva.")
+        say = "Má 25 měsíců a 5 prstenců."
+        XCTAssertEqual(StudioRow.fixed(try scene("Má dvacet pět měsíců a [loud] pět prstenců."), StudioRow.Fix(part: "5 prstenců", wrong: 5, right: 7), "cs").sayAs, "Má dvacet pět měsíců a [loud] sedm prstenců.")
     }
 
     // MARK: Money

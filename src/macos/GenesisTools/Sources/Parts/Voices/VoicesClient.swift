@@ -84,8 +84,7 @@ struct LiveVoicesClient: VoicesClient {
     }
 
     func cues(of voice: VoicesState.Voice) async throws -> [SpeechCue] {
-        guard let provider = voice.provider else { return [] }
-        return try await SpeechCue.performed(by: provider, model: voice.model, rpc: rpc)
+        try await SpeechCue.performed(by: voice.provider, model: voice.model, rpc: rpc)
     }
 
     func use(_ id: String?, for app: String) async throws {
