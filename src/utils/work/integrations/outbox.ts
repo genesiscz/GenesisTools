@@ -238,7 +238,8 @@ async function settle(deps: OutboxDeps, id: string, byOwner: boolean): Promise<O
         return shown(row);
     }
 
-    const answer = byOwner || level === "allow" ? "yes" : ((await deps.person?.answer(request)) ?? "waits");
+    const free = byOwner || level === "allow";
+    const answer = free ? "yes" : ((await deps.person?.answer(request)) ?? "waits");
 
     if (answer === "waits") {
         return shown(row);
@@ -251,6 +252,11 @@ async function settle(deps: OutboxDeps, id: string, byOwner: boolean): Promise<O
                 : (["lapsed", "the question was closed without a yes"] as const);
         move(deps, id, "asked", to, note);
         return shown(now());
+    }
+
+    if (free) {
+        // An agent asked for this same text before, and nothing is left to ask.
+        await deps.person?.takeBack(request.id);
     }
 
     // From here on nobody may send it again: a crash or a lost answer leaves it in "sending", for a person to look at.

@@ -5,7 +5,9 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { z } from "zod";
 import type { Connector } from "../connectors/types";
+import { runNotifyOnce } from "../notify";
 import { triage } from "../read";
+import { loadWorkRules } from "../rules/load";
 import { type WorkContext, write } from "../service";
 import { applyChange } from "../store/apply";
 import { openWorkDb } from "../store/db";
@@ -540,6 +542,22 @@ describe("the event outside that ends an item", () => {
         await fire(item.id);
         expect(now(item.id)?.state).toBe("fixed");
         expect(proofs(item.id)).toHaveLength(1);
+    });
+
+    test("the notice of an ended item says that it is done, and a note only that its trigger fired", async () => {
+        const titles: string[] = [];
+        const tell = () =>
+            runNotifyOnce({
+                db,
+                loadRules: (location) =>
+                    loadWorkRules({ ...location, configPath: join(makeTempDir("work-notices"), "none.json") }),
+                inbox: async ({ action, title }) => void (action === "triggered" && titles.push(title)),
+            });
+        await tell();
+        const { item } = await filed();
+        await fire(item.id);
+        await tell();
+        expect(titles).toEqual([`task ${item.id} is done: its event came`]);
     });
 
     test("the effect note only tells", async () => {

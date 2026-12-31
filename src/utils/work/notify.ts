@@ -13,6 +13,7 @@ import { actorLabel, changeSummary } from "./changes";
 import { MENTION_KEY_PREFIX, mentionsOf, OWNER_NAMES } from "./mentions";
 import type { Change } from "./model/change";
 import { identityOf } from "./model/identity";
+import type { Item } from "./model/item";
 import type {
     DeliveredPayload,
     MovedPayload,
@@ -230,6 +231,12 @@ const ACTION_WORDS: Record<NotifyAction, string> = {
     urgent: "is new and critical",
 };
 
+/** A trigger that ends the item ("he answered the mail") did more than fire. */
+const endedByEvent = (change: Change, item: Pick<Item, "state">): boolean =>
+    change.kind === "triggered" &&
+    (change.payload as TriggeredPayload).trigger.effect === "finish" &&
+    item.state === "done";
+
 const NOTICE_WORDS: Record<OwnerNotice, string> = {
     watched: "changed (you watch it)",
     mentioned: "mentions you",
@@ -346,7 +353,7 @@ export async function runNotifyOnce(deps: NotifyDeps): Promise<NotifyReport> {
                         type: item.type,
                         action,
                         level: waits ? "inbox" : resolved.level,
-                        title: `${item.type} ${item.id} ${ACTION_WORDS[action]}`,
+                        title: `${item.type} ${item.id} ${endedByEvent(change, item) ? "is done: its event came" : ACTION_WORDS[action]}`,
                         // A firing or a reminder says what happened: "Banner text: MR !17 was approved; the wait … is
                         // cleared", "Banner text: due today, 2026-12-15".
                         text:

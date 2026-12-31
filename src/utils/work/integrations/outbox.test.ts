@@ -239,6 +239,18 @@ describe("the owner", () => {
         expect(asked).toEqual([]);
     });
 
+    test("his own text closes the window that an agent opened for the same words", async () => {
+        const ref = await filed();
+        await setUp({ approvals: { comment: "ask" } });
+        await replyOutside({ ref, text: "Done." }, agent());
+        expect(takenBack).toEqual([]);
+        await replyOutside({ ref, text: "Done." }, owner());
+        expect(arrived).toHaveLength(1);
+        expect(takenBack).toEqual(asked.map(({ id }) => id));
+        expect(rowsOf(await outboxRun(agent()))).toEqual([]);
+        expect(arrived).toHaveLength(1);
+    });
+
     test("a dry run shows the text and writes nothing", async () => {
         const reply = await replyOutside({ ref: await filed(), text: "On it." }, owner(port(), true));
         expect(reply).toMatchObject({ ok: true, data: { out: null, text: `On it.\n\nIt goes to ${PAGE}` } });

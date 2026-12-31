@@ -249,7 +249,12 @@ describe("the owner's notes", () => {
         await expect(made.brain.call("start", { folder })).rejects.toThrow("Only the owner");
         expect(existsSync(folder)).toBe(false);
         expect(hasNotes(made.document)).toBe(false);
+        mkdirSync(folder);
+        writeFileSync(join(folder, "People.md"), "# People\n\n## Dana\n\nLeads the port project.\n");
+        await made.brain.call("start", { folder, ownerSaid: "yes, there" });
+        expect(hasNotes(made.document)).toBe(true);
         await made.brain.call("use", { source: "notes", models: false });
+        expect(hasNotes(made.document)).toBe(false);
         await expect(made.brain.call("notes", {})).rejects.toThrow("did not let a model");
     });
 
