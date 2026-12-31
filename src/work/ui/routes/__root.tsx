@@ -222,6 +222,7 @@ const VIEW_LABEL: Record<string, string> = { tree: "Tree", list: "List", board: 
 /** The pages of the views round (P16). */
 const VIEW_PLACES: Record<string, string | undefined> = {
     "/search": "Search",
+    "/ask": "Ask",
     "/calendar": "Calendar",
     "/workload": "Workload",
     "/charts": "Charts",

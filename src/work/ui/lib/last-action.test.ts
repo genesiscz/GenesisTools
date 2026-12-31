@@ -21,6 +21,13 @@ describe("the status bar's last action", () => {
         });
     });
 
+    test("a call that saves nothing says what did not happen", () => {
+        const text = (method: string, ok: boolean) => lastActionOf(call({ method, ok }))?.text;
+        expect(text("startAgent", false)).toBe("Not started: an agent on w_a1b2c3d4");
+        expect(text("startAgent", true)).toBe("Started an agent on w_a1b2c3d4 · 61 ms");
+        expect(text("reply", false)).toBe("Not sent: the answer of w_a1b2c3d4");
+    });
+
     test('a lost write does not say "Not saved" twice', () => {
         const reason = "Not saved: the dashboard server cannot be reached.";
         expect(lastActionOf(call({ ok: false, reason }))?.reason).toBe("The dashboard server cannot be reached.");

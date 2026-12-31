@@ -202,6 +202,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0172 | [A routine is a row that a person edits, and its telling is a row before it is sent](0172-a-routine-is-a-row-that-a-person-edits.md) | Accepted | 2026-12-31 | The owner wants short lists at fixed moments, and to change them without a build |
 | 0173 | [A text goes outside once, after a yes to that exact text](0173-a-text-goes-outside-once-after-a-yes-to-that-text.md) | Accepted | 2026-12-31 | The owner and his agents answer in other tools from an item, and nobody can take such a comment back |
 | 0174 | [Only the owner starts an agent on an item](0174-only-the-owner-starts-an-agent-on-an-item.md) | Accepted | 2026-12-31 | One button joins a work item and an agent, and a session costs budget |
+| 0175 | [A question reads everything, and a model only what the owner opened](0175-a-question-reads-everything-and-a-model-only-what-the-owner-opened.md) | Accepted | 2026-12-31 | One question over notes, work, sessions, meetings, mail and Teams |
 
 ## Live computer use
 

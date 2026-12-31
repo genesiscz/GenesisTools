@@ -89,6 +89,9 @@ export async function searchMeetings(
     const config = await new MeetingsConfigStore().read();
     const merges = new PeopleBook({ storage: store.storage }).read().merges;
     const limit = params.limit ?? SEARCH_LIMIT;
+    const any = params.match === "any";
+    /** With `any`: how many of the words the line of each hit holds. */
+    const held = new Map<MeetingSearchResult["hits"][number], number>();
     const result: MeetingSearchResult = {
         hits: [],
         total: 0,
@@ -163,18 +166,20 @@ export async function searchMeetings(
         entries.forEach((entry, index) => {
             const text = foldText(entry.text);
 
-            if (!words.every((word) => text.includes(word)) || (person && !foldText(entry.speaker).includes(person))) {
+            const count = words.filter((word) => text.includes(word)).length;
+
+            if (count < (any ? 1 : words.length) || (person && !foldText(entry.speaker).includes(person))) {
                 return;
             }
 
             result.total++;
 
-            if (result.hits.length >= limit) {
+            if (!any && result.hits.length >= limit) {
                 return;
             }
 
             const span = lines.span(index);
-            result.hits.push({
+            const hit = {
                 meeting: record.id,
                 title: record.title,
                 start: record.start,
@@ -182,8 +187,15 @@ export async function searchMeetings(
                 speaker: entry.speaker,
                 text: entry.text,
                 ...(span ? playbackOf(record, span) : {}),
-            });
+            };
+            held.set(hit, count);
+            result.hits.push(hit);
         });
+    }
+
+    if (any) {
+        // The sort keeps the order of equal hits: the newest meeting first.
+        result.hits = result.hits.sort((a, b) => (held.get(b) ?? 0) - (held.get(a) ?? 0)).slice(0, limit);
     }
 
     log.debug(

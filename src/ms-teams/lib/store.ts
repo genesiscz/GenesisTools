@@ -591,7 +591,15 @@ export class TeamsCache {
 
     searchMessages(
         text: string,
-        opts: { withName?: string; conversationId?: string; from?: Date; to?: Date; limit?: number }
+        opts: {
+            withName?: string;
+            conversationId?: string;
+            from?: Date;
+            to?: Date;
+            limit?: number;
+            /** The text is the beginning of a word. */
+            prefix?: boolean;
+        }
     ): MessageRow[] {
         const requested = opts.limit ?? 50;
         const limit = Number.isFinite(requested) && requested > 0 ? Math.min(Math.floor(requested), 500) : 50;
@@ -603,7 +611,7 @@ export class TeamsCache {
                  ORDER BY m.original_arrival_time DESC
                  LIMIT ?`
             )
-            .all(escapeFts(text), limit * 4) as Array<Record<string, unknown>>;
+            .all(`${escapeFts(text)}${opts.prefix ? "*" : ""}`, limit * 4) as Array<Record<string, unknown>>;
         const fromMs = opts.from?.getTime();
         const toMs = opts.to?.getTime();
         const foldedWith = opts.withName ? foldTeamsText(opts.withName) : "";

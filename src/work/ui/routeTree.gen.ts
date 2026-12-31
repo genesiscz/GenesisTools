@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as AllRouteImport } from './routes/all'
+import { Route as AskRouteImport } from './routes/ask'
 import { Route as CalendarRouteImport } from './routes/calendar'
 import { Route as ChartsRouteImport } from './routes/charts'
 import { Route as MeRouteImport } from './routes/me'
@@ -21,6 +22,7 @@ import { Route as TagsRouteImport } from './routes/tags'
 import { Route as WorkersRouteImport } from './routes/workers'
 import { Route as WorkloadRouteImport } from './routes/workload'
 import { Route as ItemRefRouteImport } from './routes/item.$ref'
+import { Route as ApiBrainSplatRouteImport } from './routes/api/brain.$'
 import { Route as ApiWorkSplatRouteImport } from './routes/api/work.$'
 import { Route as PProjectIndexRouteImport } from './routes/p.$project.index'
 import { Route as PProjectTriageRouteImport } from './routes/p.$project.triage'
@@ -38,6 +40,11 @@ const ActivityRoute = ActivityRouteImport.update({
 const AllRoute = AllRouteImport.update({
   id: '/all',
   path: '/all',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AskRoute = AskRouteImport.update({
+  id: '/ask',
+  path: '/ask',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CalendarRoute = CalendarRouteImport.update({
@@ -85,6 +92,11 @@ const ItemRefRoute = ItemRefRouteImport.update({
   path: '/item/$ref',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiBrainSplatRoute = ApiBrainSplatRouteImport.update({
+  id: '/api/brain/$',
+  path: '/api/brain/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiWorkSplatRoute = ApiWorkSplatRouteImport.update({
   id: '/api/work/$',
   path: '/api/work/$',
@@ -105,6 +117,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
   '/all': typeof AllRoute
+  '/ask': typeof AskRoute
   '/calendar': typeof CalendarRoute
   '/charts': typeof ChartsRoute
   '/me': typeof MeRoute
@@ -114,6 +127,7 @@ export interface FileRoutesByFullPath {
   '/workers': typeof WorkersRoute
   '/workload': typeof WorkloadRoute
   '/item/$ref': typeof ItemRefRoute
+  '/api/brain/$': typeof ApiBrainSplatRoute
   '/api/work/$': typeof ApiWorkSplatRoute
   '/p/$project/triage': typeof PProjectTriageRoute
   '/p/$project/': typeof PProjectIndexRoute
@@ -122,6 +136,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
   '/all': typeof AllRoute
+  '/ask': typeof AskRoute
   '/calendar': typeof CalendarRoute
   '/charts': typeof ChartsRoute
   '/me': typeof MeRoute
@@ -131,6 +146,7 @@ export interface FileRoutesByTo {
   '/workers': typeof WorkersRoute
   '/workload': typeof WorkloadRoute
   '/item/$ref': typeof ItemRefRoute
+  '/api/brain/$': typeof ApiBrainSplatRoute
   '/api/work/$': typeof ApiWorkSplatRoute
   '/p/$project/triage': typeof PProjectTriageRoute
   '/p/$project': typeof PProjectIndexRoute
@@ -140,6 +156,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
   '/all': typeof AllRoute
+  '/ask': typeof AskRoute
   '/calendar': typeof CalendarRoute
   '/charts': typeof ChartsRoute
   '/me': typeof MeRoute
@@ -149,6 +166,7 @@ export interface FileRoutesById {
   '/workers': typeof WorkersRoute
   '/workload': typeof WorkloadRoute
   '/item/$ref': typeof ItemRefRoute
+  '/api/brain/$': typeof ApiBrainSplatRoute
   '/api/work/$': typeof ApiWorkSplatRoute
   '/p/$project/triage': typeof PProjectTriageRoute
   '/p/$project/': typeof PProjectIndexRoute
@@ -159,6 +177,7 @@ export interface FileRouteTypes {
     | '/'
     | '/activity'
     | '/all'
+    | '/ask'
     | '/calendar'
     | '/charts'
     | '/me'
@@ -168,6 +187,7 @@ export interface FileRouteTypes {
     | '/workers'
     | '/workload'
     | '/item/$ref'
+    | '/api/brain/$'
     | '/api/work/$'
     | '/p/$project/triage'
     | '/p/$project/'
@@ -176,6 +196,7 @@ export interface FileRouteTypes {
     | '/'
     | '/activity'
     | '/all'
+    | '/ask'
     | '/calendar'
     | '/charts'
     | '/me'
@@ -185,6 +206,7 @@ export interface FileRouteTypes {
     | '/workers'
     | '/workload'
     | '/item/$ref'
+    | '/api/brain/$'
     | '/api/work/$'
     | '/p/$project/triage'
     | '/p/$project'
@@ -193,6 +215,7 @@ export interface FileRouteTypes {
     | '/'
     | '/activity'
     | '/all'
+    | '/ask'
     | '/calendar'
     | '/charts'
     | '/me'
@@ -202,6 +225,7 @@ export interface FileRouteTypes {
     | '/workers'
     | '/workload'
     | '/item/$ref'
+    | '/api/brain/$'
     | '/api/work/$'
     | '/p/$project/triage'
     | '/p/$project/'
@@ -211,6 +235,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ActivityRoute: typeof ActivityRoute
   AllRoute: typeof AllRoute
+  AskRoute: typeof AskRoute
   CalendarRoute: typeof CalendarRoute
   ChartsRoute: typeof ChartsRoute
   MeRoute: typeof MeRoute
@@ -220,6 +245,7 @@ export interface RootRouteChildren {
   WorkersRoute: typeof WorkersRoute
   WorkloadRoute: typeof WorkloadRoute
   ItemRefRoute: typeof ItemRefRoute
+  ApiBrainSplatRoute: typeof ApiBrainSplatRoute
   ApiWorkSplatRoute: typeof ApiWorkSplatRoute
   PProjectTriageRoute: typeof PProjectTriageRoute
   PProjectIndexRoute: typeof PProjectIndexRoute
@@ -246,6 +272,13 @@ declare module '@tanstack/react-router' {
       path: '/all'
       fullPath: '/all'
       preLoaderRoute: typeof AllRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ask': {
+      id: '/ask'
+      path: '/ask'
+      fullPath: '/ask'
+      preLoaderRoute: typeof AskRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/calendar': {
@@ -311,6 +344,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ItemRefRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/brain/$': {
+      id: '/api/brain/$'
+      path: '/api/brain/$'
+      fullPath: '/api/brain/$'
+      preLoaderRoute: typeof ApiBrainSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/work/$': {
       id: '/api/work/$'
       path: '/api/work/$'
@@ -339,6 +379,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ActivityRoute: ActivityRoute,
   AllRoute: AllRoute,
+  AskRoute: AskRoute,
   CalendarRoute: CalendarRoute,
   ChartsRoute: ChartsRoute,
   MeRoute: MeRoute,
@@ -348,6 +389,7 @@ const rootRouteChildren: RootRouteChildren = {
   WorkersRoute: WorkersRoute,
   WorkloadRoute: WorkloadRoute,
   ItemRefRoute: ItemRefRoute,
+  ApiBrainSplatRoute: ApiBrainSplatRoute,
   ApiWorkSplatRoute: ApiWorkSplatRoute,
   PProjectTriageRoute: PProjectTriageRoute,
   PProjectIndexRoute: PProjectIndexRoute,

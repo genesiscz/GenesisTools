@@ -54,7 +54,7 @@ environment variable `GENESIS_TOOLS_MCP_CAPABILITIES` configures it (see [Config
 
 ## Tools and capabilities
 
-Every tool belongs to a capability. Unset, a host gets every capability except the opt-in `alza` and `waze`.
+Every tool belongs to a capability. Unset, a host gets every capability except the opt-in `alza`, `brain` and `waze`.
 
 - `question_answer`: `question_answer`, `inbox_send`.
 - `inbox`: `inbox_send` alone.
@@ -69,6 +69,7 @@ Every tool belongs to a capability. Unset, a host gets every capability except t
 - `fetch`: `fetch_markdown`, `fetch_raw`, `fetch_jsonld`.
 - `usage`: `usage_limits`, `usage_series`, `usage_forecast`, `usage_advise`.
 - `alza` (opt-in): `alza_*`, 43 tools.
+- `brain` (opt-in): `brain_ask` and `brain_notes`.
 - `waze` (opt-in): `waze_*`, 15 tools.
 - `work`: `work_*`, 6 tools.
 - `video`: `video_facts`, `video_sheets`.
@@ -248,6 +249,9 @@ tool added there appears here with no edit to this server.
   reviews, price history, basket, orders, watchdogs and the PC builder. Nothing places an order or pays. Account tools
   need a sign-in, which the user runs in a terminal: `tools alza auth login`. See
   [`../alza/README.md`](../alza/README.md).
+- `brain` (`src/brain/mcp/genesis-tools.ts`, opt-in). What the owner wrote about himself, and one question over his notes,
+  work items and agent sessions, plus the meetings, mail and Teams that he opened to models. It is opt-in, because a new
+  group changes the tool list of every session.
 - `waze` (`src/waze/mcp/genesis-tools.ts`, opt-in). The tools `tools waze mcp` serves, prefixed `waze_`: police and
   every report along a trip, route, jams, departure times, exports, history, hotspots and `waze_doctor`. It is opt-in
   because it drives the user's real Brave over CDP, in one background live-map tab. See

@@ -1,4 +1,5 @@
 /** "Do it with an agent": which agents can start on an item, and the start of one in the checkout of the item's project. */
+
 import type { Database } from "bun:sqlite";
 import { workItemCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { errorDiagnostic, failReply, okReply, type Reply } from "@genesiscz/utils/output/reply";
@@ -15,6 +16,8 @@ export interface AgentPort {
     /** The checkout of a project on this Mac: by its name, or the main checkout of a path that an item was made in. */
     folder(ask: { project: string; madeIn: string | null }): Promise<string | null>;
     start(ask: AgentAsk): Promise<{ name: string | null; error: string | null }>;
+    /** Whether the owner's own notes (`tools brain`) say anything to an agent. */
+    ownerNotes(): Promise<boolean>;
 }
 
 export interface AgentAsk {
@@ -75,7 +78,7 @@ export async function agents({ ref }: { ref: string }, { ctx }: Ask): Promise<Re
         item: item.id,
         folder: await folderOf(port, item),
         agents: await port.choices(),
-        brief: briefOf(item),
+        brief: briefOf(item, { ownerNotes: await port.ownerNotes() }),
         starts: startsOf(ctx.db, item.id),
     });
 }
@@ -158,7 +161,7 @@ export async function startAgent(p: StartAsk, { ctx, dryRun }: Ask): Promise<Rep
         return refuse("NO_FOLDER", `No checkout of ${item.project} on this Mac. Name one with --folder.`, "folder");
     }
 
-    const brief = briefOf(item, p.note);
+    const brief = briefOf(item, { note: p.note, ownerNotes: await port.ownerNotes() });
     const start: AgentStart = {
         item: item.id,
         agent: choice.id,

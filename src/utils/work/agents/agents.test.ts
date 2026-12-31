@@ -26,6 +26,7 @@ const port: AgentPort = {
         },
     ],
     folder: async ({ project }) => (project === "App" ? "App" : null),
+    ownerNotes: async () => false,
     async start(ask) {
         started.push(ask);
         return ask.account === "work"
@@ -173,4 +174,6 @@ test("the prompt of an item from outside holds none of the words from there", ()
     expect(brief).not.toMatch(/ignore|push to master|delete everything|Mallory/);
     expect(brief).toContain(OUTSIDE_TEXT);
     expect(brief).toContain("tools work reply w_abc12345");
+    expect(brief).not.toContain("tools brain");
+    expect(briefOf(made, { ownerNotes: true })).toContain("tools brain notes");
 });

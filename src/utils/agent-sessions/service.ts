@@ -698,7 +698,7 @@ export class HistoryService {
                 continue;
             }
 
-            result.matchedText = text.slice(0, 1200);
+            result.matchedText = text.slice(0, filters.matchedChars ?? 1200);
             result.relevanceScore = calculateHistoryRelevance({
                 query: filters.query ?? "",
                 summary: metadata.summary ?? undefined,

@@ -36,5 +36,9 @@ export function agentPort(): AgentPort {
             const { name, error } = await (await launcher()).startAgent({ ...ask, repo: folder });
             return { name, error };
         },
+        async ownerNotes() {
+            const { hasNotes } = await import("@app/brain/lib/service");
+            return hasNotes();
+        },
     };
 }

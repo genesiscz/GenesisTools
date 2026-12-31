@@ -6,6 +6,8 @@ export const SEARCH_LIMIT = 50;
 export const meetingSearchParamsSchema = z.strictObject({
     /** Every word (or quoted phrase) must be in one line. Case and accents do not count. */
     words: z.array(z.string()).min(1),
+    /** any: a line with one of the words is a hit, and the lines with the most of them come first. Default all. */
+    match: z.enum(["all", "any"]).optional(),
     project: z.string().min(1).optional(),
     /** Only lines this person says: a name or a part of it, against the name the transcript shows. */
     person: z.string().min(1).optional(),

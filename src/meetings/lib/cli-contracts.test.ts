@@ -5696,6 +5696,11 @@ test("search finds the lines as the transcript shows them, and leaves a copy of 
             [late.id, "00:12", "Speaker 2"],
             [early.id, "00:12", "Speaker 2"],
         ]);
+        // With "any", one word is enough, and the line with the most of them comes first, also past a limit.
+        const { searchMeetings } = await import("./search");
+        const any = await searchMeetings(store, { words: ["vypust", "plati", "patek"], match: "any", limit: 3 });
+        expect(any.total).toBe(4);
+        expect(any.hits.map((hit) => hit.at)).toEqual(["00:05", "00:12", "00:05"]);
         expect(both.total).toBe(2);
         expect(both.skippedCopies).toBeGreaterThanOrEqual(1);
         expect(both.hits[0]!.play).toBe(`tools meetings play ${late.id} --at 00:12 --to 00:17`);
