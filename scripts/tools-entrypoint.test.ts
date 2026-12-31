@@ -110,14 +110,14 @@ describe("native widget dispatcher", () => {
         });
         expect(help.status).toBe(0);
         expect(help.stdout).toContain("frames");
-        const invalid = spawnSync(process.execPath, [bridge, "video", "frames", "/fixture/missing.mp4", "--fps", "7"], {
+        const invalid = spawnSync(process.execPath, [bridge, "video", "frames", "/fixture/missing.mp4"], {
             cwd: ROOT,
             encoding: "utf8",
             env: process.env,
             timeout: 10_000,
         });
         expect(invalid.status).toBe(1);
-        expect(invalid.stderr).toContain("--fps");
+        expect(invalid.stderr).toContain("missing.mp4 cannot be read");
     });
 });
 
