@@ -350,6 +350,7 @@ describe("toCliCommands", () => {
                         estimate: z.number().nullable().optional(),
                         due: z.string().optional().describe("a day").nullable(),
                         title: z.string().optional(),
+                        scopes: z.record(z.string(), z.string()).optional(),
                     }),
                     result: z.unknown(),
                     effect: "reversible",
@@ -373,11 +374,13 @@ describe("toCliCommands", () => {
         await run(["edit", "x", "--parent", "p", "--no-estimate"]);
         await run(["edit", "x", "--title", "t", "--due", "2026-12-24"]);
         await run(["edit", "x", "--no-due"]);
+        await run(["edit", "x", "--scopes", '{"web":"Shop"}']);
         expect(calls).toEqual([
             { ref: "x", parent: null, estimate: 3 },
             { ref: "x", parent: "p", estimate: null },
             { ref: "x", title: "t", due: "2026-12-24" },
             { ref: "x", due: null },
+            { ref: "x", scopes: { web: "Shop" } },
         ]);
         await expect(run(["edit", "x", "--no-title"])).rejects.toThrow();
     });

@@ -62,6 +62,7 @@ export const WORK_READ_METHODS: ReadonlySet<string> = new Set<WorkMethodName>([
     "context",
     "count",
     "facets",
+    "integrations",
     "list",
     "myGet",
     "openers",

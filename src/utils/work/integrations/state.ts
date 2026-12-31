@@ -1,25 +1,9 @@
 /** The run state of each integration on this Mac: one row of `intake_state`, with a lease, so two runs never read at once. */
 import type { Database } from "bun:sqlite";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { z } from "zod";
-import type { Counts } from "./types";
+import { type IntakeOutcome, type LastRead, lastReadSchema } from "./shapes";
 
 export const INTAKE_LEASE_MS = 300_000;
-
-export const INTAKE_OUTCOMES = ["ran", "off", "not-due", "busy", "blocked", "failed", "reads-nothing"] as const;
-export type IntakeOutcome = (typeof INTAKE_OUTCOMES)[number];
-
-/** What the last run that read something did: "14:05: 3 filed, 2 without a named person". */
-export const lastReadSchema = z.object({
-    at: z.string(),
-    read: z.number(),
-    made: z.number(),
-    known: z.number(),
-    counts: z.record(z.string(), z.number()),
-    /** The scopes that were there and that nobody named. */
-    unnamed: z.array(z.string()),
-});
-export type LastRead = z.output<typeof lastReadSchema> & { counts: Counts };
 
 export interface IntakeRow {
     cursor: unknown;

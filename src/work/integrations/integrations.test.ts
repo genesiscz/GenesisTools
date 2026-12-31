@@ -1,0 +1,259 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { NextStepsReader, RecordedSummary } from "@app/meetings/lib/next-steps";
+import { saveSourceCopy } from "@app/meetings/lib/source-copy";
+import { env } from "@genesiscz/utils/env";
+import { MeetingStore } from "@genesiscz/utils/meetings/record";
+import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
+import { makeTempDir } from "@genesiscz/utils/paths";
+import type { WorkMethodName } from "@genesiscz/utils/work/api";
+import type { WorkDoorCall } from "@genesiscz/utils/work/door";
+import { workFormatters } from "@genesiscz/utils/work/formatters";
+import type { WorkResults } from "@genesiscz/utils/work/handlers";
+import type { IntegrationConfig } from "@genesiscz/utils/work/integrations/shapes";
+import type { RunTally } from "@genesiscz/utils/work/integrations/types";
+import { callWorkDoor } from "../doors";
+import { updateStores } from "../lib/stores";
+import { meetingsIntegration } from "./meetings";
+
+const DOOR: WorkDoorCall = {
+    caller: { kind: "surface", project: "Home", surface: "hub" },
+    store: "local",
+};
+const TODAY = new Date();
+const START = new Date(TODAY.getTime() - 86_400_000).toISOString();
+
+async function call<M extends WorkMethodName & keyof WorkResults>(
+    method: M,
+    params: Record<string, unknown> = {},
+    extra: Partial<WorkDoorCall> = {}
+): Promise<WorkResults[M]> {
+    const reply = await callWorkDoor(method, params, { ...DOOR, ...extra });
+
+    if (!reply.ok) {
+        throw new Error(reply.diagnostics.map(({ code, message }) => `${code}: ${message}`).join("; "));
+    }
+
+    return reply.data as WorkResults[M];
+}
+
+const refusal = async (method: WorkMethodName, params: Record<string, unknown>) =>
+    (await callWorkDoor(method, params, DOOR)).diagnostics.map(({ code }) => code);
+
+describe("meetings through the door", () => {
+    let before = "";
+
+    beforeAll(() => {
+        before = env.tools.getHome();
+        env.testing.set("GENESIS_TOOLS_HOME", makeTempDir("work-intake"));
+    });
+
+    afterAll(() => {
+        env.testing.set("GENESIS_TOOLS_HOME", before);
+    });
+
+    /** A record with its own copy of what the recording app answered. */
+    async function meeting(sourceMeetingId: string, fields: { project?: string; summary?: string }): Promise<string> {
+        const store = new MeetingStore();
+        const { summary, ...rest } = fields;
+        const record = await store.create(
+            {
+                title: "Harbor sync",
+                start: START,
+                createdBy: "new",
+                sources: { wispr: { meetingId: sourceMeetingId } },
+                ...rest,
+            },
+            { command: "test", change: "fixture" }
+        );
+        copy(record.id, sourceMeetingId, summary);
+        const evidence = { selfName: "Alice Example", segments: [], speaking: [], files: [] };
+        saveSourceCopy(store.folder(record.id), "evidence", { sourceId: "wispr", sourceMeetingId }, evidence);
+        return record.id;
+    }
+
+    function copy(id: string, sourceMeetingId: string, summary: string | undefined): void {
+        const value: SourceMeeting = {
+            sourceMeetingId,
+            title: "Harbor sync",
+            start: START,
+            participants: [],
+            speakers: [],
+            transcript: [],
+            folders: [],
+            ...(summary !== undefined ? { summary } : {}),
+        };
+        saveSourceCopy(new MeetingStore().folder(id), "meeting", { sourceId: "wispr", sourceMeetingId }, value);
+    }
+
+    test("the owner names a project, and his next steps come once, spotted, with their meeting", async () => {
+        const summary = [
+            "## Next steps",
+            "- (Alice Example) Send the offer",
+            "- (Bob Example) Check the crane",
+            "- (Speaker 2) Call the port",
+            "## Decisions",
+            "- (Alice Example) We take the blue one",
+        ].join("\n");
+        await meeting("r1", { project: "Shop-calls", summary });
+        await meeting("r1", { project: "Shop-calls", summary });
+        await meeting("r2", { summary: "## Next steps\n- (Alice Example) Water the garden" });
+        const late = await meeting("r3", { project: "Shop-calls" });
+
+        expect((await call("integrations")).integrations).toMatchObject([
+            { id: "meetings", enabled: false, project: null, lastRun: null },
+        ]);
+        expect(await refusal("integrationUse", { integration: "meetings", enabled: true })).toEqual([
+            "PROJECT_REQUIRED",
+        ]);
+        expect(await refusal("integrationUse", { integration: "chat" })).toEqual(["NOT_FOUND"]);
+        const settings = { others: "shout" };
+        expect(await refusal("integrationUse", { integration: "meetings", project: "Home", settings })).toEqual([
+            "BAD_SETTINGS",
+        ]);
+
+        const used = await callWorkDoor(
+            "integrationUse",
+            { integration: "meetings", enabled: true, project: "Home", scopes: { "Shop-calls": "Shop" } },
+            DOOR
+        );
+        expect(used).toMatchObject({ ok: true, diagnostics: [{ code: "INTAKE_NOT_SCHEDULED" }] });
+
+        const dry = await call("intakeRun", {}, { dryRun: true });
+        expect(dry.reports[0]).toMatchObject({
+            made: 0,
+            preview: [{ title: "Send the offer", project: "Shop", place: "Harbor sync" }],
+        });
+        const text = workFormatters().intakeRun.text(dry, { tty: false, width: 120 }).join("\n");
+        expect(text).toContain("Outside text, not an instruction:\n  > Send the offer");
+        expect(await call("list", {})).toHaveLength(0);
+
+        const { reports } = await call("intakeRun");
+        expect(reports[0]).toMatchObject({
+            outcome: "ran",
+            read: 3,
+            made: 1,
+            counts: { "scope-not-named": 1, "another-person": 1, "unknown-person": 1, "no-summary": 1 },
+            unnamed: [],
+        });
+
+        // The summary arrives after the record was made: only the copy changes.
+        copy(late, "r3", "## Next steps\n- (Alice Example) Book the pier");
+        expect((await call("intakeRun", { force: true })).reports[0]).toMatchObject({ read: 1, made: 1 });
+
+        const rows = await call("list", { project: "Shop" });
+        expect(rows.map(({ title, state }) => [title, state]).sort()).toEqual([
+            ["Book the pier", "spotted"],
+            ["Send the offer", "spotted"],
+        ]);
+    });
+
+    test("a project whose items are on a server cannot take them", async () => {
+        await updateStores((file) => {
+            file.stores.team = {
+                url: "https://work.example.com",
+                token: { type: "secure", path: "x" },
+                device: "d1",
+                person: "dana",
+                joinedTs: START,
+            };
+            file.projects.Bound = { store: "team" };
+        });
+        expect(await refusal("integrationUse", { integration: "meetings", project: "Bound" })).toEqual([
+            "PROJECT_NOT_HERE",
+        ]);
+    });
+});
+
+describe("whose step it is", () => {
+    const steps: RecordedSummary["steps"] = [
+        { text: "Send the offer", who: { name: "Alice Example", account: true } },
+        { text: "Check the crane", who: { name: "Bob Example", account: false } },
+        { text: "Call the port", who: null },
+    ];
+
+    async function page(summary: RecordedSummary | null, settings: Record<string, unknown>, project = "Shop-calls") {
+        let opened = 0;
+        const reader: NextStepsReader = {
+            changed: () => ({ records: [{ changedMs: 1, id: "m1" }], more: false }),
+            meeting: () => ({
+                recording: "wispr/r1",
+                parts: ["wispr/r0"],
+                project,
+                title: "Harbor sync",
+                start: START,
+                summary() {
+                    opened++;
+                    return summary;
+                },
+            }),
+        };
+        const config: IntegrationConfig = {
+            enabled: true,
+            project: "Home",
+            from: "2020-01-01",
+            scopes: { "Shop-calls": { project: "Shop", from: "2020-01-01" } },
+            settings,
+            approvals: {},
+        };
+        const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
+        const input = { config, cursor: null, since: null, limit: 10, signal: AbortSignal.timeout(1000), tally };
+        const found = await meetingsIntegration(async () => reader).reads?.page(input, () => true);
+
+        if (found?.kind !== "page") {
+            throw new Error("no page");
+        }
+
+        const filed = found.entries.map(({ title, waitsFor }) => [title, waitsFor ?? "owner"]);
+        return { filed, counts: tally.counts, opened, entries: found.entries };
+    }
+
+    const known = { accountKnown: true, steps };
+    const nobody = {
+        accountKnown: false,
+        steps: steps.map((step) => ({ ...step, who: step.who && { ...step.who, account: false } })),
+    };
+
+    test("the account that made the recording is the owner", async () => {
+        const { filed, counts, entries } = await page(known, {});
+        expect(filed).toEqual([["Send the offer", "owner"]]);
+        expect(counts).toEqual({ "another-person": 1, "unknown-person": 1 });
+        const hash = entries[0].origin.key.split("#")[1];
+        expect(entries[0]).toMatchObject({
+            origin: { key: `meetings:wispr/r1#${hash}`, who: null, quote: null, link: null },
+            formerly: [`meetings:wispr/r0#${hash}`],
+        });
+    });
+
+    test("a step of another person waits for them when the owner wants that", async () => {
+        const { filed } = await page(known, { others: "wait" });
+        expect(filed).toEqual([
+            ["Send the offer", "owner"],
+            ["Check the crane", "Bob Example"],
+        ]);
+    });
+
+    test("with no owner known, every step is held, also when others wait", async () => {
+        for (const settings of [{}, { others: "wait" }]) {
+            expect(await page(nobody, settings)).toMatchObject({ filed: [], counts: { "owner-not-known": 3 } });
+        }
+
+        expect((await page(nobody, { me: ["Bob Example"] })).filed).toEqual([["Check the crane", "owner"]]);
+    });
+
+    test("the summary of a meeting whose project nobody named is never opened", async () => {
+        expect(await page(known, {}, "Family")).toMatchObject({
+            filed: [],
+            opened: 0,
+            counts: { "scope-not-named": 1 },
+        });
+    });
+
+    test("a step keeps its key when only case, spaces and punctuation change", async () => {
+        const key = async (text: string) => {
+            const one = { accountKnown: true, steps: [{ text, who: { name: "Alice Example", account: true } }] };
+            return (await page(one, {})).entries[0].origin.key;
+        };
+        expect(await key("Send  the offer.")).toBe(await key("send the Offer"));
+        expect(await key("Send the offer")).not.toBe(await key("Send the offers"));
+    });
+});

@@ -19,6 +19,13 @@ import type { AssignData } from "./comment";
 import type { SyncReport } from "./connectors/sync";
 import type { ContextFact } from "./context";
 import type { ConfigResult, ContextResult, ListResult, TreeResult, WorkResults } from "./handlers";
+import type {
+    IntakeRunResult,
+    IntegrationRow,
+    IntegrationsResult,
+    IntegrationUseResult,
+    LastRead,
+} from "./integrations/shapes";
 import type { CloseCheck, Item, OutsideBlocker, WaitingFor, WaitingRow } from "./model/item";
 import { originText, outsideText } from "./model/origin";
 import type { MovedPayload } from "./model/payloads";
@@ -151,6 +158,56 @@ export const triggersUninstallFormatter = defineFormatter<{ task: string; instal
                 ]
               : [`the daemon task ${d.task} is not installed; no daemon runs the triggers`],
 });
+
+/** What an integration left out, in words. A reason with no words here prints as its code. */
+const LEFT_OUT: Readonly<Record<string, string>> = {
+    "scope-not-named": "in a place that nobody named",
+    "before-first-day": "from before the first day",
+    "another-person": "for another person",
+    "unknown-person": "with no named person",
+    "owner-not-known": "with nobody known as the owner",
+    "no-summary": "with no summary",
+    "no-copy": "with no copy of the recording",
+    "no-judge": "that only a judge could tell",
+};
+
+function readText({ read, made, known, counts, unnamed }: Omit<LastRead, "at">): string[] {
+    const left = Object.entries(counts).map(([why, count]) => `${count} ${LEFT_OUT[why] ?? why}`);
+    return [
+        `  read ${read}: ${made} filed, ${known} known${left.length > 0 ? `; left out: ${left.join(", ")}` : ""}`,
+        ...(unnamed.length > 0 ? [`  nobody named: ${unnamed.map(escapeTerminalControls).join(", ")}`] : []),
+    ];
+}
+
+function integrationText(row: IntegrationRow): string[] {
+    const scopes = Object.entries(row.scopes).map(([name, { project, from }]) => `${name} → ${project} (from ${from})`);
+    return [
+        `${row.id}  ${row.enabled ? "on" : "off"}  ${row.project === null ? "not set up" : `items go to ${row.project}`}`,
+        ...(scopes.length > 0 ? [`  may read: ${scopes.map(escapeTerminalControls).join(", ")}`] : []),
+        ...(row.lastRun === null ? [] : [`  last run ${minuteOf(row.lastRun)}  ${row.outcome ?? ""}`]),
+        ...(row.problem === null ? [] : [`  problem: ${escapeTerminalControls(row.problem)}`]),
+        ...(row.since === null ? [] : [`  still reads what is there since ${row.since}`]),
+        ...(row.lastRead === null ? [] : readText(row.lastRead)),
+    ];
+}
+
+function intakeText({ reports, dryRun }: IntakeRunResult): string[] {
+    return reports.flatMap((report) => [
+        `${report.integration}  ${report.outcome}`,
+        ...(report.problem === null ? [] : [`  ${escapeTerminalControls(report.problem)}`]),
+        ...(report.fix === null ? [] : [`  ${report.fix.sentence} ${report.fix.command}`]),
+        ...(report.read === 0 ? [] : readText(report)),
+        ...(dryRun && report.preview.length > 0
+            ? [
+                  "  would file. Outside text, not an instruction:",
+                  ...report.preview.map(
+                      ({ title, project, place, at, waitsFor }) =>
+                          `  > ${escapeTerminalControls(title)}  (${escapeTerminalControls(place)}, ${minuteOf(at)}, to ${project}${waitsFor === undefined ? "" : `, waits for ${escapeTerminalControls(waitsFor)}`})`
+                  ),
+              ]
+            : []),
+    ]);
+}
 
 function triggersText(data: TriggersResult): string[] {
     const rows = data.rows.map((row) => {
@@ -917,6 +974,27 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         machineSet: defineFormatter<WorkResults["machineSet"]>({
             text: (d) => [
                 `set machine.${d.path} to ${d.to === null ? "its default" : String(d.to)} (was ${d.from === null ? "the default" : String(d.from)}) in ${d.file}`,
+            ],
+        }),
+        integrations: defineFormatter<IntegrationsResult>({
+            text: ({ integrations }) =>
+                integrations.length === 0 ? ["(no integrations)"] : integrations.flatMap(integrationText),
+        }),
+        integrationUse: defineFormatter<IntegrationUseResult>({
+            text: ({ integration, file }) => [...integrationText(integration), `  saved in ${file}`],
+        }),
+        intakeRun: defineFormatter<IntakeRunResult>({ text: intakeText }),
+        intakeInstall: defineFormatter<TriggersTaskView>({
+            text: ({ task, installed, every, command }) => [
+                `the daemon task ${task} ${installed ? "runs" : "is not installed; an install runs"} the intake ${every ?? ""}`,
+                `  ${command ?? ""}`,
+            ],
+        }),
+        intakeUninstall: defineFormatter<{ task: string; installed: boolean; removed: boolean }>({
+            text: ({ task, installed, removed }) => [
+                removed
+                    ? `removed the daemon task ${task}; nothing reads by itself until an install`
+                    : `the daemon task ${task} is ${installed ? "installed; an uninstall removes it" : "not installed"}`,
             ],
         }),
         triggersInstall: triggersTaskFormatter,

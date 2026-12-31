@@ -4,24 +4,10 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { type JsonDocument, jsonDocument } from "@genesiscz/utils/storage/locked-document";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
+import { type IntegrationConfig, integrationConfigSchema } from "./shapes";
 
 /** How far back a new scope is read. */
 export const BACKFILL_DAYS = 14;
-
-/** One section. Off until a person turns it on and names a project. */
-export const integrationConfigSchema = z.strictObject({
-    enabled: z.boolean().default(false),
-    /** The local project for everything that has no better one. */
-    project: z.string().min(1),
-    /** The first day that is read. */
-    from: z.iso.date(),
-    /** Scope of the source to work project: `{ "shop-web": { "project": "Shop", "from": "2027-01-02" } }`. */
-    scopes: z.record(z.string(), z.strictObject({ project: z.string().min(1), from: z.iso.date() })).default({}),
-    settings: z.record(z.string(), z.unknown()).default({}),
-    /** One level for each outside action. An action with no key asks. */
-    approvals: z.record(z.string(), z.enum(["allow", "ask", "off"])).default({}),
-});
-export type IntegrationConfig = z.output<typeof integrationConfigSchema>;
 
 /**
  * The part of a section that decides what a read finds. The state row keeps it beside the cursor. When it differs, the

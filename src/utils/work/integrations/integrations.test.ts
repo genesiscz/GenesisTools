@@ -14,7 +14,8 @@ import { ORIGIN_KEY_SQL } from "../store/schema";
 import { sqlView } from "../store/view";
 import { defineIntegration, defineIntegrations } from "./define";
 import { type IntakeDeps, type IntakeOptions, intakeActor, runIntake } from "./run";
-import { configOf, type IntegrationConfig, integrationsDocument, withChange } from "./settings";
+import { configOf, integrationsDocument, withChange } from "./settings";
+import type { IntegrationConfig } from "./shapes";
 import { intakeStore } from "./state";
 import type { Finding, Integration } from "./types";
 
@@ -300,7 +301,6 @@ describe("a dry run", () => {
 
 describe("a source that cannot read says why, and how to fix it", () => {
     const cases: [name: string, config: Partial<IntegrationConfig>, extra: Partial<IntakeDeps>, fix: string][] = [
-        ["no scope is named", { scopes: {} }, {}, "--scopes"],
         ["the settings do not fit", { settings: { me: 7 } }, {}, "--settings"],
         ["its project is on a server", {}, { isLocal: () => false }, "--project"],
     ];
@@ -311,6 +311,21 @@ describe("a source that cannot read says why, and how to fix it", () => {
         expect(report.fix?.command).toContain(fix);
         expect(intakeStore(db).peek("notes").problem).toBe(report.problem);
         expect(reads).toBe(0);
+    });
+
+    test("with no scope named, a run by hand lists the names and files nothing, and the task reads nothing", async () => {
+        note([item("1#a")]);
+        note([item("2#a")], { scope: "app" });
+        const config = { ...CONFIG, scopes: {} };
+        const byHand = await run({ config });
+        expect(byHand).toMatchObject({ outcome: "blocked", unnamed: ["app", "web"], made: 0 });
+        expect(byHand.fix?.command).toContain("--scopes");
+        expect(await run({ config, now: () => minutes(5) }, { force: false })).toMatchObject({
+            outcome: "blocked",
+            read: 0,
+        });
+        expect(reads).toBe(1);
+        expect(await run()).toMatchObject({ outcome: "ran", made: 1 });
     });
 
     test("a saved position that does not parse waits for a day from a person", async () => {
