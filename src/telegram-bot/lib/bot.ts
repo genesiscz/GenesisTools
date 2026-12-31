@@ -5,6 +5,7 @@ import { Bot, BotError, type CommandContext, type Context } from "grammy";
 import type { Update, UserFromGetMe } from "grammy/types";
 import { type CallbackRouter, createCallbackRouter, registerCallbackRouter } from "./callbacks";
 import { registerHelpCommand } from "./handlers/help";
+import { type ItemsPort, registerItemMessages } from "./handlers/items";
 import { registerRunCommand } from "./handlers/run";
 import { registerStatusCommand } from "./handlers/status";
 import { registerTasksCommand } from "./handlers/tasks";
@@ -19,6 +20,8 @@ export interface CreateBotOptions {
     rateLimiter?: RateLimiter;
     /** Routes button presses by their `<prefix>:`; unknown prefixes receive a default answer. */
     callbacks?: CallbackRouter;
+    /** Makes a work item of a text without a slash; without it such a text does nothing. */
+    items?: ItemsPort;
 }
 
 /** Which chats the bot takes updates from, by kind: messages (commands) and button presses. */
@@ -83,6 +86,10 @@ export function createBot(token: string, chats: number | BotChats, options: Crea
     registerRunCommand(bot);
     registerToolsCommand(bot);
     registerHelpCommand(bot);
+
+    if (options.items) {
+        registerItemMessages(bot, options.items, rateLimiter);
+    }
 
     registerCallbackRouter(bot, options.callbacks ?? createCallbackRouter({}));
 

@@ -372,7 +372,7 @@ last `--live-minutes` (30) still uses its folder. `remove` and `move-aside` re-c
 These feed the phone app and its widgets.
 
 ```bash
-# the morning brief: when to leave, weather, the night's work, decisions, resets
+# the morning brief: when to leave, weather, the work items for today, the night's work, decisions, resets
 tools hub brief [--refresh] [--push]
 tools hub brief config --from <place> --to <place> --leave-after 07:00 --window 2 --at 06:00 --since 18:00
 tools hub brief config --no-commute              # ask Waze nothing
@@ -393,7 +393,8 @@ tools hub snap <path> --session <id> --provider claude|codex|grok
 ```
 
 - The brief defaults: built at 06:00, the overnight window starts at 18:00 the day before, departures from 07:00 over 2
-  hours. `--refresh` asks Waze once (through `tools waze`).
+  hours. `--refresh` asks Waze once (through `tools waze`). Its work items are those that are due today, late or critical
+  (the first five), and the number that waits for you: the same lists as the morning routine of `tools work`.
 - `timesheet` uses the Clarity dashboard's own server functions, so the phone, the dashboard and `tools clarity fill`
   plan the same rows.
 - `vault` writes into the Obsidian vault the dev dashboard is configured with (`obsidianVault`). The default inbox is

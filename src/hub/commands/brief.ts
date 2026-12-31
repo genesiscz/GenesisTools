@@ -70,6 +70,18 @@ function renderBrief(brief: MorningBriefDto): void {
     renderCliSection("Waiting");
     renderCliKeyRow("Decisions", brief.decisionsWaiting === null ? "-" : String(brief.decisionsWaiting));
 
+    if (brief.work) {
+        renderCliKeyRow("Work items", String(brief.work.waiting));
+    }
+
+    if (brief.work && brief.work.dueTotal > 0) {
+        renderCliSection(`Due today, late or critical (${brief.work.dueTotal})`);
+
+        for (const { ref, title, project, note } of brief.work.due) {
+            renderCliKeyRow(ref, [title, project, note].filter(Boolean).join(" · "));
+        }
+    }
+
     if (brief.resets.length > 0) {
         renderCliSection("Short windows");
 

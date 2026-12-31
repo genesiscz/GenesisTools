@@ -48,6 +48,11 @@ function fakeDeps(overrides: Partial<BriefDeps> = {}): BriefDeps & { wazeCalls: 
             titles: ["work"],
         }),
         decisionsWaiting: async () => 4,
+        work: async () => ({
+            due: [{ ref: "w_a1b2c3d4", title: "Repair the berth plan", project: "harbor", note: "critical" }],
+            dueTotal: 1,
+            waiting: 3,
+        }),
         snapshots: async () => [
             snapshot("work", "2026-11-04T09:00:00Z", 81.6),
             snapshot("side", "2026-11-04T07:00:00Z", 5),
@@ -85,6 +90,7 @@ describe("buildBrief", () => {
         expect(deps.wazeCalls).toBe(1);
         expect(brief.commute?.minutes).toBe(35);
         expect(brief.decisionsWaiting).toBe(4);
+        expect(brief.work).toMatchObject({ dueTotal: 1, waiting: 3 });
         expect(brief.resets.map((reset) => [reset.account, reset.utilization])).toEqual([
             ["side", 5],
             ["work", 82],
@@ -132,6 +138,8 @@ describe("helpers", () => {
         const lines = briefNoticeLines(brief);
 
         expect(lines.title).toBe("Leave at 07:15 for Office (35 min)");
-        expect(lines.message).toBe("4 °C, Fog · 4 decisions wait · 3 sessions and 7 commits overnight");
+        expect(lines.message).toBe(
+            "4 °C, Fog · 4 decisions wait · 1 due, late or critical · 3 sessions and 7 commits overnight"
+        );
     });
 });
