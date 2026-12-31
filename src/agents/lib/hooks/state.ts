@@ -68,6 +68,10 @@ export interface HookSessionState {
     version: typeof STATE_VERSION;
     guard: GuardSessionState;
     decisions: DecisionSessionState;
+    /** Per worktree root, the commit the clean-up note last named it at. */
+    worktreeCleanup: { told: Record<string, string> };
+    /** The pull and merge requests the session's calls created and the hook opened. */
+    openPrs: { opened: string[] };
 }
 
 export function emptyHookState(): HookSessionState {
@@ -75,6 +79,8 @@ export function emptyHookState(): HookSessionState {
         version: STATE_VERSION,
         guard: { contextNotes: {}, explained: {}, seen: {} },
         decisions: { stopBlocks: 0, nudge: { blocks: 0 }, chat: { offsets: {}, sentBack: [] } },
+        worktreeCleanup: { told: {} },
+        openPrs: { opened: [] },
     };
 }
 
@@ -94,6 +100,19 @@ function numbersOf(value: unknown): Record<string, number> {
     return Object.fromEntries(
         Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === "number")
     );
+}
+
+/** The texts of a stored list or record; anything else in it is dropped. */
+function textsOf(value: unknown): string[] {
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+function textMapOf(value: unknown): Record<string, string> {
+    return isJsonObject(value)
+        ? Object.fromEntries(
+              Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string")
+          )
+        : {};
 }
 
 function numberOr(value: unknown): number | undefined {
@@ -137,10 +156,11 @@ export function migrateHookState(raw: unknown): HookSessionState {
         state.decisions.chat = {
             ...(checkedAt !== undefined ? { checkedAt } : {}),
             offsets: numbersOf(chat.offsets),
-            sentBack: Array.isArray(chat.sentBack)
-                ? chat.sentBack.filter((id): id is string => typeof id === "string")
-                : [],
+            sentBack: textsOf(chat.sentBack),
         };
+        // Added later inside version 2, as `explained` was: a file without them has told and opened nothing yet.
+        state.worktreeCleanup.told = textMapOf(isJsonObject(raw.worktreeCleanup) ? raw.worktreeCleanup.told : {});
+        state.openPrs.opened = textsOf(isJsonObject(raw.openPrs) ? raw.openPrs.opened : []);
         return state;
     }
 

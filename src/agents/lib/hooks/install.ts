@@ -73,7 +73,8 @@ const REPLACE_TOOL_MATCHER = "mcp__genesis-tools__genesis_replace";
  * kinds it needs (`HookConfigSection.entries`); a kind several features need (the Stop entry) is written once.
  */
 const HOOK_ENTRIES: { readonly [Kind in HookEntryKind]: (script: Script) => { event: string; entry: HookEntry }[] } = {
-    // The Stop entry serves three features, the decision hub, the unpushed reminder and the question nudge.
+    // The Stop entry serves every end-of-turn feature: the decision hub, the question nudge, the unpushed reminder and
+    // the worktree clean-up note.
     stop: (script) => [
         { event: "Stop", entry: { hooks: [{ type: "command", command: script("hook-stop.ts"), timeout: 15 }] } },
     ],

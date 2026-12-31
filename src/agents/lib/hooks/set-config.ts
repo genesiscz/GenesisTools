@@ -37,6 +37,8 @@ export const SETTABLE_KEYS: readonly string[] = [
     ...HOOK_CONFIG_SECTIONS.agentsTalk.settable,
     ...HOOK_CONFIG_SECTIONS.areaRules.settable,
     ...HOOK_CONFIG_SECTIONS.replaceNudge.settable,
+    ...HOOK_CONFIG_SECTIONS.worktreeCleanup.settable,
+    ...HOOK_CONFIG_SECTIONS.openPrs.settable,
     ...HOOK_CONFIG_SECTIONS.mods.settable,
 ];
 

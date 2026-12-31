@@ -435,10 +435,10 @@ every session to another checkout is one repoint of the symlink (`install --targ
 | Event | Script | Wired while |
 |---|---|---|
 | PreToolUse (Bash) | `hook-pre.ts`: the guard, then the diff capture, in one process | always |
-| PostToolUse (Bash, Edit, MultiEdit, Write) | `hook-diff-post.ts`: the diff and the change log | always |
+| PostToolUse (Bash, Edit, MultiEdit, Write) | `hook-diff-post.ts`: the diff, the change log and [the pull request opener](#the-pull-request-opener) | always |
 | PostToolUseFailure (Bash) | `hook-diff-post.ts` | always |
 | SessionEnd | `hook-session-end.ts`: sweep this session's captures | always |
-| Stop | `hook-stop.ts`: decisions, question nudge, chat answers, unpushed | one of those is on (unpushed is on by default) |
+| Stop | `hook-stop.ts`: decisions, question nudge, chat answers, unpushed, [worktree clean-up](#the-worktree-clean-up-note) | one of those is on (unpushed is on by default) |
 | UserPromptSubmit | `hook-prompt.ts`: hand answered decisions to the next prompt | `decisions.stopHook`, `harvest` or `injectAnswers` |
 | Question events | `hook-question.ts` | `questions.claude` or `questions.grok` is on |
 | SubagentStart | `hook-subagent-start.ts`: [the subagent edit nudge](#the-subagent-edit-nudge) | `replaceNudge.harnesses.claude.subagentStart` is on (off by default) |
@@ -967,6 +967,32 @@ more than `unpushed.maxCommits` (3) commits are unpushed, or when the oldest unp
 `unpushed.remindEveryMinutes` (30), across every session on the machine. It never pushes. It is **on** by default
 (`unpushed.enabled`), so `install` wires the Stop entry even with every decision check off.
 
+### The worktree clean-up note
+
+At Stop, the hook names the linked worktrees of this session that git calls finished, and sends the agent back once to
+remove the ones it will not use again. It is **off** by default, because it costs an extra turn.
+
+```bash
+tools agents hooks config set worktreeCleanup.enabled on --write
+tools agents hooks install --write      # wires Stop when nothing else did
+```
+
+A worktree is named when it is clean and its commits are on a remote branch or in the main checkout (as themselves, or
+picked onto it: `git cherry`). It must belong to the session: its path has the session id in it, or the session's
+calls worked in it (the lock records of the genesis-tools plugin say which worktrees a session holds). Each worktree is
+named once per commit. So one that waits for a review stays, and it is named again after the review fixes are pushed.
+The note removes nothing, and it asks for no review and no push.
+
+### The pull request opener
+
+When an agent's shell call creates a pull or merge request (`gh pr create`, `glab mr create`), the hook opens its URL
+with `open -g`: in the background, once per URL and session. It is **off** by default, and it works on macOS only.
+
+```bash
+tools agents hooks config set openPrs.enabled on --write
+tools agents hooks config set openPrs.app "Brave Browser" --write   # empty: the default browser
+```
+
 ### The agents-talk hint
 
 `agentsTalk.hint` (on) lets the genesis-tools plugin's SessionStart hook remind the session about the `agents-talk`
@@ -1480,6 +1506,8 @@ the config in effect. `doctor` reports a value that does not parse, and the defa
 | `questions.notify` | `true` | Banner for a new open question. |
 | `agentsTalk.hint` | `true` | The agents-talk SessionStart reminder. |
 | `replaceNudge.harnesses.claude.subagentStart` | `false` | See [The subagent edit nudge](#the-subagent-edit-nudge). |
+| `worktreeCleanup.enabled` | `false` | See [The worktree clean-up note](#the-worktree-clean-up-note). |
+| `openPrs.enabled` / `.app` | `false` / empty | See [The pull request opener](#the-pull-request-opener). |
 | `areaRules.write` / `.agents` | `full` / `same` | See [Area rules](#area-rules). |
 | `areaRules.harnesses.<harness>.<field>` | none | Per-harness area-rules levels. |
 | `mods.*` | see above | See [The Claude Code mods](#the-claude-code-mods). |

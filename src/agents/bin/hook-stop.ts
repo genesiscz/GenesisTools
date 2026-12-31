@@ -1,14 +1,18 @@
 #!/usr/bin/env bun
+import { join } from "node:path";
 import { decisionStopWanted } from "@app/question/lib/decisions/hook-config";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { loadHooksConfig, megabytes } from "../lib/hooks/config";
 import { readSessionState } from "../lib/hooks/diff/mentions";
 import { gitOut } from "../lib/hooks/git";
+import { repoRoot } from "../lib/hooks/install";
 import { hookDiag, logDecision, setDiagLogPath, setMaxLogBytes } from "../lib/hooks/log";
 import { safeSegment } from "../lib/hooks/paths";
 import { normalizeEvent, parseHookPayload } from "../lib/hooks/payload";
+import { readHookState, updateHookState } from "../lib/hooks/state";
 import { unpushedReminders } from "../lib/hooks/unpushed";
+import { cleanupNote, doneWorktrees, recordedWorktrees } from "../lib/hooks/worktree-cleanup";
 
 if (env.agents.areHooksDisabled()) {
     process.exit(0);
@@ -97,6 +101,53 @@ try {
     }
 } catch (err) {
     hookDiag("The unpushed Stop check failed; the turn ends normally", { err });
+}
+
+// A turn that a Stop hook already sent on, or that the decision check sends back now, ends its own work first.
+if (config.worktreeCleanup.enabled && !payload.stopHookActive && output?.decision !== "block") {
+    try {
+        const session = safeSegment(payload.sessionId);
+
+        if (session) {
+            const done = doneWorktrees({
+                sessionId: session,
+                recorded: recordedWorktrees(session),
+                workedIn: readSessionState(session).roots ?? [],
+                told: readHookState(session).worktreeCleanup.told,
+            });
+
+            if (done.length > 0) {
+                const reason = cleanupNote(done, {
+                    release: join(repoRoot(), "plugins", "genesis-tools", "hooks", "worktree-lock.ts"),
+                    sessionId: session,
+                });
+
+                // Written before the note goes out: a note that repeats at every turn is worse than a lost one.
+                await updateHookState(session, (state) => {
+                    for (const { root, head } of done) {
+                        state.worktreeCleanup.told[root] = head;
+                    }
+                });
+                logDecision(
+                    {
+                        at: new Date().toISOString(),
+                        phase: "stop",
+                        harness: payload.harness,
+                        session: payload.sessionId,
+                        decision: config.shadow ? "shadow" : "block",
+                        reason,
+                    },
+                    config.logPath
+                );
+
+                if (!config.shadow) {
+                    output = { ...(output ?? {}), decision: "block", reason };
+                }
+            }
+        }
+    } catch (err) {
+        hookDiag("The worktree clean-up check failed; the turn ends normally", { err });
+    }
 }
 
 if (output) {

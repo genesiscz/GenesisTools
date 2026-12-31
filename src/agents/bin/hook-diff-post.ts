@@ -14,7 +14,8 @@ import { scriptCallIdNotice } from "../lib/hooks/diff/script-calls";
 import { gitOnly } from "../lib/hooks/diff/status/modes";
 import { prepareStatus, type StatusCall, statusEligible } from "../lib/hooks/diff/status/prepare";
 import { sweepAbandonedCaptures } from "../lib/hooks/gc";
-import { logDecision, setDiagLogPath, setMaxLogBytes } from "../lib/hooks/log";
+import { hookDiag, logDecision, setDiagLogPath, setMaxLogBytes } from "../lib/hooks/log";
+import { openCreatedRequests } from "../lib/hooks/open-prs";
 import {
     HARNESS_HOOK_FACTS,
     isDiffedTool,
@@ -23,6 +24,7 @@ import {
     parseHookPayload,
 } from "../lib/hooks/payload";
 import { rmRequestNotice } from "../lib/hooks/rm-requests";
+import { updateHookState } from "../lib/hooks/state";
 
 if (env.agents.areHooksDisabled()) {
     process.exit(0);
@@ -142,6 +144,30 @@ if ((shown || rmNotice) && !config.shadow) {
             ...(rmNotice ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: rmNotice } } : {}),
         })
     );
+}
+
+// After the message, so the tab never delays the diff.
+try {
+    await openCreatedRequests(payload, config.shadow ? { ...config.openPrs, enabled: false } : config.openPrs, {
+        platform: process.platform,
+        claim: async (session, urls) => {
+            let fresh: string[] = [];
+            await updateHookState(session, (state) => {
+                fresh = urls.filter((url) => !state.openPrs.opened.includes(url));
+                state.openPrs.opened.push(...fresh);
+            });
+            return fresh;
+        },
+        run: (args) => {
+            const { exitCode, stderr } = Bun.spawnSync(args, { stdout: "ignore", stderr: "pipe", timeout: 5_000 });
+
+            if (exitCode !== 0) {
+                hookDiag("Could not open the new pull request", { args, exitCode, stderr: stderr.toString() });
+            }
+        },
+    });
+} catch (err) {
+    hookDiag("The pull request opener failed", { err });
 }
 
 // After the message: the captures of calls whose post phase never ran, at most once per ten minutes.

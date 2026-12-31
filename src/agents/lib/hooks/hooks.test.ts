@@ -89,6 +89,7 @@ import {
     withModsWatch,
 } from "./mods";
 import { nativeDiffState } from "./native-diff";
+import { createdRequestUrls, openArgs, openCreatedRequests } from "./open-prs";
 import { resolveOutcome } from "./outcome";
 import { callDir, hookDataRoot, safeSegment, sessionDir, unpushedRoot } from "./paths";
 import {
@@ -119,6 +120,7 @@ import {
     readHookState,
 } from "./state";
 import { reminderLine, unpushedReminders, unpushedState } from "./unpushed";
+import { cleanupNote, doneWorktrees } from "./worktree-cleanup";
 import { writeJsonFile } from "./write-json";
 
 describe("DEFAULT_HOOKS_CONFIG", () => {
@@ -697,6 +699,8 @@ describe("the hook sections", () => {
             "decisions.stopHook",
             "decisions.questionNudge",
             "decisions.chatAnswers",
+            "worktreeCleanup.enabled",
+            "openPrs",
             "Stop hook",
             "shadow",
             "log",
@@ -2336,6 +2340,8 @@ describe("hook state across processes", () => {
                 nudge: { blocks: 2, lastTurn: 77 },
                 chat: { checkedAt: 1000, offsets: { "0123456789abcdef": 512 }, sentBack: ["d_3_sess-old"] },
             },
+            worktreeCleanup: { told: {} },
+            openPrs: { opened: [] },
         };
 
         await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, async () => {
@@ -3684,4 +3690,215 @@ describe("the subagent edit nudge", () => {
         ).toBe("");
         expect(await run({ mcpServers: {} }, "general-purpose")).toBe("");
     });
+});
+
+describe("the pull request opener", () => {
+    const url = "https://github.com/acme/shop/pull/12";
+    const call = { command: "gh pr create --fill", toolResponse: { stdout: `${url}\n` }, sessionId: "s1" };
+
+    it("is off by default and wires the PostToolUse entry while on", () => {
+        const on = applySetting(DEFAULT_HOOKS_CONFIG, "openPrs.enabled", "on");
+
+        expect(DEFAULT_HOOKS_CONFIG.openPrs).toEqual({ enabled: false, app: "" });
+        expect(applySetting(on, "openPrs.app", "Brave Browser").openPrs).toEqual({
+            enabled: true,
+            app: "Brave Browser",
+        });
+        expect(HOOK_CONFIG_SECTIONS.openPrs.entries(on.openPrs, {})).toEqual(["diff-post"]);
+        expect(HOOK_CONFIG_SECTIONS.openPrs.entries(DEFAULT_HOOKS_CONFIG.openPrs, {})).toEqual([]);
+    });
+
+    it.each([
+        ["gh pr create --fill", `Creating pull request\n${url}\n`, [url]],
+        [
+            "git push && glab mr create -y",
+            "https://git.acme.test/a/b/-/merge_requests/7",
+            ["https://git.acme.test/a/b/-/merge_requests/7"],
+        ],
+        ["gh pr create", `a pull request for branch "x" already exists:\n${url}`, []],
+        ["gh pr view 12", url, []],
+        ["gh pr create --help", "see https://cli.github.com/manual", []],
+        ["gh pr create", `${url}/files`, []],
+    ])("%s creates what its output names", (command, output, urls) => {
+        expect(createdRequestUrls(command, output)).toEqual(urls);
+    });
+
+    it("opens a new request once, without focus, and nothing while off or on another system", async () => {
+        const opened = new Set<string>();
+        const ran: string[][] = [];
+        const deps = {
+            platform: "darwin" as NodeJS.Platform,
+            claim: async (_session: string, urls: string[]) => {
+                const fresh = urls.filter((one) => !opened.has(one));
+                for (const one of fresh) {
+                    opened.add(one);
+                }
+
+                return fresh;
+            },
+            run: (args: string[]) => {
+                ran.push(args);
+            },
+        };
+
+        expect(await openCreatedRequests(call, { enabled: false, app: "" }, deps)).toEqual([]);
+        expect(await openCreatedRequests(call, { enabled: true, app: "" }, { ...deps, platform: "linux" })).toEqual([]);
+        expect(await openCreatedRequests(call, { enabled: true, app: "Brave Browser" }, deps)).toEqual([url]);
+        expect(await openCreatedRequests(call, { enabled: true, app: "Brave Browser" }, deps)).toEqual([]);
+        expect(ran).toEqual([["open", "-g", "-a", "Brave Browser", url]]);
+        expect(openArgs(url, "")).toEqual(["open", "-g", url]);
+    });
+});
+
+describe("the worktree clean-up note", () => {
+    const git = (cwd: string, ...args: string[]): string => {
+        const run = Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
+        expect({ args, code: run.exitCode, stderr: run.exitCode === 0 ? "" : run.stderr.toString() }).toEqual({
+            args,
+            code: 0,
+            stderr: "",
+        });
+        return run.stdout.toString().trim();
+    };
+    const commit = (cwd: string, name: string): void => {
+        writeFileSync(join(cwd, name), name);
+        git(cwd, "add", name);
+        git(cwd, "commit", "-qm", name);
+    };
+
+    it("is off by default and wires the Stop entry while on", () => {
+        const on = applySetting(DEFAULT_HOOKS_CONFIG, "worktreeCleanup.enabled", "on");
+
+        expect(DEFAULT_HOOKS_CONFIG.worktreeCleanup).toEqual({ enabled: false });
+        expect(HOOK_CONFIG_SECTIONS.worktreeCleanup.entries(on.worktreeCleanup, {})).toEqual(["stop"]);
+        expect(HOOK_CONFIG_SECTIONS.worktreeCleanup.entries(DEFAULT_HOOKS_CONFIG.worktreeCleanup, {})).toEqual([]);
+    });
+
+    it("names a worktree that is clean and landed, and not a dirty, unlanded, told or foreign one", () => {
+        const home = realpathSync(mkdtempSync(join(tmpdir(), "gt-cleanup-")));
+        const main = join(home, "shop");
+        const scratch = join(home, "sess-1");
+        const wt = (name: string): string => join(scratch, name);
+
+        mkdirSync(main);
+        git(main, "init", "-qb", "main");
+        commit(main, "a");
+        for (const name of ["picked", "ahead", "dirty", "pushed"]) {
+            git(main, "worktree", "add", "-qb", name, wt(name));
+        }
+        git(main, "worktree", "add", "-qb", "foreign", join(home, "foreign"));
+
+        commit(wt("picked"), "b");
+        git(main, "cherry-pick", "picked");
+        commit(wt("ahead"), "c");
+        writeFileSync(join(wt("dirty"), "new"), "x");
+        commit(wt("pushed"), "d");
+        git(main, "update-ref", "refs/remotes/origin/pushed", "pushed");
+
+        const recorded = [...["picked", "ahead", "dirty", "pushed"].map(wt), join(home, "foreign"), main];
+        const done = doneWorktrees({ sessionId: "sess-1", recorded, workedIn: [main], told: {} });
+
+        expect(done.map(({ branch, landedOn }) => [branch, landedOn])).toEqual([
+            ["picked", "main of shop"],
+            ["pushed", "origin/pushed"],
+        ]);
+
+        // Told at this commit: silent, until a new commit lands.
+        const told = Object.fromEntries(done.map(({ root, head }) => [root, head]));
+        expect(doneWorktrees({ sessionId: "sess-1", recorded, workedIn: [], told })).toEqual([]);
+        commit(wt("pushed"), "e");
+        expect(doneWorktrees({ sessionId: "sess-1", recorded, workedIn: [], told })).toEqual([]);
+        git(main, "update-ref", "refs/remotes/origin/pushed", "pushed");
+        expect(doneWorktrees({ sessionId: "sess-1", recorded, workedIn: [], told }).map((one) => one.branch)).toEqual([
+            "pushed",
+        ]);
+
+        // A worktree outside the session's folder counts once its calls worked in it.
+        const foreign = join(home, "foreign");
+        expect(
+            doneWorktrees({ sessionId: "sess-1", recorded: [foreign], workedIn: [foreign], told: {} }).map(
+                (one) => one.branch
+            )
+        ).toEqual(["foreign"]);
+    }, 30_000);
+
+    it("a git that gives no answer never reads as landed or clean", () => {
+        const root = realpathSync(mkdtempSync(join(tmpdir(), "gt-cleanup-")));
+        const silent = {
+            head: () => ({ branch: "x", oid: "1" }),
+            clean: () => true,
+            remoteWith: () => null,
+            landedIn: () => false,
+        };
+        const base = { sessionId: "s", recorded: [root], workedIn: [root], told: {}, mainOf: () => "/main" };
+
+        expect(doneWorktrees({ ...base, git: silent })).toEqual([]);
+        expect(
+            doneWorktrees({ ...base, git: { ...silent, remoteWith: () => "origin/x", clean: () => false } })
+        ).toEqual([]);
+        expect(doneWorktrees({ ...base, git: { ...silent, remoteWith: () => "origin/x" } })).toHaveLength(1);
+        // The real one, on a folder that is no repository.
+        expect(doneWorktrees(base)).toEqual([]);
+    });
+
+    it("the note gives the command, leaves the choice to the agent and asks for no review", () => {
+        const note = cleanupNote([{ root: "/tmp/w x", branch: "feat/a", head: "1", landedOn: "origin/feat/a" }], {
+            release: "/gt/worktree-lock.ts",
+            sessionId: "s1",
+        });
+
+        expect(note).toStartWith("[worktree-cleanup] ");
+        expect(note).toContain("'bun' '/gt/worktree-lock.ts' 'release' '/tmp/w x' '--session' 's1'");
+        expect(note).toContain("keeps its worktree until the review fixes are in");
+        expect(note).toContain("asks for no review");
+    });
+
+    it("the Stop hook sends the agent back once per commit, and never twice in one turn", async () => {
+        const home = realpathSync(mkdtempSync(join(tmpdir(), "gt-cleanup-")));
+        const main = join(home, "shop");
+        const root = join(home, "sess-2", "w");
+        const records = join(home, ".genesis-tools", "claude-code", "worktree-locks", "sess-2.json.d");
+
+        mkdirSync(main);
+        git(main, "init", "-qb", "main");
+        commit(main, "a");
+        git(main, "worktree", "add", "-qb", "w", root);
+        mkdirSync(records, { recursive: true });
+        writeFileSync(join(records, "1.json"), SafeJSON.stringify({ locks: [{ root }] }));
+        mkdirSync(join(home, ".genesis-tools", "agents"), { recursive: true });
+        writeFileSync(
+            join(home, ".genesis-tools", "agents", "hooks.json"),
+            SafeJSON.stringify({
+                shadow: false,
+                worktreeCleanup: { enabled: true },
+                unpushed: { enabled: false },
+                decisions: { stopHook: "off", questionNudge: "off", chatAnswers: "off" },
+            })
+        );
+
+        const stop = async (active: boolean): Promise<string> => {
+            const proc = Bun.spawn(["bun", join(import.meta.dir, "..", "..", "bin", "hook-stop.ts")], {
+                env: { ...process.env, GENESIS_TOOLS_HOME: home, AGENTS_HOOKS_DISABLE: "" },
+                stdin: new Blob([
+                    SafeJSON.stringify({
+                        hook_event_name: "Stop",
+                        session_id: "sess-2",
+                        cwd: main,
+                        stop_hook_active: active,
+                    }),
+                ]),
+                stdout: "pipe",
+            });
+            const printed = await new Response(proc.stdout).text();
+            expect(await proc.exited).toBe(0);
+            return printed;
+        };
+
+        expect(await stop(true)).toBe("");
+        expect(SafeJSON.parse(await stop(false))).toMatchObject({
+            decision: "block",
+            reason: expect.stringContaining(root),
+        });
+        expect(await stop(false)).toBe("");
+    }, 30_000);
 });
