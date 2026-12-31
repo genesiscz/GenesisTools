@@ -24,6 +24,7 @@ import {
     classifyPidRecord,
     type PidRecord,
     parsePidRecord,
+    readPidRecord,
     serializePidRecord,
     takeOverStaleClaim,
     takeOverStaleClaimAsync,
@@ -32,6 +33,8 @@ import { isProcessAliveSince } from "@genesiscz/utils/process-identity";
 
 const DEFAULT_TIMEOUT_MS = 5000;
 const POLL_INTERVAL_MS = 50;
+/** A wait shorter than this is not worth a line. */
+const WAIT_NOTICE_MS = 1000;
 
 /**
  * Wait budget for a lock whose HOLDER runs a network call inside it, rather than
@@ -282,8 +285,13 @@ export async function withFileLock<T>(
     fn: () => Promise<T>,
     wait: number | FileLockWait = DEFAULT_TIMEOUT_MS
 ): Promise<T> {
-    const { timeoutMs = DEFAULT_TIMEOUT_MS, signal } = typeof wait === "number" ? { timeoutMs: wait } : wait;
+    const {
+        timeoutMs = DEFAULT_TIMEOUT_MS,
+        signal,
+        onWait,
+    }: FileLockWait = typeof wait === "number" ? { timeoutMs: wait } : wait;
     const startTime = Date.now();
+    let told = false;
 
     signal?.throwIfAborted();
 
@@ -292,6 +300,11 @@ export async function withFileLock<T>(
 
         if (elapsed >= timeoutMs) {
             throw new LockTimeoutError(lockPath, timeoutMs);
+        }
+
+        if (onWait && !told && elapsed >= WAIT_NOTICE_MS) {
+            told = true;
+            onWait(readPidRecord(lockPath));
         }
 
         await sleep(POLL_INTERVAL_MS);
@@ -307,10 +320,12 @@ export async function withFileLock<T>(
     }
 }
 
-/** How `withFileLock` waits: its deadline, and a signal that cancels the wait. */
+/** How `withFileLock` waits: its deadline, a signal that cancels the wait, and a line for the person who waits. */
 export interface FileLockWait {
     timeoutMs?: number;
     signal?: AbortSignal;
+    /** Called once when the wait passes `WAIT_NOTICE_MS`, with the holder's record (null when it does not read). */
+    onWait?: (holder: PidRecord | null) => void;
 }
 
 /** How often a queued caller looks whether its turn came; the work it waits behind takes far longer. */

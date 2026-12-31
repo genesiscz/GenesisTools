@@ -33,6 +33,7 @@ import { skip } from "@genesiscz/utils/test/skip";
 import { ClickyLibraryUnavailableError, ensureClickyLibrary, unpackClickyLibrary } from "../clicky-library";
 import {
     appBuildSdkProblem,
+    appBuildSlotWait,
     appRebuildCommand,
     appStatus,
     buildApp,
@@ -1774,6 +1775,19 @@ describe("a GENESIS_TOOLS_HOME sandbox and the installed app", () => {
         });
         expect(readdirSync(sandbox)).toEqual([]);
         expect(readdirSync(appHome)).toEqual([]);
+    });
+
+    it("waits for the slot as long as an app test may hold it, and names the holder instead of failing", () => {
+        const lines: string[] = [];
+        const wait = appBuildSlotWait((line) => lines.push(line));
+        wait.onWait?.({ pid: 4321, command: "bun run app:test", startedAt: null, writtenAt: 0 });
+        wait.onWait?.(null);
+
+        expect(wait.timeoutMs).toBe(60 * 60_000);
+        expect(lines).toEqual([
+            "waiting for the app build slot. pid 4321 has it: bun run app:test. This starts by itself; do not start it again",
+            "waiting for the app build slot. This starts by itself; do not start it again",
+        ]);
     });
 
     it("takes the build lock beside the installed bundle, so an app test on a sandbox home waits for real builds", async () => {

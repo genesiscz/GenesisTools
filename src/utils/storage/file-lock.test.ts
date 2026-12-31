@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
-import { EMPTY_HOLDER_GRACE_MS, serializePidRecord } from "@genesiscz/utils/process/pidfile";
+import { EMPTY_HOLDER_GRACE_MS, type PidRecord, serializePidRecord } from "@genesiscz/utils/process/pidfile";
 import { LockTimeoutError, withFileLock, withQueuedFileLock, withRecoverablePathArbitrationSync } from "./file-lock";
 
 // The race cases (N racers, a fresh claim during arbitration, a steal that finds new bytes) are in
@@ -114,6 +114,23 @@ describe("file-lock: stale/orphaned lock handling", () => {
         await expect(withFileLock(lockPath, async () => "unreached", 200)).rejects.toBeInstanceOf(LockTimeoutError);
 
         expect(existsSync(lockPath)).toBe(true);
+    });
+
+    it("a wait of over a second names the holder once, and a short one says nothing", async () => {
+        const lockPath = join(dir, "named.lock");
+        const holders: Array<number | undefined> = [];
+        const wait = { timeoutMs: 10_000, onWait: (holder: PidRecord | null) => holders.push(holder?.pid) };
+        const heldFor = async (ms: number) => {
+            const holding = withFileLock(lockPath, () => Bun.sleep(ms));
+            await Bun.sleep(20);
+            await withFileLock(lockPath, async () => {}, wait);
+            await holding;
+        };
+
+        await heldFor(100);
+        expect(holders).toEqual([]);
+        await heldFor(1400);
+        expect(holders).toEqual([process.pid]);
     });
 
     it("an aborted signal ends a long wait at once, and the locked work never starts", async () => {

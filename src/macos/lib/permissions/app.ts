@@ -47,7 +47,7 @@ import { executableInode } from "@genesiscz/utils/process/process-files";
 import { listProcesses, type ProcessEntry } from "@genesiscz/utils/process/processes";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
 import * as p from "@genesiscz/utils/prompts/p";
-import { withFileLock } from "@genesiscz/utils/storage";
+import { type FileLockWait, withFileLock } from "@genesiscz/utils/storage";
 import { guardReason } from "@genesiscz/utils/storage/real-home-guard";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import {
@@ -146,8 +146,8 @@ const ICON_SOURCE = "scripts/AppIcon.icns";
 const ICON_GENERATOR = "scripts/build-icon.swift";
 /** Info.plist CFBundleIconFile value; the file lands at Contents/Resources/AppIcon.icns. */
 const ICON_NAME = "AppIcon";
-/** A cold `swift build` of the launcher takes about a minute; leave room for a slower machine. */
-const BUILD_LOCK_TIMEOUT_MS = 240_000;
+/** A cold build of every part plus the whole suite took about 6 minutes on 2026-11-05; an hour means it hangs. */
+const APP_TEST_TIMEOUT_MS = 60 * 60_000;
 const PLIST_VERSION_MARKER = "<string>0.0.0</string>";
 const PLIST_BUILD_MARKER = "<key>CFBundleVersion</key>\n\t<string>1</string>";
 export const LSREGISTER =
@@ -606,8 +606,25 @@ function appBuildLockPath(): string {
     return join(genesisAppInstallDir(), "build.lock");
 }
 
+/**
+ * The slot is waited for as long as its longest legal holder, an app test run, may keep it, and the wait names that
+ * holder. The limit was 4 minutes, less than one full test run: from 2026-12-28 to 12-31, 30 builds and tests ended
+ * with a lock timeout behind a run that worked as it should, and had to be started again by hand.
+ */
+export function appBuildSlotWait(report: (line: string) => void = (line) => p.log.info(line)): FileLockWait {
+    return {
+        timeoutMs: APP_TEST_TIMEOUT_MS,
+        onWait: (holder) => {
+            const by = holder
+                ? ` pid ${holder.pid} has it${holder.command ? `: ${holder.command.slice(-120)}` : ""}.`
+                : "";
+            report(`waiting for the app build slot.${by} This starts by itself; do not start it again`);
+        },
+    };
+}
+
 export function withAppBuildSlot<T>(run: () => Promise<T>): Promise<T> {
-    return withFileLock(appBuildLockPath(), run, BUILD_LOCK_TIMEOUT_MS);
+    return withFileLock(appBuildLockPath(), run, appBuildSlotWait());
 }
 
 /**
@@ -663,7 +680,7 @@ export async function buildApp(options?: BuildAppOptions): Promise<BuildResult> 
                 logger.info({ lockPath, heldMs: Date.now() - acquiredAt, ok, caller }, "app build lock released");
             }
         },
-        BUILD_LOCK_TIMEOUT_MS
+        appBuildSlotWait(options?.onProgress ?? options?.onStep)
     );
 }
 
@@ -782,9 +799,6 @@ function appSwiftEnvironment(
         ...(sdkRoot ? { SDKROOT: sdkRoot } : {}),
     };
 }
-
-/** A cold build of every part plus the whole suite took about 6 minutes on 2026-11-05; an hour means it hangs. */
-const APP_TEST_TIMEOUT_MS = 60 * 60_000;
 
 /**
  * `swift test` for the app package, in the scratch tree of the full app build (every part, the app's flags), so a
@@ -2147,7 +2161,7 @@ export async function retiredBundlesSummary({ apply }: { apply: boolean }): Prom
         return { root, folders, pinned, archives: retiredArchives(root), alreadyVisited, sharing };
     };
 
-    return apply ? withFileLock(appBuildLockPath(), async () => summarize(), BUILD_LOCK_TIMEOUT_MS) : summarize();
+    return apply ? withAppBuildSlot(async () => summarize()) : summarize();
 }
 
 /** The packed `<ms>.zst` copies under `root`; none when it is missing or went away during the read. */
