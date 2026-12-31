@@ -7,6 +7,7 @@ import { z } from "zod";
 import { callWork, type WorkSession } from "../handlers";
 import type { Actor, ItemId } from "../model/item";
 import { asItemId } from "../model/item";
+import type { ItemState } from "../model/vocab";
 import { connectorFace } from "../pairing-rows";
 import { projectCounts } from "../read";
 import { projectRuleLoader, setWorkConfigValue } from "../rules/load";
@@ -645,6 +646,153 @@ describe("the sync consumer", () => {
         expect(selectItem(db, local)?.title).toBe("renamed outside");
         expect(selectItem(db, local)?.state).toBe("open");
         expect(selectPairings(db, { item: local })[0]).toMatchObject({ state: "drift" });
+    });
+});
+
+/** An item that an integration filed: take-in writes this change, as a connector. */
+function filed(title: string, key: string): ItemId {
+    const id = asItemId(`w_o${String(n++).padStart(7, "0")}`);
+    applyChange(db, {
+        v: 1,
+        ts: new Date().toISOString(),
+        item: id,
+        actor: { ...actor("", "connector"), harness: "intake:meetings", sessionId: null },
+        kind: "created",
+        origin: { via: "connector", id: "intake:meetings" },
+        payload: {
+            type: "bug",
+            state: "spotted",
+            project: "App",
+            title,
+            tags: [],
+            fields: {
+                origin: {
+                    key,
+                    label: "Meetings",
+                    glyph: "meeting",
+                    who: null,
+                    place: "Standup",
+                    quote: null,
+                    link: null,
+                    remote: null,
+                    at: "2026-12-31T09:00:00.000Z",
+                },
+            },
+        },
+    });
+    return id;
+}
+
+describe("what never leaves this Mac", () => {
+    type Step = "accept" | "finish" | "drop" | "reopen" | "evidence" | "waits for the owner" | "sync";
+    const owner = () => ctx("owner-s", "owner");
+
+    async function take(id: ItemId, step: Step): Promise<void> {
+        const moved = (to: "done" | "fixed") =>
+            applyChange(db, {
+                v: 1,
+                ts: new Date().toISOString(),
+                item: id,
+                actor: { ...actor("", "connector"), harness: "work-triggers", sessionId: null },
+                kind: "moved",
+                origin: { via: "local" },
+                payload: { from: selectItem(db, id)!.state, to, proof: { text: "auto: merged" } },
+            });
+
+        switch (step) {
+            case "sync":
+                await runSyncOnce(deps());
+                return;
+            case "evidence":
+                moved("done");
+                return;
+            case "waits for the owner":
+                moved("fixed");
+                return;
+            case "accept":
+                expect((await write(owner(), { verb: "accept", refs: [id] })).ok).toBe(true);
+                return;
+            case "finish":
+                expect((await write(owner(), { verb: "finish", ref: id, proof: "seen" })).ok).toBe(true);
+                return;
+            case "drop":
+                expect((await write(owner(), { verb: "drop", refs: [id], why: "no" })).ok).toBe(true);
+                return;
+            case "reopen":
+                expect((await write(owner(), { verb: "reopen", ref: id, why: "not yet" })).ok).toBe(true);
+                return;
+        }
+    }
+
+    const cases: [name: string, from: "integration" | "session", steps: Step[], outside: ItemState[]][] = [
+        ["untouched", "integration", [], []],
+        ["finished with no accept", "integration", ["finish"], []],
+        ["closed by evidence with no accept", "integration", ["evidence"], []],
+        ["finished, and it waits for the owner", "integration", ["waits for the owner"], []],
+        ["dropped", "integration", ["drop"], []],
+        ["closed by evidence, then reopened", "integration", ["evidence", "reopen"], ["reopened"]],
+        ["accepted after a sync that held it", "integration", ["sync", "accept"], ["open"]],
+        ["accepted and done before the first sync", "integration", ["accept", "finish"], ["done"]],
+        ["accepted and dropped before the first sync", "integration", ["accept", "drop"], []],
+        ["accepted, outside, then dropped", "integration", ["accept", "sync", "drop"], ["open", "dropped"]],
+        ["spotted by a session", "session", [], ["spotted"]],
+        ["spotted by a session, finished with no accept", "session", ["finish"], ["done"]],
+        ["spotted by a session, dropped", "session", ["drop"], []],
+        ["spotted by a session, outside, then dropped", "session", ["sync", "drop"], ["spotted", "dropped"]],
+    ];
+
+    test.each(cases)("%s (found by an %s)", async (name, from, steps, outside) => {
+        const id = from === "integration" ? filed(name, `meetings:app/r1#${n}`) : await spot("s1", "bug", name);
+
+        for (const step of steps) {
+            await take(id, step);
+        }
+
+        await runSyncOnce(deps());
+        await runSyncOnce(deps(), { all: true });
+        expect(fake.pushed.map(({ item }) => item.state).filter((state, at, all) => state !== all[at - 1])).toEqual(
+            outside
+        );
+    });
+
+    test("a paired item that nobody accepted keeps its ticket as it is", async () => {
+        const id = filed("paired by hand", "meetings:app/r1#1");
+        applyChange(db, {
+            v: 1,
+            ts: new Date().toISOString(),
+            item: id,
+            actor: actor("s1"),
+            kind: "paired",
+            origin: { via: "connector", id: "fake" },
+            payload: {
+                pairing: {
+                    item: id,
+                    connector: "fake",
+                    remoteKey: "R-9",
+                    born: "local",
+                    origin: {},
+                    state: "in-sync",
+                    updatedTs: new Date().toISOString(),
+                },
+            },
+        });
+        await take(id, "drop");
+        const report = await runSyncOnce(deps());
+        expect(fake.pushed).toHaveLength(0);
+        expect(report.notes?.join(" ")).toContain("1 item(s) from an integration stay here");
+    });
+
+    test("a first push that failed is forgotten when the item is dropped", async () => {
+        const id = await spot("s1", "bug");
+        fake.unavailable = true;
+        await runSyncOnce(deps());
+        expect(selectPairings(db, { item: id })[0].state).toBe("failed");
+
+        await take(id, "drop");
+        const report = await runSyncOnce(deps());
+        expect(report.notes?.join(" ")).toContain("1 dropped item(s) not made outside");
+        expect(selectPairings(db, { item: id })).toHaveLength(0);
+        expect(waitingToSync(db, "fake", "App")).toBe(0);
     });
 });
 

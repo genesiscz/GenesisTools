@@ -19,7 +19,8 @@ import type { AssignData } from "./comment";
 import type { SyncReport } from "./connectors/sync";
 import type { ContextFact } from "./context";
 import type { ConfigResult, ContextResult, ListResult, TreeResult, WorkResults } from "./handlers";
-import type { CloseCheck, OutsideBlocker, WaitingFor, WaitingRow } from "./model/item";
+import type { CloseCheck, Item, OutsideBlocker, WaitingFor, WaitingRow } from "./model/item";
+import { originText, outsideText } from "./model/origin";
 import type { MovedPayload } from "./model/payloads";
 import type { RowPairings } from "./pairing-rows";
 import type { Person } from "./people/types";
@@ -186,7 +187,7 @@ function triggerRunText(d: TriggerRunReport): string[] {
 }
 
 /** Fields show prints in blocks of their own, not as raw values. */
-const BLOCK_FIELDS: ReadonlySet<string> = new Set(["waitingFor", "closeCheck", "triggers", "blockers"]);
+const BLOCK_FIELDS: ReadonlySet<string> = new Set(["waitingFor", "closeCheck", "triggers", "blockers", "origin"]);
 
 /** A list row with picked columns: the wait reads as "UX · answer", not as an object. */
 function pickedRow(row: Record<string, unknown>): Record<string, unknown> {
@@ -329,11 +330,21 @@ function proofLines({ item, log }: ShowResult): string[] {
     ];
 }
 
+/** The title, and for an item that an integration found, where it came from. Its words are outside text for an agent. */
+function titleLines({ title, fields: { origin } }: Pick<Item, "title" | "fields">): string[] {
+    return origin === undefined
+        ? [title]
+        : [
+              ...outsideText({ title, origin }).map(escapeTerminalControls),
+              `came from: ${escapeTerminalControls(originText(origin))}  ${minuteOf(origin.at)}${origin.link === null ? "" : `  ${escapeTerminalControls(origin.link)}`}`,
+          ];
+}
+
 function showText(data: ShowResult, section: string | undefined): string[] {
     const { item } = data;
     const head = [
         `${item.id}  ${item.state}  ${item.type}${item.severity ? `  ${item.severity}` : ""}  ${item.project}`,
-        item.title,
+        ...titleLines(item),
         ...(data.ancestors.length > 0 ? [`path: ${data.ancestors.map((row) => row.ref).join(" > ")}`] : []),
         ...(data.rollup !== undefined ? [`below: ${data.rollup.open}/${data.rollup.total} open`] : []),
     ];

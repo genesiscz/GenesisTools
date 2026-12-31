@@ -21,7 +21,7 @@ import { journalHead, selectChangesAfter, selectItem, selectPairings, selectRefs
 import { sqlView } from "../store/view";
 import { connectorConfigOf } from "./config";
 import { parentsFirst } from "./order";
-import { type ConnectorScope, outOfScope, outsideRefs, referencedItems } from "./scope";
+import { type ConnectorScope, outOfScope, outsideRefs, referencedItems, staysHere } from "./scope";
 import {
     type Connector,
     type ConnectorContext,
@@ -299,7 +299,11 @@ interface LeftOut {
     noCreateTypes: number;
     handoffTasks: number;
     notUnder: number;
+    notAccepted: number;
+    dropped: number;
 }
+
+const noneLeftOut = (): LeftOut => ({ noCreateTypes: 0, handoffTasks: 0, notUnder: 0, notAccepted: 0, dropped: 0 });
 
 function planPushes(input: {
     deps: SyncDeps;
@@ -316,7 +320,7 @@ function planPushes(input: {
     const view = sqlView(db);
     const live = mode.kind !== "sync" || !mode.preview;
     const planned: Planned[] = [];
-    const left: LeftOut = { noCreateTypes: 0, handoffTasks: 0, notUnder: 0 };
+    const left = noneLeftOut();
 
     for (const candidate of items) {
         const item = selectItem(db, candidate.id);
@@ -342,6 +346,31 @@ function planPushes(input: {
             throw new Error(`${item.id}: pairing changed before resolution push; retry resolution.`);
         }
         if ((mode.kind === "pair" || mode.kind === "resolve") && pairing === null) {
+            continue;
+        }
+
+        const stays = staysHere(db, item, Boolean(pairing?.remoteKey));
+
+        if (stays !== null) {
+            if (stays === "not-accepted") {
+                left.notAccepted++;
+            } else if (canCreate) {
+                left.dropped++;
+            }
+
+            // A first push that failed or was held waits for nothing any more.
+            if (live && pairing !== null && !pairing.remoteKey) {
+                applyChange(db, {
+                    v: 1,
+                    ts: deps.now(),
+                    item: item.id,
+                    actor: CONNECTOR_ACTOR(id),
+                    kind: "unpaired",
+                    payload: { connector: id },
+                    origin: { via: "connector", id },
+                });
+            }
+
             continue;
         }
 
@@ -444,6 +473,17 @@ function noteLeftOut(report: SyncReport, where: string, left: LeftOut): void {
     if (left.notUnder > 0) {
         addNote(report, `${where}: ${left.notUnder} new item(s) not made outside, outside scope.under and scope.tags`);
     }
+
+    if (left.notAccepted > 0) {
+        addNote(
+            report,
+            `${where}: ${left.notAccepted} item(s) from an integration stay here until somebody accepts them`
+        );
+    }
+
+    if (left.dropped > 0) {
+        addNote(report, `${where}: ${left.dropped} dropped item(s) not made outside, because they were never there`);
+    }
 }
 
 /**
@@ -541,7 +581,7 @@ async function pushProject({
         const input = { deps, items, mode, project, connectorId: id, connector, config, report };
         let plan: ReturnType<typeof planPushes> = {
             planned: [],
-            left: { noCreateTypes: 0, handoffTasks: 0, notUnder: 0 },
+            left: noneLeftOut(),
         };
 
         if (live) {

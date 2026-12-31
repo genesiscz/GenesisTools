@@ -1,5 +1,6 @@
 import type { CallerHost } from "@genesiscz/utils/agent/identity/types";
 import type { TriggerDef } from "../triggers/types";
+import type { Origin } from "./origin";
 import type { ItemState, ItemType, RefKind, Severity, WaitKind } from "./vocab";
 
 /** "h_fd9bxv3z" (a handoff), "h_fd9bxv3z:t5" (born in a handoff, kept for good), "w_k3m9x2qa" (new). */
@@ -96,6 +97,8 @@ export interface ItemFields {
     // Outside blockers (w_v164gb6b).
     /** MRs, PRs and ADO items that block it; each leaves when its trigger fires or on unblock. */
     blockers?: OutsideBlocker[];
+    /** Where an integration found it. Only `take-in` writes it, once. */
+    origin?: Origin;
 }
 
 /** The plan of an item: the days it starts and is due, and its hours. */
@@ -105,10 +108,11 @@ export type ItemPlan = Pick<ItemFields, "start" | "due" | "estimate">;
 export type ItemFieldsPatch = { [K in keyof ItemFields]?: ItemFields[K] | null };
 
 /**
- * The fields that only their own params or verbs write (the wait, the close check, triggers, outside blockers), since
- * each keeps other state in step: a wait its since and the triggers it armed. A command's plain field bag omits them.
+ * The fields that only their own params or verbs write (the wait, the close check, triggers, outside blockers, the
+ * origin), since each keeps other state in step: a wait its since and the triggers it armed. A command's plain field bag
+ * omits them.
  */
-export const OWNED_FIELDS = ["waitingFor", "closeCheck", "triggers", "blockers"] as const;
+export const OWNED_FIELDS = ["waitingFor", "closeCheck", "triggers", "blockers", "origin"] as const;
 export type OwnedField = (typeof OWNED_FIELDS)[number];
 export type PlainFields = Omit<ItemFields, OwnedField>;
 export type PlainFieldsPatch = Omit<ItemFieldsPatch, OwnedField>;
