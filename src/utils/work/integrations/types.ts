@@ -16,7 +16,7 @@ export type PrivacyKind = "work" | "personal";
 /** "No grant" is never "nothing new": a source that cannot read says why, and how a person fixes it. */
 export interface Blocked {
     kind: "blocked";
-    code: UnavailableCode | "bad-settings" | "bad-cursor" | "project-not-here" | "nothing-to-read";
+    code: UnavailableCode | "bad-settings" | "bad-cursor" | "project-not-here" | "nothing-to-read" | "no-answer";
     reason: string;
     fix: Fix | null;
 }

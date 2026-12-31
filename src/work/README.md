@@ -509,6 +509,15 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
 - **Settings of `meetings`** (`--settings '{"me":["Alice Example"],"others":"wait"}'`): `me` is your names in the
   summaries (without it, the account that made the recording), and `others: "wait"` files the step of another person as an
   item that waits for them.
+- **GitHub, GitLab and Azure DevOps** (`github`, `gitlab`, `azure-devops`) read what stands open under your login: a
+  review that waits for you, and an issue, merge request or work item that is assigned to you. Your own pull requests are
+  left out. You name the repositories or projects, and a dry run lists the ones that have something. They read with the
+  sign-in of `gh`, `glab` and `az`, and they only read: an accept changes nothing outside. What did not change since the
+  first day (14 days back) is not filed; `--since` goes back further. A review that is asked for again on the same
+  request makes no second item. Azure DevOps needs the path of its config file:
+  `--settings '{"config":"~/shop/.claude/azure/config.json"}'`. For `github`, `{"teams":true}` adds the reviews that a team
+  of yours is asked for; for `gitlab`, `{"host":"gitlab.example.com"}` names another host. A host that does not answer is
+  reported as such, and the next run asks again.
 - **Files.** The setup is one section for each integration in `~/.genesis-tools/work/integrations.json`. The saved
   position and the counts of the last read are in the table `intake_state`.
 - **A new integration** is a folder in `src/work/integrations/` with one `defineIntegration({ … })` and one row in its
