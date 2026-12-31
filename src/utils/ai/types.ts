@@ -1,4 +1,5 @@
 import type { AIProviderType, AITask, TaskConfig } from "@genesiscz/utils/config/ai.types";
+import type { CuePerformer } from "./cues/types";
 
 // Re-export canonical types from unified config
 export type { AIProviderType, AITask, TaskConfig };
@@ -218,6 +219,8 @@ export interface AITextToSpeechProvider extends AIProvider {
      */
     speak?(text: string, options?: TTSOptions & { volume?: number; rate?: number; wait?: boolean }): Promise<void>;
     listVoices?(): Promise<TTSVoice[]>;
+    /** What it does with the cues in a text, such as "[whisper]". Without this only the pauses are made (see `cues/`). */
+    readonly cues?: CuePerformer;
     /**
      * Loudness offset (dB) applied during playback so that --volume 100 matches macOS native `say`
      * perceived loudness. Cloud TTS sources are typically mastered quieter than native speech

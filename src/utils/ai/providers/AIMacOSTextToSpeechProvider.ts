@@ -1,6 +1,7 @@
 import type { AIProviderType } from "@genesiscz/utils/config/ai.types";
 import { listVoicesStructured, renderToBuffer } from "@genesiscz/utils/macos/tts";
 import type { AITask, AITextToSpeechProvider, TTSOptions, TTSResult, TTSVoice } from "../types";
+import { MACOS_CUES } from "./macos-cues";
 
 /**
  * macOS native TTS provider. Wraps the `say` command and exposes it via
@@ -10,6 +11,7 @@ import type { AITask, AITextToSpeechProvider, TTSOptions, TTSResult, TTSVoice } 
  */
 export class AIMacOSTextToSpeechProvider implements AITextToSpeechProvider {
     readonly type: AIProviderType = "macos";
+    readonly cues = MACOS_CUES;
 
     async isAvailable(): Promise<boolean> {
         return process.platform === "darwin";

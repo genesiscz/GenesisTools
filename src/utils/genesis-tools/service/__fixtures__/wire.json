@@ -24903,6 +24903,8 @@
             "name": "fixture",
             "way": "fixture",
             "learner": "fixture",
+            "provider": "zonos3",
+            "model": "fixture",
             "language": "fixture",
             "languageCode": "cs",
             "learnedAt": "fixture",
@@ -25015,6 +25017,8 @@
             "name": "fixture",
             "way": "fixture",
             "learner": "fixture",
+            "provider": "zonos3",
+            "model": "fixture",
             "language": "fixture",
             "languageCode": "cs",
             "learnedAt": "fixture",
@@ -25611,6 +25615,130 @@
       "id": "fixture",
       "text": "fixture",
       "language": "cs"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "voices.cues",
+    "params": {
+      "provider": "fixture",
+      "model": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "cues": []
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "voices.cues",
+    "params": {
+      "provider": "fixture",
+      "model": null
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "cues": [
+          {
+            "id": "fixture",
+            "group": "fixture",
+            "title": "fixture",
+            "about": "fixture",
+            "before": "fixture",
+            "after": "fixture"
+          }
+        ]
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "voices.cues",
+    "params": {
+      "provider": "fixture",
+      "model": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "cues": []
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "voices.cues",
+    "params": {
+      "provider": "fixture",
+      "model": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "voices.cues",
+    "params": {
+      "provider": "fixture",
+      "model": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "voices.cues",
+    "params": {
+      "provider": "fixture",
+      "model": "fixture"
     },
     "result": {
       "status": "unreachable",

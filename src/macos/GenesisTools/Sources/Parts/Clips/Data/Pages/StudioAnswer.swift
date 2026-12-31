@@ -229,7 +229,7 @@ struct StudioScene: Decodable, Equatable, Identifiable {
         next.fields["say"] = .text(say)
         next.fields["sayAs"] = spoken.map(ClipsJSON.text) ?? .null
         // A later picture may not begin after the last word.
-        let words = say.split(whereSeparator: \.isWhitespace).count
+        let words = SpeechCue.plain(say).split(whereSeparator: \.isWhitespace).count
         next.fields["shots"] = .list((fields["shots"]?.items ?? []).filter { ($0["fromWord"]?.amount ?? 0) < Double(max(1, words)) })
         return next
     }

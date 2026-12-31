@@ -17,7 +17,7 @@ final class StudioModel {
         var isSpokenOwn = false
     }
 
-    struct Step { let title: String; let before: [StudioScene]; let after: [StudioScene] }
+    struct Step { let title: String; var before: [StudioScene]; var after: [StudioScene] }
     typealias Edit = ([StudioScene]) -> [StudioScene]?
 
     let backend: ClipsBackend
@@ -42,6 +42,11 @@ final class StudioModel {
     /// The part with the source stands open under the chosen sentence.
     var showsSource = false
     var draft: Draft?
+    /// What the voice of the video can be asked for in a sentence, and the voice that was asked.
+    var voiceCues: [SpeechCue] = []
+    @ObservationIgnored var cuesVoice: ClipsStudio.Voice?
+    /// Why the menus of the cues are not there. The sentence can be written and spoken without them.
+    var cuesFailure: ClipsFailure?
     /// A sentence that was just taken out, with the key that brings it back.
     var takenOut: String?
     private(set) var isStarting = false
@@ -311,24 +316,30 @@ final class StudioModel {
         guard can(ClipsAPI.StudioSet.name) else { return tell(.init(.newerService("Changing a sentence"))) }
         guard let before = studio?.video.scenes, let after = edit(before), after != before else { return }
         HubMainBusy.measure("clips.studio.change")
+        // Somebody else changed something since the last step, so no older step can be taken back any more.
+        if let last = steps.last, last.after.map(\.content) != before.map(\.content) { steps = [] }
         steps.append(Step(title: title, before: before, after: after))
-        undone = []
+        (undone, isMixed) = ([], false)
         takenOut = nil
         put(edit)
     }
 
-    private func put(_ edit: @escaping Edit) {
+    /// Somebody else changed sentences while a change of this window was on its way. What Undo and Redo know is older than that.
+    @ObservationIgnored private var isMixed = false
+
+    /// `isWhole`: it puts a whole script in the place of the one that is there.
+    private func put(isWhole: Bool = false, _ edit: @escaping Edit) {
         saves += 1
         let own = saves, last = line
         unsaved.append((own, edit))
         show()
         line = Task {
             await last?.value
-            await send(own, edit)
+            await send(own, isWhole: isWhole, edit)
         }
     }
 
-    private func send(_ own: Int, _ edit: Edit) async {
+    private func send(_ own: Int, isWhole: Bool, _ edit: Edit) async {
         defer {
             unsaved.removeAll { $0.id == own }
             show()
@@ -340,16 +351,26 @@ final class StudioModel {
                 defer { span.end() }
                 let answer = try await backend.call(ClipsAPI.StudioSet.self, .init(videoId: id, revision: now.video.revision, change: .init(scenes: scenes.map(\.input))))
                 unsaved.removeAll { $0.id == own }
+                if own == saves, !isMixed { stands(answer.video.scenes) }
                 return take(answer)
             } catch {
                 if !isSecond, let newer = try? await backend.call(ClipsAPI.StudioGet.self, .init(videoId: id)), newer.video.revision != now.video.revision {
+                    let isOther = newer.video.scenes.map(\.content) != now.video.scenes.map(\.content)
+                    if isOther { isMixed = true }
                     take(newer)
+                    if isWhole, isOther { return othersChanged() }
                     continue
                 }
                 if own == saves, !steps.isEmpty { steps.removeLast() }
                 return say(error, of: ClipsAPI.StudioSet.name)
             }
         }
+    }
+
+    /// The service puts some things in order, such as a cue that was typed into the caption. Undo and Redo go on from what it saved.
+    private func stands(_ scenes: [StudioScene]) {
+        if !steps.isEmpty { steps[steps.count - 1].after = scenes }
+        if !undone.isEmpty { undone[undone.count - 1].before = scenes }
     }
 
     /// For tests: everything that was changed is saved.
@@ -375,13 +396,15 @@ final class StudioModel {
     private func go(from: [StudioScene], to: [StudioScene]) {
         draft = nil
         takenOut = nil
-        guard studio?.video.scenes.map(\.content) == from.map(\.content) else {
-            (steps, undone) = ([], [])
-            return tell(.init(text: "Somebody else changed the script since then, so it stays as it is."))
-        }
+        guard studio?.video.scenes.map(\.content) == from.map(\.content) else { return othersChanged() }
         let back = to.first { scene in !from.contains { $0.id == scene.id } }?.id
-        put { _ in to }
+        put(isWhole: true) { _ in to }
         if let back { chosen = back }
+    }
+
+    private func othersChanged() {
+        (steps, undone) = ([], [])
+        tell(.init(text: "Somebody else changed the script since then, so it stays as it is."))
     }
 
     // MARK: Pictures

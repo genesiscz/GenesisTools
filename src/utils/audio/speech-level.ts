@@ -13,9 +13,9 @@ const RATE_AT = 24;
  * Speech at the loudness of the other voices. A model gives a voice back as loud as the recording it was learned from,
  * and somebody who sits away from the microphone is then 16 LU too quiet. Another file than a WAV of one channel with
  * 16 bits comes back as it is, and silence too. The meter and the limiter count in windows for 48 kHz, which at
- * 44.1 kHz are a tenth longer.
+ * 44.1 kHz are a tenth longer. A whisper stays under that loudness, by `offsetDb`.
  */
-export function levelSpeech(wav: Buffer): Buffer {
+export function levelSpeech(wav: Buffer, offsetDb = 0): Buffer {
     const rate = wav.length >= RATE_AT + 4 ? wav.readUInt32LE(RATE_AT) : 0;
     const samples = samplesOfWav(wav, rate);
 
@@ -32,7 +32,7 @@ export function levelSpeech(wav: Buffer): Buffer {
         return wav;
     }
 
-    const factor = 10 ** (Math.min(MOST_GAIN_DB, SPEECH_LUFS - heard) / 20);
+    const factor = 10 ** (Math.min(MOST_GAIN_DB, SPEECH_LUFS + offsetDb - heard) / 20);
 
     for (let at = 0; at < samples.length; at++) {
         samples[at] *= factor;

@@ -14,7 +14,7 @@ import type { ArtifactFetcher } from "../../artifacts/sources/url";
 
 /**
  * ZONOS3-Mini: the files of one pinned revision (Apache 2.0, read 2026-12-30), and the programs that
- * `scripts/native/zonos3-build.sh` builds into the same folder. Nothing here downloads by itself.
+ * `scripts/native/zonos3-build.sh` builds into the same folder. Only `delivery`, which is 205 KB, is loaded by itself.
  */
 
 const SOURCE = "https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/8843977b1f3340c2bd8d7082692809ad5189e33c/gguf";
@@ -22,7 +22,7 @@ const SOURCE = "https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/8843977b1f3340
 export const ZONOS3_MODEL = "zonos3-mini";
 
 /** What is loaded and taken away as one: see `ZONOS3_PARTS`. */
-export type Zonos3Set = "speak" | "full-sound" | "fingerprint" | "codes";
+export type Zonos3Set = "speak" | "delivery" | "full-sound" | "fingerprint" | "codes";
 
 export const ZONOS3_FILES: Readonly<Record<Zonos3Set, readonly ModelFile[]>> = {
     speak: [
@@ -35,6 +35,13 @@ export const ZONOS3_FILES: Readonly<Record<Zonos3Set, readonly ModelFile[]>> = {
             path: "zac-keep2.gguf",
             bytes: 452_325_440,
             sha256: "834e5b70b88294afc3c702a478487e0664dcc6b574c16fc6167d72444aabeafd",
+        },
+    ],
+    delivery: [
+        {
+            path: "steer.gguf",
+            bytes: 204_960,
+            sha256: "6e8e3f86e89a09801ce083b9286f43263ec696acfaff72e25aca537aa9efa90c",
         },
     ],
     "full-sound": [

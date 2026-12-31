@@ -8,6 +8,7 @@ import { extrasNow } from "./extras";
 import { contentOf } from "./made-files";
 import { changeScript } from "./orders";
 import { judgeStands, proofKey } from "./proof";
+import { withCuesApart } from "./spoken";
 import { changeVideo, readVideo, sourceText } from "./store";
 import { type StudioScene, type StudioVideo, seriesSchema, studioSceneSchema, studioVideoSchema } from "./types";
 
@@ -176,7 +177,7 @@ export async function setScript({
         change: (video) => ({
             ...video,
             ...plain,
-            ...(scenes ? { scenes: checkedScenes(scenes, video.scenes, isPerson) } : {}),
+            ...(scenes ? { scenes: checkedScenes(scenes.map(withCuesApart), video.scenes, isPerson) } : {}),
             series: {
                 ...video.series,
                 look: { ...video.series.look, ...look },

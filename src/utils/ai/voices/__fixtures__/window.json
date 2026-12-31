@@ -5,6 +5,8 @@
             "name": "Alice (exact)",
             "way": "exact",
             "learner": "ZONOS3-Mini",
+            "provider": "zonos3",
+            "model": "zonos3-mini",
             "language": "Czech",
             "languageCode": "cs",
             "learnedAt": "2026-12-30T16:20:00.000Z",
@@ -17,6 +19,8 @@
             "name": "Alice (quick)",
             "way": "quick",
             "learner": "ZONOS3-Mini",
+            "provider": "zonos3",
+            "model": "zonos3-mini",
             "language": "Czech",
             "languageCode": "cs",
             "learnedAt": "2026-12-30T16:19:00.000Z",
@@ -29,6 +33,8 @@
             "name": "Bob",
             "way": "ElevenLabs",
             "learner": "ElevenLabs",
+            "provider": "elevenlabs",
+            "model": "eleven_v4",
             "language": "Slovak",
             "languageCode": "sk",
             "learnedAt": "2026-12-29T09:00:00.000Z",
@@ -83,14 +89,20 @@
             "about": "Learns a voice from one recording and speaks with it. Nothing leaves this Mac.",
             "page": "https://huggingface.co/Zyphra/ZONOS3-Mini",
             "folder": "/Users/alice/.genesis-tools/ai/local-models/zonos3-mini",
-            "here": { "bytes": 1160861792, "size": "1.2 GB" },
+            "here": {
+                "bytes": 1160861792,
+                "size": "1.2 GB"
+            },
             "why": null,
             "parts": [
                 {
                     "id": "speak",
                     "title": "Speaks",
                     "about": "Every voice that it learned speaks with this part.",
-                    "size": { "bytes": 1115476064, "size": "1.1 GB" },
+                    "size": {
+                        "bytes": 1115476064,
+                        "size": "1.1 GB"
+                    },
                     "missing": null,
                     "inUse": null,
                     "stays": "Your voices speak with it."
@@ -99,8 +111,14 @@
                     "id": "full-sound",
                     "title": "Speaks with the full-size sound",
                     "about": "Turns the voice into sound with a file that is five times larger. The same voices speak with it.",
-                    "size": { "bytes": 2199903264, "size": "2.2 GB" },
-                    "missing": { "bytes": 2199903264, "size": "2.2 GB" },
+                    "size": {
+                        "bytes": 2199903264,
+                        "size": "2.2 GB"
+                    },
+                    "missing": {
+                        "bytes": 2199903264,
+                        "size": "2.2 GB"
+                    },
                     "inUse": false,
                     "stays": null
                 },
@@ -108,7 +126,10 @@
                     "id": "fingerprint",
                     "title": "Learns a voice the quick way",
                     "about": "Takes the sound of the voice from the recording.",
-                    "size": { "bytes": 45385728, "size": "45.4 MB" },
+                    "size": {
+                        "bytes": 45385728,
+                        "size": "45.4 MB"
+                    },
                     "missing": null,
                     "inUse": null,
                     "stays": null
@@ -117,8 +138,14 @@
                     "id": "codes",
                     "title": "Learns a voice the exact way",
                     "about": "Takes the voice as it speaks in the recording.",
-                    "size": { "bytes": 5583346368, "size": "5.6 GB" },
-                    "missing": { "bytes": 5583346368, "size": "5.6 GB" },
+                    "size": {
+                        "bytes": 5583346368,
+                        "size": "5.6 GB"
+                    },
+                    "missing": {
+                        "bytes": 5583346368,
+                        "size": "5.6 GB"
+                    },
                     "inUse": null,
                     "stays": null
                 }

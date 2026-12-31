@@ -122,9 +122,19 @@ struct SentenceEditor: View {
                         .modifier(TypedField(isTyping: focus == .spoken))
                 }
             }
+            if !model.voiceCues.isEmpty { bar(.cues) }
+            if let failure = model.cuesFailure {
+                HStack(spacing: 8) {
+                    Text(verbatim: "The pauses and moods of this voice are not here. \(failure.sentence)").font(ClipsFont.read(12.5)).foregroundStyle(skin(.warning)).fixedSize(horizontal: false, vertical: true)
+                    if !failure.detail.isEmpty { DetailKey(text: failure.detail) }
+                    Button("Try again") { model.readCues() }.buttonStyle(.clipsKey(.quiet)).fixedSize().instantTooltip("Reads what this voice can be asked for again")
+                }
+            }
             HStack(spacing: 8) {
                 Button("Keep it") { model.save() }.buttonStyle(.clipsKey(.main))
                 Button("Leave it") { model.draft = nil }.buttonStyle(.clipsKey())
+                Spacer(minLength: 0)
+                bar(.keys)
             }
         }
         .textFieldStyle(.plain)
@@ -133,6 +143,13 @@ struct SentenceEditor: View {
         .onExitCommand { model.draft = nil }
         .onAppear { focus = .say }
     }
+
+    private func bar(_ part: CueBar.Part) -> some View {
+        let text = Binding(get: { model.draft?.spoken ?? model.draft?.say ?? "" }, set: { voiceSays($0) })
+        return CueBar(part, cues: model.voiceCues, text: text) { focus = model.draft?.spoken == nil ? .say : .spoken }.buttonStyle(.clipsKey(.quiet))
+    }
+
+    private func voiceSays(_ words: String) { if model.draft?.spoken == nil { model.type(words) } else { model.type(spoken: words) } }
 }
 
 struct TypedField: ViewModifier {

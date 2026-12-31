@@ -7,8 +7,9 @@ import { usesPart } from "../../../voices/settings";
 import { getLearnedVoice, listLearnedVoices, voiceDir } from "../../../voices/store";
 import type { LearnedVoice } from "../../../voices/types";
 import { modelSize, totalBytes } from "../../artifacts/model-files";
+import type { Zonos3Delivery } from "./cues";
 import { ZONOS3_BUILD_SCRIPT, ZONOS3_FILES, ZONOS3_MODEL, type Zonos3Store, zonos3Store } from "./files";
-import { lengthFault, wavSeconds } from "./length";
+import { lengthFault, spokenPart } from "./length";
 import { checkFingerprint, codeRows } from "./npy";
 import { createZonos3Server, type Zonos3Server } from "./server";
 
@@ -20,8 +21,11 @@ const LANGUAGES = new Map([
 ]);
 export const FINGERPRINT_FILE = "embedding.npy";
 export const CODES_FILE = "codes.npy";
-/** A take that is far off is made again with the next seed, this many times. */
-const RETAKES = 3;
+/** A take that is far off is made again with the next seed. One of a short text is off more often, and lasts 0.2 s to make. */
+const SHORT_TEXT = 30;
+const takesFor = (text: string): number => (text.trim().length < SHORT_TEXT ? 8 : 4);
+/** Somebody waits for the sentence, and without this file it is spoken too. */
+const CUES_FILE_TIMEOUT_MS = 20_000;
 
 export interface Zonos3Take {
     wav: Uint8Array;
@@ -36,6 +40,8 @@ export interface Zonos3Engine {
         text: string;
         voice?: string;
         language?: string | ((own: string) => Promise<string>);
+        /** How the cues of the text want it. Null: as the voice speaks by itself. */
+        delivery?: Zonos3Delivery | null;
     }): Promise<Zonos3Take>;
     present(): boolean;
     server: () => Zonos3Server | null;
@@ -47,9 +53,14 @@ export interface Zonos3Engine {
  * and 8 stopped before that. The same seed gives the same take, so a sentence that is cut stays cut until another one.
  */
 const FADED_DB = 28;
-const isCut = (wav: Buffer): boolean => (fadeAtEnd(wav) ?? FADED_DB) < FADED_DB;
+/** A few words in the middle of a sentence seldom fade that far. An end with a tenth of the loudness is not heard as a cut. */
+const HEARD_CUT_DB = 20;
 /** Less than each wrong length: a cut sound is the smaller fault of the two. */
 const CUT_FAULT = 0.1;
+const cutFault = (fadeDb: number): number => CUT_FAULT * Math.max(0, 1 - Math.max(0, fadeDb) / FADED_DB);
+
+const languages = new Intl.DisplayNames(["en"], { type: "language" });
+const nameOf = (language: string): string => languages.of(language) ?? language;
 
 /** What the program is asked for one voice, read from its small file and checked. */
 function speakerOf(voice: LearnedVoice): Record<string, unknown> {
@@ -77,7 +88,7 @@ export function createZonos3Engine({
     startTimeoutMs?: number;
 } = {}): Zonos3Engine {
     let server: Zonos3Server | null = null;
-    let serverDecoder = "";
+    let serverFiles = "";
 
     const present = (): boolean => store.missingBytes("speak") === 0 && store.command("zonos3-server") !== null;
 
@@ -85,6 +96,17 @@ export function createZonos3Engine({
     const decoderNow = (): string => {
         const isFull = usesPart(ZONOS3_MODEL, "full-sound") && store.missingBytes("full-sound") === 0;
         return store.path(isFull ? ZONOS3_FILES["full-sound"][0].path : ZONOS3_FILES.speak[1].path);
+    };
+
+    /** So small that nobody is asked: 205 KB beside the 1.1 GB that a person loaded for this voice. */
+    const followsCues = async (): Promise<boolean> => {
+        try {
+            await store.load("delivery", { signal: AbortSignal.timeout(CUES_FILE_TIMEOUT_MS) });
+            return true;
+        } catch (error) {
+            logger.warn({ error }, "[zonos3] the file that follows the cues could not be loaded");
+            return false;
+        }
     };
 
     const serverNow = (): Zonos3Server => {
@@ -100,18 +122,21 @@ export function createZonos3Engine({
         }
 
         const decoder = decoderNow();
+        const steer = store.missingBytes("delivery") === 0 ? store.path(ZONOS3_FILES.delivery[0].path) : null;
+        const files = [decoder, steer].join("\n");
 
-        // Another folder is another decoder too, because its path begins with it.
-        if (server && serverDecoder !== decoder) {
+        // Another folder is other files too, because their paths begin with it.
+        if (server && serverFiles !== files) {
             void server.stop();
             server = null;
         }
 
-        serverDecoder = decoder;
+        serverFiles = files;
         server ??= createZonos3Server({
             command,
             model: store.path(ZONOS3_FILES.speak[0].path),
             decoder,
+            steer,
             cwd: store.dir(),
             log: store.path("server.log"),
             idleMs,
@@ -126,7 +151,7 @@ export function createZonos3Engine({
         stop: async () => server?.stop(),
         voices: () => listLearnedVoices().filter((voice) => voice.provider === "zonos3"),
 
-        async speak({ text, voice: id, language }) {
+        async speak({ text, voice: id, language, delivery: wanted = null }) {
             if (!id) {
                 throw new Error("Name a learned voice: ZONOS3-Mini has no voice of its own here.");
             }
@@ -138,6 +163,11 @@ export function createZonos3Engine({
             }
 
             const speaker = speakerOf(voice);
+            const delivery = wanted && (await followsCues()) ? wanted : null;
+            const uncued =
+                wanted && !delivery
+                    ? "The small file that follows the cues could not be loaded, so the voice speaks as it does without them."
+                    : null;
             const running = serverNow();
             let asked = language ?? voice.language;
 
@@ -154,9 +184,10 @@ export function createZonos3Engine({
                 throw new Error(`ZONOS3-Mini speaks ${[...LANGUAGES.keys()].join(", ")} here, not ${short}.`);
             }
 
-            let best: { wav: Buffer; fault: number; seconds: number; fits: boolean } | undefined;
+            const takes = takesFor(text);
+            let best: { wav: Buffer; fault: number; seconds: number; fits: boolean; fadeDb: number } | undefined;
 
-            for (let seed = 1; seed <= 1 + RETAKES; seed++) {
+            for (let seed = 1; seed <= takes; seed++) {
                 const made = await running.generate({
                     text,
                     language: code,
@@ -165,20 +196,25 @@ export function createZonos3Engine({
                     seed,
                     text_normalization: true,
                     ...speaker,
+                    ...(delivery ? { controls: delivery.controls } : {}),
                 });
-                const wav = Buffer.from(made.buffer, made.byteOffset, made.byteLength);
-                const seconds = wavSeconds(wav);
-                const [off, cut] = [lengthFault(seconds, text), isCut(wav)];
-                const fault = off + (cut ? CUT_FAULT : 0);
+                const whole = Buffer.from(made.buffer, made.byteOffset, made.byteLength);
+                const { wav, seconds } = spokenPart(whole);
+                const off = lengthFault(seconds, text, delivery?.length);
+                const fadeDb = delivery?.endsSoftly ? FADED_DB : (fadeAtEnd(whole) ?? FADED_DB);
+                const fault = off + cutFault(fadeDb);
 
                 if (fault === 0) {
-                    return { wav: levelSpeech(wav), note: null };
+                    return { wav: levelSpeech(wav, delivery?.levelDb), note: uncued };
                 }
 
-                logger.warn({ voice: voice.id, seed, seconds, cut, characters: text.length }, "[zonos3] a take is off");
+                logger.debug(
+                    { voice: voice.id, seed, seconds, fadeDb, characters: text.length },
+                    "[zonos3] a take is off"
+                );
 
                 if (!best || fault < best.fault) {
-                    best = { wav, fault, seconds, fits: off === 0 };
+                    best = { wav, fault, seconds, fits: off === 0, fadeDb };
                 }
             }
 
@@ -189,9 +225,23 @@ export function createZonos3Engine({
             const fault = best.fits
                 ? "was spoken to its end. The last sound of this one can be cut."
                 : `had a length that fits the words. The closest one lasts ${best.seconds.toFixed(1)} s.`;
+            const doubt =
+                best.fits && best.fadeDb >= HEARD_CUT_DB
+                    ? null
+                    : `None of ${takes} takes ${fault} Listen to it before you use it.`;
+            const quick =
+                !best.fits && text.trim().length < SHORT_TEXT && voice.way === "fingerprint"
+                    ? "A voice that was learned the quick way adds sounds to a short text. The exact way is cleaner there."
+                    : null;
+            // One voice that was learned from English needed 18 s for a Czech text, and the same person's Czech one 10 s.
+            const own = voice.language.split("-")[0];
+            const foreign =
+                !best.fits && own !== short
+                    ? `This voice was learned from ${nameOf(own)}, and the text is ${nameOf(short)}: one that was learned from ${nameOf(short)} fits it better.`
+                    : null;
             return {
-                wav: levelSpeech(best.wav),
-                note: `None of ${1 + RETAKES} takes ${fault} Listen to it before you use it.`,
+                wav: levelSpeech(best.wav, delivery?.levelDb),
+                note: [doubt, foreign, quick, uncued].filter(Boolean).join(" ") || null,
             };
         },
     };

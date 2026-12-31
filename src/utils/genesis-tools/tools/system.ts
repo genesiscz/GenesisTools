@@ -249,6 +249,11 @@ export function voiceListCommand(): string {
     return toolCommand("say voice list");
 }
 
+/** The cues that a text for a voice may hold, and which of them one voice performs. */
+export function voiceSyntaxCommand(): string {
+    return toolCommand("say syntax");
+}
+
 export function voiceForgetCommand(id: string): string {
     return toolCommand("say", "voice", "forget", id, "--yes");
 }

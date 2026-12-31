@@ -43,6 +43,52 @@ export function samplesOfWav(file: Buffer, rate: number): Float32Array | null {
     return Float32Array.from(pcm, (value) => value / 32_767);
 }
 
+/**
+ * The sound of any WAV file with 16-bit PCM, its channels mixed into one. Some services write no length into the header of a
+ * file that they stream, so what is there counts. Null for another file.
+ */
+export function readWav(file: Uint8Array): { samples: Float32Array; rate: number } | null {
+    const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
+    const name = (at: number) => String.fromCharCode(...file.subarray(at, at + 4));
+    let format: { channels: number; rate: number } | null = null;
+
+    if (file.length < 12 || name(0) !== "RIFF" || name(8) !== "WAVE") {
+        return null;
+    }
+
+    for (let at = 12; at + 8 <= file.length; ) {
+        const size = Math.min(view.getUint32(at + 4, true), file.length - at - 8);
+
+        if (name(at) === "fmt " && size >= 16) {
+            const isPcm16 = [1, 0xfffe].includes(view.getUint16(at + 8, true)) && view.getUint16(at + 22, true) === 16;
+            const [channels, rate] = [view.getUint16(at + 10, true), view.getUint32(at + 12, true)];
+            format = isPcm16 && channels > 0 && rate > 0 ? { channels, rate } : null;
+        }
+
+        if (name(at) === "data" && format) {
+            const { channels, rate } = format;
+            const start = at + 8;
+            const samples = new Float32Array(Math.floor(size / (2 * channels)));
+
+            for (let frame = 0; frame < samples.length; frame++) {
+                let sum = 0;
+
+                for (let channel = 0; channel < channels; channel++) {
+                    sum += view.getInt16(start + (frame * channels + channel) * 2, true);
+                }
+
+                samples[frame] = sum / channels / 32_767;
+            }
+
+            return { samples, rate };
+        }
+
+        at += 8 + size + (size % 2);
+    }
+
+    return null;
+}
+
 /** Float samples as 16-bit PCM, several channels interleaved. Every channel has the length of the first one. */
 export function pcm16(channels: readonly Float32Array[]): Buffer {
     const frames = channels[0]?.length ?? 0;
