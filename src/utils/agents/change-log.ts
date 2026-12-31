@@ -1,7 +1,12 @@
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { safeSessionId } from "@genesiscz/utils/agents/session-id";
-import { readLinesBackwardSync, readLinesSync, readPlainLinesSync } from "@genesiscz/utils/fs/read-lines";
+import {
+    readLastLines,
+    readLinesBackwardSync,
+    readLinesSync,
+    readPlainLinesSync,
+} from "@genesiscz/utils/fs/read-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import type { RmBashWrite } from "@genesiscz/utils/rm";
@@ -194,12 +199,21 @@ function parseLine(line: string): ChangeLogRow | null {
 /**
  * Every row of the change log at `path`, with the count of lines that are not rows (torn, corrupt, foreign) so a
  * caller can say so. A missing log has no rows and carries `missing: true`; any other read error throws.
+ * `lastBytes` reads only the end of the log, for a caller that shows the newest changes of a session with a large one.
  */
-export function readChangeLogFile(path: string): { rows: ChangeLogRow[]; skipped: number; missing?: true } {
+export function readChangeLogFile(
+    path: string,
+    { lastBytes }: { lastBytes?: number } = {}
+): { rows: ChangeLogRow[]; skipped: number; missing?: true } {
     const rows: ChangeLogRow[] = [];
     let skipped = 0;
     try {
-        for (const line of readPlainLinesSync(path, 256 * 1024)) {
+        const lines =
+            lastBytes === undefined
+                ? readPlainLinesSync(path, 256 * 1024)
+                : readLastLines(path, { maxBytes: lastBytes }).lines;
+
+        for (const line of lines) {
             const row = parseLine(line);
             if (row) {
                 rows.push(row);

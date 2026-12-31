@@ -847,10 +847,16 @@ type WidgetChanges = { available: boolean; files: { path: string; at: string; so
 
 /**
  * The last parse of each change ledger, by path, with the file identity it was read at. The widget refreshes every
- * five seconds; an unchanged ledger (up to 16 MiB) is answered from here instead of being parsed again.
+ * five seconds; an unchanged ledger is answered from here instead of being parsed again.
  */
 const changesCache = new Map<string, { identity: string; sessionId: string; result: WidgetChanges }>();
 const CHANGES_CACHE_LIMIT = 16;
+/**
+ * The end of the ledger that the list of the newest 100 files is made from. A long session writes 15 to 32 MB; its last
+ * 2 MB named over 1,600 files and parse in 2 to 11 ms (2026-12-31). A ledger over 16 MiB was refused before, which put
+ * a permanent "Some sources are unavailable" into the panel.
+ */
+const CHANGES_READ_BYTES = 2 * 1024 * 1024;
 
 export function readWidgetChanges({
     target,
@@ -864,10 +870,6 @@ export function readWidgetChanges({
         return { available: false, files: [] };
     }
     const stat = statSync(path, { bigint: true });
-    if (stat.size > 16n * 1024n * 1024n) {
-        throw new Error("Change receipt is too large for the widget; open it in Hub");
-    }
-
     const identity = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
     const cached = changesCache.get(path);
     if (cached && cached.identity === identity && cached.sessionId === target.sessionId) {
@@ -889,7 +891,7 @@ export function readWidgetChanges({
 
 function parseWidgetChanges(path: string, target: WidgetTarget): WidgetChanges {
     const files = new Map<string, { path: string; at: string; source: string }>();
-    for (const row of readChangeLogFile(path).rows) {
+    for (const row of readChangeLogFile(path, { lastBytes: CHANGES_READ_BYTES }).rows) {
         if (row.session === target.sessionId) {
             files.set(row.path, { path: row.path, at: row.ts, source: row.source });
         }
@@ -924,6 +926,8 @@ export function decisionSummary(row: DecisionRecord): { summary?: string } {
 
 const SUMMARY_LIMIT = 600;
 const HOUR_MS = 3_600_000;
+/** The last logged failure of each source: one that fails in every snapshot is logged when it starts, not six times a minute. */
+const loggedFailures = new Map<string, string>();
 
 export async function widgetSnapshot({
     root,
@@ -977,11 +981,18 @@ export async function widgetSnapshot({
     async function read<T>(name: string, fn: () => T | Promise<T>, fallback: T, timed = true): Promise<T> {
         const stop = timed ? prof.start(name, undefined, STEP_LOG_MS) : undefined;
         try {
-            const value = fn();
-            return value instanceof Promise ? await value : value;
+            const answer = fn();
+            const value = answer instanceof Promise ? await answer : answer;
+            loggedFailures.delete(name);
+            return value;
         } catch (error) {
-            logger.warn({ error, name }, "Widget source unavailable");
-            errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+            const words = error instanceof Error ? error.message : String(error);
+            if (loggedFailures.get(name) !== words) {
+                loggedFailures.set(name, words);
+                logger.warn({ error, name }, "Widget source unavailable");
+            }
+
+            errors.push(`${name}: ${words}`);
             return fallback;
         } finally {
             stop?.();

@@ -1408,6 +1408,26 @@ describe("widget source and delivery contracts", () => {
         ]);
     });
 
+    test("a change ledger of any size lists its newest files instead of failing in every snapshot", async () => {
+        const directory = await root();
+        const file = join(directory, "changes.jsonl");
+        const row = (index: number) =>
+            SafeJSON.stringify({
+                session: target.sessionId,
+                path: `/fixture/${index}.ts`,
+                ts: new Date(Date.UTC(2026, 0, 1) + index * 1000).toISOString(),
+                source: "edit",
+                cwd: "x".repeat(1000),
+            });
+        const count = 17_000;
+        await writeFile(file, Array.from({ length: count }, (_, index) => row(index)).join("\n"));
+        const { available, files } = readWidgetChanges({ target, path: file });
+        expect(available).toBe(true);
+        expect(files).toHaveLength(100);
+        expect(files[0].path).toBe(`/fixture/${count - 1}.ts`);
+        expect(files[99].path).toBe(`/fixture/${count - 100}.ts`);
+    });
+
     test("filters hide presentation without changing pins or losing the selected-session query", async () => {
         const directory = await root();
         const key = widgetSessionKey(target);
@@ -6053,14 +6073,14 @@ describe("background Widget roster", () => {
             f.reply(1);
             expect(f.changes()).toBe(1);
             f.reader.request(["grok"]);
-            f.advance(4000);
+            f.advance(10_000);
             expect(f.requests[1]).toEqual({ id: 2, index: ["grok"], onlyIfChanged: true });
             f.replyUnchanged(2);
             expect(f.changes()).toBe(1);
             expect(f.roster()).toBe("run 1");
             expect(f.reader.loading).toBe(false);
             f.reader.request(["claude"], { read: true });
-            f.advance(4000);
+            f.advance(10_000);
             expect(f.requests[2]).toEqual({ id: 3, index: ["claude"] });
         } finally {
             f.reader.stop();
@@ -6107,8 +6127,31 @@ describe("background Widget roster", () => {
             f.reader.request(["codex"], { paths: new Map([["codex", ["/fixture/rollout.jsonl"]]]) });
             f.reader.request(["codex"]);
             f.reader.request(["codex"], { paths: new Map([["codex", ["/fixture/other.jsonl"]]]) });
-            f.advance(4000);
+            f.advance(10_000);
             expect(f.requests[1]).toEqual({ id: 2, index: ["codex"], onlyIfChanged: true });
+        } finally {
+            f.reader.stop();
+        }
+    });
+
+    test("while nobody can see the widget the roster runs once a minute; the return runs what waits at once", () => {
+        const f = scheduled();
+        try {
+            f.reader.request(["claude"]);
+            f.advance(250);
+            f.reply(1);
+            f.reader.setAway(true);
+            f.reader.request(["claude"]);
+            f.advance(59_999);
+            expect(f.requests).toHaveLength(1);
+            f.advance(1);
+            expect(f.requests).toHaveLength(2);
+            f.reply(2);
+            f.reader.request(["grok"]);
+            f.advance(1000);
+            f.reader.setAway(false);
+            f.advance(250);
+            expect(f.requests).toHaveLength(3);
         } finally {
             f.reader.stop();
         }
@@ -6140,7 +6183,7 @@ describe("background Widget roster", () => {
             f.reader.request(["grok"]);
             f.reader.request(["claude-agents"]);
             expect(f.requests).toHaveLength(1);
-            // The run took 1 s: the next one waits ten times that from its end, not the 4 s minimum.
+            // The run took 1 s: the next one waits ten times that from its end.
             f.advance(1000);
             f.reply(1);
             expect(f.changes()).toBe(1);
@@ -6149,11 +6192,11 @@ describe("background Widget roster", () => {
             f.advance(1);
             expect(f.requests).toHaveLength(2);
             expect(f.requests[1].index?.sort()).toEqual(["claude-agents", "grok"]);
-            // A cheap run: the pause is the 4 s floor.
+            // A cheap run: the pause is the 10 s floor.
             f.advance(10);
             f.reply(2);
             f.reader.request([]);
-            f.advance(3999);
+            f.advance(9999);
             expect(f.requests).toHaveLength(2);
             f.advance(1);
             expect(f.requests[2]).toEqual({ id: 3 });

@@ -44,10 +44,14 @@ const prof = profiler.scope("widget");
 
 /** The safety refresh: a roster read and a snapshot, for changes no file event reported. */
 const SAFETY_MS = 30_000;
+/** The safety refresh while nobody can see the widget; below the maximum age of the roster cache. */
+const AWAY_SAFETY_MS = 60_000;
 /** With an inbox source unwatched, the safety refresh is what notices its changes. */
 const DEGRADED_SAFETY_MS = 5000;
 /** Every this many safety ticks the whole catalog is refreshed, for changes outside the watched session roots. */
-const FULL_REFRESH_TICKS = 4;
+const FULL_REFRESH_TICKS = 20;
+/** Every this many safety ticks a snapshot is built with no event; a roster run that found a change builds its own. */
+const SAFETY_SNAPSHOT_TICKS = 4;
 /** Inbox sessions whose cards every snapshot carries beside the selected one's (`widgetSnapshot({ warm })`). */
 export const WARM_SESSIONS = 16;
 
@@ -83,6 +87,7 @@ export async function watchWidget({
     signal,
     emit,
     selections,
+    attention,
     dependencies = {},
 }: {
     root?: string;
@@ -94,6 +99,8 @@ export async function watchWidget({
      * once, without waiting for the `selection` action to reach `state.json` (a process and a debounce, about 0.5 s).
      */
     selections?: (listener: (key: string, decision?: { id: string; token: string }) => void) => () => void;
+    /** Whether nobody can see the widget (`{"away":true}` lines on stdin): the roster and the safety refresh slow down. */
+    attention?: (listener: (away: boolean) => void) => () => void;
     dependencies?: {
         prepare?: typeof prepareWidgetAsset;
         snapshot?: typeof widgetSnapshot;
@@ -412,6 +419,7 @@ export async function watchWidget({
             let inboxDegraded = false;
             let sessionsDegraded = false;
             let safetyTicks = 0;
+            let away = false;
             let cancelSafety: (() => void) | undefined;
             const scheduleSafety = () => {
                 if (signal.aborted) {
@@ -424,13 +432,31 @@ export async function watchWidget({
                         if (sessionsDegraded || safetyTicks % FULL_REFRESH_TICKS === 0) {
                             roster?.request(["all"]);
                         }
-                        void requestRefresh();
+                        if (inboxDegraded || safetyTicks % SAFETY_SNAPSHOT_TICKS === 0) {
+                            void requestRefresh();
+                        }
                         scheduleSafety();
                     },
-                    inboxDegraded ? DEGRADED_SAFETY_MS : SAFETY_MS
+                    inboxDegraded ? DEGRADED_SAFETY_MS : away ? AWAY_SAFETY_MS : SAFETY_MS
                 );
                 cancelSafety = () => clearTimeout(timer);
             };
+            const stopAttention = attention?.((next) => {
+                if (next === away) {
+                    return;
+                }
+
+                away = next;
+                roster?.setAway(next);
+                if (cancelSafety) {
+                    cancelSafety();
+                    scheduleSafety();
+                }
+
+                if (!next) {
+                    void requestRefresh();
+                }
+            });
             try {
                 const queueDirectory = sessionMessageQueueRoot();
                 try {
@@ -541,6 +567,7 @@ export async function watchWidget({
                 });
             } finally {
                 stopSelections?.();
+                stopAttention?.();
                 cancelSafety?.();
                 roster?.stop();
                 await subscription.unsubscribe();

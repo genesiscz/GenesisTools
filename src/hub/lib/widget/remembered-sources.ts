@@ -55,7 +55,7 @@ function remembered<Args extends unknown[], Value>({
  * The snapshot only reads what a source returns (a test in `outbox.test.ts` gives it frozen rows).
  */
 export function rememberedWidgetSources(sources: WidgetSources = realWidgetSources): WidgetSources {
-    const questions = () => questionStamp({ dbPath: toolDataDir("question", "qa.db") });
+    const questions = oncePerStep(() => questionStamp({ dbPath: toolDataDir("question", "qa.db") }));
     // The session to-dos of the log live in the work store.
     const decisions = () => `${stampOf(decisionFiles().file)}|${databaseStamp(workDbPath())}`;
     const { formHeads, answersOf, inboxData } = sources;
@@ -76,6 +76,26 @@ export function rememberedWidgetSources(sources: WidgetSources = realWidgetSourc
               }
             : {}),
         ...(inboxData ? { inboxData: rememberedInbox(questions, inboxData) } : {}),
+    };
+}
+
+/**
+ * `stamp` once for the reads of one synchronous step. The sixteen warm sessions asked for it one after another, and it
+ * stats every day file of the answer log. A write between two reads of a step leaves the older stamp, so the next step
+ * reads again.
+ */
+function oncePerStep(stamp: () => string): () => string {
+    let held: string | undefined;
+
+    return () => {
+        if (held === undefined) {
+            held = stamp();
+            queueMicrotask(() => {
+                held = undefined;
+            });
+        }
+
+        return held;
     };
 }
 
