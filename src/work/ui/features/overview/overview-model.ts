@@ -18,6 +18,7 @@ export const TRIAGE_GROUPS = [
     "spotted-in-finished",
     "reopened-no-worker",
     "active-worker-gone",
+    "found-untouched",
 ] as const satisfies readonly TriageGroup[];
 
 export interface TriageGroupFace {
@@ -48,10 +49,19 @@ export const TRIAGE_GROUP_FACE: Record<TriageGroup, TriageGroupFace> = {
         hint: "Marked active by a session that is not alive any more.",
         tone: "danger",
     },
+    "found-untouched": {
+        label: "Found, not touched for a week",
+        hint: "An integration found it, and nobody judged it for 7 days. Select the group to drop it in one step. Nothing is dropped by itself.",
+        tone: "muted",
+    },
 };
 
 /** Accept turns spotted into open, so the store refuses it on a reopened or an active item. */
-const ACCEPTABLE: ReadonlySet<TriageGroup> = new Set<TriageGroup>(["spotted", "spotted-in-finished"]);
+const ACCEPTABLE: ReadonlySet<TriageGroup> = new Set<TriageGroup>([
+    "spotted",
+    "spotted-in-finished",
+    "found-untouched",
+]);
 
 export function triageCounts(rows: readonly TriageRow[]): Record<TriageGroup, number> {
     const counts: Record<TriageGroup, number> = {
@@ -60,6 +70,7 @@ export function triageCounts(rows: readonly TriageRow[]): Record<TriageGroup, nu
         "spotted-in-finished": 0,
         "reopened-no-worker": 0,
         "active-worker-gone": 0,
+        "found-untouched": 0,
     };
 
     for (const row of rows) {

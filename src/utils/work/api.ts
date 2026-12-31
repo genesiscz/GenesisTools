@@ -451,7 +451,7 @@ export const workMethods = {
         result: z.array(triageRowSchema),
         resultName: `${reply}, data: { ref, group, type, title, where?, why?, userSees?, spottedIn?, spottedBy?, spottedHarness?, createdTs, pairings?, next }[]`,
         effect: "read",
-        doc: "The dangling check: what nobody owns, in four groups, with next actions per row.",
+        doc: "The dangling check: what nobody owns and what waits for the owner, in six groups, with next actions per row. The group found-untouched holds what an integration found and nobody changed for 7 days; it is only offered for a drop, never dropped.",
     }),
     context: defineMethod({
         name: "context",

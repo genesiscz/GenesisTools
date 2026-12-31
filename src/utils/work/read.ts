@@ -452,8 +452,28 @@ export interface TriageRow {
 /** Answers whether a session is alive: true, false, or null when nobody can tell. */
 export type Liveness = (sessionId: string, harness: string) => Promise<boolean | null>;
 
+/** After this many days with no change, what an integration found is offered for a drop. */
+export const UNTOUCHED_DAYS = 7;
+
+/**
+ * Found by an integration, still not judged, and not changed since. What an agent spotted never counts: somebody filed
+ * that on purpose, and its age says nothing about it.
+ */
+function isUntouchedFind(item: Item, now: Date): boolean {
+    const age = now.getTime() - new Date(item.updatedTs).getTime();
+    return item.state === "spotted" && item.fields.origin !== undefined && age >= UNTOUCHED_DAYS * 86_400_000;
+}
+
 function triageNext(item: Item, group: TriageGroup): NextAction[] {
     const ref = item.id;
+
+    if (group === "found-untouched") {
+        const why = `Nobody touched it for ${UNTOUCHED_DAYS} days.`;
+        return [
+            { do: "drop it, when the owner agrees", call: { method: "drop", params: { refs: [ref], why } } },
+            { do: "accept it", call: { method: "accept", params: { refs: [ref] } } },
+        ];
+    }
 
     if (group === "awaits-owner") {
         return [
@@ -479,10 +499,15 @@ function triageNext(item: Item, group: TriageGroup): NextAction[] {
 }
 
 /**
- * The dangling check: what nobody owns, and what waits for the owner's confirm, in five groups, each row with its
+ * The dangling check: what nobody owns, and what waits for the owner's confirm, in six groups, each row with its
  * context and its next actions.
  */
-export async function triage(db: Database, project: string | undefined, alive: Liveness): Promise<TriageRow[]> {
+export async function triage(
+    db: Database,
+    project: string | undefined,
+    alive: Liveness,
+    now = new Date()
+): Promise<TriageRow[]> {
     const view = sqlView(db);
     const rows: TriageRow[] = [];
     const probes = new Map<string, Promise<boolean | null>>();
@@ -515,7 +540,8 @@ export async function triage(db: Database, project: string | undefined, alive: L
         let worker = item.worker ?? null;
 
         if (item.state === "spotted") {
-            group = spottedIn !== null && !isOpenState(spottedIn.state) ? "spotted-in-finished" : "spotted";
+            const loose = spottedIn !== null && !isOpenState(spottedIn.state) ? "spotted-in-finished" : "spotted";
+            group = isUntouchedFind(item, now) ? "found-untouched" : loose;
         } else if (item.state === "fixed") {
             group = "awaits-owner";
             worker = workerOf(db, item.id);

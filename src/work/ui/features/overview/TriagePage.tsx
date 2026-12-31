@@ -821,7 +821,8 @@ interface RowActionsProps {
 
 /** The verbs of one row, by its group: each acts on that row alone (W1-52). */
 function RowActions({ row, busy, duplicateOf, onAccept, onConfirm, onRelease, onDuplicate, onDrop }: RowActionsProps) {
-    const acceptable = row.group === "spotted" || row.group === "spotted-in-finished";
+    const acceptable =
+        row.group === "spotted" || row.group === "spotted-in-finished" || row.group === "found-untouched";
 
     return (
         <span className="flex flex-none items-center gap-0.5" data-row-actions>

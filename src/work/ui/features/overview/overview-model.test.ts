@@ -86,6 +86,7 @@ describe("triage", () => {
             "spotted-in-finished": 1,
             "reopened-no-worker": 0,
             "active-worker-gone": 1,
+            "found-untouched": 0,
         });
     });
 
@@ -99,6 +100,12 @@ describe("triage", () => {
 
     test("accept takes only the selected spotted rows", () => {
         expect(acceptableRefs(rows, new Set(["w_a", "w_c", "w_d"]))).toEqual(["w_c", "w_d"]);
+    });
+
+    test("what an integration found and nobody touched comes last, and accept can still take it", () => {
+        const found = [triageRow("w_f", "found-untouched"), ...rows];
+        expect(triageSections(found).at(-1)?.group).toBe("found-untouched");
+        expect(acceptableRefs(found, new Set(["w_f"]))).toEqual(["w_f"]);
     });
 
     test("confirm takes only the selected rows that wait for the owner, and their group comes first", () => {
