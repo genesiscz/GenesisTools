@@ -57,7 +57,7 @@ if (audio >= 0) {
 
             appendFileSync(
                 "requests.jsonl",
-                `${SafeJSON.stringify({ ...body, pid: process.pid, decoder: args[args.indexOf("--zac") + 1] })}\n`
+                `${SafeJSON.stringify({ ...body, pid: process.pid, decoder: args[args.indexOf("--zac") + 1], steers: args.includes("--steer") })}\n`
             );
             const off = Number(/\[off:(\d+)\]/.exec(body.text)?.[1] ?? 0);
             // The later an off take is made, the closer it is, so the test can tell which one was taken.

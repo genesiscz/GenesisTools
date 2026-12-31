@@ -18,6 +18,7 @@ import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { findProcesses } from "@genesiscz/utils/process/processes";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
+import { withCues } from "../../../cues/perform";
 import { AIZonos3TextToSpeechProvider } from "../../../providers/AIZonos3TextToSpeechProvider";
 import { personConsent } from "../../../voices/consent";
 import { forgetVoice, learnVoice } from "../../../voices/learn";
@@ -27,6 +28,7 @@ import { spokenLanguage } from "../../../voices/spoken-language";
 import { getLearnedVoice, voiceDir, voicesDir } from "../../../voices/store";
 import { loadModelFiles } from "../../artifacts/model-files";
 import { FAKE_SETS, fakeStore } from "./__fixtures__/fake-store";
+import { deliveryOf } from "./cues";
 import { createZonos3Engine } from "./engine";
 import { createZonos3Store, ZONOS3_MODEL } from "./files";
 import { createZonos3Learner } from "./learner";
@@ -265,6 +267,45 @@ describe("a learned voice", () => {
         expect(await decoder()).toBe("zac-keep2.gguf");
     });
 
+    test("a cue becomes a control of the program, and a text without one asks for none", async () => {
+        const voice = await learn();
+        const says = async (text: string) => {
+            const from = requests().length;
+            const { note } = await withCues(new AIZonos3TextToSpeechProvider(engine)).synthesize(text, {
+                voice: voice.id,
+                language: "auto",
+            });
+            return { note, asked: requests().slice(from) };
+        };
+        const plain = await says("Ahoj, jak se máš.");
+        expect(plain.asked).toHaveLength(1);
+        expect(plain.asked[0]?.controls).toBeUndefined();
+
+        const { asked, note } = await says("[very whisper] Nikdo to neví. [normal] Ale já to *vím* [pause] dobře.");
+        expect(note).toContain("does not do *stress*");
+        expect(asked.map(({ text }) => text)).toEqual(["Nikdo to neví.", "Ale já to vím,", "dobře."]);
+        expect(Object.keys(asked[0]?.controls ?? {})).toEqual(["delivery.whisper"]);
+        expect([asked[1]?.controls, asked[2]?.controls]).toEqual([undefined, undefined]);
+        expect(asked.every(({ steers }) => steers)).toBe(true);
+    });
+
+    test("without the small file for the cues the voice speaks anyway, and the answer says so", async () => {
+        const voice = await learn();
+        rmSync(join(dir, "steer.gguf"));
+        const alone = createZonos3Engine({ store: { ...store, load: () => Promise.reject(new Error("offline")) } });
+
+        try {
+            const delivery = deliveryOf({ mood: { cue: "sad", strength: "plain" } });
+            const { note } = await alone.speak({ text: "Short words here.", voice: voice.id, delivery });
+            expect(note).toContain("could not be loaded");
+            expect(requests().at(-1)).toMatchObject({ steers: false });
+            expect(requests().at(-1)?.controls).toBeUndefined();
+        } finally {
+            await alone.stop();
+            writeFileSync(join(dir, "steer.gguf"), "steer.gguf");
+        }
+    });
+
     test("a voice that is gone is an error, and no other voice speaks", async () => {
         const voice = await learn();
         await forgetVoice(voice.id, learner);
@@ -371,6 +412,7 @@ describe("the files and arrays of ZONOS3", () => {
             dir: () => folder,
             sets: {
                 speak: [file("a.gguf")],
+                delivery: [file("e.gguf")],
                 "full-sound": [file("d.gguf")],
                 fingerprint: [file("b.gguf")],
                 codes: [file("c.gguf")],
@@ -389,6 +431,7 @@ describe("the files and arrays of ZONOS3", () => {
         const { size, parts, remove } = createZonos3Model(loaded);
         expect(parts.map(({ id }) => size(id))).toEqual([
             { whole: 6, here: 6, missing: 0 },
+            { whole: 6, here: 0, missing: 6 },
             { whole: 6, here: 0, missing: 6 },
             { whole: 6, here: 6, missing: 0 },
             { whole: 6, here: 6, missing: 0 },

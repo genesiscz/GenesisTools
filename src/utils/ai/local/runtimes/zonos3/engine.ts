@@ -7,6 +7,7 @@ import { usesPart } from "../../../voices/settings";
 import { getLearnedVoice, listLearnedVoices, voiceDir } from "../../../voices/store";
 import type { LearnedVoice } from "../../../voices/types";
 import { modelSize, totalBytes } from "../../artifacts/model-files";
+import type { Zonos3Delivery } from "./cues";
 import { ZONOS3_BUILD_SCRIPT, ZONOS3_FILES, ZONOS3_MODEL, type Zonos3Store, zonos3Store } from "./files";
 import { lengthFault, wavSeconds } from "./length";
 import { checkFingerprint, codeRows } from "./npy";
@@ -22,6 +23,8 @@ export const FINGERPRINT_FILE = "embedding.npy";
 export const CODES_FILE = "codes.npy";
 /** A take that is far off is made again with the next seed, this many times. */
 const RETAKES = 3;
+/** Somebody waits for the sentence, and without this file it is spoken too. */
+const CUES_FILE_TIMEOUT_MS = 20_000;
 
 export interface Zonos3Take {
     wav: Uint8Array;
@@ -36,6 +39,8 @@ export interface Zonos3Engine {
         text: string;
         voice?: string;
         language?: string | ((own: string) => Promise<string>);
+        /** How the cues of the text want it. Null: as the voice speaks by itself. */
+        delivery?: Zonos3Delivery | null;
     }): Promise<Zonos3Take>;
     present(): boolean;
     server: () => Zonos3Server | null;
@@ -77,7 +82,7 @@ export function createZonos3Engine({
     startTimeoutMs?: number;
 } = {}): Zonos3Engine {
     let server: Zonos3Server | null = null;
-    let serverDecoder = "";
+    let serverFiles = "";
 
     const present = (): boolean => store.missingBytes("speak") === 0 && store.command("zonos3-server") !== null;
 
@@ -85,6 +90,17 @@ export function createZonos3Engine({
     const decoderNow = (): string => {
         const isFull = usesPart(ZONOS3_MODEL, "full-sound") && store.missingBytes("full-sound") === 0;
         return store.path(isFull ? ZONOS3_FILES["full-sound"][0].path : ZONOS3_FILES.speak[1].path);
+    };
+
+    /** So small that nobody is asked: 205 KB beside the 1.1 GB that a person loaded for this voice. */
+    const followsCues = async (): Promise<boolean> => {
+        try {
+            await store.load("delivery", { signal: AbortSignal.timeout(CUES_FILE_TIMEOUT_MS) });
+            return true;
+        } catch (error) {
+            logger.warn({ error }, "[zonos3] the file that follows the cues could not be loaded");
+            return false;
+        }
     };
 
     const serverNow = (): Zonos3Server => {
@@ -100,18 +116,21 @@ export function createZonos3Engine({
         }
 
         const decoder = decoderNow();
+        const steer = store.missingBytes("delivery") === 0 ? store.path(ZONOS3_FILES.delivery[0].path) : null;
+        const files = [decoder, steer].join("\n");
 
-        // Another folder is another decoder too, because its path begins with it.
-        if (server && serverDecoder !== decoder) {
+        // Another folder is other files too, because their paths begin with it.
+        if (server && serverFiles !== files) {
             void server.stop();
             server = null;
         }
 
-        serverDecoder = decoder;
+        serverFiles = files;
         server ??= createZonos3Server({
             command,
             model: store.path(ZONOS3_FILES.speak[0].path),
             decoder,
+            steer,
             cwd: store.dir(),
             log: store.path("server.log"),
             idleMs,
@@ -126,7 +145,7 @@ export function createZonos3Engine({
         stop: async () => server?.stop(),
         voices: () => listLearnedVoices().filter((voice) => voice.provider === "zonos3"),
 
-        async speak({ text, voice: id, language }) {
+        async speak({ text, voice: id, language, delivery: wanted = null }) {
             if (!id) {
                 throw new Error("Name a learned voice: ZONOS3-Mini has no voice of its own here.");
             }
@@ -138,6 +157,11 @@ export function createZonos3Engine({
             }
 
             const speaker = speakerOf(voice);
+            const delivery = wanted && (await followsCues()) ? wanted : null;
+            const uncued =
+                wanted && !delivery
+                    ? "The small file that follows the cues could not be loaded, so the voice speaks as it does without them."
+                    : null;
             const running = serverNow();
             let asked = language ?? voice.language;
 
@@ -165,14 +189,15 @@ export function createZonos3Engine({
                     seed,
                     text_normalization: true,
                     ...speaker,
+                    ...(delivery ? { controls: delivery.controls } : {}),
                 });
                 const wav = Buffer.from(made.buffer, made.byteOffset, made.byteLength);
                 const seconds = wavSeconds(wav);
-                const [off, cut] = [lengthFault(seconds, text), isCut(wav)];
+                const [off, cut] = [lengthFault(seconds, text, delivery?.length), !delivery?.endsSoftly && isCut(wav)];
                 const fault = off + (cut ? CUT_FAULT : 0);
 
                 if (fault === 0) {
-                    return { wav: levelSpeech(wav), note: null };
+                    return { wav: levelSpeech(wav, delivery?.levelDb), note: uncued };
                 }
 
                 logger.warn({ voice: voice.id, seed, seconds, cut, characters: text.length }, "[zonos3] a take is off");
@@ -189,9 +214,10 @@ export function createZonos3Engine({
             const fault = best.fits
                 ? "was spoken to its end. The last sound of this one can be cut."
                 : `had a length that fits the words. The closest one lasts ${best.seconds.toFixed(1)} s.`;
+            const doubt = `None of ${1 + RETAKES} takes ${fault} Listen to it before you use it.`;
             return {
-                wav: levelSpeech(best.wav),
-                note: `None of ${1 + RETAKES} takes ${fault} Listen to it before you use it.`,
+                wav: levelSpeech(best.wav, delivery?.levelDb),
+                note: [doubt, uncued].filter(Boolean).join(" "),
             };
         },
     };

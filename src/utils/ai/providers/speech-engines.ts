@@ -1,3 +1,4 @@
+import { withCues } from "../cues/perform";
 import type { AITextToSpeechProvider } from "../types";
 import { AIMacOSTextToSpeechProvider } from "./AIMacOSTextToSpeechProvider";
 import { AISupertonicTextToSpeechProvider } from "./AISupertonicTextToSpeechProvider";
@@ -48,12 +49,13 @@ export interface SpeechEngineOptions {
     modelId?: string;
 }
 
-/** The engine for a plugin id, or undefined when that provider does not speak. */
+/** The engine for a plugin id, or undefined when that provider does not speak. It reads the cues in a text: see `cues/`. */
 export function speechEngineFor(
     providerId: string,
     options: SpeechEngineOptions = {}
 ): AITextToSpeechProvider | undefined {
-    return ENGINES[providerId]?.(options);
+    const engine = ENGINES[providerId]?.(options);
+    return engine && withCues(engine);
 }
 
 /** Plugin ids this table can build an engine for. */

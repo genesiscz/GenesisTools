@@ -13,9 +13,12 @@ export function expectedSeconds(text: string): number {
     return LEAD_SEC + (trimmed.length + digits * DIGIT_EXTRA) * SECONDS_PER_CHARACTER;
 }
 
-/** 0 when the length fits; else how far it is off, so the closest of several takes can be picked. */
-export function lengthFault(seconds: number, text: string): number {
-    const expected = expectedSeconds(text);
+/**
+ * 0 when the length fits; else how far it is off, so the closest of several takes can be picked. `slower` is how much longer
+ * the same words may take, because somebody asked for a slow or a sad voice.
+ */
+export function lengthFault(seconds: number, text: string, slower = 1): number {
+    const expected = expectedSeconds(text) * slower;
     const low = expected * 0.6 - 0.3;
     const high = expected * 1.5 + 1.2;
 

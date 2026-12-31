@@ -45,6 +45,7 @@ import {
 } from "./lib/credential";
 import { speakWithProfile } from "./lib/speak";
 import { getSayStorage } from "./lib/storage";
+import { registerSyntaxCommand, tellAboutCues } from "./lib/syntax";
 
 interface SayOptions {
     volume?: number;
@@ -73,7 +74,10 @@ interface SayOptions {
 const program = new Command()
     .name("say")
     .description("Text-to-speech with pluggable backends (macOS, xAI Grok, OpenAI). Supports per-app config profiles.")
-    .argument("[message...]", "Text to speak (omit to read --file or open the config TUI)")
+    .argument(
+        "[message...]",
+        `Text to speak (omit to read --file or open the config TUI). It may hold cues for the voice, such as "[pause 0.5s]" or "[whisper]": ${toolCommand("say syntax")}`
+    )
     .option("--volume <n>", "Volume (0.0-1.0 or 0-100%)", parseFloat)
     .option(
         "--voice [name]",
@@ -466,6 +470,7 @@ program
     });
 
 registerCallLogCommands(program);
+registerSyntaxCommand(program);
 
 /** The first word that is no option of `say` and no value of one: a command, or the message. */
 function firstWord(args: string[]): string | undefined {
@@ -675,6 +680,8 @@ async function speakCached(args: SpeakCachedArgs): Promise<{ cacheHit: boolean }
             await writeVoiceFile(outputPath as string, result, { ...effective, provider });
         }
 
+        tellAboutCues({ text, note: result.note, provider, model: effective.model });
+
         return { cacheHit: false };
     }
 
@@ -750,6 +757,7 @@ async function speakCached(args: SpeakCachedArgs): Promise<{ cacheHit: boolean }
 
     if (outputPath) {
         await writeVoiceFile(outputPath, result, params);
+        tellAboutCues({ text, note: result.note, provider, model: effective.model });
         return { cacheHit: false };
     }
 

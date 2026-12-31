@@ -56,7 +56,7 @@ const languageOf = ({ language }: LearnedVoice): OwnVoiceLanguage =>
     OWN_VOICE_LANGUAGES.find((code) => code === language) ?? "en";
 
 function rowOf(voice: LearnedVoice, blocked: ReadonlySet<string>): LearnedVoiceRow {
-    const { id, name, learnedAt, held, provider } = voice;
+    const { id, name, learnedAt, held, provider, model } = voice;
     const languageCode = languageOf(voice);
     const problem = learnedVoiceProblem({ provider, name: spokenName(voice) }, blocked);
     return {
@@ -64,6 +64,8 @@ function rowOf(voice: LearnedVoice, blocked: ReadonlySet<string>): LearnedVoiceR
         name,
         way: wayOf(voice),
         learner: voiceLearner(provider).title,
+        provider,
+        model,
         language: LANGUAGE_NAMES[languageCode],
         languageCode,
         learnedAt,
