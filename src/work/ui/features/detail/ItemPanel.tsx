@@ -11,6 +11,7 @@ import { InlineError, ReadFailureScope } from "@app/work/ui/components/Failure";
 import { isPlainClick, itemHref } from "@app/work/ui/components/ItemLink";
 import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
 import { LoadingRows } from "@app/work/ui/components/notes";
+import { OriginLine } from "@app/work/ui/components/OriginLine";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { Attachments } from "@app/work/ui/features/comments/Attachments";
 import { checklistLabel, checklistOf } from "@app/work/ui/features/comments/checklist";
@@ -761,6 +762,15 @@ function ItemDetail({
                     }}
                 />
             </RecordTitle>
+            <OriginLine origin={item.fields.origin} link age className="text-xs" />
+            {typeof item.fields.origin?.quote === "string" && (
+                <blockquote
+                    className="m-0 border-s-2 border-border ps-3 text-sm text-muted-foreground [overflow-wrap:anywhere]"
+                    data-field="origin-quote"
+                >
+                    {item.fields.origin.quote}
+                </blockquote>
+            )}
             {!page && stateControl}
             {notice !== null && <NoticeBar notice={notice} onDismiss={dismiss} />}
             {!page && <ProofBlock data={data} />}

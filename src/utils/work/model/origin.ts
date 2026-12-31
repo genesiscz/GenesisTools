@@ -32,8 +32,20 @@ export const originSchema = z.strictObject({
 });
 export type Origin = z.output<typeof originSchema>;
 
-/** What toRow copies into a row. */
-export type RowOrigin = Pick<Origin, "label" | "glyph" | "who" | "place" | "link" | "at">;
+/** What a row carries of it: enough to draw its line. The quote and the key stay with the item. */
+export const rowOriginSchema = originSchema.pick({
+    label: true,
+    glyph: true,
+    who: true,
+    place: true,
+    link: true,
+    at: true,
+});
+export type RowOrigin = z.output<typeof rowOriginSchema>;
+
+export function rowOriginOf({ label, glyph, who, place, link, at }: Origin): RowOrigin {
+    return { label, glyph, who, place, link, at };
+}
 
 /** The one quiet line of a row. The surface adds the age from origin.at. */
 export function originText({ who, label, place }: Pick<Origin, "who" | "label" | "place">): string {

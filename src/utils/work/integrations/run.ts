@@ -1,6 +1,7 @@
 /** One pass over one integration. */
 import type { Fix } from "@genesiscz/utils/genesis-tools/actions/define";
 import { workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
+import { INTAKE_ACTOR } from "../model/identity";
 import type { Actor } from "../model/item";
 import type { IntakeEntry, WorkCommand } from "../store/decide";
 import { readWith } from "./settings";
@@ -14,7 +15,7 @@ export const INTAKE_TICK_MINUTES = 5;
 export function intakeActor(integration: string): Actor {
     return {
         kind: "connector",
-        harness: `intake:${integration}`,
+        harness: `${INTAKE_ACTOR}${integration}`,
         sessionId: null,
         sessionTitle: null,
         model: null,

@@ -86,7 +86,9 @@ public struct WorkSessionFace: Equatable, Sendable {
             return named(harness.isEmpty ? "Owner" : "Owner · \(harness)", kind: .owner)
         }
         guard actor.kind == "agent", let id = actor.sessionId, !id.isEmpty else {
-            return named(actor.sessionTitle ?? harness, kind: .name)
+            // "intake:meetings" is the stamp of an integration (`actorName` in src/utils/work/model/identity.ts).
+            let name = harness.hasPrefix("intake:") ? "Integration \(harness.dropFirst("intake:".count))" : harness
+            return named(actor.sessionTitle ?? name, kind: .name)
         }
         return session(harness: actor.harness, id: id, title: actor.sessionTitle, model: actor.model,
                        row: sessions.first { $0.sessionId == id }, whole: true)

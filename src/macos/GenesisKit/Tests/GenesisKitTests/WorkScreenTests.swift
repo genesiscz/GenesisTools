@@ -460,9 +460,44 @@ final class WorkScreenTests: XCTestCase {
         let value = try JSONDecoder().decode(WorkTriageValue.self, from: Data(json.utf8))
         XCTAssertEqual(value.spottedHarness, "codex")
         XCTAssertEqual(value.createdTs, "2026-12-09T10:15:00.123Z")
-        let origin = try XCTUnwrap(value.origin)
-        XCTAssertTrue(origin.tooltip.hasPrefix("Spotted by review agent in Codex, "), origin.tooltip)
-        XCTAssertNil(WorkTriageValue(ref: "w_x", group: "spotted", type: "bug", state: "spotted", title: "x").origin)
+        let spotter = try XCTUnwrap(value.spotter)
+        XCTAssertTrue(spotter.tooltip.hasPrefix("Spotted by review agent in Codex, "), spotter.tooltip)
+        XCTAssertNil(WorkTriageValue(ref: "w_x", group: "spotted", type: "bug", state: "spotted", title: "x").spotter)
+    }
+
+    /// What an integration filed says where it came from, in the words of `originText`, and names no spotter.
+    func testARowSaysWhichIntegrationFoundItAndWhere() throws {
+        let origin = #""origin":{"label":"Teams","glyph":"chat","who":{"name":"Bob Example","self":false},"#
+            + #""place":"Pier group","link":null,"at":"2026-12-31T10:00:00.000Z"}"#
+        let json = #"{"ref":"w_spot0010","group":"spotted","type":"task","state":"spotted","title":"Check the invoice","#
+            + #""spottedBy":"intake:teams","createdTs":"2026-12-31T12:00:00Z","next":[],\#(origin)}"#
+        let value = try JSONDecoder().decode(WorkTriageValue.self, from: Data(json.utf8))
+        XCTAssertEqual(value.origin?.words, "from Bob Example in Teams · Pier group")
+        XCTAssertNil(value.spotter?.by)
+
+        let meeting = WorkOriginValue(label: "Meetings", glyph: "meeting", place: "Harbor sync", at: "2026-12-31T10:00:00Z")
+        XCTAssertEqual(meeting.words, "Meetings · Harbor sync")
+        let own = WorkOriginValue(label: "Teams", glyph: "chat", who: .init(name: "Alice Example", isSelf: true),
+                                  place: "Crew chat", at: "2026-12-31T10:00:00Z")
+        XCTAssertEqual(own.words, "you said it in Crew chat")
+
+        let snapshot = WorkSnapshotValue(project: "App", containers: [], triage: [value])
+        let suite = "genesiskit-tests-work-source-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = WorkOutlinePreferences(store: defaults)
+        preferences.dragToMove = false
+        for oneLine in [false, true] {
+            preferences.oneLineRows = oneLine
+            let list = WorkItemsView(snapshot: snapshot, projection: WorkItemsProjection(snapshot: snapshot),
+                                     filter: .default, selection: nil, pending: [],
+                                     outlinePreferences: preferences, select: { _ in },
+                                     toggleExpansion: { _, _ in }, showMore: {}, clearFilters: {}, retryIndex: {},
+                                     perform: { _ in true })
+            let drawn = try render(list.frame(width: 900, alignment: .topLeading), name: "work-row-source-\(oneLine)")
+            XCTAssertTrue(drawn.contains("Pier group"), "one line \(oneLine):\n\(drawn)")
+            XCTAssertFalse(drawn.contains("intake"), "the stamp never shows:\n\(drawn)")
+        }
     }
 
     /// The create sheet's fields become one `work.add`; the new item opens, and a refusal keeps the store's words.

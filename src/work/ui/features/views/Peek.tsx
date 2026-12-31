@@ -8,6 +8,7 @@
 import { InlineError } from "@app/work/ui/components/Failure";
 import { ItemLink } from "@app/work/ui/components/ItemLink";
 import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
+import { OriginLine } from "@app/work/ui/components/OriginLine";
 import { PairedWords } from "@app/work/ui/components/PairingLink";
 import { TimeCell } from "@app/work/ui/components/TimeCell";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
@@ -137,6 +138,7 @@ export function PeekCard({ itemRef, onOpen }: { itemRef: string; onOpen: (ref: s
                 </span>
             </div>
             <p className="m-0 font-medium leading-5 text-foreground">{item.title}</p>
+            <OriginLine origin={item.fields.origin} link age className="text-xs" />
             {(item.worker !== undefined || assignee !== undefined) && (
                 <p className="m-0 flex min-w-0 items-center gap-1 text-xs text-muted-foreground" data-peek-who="">
                     {item.worker !== undefined ? "Claimed by" : "Given to"}

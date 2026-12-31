@@ -3,9 +3,11 @@
  * shape and the worker. It wears the kit's card surface. The card is the one focusable node: Space lifts it, Enter and
  * a click open its detail.
  */
+
 import { openInNewTab } from "@app/work/ui/components/ItemLink";
 import { ItemPath } from "@app/work/ui/components/ItemPath";
 import { LabelIcon } from "@app/work/ui/components/LabelChip";
+import { OriginLine } from "@app/work/ui/components/OriginLine";
 import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { TimeCell } from "@app/work/ui/components/TimeCell";
@@ -95,6 +97,7 @@ function CardLines({ card, fields, time }: BoardCardFaceProps) {
                     </span>
                 )}
                 {path.length > 0 && <ItemPath steps={path} className={styles.path} />}
+                <OriginLine origin={node.origin} className={styles.origin} />
                 {tags.slice(0, CARD_TAGS).map((tag) => (
                     <span key={tag} className={cn("kit-label", styles.tag)} title={tag}>
                         <TagDot name={tag} />

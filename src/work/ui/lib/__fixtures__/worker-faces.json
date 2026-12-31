@@ -1000,6 +1000,62 @@
                 "lastAt": null
             },
             "tooltip": "github"
+        },
+        {
+            "name": "an integration's stamp",
+            "who": {
+                "sessionId": null,
+                "sessionTitle": null,
+                "model": null,
+                "kind": "connector",
+                "harness": "intake:meetings"
+            },
+            "sessions": [
+                {
+                    "sessionId": "a1b2c3d4-1111-4111-8111-111111111111",
+                    "harness": "claude-code",
+                    "harnessLabel": "Claude Code",
+                    "title": "Fix the login form",
+                    "project": "Orchard",
+                    "model": "opus",
+                    "lastAt": "2026-12-09T16:48:00.000Z",
+                    "live": true,
+                    "items": 3,
+                    "projects": [
+                        "Orchard"
+                    ]
+                },
+                {
+                    "sessionId": "b2c3d4e5-2222-4222-8222-222222222222",
+                    "harness": "codex",
+                    "harnessLabel": "Codex",
+                    "title": null,
+                    "project": "Orchard",
+                    "model": "gpt-5",
+                    "lastAt": "2026-12-01T08:05:00.000Z",
+                    "live": false,
+                    "items": 1,
+                    "projects": [
+                        "Orchard",
+                        "Garden"
+                    ]
+                }
+            ],
+            "face": {
+                "kind": "name",
+                "text": "Integration meetings",
+                "label": "Integration meetings",
+                "harness": null,
+                "harnessLabel": null,
+                "shortId": null,
+                "sessionId": null,
+                "title": null,
+                "model": null,
+                "project": null,
+                "live": null,
+                "lastAt": null
+            },
+            "tooltip": "Integration meetings"
         }
     ]
 }

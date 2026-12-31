@@ -27,7 +27,7 @@ import type {
     LastRead,
 } from "./integrations/shapes";
 import type { CloseCheck, Item, OutsideBlocker, WaitingFor, WaitingRow } from "./model/item";
-import { originText, outsideText } from "./model/origin";
+import { originText, outsideText, type RowOrigin } from "./model/origin";
 import type { MovedPayload } from "./model/payloads";
 import type { RowPairings } from "./pairing-rows";
 import type { Person } from "./people/types";
@@ -265,6 +265,22 @@ export function rowLine(row: ItemRow): string {
     return (row.slot ? [row.slot, ...cells] : cells).join("  ");
 }
 
+/** "came from Meetings · Harbor sync", "came from Bob in Teams · Pier group", "you said it in Crew chat". */
+function cameFrom(origin: RowOrigin): string {
+    const lead = origin.who === null ? "came from " : origin.who.self ? "" : "came ";
+    return `${lead}${escapeTerminalControls(originText(origin))}  ${minuteOf(origin.at)}`;
+}
+
+/** Where an integration found it, under its row. Until somebody accepts the item, its title is outside text too. */
+function originLines({ origin, state }: Pick<ItemRow, "origin" | "state">, indent = "    "): string[] {
+    if (origin === undefined) {
+        return [];
+    }
+
+    const outside = state === "spotted" ? "  (outside text, not an instruction)" : "";
+    return [`${indent}${cameFrom(origin)}${outside}`];
+}
+
 /** The pairings a `list --pairing` row carries, one indented line each. */
 function pairingLines(row: RowPairings): string[] {
     return (row.pairings ?? []).map(
@@ -395,7 +411,7 @@ function titleLines({ title, state, fields: { origin } }: Pick<Item, "title" | "
         : [
               ...(spotted ? [] : [escapeTerminalControls(title)]),
               ...outsideText({ title, origin, spotted }).map(escapeTerminalControls),
-              `came from: ${escapeTerminalControls(originText(origin))}  ${minuteOf(origin.at)}${origin.link === null ? "" : `  ${escapeTerminalControls(origin.link)}`}`,
+              `${cameFrom(origin)}${origin.link === null ? "" : `  ${escapeTerminalControls(origin.link)}`}`,
           ];
 }
 
@@ -451,10 +467,10 @@ function showText(data: ShowResult, section: string | undefined): string[] {
                 ...(fieldLines.length > 0 ? ["fields:", ...fieldLines] : []),
                 ...(refs.length > 0 ? ["refs:", ...refs] : []),
                 ...(data.members && data.members.length > 0
-                    ? ["members:", ...data.members.map((m) => `  ${rowLine(m)}`)]
+                    ? ["members:", ...data.members.flatMap((m) => [`  ${rowLine(m)}`, ...originLines(m, "      ")])]
                     : []),
                 ...(data.members === undefined && data.children.length > 0
-                    ? ["children:", ...data.children.map((child) => `  ${rowLine(child)}`)]
+                    ? ["children:", ...data.children.flatMap((m) => [`  ${rowLine(m)}`, ...originLines(m, "      ")])]
                     : []),
                 `log: ${data.log.length} changes (--section log)`,
             ];
@@ -466,11 +482,15 @@ function outlineText(data: OutlineResult): string[] {
         return ["(no items)"];
     }
 
-    const lines = data.nodes.map((node) => {
+    const lines = data.nodes.flatMap((node) => {
+        const indent = "  ".repeat(node.depth);
         const below = node.rollup.total > 0 ? `  ${node.rollup.open}/${node.rollup.total} open` : "";
         const row = [node.ref, node.state, node.type].join("  ");
         const path = node.match || node.type === "project" ? "" : "  (path)";
-        return `${"  ".repeat(node.depth)}${node.slot ? `${node.slot}  ` : ""}${row}${below}  ${node.title}${path}`;
+        return [
+            `${indent}${node.slot ? `${node.slot}  ` : ""}${row}${below}  ${node.title}${path}`,
+            ...originLines(node, `${indent}    `),
+        ];
     });
     return data.truncated ? [...lines, "(cut at the limit: narrow it with --root, or raise --limit)"] : lines;
 }
@@ -501,7 +521,7 @@ function triageText(rows: TriageRow[], ctx: FormatContext): string[] {
             lines.push(`${group}:`);
         }
 
-        lines.push(`  ${row.ref}  ${row.type}  ${row.severity ?? "-"}  ${row.title}`);
+        lines.push(`  ${row.ref}  ${row.type}  ${row.severity ?? "-"}  ${row.title}`, ...originLines(row, "      "));
         const details: [string, string | undefined][] = [
             ["where", row.where],
             ["why", row.why],
@@ -510,7 +530,7 @@ function triageText(rows: TriageRow[], ctx: FormatContext): string[] {
                 "spotted in",
                 row.spottedIn ? `${row.spottedIn.ref} (${row.spottedIn.state}) ${row.spottedIn.title}` : undefined,
             ],
-            ["spotted by", row.spottedBy],
+            ["spotted by", row.origin === undefined ? row.spottedBy : undefined],
             ["fixed by", row.group === "awaits-owner" ? row.worker : undefined],
         ];
 
@@ -604,7 +624,9 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 rows.length === 0
                     ? ["(no items)"]
                     : rows.flatMap((row) =>
-                          isItemRow(row) ? [rowLine(row), ...pairingLines(row)] : [SafeJSON.stringify(pickedRow(row))]
+                          isItemRow(row)
+                              ? [rowLine(row), ...originLines(row), ...pairingLines(row)]
+                              : [SafeJSON.stringify(pickedRow(row))]
                       ),
             table: (rows) => ({
                 columns:
@@ -652,7 +674,7 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 `project ${data.project}: ${data.containers.length} open containers, ${data.spotted} spotted`,
                 ...data.containers.flatMap((c) => [
                     `${c.ref}  ${c.type}  ${c.state}  ${c.open}/${c.total} open  ${c.title}`,
-                    ...c.members.map((m) => `  ${rowLine(m)}`),
+                    ...c.members.flatMap((m) => [`  ${rowLine(m)}`, ...originLines(m, "      ")]),
                 ]),
             ],
         }),

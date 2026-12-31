@@ -354,7 +354,9 @@ export function AgentChips({ node }: { node: OutlineNode }) {
     }
 
     const pointer = node.pointer === undefined ? undefined : pointerWords(node.pointer);
-    const maker = node.state === "spotted" && node.maker !== undefined ? faces.get(node.maker) : undefined;
+    // The source line after the title already says which integration found it.
+    const spotted = node.state === "spotted" && node.origin === undefined;
+    const maker = spotted && node.maker !== undefined ? faces.get(node.maker) : undefined;
     const spotter = maker === undefined ? undefined : (maker.title ?? maker.label);
 
     if (pointer === undefined && spotter === undefined) {

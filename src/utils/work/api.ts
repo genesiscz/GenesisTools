@@ -1088,7 +1088,8 @@ export const workMethods = {
             since: z.iso
                 .date()
                 .optional()
-                .describe("read again from this day (YYYY-MM-DD); what is filed already makes nothing"),
+                .describe("read again from this day (YYYY-MM-DD); what is filed already makes nothing")
+                .meta({ examples: ["2026-12-01"] }),
             force: z.boolean().optional().describe("read now, also when it is not due"),
         }),
         result: intakeRunResultSchema,

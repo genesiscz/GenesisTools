@@ -589,7 +589,18 @@ function strip<T extends Record<string, unknown>>(value: T): T {
 const FAMILY_COLUMNS = ["parent", "children"];
 const ITEM_COLUMNS = ["rank", "due", "tags", "updated", "created", "waiting"];
 /** The row of `list --order updated` without `--fields`: the plain row and when the item changed last. */
-const UPDATED_LIST_COLUMNS = ["ref", "state", "type", "severity", "worker", "title", "project", "slot", "updated"];
+const UPDATED_LIST_COLUMNS = [
+    "ref",
+    "state",
+    "type",
+    "severity",
+    "worker",
+    "title",
+    "project",
+    "slot",
+    "origin",
+    "updated",
+];
 
 /**
  * The worker filter of list and outline. "me" is this session. An owner at the hub or the widget has no session, so

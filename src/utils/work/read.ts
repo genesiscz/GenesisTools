@@ -7,6 +7,7 @@ import type { Change } from "./model/change";
 import { identityOf } from "./model/identity";
 import type { Item, ItemId, Pointer, Reference, WorkerStamp } from "./model/item";
 import { asItemId, stampOf } from "./model/item";
+import { type RowOrigin, rowOriginOf } from "./model/origin";
 import type { ItemState, ItemType, Severity, TriageGroup } from "./model/vocab";
 import { isOpenState } from "./model/vocab";
 import { type ItemRepository, repositoryOf } from "./repository";
@@ -430,6 +431,8 @@ export interface TriageRow {
     worker?: string;
     /** The ticked and all task lines of its acceptance text, so the line says "2/3" before a confirm. */
     checks?: ChecklistCount;
+    /** Where an integration found it. */
+    origin?: RowOrigin;
     next: NextAction[];
 }
 
@@ -555,6 +558,7 @@ export async function triage(db: Database, project: string | undefined, alive: L
             createdTs: item.createdTs,
             ...(worker !== null ? { worker: workerLabel(worker) } : {}),
             ...(checks !== undefined ? { checks } : {}),
+            ...(item.fields.origin !== undefined ? { origin: rowOriginOf(item.fields.origin) } : {}),
             next: triageNext(item, group),
         });
     }

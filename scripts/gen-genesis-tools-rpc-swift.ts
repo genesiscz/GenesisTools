@@ -44,6 +44,11 @@ const optional = (type: string): string => (type.endsWith("?") ? type : `${type}
  * "git-state" becomes `gitState`, and its CodingKeys case keeps the wire name as its raw value.
  */
 export function swiftFieldName(key: string): string {
+    // self.`self` reads the object itself, so this one word is legal in backticks and still not a usable name.
+    if (key === "self") {
+        return "isSelf";
+    }
+
     if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
         return key;
     }
