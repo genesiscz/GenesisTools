@@ -49,6 +49,8 @@ export const NOTIFY_ACTIONS = [
     // Reminders (w_q6oyrv10, w_uaw57n2p), appended after triggered for the same reason.
     "due",
     "wait-nudge",
+    // A new critical item that somebody else found: told apart from the other finds, so it can have a level of its own.
+    "urgent",
 ] as const;
 export type NotifyAction = (typeof NOTIFY_ACTIONS)[number];
 export const NOTIFY_LEVELS = ["off", "list", "inbox", "banner"] as const;
@@ -128,6 +130,7 @@ export const reminderSettingsSchema = z.object({
                 .optional(),
         })
         .optional(),
+    calls: z.object({ hold: z.boolean().optional() }).optional(),
 });
 
 export const workConfigFileSchema = z.object({

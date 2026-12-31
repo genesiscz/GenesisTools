@@ -2,6 +2,7 @@ import { isAbsolute, resolve } from "node:path";
 import { callerCwd } from "@genesiscz/utils/agent/runtime";
 import type { SourceMessage } from "@genesiscz/utils/agent/source-anchor";
 import type { ImageAttachmentInput } from "@genesiscz/utils/image/attachments";
+import type { NotificationAction } from "@genesiscz/utils/macos/notifications";
 import { type RecordDeps, recordAnswer } from "./record";
 import type { QaRef, QaSource, RecordResult } from "./types";
 
@@ -63,6 +64,8 @@ export interface InboxMessageInput {
     source: QaSource;
     /** False stores the unread card without the notification banner or the sound. Default true. */
     interrupt?: boolean;
+    /** Buttons on the notification banner. */
+    actions?: NotificationAction[];
 }
 
 /**
@@ -95,6 +98,7 @@ export async function sendInboxMessage(input: InboxMessageInput, deps: RecordDep
             agentLabel: input.agentLabel,
             source: input.source,
             interrupt: input.interrupt,
+            actions: input.actions,
         },
         deps
     );

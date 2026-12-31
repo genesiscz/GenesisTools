@@ -12,6 +12,7 @@ public enum WorkMachineSetting: String, CaseIterable, Sendable, Hashable {
     case dueHour = "reminders.due.hour"
     case waitEnabled = "reminders.wait.enabled"
     case waitAfterDays = "reminders.wait.afterDays"
+    case callsHold = "reminders.calls.hold"
 
     /// The web's words for it in an undo line (src/work/ui/lib/hooks.ts, MACHINE_SETTING_WORDS).
     public var words: String {
@@ -23,6 +24,7 @@ public enum WorkMachineSetting: String, CaseIterable, Sendable, Hashable {
         case .dueHour: return "the hour of the due-day reminder"
         case .waitEnabled: return "the old-wait nudge"
         case .waitAfterDays: return "the days before a wait nudge"
+        case .callsHold: return "whether a banner waits for the end of a call"
         }
     }
 
@@ -32,7 +34,7 @@ public enum WorkMachineSetting: String, CaseIterable, Sendable, Hashable {
         case .everyMinutes, .batteryEveryMinutes: return 5...1440
         case .dueHour: return 0...23
         case .waitAfterDays: return 1...365
-        case .onBattery, .dueEnabled, .waitEnabled: return nil
+        case .onBattery, .dueEnabled, .waitEnabled, .callsHold: return nil
         }
     }
 }
@@ -77,10 +79,16 @@ public struct WorkMachineSettings: Equatable, Sendable, Decodable {
         public var afterDays: Int
         public init(enabled: Bool, afterDays: Int) { self.enabled = enabled; self.afterDays = afterDays }
     }
+    public struct Calls: Equatable, Sendable, Decodable {
+        public var hold: Bool
+        public init(hold: Bool) { self.hold = hold }
+    }
     public struct Reminders: Equatable, Sendable, Decodable {
         public var due: Due
         public var wait: Wait
-        public init(due: Due, wait: Wait) { self.due = due; self.wait = wait }
+        /// Nil from a service that is older than the setting; its row is then not there.
+        public var calls: Calls?
+        public init(due: Due, wait: Wait, calls: Calls? = nil) { self.due = due; self.wait = wait; self.calls = calls }
     }
 
     public var settings: Triggers
@@ -101,6 +109,7 @@ public struct WorkMachineSettings: Equatable, Sendable, Decodable {
         case .dueHour: return .number(reminders.due.hour)
         case .waitEnabled: return .flag(reminders.wait.enabled)
         case .waitAfterDays: return .number(reminders.wait.afterDays)
+        case .callsHold: return .flag(reminders.calls?.hold ?? true)
         }
     }
 
@@ -116,6 +125,7 @@ public struct WorkMachineSettings: Equatable, Sendable, Decodable {
         case let (.dueHour, .number(hour)): next.reminders.due.hour = hour
         case let (.waitEnabled, .flag(on)): next.reminders.wait.enabled = on
         case let (.waitAfterDays, .number(days)): next.reminders.wait.afterDays = days
+        case let (.callsHold, .flag(on)): next.reminders.calls = Calls(hold: on)
         default: break
         }
         return next
@@ -190,6 +200,12 @@ enum WorkMachineWords {
         wait.enabled
             ? "A wait open for \(Plural.count(wait.afterDays, "day")) gets one notice; a snooze never does. The Old wait column above says where it goes."
             : "Off. No notice for a wait, however old."
+    }
+
+    static func calls(_ calls: WorkMachineSettings.Calls) -> String {
+        calls.hold
+            ? "A banner that comes while you are in a call waits for the end of it; its line is in the inbox at once."
+            : "Off. A banner comes during a call too."
     }
 
     static func battery(_ settings: WorkMachineSettings.Triggers) -> String {
@@ -315,6 +331,11 @@ struct WorkMachineSettingsView: View {
                 number(.waitAfterDays, title: "Days before a wait gets its nudge", value: machine.reminders.wait.afterDays,
                        unit: "day")
                 toggle(.waitEnabled, title: "Old-wait nudge", isOn: machine.reminders.wait.enabled)
+            }
+            if let calls = machine.reminders.calls {
+                row("During a call", detail: WorkMachineWords.calls(calls), identifier: "work-machine-calls") {
+                    toggle(.callsHold, title: "Hold banners during a call", isOn: calls.hold)
+                }
             }
             row("How often on power", detail: WorkMachineWords.power, identifier: "work-machine-power") {
                 number(.everyMinutes, title: "Minutes between forge checks on power", value: machine.settings.everyMinutes,

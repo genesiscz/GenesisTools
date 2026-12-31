@@ -388,8 +388,8 @@ tools work config set machine.triggers.batteryEveryMinutes 30    # the slow cade
 The dashboard's settings and every door write these machine settings with the method `machineSet {path, value}`
 (`tools work machine-set reminders.due.hour 8`): `path` is one of `triggers.everyMinutes`, `triggers.onBattery`,
 `triggers.batteryEveryMinutes`, `reminders.due.enabled`, `reminders.due.hour`, `reminders.wait.enabled`,
-`reminders.wait.afterDays`, and `null` removes the key so the default applies. `config set machine.<path>` goes
-through the same writer, so the bounds are the same (`CONFIG_REFUSED` and nothing written). The reply's `from` is the
+`reminders.wait.afterDays`, `reminders.calls.hold`, and `null` removes the key so the default applies. `config set
+machine.<path>` goes through the same writer, so the bounds are the same (`CONFIG_REFUSED` and nothing written). The reply's `from` is the
 value before (`null`: the default applied), and `machineSet` with it undoes the write.
 
 **Reminders.** The same pass tells the inbox about due days: on an open item's due day and again on the day after,
@@ -406,6 +406,17 @@ tools work config set machine.reminders.due.hour 8               # the first hou
 tools work config set machine.reminders.wait.afterDays 14        # nudge a wait after 14 days (default 7, 1 to 365)
 tools work config set machine.reminders.wait.enabled false       # no wait nudges on this Mac (default true)
 tools work list --waiting-for any --waiting-days 7               # the waits older than a week
+```
+
+**A new critical item.** An item that an agent or an integration spots with the severity `critical` is the notify action
+`urgent`, with the default level `banner`. The banner has a button that opens the source, when the item came from
+outside, and one that snoozes the item until 09:00 the next day. A banner of any action that comes while a call runs on
+this Mac waits: its line is in the inbox at once without a sound, and one banner names what waited, at the first pass
+after the call (the daemon task runs one every 5 minutes). A look that cannot see whether a call runs holds nothing.
+
+```bash
+tools work config set machine.reminders.calls.hold false          # banners come during a call too (default true)
+tools work config set global.rules.notify.*.urgent '"inbox"'      # a new critical item is a quiet line (default banner)
 ```
 
 On battery only a forge check slows down or stops; a day is checked as on power. `tools work triggers` prints each armed trigger with its last

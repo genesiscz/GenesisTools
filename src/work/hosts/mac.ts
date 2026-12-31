@@ -6,6 +6,7 @@ import { MAC_HOST_FACTS } from "@genesiscz/utils/work/hosting/needs";
 import { runNotifyOnce } from "@genesiscz/utils/work/notify";
 import { type LoadProjectRules, projectRuleLoader } from "@genesiscz/utils/work/rules/load";
 import { legacyHandoffs, sessionDelivery, t3Lineage } from "../adapters";
+import { bannersWait } from "../adapters/calls";
 import { contextHere } from "../adapters/context";
 import { inboxLine } from "../adapters/notify";
 import { connectorPort, syncNeededAfter } from "../connectors";
@@ -46,7 +47,12 @@ export function macHost(): StoreHost {
         context: async (input) => (await contextHere(input)).report,
         afterWrite: async (ask) => {
             try {
-                await runNotifyOnce({ db: ask.db, loadRules: ask.loadRules, inbox: inboxLine });
+                await runNotifyOnce({
+                    db: ask.db,
+                    loadRules: ask.loadRules,
+                    inbox: inboxLine,
+                    inCall: bannersWait,
+                });
             } catch (error) {
                 log.warn({ err: error }, "work notify: the pass failed; the next write runs it again");
             }

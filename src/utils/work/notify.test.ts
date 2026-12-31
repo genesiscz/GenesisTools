@@ -3,11 +3,13 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { writeLocalRepoConfig } from "@genesiscz/utils/git/repo-config";
 import { TestRepo } from "@genesiscz/utils/git/test-repo";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { workHandlers } from "./handlers";
-import type { Actor } from "./model/item";
+import { type Actor, asItemId } from "./model/item";
 import { NOTICES_KEY } from "./notices";
 import { defaultNotify, type NotifyDeps, type NotifyLine, resolveNotify, runNotifyOnce } from "./notify";
+import { holdBanner, tellHeld } from "./notify-hold";
 import { type LoadProjectRules, loadWorkRules, projectRuleLoader, setWorkConfigValue } from "./rules/load";
 import { type WorkContext, write } from "./service";
 import { openWorkDb } from "./store/db";
@@ -132,6 +134,102 @@ describe("the notifier (P8 decision 3)", () => {
         expect(defaultNotify({ type: "task", action: "reopen-undelivered", severity: "high" })).toBe("inbox");
         expect(defaultNotify({ type: "task", action: "reopen-undelivered", severity: "low" })).toBe("list");
         expect(defaultNotify({ type: "task", action: "finished" })).toBe("list");
+    });
+
+    test("a new critical item of somebody else is a banner; the owner's own is not", async () => {
+        const lines: NotifyLine[] = [];
+        const deps = { db, loadRules, inbox: async (line: NotifyLine) => void lines.push(line) };
+        await runNotifyOnce(deps);
+        const agent = ctx("s1");
+        const byOwner = { ...agent, actor: { ...agent.actor, kind: "owner" as const, sessionId: null } };
+        await write(agent, { verb: "spot", title: "the shop is down", type: "bug", severity: "critical", fields: {} });
+        await write(ctx("s1"), { verb: "spot", title: "a slow page", type: "bug", severity: "high", fields: {} });
+        await write(byOwner, {
+            verb: "spot",
+            title: "seen by the owner",
+            type: "bug",
+            severity: "critical",
+            fields: {},
+        });
+        await runNotifyOnce(deps);
+        expect(lines.map((line) => [line.action, line.level, line.text.split("\n")[0]])).toEqual([
+            ["urgent", "banner", "the shop is down"],
+        ]);
+    });
+
+    test("a call holds the banner: a quiet line at once, one banner for all of it after the call, and never a second", async () => {
+        const lines: NotifyLine[] = [];
+        const call = { runs: true, looks: 0 };
+        const deps: NotifyDeps = {
+            db,
+            loadRules,
+            inbox: async (line) => void lines.push(line),
+            inCall: async () => {
+                call.looks++;
+                return call.runs;
+            },
+        };
+        const told = () => lines.splice(0).map((line) => [line.action, line.level, line.text]);
+        const later = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+        const spot = (title: string) =>
+            write(ctx("s1"), { verb: "spot", title, type: "bug", severity: "critical", fields: {} });
+        await runNotifyOnce(deps);
+        expect(call.looks).toBe(0);
+        await spot("first");
+        await spot("second");
+        await runNotifyOnce(deps);
+        expect(told().map(([action, level]) => [action, level])).toEqual([
+            ["urgent", "inbox"],
+            ["urgent", "inbox"],
+        ]);
+
+        // A minute has to pass before the next look, whatever writes the store.
+        call.looks = 0;
+        await tellHeld(deps);
+        expect(call.looks).toBe(0);
+        await tellHeld(deps, later(2));
+        expect([call.looks, lines]).toEqual([1, []]);
+
+        call.runs = false;
+        await tellHeld(deps, later(4));
+        const [banner] = told();
+        expect(banner?.slice(0, 2)).toEqual(["held-many", "banner"]);
+        expect(String(banner?.[2]).split("\n")).toHaveLength(2);
+        await tellHeld(deps, later(6));
+        expect(lines).toEqual([]);
+    });
+
+    test("one held item keeps the button that opens its source, and a quiet line never asks for a call", async () => {
+        const lines: NotifyLine[] = [];
+        const deps: NotifyDeps = {
+            db,
+            loadRules,
+            inbox: async (line) => void lines.push(line),
+            inCall: () => Promise.reject(new Error("asked for a quiet line")),
+        };
+        await runNotifyOnce(deps);
+        await write(ctx("s1"), { verb: "spot", title: "live bug", type: "bug", fields: { production: true } });
+        await runNotifyOnce(deps);
+        expect(lines.splice(0)).toMatchObject([{ action: "spotted", level: "inbox" }]);
+
+        const link = "https://example.com/acme/web/issues/7";
+        const made = await write(ctx("s1"), {
+            verb: "spot",
+            title: "alone",
+            type: "bug",
+            severity: "critical",
+            fields: {},
+        });
+        const { id } = made.ok ? made.data.items[0] : { id: asItemId("") };
+        db.run("UPDATE items SET fields = json_set(fields, '$.origin', json(?)) WHERE id = ?", [
+            SafeJSON.stringify({ label: "GitHub", link }, { strict: true }),
+            id,
+        ]);
+        holdBanner(db, { id }, new Date(0));
+        await tellHeld({ ...deps, inCall: async () => false });
+        expect(lines).toMatchObject([
+            { action: "held", level: "banner", item: id, text: "alone", source: { label: "GitHub", link } },
+        ]);
     });
 
     test("the strongest layer that names a level decides, a severity floor falls through, the surface key is last", () => {

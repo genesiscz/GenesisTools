@@ -422,4 +422,12 @@ export const WORK_MIGRATIONS: Migration[] = [
             db.run("CREATE INDEX outbox_asked ON outbox (ts) WHERE state = 'asked'");
         },
     },
+    {
+        id: "2027-01-work-held-banners",
+        description: "notify: the banners that wait for the end of a call",
+        apply(db) {
+            // Run state of this Mac, like intake_state: not journaled.
+            db.run("CREATE TABLE held_banners (item TEXT PRIMARY KEY, looked_ts TEXT NOT NULL)");
+        },
+    },
 ];

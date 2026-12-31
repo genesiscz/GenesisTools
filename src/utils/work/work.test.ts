@@ -1051,6 +1051,7 @@ describe("triggers (P3)", () => {
         expect((await read()).reminders).toEqual({
             due: { enabled: true, hour: 9 },
             wait: { enabled: true, afterDays: 7 },
+            calls: { hold: true },
         });
 
         expect(await set({ path: "reminders.due.hour", value: 8 })).toMatchObject({
@@ -1062,7 +1063,11 @@ describe("triggers (P3)", () => {
         await set({ path: "triggers.onBattery", value: "skip" });
         await set({ path: "triggers.everyMinutes", value: 15 });
         const written = await read();
-        expect(written.reminders).toEqual({ due: { enabled: false, hour: 8 }, wait: { enabled: true, afterDays: 14 } });
+        expect(written.reminders).toEqual({
+            due: { enabled: false, hour: 8 },
+            wait: { enabled: true, afterDays: 14 },
+            calls: { hold: true },
+        });
         expect(written.settings).toMatchObject({ everyMinutes: 15, onBattery: "skip" });
 
         // The reply's from undoes a write; null (a key that was absent) brings the default back.

@@ -14813,6 +14813,7 @@ public enum WorkConfigResultOption0ValueDataRowsItemNotifyItemAction: String, Co
     case value11 = "triggered"
     case value12 = "due"
     case value13 = "wait-nudge"
+    case value14 = "urgent"
 }
 
 public enum WorkConfigResultOption0ValueDataRowsItemNotifyItemResolvedLevel: String, Codable, Sendable {
@@ -15483,7 +15484,8 @@ public enum WorkConfigSetParamsNotifyAction: String, Codable, Sendable {
     case value11 = "triggered"
     case value12 = "due"
     case value13 = "wait-nudge"
-    case value14 = "*"
+    case value14 = "urgent"
+    case value15 = "*"
 }
 
 public enum WorkConfigSetParamsNotifyLevel: String, Codable, Sendable {
@@ -15548,6 +15550,7 @@ public enum WorkConfigSetParamsRestoreItemAction: String, Codable, Sendable {
     case value11 = "triggered"
     case value12 = "due"
     case value13 = "wait-nudge"
+    case value14 = "urgent"
 }
 
 public enum WorkConfigSetParamsRestoreItemFromOption0: String, Codable, Sendable {
@@ -15797,6 +15800,7 @@ public enum WorkConfigSetResultOption0ValueDataChangedItemAction: String, Codabl
     case value11 = "triggered"
     case value12 = "due"
     case value13 = "wait-nudge"
+    case value14 = "urgent"
 }
 
 public enum WorkConfigSetResultOption0ValueDataChangedItemFromOption0: String, Codable, Sendable {
@@ -31891,23 +31895,43 @@ public struct WorkTriggersResultOption0ValueDataRemindersWait: Codable, Sendable
     }
 }
 
+public struct WorkTriggersResultOption0ValueDataRemindersCalls: Codable, Sendable {
+    public var `hold`: Bool
+    public init(`hold`: Bool) {
+        self.`hold` = `hold`
+    }
+    private enum CodingKeys: String, CodingKey { case `hold` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`hold` = try box.decode(Bool.self, forKey: .`hold`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`hold`, forKey: .`hold`)
+    }
+}
+
 public struct WorkTriggersResultOption0ValueDataReminders: Codable, Sendable {
     public var `due`: WorkTriggersResultOption0ValueDataRemindersDue
     public var `wait`: WorkTriggersResultOption0ValueDataRemindersWait
-    public init(`due`: WorkTriggersResultOption0ValueDataRemindersDue, `wait`: WorkTriggersResultOption0ValueDataRemindersWait) {
+    public var `calls`: WorkTriggersResultOption0ValueDataRemindersCalls
+    public init(`due`: WorkTriggersResultOption0ValueDataRemindersDue, `wait`: WorkTriggersResultOption0ValueDataRemindersWait, `calls`: WorkTriggersResultOption0ValueDataRemindersCalls) {
         self.`due` = `due`
         self.`wait` = `wait`
+        self.`calls` = `calls`
     }
-    private enum CodingKeys: String, CodingKey { case `due`; case `wait` }
+    private enum CodingKeys: String, CodingKey { case `due`; case `wait`; case `calls` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`due` = try box.decode(WorkTriggersResultOption0ValueDataRemindersDue.self, forKey: .`due`)
         self.`wait` = try box.decode(WorkTriggersResultOption0ValueDataRemindersWait.self, forKey: .`wait`)
+        self.`calls` = try box.decode(WorkTriggersResultOption0ValueDataRemindersCalls.self, forKey: .`calls`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`due`, forKey: .`due`)
         try box.encode(`wait`, forKey: .`wait`)
+        try box.encode(`calls`, forKey: .`calls`)
     }
 }
 
@@ -39766,10 +39790,11 @@ public enum WorkMachineSetParamsPath: String, Codable, Sendable {
     case value4 = "reminders.due.hour"
     case value5 = "reminders.wait.enabled"
     case value6 = "reminders.wait.afterDays"
-    case value7 = "links.paths.note"
-    case value8 = "links.paths.code"
-    case value9 = "links.paths.folder"
-    case value10 = "links.paths.file"
+    case value7 = "reminders.calls.hold"
+    case value8 = "links.paths.note"
+    case value9 = "links.paths.code"
+    case value10 = "links.paths.folder"
+    case value11 = "links.paths.file"
 }
 
 public enum WorkMachineSetParamsValue: Codable, Sendable {
@@ -39864,10 +39889,11 @@ public enum WorkMachineSetResultOption0ValueDataPath: String, Codable, Sendable 
     case value4 = "reminders.due.hour"
     case value5 = "reminders.wait.enabled"
     case value6 = "reminders.wait.afterDays"
-    case value7 = "links.paths.note"
-    case value8 = "links.paths.code"
-    case value9 = "links.paths.folder"
-    case value10 = "links.paths.file"
+    case value7 = "reminders.calls.hold"
+    case value8 = "links.paths.note"
+    case value9 = "links.paths.code"
+    case value10 = "links.paths.folder"
+    case value11 = "links.paths.file"
 }
 
 public enum WorkMachineSetResultOption0ValueDataFrom: Codable, Sendable {

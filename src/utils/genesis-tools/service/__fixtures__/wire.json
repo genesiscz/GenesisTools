@@ -17391,6 +17391,9 @@
             "wait": {
               "enabled": true,
               "afterDays": -9007199254740991
+            },
+            "calls": {
+              "hold": true
             }
           }
         },
@@ -17474,6 +17477,9 @@
             "wait": {
               "enabled": true,
               "afterDays": -9007199254740991
+            },
+            "calls": {
+              "hold": true
             }
           }
         },
@@ -17592,6 +17598,9 @@
             "wait": {
               "enabled": true,
               "afterDays": -9007199254740991
+            },
+            "calls": {
+              "hold": true
             }
           }
         },

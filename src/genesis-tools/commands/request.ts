@@ -38,7 +38,7 @@ async function showRequestWindow(
     // A yes sends its text at once. Without this the next pass of the intake sends it.
     if (request.id.startsWith(OUTBOX_REQUEST) && (result.status === "done" || result.status === "declined")) {
         refuseHostEffectInTest("outbox run", "Answer the request in the journal in tests.");
-        spawnToolDetached(["work", "outbox-run"], { reparent: true });
+        spawnToolDetached(["work", "outbox-run", "--store", "local"], { reparent: true });
     }
 
     // Only the presenter of this fresh click follows through. Reading or opening an old receipt has no effects.
