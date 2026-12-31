@@ -386,4 +386,19 @@ export const WORK_MIGRATIONS: Migration[] = [
             )`);
         },
     },
+    {
+        id: "2027-01-work-routine-runs",
+        description: "routines: one row for each telling, so a day is told once",
+        apply(db) {
+            // Run state of this Mac, like intake_state: not journaled.
+            db.run(`CREATE TABLE routine_runs (
+                key TEXT PRIMARY KEY,
+                routine TEXT NOT NULL,
+                ts TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                problem TEXT
+            )`);
+            db.run("CREATE INDEX routine_runs_last ON routine_runs (routine, ts)");
+        },
+    },
 ];

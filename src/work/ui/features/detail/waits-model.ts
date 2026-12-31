@@ -35,13 +35,7 @@ export function waitAge(since: string, now: Date = new Date()): string {
     return days === 0 ? "today" : `${days} d`;
 }
 
-/** The words a wait uses for the owner of the dashboard, matched without case as the store matches a who. */
-const OWNER_WHO: ReadonlySet<string> = new Set(["owner", "me"]);
-
-/** True when a wait names the owner ("owner" or "me"): it shows under My work as waiting for you. */
-export function waitsForOwner(who: string): boolean {
-    return OWNER_WHO.has(who.trim().toLowerCase());
-}
+export { waitsForOwner } from "@genesiscz/utils/work/model/wait";
 
 /** A wait in a grid cell: "UX · answer". */
 export function waitShort(wait: Pick<WaitingRow, "who" | "what">): string {

@@ -70,6 +70,7 @@ export const WORK_READ_METHODS: ReadonlySet<string> = new Set<WorkMethodName>([
     "outside",
     "people",
     "projects",
+    "routines",
     "sessions",
     "show",
     "sprints",

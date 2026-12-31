@@ -10,6 +10,7 @@ import { contextHere } from "../adapters/context";
 import { inboxLine } from "../adapters/notify";
 import { connectorPort, syncNeededAfter } from "../connectors";
 import { integrationPort } from "../integrations/port";
+import { routinePort } from "../routines/port";
 import { triggerPort } from "../triggers";
 import type { StoreHost } from "./types";
 
@@ -39,6 +40,7 @@ export function macHost(): StoreHost {
             connectors: connectorPort(db, loadRules, { has: MAC_HOST_FACTS.has }),
             triggers: triggerPort(),
             integrations: integrationPort(),
+            routines: routinePort(),
         }),
         ruleLoader: (at) => projectRuleLoader(at),
         context: async (input) => (await contextHere(input)).report,

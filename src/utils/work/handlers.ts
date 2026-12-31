@@ -85,6 +85,8 @@ import {
 } from "./read";
 import { type ReopenData, reopen } from "./reopen";
 import { projectCheckouts } from "./repository";
+import { routineSet, routines, routinesInstall, routinesRun, routinesUninstall } from "./routines/doors";
+import type { RoutineSetResult, RoutinesResult, RoutinesRunResult } from "./routines/shapes";
 import type { FieldRule, NotifyLevel, NotifyRule, RoleRule } from "./rules/config";
 import {
     NOTIFY_ACTIONS,
@@ -324,6 +326,11 @@ export interface WorkResults {
     intakeRun: IntakeRunResult;
     intakeInstall: TriggerTask & { installed: boolean };
     intakeUninstall: TriggerTaskRemoval & { installed: boolean };
+    routines: RoutinesResult;
+    routineSet: RoutineSetResult;
+    routinesRun: RoutinesRunResult;
+    routinesInstall: TriggerTask & { installed: boolean };
+    routinesUninstall: TriggerTaskRemoval & { installed: boolean };
     machineSet: {
         path: MachineSettingPath;
         from: MachineSettingValue | null;
@@ -2501,6 +2508,11 @@ export const workHandlers: WorkHandlers = {
     intakeRun: (p, session) => intakeRun(p, intakeAsk(session)),
     intakeInstall: (_p, session) => intakeInstall(intakeAsk(session)),
     intakeUninstall: (_p, session) => intakeUninstall(intakeAsk(session)),
+    routines: (_p, session) => routines(intakeAsk(session)),
+    routineSet: (p, session) => routineSet(p, intakeAsk(session)),
+    routinesRun: (p, session) => routinesRun(p, intakeAsk(session)),
+    routinesInstall: (_p, session) => routinesInstall(intakeAsk(session)),
+    routinesUninstall: (_p, session) => routinesUninstall(intakeAsk(session)),
 
     async triggersInstall(_p, session) {
         const port = session.ctx.ports.triggers;

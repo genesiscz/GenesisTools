@@ -333,6 +333,8 @@ describe("doors", () => {
             "work_people",
             "work_projects",
             "work_reopen",
+            // What is told to the owner and when: a read and so its own tool.
+            "work_routines",
             // Round 4 (point 12): the sessions by name, a read and so its own tool.
             "work_sessions",
             "work_show",

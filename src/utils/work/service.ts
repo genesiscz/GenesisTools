@@ -13,6 +13,7 @@ import type {
     PeoplePort,
     SessionDelivery,
 } from "./ports";
+import type { RoutinePort } from "./routines/doors";
 import { type LoadProjectRules, loadWorkRules, type ProjectLocation } from "./rules/load";
 import type { ResolvedRules } from "./rules/resolve";
 import type { WorkCommand, WriteEnv } from "./store/decide";
@@ -41,6 +42,8 @@ export interface WorkPorts {
     triggers?: TriggerPort;
     /** The integrations; a door without them answers their five methods with INTEGRATIONS_MISSING. */
     integrations?: IntegrationPort;
+    /** The routines; a door without them answers their five methods with ROUTINES_MISSING. */
+    routines?: RoutinePort;
     /** The people of the store; a host without people answers people, peopleAdd and peopleSet with PEOPLE_MISSING. */
     people?: PeoplePort;
 }

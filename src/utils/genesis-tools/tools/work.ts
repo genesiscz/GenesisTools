@@ -31,6 +31,16 @@ export function workIntakeInstallCommand(): string {
     return toolCommand("work intake-install");
 }
 
+/** Makes a routine, turns it on or off, or changes when and where it tells. */
+export function workRoutineSetCommand(id: string, flags: string): string {
+    return `${toolCommand("work routine-set")} ${id} ${flags}`;
+}
+
+/** Installs the daemon task that tells the routines that are due. */
+export function workRoutinesInstallCommand(): string {
+    return toolCommand("work routines-install");
+}
+
 /** Lists the saved item templates of the work dashboard. */
 export function workTemplatesCommand(): string {
     return toolCommand("work ui-get", "work.templates");
