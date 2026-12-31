@@ -25,7 +25,14 @@ import {
  * What a row sets: a key of the settings document, a key with its field ("time.soonDays"), or a row of the machine
  * file ("triggers", "reminders") or the theme, which live outside the document.
  */
-export type SettingName = keyof WebSettings | `${keyof WebSettings}.${string}` | "theme" | "triggers" | "reminders";
+export type SettingName =
+    | keyof WebSettings
+    | `${keyof WebSettings}.${string}`
+    | "theme"
+    | "triggers"
+    | "reminders"
+    | "integrations"
+    | "routines";
 
 /** The lib's guard, kept under this module's name for the settings files that read it here. */
 export { isOneOf };
