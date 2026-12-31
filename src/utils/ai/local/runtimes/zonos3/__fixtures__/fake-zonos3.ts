@@ -61,10 +61,10 @@ if (audio >= 0) {
             );
             const off = Number(/\[off:(\d+)\]/.exec(body.text)?.[1] ?? 0);
             // The later an off take is made, the closer it is, so the test can tell which one was taken.
-            const seconds = body.seed > off ? 2 : 40 - body.seed;
+            const seconds = body.seed > off ? Math.min(2, 0.4 + body.text.length * 0.075) : 40 - body.seed;
             const cut = body.seed <= Number(/\[cut:(\d+)\]/.exec(body.text)?.[1] ?? 0);
             const spoken = seconds * 1000 - (cut ? 0 : 200);
-            const sound = Float32Array.from({ length: seconds * 1000 }, (_, at) =>
+            const sound = Float32Array.from({ length: Math.round(seconds * 1000) }, (_, at) =>
                 at < spoken ? Math.sin(at) / 2 : 0
             );
             return new Response(new Uint8Array(wavOfPcm16(pcm16([sound]), 1000)));

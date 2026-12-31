@@ -223,7 +223,7 @@ describe("a learned voice", () => {
         expect(engine.server()!.address()).toBeNull();
     });
 
-    test("a take of the wrong length is made again, three times at most, and the answer says so", async () => {
+    test("a take of the wrong length is made again, a short text more often, and the answer says so", async () => {
         const voice = await learn();
         const before = () => requests().length;
         let from = before();
@@ -235,10 +235,18 @@ describe("a learned voice", () => {
         ).toEqual([1, 2, 3]);
         from = before();
         const bad = await engine.speak({ text: "Short words here. [off:9]", voice: voice.id });
-        expect(requests().slice(from)).toHaveLength(4);
-        // The fake makes the last take the closest one.
-        expect(bad.note).toContain("36.0 s");
+        expect(requests().slice(from)).toHaveLength(8);
+        // The fake makes the last take the closest one, and 0.2 s of it are silence.
+        expect(bad.note).toContain("31.8 s");
+        expect(bad.note).not.toContain("the quick way");
         expect(bad.note).not.toContain("learned from");
+        from = before();
+        const long = await engine.speak({ text: "More words than a short text has. [off:9]", voice: voice.id });
+        expect(requests().slice(from)).toHaveLength(4);
+        expect(long.note).toContain("None of 4 takes");
+        const quick = await learn("fingerprint");
+        const added = await engine.speak({ text: "Short words here. [off:9]", voice: quick.id });
+        expect(added.note).toContain("the quick way adds sounds to a short text");
         const foreign = await engine.speak({ text: "Short words here. [off:9]", voice: voice.id, language: "en" });
         expect(foreign.note).toContain("learned from Czech, and the text is English");
     });
@@ -365,7 +373,10 @@ describe("the files and arrays of ZONOS3", () => {
         expect(expectedSeconds(text)).toBeGreaterThan(6);
         expect(lengthFault(7.9, text)).toBe(0);
         expect(lengthFault(23, text)).toBeGreaterThan(0);
-        expect(lengthFault(1.2, "Plyn je.")).toBe(0);
+        expect(lengthFault(0.7, "Plyn je.")).toBe(0);
+        expect(["Ahoj.", "Hotovo."].map((short) => lengthFault(0.5, short))).toEqual([0, 0]);
+        expect(["ahoj", "Hotovo."].every((short) => lengthFault(1.6, short) > 0)).toBe(true);
+        expect(lengthFault(1.4, "CI je OK.")).toBe(0);
     });
 
     test("learning asks for the part that speaks too, because the new voice speaks with it", async () => {

@@ -9,7 +9,7 @@ import type { LearnedVoice } from "../../../voices/types";
 import { modelSize, totalBytes } from "../../artifacts/model-files";
 import type { Zonos3Delivery } from "./cues";
 import { ZONOS3_BUILD_SCRIPT, ZONOS3_FILES, ZONOS3_MODEL, type Zonos3Store, zonos3Store } from "./files";
-import { lengthFault, wavSeconds } from "./length";
+import { lengthFault, spokenPart } from "./length";
 import { checkFingerprint, codeRows } from "./npy";
 import { createZonos3Server, type Zonos3Server } from "./server";
 
@@ -21,8 +21,9 @@ const LANGUAGES = new Map([
 ]);
 export const FINGERPRINT_FILE = "embedding.npy";
 export const CODES_FILE = "codes.npy";
-/** A take that is far off is made again with the next seed, this many times. */
-const RETAKES = 3;
+/** A take that is far off is made again with the next seed. One of a short text is off more often, and lasts 0.2 s to make. */
+const SHORT_TEXT = 30;
+const takesFor = (text: string): number => (text.trim().length < SHORT_TEXT ? 8 : 4);
 /** Somebody waits for the sentence, and without this file it is spoken too. */
 const CUES_FILE_TIMEOUT_MS = 20_000;
 
@@ -181,9 +182,10 @@ export function createZonos3Engine({
                 throw new Error(`ZONOS3-Mini speaks ${[...LANGUAGES.keys()].join(", ")} here, not ${short}.`);
             }
 
+            const takes = takesFor(text);
             let best: { wav: Buffer; fault: number; seconds: number; fits: boolean } | undefined;
 
-            for (let seed = 1; seed <= 1 + RETAKES; seed++) {
+            for (let seed = 1; seed <= takes; seed++) {
                 const made = await running.generate({
                     text,
                     language: code,
@@ -194,16 +196,22 @@ export function createZonos3Engine({
                     ...speaker,
                     ...(delivery ? { controls: delivery.controls } : {}),
                 });
-                const wav = Buffer.from(made.buffer, made.byteOffset, made.byteLength);
-                const seconds = wavSeconds(wav);
-                const [off, cut] = [lengthFault(seconds, text, delivery?.length), !delivery?.endsSoftly && isCut(wav)];
+                const whole = Buffer.from(made.buffer, made.byteOffset, made.byteLength);
+                const { wav, seconds } = spokenPart(whole);
+                const [off, cut] = [
+                    lengthFault(seconds, text, delivery?.length),
+                    !delivery?.endsSoftly && isCut(whole),
+                ];
                 const fault = off + (cut ? CUT_FAULT : 0);
 
                 if (fault === 0) {
                     return { wav: levelSpeech(wav, delivery?.levelDb), note: uncued };
                 }
 
-                logger.warn({ voice: voice.id, seed, seconds, cut, characters: text.length }, "[zonos3] a take is off");
+                logger.debug(
+                    { voice: voice.id, seed, seconds, cut, characters: text.length },
+                    "[zonos3] a take is off"
+                );
 
                 if (!best || fault < best.fault) {
                     best = { wav, fault, seconds, fits: off === 0 };
@@ -217,7 +225,11 @@ export function createZonos3Engine({
             const fault = best.fits
                 ? "was spoken to its end. The last sound of this one can be cut."
                 : `had a length that fits the words. The closest one lasts ${best.seconds.toFixed(1)} s.`;
-            const doubt = `None of ${1 + RETAKES} takes ${fault} Listen to it before you use it.`;
+            const doubt = `None of ${takes} takes ${fault} Listen to it before you use it.`;
+            const quick =
+                !best.fits && text.trim().length < SHORT_TEXT && voice.way === "fingerprint"
+                    ? "A voice that was learned the quick way adds sounds to a short text. The exact way is cleaner there."
+                    : null;
             // One voice that was learned from English needed 18 s for a Czech text, and the same person's Czech one 10 s.
             const own = voice.language.split("-")[0];
             const foreign =
@@ -226,7 +238,7 @@ export function createZonos3Engine({
                     : null;
             return {
                 wav: levelSpeech(best.wav, delivery?.levelDb),
-                note: [doubt, foreign, uncued].filter(Boolean).join(" "),
+                note: [doubt, foreign, quick, uncued].filter(Boolean).join(" "),
             };
         },
     };
