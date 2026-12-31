@@ -171,6 +171,33 @@ final class WorkScreenTests: XCTestCase {
         await fulfillment(of: [fileChanged], timeout: 60)
     }
 
+    func testAReaderThatOpensAndClosesTheStoreIsNoChangeOfIt() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("work-stamp-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = directory.appendingPathComponent("work.db"), wal = directory.appendingPathComponent("work.db-wal")
+        let config = directory.appendingPathComponent("config.json")
+        func stamp() -> WorkStoreStamp { WorkStoreStamp(walPath: wal.path, configPath: config.path) }
+        try Data("rows".utf8).write(to: store)
+        let before = stamp()
+        try Data().write(to: wal)
+        XCTAssertEqual(stamp(), before, "a reader makes an empty WAL")
+        try FileManager.default.removeItem(at: wal)
+        XCTAssertEqual(stamp(), before, "and removes it")
+
+        try Data("a write".utf8).write(to: wal)
+        let written = stamp()
+        XCTAssertNotEqual(written, before)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: wal.path)
+        XCTAssertNotEqual(stamp(), written, "a WAL written again from its start keeps its size")
+        try FileManager.default.removeItem(at: wal)
+        try Data("more rows".utf8).write(to: store)
+        XCTAssertNotEqual(stamp(), before, "a checkpoint moved the write into the store")
+        let checkpointed = stamp()
+        try Data("{}".utf8).write(to: config)
+        XCTAssertNotEqual(stamp(), checkpointed)
+    }
+
     func testNotifyUsesTheTypedSourceAndEncodesInheritanceAsNull() async throws {
         let fake = FakeWorkSource(fixture())
         let source: WorkSource = fake
