@@ -72,6 +72,8 @@ export interface HookSessionState {
     worktreeCleanup: { told: Record<string, string> };
     /** The pull and merge requests the session's calls created and the hook opened. */
     openPrs: { opened: string[] };
+    /** The standing orders in force that the session was told about. */
+    orders: { told: string[] };
 }
 
 export function emptyHookState(): HookSessionState {
@@ -81,6 +83,7 @@ export function emptyHookState(): HookSessionState {
         decisions: { stopBlocks: 0, nudge: { blocks: 0 }, chat: { offsets: {}, sentBack: [] } },
         worktreeCleanup: { told: {} },
         openPrs: { opened: [] },
+        orders: { told: [] },
     };
 }
 
@@ -161,6 +164,7 @@ export function migrateHookState(raw: unknown): HookSessionState {
         // Added later inside version 2, as `explained` was: a file without them has told and opened nothing yet.
         state.worktreeCleanup.told = textMapOf(isJsonObject(raw.worktreeCleanup) ? raw.worktreeCleanup.told : {});
         state.openPrs.opened = textsOf(isJsonObject(raw.openPrs) ? raw.openPrs.opened : []);
+        state.orders.told = textsOf(isJsonObject(raw.orders) ? raw.orders.told : []);
         return state;
     }
 

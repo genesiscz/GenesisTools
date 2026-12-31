@@ -21,7 +21,7 @@ import { defaultLogPath } from "./sections/core";
 
 export interface DecisionRecord {
     at: string;
-    phase: "pre" | "post" | "guard" | "diag" | "stop" | "question";
+    phase: "pre" | "post" | "guard" | "diag" | "stop" | "question" | "orders";
     harness: string;
     session?: string;
     toolUseId?: string;

@@ -90,6 +90,7 @@ import {
 } from "./mods";
 import { nativeDiffState } from "./native-diff";
 import { createdRequestUrls, openArgs, openCreatedRequests } from "./open-prs";
+import { hintText, promptOrders } from "./orders";
 import { resolveOutcome } from "./outcome";
 import { callDir, hookDataRoot, safeSegment, sessionDir, unpushedRoot } from "./paths";
 import {
@@ -701,6 +702,7 @@ describe("the hook sections", () => {
             "decisions.chatAnswers",
             "worktreeCleanup.enabled",
             "openPrs",
+            "orders",
             "Stop hook",
             "shadow",
             "log",
@@ -2342,6 +2344,7 @@ describe("hook state across processes", () => {
             },
             worktreeCleanup: { told: {} },
             openPrs: { opened: [] },
+            orders: { told: [] },
         };
 
         await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, async () => {
@@ -3900,5 +3903,101 @@ describe("the worktree clean-up note", () => {
             reason: expect.stringContaining(root),
         });
         expect(await stop(false)).toBe("");
+    }, 30_000);
+});
+
+describe("the standing orders in the hooks", () => {
+    const now = new Date("2030-01-10T12:00:00Z");
+    const order = {
+        id: "o_1",
+        text: "Use the staging database only.",
+        scope: { kind: "everywhere" as const },
+        state: "active" as const,
+        createdAt: "2030-01-09T12:00:00Z",
+        until: "2030-01-12T12:00:00Z",
+        words: { quote: "all agents use staging only", sessionId: "origin" },
+    };
+    const reader = { sessionId: "s1", cwd: "/", now, orders: [order], told: [] as string[], prompt: "go on" };
+
+    it("are off by default; deliver wires three entries, detect the prompt alone", () => {
+        const section = HOOK_CONFIG_SECTIONS.orders;
+
+        expect(DEFAULT_HOOKS_CONFIG.orders).toEqual({ deliver: false, detect: false });
+        expect(section.entries({ deliver: false, detect: false }, {})).toEqual([]);
+        expect(section.entries({ deliver: false, detect: true }, {})).toEqual(["prompt"]);
+        expect(
+            entriesFor("/dist", new Set(section.entries({ deliver: true, detect: false }, {}))).map((one) => one.event)
+        ).toEqual(["UserPromptSubmit", "SubagentStart", "SessionStart"]);
+        expect(applySetting(DEFAULT_HOOKS_CONFIG, "orders.detect", "on").orders).toEqual({
+            deliver: false,
+            detect: true,
+        });
+        expect(() => applySetting(DEFAULT_HOOKS_CONFIG, "orders.shout", "on")).toThrow("Settable");
+    });
+
+    it("a prompt brings an order once, and never to the session it came from", () => {
+        const config = { deliver: true, detect: false };
+        const first = promptOrders(config, reader);
+
+        expect(first.text).toContain("Use the staging database only.");
+        expect(first.told).toEqual(["o_1"]);
+        expect(promptOrders(config, { ...reader, told: ["o_1"] })).toEqual({ text: null, told: null });
+        expect(promptOrders(config, { ...reader, sessionId: "origin" })).toEqual({ text: null, told: ["o_1"] });
+        expect(promptOrders({ deliver: false, detect: false }, reader)).toEqual({ text: null, told: null });
+    });
+
+    it("the hint quotes the sentence, leaves the judgement to the agent and forbids a broadcast", () => {
+        const { text } = promptOrders(
+            { deliver: false, detect: true },
+            { ...reader, prompt: "fix the header. from now on use the shared client for all calls" }
+        );
+
+        expect(text).toContain('- "from now on use the shared client for all calls"');
+        expect(text).toContain("Then do nothing with this note");
+        expect(text).toContain("Do not message other agents about it");
+        expect(hintText([])).toBeNull();
+    });
+
+    it("the start, prompt and subagent scripts each print one JSON object with the orders", async () => {
+        const home = realpathSync(mkdtempSync(join(tmpdir(), "gt-orders-")));
+        const agents = join(home, ".genesis-tools", "agents");
+        const live = { ...order, until: new Date(Date.now() + 86_400_000).toISOString() };
+
+        mkdirSync(agents, { recursive: true });
+        writeFileSync(join(agents, "orders.json"), SafeJSON.stringify({ version: 1, orders: [live] }));
+        writeFileSync(
+            join(agents, "hooks.json"),
+            SafeJSON.stringify({ shadow: false, orders: { deliver: true, detect: true } })
+        );
+
+        const run = async (script: string, payload: Record<string, unknown>): Promise<string> => {
+            const proc = Bun.spawn(["bun", join(import.meta.dir, "..", "..", "bin", script)], {
+                env: { ...process.env, GENESIS_TOOLS_HOME: home, AGENTS_HOOKS_DISABLE: "" },
+                stdin: new Blob([SafeJSON.stringify({ session_id: "s9", cwd: home, ...payload })]),
+                stdout: "pipe",
+            });
+            const printed = await new Response(proc.stdout).text();
+            expect(await proc.exited).toBe(0);
+            return printed;
+        };
+        const context = (printed: string): string =>
+            SafeJSON.parse(printed, { strict: true }).hookSpecificOutput.additionalContext;
+        const prompt = { hook_event_name: "UserPromptSubmit", prompt: "go on" };
+
+        expect(context(await run("hook-prompt.ts", prompt))).toContain(order.text);
+        // Told once, so the next prompt is silent, and a compaction brings it back.
+        expect(await run("hook-prompt.ts", prompt)).toBe("");
+        expect(
+            context(await run("hook-session-start.ts", { hook_event_name: "SessionStart", source: "compact" }))
+        ).toContain("The user's orders in force");
+        expect(
+            context(
+                await run("hook-subagent-start.ts", {
+                    hook_event_name: "SubagentStart",
+                    agent_id: "a1",
+                    agent_type: "general-purpose",
+                })
+            )
+        ).toContain(order.text);
     }, 30_000);
 });

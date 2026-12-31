@@ -25,6 +25,7 @@ export const HOOK_ENTRY_KINDS = [
     "session-end",
     "questions",
     "subagent-start",
+    "session-start",
 ] as const;
 export type HookEntryKind = (typeof HOOK_ENTRY_KINDS)[number];
 

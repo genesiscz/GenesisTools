@@ -23,6 +23,7 @@ import { DIFF_HOOK_SECTION, diffForHarness } from "./sections/diff";
 import { GUARD_HOOK_SECTION } from "./sections/guard";
 import { MODS_HOOK_SECTION } from "./sections/mods";
 import { OPEN_PRS_HOOK_SECTION, type OpenPrsConfig } from "./sections/open-prs";
+import { ORDERS_HOOK_SECTION, type OrdersConfig } from "./sections/orders";
 import { REPLACE_NUDGE_HOOK_SECTION, type ReplaceNudgeConfig } from "./sections/replace-nudge";
 import { UNPUSHED_HOOK_SECTION, type UnpushedConfig } from "./sections/unpushed";
 import { WORKTREE_CLEANUP_HOOK_SECTION, type WorktreeCleanupConfig } from "./sections/worktree-cleanup";
@@ -575,6 +576,7 @@ export interface HooksConfig extends CoreHooksConfig {
     unpushed: UnpushedConfig;
     worktreeCleanup: WorktreeCleanupConfig;
     openPrs: OpenPrsConfig;
+    orders: OrdersConfig;
 }
 
 /** What `doctor`'s settings rows may show besides each section's own value. */
@@ -607,6 +609,7 @@ export const HOOK_SECTION_NAMES = [
     "unpushed",
     "worktreeCleanup",
     "openPrs",
+    "orders",
     "mods",
     "core",
 ] as const;
@@ -630,6 +633,7 @@ export const HOOK_CONFIG_SECTIONS: {
     unpushed: UNPUSHED_HOOK_SECTION,
     worktreeCleanup: WORKTREE_CLEANUP_HOOK_SECTION,
     openPrs: OPEN_PRS_HOOK_SECTION,
+    orders: ORDERS_HOOK_SECTION,
     mods: MODS_HOOK_SECTION,
     core: CORE_HOOK_SECTION,
 };
@@ -666,6 +670,7 @@ const SECTION_SLOTS: {
         put: (config, worktreeCleanup) => ({ ...config, worktreeCleanup }),
     },
     openPrs: { get: (config) => config.openPrs, put: (config, openPrs) => ({ ...config, openPrs }) },
+    orders: { get: (config) => config.orders, put: (config, orders) => ({ ...config, orders }) },
     mods: { get: (config) => config.mods, put: (config, mods) => ({ ...config, mods }) },
     core: { get: coreOf, put: (config, core) => ({ ...config, ...core }) },
 };
@@ -761,6 +766,7 @@ export const DEFAULT_HOOKS_CONFIG: HooksConfig = {
     unpushed: UNPUSHED_HOOK_SECTION.defaults(),
     worktreeCleanup: WORKTREE_CLEANUP_HOOK_SECTION.defaults(),
     openPrs: OPEN_PRS_HOOK_SECTION.defaults(),
+    orders: ORDERS_HOOK_SECTION.defaults(),
     ...CORE_HOOK_SECTION.defaults(),
 };
 
@@ -828,6 +834,7 @@ export function mergeStoredConfig(stored: Record<string, unknown>): HooksConfig 
         unpushed: UNPUSHED_HOOK_SECTION.merge(part(UNPUSHED_HOOK_SECTION), lastProblems),
         worktreeCleanup: WORKTREE_CLEANUP_HOOK_SECTION.merge(part(WORKTREE_CLEANUP_HOOK_SECTION), lastProblems),
         openPrs: OPEN_PRS_HOOK_SECTION.merge(part(OPEN_PRS_HOOK_SECTION), lastProblems),
+        orders: ORDERS_HOOK_SECTION.merge(part(ORDERS_HOOK_SECTION), lastProblems),
         ...CORE_HOOK_SECTION.merge(part(CORE_HOOK_SECTION), lastProblems),
     };
 }

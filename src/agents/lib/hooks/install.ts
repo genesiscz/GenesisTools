@@ -78,7 +78,7 @@ const HOOK_ENTRIES: { readonly [Kind in HookEntryKind]: (script: Script) => { ev
     stop: (script) => [
         { event: "Stop", entry: { hooks: [{ type: "command", command: script("hook-stop.ts"), timeout: 15 }] } },
     ],
-    // UserPromptSubmit belongs to the decision hub alone.
+    // UserPromptSubmit serves the decision hub and the standing orders.
     prompt: (script) => [
         {
             event: "UserPromptSubmit",
@@ -139,11 +139,19 @@ const HOOK_ENTRIES: { readonly [Kind in HookEntryKind]: (script: Script) => { ev
             { event: "SessionEnd", entry: { hooks } },
         ];
     },
-    // The edit nudge for a new subagent (`replaceNudge`). The harness waits for it, hence the short timeout.
+    // The edit nudge (`replaceNudge`) and the standing orders (`orders.deliver`) for a new subagent. The harness waits
+    // for it, hence the short timeout.
     "subagent-start": (script) => [
         {
             event: "SubagentStart",
             entry: { hooks: [{ type: "command", command: script("hook-subagent-start.ts"), timeout: 5 }] },
+        },
+    ],
+    // The standing orders (`orders.deliver`) for a new, resumed or compacted session. The harness waits for it.
+    "session-start": (script) => [
+        {
+            event: "SessionStart",
+            entry: { hooks: [{ type: "command", command: script("hook-session-start.ts"), timeout: 5 }] },
         },
     ],
 };

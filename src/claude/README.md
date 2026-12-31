@@ -82,6 +82,7 @@ Run `tools claude <command> --help` for the full flag list of any command below.
 | `message <session> [text...]` | Send a message into a running session by its own channel |
 | `queue` | Durable messages for an exact session (`list`, `offer`, `ack`, `cancel`) |
 | `decide` | Type one DECISION answer into the session's cmux pane; `decide links` |
+| `orders` | Standing orders of the user, with an end date (`list`, `add`, `confirm`, `end`) |
 | `cmux [restore]` | Rebuild recent sessions as cmux panes (`restore` is the default) |
 | `cmux focus\|find\|read\|send <session>` | Reach the pane a session already runs in |
 | `cmux snapshot\|list\|forget` | Named session sets for crash recovery |
@@ -553,6 +554,24 @@ session (`--option ac` for a decision that takes several). `--question <formId>`
 `tools question` form, so `/qa` keeps the answer. `tools claude decide links --decision 4 --options a,b,c`
 prints one markdown link per option to paste under a `❓ DECISION` (`--labels` sets the link texts; `--session`
 defaults to the session running the command).
+
+### `orders`: standing orders
+
+```bash
+tools claude orders                                          # what is in force, and the proposals
+tools claude orders add "No eve without my yes." --until friday --for project
+tools claude orders confirm o_1a2b3c4d                       # a proposal of an agent
+tools claude orders end o_1a2b3c4d
+```
+
+`--for` names who follows it: `session` (the subagents of this session, an agent's default), `project` (every session
+of the repository, a person's default) or `everywhere`. The hooks deliver an order; nothing is sent to a running agent.
+
+An agent gives an order with `--quote "<the user's exact words>"`, which must stand in a message that the user wrote in
+that session. Without it, with `--propose`, or when the words do not name other agents but the scope reaches them, the
+order is a proposal and reaches nobody until `confirm`, which needs a quote of the user's yes. The command prints the
+warning line ("⚠️ Notifying other agents: …") that the agent puts in its reply. How the hooks deliver them:
+`src/agents/README.md`, "Standing orders".
 
 ### Decision answers from the inbox
 

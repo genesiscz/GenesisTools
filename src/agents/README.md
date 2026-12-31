@@ -439,9 +439,10 @@ every session to another checkout is one repoint of the symlink (`install --targ
 | PostToolUseFailure (Bash) | `hook-diff-post.ts` | always |
 | SessionEnd | `hook-session-end.ts`: sweep this session's captures | always |
 | Stop | `hook-stop.ts`: decisions, question nudge, chat answers, unpushed, [worktree clean-up](#the-worktree-clean-up-note) | one of those is on (unpushed is on by default) |
-| UserPromptSubmit | `hook-prompt.ts`: hand answered decisions to the next prompt | `decisions.stopHook`, `harvest` or `injectAnswers` |
+| UserPromptSubmit | `hook-prompt.ts`: hand answered decisions to the next prompt, and [the standing orders](#standing-orders) | `decisions.stopHook`, `harvest` or `injectAnswers`, or `orders.deliver` or `orders.detect` |
+| SessionStart | `hook-session-start.ts`: [the standing orders](#standing-orders) in force | `orders.deliver` is on (off by default) |
 | Question events | `hook-question.ts` | `questions.claude` or `questions.grok` is on |
-| SubagentStart | `hook-subagent-start.ts`: [the subagent edit nudge](#the-subagent-edit-nudge) | `replaceNudge.harnesses.claude.subagentStart` is on (off by default) |
+| SubagentStart | `hook-subagent-start.ts`: [the subagent edit nudge](#the-subagent-edit-nudge) and [the standing orders](#standing-orders) | `replaceNudge.harnesses.claude.subagentStart` or `orders.deliver` is on (both off by default) |
 
 A failed Bash call gets no PostToolUse, so its edits were never shown: 98 failed calls in a day, 48 of them editing
 files (2026-10-14). That is why PostToolUseFailure has its own entry.
@@ -1021,6 +1022,30 @@ To measure it, run the `edit-habits.ts` script of the `session-analyzer` skill o
 agents into told by the brief, nudged by the hook only, and neither, and prints for each how many used the tool and
 what share of their changed files went through it. Compare a session from before the setting went on with one after.
 
+### Standing orders
+
+An order that the user gives in passing ("no eve without my yes") is lost in a compaction, and a subagent never sees
+it. `tools claude orders` keeps such orders, and these hooks deliver them. Both switches are **off** by default.
+
+```bash
+tools agents hooks config set orders.deliver on --write   # give sessions and subagents the orders in force
+tools agents hooks config set orders.detect on --write    # tell the agent about a sentence that may be an order
+tools agents hooks install --write
+```
+
+- **Pulled, never pushed.** No hook sends a message to a running agent. A session gets every order in force when it
+  starts, resumes or was compacted, and a new one once at its next prompt. A subagent gets them when it starts (only
+  where the harness has a `subagentStart` fact, today Claude Code). The session an order came from is not told again.
+- **The user's own words are the proof.** An agent's `add --quote` is looked up in the messages the user wrote in that
+  session (`src/utils/agents/orders/words.ts`), never in a tool result or a peer's message. Without a quote it is a
+  proposal, which reaches nobody. An order for a project or for every session also needs words that name other agents.
+- **Every order ends**, after 7 days when no end is given and after 90 at the latest.
+- `orders.detect` finds sentences such as "from now on", "never …" and "tell all agents" (1.4% of 2,861 prompts,
+  2026-12-31). It stores nothing: the agent judges the sentence, and most are about the task at hand.
+
+Orders live in `~/.genesis-tools/agents/orders.json`; one that ended stays there for 60 days. Each delivery and hint is
+a line with `phase: "orders"` in the hooks log. Codex sessions run no such hook, so they do not get orders.
+
 ### Area rules
 
 The genesis-tools plugin's PostToolUse hook (`plugins/genesis-tools/hooks/area-rules.ts`) gives an agent the
@@ -1508,6 +1533,7 @@ the config in effect. `doctor` reports a value that does not parse, and the defa
 | `replaceNudge.harnesses.claude.subagentStart` | `false` | See [The subagent edit nudge](#the-subagent-edit-nudge). |
 | `worktreeCleanup.enabled` | `false` | See [The worktree clean-up note](#the-worktree-clean-up-note). |
 | `openPrs.enabled` / `.app` | `false` / empty | See [The pull request opener](#the-pull-request-opener). |
+| `orders.deliver` / `.detect` | `false` / `false` | See [Standing orders](#standing-orders). |
 | `areaRules.write` / `.agents` | `full` / `same` | See [Area rules](#area-rules). |
 | `areaRules.harnesses.<harness>.<field>` | none | Per-harness area-rules levels. |
 | `mods.*` | see above | See [The Claude Code mods](#the-claude-code-mods). |
