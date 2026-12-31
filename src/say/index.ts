@@ -9,6 +9,7 @@ import { ai } from "@genesiscz/utils/ai/tasks/facade";
 import { Synthesizer } from "@genesiscz/utils/ai/tasks/Synthesizer";
 import type { AIProviderType } from "@genesiscz/utils/ai/types.ts";
 import { changeSayProfile, type SayVoice, saySpeaker } from "@genesiscz/utils/ai/voices/say-voice";
+import { typedVoiceProblem } from "@genesiscz/utils/ai/voices/typed-voice";
 import { playBuffer } from "@genesiscz/utils/audio/playback";
 import { launcherConfigArgs } from "@genesiscz/utils/bun/launcher-config";
 import { runTool } from "@genesiscz/utils/cli";
@@ -239,6 +240,7 @@ const program = new Command()
         if (!opts.wait && !opts.save && !opts.output) {
             spawnDetachedSpeaker(request.id);
             tryRecordCall(request, await captureCallerContext(), "started");
+            await tellAboutVoice(opts, async () => (await chooseSpeaker({ mgr, opts, unsetList })).effective);
             return;
         }
 
@@ -247,6 +249,7 @@ const program = new Command()
         }
 
         const { effective, asked, error: unfit } = await chooseSpeaker({ mgr, opts, unsetList });
+        await tellAboutVoice(opts, async () => effective);
         const effectiveForRun: EffectiveSettings = { ...effective };
         let provider: SayProvider = effective.provider ?? "macos";
         let fallbackFrom: SayProvider | null = null;
@@ -483,14 +486,16 @@ registerSyntaxCommand(program, async () => {
     }
 
     const { effective, error } = await chooseSpeaker({ mgr: new SayConfigManager(), opts, unsetList: [] });
+    const { voice, provider: maker, model = null } = effective;
+    const provider = maker ?? "macos";
+    const problem = error ?? (voice ? await typedVoiceProblem({ provider, name: voice }) : null);
 
-    if (error) {
-        out.error(pc.red(`[say] ${error}`));
+    if (problem) {
+        out.error(pc.red(`[say] ${problem}`));
         process.exit(1);
     }
 
-    const name = typeof opts.voice === "string" ? opts.voice : (effective.voice ?? null);
-    return { name, provider: effective.provider ?? "macos", model: effective.model ?? null };
+    return { name: typeof opts.voice === "string" ? opts.voice : (voice ?? null), provider, model };
 });
 
 /** The first word that is no option of `say` and no value of one: a command, or the message. */
@@ -987,6 +992,20 @@ async function saveProfile(args: {
     } catch (err) {
         logger.warn({ err, app }, "[say] the profile was not saved");
         return err instanceof Error ? err.message : String(err);
+    }
+}
+
+/** The speaker in the background has no terminal, so the call itself says that a typed voice is not there. */
+async function tellAboutVoice(opts: SayOptions, settings: () => Promise<EffectiveSettings>): Promise<void> {
+    if (typeof opts.voice !== "string") {
+        return;
+    }
+
+    const { voice, provider } = await settings();
+    const problem = voice ? await typedVoiceProblem({ provider: provider ?? "macos", name: voice }) : null;
+
+    if (problem) {
+        out.error(pc.yellow(`[say] ${problem} Another voice speaks.`));
     }
 }
 

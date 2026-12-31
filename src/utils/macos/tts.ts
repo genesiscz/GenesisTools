@@ -238,8 +238,17 @@ export async function listVoices(): Promise<string[]> {
     return output.split("\n").filter(Boolean);
 }
 
-/** List voices as structured data */
+/** "Eddy (English (US)) en_US    # Hello!": a name can hold spaces, so the language is what ends it. */
+export function voicesInList(lines: readonly string[]): VoiceInfo[] {
+    const voices = lines.flatMap((line) => {
+        const [, name, locale, sample] = line.match(/^(\S.*?)\s+([a-z]{2,3}_\w+)\s+#\s*(.*)$/) ?? [];
+        return name && locale ? [{ name, locale, lang: locale.split("_")[0], sample: sample ?? "" }] : [];
+    });
+    // macOS lists some twice, and `say -v` takes only the name.
+    return [...new Map(voices.map((voice) => [voice.name, voice])).values()];
+}
+
+/** Every voice that is installed. `getVoiceMap` has one for each language. */
 export async function listVoicesStructured(): Promise<VoiceInfo[]> {
-    const voiceMap = await getVoiceMap();
-    return Array.from(voiceMap.values());
+    return voicesInList(await listVoices());
 }

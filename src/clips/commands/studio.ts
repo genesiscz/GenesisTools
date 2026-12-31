@@ -134,7 +134,10 @@ function registerScript(studio: Command): void {
         .option("--series <id>", "the kind of video", "science")
         .option("--id <id>", "its name; else made from the question")
         .option("--language <code>", "another language than the series has, as cs")
-        .option("--voice <name>", "another voice of the series' maker, as Zuzana or M1")
+        .option(
+            "--voice <name>",
+            "another voice of the series' maker, as Zuzana or M1, or the name of a voice that you learned"
+        )
         .option("--json", "print as JSON")
         .action(
             async (

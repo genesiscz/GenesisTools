@@ -8,6 +8,7 @@ import { forgetVoice } from "@genesiscz/utils/ai/voices/learn";
 import { learnedVoiceProblem, learnOwnVoice, voiceLabel } from "@genesiscz/utils/ai/voices/own-voice";
 import { turnVoiceService } from "@genesiscz/utils/ai/voices/services";
 import { fakeLearner, playedElevenLabs, recordingFile } from "@genesiscz/utils/ai/voices/test-voice";
+import { typedVoiceProblem } from "@genesiscz/utils/ai/voices/typed-voice";
 import { env } from "@genesiscz/utils/env";
 import { needsOf } from "./needs";
 import { madeByAiOf, usedVoice, voiceLines } from "./post-rules";
@@ -45,6 +46,26 @@ describe("a video that speaks with a learned voice", () => {
         expect(voiceLabel("zonos3", id)).toBe("Alice");
         expect(learnedVoiceProblem({ provider: "zonos3", name: id }, new Set())).toBeNull();
         expect(learnedVoiceProblem({ provider: "zonos3", name: id }, new Set(["zonos3"]))).toContain("speaks");
+
+        const named = await newVideo({
+            series: "science",
+            question: "Who?",
+            id: "who",
+            language: "cs",
+            voice: "alice",
+        });
+        expect(named.series.voice).toEqual({
+            accountId: "this-mac",
+            provider: "zonos3",
+            model: "zonos3-mini",
+            name: id,
+        });
+
+        const problem = (name: string, provider = "supertonic") => typedVoiceProblem({ provider, name });
+        expect(await problem("m1")).toBeNull();
+        expect(await problem("Alicw")).toBe('No voice is named "Alicw". Did you mean "Alice"?');
+        expect(await problem("Somebody else")).toBe('No voice is named "Somebody else".');
+        expect(await problem("Alicw", "elevenlabs")).toBeNull();
 
         const gone = "alice-0a1b2c";
         expect(voiceLabel("zonos3", gone)).toBe("alice");

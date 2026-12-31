@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { cueExample, cueRules, cuesFor } from "@genesiscz/utils/ai/cues/guide";
 import { readCues } from "@genesiscz/utils/ai/cues/read";
 import { out } from "@genesiscz/utils/logger";
+import { voicesInList } from "@genesiscz/utils/macos/tts";
 import { hasNothingToSay, tellAboutCues } from "./syntax";
 
 const LONG = "Dneska jsme na streamu zažili něco, co jsem ještě nikdy neviděl. ".repeat(4);
@@ -21,6 +22,25 @@ describe("the guide of one voice", () => {
             });
             expect(cueRules(can).some((rule) => rule.includes("Two stars"))).toBe(can.includes("emphasis"));
         }
+    });
+});
+
+describe("the voices of this Mac", () => {
+    it("are all there, also the ones with spaces in their name", () => {
+        const lines = [
+            "Zuzana              cs_CZ    # Ahoj! Já jsem Zuzana.",
+            "Eddy (English (US)) en_US    # Hello! My name is Eddy.",
+            "Bad News            en_US    # Hello! My name is Bad News.",
+            "Majed               ar_001   # Hello",
+            "Zuzana              cs_CZ    # Ahoj! Já jsem Zuzana.",
+            "no voice at all",
+        ];
+        expect(voicesInList(lines).map(({ name, lang }) => `${name}: ${lang}`)).toEqual([
+            "Zuzana: cs",
+            "Eddy (English (US)): en",
+            "Bad News: en",
+            "Majed: ar",
+        ]);
     });
 });
 
