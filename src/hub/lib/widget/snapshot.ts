@@ -18,6 +18,7 @@ export type { WidgetInboxData, WidgetInboxGroup, WidgetInboxWindow } from "@app/
 
 import { existsSync, statSync } from "node:fs";
 import { type AgentSessionRow, listAgentSessionRows } from "@app/ai/lib/sessions/agent-session-rows";
+import { turnStateOf } from "@app/ai/lib/sessions/watch/active";
 import { decisionOptionLabels, shownDecisionText, takesSeveral } from "@app/question/lib/decisions/option-labels";
 import { decisionFiles } from "@app/question/lib/decisions/read";
 import {
@@ -62,7 +63,7 @@ import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { sliceWhole } from "@genesiscz/utils/string";
 import { workerSourceHome } from "@genesiscz/utils/worker/delivery";
 import { hubAgents } from "../agents";
-import type { AgentNode, AgentsTree } from "../agents/types";
+import type { AgentNode, AgentParent, AgentsTree } from "../agents/types";
 import { readAssetManifest } from "../composer/serialize";
 import { ImageLiftBudget, liftCardImages } from "./card-images";
 import { WIDGET_DISCOVERY_REUSE_MS, WIDGET_ROSTER_HOURS, WIDGET_ROSTER_LIMIT } from "./roster-index";
@@ -304,6 +305,8 @@ export interface WidgetSources {
     /** The newest `limit` answers of each session in one read (the warm sessions); else `answers` per session. */
     answersOf?(sessions: string[], limit: number): QaRow[];
     agents(refresh?: boolean): Promise<AgentsTree>;
+    /** The parent's own turn is over: its transcript is young because it just wrote its last reply. */
+    turnEnded?(parent: Pick<AgentParent, "provider" | "filePath">, now: number): boolean;
     events?(ids: string[]): WidgetActivityEvent[];
     inboxKinds?(): Promise<InboxKinds>;
     inboxData?(window: WidgetInboxWindow): WidgetInboxData;
@@ -689,6 +692,10 @@ export const realWidgetSources: WidgetSources = {
     answersOf: (sessionIds, limit) =>
         queryEntriesOfSessionsSnapshot({ dbPath: toolDataDir("question", "qa.db"), sessionIds, limit }),
     agents: (refresh) => widgetAgents({ refresh }),
+    turnEnded: ({ provider, filePath }, now) => {
+        const turn = turnStateOf({ provider, filePath, now });
+        return !!turn && (turn.turnEnded || turn.interrupted || turn.state === "AWAITING-INPUT");
+    },
     inboxKinds: readInboxKinds,
     inboxData: readInboxData,
     recentlyRead: (since, enabled) => readRecentlyReadEntries({ since, enabled }),
@@ -1260,16 +1267,20 @@ export async function widgetSnapshot({
         session.role = "lead";
         session.model = parent.model ?? session.model;
         session.account = parent.account ?? session.account;
-        session.agentStatus = parent.live ? "running" : "idle";
+        const nodes = flattenAgents(parent.children);
+        const childRuns = nodes.some((node) => node.status === "running");
+        const works =
+            childRuns ||
+            (parent.live && !(await read("turn state", () => sources.turnEnded?.(parent, now) ?? false, false, false)));
+        session.agentStatus = works ? "running" : "idle";
         const startedAt = Date.parse(parent.startedAt ?? "");
         if (Number.isFinite(startedAt)) {
             session.startedAt = startedAt;
         }
-        const nodes = flattenAgents(parent.children);
         for (const node of parent.children) {
             addWorker(node, session);
         }
-        if (parent.live || nodes.some((node) => node.status === "running")) {
+        if (works) {
             session.status = "working";
         }
     }

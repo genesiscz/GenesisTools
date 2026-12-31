@@ -4143,6 +4143,85 @@ describe("widget inbox notifications", () => {
         expect(snapshot.notifications?.needsAnswer).toBe(2);
     });
 
+    test("a session stops working when its turn ends, not two minutes later, and works on while an agent of it runs", async () => {
+        const now = Date.now();
+        const directory = await root();
+        const filePath = join(directory, "lead.jsonl");
+        const line = (type: "user" | "assistant", message: object) =>
+            `${SafeJSON.stringify({ type, uuid: crypto.randomUUID(), timestamp: new Date(now - 5000).toISOString(), message })}\n`;
+        const prompt = line("user", { role: "user", content: "Build it" });
+        const call = line("assistant", {
+            role: "assistant",
+            stop_reason: "tool_use",
+            content: [{ type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "make" } }],
+        });
+        const reply = line("assistant", {
+            role: "assistant",
+            stop_reason: "end_turn",
+            content: [{ type: "text", text: "Done." }],
+        });
+        const child: AgentNode = {
+            id: "a1",
+            harness: "claude",
+            kind: "background",
+            name: null,
+            description: "Checks",
+            agentType: null,
+            model: null,
+            account: null,
+            status: "running",
+            startedAt: null,
+            lastAt: new Date(now).toISOString(),
+            toolCalls: 1,
+            unreadMail: 0,
+            team: null,
+            backendType: null,
+            filePath: null,
+            spawnPrompt: null,
+            spawnPromptPreview: null,
+            toolUseId: null,
+            spawnDepth: 1,
+            children: [],
+        };
+        const statusWith = async (transcript: string, children: AgentNode[]) => {
+            writeFileSync(filePath, transcript);
+            const sources: WidgetSources = {
+                sessions: async () => [],
+                decisions: () => [],
+                forms: () => [],
+                answers: () => [],
+                turnEnded: realWidgetSources.turnEnded,
+                agents: async () => ({
+                    generatedAt: "",
+                    orphans: [],
+                    parents: [
+                        {
+                            sessionId: "turn-fixture",
+                            provider: "claude",
+                            title: "Lead",
+                            project: "Fixture",
+                            cwd: "/fixture",
+                            filePath,
+                            model: null,
+                            account: null,
+                            startedAt: null,
+                            lastAt: new Date(now).toISOString(),
+                            live: true,
+                            children,
+                        },
+                    ],
+                }),
+                inboxData: () => ({ answers: [], complete: true, truncated: false }),
+            };
+            const { sessions } = await widgetSnapshot({ root: directory, sources, now });
+            return sessions.find((session) => session.target.sessionId === "turn-fixture")?.status;
+        };
+
+        expect(await statusWith(prompt + call, [])).toBe("working");
+        expect(await statusWith(prompt + reply, [])).toBe("recent");
+        expect(await statusWith(prompt + reply, [child])).toBe("working");
+    });
+
     test("pending forms past the cards' read limit still count, and the inbox says it is cut", async () => {
         const directory = await root();
         await env.testing.withOverrides(
