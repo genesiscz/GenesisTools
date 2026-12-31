@@ -86,6 +86,7 @@ export interface Watch<W extends string> {
 /** Why a fact that could be an item is not filed. Each one is counted, and the status shows the count. */
 export type WithheldReason =
     | "unknown-person"
+    | "stranger"
     | "another-person"
     | "owner-not-known"
     | "no-summary"

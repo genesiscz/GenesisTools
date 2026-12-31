@@ -7,6 +7,8 @@ import { type GitHubPrView, githubPrKind } from "./github-pr";
 import { gitlabIssueKind } from "./gitlab-issue";
 import { gitlabMrKind } from "./gitlab-mr";
 import { TRIGGER_KINDS } from "./index";
+import { mailKind } from "./mail";
+import type { MailReader } from "./mail/reader";
 import { readOnce } from "./read";
 
 const NOW = new Date(2026, 11, 9, 12, 0);
@@ -41,6 +43,7 @@ describe("the trigger kinds", () => {
         expect(pick("https://github.com/owner/repo/issues/42")).toBe("github-issue");
         expect(pick("https://gitlab.example.com/group/proj/-/work_items/17")).toBe("gitlab-issue");
         expect(pick("305949")).toBe("ado-item");
+        expect(pick("message://%3Cab%2F1@example.org%3E")).toBe("mail");
         expect(pick("2026-12-15")).toBe("date");
         expect(pick("2026-12-15T09:00")).toBe("date");
         expect(pick("next tuesday")).toBeUndefined();
@@ -350,6 +353,38 @@ describe("the trigger kinds", () => {
         expect(await gitlab.observe(def(gitlab, page, "closed"), null, ctx())).toMatchObject({
             fired: { text: "group/sub/proj#17 was closed" },
         });
+    });
+
+    test("observe: a mail fires when the owner answered it, and a mail that is gone proves nothing", async () => {
+        let closed = 0;
+        const asked: unknown[] = [];
+        const answers = (answer: ReturnType<MailReader["answer"]>) =>
+            mailKind(async () => ({
+                accounts: async () => new Map([["ACC-1", "me@example.com"]]),
+                waiting: () => ({ mails: [], end: null, more: false }),
+                answer: (own, id) => {
+                    asked.push([own, id]);
+                    return answer;
+                },
+                close: () => closed++,
+            }));
+        const observe = async (answer: ReturnType<MailReader["answer"]>) => {
+            const kind = answers(answer);
+            const address = await target(kind, "message:%3Cab%2F1@example.org%3E");
+            expect(address).toBe("message://%3Cab%2F1@example.org%3E");
+            return kind.observe(def(kind, address, "answered"), null, ctx());
+        };
+        expect(await observe({ state: "waiting" })).toEqual({ ok: true, snapshot: "waiting", fired: null });
+        expect(await observe({ state: "gone" })).toEqual({ ok: true, snapshot: "gone", fired: null });
+        const at = new Date(2026, 11, 30, 9).getTime() / 1000;
+        expect(await observe({ state: "answered", at })).toMatchObject({
+            fired: { event: "answered", text: "you answered the mail on 2026-12-30" },
+        });
+        expect(await observe({ state: "answered", at: null })).toMatchObject({
+            fired: { text: "you answered the mail" },
+        });
+        expect(asked[0]).toEqual([["me@example.com"], "ab/1@example.org"]);
+        expect(closed).toBe(4);
     });
 
     test("observe: a date fires from its local moment on, and a read stops when the run's signal aborts", async () => {

@@ -79,6 +79,7 @@ export const SMOKE_DASHBOARDS: SmokeDashboard[] = [
             "src/github/lib/",
             "src/gitlab/lib/",
             "src/handoff/",
+            "src/hub/lib/",
             "src/meetings/lib/",
             "src/question/",
             "src/scripts/lib/",

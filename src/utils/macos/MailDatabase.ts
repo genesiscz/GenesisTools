@@ -12,6 +12,13 @@ import type {
     ReceiverInfo,
     SearchOptions,
 } from "@genesiscz/utils/macos/mail/types";
+import {
+    type MailAnswer,
+    mailAnswer,
+    readWaitingMails,
+    type WaitingAsk,
+    type WaitingPage,
+} from "@genesiscz/utils/macos/mail/waiting";
 import { type Expression, type SqlBool, sql } from "kysely";
 import { MacDatabase } from "./MacDatabase";
 import { type MailFilterOptions, resolveMailboxRowids, SQL_BIND_BATCH } from "./mail-sql";
@@ -193,6 +200,16 @@ export class MailDatabase extends MacDatabase {
      */
     async selectStaleChunkIds(indexDb: Database, tableName: string): Promise<string[]> {
         return selectStaleMailChunkIds(indexDb, this.getDb(), tableName);
+    }
+
+    /** Mails of people that wait for the owner's answer (mail/waiting.ts). */
+    waitingMails(ask: WaitingAsk): WaitingPage {
+        return readWaitingMails(this.getDb(), ask);
+    }
+
+    /** Whether the owner answered the mail with this Message-ID. */
+    answerTo(own: readonly string[], messageId: string): MailAnswer {
+        return mailAnswer(this.getDb(), own, messageId);
     }
 
     /**

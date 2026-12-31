@@ -980,7 +980,7 @@ export const workMethods = {
                 .min(1)
                 .optional()
                 .describe(
-                    "the trigger kind (gitlab-mr, github-pr, gitlab-issue, github-issue, ado-item, date); default: the kind that accepts the target"
+                    "the trigger kind (gitlab-mr, github-pr, gitlab-issue, github-issue, ado-item, mail, date); default: the kind that accepts the target"
                 ),
             on: z
                 .string()
@@ -1240,7 +1240,7 @@ export const workMethods = {
                 .min(1)
                 .optional()
                 .describe(
-                    "the trigger kind (gitlab-mr, github-pr, gitlab-issue, github-issue, ado-item); default: the kind that accepts the target"
+                    "the trigger kind (gitlab-mr, github-pr, gitlab-issue, github-issue, ado-item, mail); default: the kind that accepts the target"
                 ),
             on: z
                 .string()

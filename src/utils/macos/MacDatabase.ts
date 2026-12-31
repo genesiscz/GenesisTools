@@ -10,6 +10,17 @@ import {
 } from "@genesiscz/utils/macos/full-disk-access";
 import { Kysely } from "kysely";
 
+/** no-access: macOS refused the file to this process. not-found: the app that owns it never made it. */
+export class MacDatabaseError extends Error {
+    constructor(
+        readonly code: "no-access" | "not-found",
+        message: string
+    ) {
+        super(message);
+        this.name = "MacDatabaseError";
+    }
+}
+
 /**
  * Base class for readonly macOS SQLite databases with lazy connection
  * and automatic cleanup on process exit.
@@ -51,7 +62,10 @@ export abstract class MacDatabase {
         }
 
         if (!existsSync(this.dbPath)) {
-            throw new Error(`${this.dbLabel} not found at: ${this.dbPath}\n${this.notFoundMessage}`);
+            throw new MacDatabaseError(
+                "not-found",
+                `${this.dbLabel} not found at: ${this.dbPath}\n${this.notFoundMessage}`
+            );
         }
 
         logger.debug(`Opening ${this.dbLabel} at ${this.dbPath} (readonly)`);
@@ -83,7 +97,8 @@ export abstract class MacDatabase {
                     requestFullDiskAccess(this.fullDiskAccess);
                 }
 
-                throw new Error(
+                throw new MacDatabaseError(
+                    "no-access",
                     [
                         fullDiskAccessInstructions(this.fullDiskAccess),
                         "If you recently upgraded a runtime (nvm/brew/bun) and run without GenesisTools.app, the new binary lives at a new path and must be re-granted — old grants don't transfer.",

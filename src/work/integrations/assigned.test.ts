@@ -1,4 +1,4 @@
-/** The three trackers whose open work comes into triage: GitHub, GitLab and Azure DevOps, each over fake reads. */
+/** The sources whose open work comes into triage: GitHub, GitLab, Azure DevOps and Mail, each over fake reads. */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,11 +6,14 @@ import { join } from "node:path";
 import type { AdoReads } from "@app/azure-devops/lib/my-work";
 import type { GitHubReads, SearchAnswer } from "@app/github/lib/my-work";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { MacDatabaseError } from "@genesiscz/utils/macos/MacDatabase";
+import type { WaitingMail } from "@genesiscz/utils/macos/mail/waiting";
 import type { IntegrationConfig } from "@genesiscz/utils/work/integrations/shapes";
 import type { Integration, Page, RunTally } from "@genesiscz/utils/work/integrations/types";
 import { azureDevopsIntegration } from "./azure-devops";
 import { githubIntegration } from "./github";
 import { gitlabIntegration } from "./gitlab";
+import { mailIntegration } from "./mail";
 
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 31, 8, minute)).toISOString();
 
@@ -350,5 +353,95 @@ describe("azure devops", () => {
         const expired = () => Promise.reject(new Error("Please run 'az login' to setup account."));
         const out = azureDevopsIntegration({ runWiql: expired, getWorkItems: expired });
         expect((await read(out, adoConfig())).blocked).toMatchObject({ fix: { command: "az login" } });
+    });
+});
+
+describe("mail", () => {
+    const mail = (row: number, extra: Partial<WaitingMail> = {}): WaitingMail => ({
+        rowid: row,
+        waitId: `<m${row}@example.org>`,
+        subject: "The offer",
+        sender: { name: "Ann Example", address: "ann@example.org" },
+        account: "ACC-1",
+        sentAt: new Date(at(row)).getTime() / 1000,
+        known: true,
+        ...extra,
+    });
+
+    function fake(mails: WaitingMail[]) {
+        const state = { closed: 0, own: [] as readonly string[], waitSeconds: 0 };
+        const integration = mailIntegration(
+            async () => ({
+                accounts: async () =>
+                    new Map([
+                        ["ACC-1", "work@example.com"],
+                        ["ACC-2", "home@example.com"],
+                    ]),
+                waiting({ own, after, limit, waitSeconds }) {
+                    Object.assign(state, { own, waitSeconds });
+                    const rest = mails.filter(({ rowid }) => rowid > (after ?? 0));
+                    const page = rest.slice(0, limit);
+                    return { mails: page, end: page.at(-1)?.rowid ?? null, more: rest.length > limit };
+                },
+                answer: () => ({ state: "waiting" }),
+                close: () => state.closed++,
+            }),
+            (rowid) => `https://links.example.com/mail/show/${rowid}`
+        );
+        return { integration, state };
+    }
+
+    test("a mail of a person he knows is an item that his answer ends, and only from a named account", async () => {
+        const { integration, state } = fake([
+            mail(1),
+            mail(2, { account: "ACC-2" }),
+            mail(3, { known: false }),
+            mail(4, { account: "GONE" }),
+            mail(5, { account: "ACC-2" }),
+        ]);
+        const got = await read(integration, configOf(["work@example.com"], { me: ["Alias@example.com"], days: 2 }), 2);
+        expect(seen(got)).toEqual([
+            {
+                title: "Reply: The offer",
+                key: "mail:<m1@example.org>",
+                who: { name: "Ann Example", self: false },
+                place: "The offer",
+                link: "https://links.example.com/mail/show/1",
+            },
+        ]);
+        expect(got.entries[0].watch).toMatchObject({ target: "message://%3Cm1@example.org%3E", kind: "mail" });
+        expect(ends(got)).toEqual([["mail", "answered", undefined, "finish"]]);
+        expect(got.tally.counts).toEqual({ stranger: 1, "scope-not-named": 3 });
+        expect([...got.tally.unnamed]).toEqual(["home@example.com"]);
+        expect(state).toMatchObject({
+            own: ["work@example.com", "home@example.com", "alias@example.com"],
+            waitSeconds: 2 * 86_400,
+            closed: 3,
+        });
+    });
+
+    test("without subjects, or without a subject, the item names the person and the account", async () => {
+        const quiet = await read(fake([mail(1)]).integration, configOf(["work@example.com"], { subjects: false }));
+        const bare = await read(
+            fake([mail(1, { subject: "", sender: { name: null, address: "ann@example.org" } })]).integration,
+            configOf(["work@example.com"])
+        );
+        expect(seen(quiet)[0]).toMatchObject({ title: "Reply to Ann Example", place: "work@example.com" });
+        expect(seen(bare)[0]).toMatchObject({ title: "Reply to ann@example.org", place: "work@example.com" });
+    });
+
+    test("no grant and no index are blocked with the way to fix it, and another fault stays a fault", async () => {
+        const refused = (error: Error) => mailIntegration(() => Promise.reject(error));
+        const config = configOf(["work@example.com"]);
+
+        for (const code of ["no-access", "not-found"] as const) {
+            const { blocked } = await read(refused(new MacDatabaseError(code, "no")), config);
+            expect(blocked).toMatchObject({
+                code: "grant-missing",
+                fix: { sentence: expect.stringContaining("Full Disk") },
+            });
+        }
+
+        await expect(read(refused(new Error("malformed")), config)).rejects.toThrow("malformed");
     });
 });

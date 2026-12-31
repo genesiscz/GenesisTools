@@ -166,6 +166,7 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
     "before-first-day": "from before the first day",
     "another-person": "for another person",
     "unknown-person": "with no named person",
+    stranger: "from somebody you never wrote to",
     "owner-not-known": "with nobody known as the owner",
     "no-summary": "with no summary",
     "no-copy": "with no copy of the recording",
