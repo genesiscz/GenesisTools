@@ -700,6 +700,7 @@ public final class WidgetCoordinator: NSObject, NSWindowDelegate {
                     topPlainWidth: topPlainWidth)
             }
             if sameDisplay, let controller = previous[surface] {
+                controller.screen = screen
                 controller.updateContent(content)
                 nextPanels[surface] = controller
             } else {
@@ -851,8 +852,12 @@ public final class WidgetCoordinator: NSObject, NSWindowDelegate {
             modules.update(surface: surface, moduleID: presentation == .compact ? nil : module?.id, presentation: presentation)
         }
         if let active = panels.first(where: { model.presentation(for: $0.key) != .compact && $0.key.edge != .top }) {
-            for (surface, controller) in panels where surface.edge != .top && surface != active.key && controller.panel.isVisible {
-                controller.panel.order(.above, relativeTo: active.value.panel.windowNumber)
+            let open = active.value.panel
+            // `orderedIndex` counts from the front: a rail that is in front already is not ordered again at every sync.
+            for (surface, controller) in panels
+            where surface.edge != .top && surface != active.key && controller.panel.isVisible
+                && controller.panel.orderedIndex > open.orderedIndex {
+                controller.panel.order(.above, relativeTo: open.windowNumber)
             }
         }
     }

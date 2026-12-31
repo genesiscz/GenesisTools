@@ -200,7 +200,8 @@ public final class EdgePanelController<Content: View> {
     /// The outline of each presentation. The mask draws the same shape the content clips to, so the hand-over at the
     /// end of a transition is invisible.
     public var shape: (WidgetModulePresentation) -> EdgePanelShape
-    private let screen: NSScreen
+    /// A Dock or menu bar change gives the same display a new object: the host sets it, so the panel stays inside.
+    public var screen: NSScreen
     private let root: EdgePanelRootView
     private let hosting: NSHostingView<Content>
     private var compactSize: CGSize
