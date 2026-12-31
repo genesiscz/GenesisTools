@@ -89,7 +89,15 @@ final class StudioFake: ClipsBackend {
                 let before = scenes
                 var check = studio["check"] as? [String: Any] ?? [:]
                 let known = (check["scenes"] as? [[String: Any]] ?? []) + checks
-                scenes = next.map { scene in scene.merging(["verdict": before.first { $0["id"] as? String == scene["id"] as? String }?["verdict"] ?? NSNull()]) { own, _ in own } }
+                scenes = next.map { scene in
+                    var scene = scene.merging(["verdict": before.first { $0["id"] as? String == scene["id"] as? String }?["verdict"] ?? NSNull()]) { own, _ in own }
+                    // As the service does it: a cue in the caption belongs to the voice.
+                    if let say = scene["say"] as? String, SpeechCue.plain(say) != say {
+                        scene["say"] = SpeechCue.plain(say)
+                        if !(scene["sayAs"] is String) { scene["sayAs"] = say }
+                    }
+                    return scene
+                }
                 // The real check finds less in new words than a reader does, so here they have no fault.
                 check["scenes"] = next.map { scene -> [String: Any] in
                     let id = scene["id"] as? String ?? "", row = known.first { $0["scene"] as? String == id && $0["say"] as? String == scene["say"] as? String }

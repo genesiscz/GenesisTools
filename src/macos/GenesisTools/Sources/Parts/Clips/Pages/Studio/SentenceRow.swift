@@ -122,6 +122,8 @@ struct SentenceEditor: View {
                         .modifier(TypedField(isTyping: focus == .spoken))
                 }
             }
+            CueBar(cues: model.voiceCues, text: Binding(get: { model.draft?.spoken ?? model.draft?.say ?? "" }, set: { voiceSays($0) })) { focus = model.draft?.spoken == nil ? .say : .spoken }
+                .buttonStyle(.clipsKey(.quiet))
             HStack(spacing: 8) {
                 Button("Keep it") { model.save() }.buttonStyle(.clipsKey(.main))
                 Button("Leave it") { model.draft = nil }.buttonStyle(.clipsKey())
@@ -133,6 +135,8 @@ struct SentenceEditor: View {
         .onExitCommand { model.draft = nil }
         .onAppear { focus = .say }
     }
+
+    private func voiceSays(_ words: String) { if model.draft?.spoken == nil { model.type(words) } else { model.type(spoken: words) } }
 }
 
 struct TypedField: ViewModifier {

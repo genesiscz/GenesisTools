@@ -17,7 +17,7 @@ final class StudioModel {
         var isSpokenOwn = false
     }
 
-    struct Step { let title: String; let before: [StudioScene]; let after: [StudioScene] }
+    struct Step { let title: String; var before: [StudioScene]; var after: [StudioScene] }
     typealias Edit = ([StudioScene]) -> [StudioScene]?
 
     let backend: ClipsBackend
@@ -42,6 +42,9 @@ final class StudioModel {
     /// The part with the source stands open under the chosen sentence.
     var showsSource = false
     var draft: Draft?
+    /// What the voice of the video can be asked for in a sentence, and the voice that was asked.
+    var voiceCues: [SpeechCue] = []
+    @ObservationIgnored var cuesVoice: ClipsStudio.Voice?
     /// A sentence that was just taken out, with the key that brings it back.
     var takenOut: String?
     private(set) var isStarting = false
@@ -340,6 +343,7 @@ final class StudioModel {
                 defer { span.end() }
                 let answer = try await backend.call(ClipsAPI.StudioSet.self, .init(videoId: id, revision: now.video.revision, change: .init(scenes: scenes.map(\.input))))
                 unsaved.removeAll { $0.id == own }
+                if own == saves { stands(answer.video.scenes) }
                 return take(answer)
             } catch {
                 if !isSecond, let newer = try? await backend.call(ClipsAPI.StudioGet.self, .init(videoId: id)), newer.video.revision != now.video.revision {
@@ -350,6 +354,12 @@ final class StudioModel {
                 return say(error, of: ClipsAPI.StudioSet.name)
             }
         }
+    }
+
+    /// The service puts some things in order, such as a cue that was typed into the caption. Undo and Redo go on from what it saved.
+    private func stands(_ scenes: [StudioScene]) {
+        if !steps.isEmpty { steps[steps.count - 1].after = scenes }
+        if !undone.isEmpty { undone[undone.count - 1].before = scenes }
     }
 
     /// For tests: everything that was changed is saved.

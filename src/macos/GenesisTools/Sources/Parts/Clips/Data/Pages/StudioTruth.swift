@@ -46,20 +46,36 @@ enum StudioNumbers {
     ]
 
     /// The sentence with its digits and units in words, as a first idea for the person. Nil when the voice reads it as it is.
-    static func spoken(_ say: String, _ language: String) -> String? {
-        let format = NumberFormatter(), short = String(language.prefix(2))
+    /// The cues that `earlier` began with stay before the new words.
+    static func spoken(_ say: String, _ language: String, opening earlier: String? = nil) -> String? {
+        let text = SpeechCue.opening(of: earlier ?? "") + SpeechCue.between(say) { inWords($0, language) }
+        return text == say ? nil : text
+    }
+
+    /// Spoken words with another number in the place of a wrong one, so that their cues stay. Nil when it does not stand there once.
+    static func renumbered(_ spoken: String, from wrong: Double, to right: Double, _ language: String) -> String? {
+        guard let old = word(wrong, language), let new = word(right, language), spoken.components(separatedBy: old).count == 2 else { return nil }
+        return spoken.replacingOccurrences(of: old, with: new)
+    }
+
+    private static func word(_ value: Double, _ language: String) -> String? {
+        let format = NumberFormatter()
         format.locale = Locale(identifier: language)
         format.numberStyle = .spellOut
+        return format.string(from: NSNumber(value: value))?.replacingOccurrences(of: "\u{00AD}", with: "")
+    }
+
+    private static func inWords(_ say: String, _ language: String) -> String {
         var text = say
         for number in found(in: say, language).reversed() {
-            guard let words = format.string(from: NSNumber(value: number.value)) else { continue }
-            text.replaceSubrange(number.range, with: words.replacingOccurrences(of: "\u{00AD}", with: ""))
+            guard let words = word(number.value, language) else { continue }
+            text.replaceSubrange(number.range, with: words)
         }
-        for (unit, words) in (units[short] ?? [:]).sorted(by: { $0.key.count > $1.key.count }) {
+        for (unit, words) in (units[String(language.prefix(2))] ?? [:]).sorted(by: { $0.key.count > $1.key.count }) {
             let edge = #"(?<![\p{L}\p{N}'’-])\#(NSRegularExpression.escapedPattern(for: unit))(?![\p{L}\p{N}'’/-])"#
             text = text.replacingOccurrences(of: edge, with: words, options: .regularExpression)
         }
-        return text == say ? nil : text
+        return text
     }
 }
 
@@ -264,8 +280,9 @@ extension StudioRow {
             guard let wrong = found.first(where: { number in claim.map { $0.lowerBound <= number.range.lowerBound && number.range.upperBound <= $0.upperBound } ?? false }) ?? found.first else { return text }
             return text.replacingCharacters(in: wrong.range, with: StudioNumbers.written(fix.right, language))
         }
-        let say = put(scene.say)
-        return scene.says(say, as: StudioNumbers.spoken(say, language)).claiming(scene.claimFields.map { claim in
+        let say = put(scene.say), cued = scene.sayAs.flatMap { SpeechCue.plain($0) == $0 ? nil : $0 }
+        let spoken = cued.flatMap { StudioNumbers.renumbered($0, from: fix.wrong, to: fix.right, language) } ?? StudioNumbers.spoken(say, language, opening: cued)
+        return scene.says(say, as: spoken).claiming(scene.claimFields.map { claim in
             claim["part"]?.string == fix.part ? claim.setting("part", .text(put(fix.part))) : claim
         })
     }

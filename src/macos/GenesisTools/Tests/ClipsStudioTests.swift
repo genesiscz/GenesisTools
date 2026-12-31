@@ -316,6 +316,52 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertNil(model.draft?.spoken)
     }
 
+    func testCuesAreTypedWithTheirSentenceAndStayWhenItsNumberChanges() async throws {
+        let (model, backend) = try await openStudio { backend in
+            backend.scenes[0]["sayAs"] = "[whisper] " + (backend.scenes[0]["say"] as? String ?? "")
+            backend.scenes[1]["sayAs"] = "[sad] Ve dne má až čtyři sta třicet stupňů. [pause 0.5s] V noci minus sto osmdesát."
+        }
+        let first = try XCTUnwrap(backend.scenes[0]["say"] as? String)
+        model.edit("s1")
+        XCTAssertEqual(model.draft, StudioModel.Draft(scene: "s1", say: "[whisper] " + first), "one field, because the captions have the same words")
+        model.save()
+        await model.settled()
+        XCTAssertTrue(backend.names("studio.set").isEmpty, "nothing was changed")
+
+        model.edit("s1")
+        model.type("[whisper] \(first) [pause 0.5s] Fakt.")
+        XCTAssertNil(model.draft?.spoken, "the 0.5 of a pause is no number of the sentence")
+        model.type("[whisper] Je to 5 km. [pause 0.5s] Fakt.")
+        XCTAssertEqual(model.draft?.spoken, "[whisper] Je to pět kilometrů. [pause 0.5s] Fakt.")
+        model.type("[sad] Je to daleko.")
+        XCTAssertEqual(model.draft?.spoken, "[whisper] [sad] Je to daleko.", "the cue of the field below stays too")
+        model.type(spoken: "")
+        model.save()
+        await model.settled()
+        XCTAssertEqual([backend.scenes[0]["say"] as? String, backend.scenes[0]["sayAs"] as? String], ["Je to daleko.", "[sad] Je to daleko."])
+        model.undo()
+        await model.settled()
+        XCTAssertEqual(backend.scenes[0]["say"] as? String, first)
+        XCTAssertTrue(told.isEmpty, "\(told)")
+
+        model.edit("s2")
+        model.type("Ve dne má až 420 stupňů.")
+        XCTAssertEqual(model.draft?.spoken, "[sad] Ve dne má až čtyři sta dvacet stupňů.", "the mood of the sentence stays")
+        model.type("Ve dne je tam horko.")
+        XCTAssertEqual(model.draft?.spoken, "[sad] Ve dne je tam horko.")
+    }
+
+    func testANumberOfThePageKeepsTheCuesOfTheVoice() throws {
+        let scene = { (sayAs: String) throws -> StudioScene in
+            let json: [String: Any] = ["id": "s1", "say": "Má 500 t vody.", "sayAs": sayAs, "shots": [Any](), "claims": [Any]()]
+            return try JSONDecoder().decode(StudioScene.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let fix = StudioRow.Fix(part: "500 t", wrong: 500, right: 700)
+        XCTAssertEqual(StudioRow.fixed(try scene("Má [loud] pět set tun [/loud] vody."), fix, "cs").sayAs, "Má [loud] sedm set tun [/loud] vody.")
+        XCTAssertEqual(StudioRow.fixed(try scene("[sad] Má půl tisíce tun vody."), fix, "cs").sayAs, "[sad] Má sedm set tun vody.")
+        XCTAssertEqual(StudioRow.fixed(try scene("Má pět set tun vody."), fix, "cs").sayAs, "Má sedm set tun vody.")
+    }
+
     // MARK: Money
 
     func testNothingIsAskedForOverTheLimit() async throws {
@@ -650,7 +696,8 @@ final class ClipsStudioTests: ClipsWindowCase {
     func testPicturesOfTheVoiceLine() async throws {
         guard let folder = ProcessInfo.processInfo.environment["CLIPS_VOICE_PICTURES"] else { throw XCTSkip("pictures, for CLIPS_VOICE_PICTURES=<folder>") }
         let answers = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.file)) as? [String: Any])
-        for (name, isMissing, isLoading) in [("missing", true, false), ("loading", true, true), ("there", false, false)] {
+        let cues = try JSONDecoder().decode(SpeechCue.Answer.self, from: Data(contentsOf: Self.root.appendingPathComponent("src/utils/ai/voices/__fixtures__/cues.json"))).cues
+        for (name, isMissing, isLoading) in [("missing", true, false), ("loading", true, true), ("there", false, false), ("cues", false, false)] {
             var all = answers
             var studio = try XCTUnwrap(all["studio.get"] as? [String: Any]), video = try XCTUnwrap(studio["video"] as? [String: Any]), series = try XCTUnwrap(video["series"] as? [String: Any])
             series["voice"] = ["accountId": "this-mac", "provider": "supertonic", "model": "supertonic-3", "name": "F1"]
@@ -683,6 +730,11 @@ final class ClipsStudioTests: ClipsWindowCase {
                 shell.studio.open("venuse")
                 try await until("the voices") { !shell.studio.rows.isEmpty && !shell.studio.voiceChoices.isEmpty }
                 if isLoading { shell.studio.hear(try job("running", 0.42)) }
+                if name == "cues" {
+                    shell.studio.voices.cues = { _ in cues }
+                    shell.studio.edit("s1")
+                    shell.studio.type("[whisper] " + (shell.studio.draft?.say ?? ""))
+                }
                 let window = QuietWindow(AnyView(ShellView(shell: shell)), size: size)
                 defer { window.close() }
                 window.window.appearance = NSAppearance(named: .darkAqua)

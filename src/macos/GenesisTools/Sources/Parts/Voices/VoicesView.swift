@@ -133,9 +133,12 @@ private struct VoicePage: View {
 
     private var command: String { state.command(for: voice) }
 
+    @FocusState private var isTyping: Bool
+
     @ViewBuilder private var listen: some View {
         if voice.canListen {
-            TextField("Sentence", text: $model.sentence, axis: .vertical).lineLimit(2...5).labelsHidden().accessibilityLabel("The sentence that the voice says")
+            TextField("Sentence", text: $model.sentence, axis: .vertical).lineLimit(2...8).labelsHidden().accessibilityLabel("The sentence that the voice says").focused($isTyping)
+            CueBar(cues: model.cues, text: $model.sentence) { isTyping = true }.buttonStyle(.kit(.soft))
             HStack {
                 Picker("Language", selection: Binding(get: { model.spokenLanguage }, set: { model.speak(in: $0) })) {
                     ForEach(state.reading, id: \.language) { Text(verbatim: $0.title).tag($0.language) }
