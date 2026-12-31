@@ -1,6 +1,6 @@
 import { joinSpeech, roomOf, shortenPauses, withoutEdges } from "@genesiscz/utils/audio/pauses";
 import { pcm16, readWav, wavOfPcm16 } from "@genesiscz/utils/audio/wav";
-import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { voiceSyntaxCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import { logger } from "@genesiscz/utils/logger";
 import type { AITextToSpeechProvider, SpokenWord, TTSOptions, TTSResult } from "../types";
 import type { CueId } from "./catalog";
@@ -30,7 +30,7 @@ export function cueNote(script: CuedText, engine: Pick<AITextToSpeechProvider, "
     const notes = [
         left.length > 0 ? `This voice does not do ${listed(left.map(written))}, so the text was spoken without.` : "",
         strange.length > 0
-            ? `${listed(strange)} ${strange.length > 1 ? "are no cues" : "is no cue"}, so the voice read it aloud. The cues: ${toolCommand("say syntax")}`
+            ? `${listed(strange)} ${strange.length > 1 ? "are no cues" : "is no cue"}, so the voice read it aloud. The cues: ${voiceSyntaxCommand()}`
             : "",
     ].filter(Boolean);
     return notes.length > 0 ? notes.join(" ") : null;
