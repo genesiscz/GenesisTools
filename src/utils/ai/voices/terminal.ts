@@ -19,6 +19,7 @@ import {
     type LearnerOf,
     learnEachWay,
     learnerOfWay,
+    loadsTogether,
     mayLearn,
     mayUseWay,
     ownVoiceState,
@@ -284,7 +285,7 @@ export async function learnInTerminal({
     );
 
     for (const [sendsTo, group] of Map.groupBy(wanted, ({ learner }) => learner.sendsTo)) {
-        const bytes = group.reduce((sum, { loadsBytes }) => sum + loadsBytes, 0);
+        const bytes = await loadsTogether(group);
 
         if (!(await ask(learnQuestion(writtenConsent, bytes, group[0].learner)))) {
             continue;

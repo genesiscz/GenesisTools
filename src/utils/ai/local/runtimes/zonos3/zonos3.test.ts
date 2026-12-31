@@ -8,6 +8,7 @@ import {
     readdirSync,
     readFileSync,
     rmSync,
+    truncateSync,
     writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -323,11 +324,19 @@ describe("the files and arrays of ZONOS3", () => {
         expect(lengthFault(1.2, "Plyn je.")).toBe(0);
     });
 
+    test("learning asks for the part that speaks too, because the new voice speaks with it", async () => {
+        const folder = scratch();
+        const bare = createZonos3Store({ dir: () => folder, sets: FAKE_SETS, command: () => ["true"] });
+        const { ready, missing } = await createZonos3Learner(bare).needs("fingerprint");
+        expect([ready, missing?.parts.map(({ id }) => id)]).toEqual([false, ["speak", "fingerprint"]]);
+        expect(missing?.bytes).toBe(bare.wholeBytes("speak") + bare.wholeBytes("fingerprint"));
+    });
+
     test("a load that does not fit on the disk is refused before it starts", async () => {
         const asked: string[] = [];
-        const load = (free: number) =>
+        const load = (free: number, dir = scratch()) =>
             loadModelFiles({
-                dir: scratch(),
+                dir,
                 source: "https://example.com",
                 files: [{ path: "big.gguf", bytes: 2_200_000_000, sha256: "" }],
                 fileTimeoutMs: 1000,
@@ -341,6 +350,14 @@ describe("the files and arrays of ZONOS3", () => {
         expect(asked).toEqual([]);
         await expect(load(4_000_000_000)).rejects.toThrow();
         expect(asked).toHaveLength(1);
+
+        // The room of a file that is cut comes back before the whole one is loaded.
+        const cut = scratch();
+        writeFileSync(join(cut, "big.gguf"), "");
+        truncateSync(join(cut, "big.gguf"), 2_000_000_000);
+        await expect(load(1_100_000_000, cut)).rejects.toThrow("only 3.1 GB are free");
+        await expect(load(1_200_000_001, cut)).rejects.toThrow("no net in a test");
+        expect(asked).toHaveLength(2);
     });
 
     test("loads with the checksum, and takes away one part", async () => {

@@ -64,15 +64,19 @@ function wayOf(id: string | undefined): Way {
 export function createZonos3Learner(store: Zonos3Store = zonos3Store): VoiceLearner {
     const needs = async (id?: string): Promise<VoiceNeeds> => {
         const way = wayOf(id);
-        const bytes = store.missingBytes(way.set);
+        // A voice that is learned speaks at once, so the part that speaks is needed for it too.
+        const parts = (["speak", way.set] as const)
+            .map((set) => ({ id: set, bytes: store.missingBytes(set) }))
+            .filter(({ bytes }) => bytes > 0);
+        const bytes = parts.reduce((sum, part) => sum + part.bytes, 0);
         // The encoder learns a voice and the server speaks with it.
         const blocked = !store.command(way.program) || !store.command("zonos3-server");
         const why = blocked
             ? `ZONOS3-Mini has no program on this Mac yet. It is built with ${ZONOS3_BUILD_SCRIPT}.`
             : bytes > 0
-              ? "The files that ZONOS3-Mini learns with are not on this Mac yet."
+              ? "The files that ZONOS3-Mini needs are not on this Mac yet."
               : null;
-        return { missing: bytes > 0 ? { bytes } : null, costs: "free", ready: why === null, blocked, why };
+        return { missing: bytes > 0 ? { bytes, parts } : null, costs: "free", ready: why === null, blocked, why };
     };
 
     return {

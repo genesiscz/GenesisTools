@@ -213,6 +213,20 @@ final class VoicesWindowTests: XCTestCase {
         XCTAssertEqual(off.ways, [.fingerprint], "a service that is turned on is not chosen by that")
     }
 
+    func testAServiceIsNeverChosenByItself() async throws {
+        let (model, client, _) = try await opened { held in
+            held.ways = held.ways.map {
+                .init(id: $0.id, title: $0.title, learner: $0.learner, note: $0.note, hint: $0.hint, sendsTo: $0.sendsTo, missing: $0.missing,
+                      why: $0.sendsTo == nil ? "The program that learns a voice is not on this Mac yet." : nil)
+            }
+        }
+        XCTAssertEqual(client.held.ways.filter { $0.why == nil }.map(\.id), [.elevenlabs])
+        XCTAssertEqual(model.ways, [], "a way that sends the recording away waits for a click")
+        model.choose(.elevenlabs, on: true)
+        await model.read()
+        XCTAssertEqual(model.ways, [.elevenlabs])
+    }
+
     func testARefusalKeepsTheRecordingAndAStopIsNoFailure() async throws {
         let (model, client, tone) = try await opened()
         model.go(.new)
@@ -375,6 +389,21 @@ final class VoicesWindowTests: XCTestCase {
         await model.remove(try sound(), of: owner)
         let load = "load zonos3-mini full-sound 2199903264"
         XCTAssertEqual(client.calls, [load, "stop", load, load, "choose full-sound false", "remove full-sound"])
+    }
+
+    func testAnAnswerFromBeforeALoadKeepsItsStopButton() async throws {
+        let (model, client, _) = try await opened()
+        let owner = try XCTUnwrap(model.state?.models.first)
+        client.holds = true
+        let loading = Task { await model.load(owner.parts[1], of: owner) }
+        try await until("the load runs") { client.waits != nil }
+        XCTAssertNil(client.held.loading)
+        await model.read()
+        XCTAssertEqual(model.loading?.part, "full-sound")
+        await model.stopLoading()
+        await loading.value
+        XCTAssertNil(model.loading)
+        XCTAssertEqual(client.calls.last, "stop")
     }
 
     func testALoadNeverKeepsTheAppWhenItIsStopped() async throws {

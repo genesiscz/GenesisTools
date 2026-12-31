@@ -137,9 +137,11 @@ final class VoicesModel {
     private func take(state answer: VoicesState) {
         let isFirst = state == nil
         (state, loadFailure) = (answer, nil)
-        show(answer.learning)
-        show(answer.loading)
-        if !chosenWays, let first = answer.ways.first(where: { $0.why == nil }) { ways = [first.id] }
+        // An answer from before the work of this window began knows nothing of it.
+        show(answer.learning ?? (isMaking ? learning : nil))
+        show(answer.loading ?? (isLoading ? loading : nil))
+        // A way that sends the recording away is chosen by a person only.
+        if !chosenWays, let first = answer.ways.first(where: { $0.why == nil && $0.sendsTo == nil }) { ways = [first.id] }
         ways.formIntersection(answer.ways.filter { $0.why == nil }.map(\.id))
         if case .voice(let id) = place, !answer.voices.contains(where: { $0.id == id }) { place = nil }
         if place == nil { go(answer.voices.first.map { .voice($0.id) } ?? .new) } else if isFirst { showVoice() }

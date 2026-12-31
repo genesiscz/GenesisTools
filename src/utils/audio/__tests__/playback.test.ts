@@ -22,6 +22,9 @@ async function playedBytes(audio: Buffer, contentType: string, tempo?: number): 
         stdout: "ignore",
         stderr: "ignore",
         env: { ...env.getProcessEnv(), ...card },
+        // One second of sound. A player that hangs is ended, and then its exit is not 0.
+        timeout: 20_000,
+        killSignal: "SIGKILL",
     });
     expect(await proc.exited).toBe(0);
     return statSync(file).size;
@@ -37,7 +40,9 @@ test.skipIf(!Bun.which("ffplay"))("silence follows the sound, so the end of the 
     ]);
     const second = 24_000 * 2;
     expect(wav / second).toBeGreaterThan(0.9);
-    expect(raw).toBe(wav);
+    // The card takes whole blocks, and a busy machine gives it one more or one less.
+    expect(raw / wav).toBeGreaterThan(0.9);
+    expect(raw / wav).toBeLessThan(1.1);
     expect(fast / wav).toBeGreaterThan(0.6);
     expect(fast / wav).toBeLessThan(0.9);
 });

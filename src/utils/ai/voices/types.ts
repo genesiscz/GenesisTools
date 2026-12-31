@@ -43,8 +43,8 @@ export interface VoiceWay {
 }
 
 export interface VoiceNeeds {
-    /** What has to be loaded to this Mac first. */
-    missing: { bytes: number } | null;
+    /** What has to be loaded to this Mac first: the parts of the model, and their bytes together. */
+    missing: { bytes: number; parts: readonly { id: string; bytes: number }[] } | null;
     costs: "free" | "plan" | "money";
     ready: boolean;
     /** No load repairs it: a program of the service is not on this Mac. */
