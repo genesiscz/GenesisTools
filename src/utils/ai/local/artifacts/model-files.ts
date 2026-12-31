@@ -1,6 +1,8 @@
 import { existsSync, statSync } from "node:fs";
 import { unlink } from "node:fs/promises";
 import { join } from "node:path";
+import { formatBytes } from "@genesiscz/utils/format";
+import { freeBytes } from "@genesiscz/utils/fs/free-bytes";
 import { type ArtifactFetcher, UrlSource } from "./sources/url";
 
 /** One file of a model that comes from one pinned revision. */
@@ -17,6 +19,12 @@ export interface ModelLoad {
     onBytes?: (done: number, total: number) => void;
 }
 
+/** The size of a model as Finder and its own page show it. */
+export const modelSize = (bytes: number): string => formatBytes(bytes, 1000);
+
+/** What stays free for the Mac when a model is loaded. */
+const KEEP_FREE_BYTES = 1_000_000_000;
+
 export const totalBytes = (files: readonly ModelFile[]): number => files.reduce((sum, { bytes }) => sum + bytes, 0);
 
 export const bytesOnDisk = (dir: string, file: ModelFile): number =>
@@ -32,6 +40,7 @@ export async function loadModelFiles({
     files,
     fileTimeoutMs,
     fetcher,
+    freeOn = freeBytes,
     signal,
     onFile,
     onBytes,
@@ -42,8 +51,18 @@ export async function loadModelFiles({
     files: readonly ModelFile[];
     fileTimeoutMs: number;
     fetcher?: ArtifactFetcher;
+    freeOn?: (dir: string) => number;
 }): Promise<void> {
     const total = totalBytes(files);
+    const needs = totalBytes(files.filter((file) => !hasModelFile(dir, file)));
+    const free = freeOn(dir);
+
+    if (needs > 0 && needs + KEEP_FREE_BYTES > free) {
+        throw new Error(
+            `It is ${modelSize(needs)}, and only ${modelSize(free)} are free on this disk. Make some room and load it again.`
+        );
+    }
+
     let done = 0;
     const ask: ArtifactFetcher =
         fetcher ??

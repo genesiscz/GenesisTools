@@ -1,12 +1,13 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { modelSize } from "@genesiscz/utils/ai/local/artifacts/model-files";
 import { installedMicLauncher, PcmCaptureError } from "@genesiscz/utils/ai/stt/capture/pcm-source";
 import { recordPcmClip } from "@genesiscz/utils/ai/voice/record";
 import { playBuffer } from "@genesiscz/utils/audio/playback";
 import { wavOfPcm16 } from "@genesiscz/utils/audio/wav";
 import { agentHere } from "@genesiscz/utils/cli/person";
-import { formatBytes, formatTimecode } from "@genesiscz/utils/format";
+import { formatTimecode } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
 import { capsuleLevelFromRms } from "@genesiscz/utils/macos/voice-capsule";
 import * as p from "@genesiscz/utils/prompts/p";
@@ -218,7 +219,7 @@ function learnQuestion(written: boolean, bytes: number, { sendsTo, title }: Voic
     const whose = written
         ? "Do you have the written consent of this person?"
         : `Is this your own voice, and may ${sendsTo ? title : "a program"} learn it?`;
-    const loads = bytes > 0 ? [`It loads ${formatBytes(bytes)} first.`] : [];
+    const loads = bytes > 0 ? [`It loads ${modelSize(bytes)} first.`] : [];
     const sends = sendsTo
         ? [`The recording is sent to ${sendsTo}, and the voice stays there until you forget it.`]
         : [];
@@ -226,7 +227,7 @@ function learnQuestion(written: boolean, bytes: number, { sendsTo, title }: Voic
 }
 
 /** Each new line once: a load says every tenth part of it. */
-function newLines(say: (line: string) => void): (share: number | null, words: string) => void {
+export function newLines(say: (line: string) => void): (share: number | null, words: string) => void {
     let last = "";
     return (share, words) => {
         const line = share === null ? words : `${words}, ${Math.floor(share * 10) * 10} %`;

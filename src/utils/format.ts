@@ -299,16 +299,17 @@ export function formatElapsedDhM(deltaMs: number): string {
 /**
  * Format bytes to human-readable size string.
  * Sub-KB values show no decimals; larger values show 1 decimal place.
+ * With a step of 1000 it is the size that Finder and most download pages show.
  */
-export function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number, step: 1000 | 1024 = 1024): string {
     const units = ["B", "KB", "MB", "GB", "TB"];
-    if (bytes < 1024) {
+    if (bytes < step) {
         return `${bytes} B`;
     }
     let size = bytes;
     let i = 0;
-    while (size >= 1024 && i < units.length - 1) {
-        size /= 1024;
+    while (size >= step && i < units.length - 1) {
+        size /= step;
         i++;
     }
     return `${size.toFixed(1)} ${units[i]}`;

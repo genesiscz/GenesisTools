@@ -5,13 +5,13 @@ import SwiftUI
 //   The Voices window: learn a voice from a recording of a person, hear it, and choose which profiles of `tools say`
 //   speak with it. Clips and every other tool take the voices from the same place. One per login session: a later launch
 //   hands its request to the running one and exits.
-// GenesisTools --voices … --snapshot <png> [--fixture <json>] [--show recording|taken|making|failed] [--light]
+// GenesisTools --voices … --snapshot <png> [--fixture <json>] [--show recording|taken|making|failed|loading] [--light]
 //                       [--width <pt>] [--height <pt>]
 //   Draws the window off screen into a PNG, then exits. With `--fixture` (an answer of `voices.state`) no service is
 //   asked. No microphone opens and nothing sounds.
 
 struct VoicesRequest: Equatable {
-    enum Show: String { case recording, taken, making, failed }
+    enum Show: String { case recording, taken, making, failed, loading }
 
     var place: VoicesModel.Place?
     var activates = true
@@ -132,20 +132,23 @@ final class VoicesWindow: NSObject, NSWindowDelegate, NSApplicationDelegate {
         endWhenClosed()
     }
 
-    /// A voice that is being made ends when the process ends, so the process stays for it and goes afterwards.
+    /// A voice that is being made, or a load, ends when the process ends, so the process stays for it and goes afterwards.
     private func endWhenClosed() {
         // The window still counts as visible while it closes.
-        DispatchQueue.main.async { [self] in if !window.isVisible, !window.isMiniaturized, !model.isMaking { NSApp.terminate(nil) } }
+        DispatchQueue.main.async { [self] in if !window.isVisible, !window.isMiniaturized, !model.isMaking, !model.isLoading { NSApp.terminate(nil) } }
     }
 
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
-        guard model.isMaking else {
+        guard model.isMaking || model.isLoading else {
             guard window.isVisible, losesRecording else { return .terminateNow }
             window.performClose(nil)
             return .terminateCancel
         }
         window.makeKeyAndOrderFront(nil)
-        ask("Stop making the voice?", "\(model.learning?.name ?? "It") is not ready. What is loaded already stays.", "Stop it and quit") { [model] in
+        let (question, words) = model.isMaking
+            ? ("Stop making the voice?", "\(model.learning?.name ?? "It") is not ready. What is loaded already stays.")
+            : ("Stop the load?", "“\(model.loading?.title ?? "It")” is not on this Mac yet.")
+        ask(question, words, "Stop it and quit") { [model] in
             // The recording that was handed over is removed when the making ends, so the app waits for that.
             Task { app.reply(toApplicationShouldTerminate: await model.endMaking()) }
         } otherwise: { app.reply(toApplicationShouldTerminate: false) }
@@ -185,7 +188,7 @@ final class VoicesWindow: NSObject, NSWindowDelegate, NSApplicationDelegate {
         let app = NSMenu(title: appName)
         add(app, "About \(appName)", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "")
         app.addItem(.separator())
-        add(app, "Services and Files…", #selector(settings(_:)), ",", self)
+        add(app, "Models and Services…", #selector(settings(_:)), ",", self)
         app.addItem(.separator())
         add(app, "Hide \(appName)", #selector(NSApplication.hide(_:)), "h")
         add(app, "Quit Voices", #selector(NSApplication.terminate(_:)), "q")
@@ -220,13 +223,15 @@ struct FixtureVoicesClient: VoicesClient {
 
     func state() async throws -> VoicesState { held }
     func learn(_ request: LearnRequest) async throws -> LearnedVoices { throw refusal }
-    func stopLearning() async throws { throw refusal }
+    func stop() async throws { throw refusal }
     func sample(id: String, text: String?, language: VoicesState.Language) async throws -> VoiceSample { throw refusal }
     func use(_ id: String?, for app: String) async throws { throw refusal }
     func forget(_ id: String) async throws { throw refusal }
-    func removeLearningFiles() async throws { throw refusal }
+    func load(_ part: VoicesState.Model.Part, of model: VoicesState.Model) async throws { throw refusal }
+    func remove(_ part: VoicesState.Model.Part, of model: VoicesState.Model) async throws { throw refusal }
+    func choose(_ part: VoicesState.Model.Part, of model: VoicesState.Model, on: Bool) async throws { throw refusal }
     func set(_ service: VoicesState.Service, on: Bool) async throws { throw refusal }
-    func listen(changed: @escaping @MainActor () async -> Void, progress: @escaping @MainActor (VoicesState.Learning) -> Void) async {}
+    func listen(_ hears: VoicesNews) async {}
 }
 
 private func runVoicesSnapshot(_ request: VoicesRequest, to path: String) -> Never {
@@ -271,10 +276,13 @@ extension VoicesModel {
             pretend(take: recorded)
         case .making:
             (name, consent) = ("Alice", .own)
-            pretend(take: recorded, making: .init(name: "Alice", words: "Loading 5.2 GB", share: 0.38))
+            pretend(take: recorded, making: .init(name: "Alice", words: "Loading 5.6 GB", share: 0.38))
         case .failed:
             (name, consent) = ("Alice", .own)
             pretend(take: recorded, note: failed("The recording holds only 3 s of speech. A voice needs at least 5 s.", Self.notMade, Self.making))
+        case .loading:
+            guard let owner = state?.models.first, let part = owner.parts.first(where: { $0.missing != nil }) else { return }
+            pretend(loading: .init(model: owner.id, part: part.id, title: part.title, words: "Loading \(part.size.size)", share: 0.38))
         case nil: break
         }
     }

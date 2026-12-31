@@ -6,6 +6,7 @@ import { speechEngineFor } from "@genesiscz/utils/ai/providers/speech-engines";
 import { logger } from "@genesiscz/utils/logger";
 import { personConsent } from "./consent";
 import { voiceLearner } from "./learners";
+import { loadModelPart, type ModelPart, partTitle, removeModelPart, voiceModels } from "./models";
 import {
     blockedLearners,
     type LearnedWays,
@@ -15,7 +16,6 @@ import {
     learnerOfWay,
     mayLearn,
     ownVoiceState,
-    removeLearningFiles,
     wayOf,
 } from "./own-voice";
 import { AT_MOST_SEC, LANGUAGE_NAMES, LONG_ENOUGH_SEC, READ_THIS, SAMPLES } from "./reading";
@@ -25,6 +25,7 @@ import {
     type LearnedVoiceRow,
     type LearningNow,
     type LearnVoiceArgs,
+    type LoadingNow,
     OWN_VOICE_LANGUAGES,
     type OwnVoiceLanguage,
     type VoicesState,
@@ -36,7 +37,19 @@ import type { LearnedVoice } from "./types";
 /** What the Voices window does. It runs in the service of the app, one for all windows of this Mac. */
 
 let learning: LearningNow | null = null;
+let loading: LoadingNow | null = null;
 let stopping = new AbortController();
+
+/** A voice is learned with the files that a load brings, so one of the two waits for the other. */
+function assertNothingRuns(): void {
+    if (learning) {
+        throw new Error(`The voice "${learning.name}" is being made. Wait until it is ready.`);
+    }
+
+    if (loading) {
+        throw new Error(`"${loading.title}" is being loaded. Wait until it is here.`);
+    }
+}
 
 /** A voice is learned in one of these. Another word in its file, which somebody wrote by hand, is read as English. */
 const languageOf = ({ language }: LearnedVoice): OwnVoiceLanguage =>
@@ -61,9 +74,10 @@ function rowOf(voice: LearnedVoice, blocked: ReadonlySet<string>): LearnedVoiceR
 }
 
 export async function voicesState(learnerOf: LearnerOf = voiceLearner): Promise<VoicesState> {
-    const [blocked, { ways, learningFiles }, services, profiles] = await Promise.all([
+    const [blocked, { ways }, models, services, profiles] = await Promise.all([
         blockedLearners(),
         ownVoiceState(learnerOf),
+        voiceModels(learnerOf),
         voiceServices(),
         sayProfiles(),
     ]);
@@ -73,7 +87,7 @@ export async function voicesState(learnerOf: LearnerOf = voiceLearner): Promise<
             .reverse()
             .map((voice) => rowOf(voice, blocked)),
         ways,
-        learningFiles,
+        models,
         services,
         profiles,
         reading: OWN_VOICE_LANGUAGES.map((language) => ({
@@ -84,6 +98,7 @@ export async function voicesState(learnerOf: LearnerOf = voiceLearner): Promise<
         })),
         speech: { atLeast: SPEECH_AT_LEAST_SEC, enough: LONG_ENOUGH_SEC, atMost: AT_MOST_SEC },
         learning,
+        loading,
     };
 }
 
@@ -102,12 +117,8 @@ export async function learnAtDesk({
     told?(now: LearningNow): void;
     learnerOf?: LearnerOf;
 }): Promise<LearnedWays> {
-    if (learning) {
-        throw new Error(`The voice "${learning.name}" is being made. Wait until it is ready.`);
-    }
-
-    stopping = new AbortController();
-    const stop = signal ? AbortSignal.any([signal, stopping.signal]) : stopping.signal;
+    assertNothingRuns();
+    const stop = stoppedWith(signal);
     const tell = (words: string, share: number | null = null) => {
         learning = { name, words, share };
         told(learning);
@@ -152,21 +163,54 @@ export async function learnAtDesk({
     }
 }
 
-/** Ends the learning that runs, in whichever window it was started. What is loaded already stays. */
+/** Ends the learning or the load that runs, in whichever window it was started. What is loaded already stays. */
 export function stopAtDesk(): void {
-    stopping.abort(new Error("You stopped it. No voice was made."));
+    stopping.abort(new Error(loading ? "You stopped it. Nothing was loaded." : "You stopped it. No voice was made."));
+}
+
+function stoppedWith(signal: AbortSignal | undefined): AbortSignal {
+    stopping = new AbortController();
+    return signal ? AbortSignal.any([signal, stopping.signal]) : stopping.signal;
+}
+
+/** Loads a part of a model. The caller has made sure that a person asks, and gives the bytes that he saw. */
+export async function loadPartAtDesk({
+    args: { model, part, loadsBytes },
+    signal,
+    told = () => {},
+    learnerOf = voiceLearner,
+}: {
+    args: ModelPart & { loadsBytes: number };
+    signal?: AbortSignal;
+    told?(now: LoadingNow): void;
+    learnerOf?: LearnerOf;
+}): Promise<void> {
+    assertNothingRuns();
+    const title = partTitle({ model, part }, learnerOf);
+    const stop = stoppedWith(signal);
+    const tell = (share: number | null, words: string) => {
+        loading = { model, part, title, words, share };
+        told(loading);
+    };
+    tell(null, "Loading");
+
+    try {
+        await loadModelPart({ model, part, loadsBytes, signal: stop, progress: tell, learnerOf });
+    } catch (error) {
+        stop.throwIfAborted();
+        throw error;
+    } finally {
+        loading = null;
+    }
 }
 
 export async function forgetAtDesk(id: string, learnerOf: LearnerOf = voiceLearner): Promise<void> {
     await endVoice({ id, learner: learnerOf(getLearnedVoice(id).provider) });
 }
 
-export async function removeFilesAtDesk(learnerOf: LearnerOf = voiceLearner): Promise<void> {
-    if (learning) {
-        throw new Error("A voice is being made with these files. Wait until it is ready.");
-    }
-
-    await removeLearningFiles(learnerOf);
+export async function removePartAtDesk(which: ModelPart, learnerOf: LearnerOf = voiceLearner): Promise<void> {
+    assertNothingRuns();
+    await removeModelPart(which, learnerOf);
 }
 
 const SAMPLE = /^sample-[0-9a-f]{8}\.wav$/;

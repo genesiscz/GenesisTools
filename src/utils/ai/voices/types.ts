@@ -69,13 +69,36 @@ export interface RecordingLimits {
     best: string;
 }
 
-/** The files that a way of learning needs on this Mac and that can go again afterwards. */
-export interface VoiceLearnerFiles {
-    load(way?: string, input?: ModelLoad): Promise<void>;
-    /** What `remove` would free now. */
-    bytesHere(): number;
-    /** Takes away only the files that learning needs, never those that speak. */
-    remove(): Promise<void>;
+/** A part of a model that is loaded, and taken away, by itself. */
+export interface VoiceModelPart {
+    /** A way of the learner that has files has a part with its own id. */
+    id: string;
+    /** For a person. */
+    title: string;
+    about: string;
+    /** `speaks`: every voice needs it. `choice`: a person can speak with it or not. `learns`: only learning needs it. */
+    role: "speaks" | "choice" | "learns";
+}
+
+/** A model that learns voices and speaks with them on this Mac: what a person wants to know of it, and its files. */
+export interface VoiceModel {
+    /** What `LearnedVoice.model` and the settings call it. */
+    readonly id: string;
+    readonly maker: string;
+    readonly licence: string;
+    /** For a person: "800 million". */
+    readonly parameters: string;
+    readonly languages: string;
+    /** Where its maker describes it. */
+    readonly page: string;
+    readonly about: string;
+    readonly parts: readonly VoiceModelPart[];
+    dir(): string;
+    /** In bytes: the whole part, what of it is on this Mac, and what a load would bring. */
+    size(part: string): { whole: number; here: number; missing: number };
+    /** Only a caller with the yes of a person starts it. */
+    load(part: string, input?: ModelLoad): Promise<void>;
+    remove(part: string): Promise<void>;
 }
 
 export interface VoiceLearner {
@@ -99,8 +122,8 @@ export interface VoiceLearner {
         signal?: AbortSignal;
         progress?(share: number | null, words: string): void;
     }): Promise<LearnedParts>;
-    /** Absent: the service has nothing to load. */
-    readonly files?: VoiceLearnerFiles;
+    /** Absent: a service learns it, and nothing is loaded. */
+    readonly model?: VoiceModel;
     /** Ends everything that the service keeps of it. */
     forget?(voice: LearnedVoice): Promise<void>;
 }

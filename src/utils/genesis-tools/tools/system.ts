@@ -253,6 +253,6 @@ export function voiceForgetCommand(id: string): string {
     return toolCommand("say", "voice", "forget", id, "--yes");
 }
 
-export function voiceFilesCommand(): string {
-    return toolCommand("say voice files --remove --yes");
+export function voicePartCommand(action: "load" | "remove", part: string): string {
+    return toolCommand("say", "voice", "models", `--${action}`, part, "--yes");
 }

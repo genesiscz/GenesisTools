@@ -1,8 +1,7 @@
 import { mkdtempSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, extname, join, resolve } from "node:path";
-import { everyPercent } from "@genesiscz/utils/ai/local/artifacts/model-files";
-import { formatBytes } from "@genesiscz/utils/format";
+import { everyPercent, modelSize } from "@genesiscz/utils/ai/local/artifacts/model-files";
 import { logger } from "@genesiscz/utils/logger";
 import type { PersonConsent } from "./consent";
 import { learnVoice } from "./learn";
@@ -84,26 +83,16 @@ export async function ownVoiceState(learnerOf: LearnerOf = voiceLearner): Promis
                 note,
                 hint: hintOf(learner),
                 sendsTo: learner.sendsTo ?? null,
-                missing: missing ? { bytes: missing.bytes, size: formatBytes(missing.bytes) } : null,
+                missing: missing ? { bytes: missing.bytes, size: modelSize(missing.bytes) } : null,
                 why: blocked ? blockedWhy(learner, why) : null,
             };
         })
     );
-    return { ways, learningFiles: learningFiles(learnerOf) };
+    return { ways };
 }
 
 /** The drivers that keep their voices on this Mac. A service keeps its own, beside voices that nobody learned here. */
-const localLearners = () => voiceLearners().filter(({ sendsTo }) => !sendsTo);
-
-export function learningFiles(learnerOf: LearnerOf = voiceLearner): OwnVoiceState["learningFiles"] {
-    const bytes = localLearners().reduce((sum, { provider }) => sum + (learnerOf(provider).files?.bytesHere() ?? 0), 0);
-    return bytes > 0 ? { bytes, size: formatBytes(bytes) } : null;
-}
-
-/** To the trash of tools rm. The learned voices stay and speak. */
-export async function removeLearningFiles(learnerOf: LearnerOf = voiceLearner): Promise<void> {
-    await Promise.all(localLearners().map(({ provider }) => learnerOf(provider).files?.remove()));
-}
+export const localLearners = () => voiceLearners().filter(({ sendsTo }) => !sendsTo);
 
 /** The drivers whose learned voices cannot work here, because their program is not on this Mac. */
 export async function blockedLearners(): Promise<ReadonlySet<string>> {
@@ -212,7 +201,7 @@ export async function mayLearn({
 /** A person said yes to a size, and never to more. */
 export function assertLoads(bytes: number, loadsBytes: number): void {
     if (bytes > loadsBytes) {
-        throw new Error(`It has to load ${formatBytes(bytes)} by now, more than you said yes to. Look again.`);
+        throw new Error(`It has to load ${modelSize(bytes)} by now, more than you said yes to. Look again.`);
     }
 }
 
@@ -228,9 +217,9 @@ export async function learnOwnVoice(input: LearnOwnVoice): Promise<LearnedVoice>
         const bytes = await mayLearn(input);
 
         if (bytes > 0) {
-            const words = `Loading ${formatBytes(bytes)}`;
+            const words = `Loading ${modelSize(bytes)}`;
             progress?.(null, words);
-            await learner.files?.load(WAYS[way].way, {
+            await learner.model?.load(WAYS[way].way, {
                 signal,
                 onBytes: everyPercent((share) => progress?.(share, words)),
             });

@@ -26,15 +26,31 @@ enum VoiceConsent: String, CaseIterable, Identifiable {
 protocol VoicesClient {
     func state() async throws -> VoicesState
     func learn(_ request: LearnRequest) async throws -> LearnedVoices
-    func stopLearning() async throws
+    /// Ends the voice that is being made, or the part that is being loaded.
+    func stop() async throws
     func sample(id: String, text: String?, language: VoicesState.Language) async throws -> VoiceSample
     /// Nil gives the profile the voice back that it had before.
     func use(_ id: String?, for app: String) async throws
     func forget(_ id: String) async throws
-    func removeLearningFiles() async throws
+    /// As the person saw it: the service refuses to load more than that.
+    func load(_ part: VoicesState.Model.Part, of model: VoicesState.Model) async throws
+    func remove(_ part: VoicesState.Model.Part, of model: VoicesState.Model) async throws
+    /// Speaks with a part that is a choice, or without it.
+    func choose(_ part: VoicesState.Model.Part, of model: VoicesState.Model, on: Bool) async throws
     func set(_ service: VoicesState.Service, on: Bool) async throws
-    /// Runs until the connection ends. `changed`: read the state again. `progress`: how far the voice is that is made now.
-    func listen(changed: @escaping @MainActor () async -> Void, progress: @escaping @MainActor (VoicesState.Learning) -> Void) async
+    /// Runs until the connection ends.
+    func listen(_ hears: VoicesNews) async
+}
+
+/// What the service says by itself.
+@MainActor
+struct VoicesNews {
+    /// Read the state again.
+    var changed: () async -> Void
+    /// How far the voice is that is made now.
+    var learning: (VoicesState.Learning) -> Void
+    /// How far the part is that is loaded now.
+    var loading: (VoicesState.Loading) -> Void
 }
 
 @MainActor
@@ -59,7 +75,7 @@ struct LiveVoicesClient: VoicesClient {
             consent: try wire(request.consent.rawValue))))
     }
 
-    func stopLearning() async throws { let _: Nothing = try AreaAnswer.value(await rpc.voices.stopLearning(VoicesStopLearningParams())) }
+    func stop() async throws { let _: Nothing = try AreaAnswer.value(await rpc.voices.stop(VoicesStopParams())) }
 
     func sample(id: String, text: String?, language: VoicesState.Language) async throws -> VoiceSample {
         try AreaAnswer.value(await rpc.voices.sample(VoicesSampleParams(id: id, text: text, language: try wire(language.rawValue))))
@@ -71,18 +87,37 @@ struct LiveVoicesClient: VoicesClient {
 
     func forget(_ id: String) async throws { let _: Nothing = try AreaAnswer.value(await rpc.voices.forget(VoicesForgetParams(id: id))) }
 
-    func removeLearningFiles() async throws {
-        let _: Nothing = try AreaAnswer.value(await rpc.voices.removeLearningFiles(VoicesRemoveLearningFilesParams()))
+    func load(_ part: VoicesState.Model.Part, of model: VoicesState.Model) async throws {
+        let _: Nothing = try AreaAnswer.value(await rpc.voices.loadPart(VoicesLoadPartParams(
+            model: model.id, part: part.id, loadsBytes: Int(part.missing?.bytes ?? 0))))
+    }
+
+    func remove(_ part: VoicesState.Model.Part, of model: VoicesState.Model) async throws {
+        let _: Nothing = try AreaAnswer.value(await rpc.voices.removePart(VoicesRemovePartParams(model: model.id, part: part.id)))
+    }
+
+    func choose(_ part: VoicesState.Model.Part, of model: VoicesState.Model, on: Bool) async throws {
+        let _: Nothing = try AreaAnswer.value(await rpc.voices.usePart(VoicesUsePartParams(model: model.id, part: part.id, on: on)))
     }
 
     func set(_ service: VoicesState.Service, on: Bool) async throws {
         let _: Nothing = try AreaAnswer.value(await rpc.voices.setService(VoicesSetServiceParams(provider: try wire(service.provider), on: on)))
     }
 
-    func listen(changed: @escaping @MainActor () async -> Void, progress: @escaping @MainActor (VoicesState.Learning) -> Void) async {
-        async let changes: Void = hearChanges(changed)
-        async let steps: Void = hearProgress(progress)
-        _ = await (changes, steps)
+    func listen(_ hears: VoicesNews) async {
+        async let changes: Void = hearChanges(hears.changed)
+        async let steps: Void = hearProgress(hears.learning)
+        async let loads: Void = hearLoading(hears.loading)
+        _ = await (changes, steps, loads)
+    }
+
+    private func hearLoading(_ loading: @MainActor (VoicesState.Loading) -> Void) async {
+        do {
+            for try await event in rpc.events.voicesLoading {
+                let now = event.payload
+                loading(.init(model: now.model, part: now.part, title: now.title, words: now.words, share: now.share))
+            }
+        } catch { HubPerf.log("voices.loading ended: \(error.localizedDescription)") }
     }
 
     private func hearChanges(_ changed: @MainActor () async -> Void) async {

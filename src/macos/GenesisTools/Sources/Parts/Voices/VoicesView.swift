@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Voices window: the learned voices at the left, and at the right one of them, a new one, or the services.
+/// The Voices window: the learned voices at the left, and at the right one of them, a new one, or the models and services.
 struct VoicesView: View {
     @Bindable var model: VoicesModel
 
@@ -20,7 +20,7 @@ struct VoicesView: View {
         } else if let state = model.state {
             switch model.place {
             case .voice: if let voice = model.voice { VoicePage(model: model, state: state, voice: voice).id(voice.id) }
-            case .settings: VoiceServicesPage(model: model, state: state)
+            case .settings: ModelsPage(model: model, state: state)
             case .new, nil: NewVoicePage(model: model, state: state)
             }
         } else {
@@ -55,7 +55,12 @@ private struct VoicesSidebar: View {
                     if model.learning != nil { PulsingDots(color: .secondary).accessibilityLabel("A voice is being made") }
                 }
                 .tag(VoicesModel.Place.new)
-                Label("Services and files", systemImage: "gearshape").tag(VoicesModel.Place.settings)
+                HStack {
+                    Label("Models and services", systemImage: "gearshape")
+                    Spacer(minLength: 0)
+                    if model.loading != nil { PulsingDots(color: .secondary).accessibilityLabel("A part of a model is being loaded") }
+                }
+                .tag(VoicesModel.Place.settings)
             }
         }
         .listStyle(.sidebar)
@@ -173,56 +178,5 @@ private struct ProfileRow: View {
     private var words: String {
         if isInherited { return "As every other tool" }
         return profile.voiceId == voice.id ? "Speaks with this voice" : "Speaks with \(profile.speaksWith)"
-    }
-}
-
-// MARK: - Services and files
-
-private struct VoiceServicesPage: View {
-    let model: VoicesModel
-    let state: VoicesState
-    @State private var asksToRemove = false
-
-    var body: some View {
-        let _ = RenderProbe.hit("voices.services")
-        Form {
-            Section {
-                ForEach(state.services) { service in
-                    Toggle(isOn: Binding(get: { service.on }, set: { on in Task { await model.set(service, on: on) } })) {
-                        Text(verbatim: "Learn a voice at \(service.title)")
-                        Text(verbatim: service.why ?? "The recording is sent to \(service.site). Each voice still waits for your yes.")
-                    }
-                    .toggleStyle(.switch)
-                    .disabled(model.isBusy || (!service.on && service.why != nil))
-                }
-            } header: {
-                Text("Services")
-            } footer: {
-                Text("Without a service every voice is learned on this Mac, and the recording never leaves it.").frame(maxWidth: .infinity, alignment: .leading)
-            }
-            Section {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Files that only learn a voice")
-                        Text(verbatim: state.learningFiles.map { "\($0.size) on this Mac. The next voice loads them again." } ?? "None are on this Mac.").font(.callout).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if state.learningFiles != nil {
-                        Button("Remove…") { asksToRemove = true }.buttonStyle(.kit(.soft)).disabled(model.isBusy || model.learning != nil)
-                    }
-                }
-                if let note = model.voiceNote { VoiceNoteLine(note: note) }
-            } header: {
-                Text("Files")
-            }
-        }
-        .formStyle(.grouped)
-        .navigationTitle("Services and files")
-        .navigationSubtitle("")
-        .confirmationDialog("Remove the files that learn a voice?", isPresented: $asksToRemove) {
-            Button("Remove them", role: .destructive) { Task { await model.removeLearningFiles() } }
-        } message: {
-            Text("The voices that you have stay and speak.")
-        }
     }
 }

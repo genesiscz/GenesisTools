@@ -7,6 +7,9 @@ import {
     learnedWaysSchema,
     learningNowSchema,
     learnVoiceArgs,
+    loadingNowSchema,
+    loadPartArgs,
+    modelPartArgs,
     OWN_VOICE_LANGUAGES,
     voicesStateSchema,
 } from "@genesiscz/utils/ai/voices/schemas";
@@ -31,7 +34,7 @@ const isAgent = ({ facts, service }: Pick<ActionContext<unknown, unknown>, "fact
 export const voices = defineArea({
     area: "voices",
     summary: "The voices that were learned from a recording of a person",
-    events: { changed: z.object({}), progress: learningNowSchema },
+    events: { changed: z.object({}), progress: learningNowSchema, loading: loadingNowSchema },
     actions: {
         state: defineAction({
             summary: "The learned voices, the ways to learn one, and who speaks for each profile of spoken messages",
@@ -59,8 +62,8 @@ export const voices = defineArea({
                 return { voices: learned.map((voice) => ({ id: voice.id, name: voice.name })), failed };
             },
         }),
-        stopLearning: defineAction({
-            summary: "Stop the voice that is being made (a person only)",
+        stop: defineAction({
+            summary: "Stop the voice that is being made or the part of a model that is being loaded (a person only)",
             args: z.object({}),
             result: okSchema,
             native: async (ctx) => {
@@ -107,16 +110,47 @@ export const voices = defineArea({
                 return { ok: true };
             },
         }),
-        removeLearningFiles: defineAction({
-            summary: "Take away the files that only learning a voice needs (a person only)",
-            args: z.object({}),
+        loadPart: defineAction({
+            summary: "Load a part of a voice model to this Mac (a person only)",
+            args: loadPartArgs,
+            result: okSchema,
+            timeoutMs: LEARN_TIMEOUT_MS,
+            native: async (ctx) => {
+                if (isAgent(ctx)) {
+                    return ctx.pass(PERSON_ONLY);
+                }
+
+                const { loadPartAtDesk } = await desk();
+                await loadPartAtDesk({
+                    args: ctx.args,
+                    signal: ctx.signal,
+                    told: (now) => ctx.emit("loading", now),
+                });
+                ctx.emit("changed", {});
+                return { ok: true };
+            },
+        }),
+        removePart: defineAction({
+            summary: "Take a part of a voice model away from this Mac; the learned voices stay (a person only)",
+            args: modelPartArgs,
             result: okSchema,
             native: async (ctx) => {
                 if (isAgent(ctx)) {
                     return ctx.pass(PERSON_ONLY);
                 }
 
-                await (await desk()).removeFilesAtDesk();
+                await (await desk()).removePartAtDesk(ctx.args);
+                ctx.emit("changed", {});
+                return { ok: true };
+            },
+        }),
+        usePart: defineAction({
+            summary: "Speak with a part of a voice model that is a choice, or without it",
+            args: modelPartArgs.extend({ on: z.boolean() }),
+            result: okSchema,
+            native: async (ctx) => {
+                const { chooseModelPart } = await import("@genesiscz/utils/ai/voices/models");
+                chooseModelPart(ctx.args);
                 ctx.emit("changed", {});
                 return { ok: true };
             },

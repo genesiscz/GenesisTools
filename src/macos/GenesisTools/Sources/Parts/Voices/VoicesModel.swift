@@ -49,6 +49,11 @@ final class VoicesModel {
     private(set) var isStopping = false
     var newNote: Note?
 
+    // A part of a model.
+    private(set) var loading: VoicesState.Loading?
+    /// This window waits for the load, so its process has to stay until it ends.
+    private(set) var isLoading = false
+
     // The microphone.
     /// The UID of the one that he chose. Nil: the one of the Mac.
     var microphone: String? { didSet { defaults.set(microphone, forKey: Self.deviceKey) } }
@@ -70,7 +75,7 @@ final class VoicesModel {
     @ObservationIgnored private var reading = 0
     /// Grows with each recording and each chosen file, so an older recording that is still turned into a file comes too late.
     @ObservationIgnored private var taking = 0
-    /// Runs when the voice is made, or not made. The window that was closed in the meantime ends the process here.
+    /// Runs when the voice is made, or not made, and when a load ends. The window that was closed in the meantime ends the process here.
     @ObservationIgnored var madeOrNot: () -> Void = {}
 
     init(client: any VoicesClient, source: (any CompanionAudioSource)? = nil, defaults: UserDefaults = .standard) {
@@ -89,7 +94,7 @@ final class VoicesModel {
         Task { await read() }
         Task {
             while !Task.isCancelled {
-                await client.listen(changed: { [weak self] in await self?.read() }, progress: { [weak self] in self?.show($0) })
+                await client.listen(.init(changed: { [weak self] in await self?.read() }, learning: { [weak self] in self?.show($0) }, loading: { [weak self] in self?.show($0) }))
                 // The connection ended. The next one can start the service, so it waits until somebody can see the window.
                 try? await Task.sleep(for: .seconds(5))
                 while !isSeen { try? await Task.sleep(for: .seconds(1)) }
@@ -119,13 +124,21 @@ final class VoicesModel {
     /// A voice can be made from a terminal too. When that ends, the next one can be stopped again.
     private func show(_ now: VoicesState.Learning?) {
         learning = now
-        if now == nil, !isMaking { isStopping = false }
+        endStopping()
     }
+
+    private func show(_ now: VoicesState.Loading?) {
+        loading = now
+        endStopping()
+    }
+
+    private func endStopping() { if learning == nil, loading == nil, !isMaking, !isLoading { isStopping = false } }
 
     private func take(state answer: VoicesState) {
         let isFirst = state == nil
         (state, loadFailure) = (answer, nil)
         show(answer.learning)
+        show(answer.loading)
         if !chosenWays, let first = answer.ways.first(where: { $0.why == nil }) { ways = [first.id] }
         ways.formIntersection(answer.ways.filter { $0.why == nil }.map(\.id))
         if case .voice(let id) = place, !answer.voices.contains(where: { $0.id == id }) { place = nil }
@@ -135,7 +148,8 @@ final class VoicesModel {
     func go(_ next: Place) {
         guard place != next else { return }
         player.stop()
-        place = next
+        // A sentence about one page says nothing on another one.
+        (place, voiceNote) = (next, nil)
         showVoice()
     }
 
@@ -240,6 +254,7 @@ final class VoicesModel {
     var stillNeeds: String? {
         guard let state else { return "" }
         if learning != nil { return "" }
+        if let loading { return "Wait until “\(loading.title)” is loaded." }
         if recorder.isRecording { return "Stop the recording first." }
         guard let take else { return "Record your voice, or choose a recording." }
         if let seconds = take.seconds, seconds < state.speech.atLeast { return "The recording needs at least \(Int(state.speech.atLeast)) seconds of speech." }
@@ -296,18 +311,54 @@ final class VoicesModel {
     func endMaking(within limit: Duration = .seconds(10)) async -> Bool {
         let end = ContinuousClock.now + limit
         // The service may answer the stop late too, so nobody waits for that answer by itself.
-        Task { await stopMaking() }
-        repeat { try? await Task.sleep(for: .milliseconds(50)) } while isMaking && isStopping && ContinuousClock.now < end
+        Task { if isLoading { await stopLoading() } else { await stopMaking() } }
+        repeat { try? await Task.sleep(for: .milliseconds(50)) } while (isMaking || isLoading) && isStopping && ContinuousClock.now < end
+        // Of a load nothing is left behind, so it never keeps the app.
         return !isMaking
     }
 
     func stopMaking() async {
         guard learning != nil || isMaking, !isStopping else { return }
         isStopping = true
-        do { try await client.stopLearning() } catch {
+        do { try await client.stop() } catch {
             isStopping = false
             newNote = failed(error, "It did not stop", "Stop making the voice")
         }
+    }
+
+    // MARK: - The parts of a model
+
+    func load(_ part: VoicesState.Model.Part, of owner: VoicesState.Model) async {
+        guard loading == nil, learning == nil, !isLoading, !isMaking else { return }
+        (isLoading, isStopping, voiceNote) = (true, false, nil)
+        loading = .init(model: owner.id, part: part.id, title: part.title, words: "Loading", share: nil)
+        defer {
+            (isLoading, isStopping, loading) = (false, false, nil)
+            madeOrNot()
+        }
+        let span = HubPerf.begin("voices.load", awaits: true)
+        defer { span.end() }
+        do { try await client.load(part, of: owner) } catch {
+            voiceNote = isStopping ? Note(words: "You stopped it. Nothing was loaded.") : failed(error, "“\(part.title)” was not loaded", "Load a part of a voice model")
+        }
+        await read()
+    }
+
+    func stopLoading() async {
+        guard loading != nil, !isStopping else { return }
+        isStopping = true
+        do { try await client.stop() } catch {
+            isStopping = false
+            voiceNote = failed(error, "It did not stop", "Stop loading a part of a voice model")
+        }
+    }
+
+    func remove(_ part: VoicesState.Model.Part, of owner: VoicesState.Model) async {
+        await act("“\(part.title)” was not removed", "Remove a part of a voice model") { try await self.client.remove(part, of: owner) }
+    }
+
+    func choose(_ part: VoicesState.Model.Part, of owner: VoicesState.Model, on: Bool) async {
+        await act("The voices speak as before", "Choose the sound of the voices") { try await self.client.choose(part, of: owner, on: on) }
     }
 
     // MARK: - A voice that is there
@@ -347,10 +398,6 @@ final class VoicesModel {
         await act("The voice was not forgotten", "Forget a learned voice") { try await self.client.forget(voice.id) }
     }
 
-    func removeLearningFiles() async {
-        await act("The files were not removed", "Remove the files that only learning needs") { try await self.client.removeLearningFiles() }
-    }
-
     func set(_ service: VoicesState.Service, on: Bool) async {
         await act("The service was not changed", "Turn a voice service on or off") { try await self.client.set(service, on: on) }
     }
@@ -386,4 +433,6 @@ final class VoicesModel {
         (self.take, newNote) = (take, note)
         if let making { (learning, isMaking) = (making, true) }
     }
+
+    func pretend(loading now: VoicesState.Loading) { (loading, isLoading) = (now, true) }
 }

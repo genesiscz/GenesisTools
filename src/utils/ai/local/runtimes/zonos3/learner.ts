@@ -8,18 +8,19 @@ import {
     ZONOS3_BUILD_SCRIPT,
     ZONOS3_FILES,
     ZONOS3_MODEL,
-    type Zonos3LearningSet,
     type Zonos3Program,
+    type Zonos3Set,
     type Zonos3Store,
     zonos3Store,
 } from "./files";
+import { createZonos3Model } from "./model";
 import { checkFingerprint, codeRows } from "./npy";
 
 /** Minutes of every core on a loaded Mac. */
 const ENCODE_TIMEOUT_MS = 20 * 60_000;
 
 interface Way extends VoiceWay {
-    set: Zonos3LearningSet;
+    set: Zonos3Set;
     program: Zonos3Program;
     models: readonly string[];
     output: string;
@@ -80,11 +81,7 @@ export function createZonos3Learner(store: Zonos3Store = zonos3Store): VoiceLear
         ways: WAYS.map(({ id, title }) => ({ id, title })),
         needs,
 
-        files: {
-            load: (way, input) => store.load(wayOf(way).set, input),
-            bytesHere: () => store.learningBytes(),
-            remove: async () => store.removeLearningFiles(),
-        },
+        model: createZonos3Model(store),
 
         async learn({ recording, way: id, signal, progress }) {
             const way = wayOf(id);

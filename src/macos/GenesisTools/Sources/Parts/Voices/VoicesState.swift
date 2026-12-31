@@ -55,6 +55,44 @@ struct VoicesState: Decodable, Equatable {
         var id: String { provider }
     }
 
+    /// A model that learns and speaks on this Mac, with what a person wants to know before he loads a part of it.
+    struct Model: Decodable, Equatable, Identifiable {
+        struct Part: Decodable, Equatable, Identifiable {
+            let id: String
+            let title: String
+            let about: String
+            let size: Size
+            /// What a load would bring. Nil: it is on this Mac.
+            var missing: Size?
+            /// Whether the voices speak with it. Nil: that is no choice.
+            var inUse: Bool?
+            /// Why it cannot go.
+            let stays: String?
+        }
+
+        let id: String
+        let title: String
+        let maker: String
+        let licence: String
+        let parameters: String
+        let languages: String
+        let about: String
+        let page: String
+        let folder: String?
+        let here: Size?
+        var why: String?
+        var parts: [Part]
+    }
+
+    /// The part of a model that is being loaded.
+    struct Loading: Decodable, Equatable {
+        let model: String
+        let part: String
+        let title: String
+        let words: String
+        let share: Double?
+    }
+
     struct Profile: Decodable, Equatable, Identifiable {
         let app: String
         let speaksWith: String
@@ -88,12 +126,13 @@ struct VoicesState: Decodable, Equatable {
 
     var voices: [Voice]
     var ways: [WayRow]
-    var learningFiles: Size?
+    var models: [Model]
     var services: [Service]
     var profiles: [Profile]
     var reading: [Reading]
     var speech: Speech
     var learning: Learning?
+    var loading: Loading?
 
     func reading(in language: Language) -> Reading? { reading.first { $0.language == language } }
 

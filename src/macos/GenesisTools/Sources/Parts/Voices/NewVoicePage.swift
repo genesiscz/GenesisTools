@@ -171,6 +171,10 @@ private struct LearnerRow: View {
                 Text(verbatim: words).font(.callout).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
+            if learner.site == nil {
+                // lint-rules-ignore: short list (2 rows)
+                IconButton(systemName: "info.circle", tooltip: "What this model is, and its files") { model.go(.settings) }
+            }
             if let service = learner.service, !service.on {
                 // lint-rules-ignore: short list (2 rows)
                 Button("Turn on") { Task { await model.set(service, on: true) } }

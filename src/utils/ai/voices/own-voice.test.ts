@@ -17,20 +17,23 @@ import * as p from "@genesiscz/utils/prompts/p";
 import { makeScriptedBackend, type ScriptedStep, step } from "@genesiscz/utils/prompts/p/__tests__/test-backend";
 import { getBackend } from "@genesiscz/utils/prompts/p/backend";
 import { personConsent } from "./consent";
-import { forgetAtDesk, learnAtDesk, removeFilesAtDesk, sampleVoice, stopAtDesk, voicesState } from "./desk";
 import {
-    learningFiles,
-    learnOwnVoice,
-    mayLearn,
-    ownVoiceState,
-    removeLearningFiles,
-    withoutRecording,
-} from "./own-voice";
+    forgetAtDesk,
+    learnAtDesk,
+    loadPartAtDesk,
+    removePartAtDesk,
+    sampleVoice,
+    stopAtDesk,
+    voicesState,
+} from "./desk";
+import { chooseModelPart, voiceModels } from "./models";
+import { learnOwnVoice, mayLearn, ownVoiceState, withoutRecording } from "./own-voice";
 import { READ_THIS } from "./reading";
 import { changeSayProfile, endVoice, learnedFor, sayProfiles, saySpeaker, sayVoiceOf, speakForSay } from "./say-voice";
 import {
     type LearnedVoiceRow,
     type LearningNow,
+    type LoadingNow,
     OWN_VOICE_LANGUAGES,
     OWN_VOICE_WAYS,
     type OwnVoiceWay,
@@ -139,8 +142,8 @@ describe("a voice of his own at the terminal", () => {
         });
 
         expect(asked).toEqual([
-            "Is this your own voice, and may a program learn it? It loads 42.9 MB first.",
-            "Do you have the written consent of this person? It loads 42.9 MB first.",
+            "Is this your own voice, and may a program learn it? It loads 45.0 MB first.",
+            "Do you have the written consent of this person? It loads 45.0 MB first.",
         ]);
         expect(state.loads).toEqual([]);
         expect(listLearnedVoices()).toEqual([]);
@@ -191,11 +194,11 @@ describe("a voice of his own at the terminal", () => {
             "What is the voice called?",
             "Which language is spoken in the recording?",
             "How is it learned? Each way makes a voice of its own.",
-            "Is this your own voice, and may a program learn it? It loads 5.3 GB first.",
+            "Is this your own voice, and may a program learn it? It loads 5.6 GB first.",
         ]);
         expect(asked[4]?.options?.map(({ hint }) => hint)).toEqual([
-            "ZONOS3-Mini on this Mac, loads 42.9 MB",
-            "ZONOS3-Mini on this Mac, loads 5.2 GB",
+            "ZONOS3-Mini on this Mac, loads 45.0 MB",
+            "ZONOS3-Mini on this Mac, loads 5.6 GB",
         ]);
         expect(state.loads).toEqual(["fingerprint", "codes"]);
         // It said how long he spoke, it played the take when he asked, and nothing of the recording stays.
@@ -328,8 +331,8 @@ describe("what a learned voice needs and how it is named", () => {
         const learnerOf = (provider: string) => (provider === "zonos3" ? learner : service);
         const free = await ownVoiceState(learnerOf);
         expect(free.ways.map(({ id, missing }) => [id, missing?.size])).toEqual([
-            ["fingerprint", "42.9 MB"],
-            ["codes", "5.2 GB"],
+            ["fingerprint", "45.0 MB"],
+            ["codes", "5.6 GB"],
         ]);
         expect(free.ways.map(({ why, sendsTo }) => [why, sendsTo])).toEqual([
             [null, null],
@@ -352,7 +355,11 @@ describe("what a learned voice needs and how it is named", () => {
         const { learner, state } = fakeLearner();
         const learnerOf = () => learner;
         const said: string[] = [];
-        expect(learningFiles(learnerOf)).toBeNull();
+        const partsHere = async () =>
+            (await voiceModels(learnerOf)).flatMap(({ parts }) =>
+                parts.flatMap((part) => (part.missing ? [] : [part.id]))
+            );
+        expect(await partsHere()).toEqual(["speak"]);
         await learnOne({
             recording,
             flags: { ...flags, way: "codes" },
@@ -361,11 +368,11 @@ describe("what a learned voice needs and how it is named", () => {
             learner,
             say: (line) => said.push(line),
         });
-        expect(said.slice(0, 2)).toEqual(["Loading 5.2 GB", "Loading 5.2 GB, 50 %"]);
-        expect(learningFiles(learnerOf)?.size).toBe("5.2 GB");
+        expect(said.slice(0, 2)).toEqual(["Loading 5.6 GB", "Loading 5.6 GB, 50 %"]);
+        expect(await partsHere()).toEqual(["speak", "codes"]);
 
-        await removeLearningFiles(learnerOf);
-        expect([learningFiles(learnerOf), state.loaded.size]).toEqual([null, 0]);
+        await removePartAtDesk({ model: "zonos3-mini", part: "codes" }, learnerOf);
+        expect([await partsHere(), [...state.loaded]]).toEqual([["speak"], ["speak"]]);
         expect(listLearnedVoices().map(({ name }) => name)).toEqual(["Alice"]);
     });
 
@@ -463,7 +470,7 @@ describe("the Voices window", () => {
         });
 
         expect([voices.map(({ name }) => name), failed]).toEqual([["Alice (quick)", "Alice (exact)"], []]);
-        expect(told.map(({ words, share }) => [words, share])).toContainEqual(["Loading 5.2 GB", 0.5]);
+        expect(told.map(({ words, share }) => [words, share])).toContainEqual(["Loading 5.6 GB", 0.5]);
 
         const state = await voicesState(onThisMac(learner));
         const row = ({ name, way, language, heldAt }: LearnedVoiceRow) => [name, way, language, heldAt];
@@ -471,7 +478,8 @@ describe("the Voices window", () => {
             ["Alice (exact)", "exact", "Czech", null],
             ["Alice (quick)", "quick", "Czech", null],
         ]);
-        expect([state.learning, state.learningFiles?.size]).toEqual([null, "5.3 GB"]);
+        // The part that speaks, and what the two ways have loaded.
+        expect([state.learning, state.loading, state.models[0]?.here?.size]).toEqual([null, null, "6.7 GB"]);
         expect(state.reading.map(({ title, lines }) => [title, lines.length > 4])).toEqual([
             ["Czech", true],
             ["Slovak", true],
@@ -524,7 +532,10 @@ describe("the Voices window", () => {
         await expect(learnAtDesk({ args: { ...args, recording, ways: [quickWay] }, learnerOf })).rejects.toThrow(
             'The voice "Alice" is being made'
         );
-        await expect(removeFilesAtDesk(learnerOf)).rejects.toThrow("is being made with these files");
+        const quick = { model: "zonos3-mini", part: "fingerprint" };
+        await expect(removePartAtDesk(quick, learnerOf)).rejects.toThrow("is being made");
+        const load = { args: { ...quick, loadsBytes: 45_000_000 }, learnerOf };
+        await expect(loadPartAtDesk(load)).rejects.toThrow("is being made");
 
         stop.abort(new Error("he closed it"));
         await expect(first).rejects.toThrow("he closed it");
@@ -534,8 +545,84 @@ describe("the Voices window", () => {
         stopAtDesk();
         await expect(again).rejects.toThrow("You stopped it");
         expect([listLearnedVoices(), (await voicesState(learnerOf)).learning]).toEqual([[], null]);
-        await removeFilesAtDesk(learnerOf);
-        expect(state.loaded.size).toBe(0);
+        await removePartAtDesk(quick, learnerOf);
+        expect([...state.loaded]).toEqual(["speak"]);
+    });
+
+    test("a model says what it is, and a part is loaded, chosen and taken away", async () => {
+        const { learner, state } = fakeLearner();
+        const learnerOf = onThisMac(learner);
+        const full = { model: "zonos3-mini", part: "full-sound" };
+        const row = async (id = "full-sound") => {
+            const [model] = await voiceModels(learnerOf);
+            return model?.parts.find((part) => part.id === id);
+        };
+        const [model] = await voiceModels(learnerOf);
+        expect([model?.title, model?.here?.size, model?.folder, model?.why]).toEqual([
+            "ZONOS3-Mini",
+            "1.1 GB",
+            null,
+            null,
+        ]);
+        expect(await row()).toMatchObject({ size: { size: "2.2 GB" }, missing: { size: "2.2 GB" }, inUse: false });
+        expect(() => chooseModelPart({ ...full, on: true }, learnerOf)).toThrow("Load it first");
+        expect(() => chooseModelPart({ ...full, part: "codes", on: true }, learnerOf)).toThrow("is no choice");
+
+        // The person saw a smaller size, so nothing comes.
+        await expect(loadPartAtDesk({ args: { ...full, loadsBytes: 1e9 }, learnerOf })).rejects.toThrow(
+            "more than you said yes to"
+        );
+        expect(state.loads).toEqual([]);
+
+        const told: LoadingNow[] = [];
+        await loadPartAtDesk({ args: { ...full, loadsBytes: 2.2e9 }, told: (now) => told.push(now), learnerOf });
+        expect(told.at(-1)).toMatchObject({ ...full, words: "Loading 2.2 GB", share: 0.5 });
+        expect(await row()).toMatchObject({ missing: null, inUse: true });
+        chooseModelPart({ ...full, on: false }, learnerOf);
+        expect((await row())?.inUse).toBe(false);
+        chooseModelPart({ ...full, on: true }, learnerOf);
+        await removePartAtDesk(full, learnerOf);
+        expect(await row()).toMatchObject({ missing: { size: "2.2 GB" }, inUse: false });
+
+        // A voice that is here speaks with the part that speaks, so that one stays as long as the voice.
+        const speak = { ...full, part: "speak" };
+        const { id } = await learnedHere();
+        expect((await row("speak"))?.stays).toBe("Your voices speak with it.");
+        await expect(removePartAtDesk(speak, learnerOf)).rejects.toThrow("This part stays");
+        await forgetAtDesk(id, learnerOf);
+        await removePartAtDesk(speak, learnerOf);
+        expect((await row("speak"))?.missing?.size).toBe("1.1 GB");
+
+        state.blocked = true;
+        expect((await voiceModels(learnerOf))[0]?.why).toContain("not on this Mac yet");
+        await expect(loadPartAtDesk({ args: { ...speak, loadsBytes: 2e9 }, learnerOf })).rejects.toThrow(
+            "not on this Mac"
+        );
+    });
+
+    test("a load can be stopped, and no voice is made while it runs", async () => {
+        const { learner, state } = fakeLearner();
+        const learnerOf = onThisMac(learner);
+        const began = Promise.withResolvers<void>();
+        state.loadGate = (signal) =>
+            new Promise((_, reject) => {
+                began.resolve();
+                signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+            });
+        const args = { model: "zonos3-mini", part: "full-sound", loadsBytes: 2.2e9 };
+        const load = loadPartAtDesk({ args, learnerOf });
+        await began.promise;
+        expect((await voicesState(learnerOf)).loading).toMatchObject({ part: "full-sound", share: 0.5 });
+        await expect(
+            learnAtDesk({
+                args: { recording, name: "Alice", language: "cs", ways: [quickWay], consent: "own-voice" },
+                learnerOf,
+            })
+        ).rejects.toThrow("is being loaded");
+        stopAtDesk();
+        await expect(load).rejects.toThrow("You stopped it. Nothing was loaded.");
+        const after = await voicesState(learnerOf);
+        expect([after.loading, after.models[0]?.parts[1]?.inUse]).toEqual([null, false]);
     });
 
     test("a sample is one file in the folder of the voice, and goes with it", async () => {
@@ -593,8 +680,9 @@ describe("the Voices window", () => {
         const personOnly: [string, unknown][] = [
             ["voices.learn", { ...args, recording, ways: [quickWay] }],
             ["voices.forget", { id }],
-            ["voices.stopLearning", {}],
-            ["voices.removeLearningFiles", {}],
+            ["voices.stop", {}],
+            ["voices.loadPart", { model: "zonos3-mini", part: "full-sound", loadsBytes: 1 }],
+            ["voices.removePart", { model: "zonos3-mini", part: "codes" }],
             ["voices.setService", { provider: "elevenlabs", on: true }],
         ];
 

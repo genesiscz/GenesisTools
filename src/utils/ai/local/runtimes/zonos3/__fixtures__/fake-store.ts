@@ -6,6 +6,7 @@ const file = (path: string): ModelFile => ({ path, bytes: path.length, sha256: "
 
 export const FAKE_SETS: Record<Zonos3Set, ModelFile[]> = {
     speak: [file("backbone-ptq.gguf"), file("zac-keep2.gguf")],
+    "full-sound": [file("zac.gguf")],
     fingerprint: [file("spk-encoder.gguf")],
     codes: [file("zac-encoder.gguf"), file("ssl-teacher.gguf")],
 };

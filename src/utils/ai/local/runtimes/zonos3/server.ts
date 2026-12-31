@@ -38,8 +38,10 @@ const WATCHED = [
 export interface Zonos3ServerOptions {
     /** The program, without its arguments. */
     command: string[];
-    /** The backbone model; the decoder is found beside it. */
+    /** The backbone model. */
     model: string;
+    /** The file that turns its codes into sound. Only this one is loaded, also when the other one lies beside it. */
+    decoder: string;
     cwd: string;
     log: string;
     idleMs?: number;
@@ -113,7 +115,7 @@ export function createZonos3Server(options: Zonos3ServerOptions): Zonos3Server {
         const log = openSync(options.log, "w", 0o600);
         // Without a folder of voices it looks for those of other people beside the folder where it runs.
         const place = ["--host", "127.0.0.1", "--port", String(port), "--tts-default-voices-dir", ""];
-        const command = [...options.command, options.model, ...place];
+        const command = [...options.command, options.model, "--zac", options.decoder, ...place];
         const proc = spawnWatched({ command, cwd: options.cwd, log, token });
         closeSync(log);
         noteChild(proc.pid);

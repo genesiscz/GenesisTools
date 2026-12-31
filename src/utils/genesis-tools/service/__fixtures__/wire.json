@@ -24865,10 +24865,7 @@
       "value": {
         "voices": [],
         "ways": [],
-        "learningFiles": {
-          "bytes": 1,
-          "size": "fixture"
-        },
+        "models": [],
         "services": [],
         "profiles": [],
         "reading": [],
@@ -24879,6 +24876,13 @@
         },
         "learning": {
           "name": "fixture",
+          "words": "fixture",
+          "share": 1
+        },
+        "loading": {
+          "model": "fixture",
+          "part": "fixture",
+          "title": "fixture",
           "words": "fixture",
           "share": 1
         }
@@ -24922,7 +24926,25 @@
             "why": "fixture"
           }
         ],
-        "learningFiles": null,
+        "models": [
+          {
+            "id": "fixture",
+            "title": "fixture",
+            "maker": "fixture",
+            "licence": "fixture",
+            "parameters": "fixture",
+            "languages": "fixture",
+            "about": "fixture",
+            "page": "fixture",
+            "folder": "fixture",
+            "here": {
+              "bytes": 1,
+              "size": "fixture"
+            },
+            "why": "fixture",
+            "parts": []
+          }
+        ],
         "services": [
           {
             "provider": "zonos3",
@@ -24956,6 +24978,13 @@
         },
         "learning": {
           "name": "fixture",
+          "words": "fixture",
+          "share": null
+        },
+        "loading": {
+          "model": "fixture",
+          "part": "fixture",
+          "title": "fixture",
           "words": "fixture",
           "share": null
         }
@@ -25006,10 +25035,38 @@
             "why": null
           }
         ],
-        "learningFiles": {
-          "bytes": 1,
-          "size": "fixture"
-        },
+        "models": [
+          {
+            "id": "fixture",
+            "title": "fixture",
+            "maker": "fixture",
+            "licence": "fixture",
+            "parameters": "fixture",
+            "languages": "fixture",
+            "about": "fixture",
+            "page": "fixture",
+            "folder": null,
+            "here": null,
+            "why": null,
+            "parts": [
+              {
+                "id": "fixture",
+                "title": "fixture",
+                "about": "fixture",
+                "size": {
+                  "bytes": 1,
+                  "size": "fixture"
+                },
+                "missing": {
+                  "bytes": 1,
+                  "size": "fixture"
+                },
+                "inUse": true,
+                "stays": "fixture"
+              }
+            ]
+          }
+        ],
         "services": [
           {
             "provider": "zonos3",
@@ -25043,7 +25100,8 @@
           "enough": 1,
           "atMost": 1
         },
-        "learning": null
+        "learning": null,
+        "loading": null
       },
       "skipped": [
         {
@@ -25053,6 +25111,71 @@
           "fix": null
         }
       ]
+    }
+  },
+  {
+    "method": "voices.state",
+    "params": {},
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "voices": [],
+        "ways": [],
+        "models": [
+          {
+            "id": "fixture",
+            "title": "fixture",
+            "maker": "fixture",
+            "licence": "fixture",
+            "parameters": "fixture",
+            "languages": "fixture",
+            "about": "fixture",
+            "page": "fixture",
+            "folder": "fixture",
+            "here": {
+              "bytes": 1,
+              "size": "fixture"
+            },
+            "why": "fixture",
+            "parts": [
+              {
+                "id": "fixture",
+                "title": "fixture",
+                "about": "fixture",
+                "size": {
+                  "bytes": 1,
+                  "size": "fixture"
+                },
+                "missing": null,
+                "inUse": null,
+                "stays": null
+              }
+            ]
+          }
+        ],
+        "services": [],
+        "profiles": [],
+        "reading": [],
+        "speech": {
+          "atLeast": 1,
+          "enough": 1,
+          "atMost": 1
+        },
+        "learning": {
+          "name": "fixture",
+          "words": "fixture",
+          "share": 1
+        },
+        "loading": {
+          "model": "fixture",
+          "part": "fixture",
+          "title": "fixture",
+          "words": "fixture",
+          "share": 1
+        }
+      },
+      "skipped": []
     }
   },
   {
@@ -25282,7 +25405,7 @@
     }
   },
   {
-    "method": "voices.stopLearning",
+    "method": "voices.stop",
     "params": {},
     "result": {
       "status": "ran",
@@ -25294,7 +25417,7 @@
     }
   },
   {
-    "method": "voices.stopLearning",
+    "method": "voices.stop",
     "params": {},
     "result": {
       "status": "ran",
@@ -25316,7 +25439,7 @@
     }
   },
   {
-    "method": "voices.stopLearning",
+    "method": "voices.stop",
     "params": {},
     "result": {
       "status": "ran",
@@ -25335,7 +25458,7 @@
     }
   },
   {
-    "method": "voices.stopLearning",
+    "method": "voices.stop",
     "params": {},
     "result": {
       "status": "unreachable",
@@ -25344,7 +25467,7 @@
     }
   },
   {
-    "method": "voices.stopLearning",
+    "method": "voices.stop",
     "params": {},
     "result": {
       "status": "unreachable",
@@ -25363,7 +25486,7 @@
     }
   },
   {
-    "method": "voices.stopLearning",
+    "method": "voices.stop",
     "params": {},
     "result": {
       "status": "unreachable",
@@ -25727,8 +25850,12 @@
     }
   },
   {
-    "method": "voices.removeLearningFiles",
-    "params": {},
+    "method": "voices.loadPart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture",
+      "loadsBytes": 0
+    },
     "result": {
       "status": "ran",
       "via": "fixture",
@@ -25739,8 +25866,12 @@
     }
   },
   {
-    "method": "voices.removeLearningFiles",
-    "params": {},
+    "method": "voices.loadPart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture",
+      "loadsBytes": 0
+    },
     "result": {
       "status": "ran",
       "via": "fixture",
@@ -25761,8 +25892,12 @@
     }
   },
   {
-    "method": "voices.removeLearningFiles",
-    "params": {},
+    "method": "voices.loadPart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture",
+      "loadsBytes": 0
+    },
     "result": {
       "status": "ran",
       "via": "fixture",
@@ -25780,8 +25915,12 @@
     }
   },
   {
-    "method": "voices.removeLearningFiles",
-    "params": {},
+    "method": "voices.loadPart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture",
+      "loadsBytes": 0
+    },
     "result": {
       "status": "unreachable",
       "skipped": [],
@@ -25789,8 +25928,12 @@
     }
   },
   {
-    "method": "voices.removeLearningFiles",
-    "params": {},
+    "method": "voices.loadPart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture",
+      "loadsBytes": 0
+    },
     "result": {
       "status": "unreachable",
       "skipped": [
@@ -25808,8 +25951,248 @@
     }
   },
   {
-    "method": "voices.removeLearningFiles",
-    "params": {},
+    "method": "voices.loadPart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture",
+      "loadsBytes": 0
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "voices.removePart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "voices.removePart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "voices.removePart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "voices.removePart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "voices.removePart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "voices.removePart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "voices.usePart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture",
+      "on": true
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "voices.usePart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture",
+      "on": true
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "voices.usePart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture",
+      "on": true
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "voices.usePart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture",
+      "on": true
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "voices.usePart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture",
+      "on": true
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "voices.usePart",
+    "params": {
+      "model": "fixture",
+      "part": "fixture",
+      "on": true
+    },
     "result": {
       "status": "unreachable",
       "skipped": [

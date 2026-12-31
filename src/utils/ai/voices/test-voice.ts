@@ -53,14 +53,22 @@ export function playedElevenLabs() {
  * A learner for tests: it loads nothing and runs no program. A real recording is prepared before it gets here, as in the
  * product. `gate` holds the learning until a test lets it go or stops it.
  */
-export function fakeLearner({ quick = 45_000_000, exact = 5_600_000_000 } = {}) {
+export function fakeLearner({
+    quick = 45_000_000,
+    exact = 5_600_000_000,
+    sound = 2_200_000_000,
+    speaks = 1_100_000_000,
+} = {}) {
+    const whole: Record<string, number> = { speak: speaks, "full-sound": sound, fingerprint: quick, codes: exact };
     const state = {
-        loaded: new Set<string>(),
+        loaded: new Set<string>(["speak"]),
         /** The ways that were loaded, in order. */
         loads: [] as string[],
         learned: 0,
         blocked: false,
         gate: null as ((signal: AbortSignal | undefined) => Promise<void>) | null,
+        /** The same for a load. */
+        loadGate: null as ((signal: AbortSignal | undefined) => Promise<void>) | null,
         fail: null as string | null,
     };
     const learner: VoiceLearner = {
@@ -81,15 +89,33 @@ export function fakeLearner({ quick = 45_000_000, exact = 5_600_000_000 } = {}) 
                 why,
             };
         },
-        files: {
-            async load(way = "codes", { onBytes }: ModelLoad = {}) {
-                state.loads.push(way);
-                onBytes?.(1, 2);
-                state.loaded.add(way);
+        model: {
+            id: "zonos3-mini",
+            maker: "Zyphra",
+            licence: "Apache 2.0",
+            parameters: "800 million",
+            languages: "43",
+            page: "https://example.com/zonos3",
+            about: "Learns and speaks.",
+            parts: [
+                { id: "speak", title: "Speaks", about: "", role: "speaks" },
+                { id: "full-sound", title: "Full-size sound", about: "", role: "choice" },
+                { id: "fingerprint", title: "Learns quick", about: "", role: "learns" },
+                { id: "codes", title: "Learns exact", about: "", role: "learns" },
+            ],
+            dir: () => "/none/zonos3-mini",
+            size: (part) => {
+                const here = state.loaded.has(part) ? whole[part] : 0;
+                return { whole: whole[part], here, missing: whole[part] - here };
             },
-            bytesHere: () => (state.loaded.has("codes") ? exact : 0) + (state.loaded.has("fingerprint") ? quick : 0),
-            async remove() {
-                state.loaded.clear();
+            async load(part, { onBytes, signal }: ModelLoad = {}) {
+                state.loads.push(part);
+                onBytes?.(1, 2);
+                await state.loadGate?.(signal);
+                state.loaded.add(part);
+            },
+            async remove(part) {
+                state.loaded.delete(part);
             },
         },
         async learn({ recording, way = "codes", signal }) {

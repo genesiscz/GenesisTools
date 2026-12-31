@@ -2,12 +2,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fadeAtEnd } from "@genesiscz/utils/audio/speech-end";
 import { levelSpeech } from "@genesiscz/utils/audio/speech-level";
-import { formatBytes } from "@genesiscz/utils/format";
 import { logger } from "@genesiscz/utils/logger";
+import { usesPart } from "../../../voices/settings";
 import { getLearnedVoice, listLearnedVoices, voiceDir } from "../../../voices/store";
 import type { LearnedVoice } from "../../../voices/types";
-import { totalBytes } from "../../artifacts/model-files";
-import { ZONOS3_BUILD_SCRIPT, ZONOS3_FILES, type Zonos3Store, zonos3Store } from "./files";
+import { modelSize, totalBytes } from "../../artifacts/model-files";
+import { ZONOS3_BUILD_SCRIPT, ZONOS3_FILES, ZONOS3_MODEL, type Zonos3Store, zonos3Store } from "./files";
 import { lengthFault, wavSeconds } from "./length";
 import { checkFingerprint, codeRows } from "./npy";
 import { createZonos3Server, type Zonos3Server } from "./server";
@@ -77,13 +77,19 @@ export function createZonos3Engine({
     startTimeoutMs?: number;
 } = {}): Zonos3Engine {
     let server: Zonos3Server | null = null;
-    let serverDir = "";
+    let serverDecoder = "";
 
     const present = (): boolean => store.missingBytes("speak") === 0 && store.command("zonos3-server") !== null;
 
+    /** The full-size one only when a person chose it and it is here, so a file that is gone never stops a voice. */
+    const decoderNow = (): string => {
+        const isFull = usesPart(ZONOS3_MODEL, "full-sound") && store.missingBytes("full-sound") === 0;
+        return store.path(isFull ? ZONOS3_FILES["full-sound"][0].path : ZONOS3_FILES.speak[1].path);
+    };
+
     const serverNow = (): Zonos3Server => {
         if (store.missingBytes("speak") > 0) {
-            const size = formatBytes(totalBytes(ZONOS3_FILES.speak));
+            const size = modelSize(totalBytes(ZONOS3_FILES.speak));
             throw new Error(`The voice model ZONOS3-Mini is not on this Mac yet. It is ${size}.`);
         }
 
@@ -93,16 +99,20 @@ export function createZonos3Engine({
             throw new Error(`ZONOS3-Mini has no program on this Mac yet. It is built with ${ZONOS3_BUILD_SCRIPT}.`);
         }
 
-        if (server && serverDir !== store.dir()) {
+        const decoder = decoderNow();
+
+        // Another folder is another decoder too, because its path begins with it.
+        if (server && serverDecoder !== decoder) {
             void server.stop();
             server = null;
         }
 
-        serverDir = store.dir();
+        serverDecoder = decoder;
         server ??= createZonos3Server({
             command,
             model: store.path(ZONOS3_FILES.speak[0].path),
-            cwd: serverDir,
+            decoder,
+            cwd: store.dir(),
             log: store.path("server.log"),
             idleMs,
             startTimeoutMs,

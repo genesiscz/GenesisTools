@@ -57,7 +57,7 @@
             "sendsTo": null,
             "missing": {
                 "bytes": 5580000000,
-                "size": "5.2 GB"
+                "size": "5.6 GB"
             },
             "why": null
         },
@@ -72,10 +72,60 @@
             "why": null
         }
     ],
-    "learningFiles": {
-        "bytes": 47185920,
-        "size": "45.0 MB"
-    },
+    "models": [
+        {
+            "id": "zonos3-mini",
+            "title": "ZONOS3-Mini",
+            "maker": "Zyphra",
+            "licence": "Apache 2.0",
+            "parameters": "800 million",
+            "languages": "43, with Czech, Slovak and English",
+            "about": "Learns a voice from one recording and speaks with it. Nothing leaves this Mac.",
+            "page": "https://huggingface.co/Zyphra/ZONOS3-Mini",
+            "folder": "/Users/alice/.genesis-tools/ai/local-models/zonos3-mini",
+            "here": { "bytes": 1160861792, "size": "1.2 GB" },
+            "why": null,
+            "parts": [
+                {
+                    "id": "speak",
+                    "title": "Speaks",
+                    "about": "Every voice that it learned speaks with this part.",
+                    "size": { "bytes": 1115476064, "size": "1.1 GB" },
+                    "missing": null,
+                    "inUse": null,
+                    "stays": "Your voices speak with it."
+                },
+                {
+                    "id": "full-sound",
+                    "title": "Speaks with the full-size sound",
+                    "about": "Turns the voice into sound with a file that is five times larger. The same voices speak with it.",
+                    "size": { "bytes": 2199903264, "size": "2.2 GB" },
+                    "missing": { "bytes": 2199903264, "size": "2.2 GB" },
+                    "inUse": false,
+                    "stays": null
+                },
+                {
+                    "id": "fingerprint",
+                    "title": "Learns a voice the quick way",
+                    "about": "Takes the sound of the voice from the recording.",
+                    "size": { "bytes": 45385728, "size": "45.4 MB" },
+                    "missing": null,
+                    "inUse": null,
+                    "stays": null
+                },
+                {
+                    "id": "codes",
+                    "title": "Learns a voice the exact way",
+                    "about": "Takes the voice as it speaks in the recording.",
+                    "size": { "bytes": 5583346368, "size": "5.6 GB" },
+                    "missing": { "bytes": 5583346368, "size": "5.6 GB" },
+                    "inUse": null,
+                    "stays": null
+                }
+            ]
+        }
+    ],
+    "loading": null,
     "services": [
         {
             "provider": "elevenlabs",

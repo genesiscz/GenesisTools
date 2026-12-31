@@ -1,8 +1,17 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+    chmodSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { pcm16, wavOfPcm16 } from "@genesiscz/utils/audio/wav";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -12,13 +21,16 @@ import { AIZonos3TextToSpeechProvider } from "../../../providers/AIZonos3TextToS
 import { personConsent } from "../../../voices/consent";
 import { forgetVoice, learnVoice } from "../../../voices/learn";
 import { prepareRecording, RECORDING_RATE } from "../../../voices/recording";
+import { choosePart } from "../../../voices/settings";
 import { spokenLanguage } from "../../../voices/spoken-language";
 import { getLearnedVoice, voiceDir, voicesDir } from "../../../voices/store";
+import { loadModelFiles } from "../../artifacts/model-files";
 import { FAKE_SETS, fakeStore } from "./__fixtures__/fake-store";
 import { createZonos3Engine } from "./engine";
-import { createZonos3Store } from "./files";
+import { createZonos3Store, ZONOS3_MODEL } from "./files";
 import { createZonos3Learner } from "./learner";
 import { expectedSeconds, lengthFault } from "./length";
+import { createZonos3Model } from "./model";
 import { codeRows, readNpy } from "./npy";
 
 const scratch = () => mkdtempSync(join(tmpdir(), "zonos3-"));
@@ -236,6 +248,22 @@ describe("a learned voice", () => {
         expect(long.note).toContain("length that fits");
     });
 
+    test("the full-size sound speaks when a person chose it and it is here, else the ordinary one", async () => {
+        const voice = await learn();
+        const decoder = async () => {
+            await engine.speak({ text: "Short words here.", voice: voice.id });
+            return basename(String(requests().at(-1)?.decoder));
+        };
+        expect(await decoder()).toBe("zac-keep2.gguf");
+        choosePart({ model: ZONOS3_MODEL, part: "full-sound", on: true });
+        expect(await decoder()).toBe("zac.gguf");
+        rmSync(join(dir, "zac.gguf"));
+        expect(await decoder()).toBe("zac-keep2.gguf");
+        writeFileSync(join(dir, "zac.gguf"), "zac.gguf");
+        choosePart({ model: ZONOS3_MODEL, part: "full-sound", on: false });
+        expect(await decoder()).toBe("zac-keep2.gguf");
+    });
+
     test("a voice that is gone is an error, and no other voice speaks", async () => {
         const voice = await learn();
         await forgetVoice(voice.id, learner);
@@ -295,7 +323,27 @@ describe("the files and arrays of ZONOS3", () => {
         expect(lengthFault(1.2, "Plyn je.")).toBe(0);
     });
 
-    test("loads with the checksum, and takes away only the files of learning", async () => {
+    test("a load that does not fit on the disk is refused before it starts", async () => {
+        const asked: string[] = [];
+        const load = (free: number) =>
+            loadModelFiles({
+                dir: scratch(),
+                source: "https://example.com",
+                files: [{ path: "big.gguf", bytes: 2_200_000_000, sha256: "" }],
+                fileTimeoutMs: 1000,
+                freeOn: () => free,
+                fetcher: async (url) => {
+                    asked.push(url);
+                    throw new Error("no net in a test");
+                },
+            });
+        await expect(load(3_000_000_000)).rejects.toThrow("It is 2.2 GB, and only 3.0 GB are free");
+        expect(asked).toEqual([]);
+        await expect(load(4_000_000_000)).rejects.toThrow();
+        expect(asked).toHaveLength(1);
+    });
+
+    test("loads with the checksum, and takes away one part", async () => {
         const folder = scratch();
         const file = (path: string) => ({
             path,
@@ -304,7 +352,12 @@ describe("the files and arrays of ZONOS3", () => {
         });
         const loaded = createZonos3Store({
             dir: () => folder,
-            sets: { speak: [file("a.gguf")], fingerprint: [file("b.gguf")], codes: [file("c.gguf")] },
+            sets: {
+                speak: [file("a.gguf")],
+                "full-sound": [file("d.gguf")],
+                fingerprint: [file("b.gguf")],
+                codes: [file("c.gguf")],
+            },
             fetcher: async (url) => new TextEncoder().encode(url.split("/").at(-1)!).buffer as ArrayBuffer,
         });
         writeFileSync(join(folder, "b.gguf"), "cut");
@@ -316,9 +369,15 @@ describe("the files and arrays of ZONOS3", () => {
             expect([loaded.missingBytes(set), said.at(-1)]).toEqual([0, 1]);
         }
 
-        expect(loaded.learningBytes()).toBe(12);
-        loaded.removeLearningFiles();
-        expect(loaded.learningBytes()).toBe(0);
-        expect(readdirSync(folder)).toEqual(["a.gguf"]);
+        const { size, parts, remove } = createZonos3Model(loaded);
+        expect(parts.map(({ id }) => size(id))).toEqual([
+            { whole: 6, here: 6, missing: 0 },
+            { whole: 6, here: 0, missing: 6 },
+            { whole: 6, here: 6, missing: 0 },
+            { whole: 6, here: 6, missing: 0 },
+        ]);
+        await remove("codes");
+        expect([size("codes").here, readdirSync(folder).sort()]).toEqual([0, ["a.gguf", "b.gguf"]]);
+        expect(() => size("tail")).toThrow('no part "tail"');
     });
 });

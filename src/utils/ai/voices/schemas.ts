@@ -9,6 +9,8 @@ export type OwnVoiceLanguage = (typeof OWN_VOICE_LANGUAGES)[number];
 export const OWN_VOICE_WAYS = ["fingerprint", "codes", "elevenlabs"] as const;
 export type OwnVoiceWay = (typeof OWN_VOICE_WAYS)[number];
 
+const sizeSchema = z.object({ bytes: z.number(), size: z.string() });
+
 export const ownVoiceStateSchema = z.object({
     ways: z.array(
         z.object({
@@ -22,15 +24,60 @@ export const ownVoiceStateSchema = z.object({
             /** The site that gets the recording, which the consent has to name. Null: it stays on this Mac. */
             sendsTo: z.string().nullable(),
             /** What has to be loaded to this Mac before this way can learn. */
-            missing: z.object({ bytes: z.number(), size: z.string() }).nullable(),
+            missing: sizeSchema.nullable(),
             /** One sentence for a person when this way cannot learn here. */
             why: z.string().nullable(),
         })
     ),
-    /** What the ways of this Mac have loaded only to learn. It can go, and the next voice loads it again. */
-    learningFiles: z.object({ bytes: z.number(), size: z.string() }).nullable(),
 });
 export type OwnVoiceState = z.infer<typeof ownVoiceStateSchema>;
+
+/** A model that learns and speaks on this Mac, as a person reads it before he loads a part of it. */
+export const voiceModelSchema = z.object({
+    id: z.string(),
+    title: z.string(),
+    maker: z.string(),
+    licence: z.string(),
+    parameters: z.string(),
+    languages: z.string(),
+    about: z.string(),
+    /** The page of its maker. */
+    page: z.string(),
+    /** The folder with its files. Null: nothing of it is on this Mac. */
+    folder: z.string().nullable(),
+    here: sizeSchema.nullable(),
+    /** One sentence for a person when it cannot work here, whatever is loaded. */
+    why: z.string().nullable(),
+    parts: z.array(
+        z.object({
+            id: z.string(),
+            title: z.string(),
+            about: z.string(),
+            size: sizeSchema,
+            /** What a load would bring. Null: it is on this Mac. */
+            missing: sizeSchema.nullable(),
+            /** Whether the voices speak with it. Null: that is no choice. */
+            inUse: z.boolean().nullable(),
+            /** One sentence when it cannot go. */
+            stays: z.string().nullable(),
+        })
+    ),
+});
+export type VoiceModelState = z.infer<typeof voiceModelSchema>;
+
+/** The part of a model that is being loaded now. */
+export const loadingNowSchema = z.object({
+    model: z.string(),
+    part: z.string(),
+    title: z.string(),
+    words: z.string(),
+    share: z.number().nullable(),
+});
+export type LoadingNow = z.infer<typeof loadingNowSchema>;
+
+export const modelPartArgs = z.object({ model: z.string().min(1), part: z.string().min(1) });
+/** The bytes are those that the person saw. More than that is refused. */
+export const loadPartArgs = modelPartArgs.extend({ loadsBytes: z.number().int().nonnegative() });
 
 export const voiceServiceSchema = z.object({
     provider: z.enum(LEARNED_VOICE_PROVIDERS),
@@ -87,7 +134,7 @@ export type LearningNow = z.infer<typeof learningNowSchema>;
 export const voicesStateSchema = z.object({
     voices: z.array(learnedVoiceRowSchema),
     ways: ownVoiceStateSchema.shape.ways,
-    learningFiles: ownVoiceStateSchema.shape.learningFiles,
+    models: z.array(voiceModelSchema),
     services: z.array(voiceServiceSchema),
     /** The profiles of `tools say`. */
     profiles: z.array(sayProfileSchema),
@@ -103,6 +150,7 @@ export const voicesStateSchema = z.object({
     /** Seconds of speech in a recording. */
     speech: z.object({ atLeast: z.number(), enough: z.number(), atMost: z.number() }),
     learning: learningNowSchema.nullable(),
+    loading: loadingNowSchema.nullable(),
 });
 export type VoicesState = z.infer<typeof voicesStateSchema>;
 

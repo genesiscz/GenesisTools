@@ -2,17 +2,112 @@ import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { refuseWithoutPerson } from "@genesiscz/utils/cli/person";
 import { saidYes } from "@genesiscz/utils/cli/person-yes";
 import { gt } from "@genesiscz/utils/genesis-tools";
-import { voiceFilesCommand, voiceForgetCommand } from "@genesiscz/utils/genesis-tools/tools/system";
+import { voiceForgetCommand, voicePartCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import { out } from "@genesiscz/utils/logger";
 import { createBoxTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 import { voiceLearner } from "./learners";
-import { learningFiles, removeLearningFiles } from "./own-voice";
+import { chooseModelPart, loadModelPart, type ModelPart, removeModelPart, voiceModels } from "./models";
 import { endVoice, sayProfiles, sayVoiceOf, speakForSay } from "./say-voice";
-import { OWN_VOICE_LANGUAGES, OWN_VOICE_WAYS } from "./schemas";
+import { OWN_VOICE_LANGUAGES, OWN_VOICE_WAYS, type VoiceModelState } from "./schemas";
 import { turnVoiceService, voiceServices } from "./services";
 import { getLearnedVoice, listLearnedVoices, spokenName } from "./store";
-import { type LearnFlags, learnWithQuestions } from "./terminal";
+import { type LearnFlags, learnWithQuestions, newLines } from "./terminal";
+
+function printModel({
+    title,
+    maker,
+    licence,
+    parameters,
+    languages,
+    about,
+    page,
+    folder,
+    here,
+    parts,
+}: VoiceModelState) {
+    out.println(`${title} by ${maker}, ${licence}, ${parameters} parameters`);
+    out.println(`${about} Languages: ${languages}. ${page}`);
+    out.println(here && folder ? `On this Mac: ${here.size} in ${folder}` : "Nothing of it is on this Mac.");
+    const table = createBoxTable(["PART", "WHAT IT DOES", "SIZE", "ON THIS MAC", "IN USE"], { rowRules: false });
+
+    for (const { id, title: does, size, missing, inUse } of parts) {
+        const state = missing ? "no" : "yes";
+        table.push([id, does, size.size, state, inUse === null ? "" : inUse ? "yes" : "no"]);
+    }
+
+    out.println(table.toString());
+}
+
+/** The part that a person typed. Two models can have one with the same name, and then nobody guesses. */
+async function partNamed(id: string) {
+    const models = await voiceModels();
+    const found = models.flatMap((model) =>
+        model.parts.filter((part) => part.id === id).map((part) => ({ model, part }))
+    );
+
+    if (found.length !== 1) {
+        const known = models.flatMap(({ parts }) => parts.map((part) => part.id)).join(", ");
+        throw new Error(
+            `${found.length === 0 ? "There is no" : "More than one model has a"} part "${id}". The parts: ${known}`
+        );
+    }
+
+    const [{ model, part }] = found;
+    const which: ModelPart = { model: model.id, part: part.id };
+    return { which, part, title: `${part.title}, ${model.title}`, page: model.page };
+}
+
+async function loadNamed(id: string, yes: boolean): Promise<void> {
+    const { which, part, title, page } = await partNamed(id);
+
+    if (!part.missing) {
+        out.println(`"${title}" is on this Mac already.`);
+        return;
+    }
+
+    const isSure = await saidYes({
+        yes,
+        what: `Loading ${part.missing.size}`,
+        after: `It comes from ${page}.`,
+        question: `Load "${title}"? It is ${part.missing.size} and comes from ${page}.`,
+        command: voicePartCommand("load", id),
+    });
+
+    if (isSure) {
+        const { bytes } = part.missing;
+        await withInterrupt((signal) =>
+            loadModelPart({ ...which, loadsBytes: bytes, signal, progress: newLines((line) => out.log.info(line)) })
+        );
+        out.println(`"${title}" is on this Mac.`);
+    }
+}
+
+async function removeNamed(id: string, yes: boolean): Promise<void> {
+    const { which, part, title } = await partNamed(id);
+    const after = "It goes to the trash, so it can be undone for a while. The learned voices stay.";
+    const isSure = await saidYes({
+        yes,
+        what: `Removing ${part.size.size} of a voice model`,
+        after,
+        question: `Remove "${title}" (${part.size.size})? ${after}`,
+        command: voicePartCommand("remove", id),
+    });
+
+    if (isSure) {
+        await removeModelPart(which);
+        out.println(`"${title}" is gone from this Mac.`);
+    }
+}
+
+interface ModelFlags {
+    load?: string;
+    remove?: string;
+    use?: string;
+    without?: string;
+    yes?: boolean;
+    json?: boolean;
+}
 
 /** The learned voices at the terminal: `tools say voice`. Another tool that uses them can register the same commands. */
 export function registerVoiceCommands(parent: Command): void {
@@ -125,35 +220,49 @@ export function registerVoiceCommands(parent: Command): void {
         });
 
     voice
-        .command("files")
-        .description("what is loaded only to learn a voice; it can go, and the next voice loads it again")
-        .option("--remove", "to the trash; the learned voices stay and speak")
+        .command("models")
+        .description("the models that learn and speak on this Mac: what they are, how large, and what of them is here")
+        .option("--load <part>", "load a part; it says how large it is and asks first")
+        .option("--remove <part>", "a part to the trash; the learned voices stay")
+        .option("--use <part>", "speak with a part that is a choice, such as full-sound")
+        .option("--without <part>", "speak without it again")
         .option("--yes", "without the question; an agent gives this only after the person said yes")
-        .action(async (flags: { remove?: boolean; yes?: boolean }) => {
-            const files = learningFiles();
+        .option("--json", "print as JSON")
+        .action(async (flags: ModelFlags) => {
+            const asked = [flags.load, flags.remove, flags.use, flags.without].filter((part) => part !== undefined);
 
-            if (!files) {
-                out.println("Nothing is loaded that only learning needs.");
+            if (asked.length > 1) {
+                throw new Error("Give one of --load, --remove, --use and --without");
+            }
+
+            if (flags.load) {
+                await loadNamed(flags.load, Boolean(flags.yes));
                 return;
             }
 
-            if (!flags.remove) {
-                out.println(`The files that only learning needs take ${files.size}. Take them away with --remove.`);
+            if (flags.remove) {
+                await removeNamed(flags.remove, Boolean(flags.yes));
                 return;
             }
 
-            const after = "They go to the trash, so it can be undone for a while. The learned voices stay.";
-            const isSure = await saidYes({
-                yes: Boolean(flags.yes),
-                what: `Removing ${files.size} of files for learning`,
-                after,
-                question: `Remove the files for learning (${files.size})? ${after}`,
-                command: voiceFilesCommand(),
-            });
+            const chosen = flags.use ?? flags.without;
 
-            if (isSure) {
-                await removeLearningFiles();
-                out.println(`The files for learning are gone (${files.size}).`);
+            if (chosen) {
+                const { which, title } = await partNamed(chosen);
+                chooseModelPart({ ...which, on: flags.use !== undefined });
+                out.println(`The voices speak ${flags.use ? "with" : "without"} "${title}".`);
+                return;
+            }
+
+            const models = await voiceModels();
+
+            if (flags.json) {
+                out.result(models);
+                return;
+            }
+
+            for (const model of models) {
+                printModel(model);
             }
         });
 

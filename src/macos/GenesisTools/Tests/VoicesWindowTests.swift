@@ -41,7 +41,7 @@ final class VoicesWindowTests: XCTestCase {
             if let refusal { throw refusal }
             return learned
         }
-        func stopLearning() async throws {
+        func stop() async throws {
             calls.append("stop")
             if let stopRefusal { throw stopRefusal }
             if stopHangs { await withCheckedContinuation { stopWaits = $0 } }
@@ -57,9 +57,26 @@ final class VoicesWindowTests: XCTestCase {
             calls.append("forget \(id)")
             held.voices.removeAll { $0.id == id }
         }
-        func removeLearningFiles() async throws { calls.append("remove") }
+        func load(_ part: VoicesState.Model.Part, of model: VoicesState.Model) async throws {
+            calls.append("load \(model.id) \(part.id) \(Int(part.missing?.bytes ?? 0))")
+            if holds { await withCheckedContinuation { waits = $0 } }
+            if let refusal { throw refusal }
+            change(part) { ($0.missing, $0.inUse) = (nil, $0.inUse.map { _ in true }) }
+        }
+        func remove(_ part: VoicesState.Model.Part, of model: VoicesState.Model) async throws {
+            calls.append("remove \(part.id)")
+            change(part) { $0.missing = $0.size }
+        }
+        func choose(_ part: VoicesState.Model.Part, of model: VoicesState.Model, on: Bool) async throws {
+            calls.append("choose \(part.id) \(on)")
+            change(part) { $0.inUse = on }
+        }
+        private func change(_ part: VoicesState.Model.Part, _ with: (inout VoicesState.Model.Part) -> Void) {
+            guard let at = held.models[0].parts.firstIndex(where: { $0.id == part.id }) else { return XCTFail("no part \(part.id)") }
+            with(&held.models[0].parts[at])
+        }
         func set(_ service: VoicesState.Service, on: Bool) async throws { calls.append("\(service.provider) \(on)") }
-        func listen(changed: @escaping @MainActor () async -> Void, progress: @escaping @MainActor (VoicesState.Learning) -> Void) async {}
+        func listen(_ hears: VoicesNews) async {}
     }
 
     /// A microphone that gives a tone as fast as the test asks for it.
@@ -161,7 +178,7 @@ final class VoicesWindowTests: XCTestCase {
         let (model, _, _) = try await opened()
         XCTAssertEqual(model.makeTitle, "Make the voice")
         model.choose(.codes, on: true)
-        XCTAssertEqual(model.makeTitle, "Load 5.2 GB and make the voice")
+        XCTAssertEqual(model.makeTitle, "Load 5.6 GB and make the voice")
         model.choose(.elevenlabs, on: true)
         XCTAssertEqual(model.makeTitle, "Send to elevenlabs.io and make the voice")
     }
@@ -170,6 +187,13 @@ final class VoicesWindowTests: XCTestCase {
     private static func serviceOff(_ held: inout VoicesState) {
         held.ways.removeAll { $0.id == .elevenlabs }
         held.services = held.services.map { .init(provider: $0.provider, title: $0.title, site: $0.site, on: false, why: nil) }
+    }
+
+    private static func everythingHere(_ held: inout VoicesState) {
+        for at in held.models[0].parts.indices {
+            held.models[0].parts[at].missing = nil
+            if held.models[0].parts[at].inUse != nil { held.models[0].parts[at].inUse = true }
+        }
     }
 
     func testThePageNamesWhoLearnsAVoiceAlsoAServiceThatIsOff() async throws {
@@ -313,6 +337,56 @@ final class VoicesWindowTests: XCTestCase {
         XCTAssertFalse(model.isStopping)
     }
 
+    func testAPartIsLoadedAsHeSawItAndThenChosenAndTakenAway() async throws {
+        let (model, client, _) = try await opened()
+        model.go(.settings)
+        func sound() throws -> VoicesState.Model.Part { try XCTUnwrap(model.state?.models.first?.parts.first { $0.id == "full-sound" }) }
+        let owner = try XCTUnwrap(model.state?.models.first)
+        XCTAssertEqual(try sound().missing?.size, "2.2 GB")
+
+        client.holds = true
+        let loading = Task { await model.load(try sound(), of: owner) }
+        try await until("the load runs") { client.waits != nil }
+        XCTAssertEqual(model.loading?.part, "full-sound")
+        model.go(.new)
+        XCTAssertEqual(model.stillNeeds, "Wait until “Speaks with the full-size sound” is loaded.")
+        model.go(.settings)
+        await model.stopLoading()
+        try await loading.value
+        XCTAssertEqual(model.voiceNote, .init(words: "You stopped it. Nothing was loaded."))
+        XCTAssertNil(model.loading)
+
+        (client.holds, client.refusal) = (false, .init(message: "It is 2.2 GB, and only 1.0 GB are free on this disk."))
+        await model.load(try sound(), of: owner)
+        XCTAssertEqual(model.voiceNote?.words, "“Speaks with the full-size sound” was not loaded: it is 2.2 GB, and only 1.0 GB are free on this disk.")
+        XCTAssertNotNil(model.voiceNote?.failure)
+        model.go(.new)
+        XCTAssertNil(model.voiceNote, "a sentence about one page does not go with him")
+
+        client.refusal = nil
+        await model.load(try sound(), of: owner)
+        XCTAssertEqual([try sound().missing == nil, try sound().inUse], [true, true])
+        await model.choose(try sound(), of: owner, on: false)
+        XCTAssertEqual(try sound().inUse, false)
+        await model.remove(try sound(), of: owner)
+        let load = "load zonos3-mini full-sound 2199903264"
+        XCTAssertEqual(client.calls, [load, "stop", load, load, "choose full-sound false", "remove full-sound"])
+    }
+
+    func testALoadNeverKeepsTheAppWhenItIsStopped() async throws {
+        let (model, client, _) = try await opened()
+        let owner = try XCTUnwrap(model.state?.models.first), part = owner.parts[1]
+        client.holds = true
+        let loading = Task { await model.load(part, of: owner) }
+        try await until("the load runs") { client.waits != nil }
+        XCTAssertTrue(model.isLoading, "the process stays for it when the window is closed")
+        let ended = await model.endMaking()
+        XCTAssertTrue(ended)
+        XCTAssertEqual(client.calls.last, "stop")
+        await loading.value
+        XCTAssertFalse(model.isLoading)
+    }
+
     func testAWindowWithARecordingAsksBeforeItCloses() async throws {
         let (model, _, tone) = try await opened()
         let window = VoicesWindow(model: model)
@@ -339,14 +413,15 @@ final class VoicesWindowTests: XCTestCase {
     func testPictures() async throws {
         guard let folder = ProcessInfo.processInfo.environment["VOICES_PICTURES"] else { throw XCTSkip("pictures, for VOICES_PICTURES=<folder>") }
         let all: [(String, VoicesModel.Place, VoicesRequest.Show?)] = [
-            ("voice", .voice("alice-exact-1a2b3c4d"), nil), ("voice-held", .voice("bob-held-9c0d1e2f"), nil), ("settings", .settings, nil), ("new", .new, nil), ("new-service-off", .new, nil),
+            ("voice", .voice("alice-exact-1a2b3c4d"), nil), ("voice-held", .voice("bob-held-9c0d1e2f"), nil), ("models", .settings, nil), ("models-all", .settings, nil),
+            ("models-loading", .settings, .loading), ("new", .new, nil), ("new-service-off", .new, nil),
             ("new-recording", .new, .recording), ("new-taken", .new, .taken), ("new-making", .new, .making), ("new-failed", .new, .failed),
         ]
         for (name, place, show) in all {
             for (look, size) in [("dark", VoicesRequest([]).size), ("light", VoicesWindow.minimumSize)] {
-                let isOff = name == "new-service-off"
-                let (model, _, _) = try await isOff ? opened(Self.serviceOff) : opened()
-                let window = VoicesWindow.makeWindow(model: model, size: isOff ? NSSize(width: 860, height: 1180) : size)
+                let isTall = name == "new-service-off" || name.hasPrefix("models-")
+                let (model, _, _) = try await opened { if name == "new-service-off" { Self.serviceOff(&$0) } else if name == "models-all" { Self.everythingHere(&$0) } }
+                let window = VoicesWindow.makeWindow(model: model, size: isTall ? NSSize(width: 860, height: 1180) : size)
                 window.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua)
                 window.orderInForSnapshot()
                 model.language = .cs

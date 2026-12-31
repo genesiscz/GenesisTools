@@ -21,8 +21,8 @@ const SOURCE = "https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/8843977b1f3340
 
 export const ZONOS3_MODEL = "zonos3-mini";
 
-export type Zonos3Set = "speak" | "fingerprint" | "codes";
-export type Zonos3LearningSet = Exclude<Zonos3Set, "speak">;
+/** What is loaded and taken away as one: see `ZONOS3_PARTS`. */
+export type Zonos3Set = "speak" | "full-sound" | "fingerprint" | "codes";
 
 export const ZONOS3_FILES: Readonly<Record<Zonos3Set, readonly ModelFile[]>> = {
     speak: [
@@ -35,6 +35,13 @@ export const ZONOS3_FILES: Readonly<Record<Zonos3Set, readonly ModelFile[]>> = {
             path: "zac-keep2.gguf",
             bytes: 452_325_440,
             sha256: "834e5b70b88294afc3c702a478487e0664dcc6b574c16fc6167d72444aabeafd",
+        },
+    ],
+    "full-sound": [
+        {
+            path: "zac.gguf",
+            bytes: 2_199_903_264,
+            sha256: "9dc8e29cb681dae320bd77329c0f7a39806ad5de6c231ad111adab1a1f6774d8",
         },
     ],
     fingerprint: [
@@ -82,13 +89,13 @@ export interface Zonos3Store {
     /** The bytes that are not here with their size. The checksum is checked once, by the download. */
     missingBytes(set: Zonos3Set): number;
     load(set: Zonos3Set, input?: ModelLoad): Promise<void>;
-    /** What only learning needs, as it is on the disk now. */
-    learningBytes(sets?: readonly Zonos3LearningSet[]): number;
-    /** Takes away the files that only learning needs. The two that speak stay. */
-    removeLearningFiles(sets?: readonly Zonos3LearningSet[]): void;
+    /** The whole set, wherever it is. */
+    wholeBytes(set: Zonos3Set): number;
+    /** What of it is on the disk now, also a file that is cut. */
+    bytesHere(set: Zonos3Set): number;
+    /** To the trash of `tools rm`. */
+    remove(set: Zonos3Set): void;
 }
-
-const LEARNING: readonly Zonos3LearningSet[] = ["fingerprint", "codes"];
 
 export function createZonos3Store(options: Zonos3FilesOptions = {}): Zonos3Store {
     const dir = options.dir ?? (() => aiDataDir("local-models", ZONOS3_MODEL));
@@ -106,8 +113,8 @@ export function createZonos3Store(options: Zonos3FilesOptions = {}): Zonos3Store
         path,
         command,
         missingBytes: (set) => totalBytes(sets[set].filter((file) => !hasModelFile(dir(), file))),
-        learningBytes: (which = LEARNING) =>
-            which.flatMap((set) => sets[set]).reduce((sum, file) => sum + bytesOnDisk(dir(), file), 0),
+        wholeBytes: (set) => totalBytes(sets[set]),
+        bytesHere: (set) => sets[set].reduce((sum, file) => sum + bytesOnDisk(dir(), file), 0),
 
         load: (set, input) =>
             loadModelFiles({
@@ -119,10 +126,11 @@ export function createZonos3Store(options: Zonos3FilesOptions = {}): Zonos3Store
                 fetcher: options.fetcher,
             }),
 
-        removeLearningFiles(which = LEARNING) {
-            const files = which.flatMap((set) => sets[set].map((file) => path(file.path)));
-            trashVoiceFiles(files, "ai-zonos3-learning-files");
-        },
+        remove: (set) =>
+            trashVoiceFiles(
+                sets[set].map((file) => path(file.path)),
+                "ai-zonos3-model-files"
+            ),
     };
 }
 

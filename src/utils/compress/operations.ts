@@ -1,15 +1,9 @@
-import { existsSync, lstatSync, realpathSync, statfsSync, statSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { freeBytes } from "@genesiscz/utils/fs/free-bytes";
 import { sha256File } from "@genesiscz/utils/fs/hash";
 import { AtomicTargetExistsError } from "@genesiscz/utils/storage/atomic-file";
-import {
-    compressFile,
-    decompressFile,
-    digestZstdContent,
-    readExistingAncestorSync,
-    sourceUnchanged,
-    verifyCompressedFile,
-} from "./file";
+import { compressFile, decompressFile, digestZstdContent, sourceUnchanged, verifyCompressedFile } from "./file";
 import { type LedgerOp, type LedgerRecord, recordCompression, searchLedger } from "./ledger";
 import {
     type CompressPreset,
@@ -43,11 +37,6 @@ const ARCHIVE_WRITES: ReadonlySet<LedgerOp> = new Set(["pack", "compress"]);
 const FREE_SPACE_MARGIN = 256 * 1024 * 1024;
 
 export { CompressRefusal } from "./source-scan";
-
-function freeBytes(path: string): number {
-    const { value: stats } = readExistingAncestorSync(path, statfsSync);
-    return Number(stats.bavail) * Number(stats.bsize);
-}
 
 /**
  * Refuses when the output may not fit: the original stays on disk until the output is verified, so the output needs

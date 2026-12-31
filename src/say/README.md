@@ -204,14 +204,20 @@ tools say voice list                                 # the voices, with their id
 tools say voice use Alice --app claude               # the profile speaks with it; --back gives its earlier voice again
 tools say "Hello" --voice Alice                      # one time
 tools say voice forget <id>                          # to the trash, so it can be undone for a while
-tools say voice files --remove                       # what only learning needs; your voices stay and speak
+tools say voice models                               # the model: what it is, how large, and what of it is on this Mac
+tools say voice models --load full-sound             # a part of it; it says how large it is and asks first
+tools say voice models --remove codes                # to the trash; your voices stay and speak
 tools say voice service elevenlabs --on              # a second place that can learn, off until you turn it on
 ```
 
 - **Only a person can learn a voice**, and only their own or one with a written consent. An agent is refused.
 - **It happens on this Mac**, with ZONOS3-Mini. The recording is not kept and not copied, and its path stands in no log.
-  `fingerprint` (43 MB) takes the sound of the voice. `codes` (5.2 GB, which can go again afterwards) takes it as it
+  `fingerprint` (45 MB) takes the sound of the voice. `codes` (5.6 GB, which can go again afterwards) takes it as it
   speaks in the recording. Both at once make two voices, so you can compare them.
+- **The model has parts, and each one is loaded by itself.** The page "Models and services" of the window shows them with
+  their size, what they do and whether they are on this Mac, and opens their folder in Finder. `speak` (1.1 GB) is what
+  every voice speaks with. `full-sound` (2.2 GB) is a choice: a five times larger file turns the voice into sound. It
+  works with the voices that you have. `--use full-sound` and `--without full-sound` switch it.
 - **The language is found for each text**: Czech, Slovak or English. A text in another language is spoken as the language
   of the recording. `--language` says it instead. The `language` of the profile belongs to its earlier voice.
 - **It is as loud as the voices of macOS** (-16 LUFS), also when the recording was quiet.
