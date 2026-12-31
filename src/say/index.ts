@@ -241,7 +241,7 @@ const program = new Command()
         if (!opts.wait && !opts.save && !opts.output) {
             spawnDetachedSpeaker(request.id);
             tryRecordCall(request, await captureCallerContext(), "started");
-            await tellAboutVoice(opts, async () => (await chooseSpeaker({ mgr, opts, unsetList })).effective);
+            await tellAboutVoice(opts, () => speakerWithAccount({ mgr, opts, unsetList }));
             return;
         }
 
@@ -249,11 +249,9 @@ const program = new Command()
             tryRecordCall(request, await captureCallerContext(), "started");
         }
 
-        const { effective, asked, error: unfit } = await chooseSpeaker({ mgr, opts, unsetList });
-        await tellAboutVoice(opts, async () => effective);
         // The account decides the provider, so it is found before the text overrides run. No key
         // is read here: a phrase routed to macos below must never cost a gate prompt.
-        const speaker = await accountSpeaker({ settings: effective, asked, unfit, typed: opts, find: findAccount });
+        const speaker = await speakerWithAccount({ mgr, opts, unsetList });
         const { account, error: noAccount } = speaker;
         const effectiveForRun: EffectiveSettings = { ...speaker.settings };
         let provider: SayProvider = speaker.provider;
@@ -266,6 +264,8 @@ const program = new Command()
             out.error(pc.red(`[say] --account: ${noAccount}`));
             process.exit(1);
         }
+
+        await tellAboutVoice(opts, async () => speaker);
 
         // Per-text provider override: route phrases like "Permission needed"
         // to a different provider (typically local macos) regardless of the
@@ -413,7 +413,7 @@ const program = new Command()
             await changeSayProfile({
                 app: saveApp,
                 patch,
-                account: typedAccount(asked),
+                account: typedAccount(speaker.asked),
                 unset: unsetList,
                 manager: mgr,
             });
@@ -463,14 +463,8 @@ registerSyntaxCommand(program, async () => {
         return null;
     }
 
-    const chosen = await chooseSpeaker({ mgr: new SayConfigManager(), opts, unsetList: [] });
-    const { settings, provider, error } = await accountSpeaker({
-        settings: chosen.effective,
-        asked: chosen.asked,
-        unfit: chosen.error,
-        typed: opts,
-        find: findAccount,
-    });
+    const mgr = new SayConfigManager();
+    const { settings, provider, error } = await speakerWithAccount({ mgr, opts, unsetList: [] });
     const { voice, model = null } = settings;
     const problem = error ?? (voice ? await typedVoiceProblem({ provider, name: voice }) : null);
 
@@ -777,6 +771,11 @@ async function speakCached(args: SpeakCachedArgs): Promise<{ cacheHit: boolean }
         wait: opts.wait,
     });
 
+    if (result.note) {
+        logger.info({ provider, note: result.note }, "[say] the voice left something out");
+        out.println(`[say] ${result.note}`);
+    }
+
     return { cacheHit: false };
 }
 
@@ -981,17 +980,32 @@ async function saveProfile(args: {
 }
 
 /** The speaker in the background has no terminal, so the call itself says that a typed voice is not there. */
-async function tellAboutVoice(opts: SayOptions, settings: () => Promise<EffectiveSettings>): Promise<void> {
+async function tellAboutVoice(opts: SayOptions, speaker: () => ReturnType<typeof speakerWithAccount>): Promise<void> {
     if (typeof opts.voice !== "string") {
         return;
     }
 
-    const { voice, provider } = await settings();
-    const problem = voice ? await typedVoiceProblem({ provider: provider ?? "macos", name: voice }) : null;
+    const { settings, provider, error } = await speaker();
+    const { voice } = settings;
+    // Without its account nobody speaks, and the speaker says that itself.
+    const problem = voice && !error ? await typedVoiceProblem({ provider, name: voice }) : null;
 
     if (problem) {
         out.error(pc.yellow(`[say] ${problem} Another voice speaks.`));
     }
+}
+
+/** The settings of this message with the account that speaks, which decides the provider. No key is read. */
+async function speakerWithAccount(args: { mgr: SayConfigManager; opts: SayOptions; unsetList: SettableField[] }) {
+    const { effective, asked, error } = await chooseSpeaker(args);
+    const speaker = await accountSpeaker({
+        settings: effective,
+        asked,
+        unfit: error,
+        typed: args.opts,
+        find: findAccount,
+    });
+    return { ...speaker, asked };
 }
 
 /** The settings of this message, and the account that was typed. `error`: that account is not there or does not fit the voice. */

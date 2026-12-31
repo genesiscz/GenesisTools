@@ -270,6 +270,12 @@ describe("writing from a question", () => {
         expect(draftOf({ scenes, unproved: [] }, readVideo("cues")).scenes).toMatchObject([
             { say: "One cloud.", sayAs: "[sad] One cloud.", shots: [{ fromWord: 0 }, { fromWord: 1 }] },
         ]);
+
+        // Its place in the other words is not known: the model is asked again, and the voice keeps the cue until then.
+        const placed = [{ ...scenes[0]!, say: "One [pause] cloud.", sayAs: "Just one cloud." }];
+        const draft = draftOf({ scenes: placed, unproved: [] }, readVideo("cues"));
+        expect(draft.scenes[0]).toMatchObject({ say: "One cloud.", sayAs: "One [pause] cloud." });
+        expect(draft.faults.some((fault) => fault.includes("Write the cue there"))).toBe(true);
     });
 });
 

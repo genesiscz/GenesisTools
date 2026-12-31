@@ -106,11 +106,13 @@ export function draftOf(answer: ScriptAnswer, video: StudioVideo): Draft {
     const scenes: DraftScene[] = answer.scenes.map((scene, index) => {
         const id = `s${index + 1}`;
         const written = { say: scene.say.trim(), sayAs: scene.sayAs?.trim() || null };
-        let words = { ...written, say: plainWords(written.say) };
+        // Until the model puts the cue at its place in its own words, the voice reads the caption, so no cue is lost.
+        let words = { say: plainWords(written.say), sayAs: written.sayAs };
 
         try {
             words = withCuesApart(written);
         } catch (error) {
+            words.sayAs = written.say;
             faults.push(`${id}: ${error instanceof Error ? error.message : String(error)}`);
         }
 
