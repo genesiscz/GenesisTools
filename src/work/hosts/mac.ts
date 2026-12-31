@@ -9,6 +9,7 @@ import { legacyHandoffs, sessionDelivery, t3Lineage } from "../adapters";
 import { bannersWait } from "../adapters/calls";
 import { contextHere } from "../adapters/context";
 import { inboxLine } from "../adapters/notify";
+import { agentPort } from "../agents/port";
 import { connectorPort, syncNeededAfter } from "../connectors";
 import { integrationPort } from "../integrations/port";
 import { routinePort } from "../routines/port";
@@ -42,6 +43,7 @@ export function macHost(): StoreHost {
             triggers: triggerPort(),
             integrations: integrationPort(),
             routines: routinePort(),
+            agents: agentPort(),
         }),
         ruleLoader: (at) => projectRuleLoader(at),
         context: async (input) => (await contextHere(input)).report,

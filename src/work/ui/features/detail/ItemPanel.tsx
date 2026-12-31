@@ -50,6 +50,7 @@ import {
     useSyncExternalStore,
 } from "react";
 import { Activity } from "./Activity";
+import { AgentStart } from "./AgentStart";
 import { ChildActions, Children, hangsBelow, useChildOutline } from "./Children";
 import { revConflictOf } from "./conflict";
 import { useDraft } from "./drafts";
@@ -773,6 +774,7 @@ function ItemDetail({
                 </blockquote>
             )}
             <OriginReply key={`${item.id}:origin`} item={item} />
+            <AgentStart key={`${item.id}:agent`} item={item} />
             {!page && stateControl}
             {notice !== null && <NoticeBar notice={notice} onDismiss={dismiss} />}
             {!page && <ProofBlock data={data} />}

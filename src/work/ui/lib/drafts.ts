@@ -28,6 +28,7 @@ export type DraftField =
     | "blocker"
     | "blocker-note"
     | "origin-reply"
+    | "agent-note"
     | "attach"
     | "attach-note"
     | `verb:${string}`

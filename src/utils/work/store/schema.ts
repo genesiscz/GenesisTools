@@ -430,4 +430,22 @@ export const WORK_MIGRATIONS: Migration[] = [
             db.run("CREATE TABLE held_banners (item TEXT PRIMARY KEY, looked_ts TEXT NOT NULL)");
         },
     },
+    {
+        id: "2027-01-work-agent-starts",
+        description: "agents: which agent the owner started on which item",
+        apply(db) {
+            // Run state of this Mac, like intake_state: not journaled, so an account name never leaves with a sync.
+            db.run(`CREATE TABLE agent_starts (
+                id INTEGER PRIMARY KEY,
+                item TEXT NOT NULL,
+                agent TEXT NOT NULL,
+                account TEXT NOT NULL,
+                folder TEXT NOT NULL,
+                name TEXT,
+                error TEXT,
+                ts TEXT NOT NULL
+            )`);
+            db.run("CREATE INDEX agent_starts_item ON agent_starts (item, id)");
+        },
+    },
 ];

@@ -14,6 +14,7 @@ import {
 } from "@genesiscz/utils/output/formatter";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import { clipOneLine, escapeTerminalControls } from "@genesiscz/utils/string";
+import type { AgentStart, AgentsResult, StartAgentResult } from "./agents/shapes";
 import { type ChangesResult, changeSummary } from "./changes";
 import type { AssignData } from "./comment";
 import type { SyncReport } from "./connectors/sync";
@@ -201,6 +202,9 @@ function integrationText(row: IntegrationRow): string[] {
         ...(row.lastRead === null ? [] : readText(row.lastRead)),
     ];
 }
+
+const startLine = ({ agent, account, name, error, ts }: AgentStart) =>
+    `${minuteOf(ts)}  ${agent} (${account}) ${error === null ? `started${name === null ? "" : ` as ${name}`}` : `did not start: ${error}`}`;
 
 const outLine = ({ item, place, state, note, ts }: OutboxRow) =>
     `${minuteOf(ts)}  ${state}  ${item} → ${escapeTerminalControls(place)}${note === null ? "" : `  ${escapeTerminalControls(note)}`}`;
@@ -1058,6 +1062,25 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         }),
         outbox: defineFormatter<OutboxResult>({
             text: ({ rows }) => (rows.length === 0 ? ["nothing went out, and nothing waits"] : rows.map(outLine)),
+        }),
+        agents: defineFormatter<AgentsResult>({
+            text: ({ item, folder, agents, starts }) => [
+                `${item} would start in ${folder ?? "no known checkout (name one with --folder)"}`,
+                ...agents.flatMap(({ id, accounts }) => [
+                    `${id}${accounts.length === 0 ? "  no account" : ""}`,
+                    ...accounts.map(({ name, ready, why }) => `  ${ready ? "ready" : "not now"}  ${name}  ${why}`),
+                ]),
+                ...starts.map(startLine),
+            ],
+        }),
+        startAgent: defineFormatter<StartAgentResult>({
+            text: ({ dryRun, brief, start }) =>
+                dryRun
+                    ? [
+                          `would start ${start.agent} (${start.account}) in ${start.folder} with:`,
+                          ...brief.split("\n").map((line) => `> ${line}`),
+                      ]
+                    : [startLine(start)],
         }),
         outboxRun: defineFormatter<OutboxResult>({
             text: ({ rows }) => (rows.length === 0 ? ["nothing to send"] : rows.map(outLine)),

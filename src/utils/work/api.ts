@@ -5,6 +5,7 @@
 import { defineApi, defineMethod } from "@genesiscz/utils/api-descriptor";
 import { workTemplatesCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { z } from "zod";
+import { agentsResultSchema, startAgentResultSchema } from "./agents/shapes";
 import { PAIRING_STATES, SYNCED_FACTS } from "./connectors/types";
 import {
     APPROVAL_LEVELS,
@@ -1125,6 +1126,34 @@ export const workMethods = {
         effect: "read",
         doc: "What went out or waits for the owner's yes, the newest first, without the texts. A row in sending with no address: nobody knows whether it arrived.",
     }),
+    agents: defineMethod({
+        name: "agents",
+        params: z.object({ ref }),
+        result: agentsResultSchema,
+        resultName: `${reply}, data: { item, folder, agents: { id, accounts: { name, ready, why }[] }[], brief, starts }`,
+        effect: "read",
+        doc: "Who can start on an item now: Claude, Codex and Grok with their accounts, the one with the most budget first, the checkout it would work in, the first prompt, and what was started on it before.",
+    }),
+    startAgent: defineMethod({
+        name: "startAgent",
+        params: z.object({
+            ref,
+            agent: z.string().optional().describe("claude, codex or grok; default: the first one that has budget"),
+            account: z.string().optional().describe("the account's name; default: the one with the most budget"),
+            model: z.string().optional().describe("the model id or alias; default: the agent's own"),
+            note: z.string().optional().describe("what the owner adds to the first prompt"),
+            folder: z
+                .string()
+                .optional()
+                .describe("a project's name or a path; default: the checkout of the item's project"),
+            again: z.boolean().optional().describe("start one more on an item that somebody works on"),
+        }),
+        result: startAgentResultSchema,
+        resultName: `${reply}, data: { dryRun, brief, start: { item, agent, account, folder, name, error, ts } }`,
+        effect: "reversible",
+        reaches: ["user", "paid"],
+        doc: "Start Claude, Codex or Grok on an item, in a workspace of its own in the background, with a first prompt that names the item and what to do with it. Only the owner starts one: an agent passes his words as ownerSaid. --dry-run shows the prompt, the folder and the account, and starts nothing.",
+    }),
     outboxRun: defineMethod({
         name: "outboxRun",
         params: z.object({}),
@@ -1535,6 +1564,8 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     pull: ["connector", "keys"],
     integrationUse: ["integration"],
     reply: ["ref", "text"],
+    agents: ["ref"],
+    startAgent: ["ref"],
     outbox: ["ref"],
     routineSet: ["routine"],
     tagSet: ["name"],

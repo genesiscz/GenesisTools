@@ -443,6 +443,7 @@ export function registerWorkCommands(program: Command): void {
     commands.get("triggersUninstall")?.alias("triggers-uninstall");
     commands.get("integrationUse")?.alias("integration-use");
     commands.get("outboxRun")?.alias("outbox-run");
+    commands.get("startAgent")?.alias("start-agent");
     commands.get("intakeRun")?.alias("intake-run");
     commands.get("intakeInstall")?.alias("intake-install");
     commands.get("intakeUninstall")?.alias("intake-uninstall");

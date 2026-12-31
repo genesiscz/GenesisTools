@@ -309,6 +309,7 @@ final class WorkNotifyTests: XCTestCase {
             expected("triggered", .inherit),
             // The bug row's "due" cell is the repository's, so a project write leaves it.
             expected("wait-nudge", .level("inbox")),
+            expected("urgent", .level("inbox")),
         ])
         XCTAssertNotNil(screen.notifyCommand)
     }
@@ -688,16 +689,16 @@ enum WorkNotifyPictureFixture {
     static let project = "Orchard"
     static let size = CGSize(width: 1100, height: 600)
     static let actions = ["spotted", "accepted", "claimed", "finished", "fixed", "reopened", "reopen-undelivered",
-                          "dropped", "commented", "sync-held", "sync-failed", "triggered", "due", "wait-nudge"]
+                          "dropped", "commented", "sync-held", "sync-failed", "triggered", "due", "wait-nudge", "urgent"]
     static let types = ["bug", "task", "handoff"]
     /// The triggers read of a Mac with no daemon task, a slower check on battery and the old-wait nudge off.
     static let machine = WorkMachineSettings(
         settings: .init(everyMinutes: 10, onBattery: "slow", batteryEveryMinutes: 30),
         reminders: .init(due: .init(enabled: true, hour: 9), wait: .init(enabled: false, afterDays: 7)), scheduled: false)
     static let rows: [WorkNotifyRow] = types.enumerated().map { typeIndex, type in
-        // "fixed" came after the other columns. It sits on the project layer, so every older cell keeps the layer and
-        // the threshold its tests name.
-        let older = actions.filter { $0 != "fixed" }
+        // "fixed" and "urgent" came after the other columns. They sit on the project layer, so every older cell keeps the
+        // layer and the threshold its tests name.
+        let older = actions.filter { !["fixed", "urgent"].contains($0) }
         return WorkNotifyRow(type: type, cells: actions.map { action in
             let index = older.firstIndex(of: action).map { (typeIndex * older.count + $0) % 4 } ?? 0
             let level = ["inbox", "list", "banner", "off"][index]

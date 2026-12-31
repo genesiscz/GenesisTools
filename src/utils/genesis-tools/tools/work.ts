@@ -11,6 +11,15 @@ export function workShowCommand(id: string, section?: string): string {
     return section === undefined ? show : `${show} --section ${section}`;
 }
 
+/** What an agent runs on the item it works on; `rest` is what stands after the id. */
+export function workItemCommand(
+    verb: "accept" | "claim" | "comment" | "finish" | "release" | "reply",
+    id: string,
+    rest = ""
+): string {
+    return `${toolCommand("work", verb)} ${id}${rest === "" ? "" : ` ${rest}`}`;
+}
+
 /** Installs the daemon task that runs the work items' triggers every five minutes. */
 export function workTriggersInstallCommand(): string {
     return toolCommand("work triggers-install");

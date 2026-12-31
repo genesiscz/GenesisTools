@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { randomBytes, randomUUID } from "node:crypto";
 import { errorDiagnostic, failReply, okReply, type Reply } from "@genesiscz/utils/output/reply";
+import type { AgentPort } from "./agents/doors";
 import type { IntegrationPort } from "./integrations/doors";
 import type { ContextStamp } from "./model/change";
 import type { Actor, Item } from "./model/item";
@@ -44,6 +45,8 @@ export interface WorkPorts {
     integrations?: IntegrationPort;
     /** The routines; a door without them answers their five methods with ROUTINES_MISSING. */
     routines?: RoutinePort;
+    /** The agents of this Mac; a door without them answers agents and startAgent with AGENTS_MISSING. */
+    agents?: AgentPort;
     /** The people of the store; a host without people answers people, peopleAdd and peopleSet with PEOPLE_MISSING. */
     people?: PeoplePort;
 }

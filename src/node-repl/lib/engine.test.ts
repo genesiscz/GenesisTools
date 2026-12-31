@@ -552,6 +552,8 @@ describe("toolsets", () => {
             "work.comment": "reversible · user",
             "work.pair": "reversible · user",
             "work.reopen": "reversible · user",
+            // It opens a workspace, and the session runs on a paid account.
+            "work.startAgent": "reversible · user · paid",
             // It asks the owner, and other people read what goes out.
             "work.reply": "destructive · user",
             "work.sync": "reversible · user",

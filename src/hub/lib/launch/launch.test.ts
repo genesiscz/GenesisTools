@@ -101,9 +101,11 @@ describe("startAgent", () => {
         });
     });
 
-    it("passes a long prompt as a file, and a refusal as the tool's last error line", async () => {
+    it.each([
+        ["long", "x".repeat(3_000)],
+        ["of two lines", "Fix the build\nThen run the tests"],
+    ])("passes a prompt %s as a file, and a refusal as the tool's last error line", async (_, prompt) => {
         const dir = mkdtempSync(join(tmpdir(), "launch-"));
-        const prompt = "x".repeat(3_000);
         let args: string[] = [];
         const receipt = await startAgent(
             { agent: "claude", repo: "shop", account: "work", prompt },

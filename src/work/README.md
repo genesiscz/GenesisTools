@@ -278,7 +278,7 @@ header `x-work-caller` in [ADR 0070](../../docs/adr/0070-work-hosted-door.md).
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
 Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
 of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
-one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `proofEdit`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `triggersInstall`, `triggersUninstall`, `integrationUse`, `intakeRun`, `intakeInstall`, `intakeUninstall`, `routineSet`, `routinesRun`, `routinesInstall`, `routinesUninstall`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`, `machineSet`, `peopleAdd`, `peopleSet`, `connectorUse`, `mySet`.
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `proofEdit`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `triggersInstall`, `triggersUninstall`, `integrationUse`, `startAgent`, `intakeRun`, `intakeInstall`, `intakeUninstall`, `routineSet`, `routinesRun`, `routinesInstall`, `routinesUninstall`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`, `machineSet`, `peopleAdd`, `peopleSet`, `connectorUse`, `mySet`.
 
 ```bash
 tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run
@@ -471,6 +471,19 @@ tools work sprint-set [<new name>] --id <s_…> [--start <day>] [--end <day>]   
   (`SPRINT_OVERLAP`), so `sprints --current` gives at most one sprint per project: the band the UI draws. A name is
   unique within its project (`SPRINT_NAME_TAKEN`). `sprintDelete` (`sprint-delete`) removes one. Items are not
   changed; a sprint only names days.
+
+## Do it with an agent
+
+```bash
+tools work agents w_ab12cd34                      # who has budget, the folder, the first prompt, what was started before
+tools work start-agent w_ab12cd34                 # the first agent with budget, in the checkout of the item's project
+tools work start-agent w_ab12cd34 --agent codex --account work --note "only the client" --dry-run
+```
+
+The same is the button "Do it with an agent" on an accepted item in the page. The agent runs in a workspace of its own in
+the background (`tools cmux agents new`). Its first prompt names the item, says how to take it and how to finish it with a
+proof, and holds no words from outside. Only the owner starts one: an agent passes his words with `--owner-said`. A second
+start within ten minutes, or on an item that somebody works on, needs `--again` (ADR 0174).
 
 ## One method table, four doors
 

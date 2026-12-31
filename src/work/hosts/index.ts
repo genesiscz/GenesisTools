@@ -27,6 +27,7 @@ export const PORT_NEEDS: Record<keyof WorkPorts, Capability | null> = {
     triggers: "triggers",
     integrations: "integrations",
     routines: "routines",
+    agents: "sessions",
     people: "people",
     connectors: null,
 };

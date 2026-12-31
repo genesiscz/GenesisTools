@@ -20,6 +20,8 @@ import {
     warningDiagnostic,
 } from "@genesiscz/utils/output/reply";
 import { t3ThreadTitles } from "@genesiscz/utils/t3code/session-thread";
+import { agents, startAgent } from "./agents/doors";
+import type { AgentsResult, StartAgentResult } from "./agents/shapes";
 import { type WorkMethodName, type WorkParams, workMethods } from "./api";
 import { dropAttachment, isStoredAttachment } from "./attachments";
 import { type ChangesResult, changesFeed } from "./changes";
@@ -332,6 +334,8 @@ export interface WorkResults {
     reply: ReplyResult;
     outbox: OutboxResult;
     outboxRun: OutboxResult;
+    agents: AgentsResult;
+    startAgent: StartAgentResult;
     intakeRun: IntakeRunResult;
     intakeInstall: TriggerTask & { installed: boolean };
     intakeUninstall: TriggerTaskRemoval & { installed: boolean };
@@ -2480,6 +2484,8 @@ export const workHandlers: WorkHandlers = {
     reply: (p, session) => replyOutside(p, intakeAsk(session)),
     outbox: (p, session) => outbox(p, intakeAsk(session)),
     outboxRun: (_p, session) => outboxRun(intakeAsk(session)),
+    agents: (p, session) => agents(p, intakeAsk(session)),
+    startAgent: (p, session) => startAgent(p, intakeAsk(session)),
     intakeRun: (p, session) => intakeRun(p, intakeAsk(session)),
     intakeInstall: (_p, session) => intakeInstall(intakeAsk(session)),
     intakeUninstall: (_p, session) => intakeUninstall(intakeAsk(session)),

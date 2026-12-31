@@ -313,6 +313,8 @@ describe("doors", () => {
         expect(Object.keys(group.entries).sort()).toEqual([
             // Hosted mode (w_ht2rt8jm): the reads of the store's host, its people and its connections.
             "work_about",
+            // Who can start on an item, and what was started: a read and so its own tool.
+            "work_agents",
             "work_changes",
             "work_config",
             "work_connectorCheck",

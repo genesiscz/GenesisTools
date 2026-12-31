@@ -136,6 +136,8 @@ export const METHOD_NEEDS: Record<WorkMethodName, MethodNeeds> = {
     reply: member("integrations"),
     outbox: read("integrations"),
     outboxRun: member("integrations"),
+    agents: read("sessions"),
+    startAgent: admin("sessions"),
     intakeRun: member("integrations"),
     intakeInstall: admin("integrations", "machine"),
     intakeUninstall: admin("integrations", "machine"),
