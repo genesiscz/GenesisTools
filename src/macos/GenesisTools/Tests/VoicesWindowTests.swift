@@ -305,6 +305,17 @@ final class VoicesWindowTests: XCTestCase {
         let json = Data(#"{"id":"emphasis","group":"Words","title":"Stress","about":"","before":"*","after":"*"}"#.utf8)
         let stress = try JSONDecoder().decode(SpeechCue.self, from: json)
         XCTAssertEqual(stress.edit(text, chosen: NSRange(location: 20, length: 0))?.applied(to: text), "Ahoj, to jsem já. *Uvidíme* se zítra.", "the word at the cursor")
+        XCTAssertEqual(write("pause", NSRange(location: 4, length: 0)), "Ahoj [pause 0.5s], to jsem já. Uvidíme se zítra.", "no space before the comma")
+        let slow = try XCTUnwrap(cues.first { $0.id == "slow" }), sad = "[sad] " + text, length = (sad as NSString).length
+        for (place, why) in [(NSRange(location: length, length: 0), "behind the last word"), (NSRange(location: 0, length: length), "all of it chosen")] {
+            XCTAssertEqual(slow.edit(sad, chosen: place)?.applied(to: sad), "[sad] [slow] " + text, why)
+        }
+        XCTAssertEqual(slow.edit("", chosen: NSRange(location: 0, length: 0))?.applied(to: ""), "[slow] ")
+
+        let excited = try XCTUnwrap(cues.first { $0.id == "excited" }), moved = "[slow] [sad] Ahoj, to jsem já. [/sad] Uvidíme se zítra."
+        let swap = { (from: String, chosen: NSRange?) in excited.edit(from, chosen: chosen, among: cues)?.applied(to: from) }
+        XCTAssertEqual(swap("[slow] " + sad, nil), "[slow] [excited] " + text, "the new mood instead of the old one")
+        XCTAssertEqual(swap(moved, NSRange(location: 0, length: 37)), "[slow] [excited] Ahoj, to jsem já. [/excited] Uvidíme se zítra.", "with its end")
         XCTAssertNil(stress.edit(text, chosen: nil), "nobody stresses a whole text")
         XCTAssertNil(stress.edit("", chosen: NSRange(location: 0, length: 0)))
     }
@@ -355,6 +366,11 @@ final class VoicesWindowTests: XCTestCase {
         try await until("the undo in the value, not only in the field") { model.sentence == before }
         undo.redo()
         try await until("the redo") { model.sentence == "[whisper] " + before }
+        let pause = try XCTUnwrap(Self.cues().first { $0.id == "pause" })
+        typed.write(pause.edit(typed.view.string, chosen: typed.view.selectedRange()))
+        try await until("the second cue") { model.sentence.contains("[pause 0.5s]") }
+        undo.undo()
+        try await until("one step back takes one cue") { model.sentence == "[whisper] " + before }
         await model.listen()
         XCTAssertEqual(client.calls.last?.hasSuffix("[whisper] " + before), true)
     }

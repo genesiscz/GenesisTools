@@ -697,7 +697,9 @@ final class ClipsStudioTests: ClipsWindowCase {
         guard let folder = ProcessInfo.processInfo.environment["CLIPS_VOICE_PICTURES"] else { throw XCTSkip("pictures, for CLIPS_VOICE_PICTURES=<folder>") }
         let answers = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.file)) as? [String: Any])
         let cues = try JSONDecoder().decode(SpeechCue.Answer.self, from: Data(contentsOf: Self.root.appendingPathComponent("src/utils/ai/voices/__fixtures__/cues.json"))).cues
-        for (name, isMissing, isLoading) in [("missing", true, false), ("loading", true, true), ("there", false, false), ("cues", false, false)] {
+        let more = Data(#"[{"id":"emphasis","group":"Words","title":"Stress","about":"","before":"*","after":"*"},{"id":"laugh","group":"Sounds","title":"Laugh","about":"","before":"[laugh] ","after":""}]"#.utf8)
+        let everyCue = try cues + JSONDecoder().decode([SpeechCue].self, from: more)
+        for (name, isMissing, isLoading) in [("missing", true, false), ("loading", true, true), ("there", false, false), ("cues", false, false), ("cues-all", false, false)] {
             var all = answers
             var studio = try XCTUnwrap(all["studio.get"] as? [String: Any]), video = try XCTUnwrap(studio["video"] as? [String: Any]), series = try XCTUnwrap(video["series"] as? [String: Any])
             series["voice"] = ["accountId": "this-mac", "provider": "supertonic", "model": "supertonic-3", "name": "F1"]
@@ -730,8 +732,8 @@ final class ClipsStudioTests: ClipsWindowCase {
                 shell.studio.open("venuse")
                 try await until("the voices") { !shell.studio.rows.isEmpty && !shell.studio.voiceChoices.isEmpty }
                 if isLoading { shell.studio.hear(try job("running", 0.42)) }
-                if name == "cues" {
-                    shell.studio.voices.cues = { _ in cues }
+                if name.hasPrefix("cues") {
+                    shell.studio.voices.cues = { _ in name == "cues" ? cues : everyCue }
                     shell.studio.edit("s1")
                     shell.studio.type("[whisper] " + (shell.studio.draft?.say ?? ""))
                 }

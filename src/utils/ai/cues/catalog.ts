@@ -66,7 +66,7 @@ export type SoundCue = keyof typeof SOUND_CUES;
 export const OTHER_CUES = {
     pause: {
         title: "Pause",
-        about: "Nobody speaks for so long: half a second without a number, 10 s at most",
+        about: "A silence of half a second, or as long as you write, up to 10 s: [pause 1.2s]",
         also: [],
     },
     tight: { title: "Tight", about: "Cuts each longer silence of the voice down to a quarter of a second", also: [] },

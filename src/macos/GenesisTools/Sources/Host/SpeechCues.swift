@@ -64,24 +64,51 @@ extension SpeechCue {
     private var needsWords: Bool { !before.hasSuffix(" ") }
 
     /// How it is written where `chosen` is selected in the text. With no cursor in the text, a pause or a sound goes behind it and
-    /// a mood holds for all of it. Nil: it needs a word, and there is none.
-    package func edit(_ text: String, chosen cursor: NSRange?) -> CueEdit? {
+    /// a mood holds for all of it, as it does behind the last word, where nothing is left to hold. Nil: it needs a word, and
+    /// there is none. `cues` are those of the voice: it has one mood at a time, so a new one takes the place of the old one.
+    package func edit(_ text: String, chosen cursor: NSRange?, among cues: [SpeechCue] = []) -> CueEdit? {
         guard cursor != nil || !needsWords else { return nil }
-        let all = text as NSString, chosen = cursor ?? (after.isEmpty ? NSRange(location: all.length, length: 0) : NSRange(location: 0, length: all.length))
-        let place = NSIntersectionRange(chosen, NSRange(location: 0, length: all.length))
-        let range = place.length > 0 ? Self.trimmed(place, in: all) : needsWords ? Self.word(in: all, at: chosen.location)
-            : NSRange(location: min(chosen.location, all.length), length: 0)
-        guard !needsWords || range.length > 0 else { return nil }
-        let words = all.substring(with: range), end = NSMaxRange(range)
+        let all = text as NSString, whole = NSRange(location: 0, length: all.length), holds = !after.isEmpty && !needsWords
+        let isForAll = holds && (cursor.map { $0.length == 0 && Self.isBlank(all, from: $0.location) } ?? true)
+        let chosen = isForAll ? whole : cursor ?? NSRange(location: all.length, length: 0)
+        let place = Self.trimmed(NSIntersectionRange(chosen, whole), in: all)
+        guard place.length > 0 else { return edit(all, at: min(chosen.location, all.length)) }
+
+        // Of two moods the last one holds, so it goes behind the cues that the words begin with.
+        let inside = all.substring(with: place)
+        var opening = Self.opening(of: inside), words = String(inside.dropFirst(opening.count))
+        for old in cues where holds && old.group == group && !old.after.isEmpty && opening.contains(old.before) {
+            opening = opening.replacingOccurrences(of: old.before, with: "")
+            if words.hasSuffix(old.after) { words.removeLast(old.after.count) }
+        }
+        guard !needsWords || !words.isEmpty else { return nil }
         // A cue holds to the end of the text by itself.
-        let closes = !words.isEmpty && (needsWords || end < all.length)
-        let isGlued = !needsWords && range.location > 0 && !Self.isSpace(all.character(at: range.location - 1))
-        let opens = words.isEmpty && end < all.length && Self.isSpace(all.character(at: end)) ? before.trimmingCharacters(in: .whitespaces) : before
-        return CueEdit(range: range, words: (isGlued ? " " : "") + opens + words + (closes ? after : ""))
+        let closes = !words.isEmpty && (needsWords || NSMaxRange(place) < all.length)
+        return CueEdit(range: place, words: glue(all, at: place.location) + opening + before + words + (closes ? after : ""))
+    }
+
+    private func edit(_ all: NSString, at place: Int) -> CueEdit? {
+        guard !needsWords else {
+            let word = Self.word(in: all, at: place)
+            return word.length > 0 ? CueEdit(range: word, words: before + all.substring(with: word) + after) : nil
+        }
+        let isSpaced = place < all.length && Self.endsAWord(all.character(at: place))
+        let words = isSpaced ? before.trimmingCharacters(in: .whitespaces) : before
+        return CueEdit(range: NSRange(location: place, length: 0), words: glue(all, at: place) + words)
+    }
+
+    /// A bracket has a space before it.
+    private func glue(_ all: NSString, at place: Int) -> String {
+        !needsWords && place > 0 && !Self.isSpace(all.character(at: place - 1)) ? " " : ""
     }
 
     private static func isSpace(_ unit: unichar) -> Bool { Unicode.Scalar(unit).map(CharacterSet.whitespacesAndNewlines.contains) ?? false }
+    private static func endsAWord(_ unit: unichar) -> Bool { isSpace(unit) || (Unicode.Scalar(unit).map(CharacterSet(charactersIn: ",.;:!?…").contains) ?? false) }
     private static func isLetter(_ unit: unichar) -> Bool { Unicode.Scalar(unit).map(CharacterSet.alphanumerics.contains) ?? true }
+
+    private static func isBlank(_ text: NSString, from place: Int) -> Bool {
+        text.substring(from: min(place, text.length)).allSatisfy(\.isWhitespace)
+    }
 
     private static func trimmed(_ range: NSRange, in text: NSString) -> NSRange {
         var (from, to) = (range.location, NSMaxRange(range))
@@ -101,33 +128,58 @@ extension SpeechCue {
 /// The cues of a voice under the text that it reads, and the keys that copy this text and paste another one. The look of
 /// the keys comes from the window: `.buttonStyle` around it.
 package struct CueBar: View {
+    /// A window with keys of its own under the text puts the two parts where they fit there.
+    package enum Part { case all, cues, keys }
+
     private struct Group: Identifiable {
         let id: String
         var cues: [SpeechCue]
     }
 
     private let groups: [Group]
+    private let part: Part
     @Binding private var text: String
     private let focus: () -> Void
 
     /// `focus` puts the cursor into the field of the text.
-    package init(cues: [SpeechCue], text: Binding<String>, focus: @escaping () -> Void) {
+    package init(_ part: Part = .all, cues: [SpeechCue], text: Binding<String>, focus: @escaping () -> Void) {
         groups = cues.reduce(into: []) { groups, cue in
             if groups.last?.id == cue.group { groups[groups.count - 1].cues.append(cue) } else { groups.append(Group(id: cue.group, cues: [cue])) }
         }
+        self.part = part
         _text = text
         self.focus = focus
     }
 
     package var body: some View {
         let _ = RenderProbe.hit("cueBar")
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) { cues; Spacer(minLength: 12); keys }
-            VStack(alignment: .leading, spacing: 6) { HStack(spacing: 6) { cues }; HStack(spacing: 6) { keys } }
+        shown
+            .fixedSize(horizontal: false, vertical: true)
+            .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidUndoChange)) { follow($0.object as? UndoManager) }
+            .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidRedoChange)) { follow($0.object as? UndoManager) }
+    }
+
+    @ViewBuilder private var shown: some View {
+        switch part {
+        case .all:
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { menus(groups[...]); Spacer(minLength: 12); keys }
+                VStack(alignment: .leading, spacing: 6) { lines; HStack(spacing: 6) { keys } }
+            }
+        case .cues: lines
+        case .keys: HStack(spacing: 6) { keys }
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidUndoChange)) { follow($0.object as? UndoManager) }
-        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidRedoChange)) { follow($0.object as? UndoManager) }
+    }
+
+    /// A voice that does everything has six menus, and a small window has no room for them in one line.
+    private var lines: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { menus(groups[...]) }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) { menus(groups.prefix((groups.count + 1) / 2)) }
+                HStack(spacing: 6) { menus(groups.dropFirst((groups.count + 1) / 2)) }
+            }
+        }
     }
 
     /// A field of SwiftUI shows what ⌘Z took back and tells nobody until the next key (macOS 27.2), so the voice would
@@ -138,7 +190,7 @@ package struct CueBar: View {
         view.didChangeText()
     }
 
-    @ViewBuilder private var cues: some View {
+    private func menus(_ groups: ArraySlice<Group>) -> some View {
         ForEach(groups) { group in
             if group.cues.count == 1, let cue = group.cues.first {
                 Button(cue.title) { write(cue) }.fixedSize().help(cue.about)
@@ -170,7 +222,7 @@ package struct CueBar: View {
         .fixedSize().help("Pastes at the cursor, or over the whole text when the cursor is not in it")
     }
 
-    private func write(_ cue: SpeechCue) { write { cue.edit($0, chosen: $1) } }
+    private func write(_ cue: SpeechCue) { write { cue.edit($0, chosen: $1, among: groups.flatMap(\.cues)) } }
 
     /// Through the text view, so that ⌘Z takes it back and the cursor stays where he writes.
     private func write(_ edit: @escaping (String, NSRange?) -> CueEdit?) {
@@ -202,6 +254,9 @@ struct CueField {
 
     func write(_ made: CueEdit?) {
         guard let made else { return NSSound.beep() }
+        // Else ⌘Z takes back what was typed before it, or the cue before it, in the same step.
+        view.breakUndoCoalescing()
+        defer { view.breakUndoCoalescing() }
         view.insertText(made.words, replacementRange: made.range)
         view.setSelectedRange(NSRange(location: made.range.location + (made.words as NSString).length, length: 0))
     }
