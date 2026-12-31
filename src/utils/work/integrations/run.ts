@@ -1,9 +1,11 @@
 /** One pass over one integration. */
 import type { Fix } from "@genesiscz/utils/genesis-tools/actions/define";
+import { workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import type { Actor } from "../model/item";
 import type { IntakeEntry, WorkCommand } from "../store/decide";
-import { type IntegrationConfig, readWith } from "./settings";
-import type { IntakeOutcome, IntakeStore } from "./state";
+import { readWith } from "./settings";
+import type { IntakeOutcome, IntegrationConfig } from "./shapes";
+import type { IntakeStore } from "./state";
 import type { Counts, Integration, RunTally } from "./types";
 
 /** The daemon task runs a pass this often; each source has its own `everyMinutes`. */
@@ -120,10 +122,14 @@ export async function runIntake(
     const current = readWith(config);
     const since = options.since ?? row.since;
     let cursor = options.since === null && row.readWith === current ? row.cursor : null;
+    // Nobody named what may be read. A person who asks still gets the names, so there is something to pick from.
+    const onlyNames = reads.needsScope && Object.keys(config.scopes).length === 0;
+    const looks = dryRun || onlyNames;
+    const pages = onlyNames && !dryRun && !options.force ? 0 : options.pages;
     const tally: RunTally = { read: 0, counts: report.counts, unnamed: new Set(), seen: new Set() };
 
     try {
-        for (let count = 0; count < options.pages; count++) {
+        for (let count = 0; count < pages; count++) {
             signal.throwIfAborted();
             const page = await reads.page({ config, cursor, since, limit: options.limit, signal, tally }, deps.isLocal);
 
@@ -134,7 +140,7 @@ export async function runIntake(
                 break;
             }
 
-            if (dryRun) {
+            if (looks) {
                 const fresh = page.entries.filter((entry) => !deps.holds(entry));
                 report.preview.push(...fresh);
                 report.known += page.entries.length - fresh.length;
@@ -163,6 +169,15 @@ export async function runIntake(
     } catch (error) {
         report.outcome = "failed";
         report.problem = error instanceof Error ? error.message : String(error);
+    }
+
+    if (onlyNames && report.outcome === "ran") {
+        report.outcome = "blocked";
+        report.problem = "Nobody named what it may read, so nothing is read.";
+        report.fix = {
+            command: workIntegrationUseCommand(id, `--scopes '{"<name>": "<project>"}'`),
+            sentence: "Name each place that may be read, with the project of its items.",
+        };
     }
 
     report.read = tally.read;

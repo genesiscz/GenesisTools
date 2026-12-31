@@ -480,6 +480,12 @@ export function copiedMeeting(record: MeetingRecord, store: MeetingStore): Sourc
     return copy ? { ...copy.value, transcript: composedTranscript(copy.value.transcript) } : undefined;
 }
 
+/** The speaker evidence in the record's own copy of its source, with the name of the account that recorded it. */
+export function copiedEvidence(record: MeetingRecord, store: MeetingStore) {
+    const ref = record.join ? ownedJoinedCopy(record, store)?.ref : sourceRefOf(record);
+    return (ref && readSourceCopy(store.folder(record.id), "evidence", ref)?.value) ?? undefined;
+}
+
 /** The transcript in the record's own copy of its source. */
 export function copiedTranscript(record: MeetingRecord, store: MeetingStore): TranscriptEntry[] | undefined {
     return copiedMeeting(record, store)?.transcript;

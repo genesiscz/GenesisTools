@@ -6,6 +6,7 @@ import { defineApi, defineMethod } from "@genesiscz/utils/api-descriptor";
 import { workTemplatesCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { z } from "zod";
 import { PAIRING_STATES, SYNCED_FACTS } from "./connectors/types";
+import { intakeRunResultSchema, integrationsResultSchema, integrationUseResultSchema } from "./integrations/shapes";
 import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES, WAIT_KINDS } from "./model/vocab";
 import { ACCESS_LEVELS } from "./people/types";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, NOTIFY_SURFACES, notifyRuleSchema } from "./rules/config";
@@ -1047,6 +1048,69 @@ export const workMethods = {
         resultName: `${reply}, data: { task, installed, removed }`,
         effect: "reversible",
         doc: "Remove the daemon task work-triggers from this Mac: the trigger checks and the reminders stop here until triggersInstall puts it back, and the saved triggers stay. It writes the daemon config; a Mac without the task is left as it is. --dry-run says whether the task is installed and writes nothing.",
+    }),
+    integrations: defineMethod({
+        name: "integrations",
+        params: z.object({}),
+        result: integrationsResultSchema,
+        resultName: `${reply}, data: { scheduled, integrations: { id, label, privacy, enabled, project, from, scopes, settings, lastRun, outcome, problem, failures, since, lastRead }[] }`,
+        effect: "read",
+        doc: "The integrations of this Mac: which are on, what each may read and where its items go, the last run with its problem, and how many facts were filed or left out, by reason. It only reads.",
+    }),
+    integrationUse: defineMethod({
+        name: "integrationUse",
+        params: z.object({
+            integration: z.string().min(1).describe("the id of an integration, for example meetings"),
+            enabled: z.boolean().optional().describe("turn it on or off"),
+            project: z
+                .string()
+                .min(1)
+                .optional()
+                .describe("the project of its items; it must be in the store of this Mac"),
+            scopes: z
+                .record(z.string(), z.string().min(1))
+                .optional()
+                .describe('the whole map of what it may read, as JSON: {"<name in the source>": "<work project>"}'),
+            settings: z
+                .record(z.string(), z.unknown())
+                .optional()
+                .describe("its own settings, as JSON, laid over the ones that are there"),
+        }),
+        result: integrationUseResultSchema,
+        resultName: `${reply}, data: { integration, file }`,
+        effect: "reversible",
+        doc: "Set one integration up: turn it on or off, name the project of its items, name what it may read, or change its settings. It writes one section of integrations.json. A new scope is read from 14 days back, and an integration that is turned on again starts at most 14 days back. Ask the owner which places may be read before you name one.",
+    }),
+    intakeRun: defineMethod({
+        name: "intakeRun",
+        params: z.object({
+            integration: z.string().min(1).optional().describe("only this one"),
+            since: z.iso
+                .date()
+                .optional()
+                .describe("read again from this day (YYYY-MM-DD); what is filed already makes nothing"),
+            force: z.boolean().optional().describe("read now, also when it is not due"),
+        }),
+        result: intakeRunResultSchema,
+        resultName: `${reply}, data: { dryRun, reports: { integration, outcome, read, made, known, counts, unnamed, problem, fix, preview }[] }`,
+        effect: "reversible",
+        doc: "One pass: each integration that is on and due reads what is new and files it as spotted items, each fact once for ever. --dry-run shows what it would file and writes nothing. The daemon task of intake-install runs it.",
+    }),
+    intakeInstall: defineMethod({
+        name: "intakeInstall",
+        params: z.object({}),
+        result: triggersInstallResultSchema,
+        resultName: `${reply}, data: { task, installed, every, command }`,
+        effect: "reversible",
+        doc: "Install the daemon task work-intake on this Mac: it runs intakeRun every 5 minutes through the app. It writes the daemon config and replaces an older task of that name; intakeUninstall removes it. --dry-run names the task and writes nothing.",
+    }),
+    intakeUninstall: defineMethod({
+        name: "intakeUninstall",
+        params: z.object({}),
+        result: triggersUninstallResultSchema,
+        resultName: `${reply}, data: { task, installed, removed }`,
+        effect: "reversible",
+        doc: "Remove the daemon task work-intake from this Mac: nothing reads by itself until intakeInstall puts it back. The items, the settings and the saved positions stay. --dry-run says whether the task is installed and writes nothing.",
     }),
     machineSet: defineMethod({
         name: "machineSet",

@@ -34,7 +34,7 @@ function camel(flag: string): string {
     return flag.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
 }
 
-function kindOf(schema: JsonSchema): "boolean" | "number" | "array" | "string" {
+function kindOf(schema: JsonSchema): "boolean" | "number" | "array" | "object" | "string" {
     const types = Array.isArray(schema.type) ? schema.type : [schema.type];
 
     if (types.includes("boolean")) {
@@ -43,6 +43,10 @@ function kindOf(schema: JsonSchema): "boolean" | "number" | "array" | "string" {
 
     if (types.includes("array")) {
         return "array";
+    }
+
+    if (types.includes("object")) {
+        return "object";
     }
 
     if (types.includes("integer") || types.includes("number")) {
@@ -108,6 +112,10 @@ function coerce(schema: JsonSchema, raw: unknown): unknown {
             .map((v) => v.trim())
             .filter((v) => v.length > 0)
             .map((v) => coerce(items ?? {}, v));
+    }
+
+    if (kind === "object" && typeof raw === "string") {
+        return parseJSON<unknown>(raw) ?? raw;
     }
 
     if (kind === "boolean" && (raw === "true" || raw === "false")) {

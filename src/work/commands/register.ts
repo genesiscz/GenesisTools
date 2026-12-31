@@ -441,6 +441,10 @@ export function registerWorkCommands(program: Command): void {
     // methods, so the Work screen's Install and Uninstall buttons and every door share one writer each.
     commands.get("triggersInstall")?.alias("triggers-install");
     commands.get("triggersUninstall")?.alias("triggers-uninstall");
+    commands.get("integrationUse")?.alias("integration-use");
+    commands.get("intakeRun")?.alias("intake-run");
+    commands.get("intakeInstall")?.alias("intake-install");
+    commands.get("intakeUninstall")?.alias("intake-uninstall");
     // Sprints (w_jdvvcrif).
     commands.get("sprintSet")?.alias("sprint-set");
     commands.get("sprintDelete")?.alias("sprint-delete");

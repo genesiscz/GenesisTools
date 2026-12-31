@@ -8,7 +8,7 @@ import type { Connector } from "../connectors/types";
 import type { Origin, OriginGlyph } from "../model/origin";
 import type { IntakeEntry, IntakeItemType } from "../store/decide";
 import type { TriggerKind } from "../triggers/types";
-import type { IntegrationConfig } from "./settings";
+import type { IntegrationConfig } from "./shapes";
 
 /** personal: read only where the owner named the scope, and no line of it can reach a model. */
 export type PrivacyKind = "work" | "personal";
@@ -16,7 +16,7 @@ export type PrivacyKind = "work" | "personal";
 /** "No grant" is never "nothing new": a source that cannot read says why, and how a person fixes it. */
 export interface Blocked {
     kind: "blocked";
-    code: UnavailableCode | "bad-section" | "bad-settings" | "bad-cursor" | "no-scope-named" | "project-not-here";
+    code: UnavailableCode | "bad-settings" | "bad-cursor" | "project-not-here";
     reason: string;
     fix: Fix | null;
 }
@@ -178,6 +178,8 @@ export interface Integration<Id extends string = string> {
     readonly actions: Readonly<Record<string, AnyOutsideAction>>;
     readonly reads: {
         everyMinutes: number;
+        /** Nothing is read until the owner named a scope. */
+        needsScope: boolean;
         page(input: PageInput, isLocal: (project: string) => boolean): Promise<Page | Blocked>;
     } | null;
 }

@@ -320,6 +320,8 @@ describe("doors", () => {
             // w_5spr2xrb: how many items match the filters of list, a read and so its own tool.
             "work_count",
             "work_facets",
+            // What the integrations of this Mac read and when: a read and so its own tool.
+            "work_integrations",
             "work_list",
             "work_myGet",
             // How a path of this Mac opens from a link (ADR 0061): a read and so its own tool.

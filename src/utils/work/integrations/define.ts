@@ -40,6 +40,7 @@ export function defineIntegration<
         reads: reads
             ? {
                   everyMinutes: reads.everyMinutes,
+                  needsScope: reads.scopes === "named",
                   page: (input, isLocal) => readPage({ spec, reads, input, isLocal }),
               }
             : null,
@@ -66,37 +67,17 @@ const clip = (text: string, max: number) => (text.length <= max ? text : `${text
 /** The start of a local day. */
 const dayStart = (day: string) => new Date(`${day}T00:00:00`);
 
-/** Why nothing can be read as the section stands, before the source is asked. */
-function refusalOf(
-    id: string,
-    { project, scopes }: PageInput["config"],
-    { needsScope, isLocal }: { needsScope: boolean; isLocal: (project: string) => boolean }
-): Blocked | null {
-    if (!isLocal(project)) {
-        return {
-            kind: "blocked",
-            code: "project-not-here",
-            reason: `The items of ${project} are on a server, and an intake files only on this Mac.`,
-            fix: {
-                command: workIntegrationUseCommand(id, "--project <project>"),
-                sentence: "Name a project of this Mac for its items.",
-            },
-        };
-    }
-
-    if (needsScope && Object.keys(scopes).length === 0) {
-        return {
-            kind: "blocked",
-            code: "no-scope-named",
-            reason: "Nobody named what it may read, so nothing is read.",
-            fix: {
-                command: workIntegrationUseCommand(id, `--scopes '{"<scope>": "<project>"}'`),
-                sentence: "Name each scope that may be read, with the project of its items.",
-            },
-        };
-    }
-
-    return null;
+/** An intake files only into the store of this Mac, so its own project must be here. */
+function notHere(id: string, project: string): Blocked {
+    return {
+        kind: "blocked",
+        code: "project-not-here",
+        reason: `The items of ${project} are on a server, and an intake files only on this Mac.`,
+        fix: {
+            command: workIntegrationUseCommand(id, "--project <project>"),
+            sentence: "Name a project of this Mac for its items.",
+        },
+    };
 }
 
 async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask: {
@@ -107,10 +88,9 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
 }): Promise<Page | Blocked> {
     const { spec, reads, isLocal } = ask;
     const { config, since, limit, signal, tally } = ask.input;
-    const refused = refusalOf(spec.id, config, { needsScope: reads.scopes === "named", isLocal });
 
-    if (refused !== null) {
-        return refused;
+    if (!isLocal(config.project)) {
+        return notHere(spec.id, config.project);
     }
 
     const settings = spec.settings.safeParse(config.settings);

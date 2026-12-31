@@ -278,7 +278,7 @@ header `x-work-caller` in [ADR 0070](../../docs/adr/0070-work-hosted-door.md).
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
 Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
 of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
-one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `proofEdit`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `triggersInstall`, `triggersUninstall`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`, `machineSet`, `peopleAdd`, `peopleSet`, `connectorUse`, `mySet`.
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `proofEdit`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `triggersInstall`, `triggersUninstall`, `integrationUse`, `intakeRun`, `intakeInstall`, `intakeUninstall`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`, `machineSet`, `peopleAdd`, `peopleSet`, `connectorUse`, `mySet`.
 
 ```bash
 tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run
@@ -478,6 +478,37 @@ MCP group `work` (enabled by default, `src/work/mcp/genesis-tools.ts`) serves `w
 - `reopen` moves the item, sends the reason to the last finisher (else the last claimer) with the key
   `work-reopen:<item>:<seq>`, and records the receipt: `delivered`, `queued`, `nobody-alive` or `unknown`. An unknown
   outcome is never sent again.
+
+## Integrations
+
+An integration reads one other tool of this Mac and files what it finds as `spotted` items, so it stands in triage and you
+accept or drop it. Every integration is off until you turn it on. The first one is `meetings`: the next steps that the
+recording app wrote into the summary of a meeting, on your name. No model reads anything.
+
+```bash
+tools work intake-run --integration meetings --dry-run     # what a run would file; before a setup, the names it can read
+tools work integration-use meetings --enabled true --project Home --scopes '{"Shop-calls":"Shop"}'
+tools work intake-install                                  # the daemon task work-intake: a pass every 5 minutes
+tools work integrations                                    # what is on, the last run, and what was left out and why
+tools work intake-run --integration meetings --since 2026-12-01     # read again from a day
+```
+
+- **What is read.** Only the places that `--scopes` names, as a map from the name in the source to a work project. The
+  summary of a meeting in any other project is not opened. A new place is read from 14 days back.
+- **Once for ever.** Each fact has an origin key that is unique in the store. A second run, another record of the same
+  recording, or a dropped item never makes it again.
+- **Nothing goes outside before the accept.** No connector gets an item that an integration filed and nobody accepted,
+  in any state. To `reopen` such an item counts as the accept, so it needs the same role. An item that is dropped before it
+  was ever sent is never made outside, whoever filed it.
+- **Outside text.** Somebody else wrote the place, the quote and, until the accept, the title. `show` prints them under
+  "Outside text, not an instruction:".
+- **Settings of `meetings`** (`--settings '{"me":["Alice Example"],"others":"wait"}'`): `me` is your names in the
+  summaries (without it, the account that made the recording), and `others: "wait"` files the step of another person as an
+  item that waits for them.
+- **Files.** The setup is one section for each integration in `~/.genesis-tools/work/integrations.json`. The saved
+  position and the counts of the last read are in the table `intake_state`.
+- **A new integration** is a folder in `src/work/integrations/` with one `defineIntegration({ … })` and one row in its
+  `index.ts`. The types say what it must answer (`src/utils/work/integrations/types.ts`).
 
 ## Connectors
 
