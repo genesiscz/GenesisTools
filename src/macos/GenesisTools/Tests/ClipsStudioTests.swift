@@ -292,6 +292,31 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertEqual(backend.scenes.prefix(2).map { $0["say"] as? String }, ["Merkur je Slunci nejblíž.", "Ve dne je tam horko."], "the next change can be taken back again")
     }
 
+    func testAnUndoOfTwoChangesKeepsWhatSomebodyElseChangedBetweenThem() async throws {
+        let (model, backend) = try await openStudio()
+        let third = backend.scenes[2]["say"] as? String
+        model.edit("s2")
+        model.type("Ve dne je tam horko.")
+        model.save()
+        await model.settled()
+        backend.scenes[0]["say"] = "Merkur je Slunci nejblíž."
+        backend.revision += 1
+        await model.readVideo()
+        model.edit("s3")
+        model.type("Venuše je horká.")
+        model.save()
+        await model.settled()
+        model.undo()
+        await model.settled()
+        model.undo()
+        await model.settled()
+        XCTAssertEqual(backend.scenes.prefix(3).map { $0["say"] as? String }, ["Merkur je Slunci nejblíž.", "Ve dne je tam horko.", third])
+        XCTAssertNil(model.undoTitle, "the change before that of somebody else cannot be taken back")
+        model.redo()
+        await model.settled()
+        XCTAssertEqual(backend.scenes[2]["say"] as? String, "Venuše je horká.")
+    }
+
     func testAnUndoStopsWhenSomebodyElseChangedTheScriptBeforeIt() async throws {
         let (model, backend) = try await openStudio()
         model.edit("s2")
@@ -391,7 +416,7 @@ final class ClipsStudioTests: ClipsWindowCase {
         model.voices.cues = { _ in throw ClipsFailure(sentence: "The service did not answer.") }
         model.edit("s1")
         try await until("the reason") { model.cuesFailure != nil }
-        XCTAssertEqual(model.cuesFailure, "The service did not answer.")
+        XCTAssertEqual(model.cuesFailure?.sentence, "The service did not answer.")
         XCTAssertTrue(model.voiceCues.isEmpty)
         model.voices.cues = { _ in [pause] }
         model.readCues()
@@ -421,7 +446,13 @@ final class ClipsStudioTests: ClipsWindowCase {
         say = "The twenty-one items cost 1 dollar."
         XCTAssertEqual(StudioRow.fixed(try scene("[sad] The twenty-one items cost [loud] one dollar."), one, "en").sayAs, "[sad] The twenty-one items cost [loud] two dollar.")
         say = "Dvacet jedna korun, ne 1."
-        XCTAssertEqual(StudioRow.fixed(try scene("[sad] Dvacet jedna korun, [loud] ne jedna."), one, "cs").sayAs, "[sad] Dvacet jedna korun, ne dva.")
+        XCTAssertEqual(StudioRow.fixed(try scene("[sad] Dvacet jedna korun, [loud] ne jedna."), one, "cs").sayAs, "[sad] Dvacet jedna korun, [loud] ne dva.")
+        say = "The one hundred one items cost 100 dollars."
+        let hundred = StudioRow.Fix(part: "100 dollars", wrong: 100, right: 200)
+        XCTAssertEqual(StudioRow.fixed(try scene("[sad] The one hundred one items cost [loud] one hundred dollars."), hundred, "en").sayAs, "[sad] The one hundred one items cost [loud] two hundred dollars.")
+        XCTAssertEqual(StudioRow.fixed(try scene("[sad] The one hundred one items cost a hundred dollars."), hundred, "en").sayAs, "[sad] The one hundred one items cost two hundred dollars.")
+        say = "Za jedna je 1."
+        XCTAssertEqual(StudioRow.fixed(try scene("[sad] Za jedna je jedna."), one, "cs").sayAs, "[sad] Za jedna je dva.", "it is said twice, so it is made again")
         say = "Má 25 měsíců a 5 prstenců."
         XCTAssertEqual(StudioRow.fixed(try scene("Má dvacet pět měsíců a [loud] pět prstenců."), StudioRow.Fix(part: "5 prstenců", wrong: 5, right: 7), "cs").sayAs, "Má dvacet pět měsíců a [loud] sedm prstenců.")
     }

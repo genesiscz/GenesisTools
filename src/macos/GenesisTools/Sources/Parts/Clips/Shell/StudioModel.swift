@@ -46,7 +46,7 @@ final class StudioModel {
     var voiceCues: [SpeechCue] = []
     @ObservationIgnored var cuesVoice: ClipsStudio.Voice?
     /// Why the menus of the cues are not there. The sentence can be written and spoken without them.
-    var cuesFailure: String?
+    var cuesFailure: ClipsFailure?
     /// A sentence that was just taken out, with the key that brings it back.
     var takenOut: String?
     private(set) var isStarting = false
@@ -316,6 +316,8 @@ final class StudioModel {
         guard can(ClipsAPI.StudioSet.name) else { return tell(.init(.newerService("Changing a sentence"))) }
         guard let before = studio?.video.scenes, let after = edit(before), after != before else { return }
         HubMainBusy.measure("clips.studio.change")
+        // Somebody else changed something since the last step, so no older step can be taken back any more.
+        if let last = steps.last, last.after.map(\.content) != before.map(\.content) { steps = [] }
         steps.append(Step(title: title, before: before, after: after))
         (undone, isMixed) = ([], false)
         takenOut = nil

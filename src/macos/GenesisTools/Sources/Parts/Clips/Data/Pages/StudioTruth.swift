@@ -54,14 +54,26 @@ enum StudioNumbers {
 
     /// The words of the voice with another number at one place of the sentence, so that their cues stay. Nil when nobody can know which
     /// words are this number: the voice does not say every number of the sentence in its order and as it is written here, or it says
-    /// this one once more, as "jedna" in "dvacet jedna".
+    /// this one twice.
     static func renumbered(_ spoken: String, of say: String, at place: Int, to right: Double, _ language: String) -> String? {
         let numbers = found(in: say, language)
         guard numbers.indices.contains(place), let new = word(right, language) else { return nil }
+        let ofNumbers = numberWords(language)
+        /// "jedna" is a part of "dvacet jedna", and "one hundred" of "one hundred one".
+        let isPart = { (range: Range<String.Index>) -> Bool in
+            let earlier = spoken[..<range.lowerBound].split(whereSeparator: isGap).last?.drop { !$0.isLetter }
+            let later = spoken[range.upperBound...].split(whereSeparator: isGap).first?.prefix { $0.isLetter }
+            return [earlier, later].contains { $0.map { ofNumbers.contains($0.lowercased()) } ?? false }
+        }
         let first = { (value: Double, start: String.Index) -> Range<String.Index>? in
             guard let old = word(value, language) else { return nil }
-            // A hyphen joins the words of one number: "one" stands in "twenty-one" too.
-            return spoken.range(of: #"(?<![\p{L}\p{N}-])\#(NSRegularExpression.escapedPattern(for: old))(?![\p{L}\p{N}-])"#, options: .regularExpression, range: start..<spoken.endIndex)
+            let pattern = #"(?<![\p{L}\p{N}-])\#(NSRegularExpression.escapedPattern(for: old))(?![\p{L}\p{N}-])"#
+            var start = start
+            while let range = spoken.range(of: pattern, options: .regularExpression, range: start..<spoken.endIndex) {
+                if !isPart(range) { return range }
+                start = range.upperBound
+            }
+            return nil
         }
         var said: [Range<String.Index>] = []
         for number in numbers {
@@ -74,6 +86,17 @@ enum StudioNumbers {
             start = range.upperBound
         }
         return spoken.replacingCharacters(in: said[place], with: new)
+    }
+
+    private static func isGap(_ sign: Character) -> Bool { sign.isWhitespace || sign == "-" }
+
+    /// The words that a language writes its numbers with. Two of them side by side belong to one number.
+    private static func numberWords(_ language: String) -> Set<String> {
+        var values = (0...20).map(Double.init) + (3...9).map { Double($0 * 10) } + (1...9).map { Double($0 * 100) }
+        for unit in [1e3, 1e6, 1e9] { values += [unit, unit * 2, unit * 5] }
+        // The word of the comma: "celá", "celých", "point".
+        values += [1.5, 2.5, 5.5]
+        return Set(values.compactMap { word($0, language) }.flatMap { $0.lowercased().split(whereSeparator: isGap).map(String.init) })
     }
 
     private static func word(_ value: Double, _ language: String) -> String? {

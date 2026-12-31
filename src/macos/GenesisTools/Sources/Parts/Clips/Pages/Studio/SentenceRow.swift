@@ -125,7 +125,8 @@ struct SentenceEditor: View {
             if !model.voiceCues.isEmpty { bar(.cues) }
             if let failure = model.cuesFailure {
                 HStack(spacing: 8) {
-                    Text(verbatim: "The pauses and moods of this voice are not here. \(failure)").font(ClipsFont.read(12.5)).foregroundStyle(skin(.warning)).fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: "The pauses and moods of this voice are not here. \(failure.sentence)").font(ClipsFont.read(12.5)).foregroundStyle(skin(.warning)).fixedSize(horizontal: false, vertical: true)
+                    if !failure.detail.isEmpty { DetailKey(text: failure.detail) }
                     Button("Try again") { model.readCues() }.buttonStyle(.clipsKey(.quiet)).fixedSize().instantTooltip("Reads what this voice can be asked for again")
                 }
             }

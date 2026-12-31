@@ -71,7 +71,7 @@ extension StudioModel {
                 if cuesVoice == voice { voiceCues = cues }
             } catch {
                 // It can be asked for again, with the key beside the reason or with the next sentence.
-                if cuesVoice == voice { (cuesVoice, cuesFailure) = (nil, ClipsService.failure(error, of: "voices.cues").sentence) }
+                if cuesVoice == voice { (cuesVoice, cuesFailure) = (nil, ClipsService.failure(error, of: "voices.cues")) }
                 HubPerf.log("clips.studio.cues: \(error.localizedDescription)")
             }
         }
