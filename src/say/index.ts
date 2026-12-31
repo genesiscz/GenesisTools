@@ -45,7 +45,7 @@ import {
 } from "./lib/credential";
 import { speakWithProfile } from "./lib/speak";
 import { getSayStorage } from "./lib/storage";
-import { registerSyntaxCommand, tellAboutCues } from "./lib/syntax";
+import { hasNothingToSay, registerSyntaxCommand, tellAboutCues } from "./lib/syntax";
 
 interface SayOptions {
     volume?: number;
@@ -156,6 +156,11 @@ const program = new Command()
         }
 
         const text = await resolveText(messageParts, opts.file);
+
+        if (text !== null && hasNothingToSay(text)) {
+            out.error(pc.red("[say] There are only cues in this text, and no word to speak."));
+            process.exit(1);
+        }
 
         const saveApp = opts.save ? await resolveSaveApp(opts.app, mgr) : undefined;
         const patch = opts.save ? buildPatchFromCLI(cmd, opts) : null;
@@ -470,7 +475,23 @@ program
     });
 
 registerCallLogCommands(program);
-registerSyntaxCommand(program);
+registerSyntaxCommand(program, async () => {
+    const opts = program.opts<SayOptions>();
+
+    if (!opts.voice && !opts.provider && !opts.account && !opts.app) {
+        return null;
+    }
+
+    const { effective, error } = await chooseSpeaker({ mgr: new SayConfigManager(), opts, unsetList: [] });
+
+    if (error) {
+        out.error(pc.red(`[say] ${error}`));
+        process.exit(1);
+    }
+
+    const name = typeof opts.voice === "string" ? opts.voice : (effective.voice ?? null);
+    return { name, provider: effective.provider ?? "macos", model: effective.model ?? null };
+});
 
 /** The first word that is no option of `say` and no value of one: a command, or the message. */
 function firstWord(args: string[]): string | undefined {

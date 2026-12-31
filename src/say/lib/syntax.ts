@@ -1,13 +1,6 @@
 import { outputAgentInstructions } from "@genesiscz/utils/ai/agent-instructions";
 import type { CueId } from "@genesiscz/utils/ai/cues/catalog";
-import {
-    CUE_EXAMPLE,
-    CUE_GROUP_TITLES,
-    CUE_RULES,
-    CUES_SHOWN,
-    cueLines,
-    cuesFor,
-} from "@genesiscz/utils/ai/cues/guide";
+import { CUE_GROUP_TITLES, CUES_SHOWN, cueExample, cueLines, cueRules, cuesFor } from "@genesiscz/utils/ai/cues/guide";
 import { cuesOf } from "@genesiscz/utils/ai/cues/perform";
 import { readCues } from "@genesiscz/utils/ai/cues/read";
 import { speechEngineFor, speechEngineIds } from "@genesiscz/utils/ai/providers/speech-engines";
@@ -33,6 +26,19 @@ function performers(): Performer[] {
             return engine ? [{ provider, model, can: cuesOf(engine) }] : [];
         })
     );
+}
+
+/** The voice that a call with the same options would speak with. */
+export interface AskedVoice {
+    name: string | null;
+    provider: string;
+    model: string | null;
+}
+
+/** A text of pauses and moods with nothing to say. A laugh alone is something to say. */
+export function hasNothingToSay(text: string): boolean {
+    const { isPlain, pieces } = readCues(text);
+    return !isPlain && pieces.every(({ is }) => is === "pause");
 }
 
 const writtenAs = (id: CueId) => (id === "emphasis" ? "*word*" : `[${id}]`);
@@ -91,40 +97,64 @@ export function tellAboutCues({
     });
 }
 
-export function registerSyntaxCommand(program: Command): void {
+/** `askedVoice`: null when the call names no voice, and then every engine is shown. */
+export function registerSyntaxCommand(program: Command, askedVoice: () => Promise<AskedVoice | null>): void {
     program
         .command("syntax")
-        .description("Cues in a text: pauses, pace, whisper, moods and stress, and which voice performs them")
+        .description(
+            "Cues in a text: pauses, pace, whisper, moods and stress. With --voice <name>: what that voice performs"
+        )
         .option("--json", "print them as JSON")
-        .action(({ json }: { json?: boolean }) => {
-            const voices = performers();
+        .action(async ({ json }: { json?: boolean }) => {
+            const asked = await askedVoice();
+            const shown = asked ? cuesFor(asked.provider, asked.model) : CUES_SHOWN;
+            const can = shown.map(({ id }) => id);
+            const voices = asked ? [{ ...asked, can }] : performers();
 
             if (json) {
-                out.result({ cues: CUES_SHOWN, rules: CUE_RULES, voices, example: CUE_EXAMPLE });
+                out.result({ cues: shown, rules: cueRules(can), voices, example: cueExample(can) });
                 return;
+            }
+
+            if (asked) {
+                const maker = asked.model ? `${asked.provider}, ${asked.model}` : asked.provider;
+                out.println(`${asked.name ?? "The voice of your profile"} (${maker}) performs:`);
             }
 
             const cues = createBoxTable(["", "WRITE", "THE VOICE"], { rowRules: false });
             let last = "";
 
-            for (const { group, id, about } of CUES_SHOWN) {
+            for (const { group, id, about } of shown) {
                 cues.push([group === last ? "" : CUE_GROUP_TITLES[group], writtenAs(id), about]);
                 last = group;
             }
 
             out.println(cues.toString());
             out.println();
-            out.println(CUE_RULES.map((rule) => `- ${rule}`).join("\n"));
+            out.println(
+                cueRules(can)
+                    .map((rule) => `- ${rule}`)
+                    .join("\n")
+            );
             out.println();
-            const table = createBoxTable(["VOICES OF", "PERFORM"], { rowRules: false });
 
-            for (const { provider, model, can } of voices) {
-                table.push([model ? `${provider} (${model})` : provider, inWords(can)]);
+            if (asked) {
+                const left = CUES_SHOWN.filter((cue) => !shown.includes(cue)).map(({ id }) => writtenAs(id));
+                out.println(left.length > 0 ? `It leaves out ${left.join(" ")}.` : "It leaves nothing out.");
+            } else {
+                const table = createBoxTable(["VOICES OF", "PERFORM"], { rowRules: false });
+
+                for (const { provider, model, can } of voices) {
+                    table.push([model ? `${provider} (${model})` : provider, inWords(can)]);
+                }
+
+                out.println(table.toString());
+                out.println("A cue that a voice does not do is left out, and the tool says which one.");
             }
 
-            out.println(table.toString());
-            out.println("A cue that a voice does not do is left out, and the tool says which one.");
             out.println();
-            out.println(`${toolCommand("say", CUE_EXAMPLE, "--output", "take.wav", "--voice", "<name>")}`);
+            out.println(
+                toolCommand("say", cueExample(can), "--output", "take.wav", "--voice", asked?.name ?? "<name>")
+            );
         });
 }

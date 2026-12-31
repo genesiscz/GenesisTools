@@ -234,6 +234,7 @@ A text can say how it is spoken. A cue stands in square brackets where the deliv
 
 ```bash
 tools say syntax          # every cue, the rules, and which voice performs what (--json for a program)
+tools say syntax --voice "My voice"   # only what this voice performs
 tools say "[excited] It worked! [pause 0.8s] [whisper] Do not tell anybody. [normal] See you tomorrow." \
     --voice "My voice" --output take.wav
 ```
