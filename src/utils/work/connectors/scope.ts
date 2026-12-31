@@ -7,7 +7,7 @@
 import type { Database } from "bun:sqlite";
 import type { Item, ItemId } from "../model/item";
 import { LINK_KINDS, type LinkKind } from "../model/vocab";
-import { selectRefsFrom, selectRefsTo } from "../store/rows";
+import { selectAccepted, selectRefsFrom, selectRefsTo } from "../store/rows";
 import type { StoreView } from "../store/view";
 import type { PushIntent } from "./types";
 
@@ -48,21 +48,6 @@ export function outOfScope(view: StoreView, item: Item, scope: ConnectorScope): 
     return "not-under";
 }
 
-/**
- * Did anybody ever take this item up? The journal says it: the item once moved into a state of open work. The state
- * cannot say it, because a finish takes a spotted item to done or fixed in one move, and an accepted item ends as done too.
- */
-export function wasAccepted(db: Database, item: ItemId): boolean {
-    return (
-        db
-            .query(
-                `SELECT 1 FROM changes WHERE item = ? AND kind = 'moved'
-                 AND json_extract(payload, '$.to') IN ('open', 'active', 'reopened') LIMIT 1`
-            )
-            .get(item) !== null
-    );
-}
-
 export type StaysHere = "not-accepted" | "dropped";
 
 /**
@@ -77,7 +62,7 @@ export function staysHere(
     item: Pick<Item, "id" | "state" | "fields">,
     paired: boolean
 ): StaysHere | null {
-    if (item.fields.origin !== undefined && !wasAccepted(db, item.id)) {
+    if (item.fields.origin !== undefined && !selectAccepted(db, item.id)) {
         return "not-accepted";
     }
 

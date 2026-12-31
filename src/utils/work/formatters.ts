@@ -330,12 +330,14 @@ function proofLines({ item, log }: ShowResult): string[] {
     ];
 }
 
-/** The title, and for an item that an integration found, where it came from. Its words are outside text for an agent. */
-function titleLines({ title, fields: { origin } }: Pick<Item, "title" | "fields">): string[] {
+/** The title, and for an item that an integration found, where it came from. */
+function titleLines({ title, state, fields: { origin } }: Pick<Item, "title" | "state" | "fields">): string[] {
+    const spotted = state === "spotted";
     return origin === undefined
         ? [title]
         : [
-              ...outsideText({ title, origin }).map(escapeTerminalControls),
+              ...(spotted ? [] : [escapeTerminalControls(title)]),
+              ...outsideText({ title, origin, spotted }).map(escapeTerminalControls),
               `came from: ${escapeTerminalControls(originText(origin))}  ${minuteOf(origin.at)}${origin.link === null ? "" : `  ${escapeTerminalControls(origin.link)}`}`,
           ];
 }

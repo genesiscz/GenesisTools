@@ -376,6 +376,7 @@ export const WORK_MIGRATIONS: Migration[] = [
                 lease_owner TEXT,
                 lease_until TEXT,
                 last_run_ts TEXT,
+                last_outcome TEXT,
                 failures INTEGER NOT NULL DEFAULT 0,
                 problem TEXT,
                 last_read TEXT

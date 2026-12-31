@@ -19,6 +19,7 @@ import type {
     WaitingFor,
 } from "../model/item";
 import { asItemId, mergeFields, plainFields } from "../model/item";
+import type { Origin } from "../model/origin";
 import type {
     CreatedPayload,
     ItemPatch,
@@ -38,6 +39,22 @@ import { SNOOZE_WHO } from "../snooze";
 import { retagged } from "../tags";
 import type { ReminderId, TriggerDef } from "../triggers/types";
 import { claimKeyOf, type Membership, type Resolved, type StoreView } from "./view";
+
+/** What an integration may file. It never judges a severity, so an entry has none. */
+export type IntakeItemType = Extract<ItemType, "todo" | "task" | "bug" | "check">;
+
+/** One thing that an integration found: what `take-in` files as a spotted item. */
+export interface IntakeEntry {
+    title: string;
+    type: IntakeItemType;
+    project: string;
+    origin: Origin;
+    /** Other origin keys that the same fact may have been filed under (a recording that was joined later). */
+    formerly: readonly string[];
+    due?: string;
+    /** Someone else owes it: the item waits for them. */
+    waitsFor?: string;
+}
 
 /** The wait params of add and edit. The store builds WaitingFor from them and stamps `since`; null clears a part. */
 export interface WaitPatch {
@@ -182,7 +199,9 @@ export type WorkCommand =
     /** `blocker` is the blocker's id, its target or its label. */
     | { verb: "unblock"; ref: string; blocker: string; ifRev?: number }
     /** A reminder of the triggers run (w_q6oyrv10): one guarded write; a key told already writes nothing. */
-    | { verb: "remind"; ref: string; reminder: ReminderId; key: string; text: string };
+    | { verb: "remind"; ref: string; reminder: ReminderId; key: string; text: string }
+    /** One page of an integration. Only the intake engine sends it: no door, role rule or agent reaches it. */
+    | { verb: "take-in"; integration: string; entries: readonly IntakeEntry[] };
 
 export type WorkVerb = WorkCommand["verb"];
 
@@ -2612,6 +2631,10 @@ function guardRoles(input: {
         // A reminder is the triggers run's own notice (w_q6oyrv10): it changes nothing on the item.
         case "remind":
             return null;
+        case "take-in":
+            return env.actor.kind === "connector"
+                ? null
+                : fail("ROLE_REFUSED", "Only the intake of an integration files items this way. Use spot or add.");
         case "trigger":
         case "untrigger":
         // Snooze (w_5ijkz4x5): a wait and a trigger, so the edit rule judges it.
@@ -2722,8 +2745,12 @@ function guardRoles(input: {
         case "claim":
         case "release":
             return check(command.ref, command.verb);
-        case "reopen":
-            return check(command.ref, "reopen");
+        case "reopen": {
+            const item = view.resolve(command.ref)?.item;
+            // To reopen what an integration found and nobody accepted is the accept: from then on a connector gets it.
+            const accepts = item?.fields.origin !== undefined && !view.accepted(item.id);
+            return check(command.ref, accepts ? "accept" : "reopen", { asked: "reopen" });
+        }
         case "retag":
             return first(command.refs.map((ref) => check(ref, "edit")));
         case "comment-edit":
@@ -2939,7 +2966,74 @@ function decideVerb(command: WorkCommand, view: StoreView, env: WriteEnv): Decis
             return decideUnblock(command, view, env);
         case "remind":
             return decideRemind(command, view, env);
+        case "take-in":
+            return decideTakeIn(command, view, env);
     }
+}
+
+/** The item that the store already holds for an entry, in any state: also a dropped one, and a ticket paired by hand. */
+export function itemOfEntry(
+    integration: string,
+    { origin, formerly }: Pick<IntakeEntry, "origin" | "formerly">,
+    view: Pick<StoreView, "itemOfOrigin" | "itemOfPairing">
+): ItemId | null {
+    for (const key of [origin.key, ...formerly]) {
+        const held = view.itemOfOrigin(key);
+
+        if (held !== null) {
+            return held;
+        }
+    }
+
+    return origin.remote === null ? null : view.itemOfPairing(integration, origin.remote);
+}
+
+/**
+ * Every new item is spotted: a routing rule of the project accepts nothing here, because the accept is what lets an item
+ * leave this Mac. A known one is never changed by a second sighting.
+ */
+function decideTakeIn(cmd: Extract<WorkCommand, { verb: "take-in" }>, view: StoreView, env: WriteEnv): Decision {
+    const made = new Map<string, ItemId>();
+    const known: ItemId[] = [];
+    const changes: NewChange[] = [];
+
+    for (const entry of cmd.entries) {
+        const { origin, formerly, title, type, project, due, waitsFor } = entry;
+        const held =
+            [origin.key, ...formerly].map((key) => made.get(key)).find((id) => id !== undefined) ??
+            itemOfEntry(cmd.integration, entry, view);
+
+        if (held !== null) {
+            known.push(held);
+            continue;
+        }
+
+        const id = env.newId();
+        const payload: CreatedPayload = {
+            type,
+            state: "spotted",
+            project,
+            title,
+            tags: [],
+            fields: {
+                origin,
+                ...(due !== undefined ? { due } : {}),
+                ...(waitsFor !== undefined ? { waitingFor: { who: waitsFor, what: "other", since: origin.at } } : {}),
+            },
+        };
+        made.set(origin.key, id);
+        changes.push({
+            ...base(env, id),
+            // The journal's word for a change from outside: a sync does not look at such a change.
+            origin: { via: "connector", id: `intake:${cmd.integration}` },
+            kind: "created",
+            payload,
+        });
+    }
+
+    return changes.length === 0
+        ? noopDecision(known, "ALREADY_KNOWN", `The store holds all ${known.length} of them.`)
+        : { ok: true, changes, legacy: [], items: [...made.values(), ...known], diagnostics: [], next: [] };
 }
 
 function noopDecision(items: ItemId[], code: string, message: string): Decision {

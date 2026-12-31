@@ -16,6 +16,21 @@ export function workTriggersInstallCommand(): string {
     return toolCommand("work triggers-install");
 }
 
+/** Turns an integration on or names what it may read and where its items go. */
+export function workIntegrationUseCommand(id: string, flags: string): string {
+    return `${toolCommand("work integration-use")} ${id} ${flags}`;
+}
+
+/** One intake pass of an integration, by hand. */
+export function workIntakeRunCommand(id: string, flags: string): string {
+    return `${toolCommand("work intake-run")} --integration ${id} ${flags}`;
+}
+
+/** Installs the daemon task that runs the intake every five minutes. */
+export function workIntakeInstallCommand(): string {
+    return toolCommand("work intake-install");
+}
+
 /** Lists the saved item templates of the work dashboard. */
 export function workTemplatesCommand(): string {
     return toolCommand("work ui-get", "work.templates");
