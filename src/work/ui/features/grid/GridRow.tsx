@@ -10,6 +10,7 @@ import { ItemPath } from "@app/work/ui/components/ItemPath";
 import { pathWords } from "@app/work/ui/components/item-path";
 import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { MarkedText } from "@app/work/ui/components/MarkedText";
+import { OriginLine } from "@app/work/ui/components/OriginLine";
 import { BlockedBadge } from "@app/work/ui/components/pickers";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { TimeCell } from "@app/work/ui/components/TimeCell";
@@ -613,6 +614,7 @@ export const ItemRow = memo(function ItemRow({
                         className="max-w-max flex-[1_1_0] text-[0.75rem]"
                     />
                 )}
+                {!editing && <OriginLine origin={node.origin} className="max-w-max flex-[1_1_0] text-[0.75rem]" />}
                 {!project && seenTs !== undefined && node.updatedTs > seenTs && (
                     <span
                         role="img"

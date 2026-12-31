@@ -32,7 +32,7 @@ export const TRIAGE_GROUP_FACE: Record<TriageGroup, TriageGroupFace> = {
         hint: "An agent fixed it, and only the owner closes this type. Confirm it, or reopen it with what is still wrong.",
         tone: "info",
     },
-    spotted: { label: "Spotted", hint: "Seen by an agent and not judged yet.", tone: "muted" },
+    spotted: { label: "Spotted", hint: "Seen by an agent or an integration and not judged yet.", tone: "muted" },
     "spotted-in-finished": {
         label: "Spotted in finished work",
         hint: "Spotted during a handoff or a task that is done now, so nobody picks it up there.",

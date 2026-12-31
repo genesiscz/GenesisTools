@@ -7,6 +7,7 @@
 import { formatDate } from "@app/work/ui/lib/dates";
 import { HARNESS_NAMES } from "@app/work/ui/lib/harness-names.generated";
 import { mentionName, OWNER_NAMES } from "@genesiscz/utils/work/mentions";
+import { actorName } from "@genesiscz/utils/work/model/identity";
 import type { ROLES } from "@genesiscz/utils/work/model/vocab";
 import type { SessionRow } from "@genesiscz/utils/work/sessions";
 
@@ -151,7 +152,7 @@ export function workerFace(
         }
 
         if (who.kind !== "agent" || who.sessionId === null || who.sessionId.length === 0) {
-            return nameFace(who.sessionTitle ?? who.harness, "name");
+            return nameFace(who.sessionTitle ?? actorName(who.harness), "name");
         }
 
         const id = who.sessionId;

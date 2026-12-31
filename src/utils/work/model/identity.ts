@@ -20,6 +20,14 @@ export interface ActorIdentity {
     session: string | null;
 }
 
+/** How the actor of an integration is stamped: "intake:meetings". */
+export const INTAKE_ACTOR = "intake:";
+
+/** An actor with no session by its name: "Integration meetings", else the harness word as it is ("tracker"). */
+export function actorName(harness: string): string {
+    return harness.startsWith(INTAKE_ACTOR) ? `Integration ${harness.slice(INTAKE_ACTOR.length)}` : harness;
+}
+
 /** Invariant, held by a test: for an actor without person every key equals the value the code computed before people. */
 export function identityOf(actor: IdentitySource): ActorIdentity {
     const ownerKind = actor.kind === "owner";

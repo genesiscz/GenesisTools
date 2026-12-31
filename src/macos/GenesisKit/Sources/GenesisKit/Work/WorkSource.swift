@@ -50,6 +50,8 @@ public struct WorkRowValue: Identifiable, Equatable, Sendable, Decodable {
     public var assignee: String?
     /// The MRs, PRs and ADO work items recorded as blocking it (`fields.blockers`).
     public var outsideBlockers: Int?
+    /// Where an integration found it.
+    public var origin: WorkOriginValue?
     /// Its due day (YYYY-MM-DD), when the read asked for it.
     public var due: String?
     /// When it last changed and when it was made (ISO moments): the list read gives `updated`, an outline node both.
@@ -59,12 +61,12 @@ public struct WorkRowValue: Identifiable, Equatable, Sendable, Decodable {
 
     public init(ref: String, state: String, type: String, severity: String? = nil, worker: String? = nil,
                 title: String, project: String? = nil, slot: String? = nil, pairings: [WorkPairingValue]? = nil,
-                assignee: String? = nil, outsideBlockers: Int? = nil, due: String? = nil, updated: String? = nil,
-                created: String? = nil) {
+                assignee: String? = nil, outsideBlockers: Int? = nil, origin: WorkOriginValue? = nil,
+                due: String? = nil, updated: String? = nil, created: String? = nil) {
         self.ref = ref; self.state = state; self.type = type; self.severity = severity
         self.worker = worker; self.title = title; self.project = project; self.slot = slot
         self.pairings = pairings; self.assignee = assignee; self.outsideBlockers = outsideBlockers
-        self.due = due; self.updated = updated; self.created = created
+        self.origin = origin; self.due = due; self.updated = updated; self.created = created
     }
 
     /// The states of an open item: the ones "Move to" offers.
@@ -116,20 +118,23 @@ public struct WorkTriageValue: Identifiable, Equatable, Sendable, Decodable {
     public var createdTs: String?
     public var worker: String?
     public var pairings: [WorkPairingValue]?
+    /// Where an integration found it.
+    public var origin: WorkOriginValue?
     public var id: String { ref }
 
     public init(ref: String, group: String, type: String, state: String, title: String, where: String? = nil,
                 why: String? = nil, userSees: String? = nil, severity: String? = nil, spottedBy: String? = nil,
                 spottedHarness: String? = nil, createdTs: String? = nil, worker: String? = nil,
-                pairings: [WorkPairingValue]? = nil) {
+                pairings: [WorkPairingValue]? = nil, origin: WorkOriginValue? = nil) {
         self.ref = ref; self.group = group; self.type = type; self.state = state; self.title = title
         self.where = `where`; self.why = why; self.userSees = userSees; self.severity = severity
         self.spottedBy = spottedBy; self.spottedHarness = spottedHarness; self.createdTs = createdTs
-        self.worker = worker; self.pairings = pairings
+        self.worker = worker; self.pairings = pairings; self.origin = origin
     }
 
-    /// Who spotted it and when, as a triage row shows it.
-    var origin: WorkRowOrigin? {
+    /// Who spotted it and when, as a triage row shows it. The source line already names an integration.
+    var spotter: WorkRowOrigin? {
+        guard origin == nil else { return WorkRowOrigin(createdTs: createdTs) }
         guard spottedBy != nil || spottedHarness != nil || createdTs != nil else { return nil }
         return WorkRowOrigin(by: spottedBy, harness: spottedHarness, createdTs: createdTs)
     }
@@ -570,6 +575,8 @@ public struct WorkOutlineNodeValue: Identifiable, Equatable, Sendable, Decodable
     public var blockedBy: Int?
     /// The MRs, PRs and ADO work items recorded as blocking it.
     public var outsideBlockers: Int?
+    /// Where an integration found it.
+    public var origin: WorkOriginValue?
     public var id: String { key }
 
     public init(ref: String, state: String = "open", type: String = "task", severity: String? = nil,
@@ -578,21 +585,21 @@ public struct WorkOutlineNodeValue: Identifiable, Equatable, Sendable, Decodable
                 rollup: WorkRollupValue = .init(), match: Bool = true, rank: String? = nil, tags: [String] = [],
                 for: String? = nil, start: String? = nil, due: String? = nil, estimate: Double? = nil,
                 updatedTs: String = "", assignee: String? = nil, blockedBy: Int? = nil, outsideBlockers: Int? = nil,
-                createdTs: String? = nil, stateSinceTs: String? = nil) {
+                createdTs: String? = nil, stateSinceTs: String? = nil, origin: WorkOriginValue? = nil) {
         self.ref = ref; self.state = state; self.type = type; self.severity = severity; self.worker = worker
         self.title = title; self.project = project; self.slot = slot; self.parent = parent; self.key = key ?? ref
         self.above = above; self.via = via; self.depth = depth; self.children = children; self.rollup = rollup
         self.match = match; self.rank = rank; self.tags = tags; self.`for` = `for`; self.start = start
         self.due = due; self.estimate = estimate; self.updatedTs = updatedTs
         self.assignee = assignee; self.blockedBy = blockedBy; self.outsideBlockers = outsideBlockers
-        self.createdTs = createdTs; self.stateSinceTs = stateSinceTs
+        self.createdTs = createdTs; self.stateSinceTs = stateSinceTs; self.origin = origin
     }
 
     /// The node as a list row, for the row views and the filter.
     public var row: WorkRowValue {
         WorkRowValue(ref: ref, state: state, type: type, severity: severity, worker: worker, title: title,
                      project: project, slot: slot, assignee: assignee, outsideBlockers: outsideBlockers,
-                     due: due, updated: updatedTs.isEmpty ? nil : updatedTs, created: createdTs)
+                     origin: origin, due: due, updated: updatedTs.isEmpty ? nil : updatedTs, created: createdTs)
     }
 
     /// The refs above this node, root first.

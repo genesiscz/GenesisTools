@@ -28,6 +28,8 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
         public var assignee: String?
         /// The MRs, PRs and ADO work items recorded as blocking it (`fields.blockers`).
         public var blockers: [WorkBlocker] = []
+        /// Where an integration found it (`fields.origin`).
+        public var origin: WorkOriginValue?
         /// When it was made, last changed and closed (ISO moments), and who made it.
         public var createdTs: String?
         public var updatedTs: String?
@@ -61,11 +63,12 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             var remind: [WorkReminder]?
             var assignee: String?
             var blockers: [WorkBlocker]?
+            var origin: WorkOriginValue?
             /// The keys read here, null ones included; a key whose value did not decode is not among them.
             var read: Set<String> = []
 
             private enum CodingKeys: String, CodingKey, CaseIterable {
-                case waitingFor, closeCheck, triggers, remind, assignee, blockers
+                case waitingFor, closeCheck, triggers, remind, assignee, blockers, origin
             }
 
             init(from decoder: Decoder) throws {
@@ -86,6 +89,7 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
                 remind = value(.remind)
                 assignee = value(.assignee)
                 blockers = value(.blockers)
+                origin = value(.origin)
                 self.read = read
             }
         }
@@ -127,6 +131,7 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             reminders = typed?.remind ?? []
             assignee = typed?.assignee
             blockers = typed?.blockers ?? []
+            origin = typed?.origin
             let read = typed?.read ?? []
             fields = try box.decodeIfPresent([String: GenesisToolsJSON].self, forKey: .fields)?
                 .filter { !read.contains($0.key) }

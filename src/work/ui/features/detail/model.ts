@@ -9,6 +9,7 @@ import { PAIRED_WORDS, type PairingFace } from "@app/work/ui/lib/pairing";
 import { typedTags } from "@app/work/ui/lib/tags";
 import { MENTION_KEY_PREFIX } from "@genesiscz/utils/work/mentions";
 import type { Change } from "@genesiscz/utils/work/model/change";
+import { actorName } from "@genesiscz/utils/work/model/identity";
 import type { Actor, ItemFields, Pointer, Reference } from "@genesiscz/utils/work/model/item";
 import {
     ITEM_TYPES,
@@ -53,7 +54,8 @@ export function actorLabel(actor: Who): string {
     }
 
     if (actor.kind === "connector") {
-        return `Connector ${actor.harness}`;
+        const name = actorName(actor.harness);
+        return name === actor.harness ? `Connector ${name}` : name;
     }
 
     const session = actor.sessionId ? actor.sessionId.slice(0, 8) : (actor.sessionTitle ?? "unknown session");
@@ -647,7 +649,7 @@ const FIELD_LABEL: Record<string, string> = {
 
 /**
  * The fields the panel shows in places of their own: the wait, the close check and the triggers (Waits.tsx), the
- * assignee (Properties) and the outside blockers (Blockers).
+ * assignee (Properties), the outside blockers (Blockers) and the source line under the title (ItemPanel).
  */
 const OWN_SECTION_FIELDS: ReadonlySet<string> = new Set([
     "waitingFor",
@@ -655,6 +657,7 @@ const OWN_SECTION_FIELDS: ReadonlySet<string> = new Set([
     "triggers",
     "assignee",
     "blockers",
+    "origin",
 ]);
 
 /** The planning dates and the estimate have their own controls; these are the other fields, as words. */

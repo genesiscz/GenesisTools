@@ -307,6 +307,26 @@ public struct WorkItemInspector: View {
                     .instantTooltip(item.title)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if let origin = item.origin {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let url = origin.link.flatMap(WorkWaitWords.webAddress) {
+                        HStack(spacing: 4) {
+                            Image(systemName: origin.symbol).foregroundStyle(KitPalette.dim).accessibilityHidden(true)
+                            externalLink(origin.words, url)
+                        }
+                        .font(.system(size: 11)).instantTooltip(origin.tooltip)
+                    } else {
+                        WorkOriginLine(origin: origin)
+                    }
+                    if let quote = origin.quote {
+                        Text(verbatim: quote).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
+                            .padding(.leading, 10)
+                            .overlay(alignment: .leading) { Rectangle().fill(KitPalette.faint).frame(width: 2) }
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("work.detail.origin")
+            }
             // The type, state, severity and people are properties below; the line under the title names the item.
             WrapLayout(spacing: 8, lineSpacing: 6) {
                 CopyChip(label: ref, value: ref, tooltip: "Copy item reference", what: "item reference")

@@ -1,6 +1,7 @@
 /** The row that a list, a tree and an outline give for one item. */
-import { identityOf } from "./model/identity";
+import { actorName, identityOf } from "./model/identity";
 import type { Item, WorkerStamp } from "./model/item";
+import { type RowOrigin, rowOriginOf } from "./model/origin";
 import type { ItemState, ItemType, Severity } from "./model/vocab";
 
 export interface ItemRow {
@@ -20,6 +21,8 @@ export interface ItemRow {
     children?: number;
     /** How many MRs, PRs or ADO items block it (fields.blockers, w_v164gb6b). */
     outsideBlockers?: number;
+    /** Where an integration found it. */
+    origin?: RowOrigin;
 }
 
 export function workerLabel(worker: WorkerStamp | undefined): string | undefined {
@@ -31,6 +34,10 @@ export function workerLabel(worker: WorkerStamp | undefined): string | undefined
     if (identityOf(worker).ownerKind) {
         const who = worker.person?.name ?? "Owner";
         return worker.harness.length > 0 ? `${who} · ${worker.harness}` : who;
+    }
+
+    if (worker.kind === "connector") {
+        return actorName(worker.harness);
     }
 
     const session = worker.sessionId ? worker.sessionId.slice(0, 8) : "?";
@@ -48,6 +55,7 @@ export function toRow(item: Item, slot?: string): ItemRow {
         ...(item.fields.blockers !== undefined && item.fields.blockers.length > 0
             ? { outsideBlockers: item.fields.blockers.length }
             : {}),
+        ...(item.fields.origin !== undefined ? { origin: rowOriginOf(item.fields.origin) } : {}),
         title: item.title,
         project: item.project,
         ...(slot !== undefined ? { slot } : {}),

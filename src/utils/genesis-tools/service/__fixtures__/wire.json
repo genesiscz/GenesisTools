@@ -4167,6 +4167,17 @@
             "children": -9007199254740991,
             "assignee": "fixture",
             "outsideBlockers": -9007199254740991,
+            "origin": {
+              "label": "fixture",
+              "glyph": "meeting",
+              "who": {
+                "name": "fixture",
+                "self": true
+              },
+              "place": "fixture",
+              "link": "https://example.com/fixture",
+              "at": "2026-11-17T12:00:00.000Z"
+            },
             "rank": "fixture",
             "due": "fixture",
             "tags": [],
@@ -4298,6 +4309,14 @@
             "children": -9007199254740991,
             "assignee": "fixture",
             "outsideBlockers": -9007199254740991,
+            "origin": {
+              "label": "fixture",
+              "glyph": "meeting",
+              "who": null,
+              "place": "fixture",
+              "link": null,
+              "at": "2026-11-17T12:00:00.000Z"
+            },
             "rank": "fixture",
             "due": "fixture",
             "tags": [
@@ -5730,6 +5749,17 @@
                   "children": -9007199254740991,
                   "assignee": "fixture",
                   "outsideBlockers": -9007199254740991,
+                  "origin": {
+                    "label": "fixture",
+                    "glyph": "meeting",
+                    "who": {
+                      "name": "fixture",
+                      "self": true
+                    },
+                    "place": "fixture",
+                    "link": "https://example.com/fixture",
+                    "at": "2026-11-17T12:00:00.000Z"
+                  },
                   "pairings": []
                 }
               ]
@@ -5801,6 +5831,14 @@
                   "children": -9007199254740991,
                   "assignee": "fixture",
                   "outsideBlockers": -9007199254740991,
+                  "origin": {
+                    "label": "fixture",
+                    "glyph": "meeting",
+                    "who": null,
+                    "place": "fixture",
+                    "link": null,
+                    "at": "2026-11-17T12:00:00.000Z"
+                  },
                   "pairings": [
                     {
                       "connector": "fixture",
@@ -6041,6 +6079,17 @@
               "children": -9007199254740991,
               "assignee": "fixture",
               "outsideBlockers": -9007199254740991,
+              "origin": {
+                "label": "fixture",
+                "glyph": "meeting",
+                "who": {
+                  "name": "fixture",
+                  "self": true
+                },
+                "place": "fixture",
+                "link": "https://example.com/fixture",
+                "at": "2026-11-17T12:00:00.000Z"
+              },
               "key": "fixture",
               "above": "fixture",
               "via": "root",
@@ -6205,6 +6254,14 @@
               "children": -9007199254740991,
               "assignee": "fixture",
               "outsideBlockers": -9007199254740991,
+              "origin": {
+                "label": "fixture",
+                "glyph": "meeting",
+                "who": null,
+                "place": "fixture",
+                "link": null,
+                "at": "2026-11-17T12:00:00.000Z"
+              },
               "key": "fixture",
               "above": null,
               "via": "root",
@@ -7314,6 +7371,17 @@
               "total": -9007199254740991
             },
             "worker": "fixture",
+            "origin": {
+              "label": "fixture",
+              "glyph": "meeting",
+              "who": {
+                "name": "fixture",
+                "self": true
+              },
+              "place": "fixture",
+              "link": "https://example.com/fixture",
+              "at": "2026-11-17T12:00:00.000Z"
+            },
             "next": []
           }
         ],
@@ -7413,6 +7481,14 @@
               "total": -9007199254740991
             },
             "worker": "fixture",
+            "origin": {
+              "label": "fixture",
+              "glyph": "meeting",
+              "who": null,
+              "place": "fixture",
+              "link": null,
+              "at": "2026-11-17T12:00:00.000Z"
+            },
             "next": [
               {
                 "do": "fixture",
@@ -18272,6 +18348,1294 @@
   },
   {
     "method": "work.triggersUninstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.integrations",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "scheduled": true,
+          "integrations": []
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.integrations",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "scheduled": null,
+          "integrations": [
+            {
+              "id": "fixture",
+              "label": "fixture",
+              "privacy": "work",
+              "enabled": true,
+              "project": "fixture",
+              "from": "fixture",
+              "scopes": {},
+              "settings": {},
+              "lastRun": "fixture",
+              "outcome": "fixture",
+              "problem": "fixture",
+              "failures": 1,
+              "since": "fixture",
+              "lastRead": {
+                "at": "fixture",
+                "read": 1,
+                "made": 1,
+                "known": 1,
+                "counts": {},
+                "unnamed": []
+              }
+            }
+          ]
+        },
+        "diagnostics": [
+          {
+            "code": "fixture",
+            "severity": "error",
+            "message": "fixture",
+            "field": "fixture",
+            "data": null
+          }
+        ],
+        "next": [
+          {
+            "do": "fixture",
+            "call": {
+              "method": "fixture",
+              "params": {}
+            },
+            "ask": "fixture"
+          }
+        ],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [
+            1
+          ],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.integrations",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "scheduled": true,
+          "integrations": [
+            {
+              "id": "fixture",
+              "label": "fixture",
+              "privacy": "work",
+              "enabled": true,
+              "project": null,
+              "from": null,
+              "scopes": {},
+              "settings": {},
+              "lastRun": null,
+              "outcome": null,
+              "problem": null,
+              "failures": 1,
+              "since": null,
+              "lastRead": {
+                "at": "fixture",
+                "read": 1,
+                "made": 1,
+                "known": 1,
+                "counts": {},
+                "unnamed": [
+                  "fixture"
+                ]
+              }
+            }
+          ]
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.integrations",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "scheduled": true,
+          "integrations": [
+            {
+              "id": "fixture",
+              "label": "fixture",
+              "privacy": "work",
+              "enabled": true,
+              "project": "fixture",
+              "from": "fixture",
+              "scopes": {},
+              "settings": {},
+              "lastRun": "fixture",
+              "outcome": "fixture",
+              "problem": "fixture",
+              "failures": 1,
+              "since": "fixture",
+              "lastRead": null
+            }
+          ]
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.integrations",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.integrations",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "work.integrations",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.integrationUse",
+    "params": {
+      "integration": "fixture",
+      "enabled": true,
+      "project": "fixture",
+      "scopes": {},
+      "settings": {},
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "integration": {
+            "id": "fixture",
+            "label": "fixture",
+            "privacy": "work",
+            "enabled": true,
+            "project": "fixture",
+            "from": "fixture",
+            "scopes": {},
+            "settings": {},
+            "lastRun": "fixture",
+            "outcome": "fixture",
+            "problem": "fixture",
+            "failures": 1,
+            "since": "fixture",
+            "lastRead": {
+              "at": "fixture",
+              "read": 1,
+              "made": 1,
+              "known": 1,
+              "counts": {},
+              "unnamed": []
+            }
+          },
+          "file": "fixture"
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.integrationUse",
+    "params": {
+      "integration": "fixture",
+      "enabled": true,
+      "project": "fixture",
+      "scopes": {},
+      "settings": {},
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "integration": {
+            "id": "fixture",
+            "label": "fixture",
+            "privacy": "work",
+            "enabled": true,
+            "project": null,
+            "from": null,
+            "scopes": {},
+            "settings": {},
+            "lastRun": null,
+            "outcome": null,
+            "problem": null,
+            "failures": 1,
+            "since": null,
+            "lastRead": {
+              "at": "fixture",
+              "read": 1,
+              "made": 1,
+              "known": 1,
+              "counts": {},
+              "unnamed": [
+                "fixture"
+              ]
+            }
+          },
+          "file": "fixture"
+        },
+        "diagnostics": [
+          {
+            "code": "fixture",
+            "severity": "error",
+            "message": "fixture",
+            "field": "fixture",
+            "data": null
+          }
+        ],
+        "next": [
+          {
+            "do": "fixture",
+            "call": {
+              "method": "fixture",
+              "params": {}
+            },
+            "ask": "fixture"
+          }
+        ],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [
+            1
+          ],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.integrationUse",
+    "params": {
+      "integration": "fixture",
+      "enabled": true,
+      "project": "fixture",
+      "scopes": {},
+      "settings": {},
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "integration": {
+            "id": "fixture",
+            "label": "fixture",
+            "privacy": "work",
+            "enabled": true,
+            "project": "fixture",
+            "from": "fixture",
+            "scopes": {},
+            "settings": {},
+            "lastRun": "fixture",
+            "outcome": "fixture",
+            "problem": "fixture",
+            "failures": 1,
+            "since": "fixture",
+            "lastRead": null
+          },
+          "file": "fixture"
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.integrationUse",
+    "params": {
+      "integration": "fixture",
+      "enabled": true,
+      "project": "fixture",
+      "scopes": {},
+      "settings": {},
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.integrationUse",
+    "params": {
+      "integration": "fixture",
+      "enabled": true,
+      "project": "fixture",
+      "scopes": {},
+      "settings": {},
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "work.integrationUse",
+    "params": {
+      "integration": "fixture",
+      "enabled": true,
+      "project": "fixture",
+      "scopes": {},
+      "settings": {},
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.intakeRun",
+    "params": {
+      "integration": "fixture",
+      "since": "2026-12-01",
+      "force": true,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "dryRun": true,
+          "reports": []
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.intakeRun",
+    "params": {
+      "integration": "fixture",
+      "since": "2026-12-01",
+      "force": true,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "dryRun": true,
+          "reports": [
+            {
+              "integration": "fixture",
+              "outcome": "ran",
+              "read": 1,
+              "made": 1,
+              "known": 1,
+              "counts": {},
+              "unnamed": [],
+              "problem": "fixture",
+              "fix": {
+                "command": "fixture",
+                "sentence": "fixture"
+              },
+              "preview": []
+            }
+          ]
+        },
+        "diagnostics": [
+          {
+            "code": "fixture",
+            "severity": "error",
+            "message": "fixture",
+            "field": "fixture",
+            "data": null
+          }
+        ],
+        "next": [
+          {
+            "do": "fixture",
+            "call": {
+              "method": "fixture",
+              "params": {}
+            },
+            "ask": "fixture"
+          }
+        ],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [
+            1
+          ],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.intakeRun",
+    "params": {
+      "integration": "fixture",
+      "since": "2026-12-01",
+      "force": true,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "dryRun": true,
+          "reports": [
+            {
+              "integration": "fixture",
+              "outcome": "ran",
+              "read": 1,
+              "made": 1,
+              "known": 1,
+              "counts": {},
+              "unnamed": [
+                "fixture"
+              ],
+              "problem": null,
+              "fix": null,
+              "preview": [
+                {
+                  "title": "fixture",
+                  "project": "fixture",
+                  "place": "fixture",
+                  "at": "fixture",
+                  "waitsFor": "fixture"
+                }
+              ]
+            }
+          ]
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.intakeRun",
+    "params": {
+      "integration": "fixture",
+      "since": "2026-12-01",
+      "force": true,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.intakeRun",
+    "params": {
+      "integration": "fixture",
+      "since": "2026-12-01",
+      "force": true,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "work.intakeRun",
+    "params": {
+      "integration": "fixture",
+      "since": "2026-12-01",
+      "force": true,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.intakeInstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "task": "fixture",
+          "installed": true,
+          "every": "fixture",
+          "command": "fixture"
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.intakeInstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "task": "fixture",
+          "installed": true,
+          "every": "fixture",
+          "command": "fixture"
+        },
+        "diagnostics": [
+          {
+            "code": "fixture",
+            "severity": "error",
+            "message": "fixture",
+            "field": "fixture",
+            "data": null
+          }
+        ],
+        "next": [
+          {
+            "do": "fixture",
+            "call": {
+              "method": "fixture",
+              "params": {}
+            },
+            "ask": "fixture"
+          }
+        ],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [
+            1
+          ],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.intakeInstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "task": "fixture",
+          "installed": true,
+          "every": "fixture",
+          "command": "fixture"
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.intakeInstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.intakeInstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "work.intakeInstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.intakeUninstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "task": "fixture",
+          "installed": true,
+          "removed": true
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.intakeUninstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "task": "fixture",
+          "installed": true,
+          "removed": true
+        },
+        "diagnostics": [
+          {
+            "code": "fixture",
+            "severity": "error",
+            "message": "fixture",
+            "field": "fixture",
+            "data": null
+          }
+        ],
+        "next": [
+          {
+            "do": "fixture",
+            "call": {
+              "method": "fixture",
+              "params": {}
+            },
+            "ask": "fixture"
+          }
+        ],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [
+            1
+          ],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.intakeUninstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "task": "fixture",
+          "installed": true,
+          "removed": true
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.intakeUninstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.intakeUninstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "work.intakeUninstall",
     "params": {
       "call": {
         "request": "fixture",

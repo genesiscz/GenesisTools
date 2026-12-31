@@ -118,6 +118,11 @@ const WHO: { name: string; who: string | WorkerStampLike; sessions: SessionRow[]
     { name: "the owner by the store's words", who: "Owner · web", sessions: SESSIONS },
     { name: "the owner by a typed word", who: "me", sessions: SESSIONS },
     { name: "a connector stamp", who: stamp({ kind: "connector", harness: "github" }), sessions: SESSIONS },
+    {
+        name: "an integration's stamp",
+        who: stamp({ kind: "connector", harness: "intake:meetings" }),
+        sessions: SESSIONS,
+    },
 ];
 
 /** Every case as the web's code answers it today. */

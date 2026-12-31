@@ -533,13 +533,13 @@ public struct WorkItemsView: View, Equatable {
     private func triage(_ value: WorkTriageValue, accept: Bool, handoffs: HandoffChoices) -> some View {
         let row = WorkRowValue(ref: value.ref, state: value.state, type: value.type,
                                severity: value.severity, worker: value.worker, title: value.title,
-                               pairings: value.pairings)
+                               pairings: value.pairings, origin: value.origin)
         return ItemRow(value: row,
                 detail: [value.userSees, value.why, value.where].compactMap { $0 }.joined(separator: " · "), summary: nil,
                 accept: accept, archive: false, showActions: true, showsRef: showsRef, choices: handoffs.forRow(row),
                 pending: pending.contains(value.ref),
                 selected: isSelected(value.ref), selectable: projection != nil, drafts: drafts ?? localDrafts,
-                select: select, perform: perform, origin: value.origin, marks: marks(for: row),
+                select: select, perform: perform, spotter: value.spotter, marks: marks(for: row),
                 looks: looks).equatable()
     }
 
@@ -847,14 +847,14 @@ public struct WorkItemsView: View, Equatable {
         let select: (String) -> Void
         let perform: @MainActor (WorkScreenAction) -> Task<Bool, Never>
         /// A triage row's maker and age, at the row's end.
-        var origin: WorkRowOrigin?
+        var spotter: WorkRowOrigin?
         /// What blocks it and until when it is snoozed.
         var marks = WorkRowMarks()
         /// The sessions, label looks and time settings of the list.
         var looks = WorkRowLooks.plain
 
         static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.value == rhs.value && lhs.detail == rhs.detail && lhs.summary == rhs.summary && lhs.origin == rhs.origin
+            lhs.value == rhs.value && lhs.detail == rhs.detail && lhs.summary == rhs.summary && lhs.spotter == rhs.spotter
                 && lhs.marks == rhs.marks && lhs.looks == rhs.looks
                 && lhs.accept == rhs.accept && lhs.archive == rhs.archive && lhs.showActions == rhs.showActions
                 && lhs.showsRef == rhs.showsRef && lhs.choices == rhs.choices && lhs.pending == rhs.pending
@@ -892,6 +892,9 @@ public struct WorkItemsView: View, Equatable {
                    !oneLine || pairings.contains(where: { $0.state != .synced || !$0.enabled }) {
                     WorkPairingActions(ref: value.ref, pairings: pairings, project: value.project,
                                        pending: pending ? [value.ref] : []) { _ = perform($0) }.padding(.leading, 24)
+                }
+                if let origin = value.origin, !oneLine {
+                    WorkOriginLine(origin: origin).padding(.leading, 24)
                 }
                 if let detail, !detail.isEmpty, !oneLine {
                     Text(detail).font(.system(size: 11)).foregroundStyle(KitPalette.dim).lineLimit(2)
@@ -1019,7 +1022,7 @@ public struct WorkItemsView: View, Equatable {
         /// Whether `titleMarks` or `facts` draw anything, so a compact row with neither keeps to one line.
         private func hasMarksOrFacts(_ worker: WorkSessionFace?) -> Bool {
             value.severity?.isEmpty == false || (marks.blocks?.total ?? 0) > 0 || showsRef || marks.snoozedUntil != nil
-                || value.due?.isEmpty == false || summary != nil || worker != nil || origin != nil
+                || value.due?.isEmpty == false || summary != nil || worker != nil || spotter != nil
                 || (oneLine && value.updated?.isEmpty == false)
         }
 
@@ -1030,7 +1033,7 @@ public struct WorkItemsView: View, Equatable {
         private func spokenRow(_ worker: WorkSessionFace?) -> String {
             [value.title, WorkLabelWords.words(.type, value.type), WorkWords.state(value.state),
              value.severity.map { "\(WorkLabelWords.words(.severity, $0)) severity" },
-             worker.map { "worker \($0.spoken)" }]
+             worker.map { "worker \($0.spoken)" }, value.origin?.words]
                 .compactMap { $0 }.joined(separator: ", ")
         }
 
@@ -1041,7 +1044,8 @@ public struct WorkItemsView: View, Equatable {
             }
         }
 
-        /// The marks that belong to the title: its severity, Blocked, and the ID while the reader searches by words.
+        /// The marks that belong to the title: its severity, Blocked, the ID while the reader searches by words, and on
+        /// one line the source of an item that an integration found.
         @ViewBuilder private var titleMarks: some View {
             // On one line the severity and the ref have their own columns.
             if !oneLine || stacked, let severity = value.severity, !severity.isEmpty {
@@ -1058,6 +1062,7 @@ public struct WorkItemsView: View, Equatable {
                 Text(verbatim: value.slot ?? value.ref).font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(KitPalette.faint).lineLimit(1).truncationMode(.middle)
             }
+            if oneLine, let origin = value.origin { WorkOriginLine(origin: origin) }
         }
 
         /// The facts at the row's end. The snoozed words and the summary give way first, then the maker, then the
@@ -1079,8 +1084,8 @@ public struct WorkItemsView: View, Equatable {
                         .layoutPriority(2)
                         .accessibilityIdentifier("work-worker-\(value.ref)")
                 }
-                if let origin { maker(origin).layoutPriority(1) }
-                if oneLine, summary == nil, origin == nil, let updated = value.updated, !updated.isEmpty {
+                if let spotter { maker(spotter).layoutPriority(1) }
+                if oneLine, summary == nil, spotter == nil, let updated = value.updated, !updated.isEmpty {
                     WorkTimeCell(kind: "updated", at: updated, state: value.state, options: looks.time, room: .cell,
                                  stateDays: looks.stateDays)
                         .fixedSize()

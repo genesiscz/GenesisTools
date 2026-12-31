@@ -5,6 +5,7 @@ import { InlineError, ReadError, refusalWords } from "@app/work/ui/components/Fa
 import { ItemLink } from "@app/work/ui/components/ItemLink";
 import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
 import { LoadingRows } from "@app/work/ui/components/notes";
+import { OriginLine } from "@app/work/ui/components/OriginLine";
 import { ItemPickerPopover } from "@app/work/ui/components/pickers";
 import { verbConfirm, verbEffect, verbHeading, verbKept } from "@app/work/ui/components/verb-words";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
@@ -864,8 +865,9 @@ function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }
     const checked = useIsSelected(row.ref);
     const detail = row.userSees ?? row.why;
     const spotter = spotterLabel(row);
-    const who = row.worker ?? spotter;
-    const facts = detail !== undefined || row.where !== undefined;
+    // The line under the title already says which integration found it.
+    const who = row.worker ?? (row.origin === undefined ? spotter : undefined);
+    const facts = detail !== undefined || row.where !== undefined || row.origin !== undefined;
 
     return (
         <div
@@ -911,9 +913,10 @@ function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }
                     </ItemLink>
                     <ChecksChip checks={row.checks} />
                 </span>
+                <OriginLine origin={row.origin} link age className="text-[0.75rem]" />
                 {/* What a user sees and where, on a line of their own under the title: they take the page's width,
                     wrap to two lines at most and keep their whole text on hover (X-14). */}
-                {facts && (
+                {(detail !== undefined || row.where !== undefined) && (
                     <span className="line-clamp-2 text-[0.75rem] text-muted-foreground [overflow-wrap:anywhere]">
                         {detail !== undefined && <span title={detail}>{detail}</span>}
                         {detail !== undefined && row.where !== undefined && " · "}

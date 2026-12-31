@@ -46,6 +46,9 @@
     min-width: 0;
     flex: 0 100 auto;
 }
+.origin {
+    flex: 0 50 auto;
+}
 .tag {
     display: inline-flex;
     min-width: 0;

@@ -7,6 +7,7 @@ import { PATH_KINDS, PATH_OPENER_IDS } from "@genesiscz/utils/app-links/path-lin
 import { z } from "zod";
 import { PAIRING_STATES } from "./connectors/types";
 import { CAPABILITIES } from "./hosting/needs";
+import { rowOriginSchema } from "./model/origin";
 import { ITEM_STATES, ITEM_TYPES, SEVERITIES, TRIAGE_GROUPS, WAIT_KINDS } from "./model/vocab";
 import { ACCESS_LEVELS } from "./people/types";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, notifyRuleSchema } from "./rules/config";
@@ -46,6 +47,8 @@ export const itemRowSchema = z.object({
     assignee: z.string().optional(),
     // Outside blockers (w_v164gb6b): how many MRs, PRs or ADO items block it.
     outsideBlockers: z.number().int().optional(),
+    /** Where an integration found it. */
+    origin: rowOriginSchema.optional(),
 });
 
 const pairingRowSchema = z.object({
@@ -195,6 +198,7 @@ export const triageRowSchema = z.object({
     createdTs: z.string(),
     checks: z.object({ done: z.number().int(), total: z.number().int() }).optional(),
     worker: z.string().optional(),
+    origin: rowOriginSchema.optional(),
     next: z.array(nextActionSchema),
 });
 
