@@ -6,6 +6,7 @@ import {
     fullRunPhases,
     maxRunMs,
     profileArgs,
+    withPoolWorkers,
     withSerialIsolation,
 } from "./test-args";
 
@@ -216,4 +217,13 @@ test("the later phases drop a --parallel count given as its own argument, so no 
         expect(phase.testArgs).not.toContain("4");
         expect(phase.testArgs).toContain("src/x.test.ts");
     }
+});
+
+test("a bare --parallel gets the workers of the pool, and a number of the caller stays", () => {
+    expect(withPoolWorkers(["--parallel", "src/cmux"], "6")).toEqual(["--parallel=6", "src/cmux"]);
+    expect(withPoolWorkers(["--parallel", "4"], "6")).toEqual(["--parallel", "4"]);
+    expect(withPoolWorkers(["--parallel=4"], "6")).toEqual(["--parallel=4"]);
+    expect(withPoolWorkers(["src/cmux"], "6")).toEqual(["src/cmux"]);
+    expect(withPoolWorkers(["--parallel"], undefined)).toEqual(["--parallel"]);
+    expect(withPoolWorkers(["--parallel"], "many")).toEqual(["--parallel"]);
 });

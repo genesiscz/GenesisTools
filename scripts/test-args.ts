@@ -323,6 +323,18 @@ export function maxRunMs(raw: string | undefined, warn: (message: string) => voi
     return minutes * 60_000;
 }
 
+/**
+ * `--parallel` without a number gets the workers that the pool gave to this run (`GT_POOL_CORES`, `tools pool`): the
+ * npm script `test` writes a bare `--parallel`, which is one worker for each core of the Mac. A number that the caller
+ * wrote stays.
+ */
+export function withPoolWorkers(args: readonly string[], cores: string | undefined): string[] {
+    const hasNumber = cores !== undefined && /^[1-9]\d*$/.test(cores);
+    return args.map((arg, index) =>
+        hasNumber && arg === "--parallel" && !/^\d+$/.test(args[index + 1] ?? "") ? `--parallel=${cores}` : arg
+    );
+}
+
 export function profileArgs(args: string[], defaultJobs: number): { jobs: number; roots: string[] } {
     const jobsIndex = args.indexOf("--jobs");
     // `Number(undefined)` is NaN and `Number("0")` is 0; both reach

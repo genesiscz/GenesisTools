@@ -41,6 +41,7 @@ import {
 import { readStagingMarker } from "@genesiscz/utils/macos/native-inbox";
 import { type AppBuildSdk, genesisAppBuildHint, resolveAppBuildSdk } from "@genesiscz/utils/macos/xcode";
 import { dispatchNotification } from "@genesiscz/utils/notifications";
+import { turnCores, withTurn } from "@genesiscz/utils/pool/with-turn";
 import { boundedCommand } from "@genesiscz/utils/process/bounded-command";
 import { clearPidFile, writePidFile } from "@genesiscz/utils/process/pidfile";
 import { executableInode } from "@genesiscz/utils/process/process-files";
@@ -623,9 +624,17 @@ export function appBuildSlotWait(report: (line: string) => void = (line) => p.lo
     };
 }
 
-export function withAppBuildSlot<T>(run: () => Promise<T>): Promise<T> {
-    return withFileLock(appBuildLockPath(), run, appBuildSlotWait());
+/**
+ * With a `kind`, an agent's process first takes its turn in the pool (`tools pool`), then the slot: the pool keeps the
+ * line and says who is in front, the lock keeps the files safe also while the pool is off. Without one only the lock.
+ */
+export function withAppBuildSlot<T>(run: () => Promise<T>, kind?: "app-build" | "app-test"): Promise<T> {
+    const locked = () => withFileLock(appBuildLockPath(), run, appBuildSlotWait());
+    return kind ? withTurn({ kind, shown: shownAppJob(kind), say: (line) => p.log.info(line) }, locked) : locked();
 }
+
+const shownAppJob = (kind: "app-build" | "app-test"): string =>
+    kind === "app-build" ? "the app build" : "the app tests";
 
 /**
  * Compiler warnings that fail every Swift build: package builds (`scripts/native/swift-package.ts`), the app build and
@@ -642,8 +651,8 @@ export const SWIFT_WARNINGS_AS_ERRORS: readonly string[] = [
 ];
 
 /** SwiftPM accepts both the short and long jobs option. Preserve a caller's explicit worker budget. */
-export function swiftJobArgs(args: readonly string[]): string[] {
-    return args.some((arg) => /^(--jobs(?:=|$)|-j(?:\d+|$))/.test(arg)) ? [] : ["--jobs", "4"];
+export function swiftJobArgs(args: readonly string[], cores = turnCores() ?? 4): string[] {
+    return args.some((arg) => /^(--jobs(?:=|$)|-j(?:\d+|$))/.test(arg)) ? [] : ["--jobs", String(cores)];
 }
 
 export async function buildApp(options?: BuildAppOptions): Promise<BuildResult> {
@@ -661,27 +670,30 @@ export async function buildApp(options?: BuildAppOptions): Promise<BuildResult> 
     const lockPath = appBuildLockPath();
     const requestedAt = Date.now();
     const caller = process.argv.slice(1).join(" ");
+    const say = options?.onProgress ?? options?.onStep ?? ((line: string) => p.log.info(line));
+    const build = () =>
+        withFileLock(
+            lockPath,
+            async () => {
+                const acquiredAt = Date.now();
+                logger.info({ lockPath, waitedMs: acquiredAt - requestedAt, caller }, "app build lock acquired");
+                let ok = false;
 
-    return withFileLock(
-        lockPath,
-        async () => {
-            const acquiredAt = Date.now();
-            logger.info({ lockPath, waitedMs: acquiredAt - requestedAt, caller }, "app build lock acquired");
-            let ok = false;
+                try {
+                    // Holding the lock means no other build owns a staging directory, so anything left
+                    // here is debris from a crashed run and is safe to drop.
+                    sweepAbandonedStaging();
+                    const result = await buildAppLocked(options);
+                    ok = true;
+                    return result;
+                } finally {
+                    logger.info({ lockPath, heldMs: Date.now() - acquiredAt, ok, caller }, "app build lock released");
+                }
+            },
+            appBuildSlotWait(say)
+        );
 
-            try {
-                // Holding the lock means no other build owns a staging directory, so anything left
-                // here is debris from a crashed run and is safe to drop.
-                sweepAbandonedStaging();
-                const result = await buildAppLocked(options);
-                ok = true;
-                return result;
-            } finally {
-                logger.info({ lockPath, heldMs: Date.now() - acquiredAt, ok, caller }, "app build lock released");
-            }
-        },
-        appBuildSlotWait(options?.onProgress ?? options?.onStep)
-    );
+    return withTurn({ kind: "app-build", shown: shownAppJob("app-build"), say }, build);
 }
 
 /** The manual retry for an already installed app whose sources changed or whose rebuild failed. */
@@ -808,7 +820,7 @@ function appSwiftEnvironment(
  * (`--filter HubUsageTests`). Returns its exit code.
  */
 export async function testApp(args: readonly string[], timeoutMs = APP_TEST_TIMEOUT_MS): Promise<number> {
-    return withAppBuildSlot(() => testAppLocked(args, timeoutMs));
+    return withAppBuildSlot(() => testAppLocked(args, timeoutMs), "app-test");
 }
 
 async function testAppLocked(args: readonly string[], timeoutMs: number): Promise<number> {

@@ -41,7 +41,7 @@ const [buildOut, buildErr, buildCode] = await withAppBuildSlot(async () => {
         new Response(build.stderr).text(),
         waitForSwift(build, cmd),
     ]);
-});
+}, "app-build");
 if (buildCode !== 0) {
     process.stderr.write(buildOut + buildErr);
     process.exit(buildCode);

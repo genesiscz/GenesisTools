@@ -6,10 +6,13 @@ if (command !== "build" && command !== "test") {
     throw new Error("Usage: bun scripts/native/swift-package.ts <build|test> [SwiftPM options]");
 }
 
-process.exitCode = await withAppBuildSlot(async () => {
-    const cmd = ["swift", command, ...swiftJobArgs(args), ...SWIFT_WARNINGS_AS_ERRORS, ...args];
-    const child = Bun.spawn(cmd, {
-        stdio: ["inherit", "inherit", "inherit"],
-    });
-    return await waitForSwift(child, cmd);
-});
+process.exitCode = await withAppBuildSlot(
+    async () => {
+        const cmd = ["swift", command, ...swiftJobArgs(args), ...SWIFT_WARNINGS_AS_ERRORS, ...args];
+        const child = Bun.spawn(cmd, {
+            stdio: ["inherit", "inherit", "inherit"],
+        });
+        return await waitForSwift(child, cmd);
+    },
+    command === "build" ? "app-build" : "app-test"
+);

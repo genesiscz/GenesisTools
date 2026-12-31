@@ -10,6 +10,7 @@ import {
     fullRunPhases,
     maxRunMs,
     profileArgs,
+    withPoolWorkers,
     withSerialIsolation,
 } from "./test-args";
 import { diagnose, lockStamp, STAMP_FILE } from "./test-deps";
@@ -429,8 +430,9 @@ const EXCLUDES = skipDevDashboard() ? [...DEFAULT_EXCLUDES, ...DEVDASHBOARD_EXCL
 // subprocesses tests spawn, which inherit this env.
 // GENESIS_TOOLS_TEST_RUNTIME is what the preload sets too. Here it is in the environment of the START of each test
 // process, the one a worker or a child without `env` gets, so such a program knows that it belongs to a test.
-const testEnv = { ...process.env, NODE_ENV: "test", GENESIS_TOOLS_TEST_RUNTIME: "1" };
-const args = process.argv.slice(2);
+// The number of the pool is for this runner; a test that starts a runner of its own must not find it.
+const testEnv = { ...process.env, NODE_ENV: "test", GENESIS_TOOLS_TEST_RUNTIME: "1", GT_POOL_CORES: undefined };
+const args = withPoolWorkers(process.argv.slice(2), process.env.GT_POOL_CORES);
 const hasExplicitPaths = explicitPathArgs(args).length > 0;
 
 /**
