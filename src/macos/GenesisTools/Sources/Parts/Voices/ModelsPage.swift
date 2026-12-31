@@ -29,7 +29,7 @@ struct ModelsPage: View {
             Section {
                 ForEach(state.services) { service in
                     Toggle(isOn: Binding(get: { service.on }, set: { on in Task { await model.set(service, on: on) } })) {
-                        Text(verbatim: "Learn a voice at \(service.title)")
+                        Text(verbatim: "Learn a voice with \(service.title)")
                         Text(verbatim: service.why ?? "The recording is sent to \(service.site). Each voice still waits for your yes.")
                     }
                     .toggleStyle(.switch)
@@ -141,9 +141,11 @@ private struct PartRow: View {
         } else {
             HStack(spacing: 12) {
                 if let inUse = part.inUse {
+                    // A form stretches a toggle with a label over the whole row, and the text beside it has no room then.
+                    Text("Use it").font(.callout).foregroundStyle(.secondary).accessibilityHidden(true)
                     // lint-rules-ignore: short list (4 rows)
                     Toggle("Use it", isOn: Binding(get: { inUse }, set: { on in Task { await model.choose(part, of: owner, on: on) } }))
-                        .toggleStyle(.switch).disabled(waits)
+                        .labelsHidden().toggleStyle(.switch).disabled(waits)
                 }
                 if part.stays == nil {
                     // lint-rules-ignore: short list (4 rows)
