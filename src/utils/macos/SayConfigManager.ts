@@ -92,7 +92,7 @@ export function isSettableField(s: string): s is SettableField {
     return (SETTABLE_FIELDS as readonly string[]).includes(s);
 }
 
-function stripUndefined<T extends object>(o: T): Partial<T> {
+export function stripUndefined<T extends object>(o: T): Partial<T> {
     const out: Partial<T> = {};
 
     for (const k of Object.keys(o) as (keyof T)[]) {
@@ -361,7 +361,12 @@ export class SayConfigManager {
         await this.save(c);
     }
 
-    async patchApp(name: string, patch: Partial<Omit<SayAppConfig, "name">>): Promise<SayAppConfig> {
+    /** Sets the fields of `patch` and clears the ones in `unset`, in one write. */
+    async patchApp(
+        name: string,
+        patch: Partial<Omit<SayAppConfig, "name">>,
+        unset: readonly SettableField[] = []
+    ): Promise<SayAppConfig> {
         const c = await this.load();
         let app = c.apps.find((a) => a.name === name);
 
@@ -372,27 +377,12 @@ export class SayConfigManager {
 
         Object.assign(app, stripUndefined(patch));
 
+        for (const field of unset) {
+            app[field] = null as never;
+        }
+
         await this.save(c);
         return app;
-    }
-
-    async unsetAppFields(name: string, fields: readonly SettableField[]): Promise<void> {
-        if (fields.length === 0) {
-            return;
-        }
-
-        const c = await this.load();
-        const app = c.apps.find((a) => a.name === name);
-
-        if (!app) {
-            return;
-        }
-
-        for (const f of fields) {
-            app[f] = null as never;
-        }
-
-        await this.save(c);
     }
 
     async deleteApp(name: string): Promise<void> {

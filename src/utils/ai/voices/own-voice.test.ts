@@ -27,7 +27,7 @@ import {
     voicesState,
 } from "./desk";
 import { chooseModelPart, voiceModels } from "./models";
-import { learnOwnVoice, mayLearn, ownVoiceState, withoutRecording } from "./own-voice";
+import { learnOwnVoice, loadsTogether, mayLearn, ownVoiceState, withoutRecording } from "./own-voice";
 import { READ_THIS } from "./reading";
 import { changeSayProfile, endVoice, learnedFor, sayProfiles, saySpeaker, sayVoiceOf, speakForSay } from "./say-voice";
 import {
@@ -383,6 +383,30 @@ describe("what a learned voice needs and how it is named", () => {
             "more than you said yes to"
         );
         expect(await mayLearn({ recording, way: "codes", loadsBytes: 5_600_000_000, learner })).toBe(5_600_000_000);
+    });
+
+    test("a voice is learned with the part that speaks it, and two ways load that part once", async () => {
+        const { learner, state } = fakeLearner();
+        state.loaded.delete("speak");
+        const both = (["fingerprint", "codes"] as const).map((way) => ({ way, learner }));
+        expect(await loadsTogether(both)).toBe(1_100_000_000 + 45_000_000 + 5_600_000_000);
+        await expect(mayLearn({ recording, way: "fingerprint", loadsBytes: 45_000_000, learner })).rejects.toThrow(
+            "It has to load 1.1 GB"
+        );
+
+        const said: (number | null)[] = [];
+        await learnOwnVoice({
+            recording,
+            name: "Alice",
+            language: "cs",
+            way: "codes",
+            consent: personConsent({ kind: "own-voice", agent: null }),
+            loadsBytes: 6_700_000_000,
+            learner,
+            progress: (share, words) => words.startsWith("Loading") && said.push(share),
+        });
+        expect(state.loads).toEqual(["speak", "codes"]);
+        expect(said.map((share) => share && Math.round(share * 100))).toEqual([null, 8, 58]);
     });
 });
 
@@ -898,6 +922,33 @@ describe("tools say with a learned voice", () => {
         await changeSayProfile({ app: "claude", patch: { voice: "Alice" }, manager });
         await changeSayProfile({ app: "claude", patch: {}, unset: ["voice"], manager });
         expect(await manager.getApp("claude")).toMatchObject({ voice: null, provider: "xai", volume: 0.3 });
+    });
+
+    test("a change of a profile is one write, so a disk that is full saves all of it or nothing", async () => {
+        const manager = new SayConfigManager();
+        await manager.patchApp("claude", { voice: "eve", provider: "xai", volume: 0.4, rate: 1.2 });
+        await learnedHere();
+        const saves = spyOn(manager, "save");
+        const change = async (patch: Parameters<typeof changeSayProfile>[0]["patch"], unset?: "rate"[]) => {
+            saves.mockClear();
+            await changeSayProfile({ app: "claude", patch, unset, manager });
+            expect(saves).toHaveBeenCalledTimes(1);
+            return manager.getApp("claude");
+        };
+
+        expect(await change({ volume: 0.5 }, ["rate"])).toMatchObject({ voice: "eve", volume: 0.5, rate: null });
+        expect(await change({ voice: "Alice", rate: 1.1, volume: 0.6 })).toMatchObject({
+            provider: "zonos3",
+            rate: 1.1,
+        });
+        // Fields that were not typed come as undefined, and the voice from before the learned one is back.
+        expect(await change({ voice: undefined, provider: "macos", volume: 0.7 }, ["rate"])).toMatchObject({
+            voice: "eve",
+            provider: "macos",
+            volume: 0.7,
+            rate: null,
+        });
+        saves.mockRestore();
     });
 
     test("a forgotten voice leaves a system voice of its name alone, and stays when a profile could not go back", async () => {

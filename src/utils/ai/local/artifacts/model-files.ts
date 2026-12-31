@@ -54,8 +54,10 @@ export async function loadModelFiles({
     freeOn?: (dir: string) => number;
 }): Promise<void> {
     const total = totalBytes(files);
-    const needs = totalBytes(files.filter((file) => !hasModelFile(dir, file)));
-    const free = freeOn(dir);
+    const wanted = files.filter((file) => !hasModelFile(dir, file));
+    const needs = totalBytes(wanted);
+    // A cut file goes before its whole one comes, so its room is free too.
+    const free = freeOn(dir) + wanted.reduce((sum, file) => sum + bytesOnDisk(dir, file), 0);
 
     if (needs > 0 && needs + KEEP_FREE_BYTES > free) {
         throw new Error(

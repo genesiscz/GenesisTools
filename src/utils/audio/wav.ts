@@ -31,6 +31,8 @@ export function samplesOfWav(file: Buffer, rate: number): Float32Array | null {
     if (
         bytes < 0 ||
         bytes % 2 !== 0 ||
+        // The header holds the bytes of a second in 32 bits. Bytes that are no WAV file can name any rate.
+        rate * 2 > 0xffff_ffff ||
         !file.subarray(0, HEADER_BYTES).equals(wavHeader({ bytes, rate, channels: 1 }))
     ) {
         return null;

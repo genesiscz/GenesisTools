@@ -205,6 +205,15 @@ export function assertLoads(bytes: number, loadsBytes: number): void {
     }
 }
 
+/** What several ways load together. A part that two of them need is loaded once. */
+export async function loadsTogether(wanted: readonly Pick<WantedWay, "way" | "learner">[]): Promise<number> {
+    const needs = await Promise.all(wanted.map(({ way, learner }) => learner.needs(WAYS[way].way)));
+    const parts = needs.flatMap(({ missing }, at) =>
+        (missing?.parts ?? []).map(({ id, bytes }): [string, number] => [`${wanted[at].learner.provider}/${id}`, bytes])
+    );
+    return [...new Map(parts).values()].reduce((sum, bytes) => sum + bytes, 0);
+}
+
 /** Loads what is missing and learns. The recording stays where it is and is not copied into our folders. */
 export async function learnOwnVoice(input: LearnOwnVoice): Promise<LearnedVoice> {
     const { recording, name, language, way, consent, signal, progress } = input;
@@ -219,10 +228,16 @@ export async function learnOwnVoice(input: LearnOwnVoice): Promise<LearnedVoice>
         if (bytes > 0) {
             const words = `Loading ${modelSize(bytes)}`;
             progress?.(null, words);
-            await learner.model?.load(WAYS[way].way, {
-                signal,
-                onBytes: everyPercent((share) => progress?.(share, words)),
-            });
+            const { missing } = await learner.needs(WAYS[way].way);
+            let before = 0;
+
+            for (const part of missing?.parts ?? []) {
+                await learner.model?.load(part.id, {
+                    signal,
+                    onBytes: everyPercent((share) => progress?.((before + share * part.bytes) / bytes, words)),
+                });
+                before += part.bytes;
+            }
         }
 
         const link = join(unnamed, `recording${extname(recording)}`);

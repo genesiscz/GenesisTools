@@ -43,5 +43,7 @@ describe("the loudness of speech", () => {
         expect(levelSpeech(silence)).toEqual(silence);
         const other = Buffer.from("ID3 is no WAV file, and it is longer than a header of one is");
         expect(levelSpeech(other)).toBe(other);
+        const noRate = Buffer.alloc(46, 0xff);
+        expect(levelSpeech(noRate)).toBe(noRate);
     });
 });

@@ -79,10 +79,11 @@ export function fakeLearner({
             { id: "fingerprint", title: "Fingerprint" },
         ],
         async needs(way = "codes") {
-            const bytes = state.loaded.has(way) ? 0 : way === "codes" ? exact : quick;
+            const parts = ["speak", way].filter((id) => !state.loaded.has(id)).map((id) => ({ id, bytes: whole[id] }));
+            const bytes = parts.reduce((sum, part) => sum + part.bytes, 0);
             const why = state.blocked ? "Build it with scripts/x.sh" : bytes > 0 ? "Not loaded yet." : null;
             return {
-                missing: bytes > 0 ? { bytes } : null,
+                missing: bytes > 0 ? { bytes, parts } : null,
                 costs: "free",
                 ready: why === null,
                 blocked: state.blocked,

@@ -6,6 +6,7 @@ import {
     SayConfigManager,
     type SayProvider,
     type SettableField,
+    stripUndefined,
 } from "@genesiscz/utils/macos/SayConfigManager";
 import { forgetVoice } from "./learn";
 import type { SayProfile } from "./schemas";
@@ -225,22 +226,26 @@ export async function endVoice({
     }
 }
 
-/** Gives a profile a learned voice, or with null what it spoke with before that. */
+/** Gives a profile a learned voice, or with null what it spoke with before that. `patch` and `unset` go into the same write. */
 export async function speakForSay({
     app,
     id,
+    patch = {},
+    unset,
     manager = new SayConfigManager(),
 }: {
     app: string;
     id: string | null;
+    patch?: Partial<Omit<SayAppConfig, "name">>;
+    unset?: readonly SettableField[];
     manager?: SayConfigManager;
 }): Promise<void> {
     const now = await manager.getApp(app);
 
     if (id === null) {
         const before = readVoiceSettings().sayBefore[app];
-        await manager.unsetAppFields(app, SPEAKS);
-        await manager.patchApp(app, before ?? {});
+        const nothing = Object.fromEntries(SPEAKS.map((field) => [field, null]));
+        await manager.patchApp(app, { ...nothing, ...before, ...stripUndefined(patch) }, unset);
         changeVoiceSettings(({ sayBefore: { [app]: _done, ...sayBefore }, ...rest }) => ({ ...rest, sayBefore }));
         return;
     }
@@ -255,7 +260,8 @@ export async function speakForSay({
         changeVoiceSettings((settings) => ({ ...settings, sayBefore: { ...settings.sayBefore, [app]: before } }));
     }
 
-    await manager.patchApp(app, { voice, provider, account, model: null, language: null });
+    const speaker = { voice, provider, account, model: null, language: null };
+    await manager.patchApp(app, { ...speaker, ...stripUndefined(patch) }, unset);
 }
 
 /**
@@ -281,22 +287,18 @@ export async function changeSayProfile({
     const now = await manager.getApp(app);
 
     if (learned) {
-        await speakForSay({ app, id: learned.id, manager });
-        await manager.patchApp(app, rest);
+        await speakForSay({ app, id: learned.id, patch: rest, unset, manager });
     } else if (now && isLearnedSpeaker(now) && NAMES_A_SPEAKER.some((name) => patch[name] || unset.includes(name))) {
         const own = learnedFor(now, SAVED);
         const isSameAccount = !patch.account || (account !== undefined && account.id === own?.account);
         const stays = own && !voice && (!provider || provider === own.provider) && isSameAccount;
 
         if (stays && !NAMES_A_SPEAKER.some((name) => unset.includes(name))) {
-            await manager.patchApp(app, model === undefined ? rest : { ...rest, model });
+            await manager.patchApp(app, model === undefined ? rest : { ...rest, model }, unset);
         } else {
-            await speakForSay({ app, id: null, manager });
-            await manager.patchApp(app, patch);
+            await speakForSay({ app, id: null, patch, unset, manager });
         }
     } else {
-        await manager.patchApp(app, patch);
+        await manager.patchApp(app, patch, unset);
     }
-
-    await manager.unsetAppFields(app, unset);
 }
