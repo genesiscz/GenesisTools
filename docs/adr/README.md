@@ -200,6 +200,8 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0137 | [The continuous sound proves that it hears before it takes over from the screen pieces](0137-meetings-the-continuous-sound-proves-itself-before-it-takes-over.md) | Accepted | 2026-12-26 | One slow start left the sound of a 6.5 hour recording in the screen pieces, with a hole between each two |
 | 0171 | [An outside tool is defined once, and what it finds is filed as a spotted item, each fact once for ever](0171-one-definition-per-outside-tool.md) | Accepted | 2026-12-31 | The owner wants what other tools know about his work on one list, and one shape for every such tool |
 | 0172 | [A routine is a row that a person edits, and its telling is a row before it is sent](0172-a-routine-is-a-row-that-a-person-edits.md) | Accepted | 2026-12-31 | The owner wants short lists at fixed moments, and to change them without a build |
+| 0177 | [Heavy commands of agents take turns behind a shim on PATH, nobody waits for cores, and every fault runs the command](0177-heavy-commands-of-agents-take-turns.md) | Accepted | 2026-12-31 | `tools pool`, one Mac for many agents and its user |
+| 0189 | [Single sessions try the pool on the owner's words, and a watcher sees how a job ends](0189-single-sessions-try-the-pool-on-the-owners-words.md) | Accepted | 2027-01-02 | `tools pool trial`, `tools pool times`: two sessions first, and how long each build and test takes |
 
 ## Live computer use
 

@@ -149,7 +149,10 @@ export const GATE_FAMILIES = {
         action: "defer",
         open: true,
         members: {},
-        ungated: { "power-sample": "the sampler must see the battery it reports on" },
+        ungated: {
+            "power-sample": "the sampler must see the battery it reports on",
+            "pool-look": "it measures how the Mac feels in every power state",
+        },
     },
     job: {
         domain: "tooling",

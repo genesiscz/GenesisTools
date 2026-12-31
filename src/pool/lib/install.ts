@@ -1,0 +1,190 @@
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
+import { env } from "@genesiscz/utils/env";
+import { moduleDir } from "@genesiscz/utils/fs/module-dir";
+import {
+    isPoolSupported,
+    kindsOf,
+    type PoolConfig,
+    poolDir,
+    readPoolConfig,
+    shimPrograms,
+} from "@genesiscz/utils/pool";
+import { bunProgram, programOnPath } from "@genesiscz/utils/process/program-on-path";
+import { atomicWriteFileSync, isMissingFileError } from "@genesiscz/utils/storage/atomic-file";
+import type { BunPlugin } from "bun";
+import { checkShims, STAND_IN } from "./check";
+import { renderBlock, renderPassThrough, renderShim, withBlock } from "./shim";
+
+/**
+ * The files that get the block. A login shell runs `path_helper`, which moves the folder back, so one file is not
+ * enough. Only `.zshenv` is made when it is missing: a new `.bash_profile` would hide a `.profile`.
+ */
+export const SHELL_FILES = [".zshenv", ".zprofile", ".zshrc", ".bash_profile", ".bashrc"] as const;
+
+export const binDir = (): string => poolDir("bin");
+export const frontPath = (): string => poolDir("front.js");
+
+const LATE_LOAD = 'requireModule("proper-lockfile")';
+
+/**
+ * Beside the built file there is no `node_modules`, so nothing may be loaded at run time: the shared logger does that
+ * with pino (`front-logger.ts` takes its place), and the file lock with its arbiter, which goes into the file.
+ */
+const allInOneFile: BunPlugin = {
+    name: "pool-front",
+    setup(builder) {
+        builder.onResolve({ filter: /^@genesiscz\/utils\/logger$/ }, () => ({
+            path: join(moduleDir(import.meta), "front-logger.ts"),
+        }));
+        builder.onLoad({ filter: /[\\/]path-arbitration\.ts$/ }, async ({ path }) => {
+            const text = await Bun.file(path).text();
+
+            if (!text.includes(LATE_LOAD)) {
+                throw new Error(`${path} loads its arbiter in another way now: ${LATE_LOAD} is not there`);
+            }
+
+            return { contents: text.replace(LATE_LOAD, 'require("proper-lockfile")'), loader: "ts" };
+        });
+    },
+};
+
+/** The front as one file, so a broken checkout or an old worktree changes nothing for a command that asks. */
+export async function buildFront(): Promise<string> {
+    const root = moduleDir(import.meta);
+    const built = await Bun.build({
+        entrypoints: [join(root, "..", "front.ts")],
+        target: "bun",
+        minify: { syntax: true, whitespace: true },
+        tsconfig: join(root, "..", "..", "..", "tsconfig.json"),
+        plugins: [allInOneFile],
+    });
+
+    if (!built.success || built.outputs.length === 0) {
+        throw new Error(`The front of the pool did not build: ${built.logs.map(String).join("; ")}`);
+    }
+
+    return await built.outputs[0].text();
+}
+
+/** Each shim by its program, as the config of this moment gives it. */
+export function shimTexts(config: PoolConfig = readPoolConfig(), home = poolDir()): Map<string, string> {
+    const kinds = kindsOf(config.policy);
+    const bun = bunProgram();
+    return new Map(
+        shimPrograms(kinds).map((program) => [
+            program,
+            renderShim({ program, kinds, home, bun, saved: programOnPath(program) }),
+        ])
+    );
+}
+
+/** The programs that the check runs in the place of the real ones. */
+function writeStandIns(dir: string): string {
+    mkdirSync(dir, { recursive: true });
+
+    for (const program of shimPrograms(kindsOf(readPoolConfig().policy))) {
+        atomicWriteFileSync(join(dir, program), STAND_IN, { mode: 0o755 });
+    }
+
+    return dir;
+}
+
+export interface InstallResult {
+    programs: string[];
+    /** The shell files that changed now. */
+    files: string[];
+}
+
+/**
+ * Writes the front, the shims and the block. The new shims run in a scratch folder first, and an old shim is replaced
+ * only when they pass. The state of the pool does not change: while it is off, every shim runs its program at once.
+ */
+export async function installPool(
+    userHome = env.paths.getHome(),
+    standIns = writeStandIns(poolDir("check", "real"))
+): Promise<InstallResult> {
+    if (!isPoolSupported()) {
+        throw new Error("The pool works on macOS only: its class is the taskpolicy of macOS.");
+    }
+
+    const config = readPoolConfig();
+    const front = await buildFront();
+    const problems = await checkShims({ front, kinds: kindsOf(config.policy), real: standIns });
+
+    if (problems.length > 0) {
+        throw new Error(`Nothing was installed, because the new shims failed their check: ${problems.join("; ")}`);
+    }
+
+    mkdirSync(binDir(), { recursive: true });
+
+    if (config.policy.state === "off") {
+        atomicWriteFileSync(poolDir("off"), "");
+    }
+
+    atomicWriteFileSync(frontPath(), front);
+    const shims = shimTexts(config);
+
+    for (const [program, text] of shims) {
+        atomicWriteFileSync(join(binDir(), program), text, { mode: 0o755 });
+    }
+
+    return { programs: [...shims.keys()], files: writeBlocks(userHome, renderBlock(binDir())) };
+}
+
+/** Takes the block away and leaves small files in the place of the shims that only find the real program. */
+export function uninstallPool(userHome = env.paths.getHome()): InstallResult {
+    const programs = shimPrograms(kindsOf(readPoolConfig().policy)).filter((name) => existsSync(join(binDir(), name)));
+    atomicWriteFileSync(poolDir("off"), "");
+
+    for (const program of programs) {
+        atomicWriteFileSync(join(binDir(), program), renderPassThrough(program, programOnPath(program)), {
+            mode: 0o755,
+        });
+    }
+
+    return { programs, files: writeBlocks(userHome, null) };
+}
+
+export function readShellFile(path: string): string | null {
+    try {
+        return readFileSync(path, "utf8");
+    } catch (error) {
+        if (isMissingFileError(error)) {
+            return null;
+        }
+
+        throw error;
+    }
+}
+
+function writeBlocks(userHome: string, block: string | null): string[] {
+    return SHELL_FILES.filter((name) => {
+        const path = join(userHome, name);
+        const before = readShellFile(path);
+
+        if (before === null && (block === null || name !== ".zshenv")) {
+            return false;
+        }
+
+        const after = withBlock(before ?? "", block);
+
+        if (after === before) {
+            return false;
+        }
+
+        atomicWriteFileSync(path, after, { backup: before !== null });
+        return true;
+    });
+}
+
+/** Removes the file that switches every shim off. */
+export function clearOffFile(): void {
+    try {
+        unlinkSync(poolDir("off"));
+    } catch (error) {
+        if (!isMissingFileError(error)) {
+            throw error;
+        }
+    }
+}

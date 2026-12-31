@@ -115,6 +115,11 @@ export function meetingsConfigSetCommand(): string {
     return toolCommand("meetings config set");
 }
 
+/** Shows the jobs of the pool: who runs, who waits and for what. */
+export function poolCommand(): string {
+    return toolCommand("pool");
+}
+
 /** Lists the power rules, every gate and the problems found in the config. */
 export function powerRulesCommand(): string {
     return toolCommand("power rules");

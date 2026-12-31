@@ -485,6 +485,21 @@ export const env = {
         getUsername: () => getTrimmed("TRADINGVIEW_USERNAME"),
     },
 
+    pool: {
+        /** `GT_POOL=off`: the commands of this process tree never ask for a turn. */
+        isForcedOff: () => getTrimmed("GT_POOL")?.toLowerCase() === "off",
+        /** `GT_POOL_JOB=<pid>.<session>`: a process above this one has its turn, or is a server outside the pool. */
+        getJob: (): { pid: number; session: string } | null => {
+            const match = /^(\d+)\.(.*)$/.exec(getTrimmed("GT_POOL_JOB") ?? "");
+            return match ? { pid: Number(match[1]), session: match[2] } : null;
+        },
+        /** `GT_POOL_CORES`: the number of workers that the pool gave to the job above. */
+        getCores: (): number | null => {
+            const cores = Number(getTrimmed("GT_POOL_CORES"));
+            return Number.isInteger(cores) && cores > 0 ? cores : null;
+        },
+    },
+
     power: {
         /** `GT_POWER=off` opens every power gate: the rules hold nothing for this process tree. */
         isForcedOff: () => getTrimmed("GT_POWER")?.toLowerCase() === "off",

@@ -1,0 +1,95 @@
+import { basename } from "node:path";
+import { formatClock, formatCount, formatDuration } from "@genesiscz/utils/format";
+import { given, type Line, type PoolConfig, type RoomNow, type Ticket } from "@genesiscz/utils/pool";
+import { formatTable } from "@genesiscz/utils/table";
+import type { LookMemory } from "./look";
+
+export interface StatusInput {
+    config: PoolConfig;
+    /** The `off` file is there, or this is no Mac. */
+    isOff: boolean;
+    room: RoomNow;
+    line: Line;
+    memory: LookMemory;
+    now: number;
+}
+
+function headline({ config, isOff, room, line }: StatusInput): string {
+    const { state } = config.policy;
+
+    if (config.problem) {
+        return `Pool off, because its config cannot be used: ${config.problem}`;
+    }
+
+    if (state === "off" || isOff) {
+        return "Pool off. Every command runs as without it.";
+    }
+
+    const felt = given(line.running.filter((job) => job.felt));
+    const mode = `Mode ${room.mode.name}: ${room.because}.`;
+    const counts =
+        `${given(line.running)} of ${room.room.cores} cores given, ` +
+        `${felt} of the ${room.room.felt} that you can feel.`;
+    return state === "on"
+        ? `Pool on. ${mode} ${counts}`
+        : `Pool yields: builds step back, and one key goes to one job. No job gets a number yet. ${mode} ${counts}`;
+}
+
+const folderOf = (job: Ticket): string => basename(job.folder.replace(/\/\.build$/, ""));
+
+function runs(line: Line, now: number): string {
+    const rows = line.running.map((job) => [
+        String(job.owner.pid),
+        job.shown,
+        `${job.cores} of ${job.wanted}`,
+        formatDuration(now - (job.startedAt ?? now)),
+        job.class,
+        folderOf(job),
+    ]);
+    return rows.length > 0
+        ? formatTable(rows, ["RUNS", "COMMAND", "CORES", "SINCE", "CLASS", "FOLDER"])
+        : "RUNS  nothing";
+}
+
+function waits(line: Line, now: number): string {
+    const rows = line.waiting.map((job) => {
+        const holder =
+            line.running.find(({ key }) => key === job.key) ?? line.waiting.find(({ key }) => key === job.key);
+        return [
+            String(job.owner.pid),
+            job.shown,
+            formatDuration(now - job.askedAt),
+            `${holder?.owner.pid ?? "?"} has the turn ${job.key}`,
+        ];
+    });
+    return rows.length > 0 ? formatTable(rows, ["WAITS", "COMMAND", "SINCE", "BEHIND"]) : "WAITS  nobody";
+}
+
+/** `tools pool`: who runs, who waits and for what. It reads only: a job that ended is left out here. */
+export function statusText(input: StatusInput): string {
+    const { line, memory, now } = input;
+    const { last } = memory;
+    const skipped = Object.values(memory.skipped).reduce((sum, { times }) => sum + times, 0);
+    const missed = Object.values(memory.missed).filter(({ kind }) => kind === null).length;
+    const parts = [headline(input)];
+
+    if (line.running.length + line.waiting.length > 0 || !headline(input).startsWith("Pool off")) {
+        parts.push(runs(line, now), waits(line, now));
+    }
+
+    if (last) {
+        parts.push(
+            `Last look ${formatClock(new Date(last.at))}: a small loop took ${last.felt.loopMs.toFixed(1)} ms (mode ${last.mode}).`
+        );
+    }
+
+    if (skipped > 0) {
+        parts.push(`${formatCount(skipped, "command")} switched the pool off for itself in the last 30 days.`);
+    }
+
+    if (missed > 0) {
+        parts.push(`${formatCount(missed, "heavy program")} without a row in the last 30 days.`);
+    }
+
+    return parts.join("\n\n");
+}

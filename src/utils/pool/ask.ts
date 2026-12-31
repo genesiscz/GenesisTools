@@ -1,0 +1,218 @@
+import { resolve } from "node:path";
+import { formatDuration } from "@genesiscz/utils/format";
+import { poolCommand } from "@genesiscz/utils/genesis-tools/tools/system";
+import { logger } from "@genesiscz/utils/logger";
+import { metrics } from "@genesiscz/utils/metrics";
+import { withFileLock } from "@genesiscz/utils/storage/file-lock";
+import type { JobClass, KindRow } from "./kinds";
+import type { PoolState } from "./policy";
+import type { RoomNow } from "./room";
+import { isSwitchedOff, ticketsDir } from "./state";
+import { dropTicket, hasEnded, jobAbove, type Line, ownerRecord, readLine, type Ticket, writeTicket } from "./tickets";
+import { FEWEST, turnOf } from "./turns";
+
+export const POOL_METRICS_PROJECT = "GenesisTools";
+
+export interface TurnRequest {
+    kind: string;
+    row: KindRow;
+    /** The number of workers that the caller wrote itself, or "its own" when nobody may add one. */
+    callers: number | "its own" | null;
+    /** The process that becomes the command, or this process for work inside it. */
+    ownerPid: number;
+    /** The folder that a key of a folder stands for. */
+    folder: string;
+    session: string;
+    shown: string;
+}
+
+export interface Grant {
+    id: string;
+    class: JobClass;
+    /** The number of workers to pass on, or null: the program keeps its own. */
+    cores: number | null;
+    waitedMs: number;
+}
+
+export interface AskDeps {
+    state: Exclude<PoolState, "off">;
+    readRoom(): Promise<RoomNow>;
+    say(line: string): void;
+    signal?: AbortSignal;
+    dir?: string;
+}
+
+const LOOK_MS = 1_000;
+/** The end of the job in front is one kernel read away, so a waiter sees it at once and looks again. */
+const WATCH_MS = 200;
+const SAY_AFTER_MS = 2_000;
+/** Several jobs can stand behind one key. After this the command runs without a turn, into the tool's own lock. */
+const LONGEST_WAIT_MS = 3 * 60 * 60_000;
+const LOCK_MS = 10_000;
+
+const shownJob = (job: Ticket | undefined): string => (job ? `${job.shown} (process ${job.owner.pid})` : "another job");
+
+function keyOf({ row, folder }: TurnRequest): string | null {
+    if (!row.key) {
+        return null;
+    }
+
+    return row.key.of === "mac" ? `"${row.key.name}" of this Mac` : `"${row.key.name}" in ${resolve(folder)}`;
+}
+
+/**
+ * Waits for the key, if the job has one, and writes the turn down. Nothing waits for cores. A fault of the pool never
+ * reaches the caller: it gets null and runs the command as before. A job inside this process drops its ticket itself
+ * (`dropTicket`); for a command the end of its process is enough.
+ */
+export async function waitForTurn(request: TurnRequest, deps: AskDeps): Promise<Grant | null> {
+    const dir = deps.dir ?? ticketsDir();
+    const { row, kind } = request;
+    const askedAt = Date.now();
+    const id = `${String(askedAt).padStart(15, "0")}-${request.ownerPid}`;
+    const wanted = typeof request.callers === "number" ? request.callers : row.cores;
+    const ticket: Ticket = {
+        v: 1,
+        id,
+        kind,
+        class: row.class,
+        cores: wanted,
+        wanted,
+        sized: row.workers !== undefined && request.callers === null,
+        felt: row.class === "normal",
+        key: keyOf(request),
+        askedAt,
+        waitedMs: 0,
+        owner: ownerRecord(request.ownerPid),
+        startedAt: null,
+        seenAt: askedAt,
+        session: request.session,
+        folder: request.folder,
+        shown: request.shown,
+        mode: null,
+    };
+    let hasSaid = false;
+
+    /** One look, under the lock: jobs that start together see each other. */
+    const look = async (): Promise<Grant | { behind: Ticket | undefined }> => {
+        const { mode, room } = await deps.readRoom();
+        return await withFileLock(
+            `${dir}.lock`,
+            async () => {
+                const at = Date.now();
+                // A step is never longer than three looks: more than that was the sleep of the Mac.
+                ticket.waitedMs += Math.min(at - ticket.seenAt, 3 * LOOK_MS);
+                ticket.seenAt = at;
+                writeTicket(ticket, dir);
+                const line = readLine(at, dir);
+                settle(line, at, dir);
+
+                if (jobAbove(request.ownerPid, line.running)) {
+                    dropTicket(id, dir);
+                    return { id, class: row.class, cores: null, waitedMs: 0 };
+                }
+
+                const others = line.running.filter((job) => job.id !== id);
+                const turn = turnOf(ticket, line.waiting, others, room);
+
+                if ("key" in turn) {
+                    const behind = [...line.running, ...line.waiting].find((job) => job.id === turn.by);
+
+                    if (!hasSaid && ticket.waitedMs >= SAY_AFTER_MS) {
+                        hasSaid = true;
+                        deps.say(
+                            `pool: this waits: ${shownJob(behind)} has the turn ${turn.key}. ` +
+                                `It starts by itself when that ends; do not start it again. (${poolCommand()})`
+                        );
+                    }
+
+                    return { behind };
+                }
+
+                const isGiven = deps.state === "on" && ticket.sized;
+                Object.assign(ticket, { cores: turn.cores, startedAt: at, mode: mode.name });
+                writeTicket(ticket, dir);
+                metrics.record(POOL_METRICS_PROJECT, "pool.ask", ticket.waitedMs, {
+                    kind,
+                    mode: mode.name,
+                    state: deps.state,
+                    sized: ticket.sized,
+                    wanted,
+                    fits: turn.cores,
+                });
+
+                if (isGiven && turn.cores < wanted && turn.cores <= FEWEST) {
+                    const running = others.filter((job) => job.felt || !ticket.felt);
+                    const names = running.map((job) => `${job.shown} (${job.cores})`).join(", ");
+                    deps.say(
+                        `pool: ${request.shown} runs with ${turn.cores} workers, because others run now: ` +
+                            `${names}. (${poolCommand()})`
+                    );
+                }
+
+                return { id, class: row.class, cores: isGiven ? turn.cores : null, waitedMs: ticket.waitedMs };
+            },
+            LOCK_MS
+        );
+    };
+
+    try {
+        for (;;) {
+            // Switched off while it waits: it goes on at once. Its shell was killed: nobody is left to run it.
+            if (isSwitchedOff() || hasEnded(ticket.owner) || ticket.waitedMs > LONGEST_WAIT_MS) {
+                dropTicket(id, dir);
+                return null;
+            }
+
+            const answer = await look();
+
+            if ("class" in answer) {
+                if (hasSaid) {
+                    deps.say(`pool: started after ${formatDuration(answer.waitedMs)}`);
+                }
+
+                return answer;
+            }
+
+            await untilNextLook(answer.behind, deps.signal);
+        }
+    } catch (error) {
+        dropTicket(id, dir);
+
+        if (deps.signal?.aborted) {
+            throw error;
+        }
+
+        logger.warn({ error, kind }, "pool: broken, the command runs without it");
+        return null;
+    }
+}
+
+async function untilNextLook(behind: Ticket | undefined, signal: AbortSignal | undefined): Promise<void> {
+    for (let slept = 0; slept < LOOK_MS && !(behind && hasEnded(behind.owner)); slept += WATCH_MS) {
+        signal?.throwIfAborted();
+        await Bun.sleep(WATCH_MS);
+    }
+}
+
+/**
+ * Removes the tickets of ended processes and records them. Call it with the lock of the tickets held. The end is seen by
+ * the next look of anybody, at the latest by the look of the daemon each minute, so a length is up to a minute long.
+ */
+export function settle(line: Line, at: number, dir: string): void {
+    for (const job of line.ended) {
+        metrics.record(POOL_METRICS_PROJECT, "pool.run", at - (job.startedAt ?? at), {
+            kind: job.kind,
+            mode: job.mode,
+            class: job.class,
+        });
+    }
+
+    for (const job of line.gaveUp) {
+        metrics.record(POOL_METRICS_PROJECT, "pool.gave-up", job.waitedMs, { kind: job.kind });
+    }
+
+    for (const id of [...line.ended, ...line.gaveUp].map((job) => job.id).concat(line.broken)) {
+        dropTicket(id, dir);
+    }
+}
