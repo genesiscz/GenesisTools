@@ -318,9 +318,10 @@ export class HistoryRepository {
         // serves the ORDER BY, and then walks every row of the provider: 8.5 ms per lookup over
         // 12,820 Claude rows, 2.3 s of a content search that looks up ~300 candidates one by one.
         // The unary `+` keeps the provider term off the index choice, so the file_path index wins
-        // (0.013 ms). Only for ONE path: a long IN list is faster on the provider scan it has now.
-        const onePath = options.filePath !== undefined || options.filePaths?.length === 1;
-        const clauses = [onePath ? "+m.provider = ?" : "m.provider = ?"];
+        // (0.013 ms). A list of paths as well: 143 paths took 23.6 ms on the provider scan and 0.5 ms here, 5,000 paths
+        // 62 ms and 40 ms (30,923 Claude rows, 2026-12-31).
+        const byPath = options.filePath !== undefined || options.filePaths !== undefined;
+        const clauses = [byPath ? "+m.provider = ?" : "m.provider = ?"];
         const params: Array<string | number> = [options.providerId];
 
         if (options.sourceKeys?.length === 1) {
@@ -394,8 +395,8 @@ export class HistoryRepository {
 
     /** The WHERE terms of a scope query, over `session_metadata m` joined to `file_index f`. */
     private scopeWhere(query: HistoryScopeQuery): { clauses: string[]; params: Array<string | number> } {
-        // The unary `+` for one path: see `listMetadata`.
-        const clauses = [query.filePaths?.length === 1 ? "+m.provider = ?" : "m.provider = ?"];
+        // The unary `+` for paths: see `listMetadata`.
+        const clauses = [query.filePaths ? "+m.provider = ?" : "m.provider = ?"];
         const params: Array<string | number> = [query.providerId];
         if (query.excludeAgents) {
             clauses.push("m.is_subagent IS NOT 1");
