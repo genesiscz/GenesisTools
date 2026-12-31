@@ -36057,6 +36057,2256 @@ public enum WorkIntakeUninstallResult: Codable, Sendable {
     }
 }
 
+public struct WorkRoutinesParamsCall: Codable, Sendable {
+    public var `request`: String?
+    public var `dryRun`: Bool?
+    public var `ownerSaid`: String?
+    public var `override`: String?
+    public var `project`: String?
+    public init(`request`: String? = nil, `dryRun`: Bool? = nil, `ownerSaid`: String? = nil, `override`: String? = nil, `project`: String? = nil) {
+        self.`request` = `request`
+        self.`dryRun` = `dryRun`
+        self.`ownerSaid` = `ownerSaid`
+        self.`override` = `override`
+        self.`project` = `project`
+    }
+    private enum CodingKeys: String, CodingKey { case `request`; case `dryRun`; case `ownerSaid`; case `override`; case `project` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`request` = try box.decodeIfPresent(String.self, forKey: .`request`)
+        self.`dryRun` = try box.decodeIfPresent(Bool.self, forKey: .`dryRun`)
+        self.`ownerSaid` = try box.decodeIfPresent(String.self, forKey: .`ownerSaid`)
+        self.`override` = try box.decodeIfPresent(String.self, forKey: .`override`)
+        self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`request`, forKey: .`request`)
+        try box.encodeIfPresent(`dryRun`, forKey: .`dryRun`)
+        try box.encodeIfPresent(`ownerSaid`, forKey: .`ownerSaid`)
+        try box.encodeIfPresent(`override`, forKey: .`override`)
+        try box.encodeIfPresent(`project`, forKey: .`project`)
+    }
+}
+
+public struct WorkRoutinesParams: Codable, Sendable {
+    public var `call`: WorkRoutinesParamsCall?
+    public init(`call`: WorkRoutinesParamsCall? = nil) {
+        self.`call` = `call`
+    }
+    private enum CodingKeys: String, CodingKey { case `call` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`call` = try box.decodeIfPresent(WorkRoutinesParamsCall.self, forKey: .`call`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`call`, forKey: .`call`)
+    }
+}
+
+public enum WorkRoutinesResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public enum WorkRoutinesResultOption0ValueV: Double, Codable, Sendable { case value0 = 1 }
+
+public enum WorkRoutinesResultOption0ValueDataRoutinesItemDeliverItem: String, Codable, Sendable {
+    case value0 = "inbox"
+    case value1 = "note"
+    case value2 = "system"
+    case value3 = "phone"
+    case value4 = "telegram"
+    case value5 = "say"
+}
+
+public struct WorkRoutinesResultOption0ValueDataRoutinesItem: Codable, Sendable {
+    public var `id`: String
+    public var `label`: String
+    public var `enabled`: Bool
+    public var `at`: String?
+    public var `days`: [Double]?
+    public var `minutesBefore`: Double?
+    public var `reads`: [String]
+    public var `deliver`: [WorkRoutinesResultOption0ValueDataRoutinesItemDeliverItem]
+    public var `lastRun`: String?
+    public var `outcome`: String?
+    public var `problem`: String?
+    public init(`id`: String, `label`: String, `enabled`: Bool, `at`: String? = nil, `days`: [Double]? = nil, `minutesBefore`: Double? = nil, `reads`: [String], `deliver`: [WorkRoutinesResultOption0ValueDataRoutinesItemDeliverItem], `lastRun`: String? = nil, `outcome`: String? = nil, `problem`: String? = nil) {
+        self.`id` = `id`
+        self.`label` = `label`
+        self.`enabled` = `enabled`
+        self.`at` = `at`
+        self.`days` = `days`
+        self.`minutesBefore` = `minutesBefore`
+        self.`reads` = `reads`
+        self.`deliver` = `deliver`
+        self.`lastRun` = `lastRun`
+        self.`outcome` = `outcome`
+        self.`problem` = `problem`
+    }
+    private enum CodingKeys: String, CodingKey { case `id`; case `label`; case `enabled`; case `at`; case `days`; case `minutesBefore`; case `reads`; case `deliver`; case `lastRun`; case `outcome`; case `problem` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+        self.`label` = try box.decode(String.self, forKey: .`label`)
+        self.`enabled` = try box.decode(Bool.self, forKey: .`enabled`)
+        self.`at` = try box.decode(String?.self, forKey: .`at`)
+        self.`days` = try box.decode([Double]?.self, forKey: .`days`)
+        self.`minutesBefore` = try box.decode(Double?.self, forKey: .`minutesBefore`)
+        self.`reads` = try box.decode([String].self, forKey: .`reads`)
+        self.`deliver` = try box.decode([WorkRoutinesResultOption0ValueDataRoutinesItemDeliverItem].self, forKey: .`deliver`)
+        self.`lastRun` = try box.decode(String?.self, forKey: .`lastRun`)
+        self.`outcome` = try box.decode(String?.self, forKey: .`outcome`)
+        self.`problem` = try box.decode(String?.self, forKey: .`problem`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`label`, forKey: .`label`)
+        try box.encode(`enabled`, forKey: .`enabled`)
+        try box.encode(`at`, forKey: .`at`)
+        try box.encode(`days`, forKey: .`days`)
+        try box.encode(`minutesBefore`, forKey: .`minutesBefore`)
+        try box.encode(`reads`, forKey: .`reads`)
+        try box.encode(`deliver`, forKey: .`deliver`)
+        try box.encode(`lastRun`, forKey: .`lastRun`)
+        try box.encode(`outcome`, forKey: .`outcome`)
+        try box.encode(`problem`, forKey: .`problem`)
+    }
+}
+
+public struct WorkRoutinesResultOption0ValueData: Codable, Sendable {
+    public var `scheduled`: Bool?
+    public var `routines`: [WorkRoutinesResultOption0ValueDataRoutinesItem]
+    public init(`scheduled`: Bool? = nil, `routines`: [WorkRoutinesResultOption0ValueDataRoutinesItem]) {
+        self.`scheduled` = `scheduled`
+        self.`routines` = `routines`
+    }
+    private enum CodingKeys: String, CodingKey { case `scheduled`; case `routines` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`scheduled` = try box.decode(Bool?.self, forKey: .`scheduled`)
+        self.`routines` = try box.decode([WorkRoutinesResultOption0ValueDataRoutinesItem].self, forKey: .`routines`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`scheduled`, forKey: .`scheduled`)
+        try box.encode(`routines`, forKey: .`routines`)
+    }
+}
+
+public enum WorkRoutinesResultOption0ValueDiagnosticsItemSeverity: String, Codable, Sendable {
+    case value0 = "error"
+    case value1 = "warning"
+    case value2 = "info"
+}
+
+public struct WorkRoutinesResultOption0ValueDiagnosticsItem: Codable, Sendable {
+    public var `code`: String
+    public var `severity`: WorkRoutinesResultOption0ValueDiagnosticsItemSeverity
+    public var `message`: String
+    public var `field`: String?
+    public var `data`: GenesisToolsJSON?
+    public init(`code`: String, `severity`: WorkRoutinesResultOption0ValueDiagnosticsItemSeverity, `message`: String, `field`: String? = nil, `data`: GenesisToolsJSON? = nil) {
+        self.`code` = `code`
+        self.`severity` = `severity`
+        self.`message` = `message`
+        self.`field` = `field`
+        self.`data` = `data`
+    }
+    private enum CodingKeys: String, CodingKey { case `code`; case `severity`; case `message`; case `field`; case `data` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`severity` = try box.decode(WorkRoutinesResultOption0ValueDiagnosticsItemSeverity.self, forKey: .`severity`)
+        self.`message` = try box.decode(String.self, forKey: .`message`)
+        self.`field` = try box.decodeIfPresent(String.self, forKey: .`field`)
+        self.`data` = try box.decodeIfPresent(GenesisToolsJSON.self, forKey: .`data`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`severity`, forKey: .`severity`)
+        try box.encode(`message`, forKey: .`message`)
+        try box.encodeIfPresent(`field`, forKey: .`field`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+    }
+}
+
+public struct WorkRoutinesResultOption0ValueNextItemCall: Codable, Sendable {
+    public var `method`: String
+    public var `params`: [String: GenesisToolsJSON]
+    public init(`method`: String, `params`: [String: GenesisToolsJSON]) {
+        self.`method` = `method`
+        self.`params` = `params`
+    }
+    private enum CodingKeys: String, CodingKey { case `method`; case `params` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`method` = try box.decode(String.self, forKey: .`method`)
+        self.`params` = try box.decode([String: GenesisToolsJSON].self, forKey: .`params`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`method`, forKey: .`method`)
+        try box.encode(`params`, forKey: .`params`)
+    }
+}
+
+public struct WorkRoutinesResultOption0ValueNextItem: Codable, Sendable {
+    public var `do`: String
+    public var `call`: WorkRoutinesResultOption0ValueNextItemCall?
+    public var `ask`: String?
+    public init(`do`: String, `call`: WorkRoutinesResultOption0ValueNextItemCall? = nil, `ask`: String? = nil) {
+        self.`do` = `do`
+        self.`call` = `call`
+        self.`ask` = `ask`
+    }
+    private enum CodingKeys: String, CodingKey { case `do`; case `call`; case `ask` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`do` = try box.decode(String.self, forKey: .`do`)
+        self.`call` = try box.decodeIfPresent(WorkRoutinesResultOption0ValueNextItemCall.self, forKey: .`call`)
+        self.`ask` = try box.decodeIfPresent(String.self, forKey: .`ask`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`do`, forKey: .`do`)
+        try box.encodeIfPresent(`call`, forKey: .`call`)
+        try box.encodeIfPresent(`ask`, forKey: .`ask`)
+    }
+}
+
+public enum WorkRoutinesResultOption0ValueDryRun: Codable, Sendable {
+    case value0
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(Bool.self)
+        guard value == true else { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Expected true")) }
+        self = .value0
+    }
+    public func encode(to encoder: Encoder) throws { var box = encoder.singleValueContainer(); try box.encode(true) }
+}
+
+public struct WorkRoutinesResultOption0ValueReceipt: Codable, Sendable {
+    public var `requestId`: String?
+    public var `changes`: [Double]
+    public var `replayed`: Bool
+    public init(`requestId`: String? = nil, `changes`: [Double], `replayed`: Bool) {
+        self.`requestId` = `requestId`
+        self.`changes` = `changes`
+        self.`replayed` = `replayed`
+    }
+    private enum CodingKeys: String, CodingKey { case `requestId`; case `changes`; case `replayed` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`requestId` = try box.decodeIfPresent(String.self, forKey: .`requestId`)
+        self.`changes` = try box.decode([Double].self, forKey: .`changes`)
+        self.`replayed` = try box.decode(Bool.self, forKey: .`replayed`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`requestId`, forKey: .`requestId`)
+        try box.encode(`changes`, forKey: .`changes`)
+        try box.encode(`replayed`, forKey: .`replayed`)
+    }
+}
+
+public struct WorkRoutinesResultOption0Value: Codable, Sendable {
+    public var `v`: WorkRoutinesResultOption0ValueV
+    public var `verb`: String
+    public var `ok`: Bool
+    public var `data`: WorkRoutinesResultOption0ValueData?
+    public var `diagnostics`: [WorkRoutinesResultOption0ValueDiagnosticsItem]
+    public var `next`: [WorkRoutinesResultOption0ValueNextItem]
+    public var `dryRun`: WorkRoutinesResultOption0ValueDryRun?
+    public var `receipt`: WorkRoutinesResultOption0ValueReceipt?
+    public init(`v`: WorkRoutinesResultOption0ValueV, `verb`: String, `ok`: Bool, `data`: WorkRoutinesResultOption0ValueData? = nil, `diagnostics`: [WorkRoutinesResultOption0ValueDiagnosticsItem], `next`: [WorkRoutinesResultOption0ValueNextItem], `dryRun`: WorkRoutinesResultOption0ValueDryRun? = nil, `receipt`: WorkRoutinesResultOption0ValueReceipt? = nil) {
+        self.`v` = `v`
+        self.`verb` = `verb`
+        self.`ok` = `ok`
+        self.`data` = `data`
+        self.`diagnostics` = `diagnostics`
+        self.`next` = `next`
+        self.`dryRun` = `dryRun`
+        self.`receipt` = `receipt`
+    }
+    private enum CodingKeys: String, CodingKey { case `v`; case `verb`; case `ok`; case `data`; case `diagnostics`; case `next`; case `dryRun`; case `receipt` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`v` = try box.decode(WorkRoutinesResultOption0ValueV.self, forKey: .`v`)
+        self.`verb` = try box.decode(String.self, forKey: .`verb`)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+        self.`data` = try box.decodeIfPresent(WorkRoutinesResultOption0ValueData.self, forKey: .`data`)
+        self.`diagnostics` = try box.decode([WorkRoutinesResultOption0ValueDiagnosticsItem].self, forKey: .`diagnostics`)
+        self.`next` = try box.decode([WorkRoutinesResultOption0ValueNextItem].self, forKey: .`next`)
+        self.`dryRun` = try box.decodeIfPresent(WorkRoutinesResultOption0ValueDryRun.self, forKey: .`dryRun`)
+        self.`receipt` = try box.decodeIfPresent(WorkRoutinesResultOption0ValueReceipt.self, forKey: .`receipt`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`v`, forKey: .`v`)
+        try box.encode(`verb`, forKey: .`verb`)
+        try box.encode(`ok`, forKey: .`ok`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+        try box.encode(`diagnostics`, forKey: .`diagnostics`)
+        try box.encode(`next`, forKey: .`next`)
+        try box.encodeIfPresent(`dryRun`, forKey: .`dryRun`)
+        try box.encodeIfPresent(`receipt`, forKey: .`receipt`)
+    }
+}
+
+public struct WorkRoutinesResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct WorkRoutinesResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: WorkRoutinesResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: WorkRoutinesResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(WorkRoutinesResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct WorkRoutinesResultOption0: Codable, Sendable {
+    public var `status`: WorkRoutinesResultOption0Status
+    public var `via`: String
+    public var `value`: WorkRoutinesResultOption0Value
+    public var `skipped`: [WorkRoutinesResultOption0SkippedItem]
+    public init(`status`: WorkRoutinesResultOption0Status, `via`: String, `value`: WorkRoutinesResultOption0Value, `skipped`: [WorkRoutinesResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(WorkRoutinesResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(WorkRoutinesResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([WorkRoutinesResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum WorkRoutinesResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct WorkRoutinesResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct WorkRoutinesResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: WorkRoutinesResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: WorkRoutinesResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(WorkRoutinesResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct WorkRoutinesResultOption1: Codable, Sendable {
+    public var `status`: WorkRoutinesResultOption1Status
+    public var `skipped`: [WorkRoutinesResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: WorkRoutinesResultOption1Status, `skipped`: [WorkRoutinesResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(WorkRoutinesResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([WorkRoutinesResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum WorkRoutinesResult: Codable, Sendable {
+    case option0(WorkRoutinesResultOption0)
+    case option1(WorkRoutinesResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? WorkRoutinesResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? WorkRoutinesResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No WorkRoutinesResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public enum WorkRoutineSetParamsDeliverItem: String, Codable, Sendable {
+    case value0 = "inbox"
+    case value1 = "note"
+    case value2 = "system"
+    case value3 = "phone"
+    case value4 = "telegram"
+    case value5 = "say"
+}
+
+public struct WorkRoutineSetParamsCall: Codable, Sendable {
+    public var `request`: String?
+    public var `dryRun`: Bool?
+    public var `ownerSaid`: String?
+    public var `override`: String?
+    public var `project`: String?
+    public init(`request`: String? = nil, `dryRun`: Bool? = nil, `ownerSaid`: String? = nil, `override`: String? = nil, `project`: String? = nil) {
+        self.`request` = `request`
+        self.`dryRun` = `dryRun`
+        self.`ownerSaid` = `ownerSaid`
+        self.`override` = `override`
+        self.`project` = `project`
+    }
+    private enum CodingKeys: String, CodingKey { case `request`; case `dryRun`; case `ownerSaid`; case `override`; case `project` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`request` = try box.decodeIfPresent(String.self, forKey: .`request`)
+        self.`dryRun` = try box.decodeIfPresent(Bool.self, forKey: .`dryRun`)
+        self.`ownerSaid` = try box.decodeIfPresent(String.self, forKey: .`ownerSaid`)
+        self.`override` = try box.decodeIfPresent(String.self, forKey: .`override`)
+        self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`request`, forKey: .`request`)
+        try box.encodeIfPresent(`dryRun`, forKey: .`dryRun`)
+        try box.encodeIfPresent(`ownerSaid`, forKey: .`ownerSaid`)
+        try box.encodeIfPresent(`override`, forKey: .`override`)
+        try box.encodeIfPresent(`project`, forKey: .`project`)
+    }
+}
+
+public struct WorkRoutineSetParams: Codable, Sendable {
+    public var `routine`: String
+    public var `label`: String?
+    public var `enabled`: Bool?
+    public var `at`: String?
+    public var `days`: [Int]?
+    public var `minutesBefore`: Int?
+    public var `reads`: [String]?
+    public var `deliver`: [WorkRoutineSetParamsDeliverItem]?
+    public var `call`: WorkRoutineSetParamsCall?
+    public init(`routine`: String, `label`: String? = nil, `enabled`: Bool? = nil, `at`: String? = nil, `days`: [Int]? = nil, `minutesBefore`: Int? = nil, `reads`: [String]? = nil, `deliver`: [WorkRoutineSetParamsDeliverItem]? = nil, `call`: WorkRoutineSetParamsCall? = nil) {
+        self.`routine` = `routine`
+        self.`label` = `label`
+        self.`enabled` = `enabled`
+        self.`at` = `at`
+        self.`days` = `days`
+        self.`minutesBefore` = `minutesBefore`
+        self.`reads` = `reads`
+        self.`deliver` = `deliver`
+        self.`call` = `call`
+    }
+    private enum CodingKeys: String, CodingKey { case `routine`; case `label`; case `enabled`; case `at`; case `days`; case `minutesBefore`; case `reads`; case `deliver`; case `call` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`routine` = try box.decode(String.self, forKey: .`routine`)
+        self.`label` = try box.decodeIfPresent(String.self, forKey: .`label`)
+        self.`enabled` = try box.decodeIfPresent(Bool.self, forKey: .`enabled`)
+        self.`at` = try box.decodeIfPresent(String.self, forKey: .`at`)
+        self.`days` = try box.decodeIfPresent([Int].self, forKey: .`days`)
+        self.`minutesBefore` = try box.decodeIfPresent(Int.self, forKey: .`minutesBefore`)
+        self.`reads` = try box.decodeIfPresent([String].self, forKey: .`reads`)
+        self.`deliver` = try box.decodeIfPresent([WorkRoutineSetParamsDeliverItem].self, forKey: .`deliver`)
+        self.`call` = try box.decodeIfPresent(WorkRoutineSetParamsCall.self, forKey: .`call`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`routine`, forKey: .`routine`)
+        try box.encodeIfPresent(`label`, forKey: .`label`)
+        try box.encodeIfPresent(`enabled`, forKey: .`enabled`)
+        try box.encodeIfPresent(`at`, forKey: .`at`)
+        try box.encodeIfPresent(`days`, forKey: .`days`)
+        try box.encodeIfPresent(`minutesBefore`, forKey: .`minutesBefore`)
+        try box.encodeIfPresent(`reads`, forKey: .`reads`)
+        try box.encodeIfPresent(`deliver`, forKey: .`deliver`)
+        try box.encodeIfPresent(`call`, forKey: .`call`)
+    }
+}
+
+public enum WorkRoutineSetResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public enum WorkRoutineSetResultOption0ValueV: Double, Codable, Sendable { case value0 = 1 }
+
+public enum WorkRoutineSetResultOption0ValueDataRoutineDeliverItem: String, Codable, Sendable {
+    case value0 = "inbox"
+    case value1 = "note"
+    case value2 = "system"
+    case value3 = "phone"
+    case value4 = "telegram"
+    case value5 = "say"
+}
+
+public struct WorkRoutineSetResultOption0ValueDataRoutine: Codable, Sendable {
+    public var `id`: String
+    public var `label`: String
+    public var `enabled`: Bool
+    public var `at`: String?
+    public var `days`: [Double]?
+    public var `minutesBefore`: Double?
+    public var `reads`: [String]
+    public var `deliver`: [WorkRoutineSetResultOption0ValueDataRoutineDeliverItem]
+    public var `lastRun`: String?
+    public var `outcome`: String?
+    public var `problem`: String?
+    public init(`id`: String, `label`: String, `enabled`: Bool, `at`: String? = nil, `days`: [Double]? = nil, `minutesBefore`: Double? = nil, `reads`: [String], `deliver`: [WorkRoutineSetResultOption0ValueDataRoutineDeliverItem], `lastRun`: String? = nil, `outcome`: String? = nil, `problem`: String? = nil) {
+        self.`id` = `id`
+        self.`label` = `label`
+        self.`enabled` = `enabled`
+        self.`at` = `at`
+        self.`days` = `days`
+        self.`minutesBefore` = `minutesBefore`
+        self.`reads` = `reads`
+        self.`deliver` = `deliver`
+        self.`lastRun` = `lastRun`
+        self.`outcome` = `outcome`
+        self.`problem` = `problem`
+    }
+    private enum CodingKeys: String, CodingKey { case `id`; case `label`; case `enabled`; case `at`; case `days`; case `minutesBefore`; case `reads`; case `deliver`; case `lastRun`; case `outcome`; case `problem` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+        self.`label` = try box.decode(String.self, forKey: .`label`)
+        self.`enabled` = try box.decode(Bool.self, forKey: .`enabled`)
+        self.`at` = try box.decode(String?.self, forKey: .`at`)
+        self.`days` = try box.decode([Double]?.self, forKey: .`days`)
+        self.`minutesBefore` = try box.decode(Double?.self, forKey: .`minutesBefore`)
+        self.`reads` = try box.decode([String].self, forKey: .`reads`)
+        self.`deliver` = try box.decode([WorkRoutineSetResultOption0ValueDataRoutineDeliverItem].self, forKey: .`deliver`)
+        self.`lastRun` = try box.decode(String?.self, forKey: .`lastRun`)
+        self.`outcome` = try box.decode(String?.self, forKey: .`outcome`)
+        self.`problem` = try box.decode(String?.self, forKey: .`problem`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`label`, forKey: .`label`)
+        try box.encode(`enabled`, forKey: .`enabled`)
+        try box.encode(`at`, forKey: .`at`)
+        try box.encode(`days`, forKey: .`days`)
+        try box.encode(`minutesBefore`, forKey: .`minutesBefore`)
+        try box.encode(`reads`, forKey: .`reads`)
+        try box.encode(`deliver`, forKey: .`deliver`)
+        try box.encode(`lastRun`, forKey: .`lastRun`)
+        try box.encode(`outcome`, forKey: .`outcome`)
+        try box.encode(`problem`, forKey: .`problem`)
+    }
+}
+
+public struct WorkRoutineSetResultOption0ValueData: Codable, Sendable {
+    public var `routine`: WorkRoutineSetResultOption0ValueDataRoutine
+    public var `file`: String
+    public init(`routine`: WorkRoutineSetResultOption0ValueDataRoutine, `file`: String) {
+        self.`routine` = `routine`
+        self.`file` = `file`
+    }
+    private enum CodingKeys: String, CodingKey { case `routine`; case `file` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`routine` = try box.decode(WorkRoutineSetResultOption0ValueDataRoutine.self, forKey: .`routine`)
+        self.`file` = try box.decode(String.self, forKey: .`file`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`routine`, forKey: .`routine`)
+        try box.encode(`file`, forKey: .`file`)
+    }
+}
+
+public enum WorkRoutineSetResultOption0ValueDiagnosticsItemSeverity: String, Codable, Sendable {
+    case value0 = "error"
+    case value1 = "warning"
+    case value2 = "info"
+}
+
+public struct WorkRoutineSetResultOption0ValueDiagnosticsItem: Codable, Sendable {
+    public var `code`: String
+    public var `severity`: WorkRoutineSetResultOption0ValueDiagnosticsItemSeverity
+    public var `message`: String
+    public var `field`: String?
+    public var `data`: GenesisToolsJSON?
+    public init(`code`: String, `severity`: WorkRoutineSetResultOption0ValueDiagnosticsItemSeverity, `message`: String, `field`: String? = nil, `data`: GenesisToolsJSON? = nil) {
+        self.`code` = `code`
+        self.`severity` = `severity`
+        self.`message` = `message`
+        self.`field` = `field`
+        self.`data` = `data`
+    }
+    private enum CodingKeys: String, CodingKey { case `code`; case `severity`; case `message`; case `field`; case `data` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`severity` = try box.decode(WorkRoutineSetResultOption0ValueDiagnosticsItemSeverity.self, forKey: .`severity`)
+        self.`message` = try box.decode(String.self, forKey: .`message`)
+        self.`field` = try box.decodeIfPresent(String.self, forKey: .`field`)
+        self.`data` = try box.decodeIfPresent(GenesisToolsJSON.self, forKey: .`data`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`severity`, forKey: .`severity`)
+        try box.encode(`message`, forKey: .`message`)
+        try box.encodeIfPresent(`field`, forKey: .`field`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+    }
+}
+
+public struct WorkRoutineSetResultOption0ValueNextItemCall: Codable, Sendable {
+    public var `method`: String
+    public var `params`: [String: GenesisToolsJSON]
+    public init(`method`: String, `params`: [String: GenesisToolsJSON]) {
+        self.`method` = `method`
+        self.`params` = `params`
+    }
+    private enum CodingKeys: String, CodingKey { case `method`; case `params` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`method` = try box.decode(String.self, forKey: .`method`)
+        self.`params` = try box.decode([String: GenesisToolsJSON].self, forKey: .`params`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`method`, forKey: .`method`)
+        try box.encode(`params`, forKey: .`params`)
+    }
+}
+
+public struct WorkRoutineSetResultOption0ValueNextItem: Codable, Sendable {
+    public var `do`: String
+    public var `call`: WorkRoutineSetResultOption0ValueNextItemCall?
+    public var `ask`: String?
+    public init(`do`: String, `call`: WorkRoutineSetResultOption0ValueNextItemCall? = nil, `ask`: String? = nil) {
+        self.`do` = `do`
+        self.`call` = `call`
+        self.`ask` = `ask`
+    }
+    private enum CodingKeys: String, CodingKey { case `do`; case `call`; case `ask` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`do` = try box.decode(String.self, forKey: .`do`)
+        self.`call` = try box.decodeIfPresent(WorkRoutineSetResultOption0ValueNextItemCall.self, forKey: .`call`)
+        self.`ask` = try box.decodeIfPresent(String.self, forKey: .`ask`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`do`, forKey: .`do`)
+        try box.encodeIfPresent(`call`, forKey: .`call`)
+        try box.encodeIfPresent(`ask`, forKey: .`ask`)
+    }
+}
+
+public enum WorkRoutineSetResultOption0ValueDryRun: Codable, Sendable {
+    case value0
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(Bool.self)
+        guard value == true else { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Expected true")) }
+        self = .value0
+    }
+    public func encode(to encoder: Encoder) throws { var box = encoder.singleValueContainer(); try box.encode(true) }
+}
+
+public struct WorkRoutineSetResultOption0ValueReceipt: Codable, Sendable {
+    public var `requestId`: String?
+    public var `changes`: [Double]
+    public var `replayed`: Bool
+    public init(`requestId`: String? = nil, `changes`: [Double], `replayed`: Bool) {
+        self.`requestId` = `requestId`
+        self.`changes` = `changes`
+        self.`replayed` = `replayed`
+    }
+    private enum CodingKeys: String, CodingKey { case `requestId`; case `changes`; case `replayed` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`requestId` = try box.decodeIfPresent(String.self, forKey: .`requestId`)
+        self.`changes` = try box.decode([Double].self, forKey: .`changes`)
+        self.`replayed` = try box.decode(Bool.self, forKey: .`replayed`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`requestId`, forKey: .`requestId`)
+        try box.encode(`changes`, forKey: .`changes`)
+        try box.encode(`replayed`, forKey: .`replayed`)
+    }
+}
+
+public struct WorkRoutineSetResultOption0Value: Codable, Sendable {
+    public var `v`: WorkRoutineSetResultOption0ValueV
+    public var `verb`: String
+    public var `ok`: Bool
+    public var `data`: WorkRoutineSetResultOption0ValueData?
+    public var `diagnostics`: [WorkRoutineSetResultOption0ValueDiagnosticsItem]
+    public var `next`: [WorkRoutineSetResultOption0ValueNextItem]
+    public var `dryRun`: WorkRoutineSetResultOption0ValueDryRun?
+    public var `receipt`: WorkRoutineSetResultOption0ValueReceipt?
+    public init(`v`: WorkRoutineSetResultOption0ValueV, `verb`: String, `ok`: Bool, `data`: WorkRoutineSetResultOption0ValueData? = nil, `diagnostics`: [WorkRoutineSetResultOption0ValueDiagnosticsItem], `next`: [WorkRoutineSetResultOption0ValueNextItem], `dryRun`: WorkRoutineSetResultOption0ValueDryRun? = nil, `receipt`: WorkRoutineSetResultOption0ValueReceipt? = nil) {
+        self.`v` = `v`
+        self.`verb` = `verb`
+        self.`ok` = `ok`
+        self.`data` = `data`
+        self.`diagnostics` = `diagnostics`
+        self.`next` = `next`
+        self.`dryRun` = `dryRun`
+        self.`receipt` = `receipt`
+    }
+    private enum CodingKeys: String, CodingKey { case `v`; case `verb`; case `ok`; case `data`; case `diagnostics`; case `next`; case `dryRun`; case `receipt` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`v` = try box.decode(WorkRoutineSetResultOption0ValueV.self, forKey: .`v`)
+        self.`verb` = try box.decode(String.self, forKey: .`verb`)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+        self.`data` = try box.decodeIfPresent(WorkRoutineSetResultOption0ValueData.self, forKey: .`data`)
+        self.`diagnostics` = try box.decode([WorkRoutineSetResultOption0ValueDiagnosticsItem].self, forKey: .`diagnostics`)
+        self.`next` = try box.decode([WorkRoutineSetResultOption0ValueNextItem].self, forKey: .`next`)
+        self.`dryRun` = try box.decodeIfPresent(WorkRoutineSetResultOption0ValueDryRun.self, forKey: .`dryRun`)
+        self.`receipt` = try box.decodeIfPresent(WorkRoutineSetResultOption0ValueReceipt.self, forKey: .`receipt`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`v`, forKey: .`v`)
+        try box.encode(`verb`, forKey: .`verb`)
+        try box.encode(`ok`, forKey: .`ok`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+        try box.encode(`diagnostics`, forKey: .`diagnostics`)
+        try box.encode(`next`, forKey: .`next`)
+        try box.encodeIfPresent(`dryRun`, forKey: .`dryRun`)
+        try box.encodeIfPresent(`receipt`, forKey: .`receipt`)
+    }
+}
+
+public struct WorkRoutineSetResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct WorkRoutineSetResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: WorkRoutineSetResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: WorkRoutineSetResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(WorkRoutineSetResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct WorkRoutineSetResultOption0: Codable, Sendable {
+    public var `status`: WorkRoutineSetResultOption0Status
+    public var `via`: String
+    public var `value`: WorkRoutineSetResultOption0Value
+    public var `skipped`: [WorkRoutineSetResultOption0SkippedItem]
+    public init(`status`: WorkRoutineSetResultOption0Status, `via`: String, `value`: WorkRoutineSetResultOption0Value, `skipped`: [WorkRoutineSetResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(WorkRoutineSetResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(WorkRoutineSetResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([WorkRoutineSetResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum WorkRoutineSetResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct WorkRoutineSetResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct WorkRoutineSetResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: WorkRoutineSetResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: WorkRoutineSetResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(WorkRoutineSetResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct WorkRoutineSetResultOption1: Codable, Sendable {
+    public var `status`: WorkRoutineSetResultOption1Status
+    public var `skipped`: [WorkRoutineSetResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: WorkRoutineSetResultOption1Status, `skipped`: [WorkRoutineSetResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(WorkRoutineSetResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([WorkRoutineSetResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum WorkRoutineSetResult: Codable, Sendable {
+    case option0(WorkRoutineSetResultOption0)
+    case option1(WorkRoutineSetResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? WorkRoutineSetResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? WorkRoutineSetResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No WorkRoutineSetResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct WorkRoutinesRunParamsCall: Codable, Sendable {
+    public var `request`: String?
+    public var `dryRun`: Bool?
+    public var `ownerSaid`: String?
+    public var `override`: String?
+    public var `project`: String?
+    public init(`request`: String? = nil, `dryRun`: Bool? = nil, `ownerSaid`: String? = nil, `override`: String? = nil, `project`: String? = nil) {
+        self.`request` = `request`
+        self.`dryRun` = `dryRun`
+        self.`ownerSaid` = `ownerSaid`
+        self.`override` = `override`
+        self.`project` = `project`
+    }
+    private enum CodingKeys: String, CodingKey { case `request`; case `dryRun`; case `ownerSaid`; case `override`; case `project` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`request` = try box.decodeIfPresent(String.self, forKey: .`request`)
+        self.`dryRun` = try box.decodeIfPresent(Bool.self, forKey: .`dryRun`)
+        self.`ownerSaid` = try box.decodeIfPresent(String.self, forKey: .`ownerSaid`)
+        self.`override` = try box.decodeIfPresent(String.self, forKey: .`override`)
+        self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`request`, forKey: .`request`)
+        try box.encodeIfPresent(`dryRun`, forKey: .`dryRun`)
+        try box.encodeIfPresent(`ownerSaid`, forKey: .`ownerSaid`)
+        try box.encodeIfPresent(`override`, forKey: .`override`)
+        try box.encodeIfPresent(`project`, forKey: .`project`)
+    }
+}
+
+public struct WorkRoutinesRunParams: Codable, Sendable {
+    public var `routine`: String?
+    public var `call`: WorkRoutinesRunParamsCall?
+    public init(`routine`: String? = nil, `call`: WorkRoutinesRunParamsCall? = nil) {
+        self.`routine` = `routine`
+        self.`call` = `call`
+    }
+    private enum CodingKeys: String, CodingKey { case `routine`; case `call` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`routine` = try box.decodeIfPresent(String.self, forKey: .`routine`)
+        self.`call` = try box.decodeIfPresent(WorkRoutinesRunParamsCall.self, forKey: .`call`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`routine`, forKey: .`routine`)
+        try box.encodeIfPresent(`call`, forKey: .`call`)
+    }
+}
+
+public enum WorkRoutinesRunResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public enum WorkRoutinesRunResultOption0ValueV: Double, Codable, Sendable { case value0 = 1 }
+
+public enum WorkRoutinesRunResultOption0ValueDataReportsItemOutcome: String, Codable, Sendable {
+    case value0 = "told"
+    case value1 = "nothing-to-tell"
+    case value2 = "failed"
+    case value3 = "blocked"
+    case value4 = "preview"
+}
+
+public enum WorkRoutinesRunResultOption0ValueDataReportsItemToItem: String, Codable, Sendable {
+    case value0 = "inbox"
+    case value1 = "note"
+    case value2 = "system"
+    case value3 = "phone"
+    case value4 = "telegram"
+    case value5 = "say"
+}
+
+public struct WorkRoutinesRunResultOption0ValueDataReportsItem: Codable, Sendable {
+    public var `routine`: String
+    public var `outcome`: WorkRoutinesRunResultOption0ValueDataReportsItemOutcome
+    public var `to`: [WorkRoutinesRunResultOption0ValueDataReportsItemToItem]
+    public var `problem`: String?
+    public var `fix`: String?
+    public var `text`: String?
+    public init(`routine`: String, `outcome`: WorkRoutinesRunResultOption0ValueDataReportsItemOutcome, `to`: [WorkRoutinesRunResultOption0ValueDataReportsItemToItem], `problem`: String? = nil, `fix`: String? = nil, `text`: String? = nil) {
+        self.`routine` = `routine`
+        self.`outcome` = `outcome`
+        self.`to` = `to`
+        self.`problem` = `problem`
+        self.`fix` = `fix`
+        self.`text` = `text`
+    }
+    private enum CodingKeys: String, CodingKey { case `routine`; case `outcome`; case `to`; case `problem`; case `fix`; case `text` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`routine` = try box.decode(String.self, forKey: .`routine`)
+        self.`outcome` = try box.decode(WorkRoutinesRunResultOption0ValueDataReportsItemOutcome.self, forKey: .`outcome`)
+        self.`to` = try box.decode([WorkRoutinesRunResultOption0ValueDataReportsItemToItem].self, forKey: .`to`)
+        self.`problem` = try box.decode(String?.self, forKey: .`problem`)
+        self.`fix` = try box.decode(String?.self, forKey: .`fix`)
+        self.`text` = try box.decode(String?.self, forKey: .`text`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`routine`, forKey: .`routine`)
+        try box.encode(`outcome`, forKey: .`outcome`)
+        try box.encode(`to`, forKey: .`to`)
+        try box.encode(`problem`, forKey: .`problem`)
+        try box.encode(`fix`, forKey: .`fix`)
+        try box.encode(`text`, forKey: .`text`)
+    }
+}
+
+public struct WorkRoutinesRunResultOption0ValueData: Codable, Sendable {
+    public var `dryRun`: Bool
+    public var `reports`: [WorkRoutinesRunResultOption0ValueDataReportsItem]
+    public init(`dryRun`: Bool, `reports`: [WorkRoutinesRunResultOption0ValueDataReportsItem]) {
+        self.`dryRun` = `dryRun`
+        self.`reports` = `reports`
+    }
+    private enum CodingKeys: String, CodingKey { case `dryRun`; case `reports` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`dryRun` = try box.decode(Bool.self, forKey: .`dryRun`)
+        self.`reports` = try box.decode([WorkRoutinesRunResultOption0ValueDataReportsItem].self, forKey: .`reports`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`dryRun`, forKey: .`dryRun`)
+        try box.encode(`reports`, forKey: .`reports`)
+    }
+}
+
+public enum WorkRoutinesRunResultOption0ValueDiagnosticsItemSeverity: String, Codable, Sendable {
+    case value0 = "error"
+    case value1 = "warning"
+    case value2 = "info"
+}
+
+public struct WorkRoutinesRunResultOption0ValueDiagnosticsItem: Codable, Sendable {
+    public var `code`: String
+    public var `severity`: WorkRoutinesRunResultOption0ValueDiagnosticsItemSeverity
+    public var `message`: String
+    public var `field`: String?
+    public var `data`: GenesisToolsJSON?
+    public init(`code`: String, `severity`: WorkRoutinesRunResultOption0ValueDiagnosticsItemSeverity, `message`: String, `field`: String? = nil, `data`: GenesisToolsJSON? = nil) {
+        self.`code` = `code`
+        self.`severity` = `severity`
+        self.`message` = `message`
+        self.`field` = `field`
+        self.`data` = `data`
+    }
+    private enum CodingKeys: String, CodingKey { case `code`; case `severity`; case `message`; case `field`; case `data` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`severity` = try box.decode(WorkRoutinesRunResultOption0ValueDiagnosticsItemSeverity.self, forKey: .`severity`)
+        self.`message` = try box.decode(String.self, forKey: .`message`)
+        self.`field` = try box.decodeIfPresent(String.self, forKey: .`field`)
+        self.`data` = try box.decodeIfPresent(GenesisToolsJSON.self, forKey: .`data`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`severity`, forKey: .`severity`)
+        try box.encode(`message`, forKey: .`message`)
+        try box.encodeIfPresent(`field`, forKey: .`field`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+    }
+}
+
+public struct WorkRoutinesRunResultOption0ValueNextItemCall: Codable, Sendable {
+    public var `method`: String
+    public var `params`: [String: GenesisToolsJSON]
+    public init(`method`: String, `params`: [String: GenesisToolsJSON]) {
+        self.`method` = `method`
+        self.`params` = `params`
+    }
+    private enum CodingKeys: String, CodingKey { case `method`; case `params` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`method` = try box.decode(String.self, forKey: .`method`)
+        self.`params` = try box.decode([String: GenesisToolsJSON].self, forKey: .`params`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`method`, forKey: .`method`)
+        try box.encode(`params`, forKey: .`params`)
+    }
+}
+
+public struct WorkRoutinesRunResultOption0ValueNextItem: Codable, Sendable {
+    public var `do`: String
+    public var `call`: WorkRoutinesRunResultOption0ValueNextItemCall?
+    public var `ask`: String?
+    public init(`do`: String, `call`: WorkRoutinesRunResultOption0ValueNextItemCall? = nil, `ask`: String? = nil) {
+        self.`do` = `do`
+        self.`call` = `call`
+        self.`ask` = `ask`
+    }
+    private enum CodingKeys: String, CodingKey { case `do`; case `call`; case `ask` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`do` = try box.decode(String.self, forKey: .`do`)
+        self.`call` = try box.decodeIfPresent(WorkRoutinesRunResultOption0ValueNextItemCall.self, forKey: .`call`)
+        self.`ask` = try box.decodeIfPresent(String.self, forKey: .`ask`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`do`, forKey: .`do`)
+        try box.encodeIfPresent(`call`, forKey: .`call`)
+        try box.encodeIfPresent(`ask`, forKey: .`ask`)
+    }
+}
+
+public enum WorkRoutinesRunResultOption0ValueDryRun: Codable, Sendable {
+    case value0
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(Bool.self)
+        guard value == true else { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Expected true")) }
+        self = .value0
+    }
+    public func encode(to encoder: Encoder) throws { var box = encoder.singleValueContainer(); try box.encode(true) }
+}
+
+public struct WorkRoutinesRunResultOption0ValueReceipt: Codable, Sendable {
+    public var `requestId`: String?
+    public var `changes`: [Double]
+    public var `replayed`: Bool
+    public init(`requestId`: String? = nil, `changes`: [Double], `replayed`: Bool) {
+        self.`requestId` = `requestId`
+        self.`changes` = `changes`
+        self.`replayed` = `replayed`
+    }
+    private enum CodingKeys: String, CodingKey { case `requestId`; case `changes`; case `replayed` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`requestId` = try box.decodeIfPresent(String.self, forKey: .`requestId`)
+        self.`changes` = try box.decode([Double].self, forKey: .`changes`)
+        self.`replayed` = try box.decode(Bool.self, forKey: .`replayed`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`requestId`, forKey: .`requestId`)
+        try box.encode(`changes`, forKey: .`changes`)
+        try box.encode(`replayed`, forKey: .`replayed`)
+    }
+}
+
+public struct WorkRoutinesRunResultOption0Value: Codable, Sendable {
+    public var `v`: WorkRoutinesRunResultOption0ValueV
+    public var `verb`: String
+    public var `ok`: Bool
+    public var `data`: WorkRoutinesRunResultOption0ValueData?
+    public var `diagnostics`: [WorkRoutinesRunResultOption0ValueDiagnosticsItem]
+    public var `next`: [WorkRoutinesRunResultOption0ValueNextItem]
+    public var `dryRun`: WorkRoutinesRunResultOption0ValueDryRun?
+    public var `receipt`: WorkRoutinesRunResultOption0ValueReceipt?
+    public init(`v`: WorkRoutinesRunResultOption0ValueV, `verb`: String, `ok`: Bool, `data`: WorkRoutinesRunResultOption0ValueData? = nil, `diagnostics`: [WorkRoutinesRunResultOption0ValueDiagnosticsItem], `next`: [WorkRoutinesRunResultOption0ValueNextItem], `dryRun`: WorkRoutinesRunResultOption0ValueDryRun? = nil, `receipt`: WorkRoutinesRunResultOption0ValueReceipt? = nil) {
+        self.`v` = `v`
+        self.`verb` = `verb`
+        self.`ok` = `ok`
+        self.`data` = `data`
+        self.`diagnostics` = `diagnostics`
+        self.`next` = `next`
+        self.`dryRun` = `dryRun`
+        self.`receipt` = `receipt`
+    }
+    private enum CodingKeys: String, CodingKey { case `v`; case `verb`; case `ok`; case `data`; case `diagnostics`; case `next`; case `dryRun`; case `receipt` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`v` = try box.decode(WorkRoutinesRunResultOption0ValueV.self, forKey: .`v`)
+        self.`verb` = try box.decode(String.self, forKey: .`verb`)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+        self.`data` = try box.decodeIfPresent(WorkRoutinesRunResultOption0ValueData.self, forKey: .`data`)
+        self.`diagnostics` = try box.decode([WorkRoutinesRunResultOption0ValueDiagnosticsItem].self, forKey: .`diagnostics`)
+        self.`next` = try box.decode([WorkRoutinesRunResultOption0ValueNextItem].self, forKey: .`next`)
+        self.`dryRun` = try box.decodeIfPresent(WorkRoutinesRunResultOption0ValueDryRun.self, forKey: .`dryRun`)
+        self.`receipt` = try box.decodeIfPresent(WorkRoutinesRunResultOption0ValueReceipt.self, forKey: .`receipt`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`v`, forKey: .`v`)
+        try box.encode(`verb`, forKey: .`verb`)
+        try box.encode(`ok`, forKey: .`ok`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+        try box.encode(`diagnostics`, forKey: .`diagnostics`)
+        try box.encode(`next`, forKey: .`next`)
+        try box.encodeIfPresent(`dryRun`, forKey: .`dryRun`)
+        try box.encodeIfPresent(`receipt`, forKey: .`receipt`)
+    }
+}
+
+public struct WorkRoutinesRunResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct WorkRoutinesRunResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: WorkRoutinesRunResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: WorkRoutinesRunResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(WorkRoutinesRunResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct WorkRoutinesRunResultOption0: Codable, Sendable {
+    public var `status`: WorkRoutinesRunResultOption0Status
+    public var `via`: String
+    public var `value`: WorkRoutinesRunResultOption0Value
+    public var `skipped`: [WorkRoutinesRunResultOption0SkippedItem]
+    public init(`status`: WorkRoutinesRunResultOption0Status, `via`: String, `value`: WorkRoutinesRunResultOption0Value, `skipped`: [WorkRoutinesRunResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(WorkRoutinesRunResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(WorkRoutinesRunResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([WorkRoutinesRunResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum WorkRoutinesRunResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct WorkRoutinesRunResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct WorkRoutinesRunResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: WorkRoutinesRunResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: WorkRoutinesRunResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(WorkRoutinesRunResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct WorkRoutinesRunResultOption1: Codable, Sendable {
+    public var `status`: WorkRoutinesRunResultOption1Status
+    public var `skipped`: [WorkRoutinesRunResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: WorkRoutinesRunResultOption1Status, `skipped`: [WorkRoutinesRunResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(WorkRoutinesRunResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([WorkRoutinesRunResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum WorkRoutinesRunResult: Codable, Sendable {
+    case option0(WorkRoutinesRunResultOption0)
+    case option1(WorkRoutinesRunResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? WorkRoutinesRunResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? WorkRoutinesRunResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No WorkRoutinesRunResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct WorkRoutinesInstallParamsCall: Codable, Sendable {
+    public var `request`: String?
+    public var `dryRun`: Bool?
+    public var `ownerSaid`: String?
+    public var `override`: String?
+    public var `project`: String?
+    public init(`request`: String? = nil, `dryRun`: Bool? = nil, `ownerSaid`: String? = nil, `override`: String? = nil, `project`: String? = nil) {
+        self.`request` = `request`
+        self.`dryRun` = `dryRun`
+        self.`ownerSaid` = `ownerSaid`
+        self.`override` = `override`
+        self.`project` = `project`
+    }
+    private enum CodingKeys: String, CodingKey { case `request`; case `dryRun`; case `ownerSaid`; case `override`; case `project` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`request` = try box.decodeIfPresent(String.self, forKey: .`request`)
+        self.`dryRun` = try box.decodeIfPresent(Bool.self, forKey: .`dryRun`)
+        self.`ownerSaid` = try box.decodeIfPresent(String.self, forKey: .`ownerSaid`)
+        self.`override` = try box.decodeIfPresent(String.self, forKey: .`override`)
+        self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`request`, forKey: .`request`)
+        try box.encodeIfPresent(`dryRun`, forKey: .`dryRun`)
+        try box.encodeIfPresent(`ownerSaid`, forKey: .`ownerSaid`)
+        try box.encodeIfPresent(`override`, forKey: .`override`)
+        try box.encodeIfPresent(`project`, forKey: .`project`)
+    }
+}
+
+public struct WorkRoutinesInstallParams: Codable, Sendable {
+    public var `call`: WorkRoutinesInstallParamsCall?
+    public init(`call`: WorkRoutinesInstallParamsCall? = nil) {
+        self.`call` = `call`
+    }
+    private enum CodingKeys: String, CodingKey { case `call` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`call` = try box.decodeIfPresent(WorkRoutinesInstallParamsCall.self, forKey: .`call`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`call`, forKey: .`call`)
+    }
+}
+
+public enum WorkRoutinesInstallResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public enum WorkRoutinesInstallResultOption0ValueV: Double, Codable, Sendable { case value0 = 1 }
+
+public struct WorkRoutinesInstallResultOption0ValueData: Codable, Sendable {
+    public var `task`: String
+    public var `installed`: Bool
+    public var `every`: String
+    public var `command`: String
+    public init(`task`: String, `installed`: Bool, `every`: String, `command`: String) {
+        self.`task` = `task`
+        self.`installed` = `installed`
+        self.`every` = `every`
+        self.`command` = `command`
+    }
+    private enum CodingKeys: String, CodingKey { case `task`; case `installed`; case `every`; case `command` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`task` = try box.decode(String.self, forKey: .`task`)
+        self.`installed` = try box.decode(Bool.self, forKey: .`installed`)
+        self.`every` = try box.decode(String.self, forKey: .`every`)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`task`, forKey: .`task`)
+        try box.encode(`installed`, forKey: .`installed`)
+        try box.encode(`every`, forKey: .`every`)
+        try box.encode(`command`, forKey: .`command`)
+    }
+}
+
+public enum WorkRoutinesInstallResultOption0ValueDiagnosticsItemSeverity: String, Codable, Sendable {
+    case value0 = "error"
+    case value1 = "warning"
+    case value2 = "info"
+}
+
+public struct WorkRoutinesInstallResultOption0ValueDiagnosticsItem: Codable, Sendable {
+    public var `code`: String
+    public var `severity`: WorkRoutinesInstallResultOption0ValueDiagnosticsItemSeverity
+    public var `message`: String
+    public var `field`: String?
+    public var `data`: GenesisToolsJSON?
+    public init(`code`: String, `severity`: WorkRoutinesInstallResultOption0ValueDiagnosticsItemSeverity, `message`: String, `field`: String? = nil, `data`: GenesisToolsJSON? = nil) {
+        self.`code` = `code`
+        self.`severity` = `severity`
+        self.`message` = `message`
+        self.`field` = `field`
+        self.`data` = `data`
+    }
+    private enum CodingKeys: String, CodingKey { case `code`; case `severity`; case `message`; case `field`; case `data` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`severity` = try box.decode(WorkRoutinesInstallResultOption0ValueDiagnosticsItemSeverity.self, forKey: .`severity`)
+        self.`message` = try box.decode(String.self, forKey: .`message`)
+        self.`field` = try box.decodeIfPresent(String.self, forKey: .`field`)
+        self.`data` = try box.decodeIfPresent(GenesisToolsJSON.self, forKey: .`data`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`severity`, forKey: .`severity`)
+        try box.encode(`message`, forKey: .`message`)
+        try box.encodeIfPresent(`field`, forKey: .`field`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+    }
+}
+
+public struct WorkRoutinesInstallResultOption0ValueNextItemCall: Codable, Sendable {
+    public var `method`: String
+    public var `params`: [String: GenesisToolsJSON]
+    public init(`method`: String, `params`: [String: GenesisToolsJSON]) {
+        self.`method` = `method`
+        self.`params` = `params`
+    }
+    private enum CodingKeys: String, CodingKey { case `method`; case `params` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`method` = try box.decode(String.self, forKey: .`method`)
+        self.`params` = try box.decode([String: GenesisToolsJSON].self, forKey: .`params`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`method`, forKey: .`method`)
+        try box.encode(`params`, forKey: .`params`)
+    }
+}
+
+public struct WorkRoutinesInstallResultOption0ValueNextItem: Codable, Sendable {
+    public var `do`: String
+    public var `call`: WorkRoutinesInstallResultOption0ValueNextItemCall?
+    public var `ask`: String?
+    public init(`do`: String, `call`: WorkRoutinesInstallResultOption0ValueNextItemCall? = nil, `ask`: String? = nil) {
+        self.`do` = `do`
+        self.`call` = `call`
+        self.`ask` = `ask`
+    }
+    private enum CodingKeys: String, CodingKey { case `do`; case `call`; case `ask` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`do` = try box.decode(String.self, forKey: .`do`)
+        self.`call` = try box.decodeIfPresent(WorkRoutinesInstallResultOption0ValueNextItemCall.self, forKey: .`call`)
+        self.`ask` = try box.decodeIfPresent(String.self, forKey: .`ask`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`do`, forKey: .`do`)
+        try box.encodeIfPresent(`call`, forKey: .`call`)
+        try box.encodeIfPresent(`ask`, forKey: .`ask`)
+    }
+}
+
+public enum WorkRoutinesInstallResultOption0ValueDryRun: Codable, Sendable {
+    case value0
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(Bool.self)
+        guard value == true else { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Expected true")) }
+        self = .value0
+    }
+    public func encode(to encoder: Encoder) throws { var box = encoder.singleValueContainer(); try box.encode(true) }
+}
+
+public struct WorkRoutinesInstallResultOption0ValueReceipt: Codable, Sendable {
+    public var `requestId`: String?
+    public var `changes`: [Double]
+    public var `replayed`: Bool
+    public init(`requestId`: String? = nil, `changes`: [Double], `replayed`: Bool) {
+        self.`requestId` = `requestId`
+        self.`changes` = `changes`
+        self.`replayed` = `replayed`
+    }
+    private enum CodingKeys: String, CodingKey { case `requestId`; case `changes`; case `replayed` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`requestId` = try box.decodeIfPresent(String.self, forKey: .`requestId`)
+        self.`changes` = try box.decode([Double].self, forKey: .`changes`)
+        self.`replayed` = try box.decode(Bool.self, forKey: .`replayed`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`requestId`, forKey: .`requestId`)
+        try box.encode(`changes`, forKey: .`changes`)
+        try box.encode(`replayed`, forKey: .`replayed`)
+    }
+}
+
+public struct WorkRoutinesInstallResultOption0Value: Codable, Sendable {
+    public var `v`: WorkRoutinesInstallResultOption0ValueV
+    public var `verb`: String
+    public var `ok`: Bool
+    public var `data`: WorkRoutinesInstallResultOption0ValueData?
+    public var `diagnostics`: [WorkRoutinesInstallResultOption0ValueDiagnosticsItem]
+    public var `next`: [WorkRoutinesInstallResultOption0ValueNextItem]
+    public var `dryRun`: WorkRoutinesInstallResultOption0ValueDryRun?
+    public var `receipt`: WorkRoutinesInstallResultOption0ValueReceipt?
+    public init(`v`: WorkRoutinesInstallResultOption0ValueV, `verb`: String, `ok`: Bool, `data`: WorkRoutinesInstallResultOption0ValueData? = nil, `diagnostics`: [WorkRoutinesInstallResultOption0ValueDiagnosticsItem], `next`: [WorkRoutinesInstallResultOption0ValueNextItem], `dryRun`: WorkRoutinesInstallResultOption0ValueDryRun? = nil, `receipt`: WorkRoutinesInstallResultOption0ValueReceipt? = nil) {
+        self.`v` = `v`
+        self.`verb` = `verb`
+        self.`ok` = `ok`
+        self.`data` = `data`
+        self.`diagnostics` = `diagnostics`
+        self.`next` = `next`
+        self.`dryRun` = `dryRun`
+        self.`receipt` = `receipt`
+    }
+    private enum CodingKeys: String, CodingKey { case `v`; case `verb`; case `ok`; case `data`; case `diagnostics`; case `next`; case `dryRun`; case `receipt` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`v` = try box.decode(WorkRoutinesInstallResultOption0ValueV.self, forKey: .`v`)
+        self.`verb` = try box.decode(String.self, forKey: .`verb`)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+        self.`data` = try box.decodeIfPresent(WorkRoutinesInstallResultOption0ValueData.self, forKey: .`data`)
+        self.`diagnostics` = try box.decode([WorkRoutinesInstallResultOption0ValueDiagnosticsItem].self, forKey: .`diagnostics`)
+        self.`next` = try box.decode([WorkRoutinesInstallResultOption0ValueNextItem].self, forKey: .`next`)
+        self.`dryRun` = try box.decodeIfPresent(WorkRoutinesInstallResultOption0ValueDryRun.self, forKey: .`dryRun`)
+        self.`receipt` = try box.decodeIfPresent(WorkRoutinesInstallResultOption0ValueReceipt.self, forKey: .`receipt`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`v`, forKey: .`v`)
+        try box.encode(`verb`, forKey: .`verb`)
+        try box.encode(`ok`, forKey: .`ok`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+        try box.encode(`diagnostics`, forKey: .`diagnostics`)
+        try box.encode(`next`, forKey: .`next`)
+        try box.encodeIfPresent(`dryRun`, forKey: .`dryRun`)
+        try box.encodeIfPresent(`receipt`, forKey: .`receipt`)
+    }
+}
+
+public struct WorkRoutinesInstallResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct WorkRoutinesInstallResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: WorkRoutinesInstallResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: WorkRoutinesInstallResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(WorkRoutinesInstallResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct WorkRoutinesInstallResultOption0: Codable, Sendable {
+    public var `status`: WorkRoutinesInstallResultOption0Status
+    public var `via`: String
+    public var `value`: WorkRoutinesInstallResultOption0Value
+    public var `skipped`: [WorkRoutinesInstallResultOption0SkippedItem]
+    public init(`status`: WorkRoutinesInstallResultOption0Status, `via`: String, `value`: WorkRoutinesInstallResultOption0Value, `skipped`: [WorkRoutinesInstallResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(WorkRoutinesInstallResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(WorkRoutinesInstallResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([WorkRoutinesInstallResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum WorkRoutinesInstallResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct WorkRoutinesInstallResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct WorkRoutinesInstallResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: WorkRoutinesInstallResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: WorkRoutinesInstallResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(WorkRoutinesInstallResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct WorkRoutinesInstallResultOption1: Codable, Sendable {
+    public var `status`: WorkRoutinesInstallResultOption1Status
+    public var `skipped`: [WorkRoutinesInstallResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: WorkRoutinesInstallResultOption1Status, `skipped`: [WorkRoutinesInstallResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(WorkRoutinesInstallResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([WorkRoutinesInstallResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum WorkRoutinesInstallResult: Codable, Sendable {
+    case option0(WorkRoutinesInstallResultOption0)
+    case option1(WorkRoutinesInstallResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? WorkRoutinesInstallResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? WorkRoutinesInstallResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No WorkRoutinesInstallResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct WorkRoutinesUninstallParamsCall: Codable, Sendable {
+    public var `request`: String?
+    public var `dryRun`: Bool?
+    public var `ownerSaid`: String?
+    public var `override`: String?
+    public var `project`: String?
+    public init(`request`: String? = nil, `dryRun`: Bool? = nil, `ownerSaid`: String? = nil, `override`: String? = nil, `project`: String? = nil) {
+        self.`request` = `request`
+        self.`dryRun` = `dryRun`
+        self.`ownerSaid` = `ownerSaid`
+        self.`override` = `override`
+        self.`project` = `project`
+    }
+    private enum CodingKeys: String, CodingKey { case `request`; case `dryRun`; case `ownerSaid`; case `override`; case `project` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`request` = try box.decodeIfPresent(String.self, forKey: .`request`)
+        self.`dryRun` = try box.decodeIfPresent(Bool.self, forKey: .`dryRun`)
+        self.`ownerSaid` = try box.decodeIfPresent(String.self, forKey: .`ownerSaid`)
+        self.`override` = try box.decodeIfPresent(String.self, forKey: .`override`)
+        self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`request`, forKey: .`request`)
+        try box.encodeIfPresent(`dryRun`, forKey: .`dryRun`)
+        try box.encodeIfPresent(`ownerSaid`, forKey: .`ownerSaid`)
+        try box.encodeIfPresent(`override`, forKey: .`override`)
+        try box.encodeIfPresent(`project`, forKey: .`project`)
+    }
+}
+
+public struct WorkRoutinesUninstallParams: Codable, Sendable {
+    public var `call`: WorkRoutinesUninstallParamsCall?
+    public init(`call`: WorkRoutinesUninstallParamsCall? = nil) {
+        self.`call` = `call`
+    }
+    private enum CodingKeys: String, CodingKey { case `call` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`call` = try box.decodeIfPresent(WorkRoutinesUninstallParamsCall.self, forKey: .`call`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`call`, forKey: .`call`)
+    }
+}
+
+public enum WorkRoutinesUninstallResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public enum WorkRoutinesUninstallResultOption0ValueV: Double, Codable, Sendable { case value0 = 1 }
+
+public struct WorkRoutinesUninstallResultOption0ValueData: Codable, Sendable {
+    public var `task`: String
+    public var `installed`: Bool
+    public var `removed`: Bool
+    public init(`task`: String, `installed`: Bool, `removed`: Bool) {
+        self.`task` = `task`
+        self.`installed` = `installed`
+        self.`removed` = `removed`
+    }
+    private enum CodingKeys: String, CodingKey { case `task`; case `installed`; case `removed` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`task` = try box.decode(String.self, forKey: .`task`)
+        self.`installed` = try box.decode(Bool.self, forKey: .`installed`)
+        self.`removed` = try box.decode(Bool.self, forKey: .`removed`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`task`, forKey: .`task`)
+        try box.encode(`installed`, forKey: .`installed`)
+        try box.encode(`removed`, forKey: .`removed`)
+    }
+}
+
+public enum WorkRoutinesUninstallResultOption0ValueDiagnosticsItemSeverity: String, Codable, Sendable {
+    case value0 = "error"
+    case value1 = "warning"
+    case value2 = "info"
+}
+
+public struct WorkRoutinesUninstallResultOption0ValueDiagnosticsItem: Codable, Sendable {
+    public var `code`: String
+    public var `severity`: WorkRoutinesUninstallResultOption0ValueDiagnosticsItemSeverity
+    public var `message`: String
+    public var `field`: String?
+    public var `data`: GenesisToolsJSON?
+    public init(`code`: String, `severity`: WorkRoutinesUninstallResultOption0ValueDiagnosticsItemSeverity, `message`: String, `field`: String? = nil, `data`: GenesisToolsJSON? = nil) {
+        self.`code` = `code`
+        self.`severity` = `severity`
+        self.`message` = `message`
+        self.`field` = `field`
+        self.`data` = `data`
+    }
+    private enum CodingKeys: String, CodingKey { case `code`; case `severity`; case `message`; case `field`; case `data` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`severity` = try box.decode(WorkRoutinesUninstallResultOption0ValueDiagnosticsItemSeverity.self, forKey: .`severity`)
+        self.`message` = try box.decode(String.self, forKey: .`message`)
+        self.`field` = try box.decodeIfPresent(String.self, forKey: .`field`)
+        self.`data` = try box.decodeIfPresent(GenesisToolsJSON.self, forKey: .`data`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`severity`, forKey: .`severity`)
+        try box.encode(`message`, forKey: .`message`)
+        try box.encodeIfPresent(`field`, forKey: .`field`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+    }
+}
+
+public struct WorkRoutinesUninstallResultOption0ValueNextItemCall: Codable, Sendable {
+    public var `method`: String
+    public var `params`: [String: GenesisToolsJSON]
+    public init(`method`: String, `params`: [String: GenesisToolsJSON]) {
+        self.`method` = `method`
+        self.`params` = `params`
+    }
+    private enum CodingKeys: String, CodingKey { case `method`; case `params` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`method` = try box.decode(String.self, forKey: .`method`)
+        self.`params` = try box.decode([String: GenesisToolsJSON].self, forKey: .`params`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`method`, forKey: .`method`)
+        try box.encode(`params`, forKey: .`params`)
+    }
+}
+
+public struct WorkRoutinesUninstallResultOption0ValueNextItem: Codable, Sendable {
+    public var `do`: String
+    public var `call`: WorkRoutinesUninstallResultOption0ValueNextItemCall?
+    public var `ask`: String?
+    public init(`do`: String, `call`: WorkRoutinesUninstallResultOption0ValueNextItemCall? = nil, `ask`: String? = nil) {
+        self.`do` = `do`
+        self.`call` = `call`
+        self.`ask` = `ask`
+    }
+    private enum CodingKeys: String, CodingKey { case `do`; case `call`; case `ask` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`do` = try box.decode(String.self, forKey: .`do`)
+        self.`call` = try box.decodeIfPresent(WorkRoutinesUninstallResultOption0ValueNextItemCall.self, forKey: .`call`)
+        self.`ask` = try box.decodeIfPresent(String.self, forKey: .`ask`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`do`, forKey: .`do`)
+        try box.encodeIfPresent(`call`, forKey: .`call`)
+        try box.encodeIfPresent(`ask`, forKey: .`ask`)
+    }
+}
+
+public enum WorkRoutinesUninstallResultOption0ValueDryRun: Codable, Sendable {
+    case value0
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(Bool.self)
+        guard value == true else { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Expected true")) }
+        self = .value0
+    }
+    public func encode(to encoder: Encoder) throws { var box = encoder.singleValueContainer(); try box.encode(true) }
+}
+
+public struct WorkRoutinesUninstallResultOption0ValueReceipt: Codable, Sendable {
+    public var `requestId`: String?
+    public var `changes`: [Double]
+    public var `replayed`: Bool
+    public init(`requestId`: String? = nil, `changes`: [Double], `replayed`: Bool) {
+        self.`requestId` = `requestId`
+        self.`changes` = `changes`
+        self.`replayed` = `replayed`
+    }
+    private enum CodingKeys: String, CodingKey { case `requestId`; case `changes`; case `replayed` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`requestId` = try box.decodeIfPresent(String.self, forKey: .`requestId`)
+        self.`changes` = try box.decode([Double].self, forKey: .`changes`)
+        self.`replayed` = try box.decode(Bool.self, forKey: .`replayed`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`requestId`, forKey: .`requestId`)
+        try box.encode(`changes`, forKey: .`changes`)
+        try box.encode(`replayed`, forKey: .`replayed`)
+    }
+}
+
+public struct WorkRoutinesUninstallResultOption0Value: Codable, Sendable {
+    public var `v`: WorkRoutinesUninstallResultOption0ValueV
+    public var `verb`: String
+    public var `ok`: Bool
+    public var `data`: WorkRoutinesUninstallResultOption0ValueData?
+    public var `diagnostics`: [WorkRoutinesUninstallResultOption0ValueDiagnosticsItem]
+    public var `next`: [WorkRoutinesUninstallResultOption0ValueNextItem]
+    public var `dryRun`: WorkRoutinesUninstallResultOption0ValueDryRun?
+    public var `receipt`: WorkRoutinesUninstallResultOption0ValueReceipt?
+    public init(`v`: WorkRoutinesUninstallResultOption0ValueV, `verb`: String, `ok`: Bool, `data`: WorkRoutinesUninstallResultOption0ValueData? = nil, `diagnostics`: [WorkRoutinesUninstallResultOption0ValueDiagnosticsItem], `next`: [WorkRoutinesUninstallResultOption0ValueNextItem], `dryRun`: WorkRoutinesUninstallResultOption0ValueDryRun? = nil, `receipt`: WorkRoutinesUninstallResultOption0ValueReceipt? = nil) {
+        self.`v` = `v`
+        self.`verb` = `verb`
+        self.`ok` = `ok`
+        self.`data` = `data`
+        self.`diagnostics` = `diagnostics`
+        self.`next` = `next`
+        self.`dryRun` = `dryRun`
+        self.`receipt` = `receipt`
+    }
+    private enum CodingKeys: String, CodingKey { case `v`; case `verb`; case `ok`; case `data`; case `diagnostics`; case `next`; case `dryRun`; case `receipt` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`v` = try box.decode(WorkRoutinesUninstallResultOption0ValueV.self, forKey: .`v`)
+        self.`verb` = try box.decode(String.self, forKey: .`verb`)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+        self.`data` = try box.decodeIfPresent(WorkRoutinesUninstallResultOption0ValueData.self, forKey: .`data`)
+        self.`diagnostics` = try box.decode([WorkRoutinesUninstallResultOption0ValueDiagnosticsItem].self, forKey: .`diagnostics`)
+        self.`next` = try box.decode([WorkRoutinesUninstallResultOption0ValueNextItem].self, forKey: .`next`)
+        self.`dryRun` = try box.decodeIfPresent(WorkRoutinesUninstallResultOption0ValueDryRun.self, forKey: .`dryRun`)
+        self.`receipt` = try box.decodeIfPresent(WorkRoutinesUninstallResultOption0ValueReceipt.self, forKey: .`receipt`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`v`, forKey: .`v`)
+        try box.encode(`verb`, forKey: .`verb`)
+        try box.encode(`ok`, forKey: .`ok`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+        try box.encode(`diagnostics`, forKey: .`diagnostics`)
+        try box.encode(`next`, forKey: .`next`)
+        try box.encodeIfPresent(`dryRun`, forKey: .`dryRun`)
+        try box.encodeIfPresent(`receipt`, forKey: .`receipt`)
+    }
+}
+
+public struct WorkRoutinesUninstallResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct WorkRoutinesUninstallResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: WorkRoutinesUninstallResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: WorkRoutinesUninstallResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(WorkRoutinesUninstallResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct WorkRoutinesUninstallResultOption0: Codable, Sendable {
+    public var `status`: WorkRoutinesUninstallResultOption0Status
+    public var `via`: String
+    public var `value`: WorkRoutinesUninstallResultOption0Value
+    public var `skipped`: [WorkRoutinesUninstallResultOption0SkippedItem]
+    public init(`status`: WorkRoutinesUninstallResultOption0Status, `via`: String, `value`: WorkRoutinesUninstallResultOption0Value, `skipped`: [WorkRoutinesUninstallResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(WorkRoutinesUninstallResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(WorkRoutinesUninstallResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([WorkRoutinesUninstallResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum WorkRoutinesUninstallResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct WorkRoutinesUninstallResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct WorkRoutinesUninstallResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: WorkRoutinesUninstallResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: WorkRoutinesUninstallResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(WorkRoutinesUninstallResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct WorkRoutinesUninstallResultOption1: Codable, Sendable {
+    public var `status`: WorkRoutinesUninstallResultOption1Status
+    public var `skipped`: [WorkRoutinesUninstallResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: WorkRoutinesUninstallResultOption1Status, `skipped`: [WorkRoutinesUninstallResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(WorkRoutinesUninstallResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([WorkRoutinesUninstallResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum WorkRoutinesUninstallResult: Codable, Sendable {
+    case option0(WorkRoutinesUninstallResultOption0)
+    case option1(WorkRoutinesUninstallResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? WorkRoutinesUninstallResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? WorkRoutinesUninstallResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No WorkRoutinesUninstallResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
 public enum WorkMachineSetParamsPath: String, Codable, Sendable {
     case value0 = "triggers.everyMinutes"
     case value1 = "triggers.onBattery"
@@ -41896,14 +44146,15 @@ public enum WorkConnectorShowResultOption0ValueDataWaysItemNeedsItem: String, Co
     case value1 = "legacy"
     case value2 = "triggers"
     case value3 = "integrations"
-    case value4 = "notify"
-    case value5 = "reminders"
-    case value6 = "repo"
-    case value7 = "paths"
-    case value8 = "machine"
-    case value9 = "vault"
-    case value10 = "mcp"
-    case value11 = "people"
+    case value4 = "routines"
+    case value5 = "notify"
+    case value6 = "reminders"
+    case value7 = "repo"
+    case value8 = "paths"
+    case value9 = "machine"
+    case value10 = "vault"
+    case value11 = "mcp"
+    case value12 = "people"
 }
 
 public struct WorkConnectorShowResultOption0ValueDataWaysItem: Codable, Sendable {
@@ -42795,14 +45046,15 @@ public enum WorkConnectorUseResultOption0ValueDataWaysItemNeedsItem: String, Cod
     case value1 = "legacy"
     case value2 = "triggers"
     case value3 = "integrations"
-    case value4 = "notify"
-    case value5 = "reminders"
-    case value6 = "repo"
-    case value7 = "paths"
-    case value8 = "machine"
-    case value9 = "vault"
-    case value10 = "mcp"
-    case value11 = "people"
+    case value4 = "routines"
+    case value5 = "notify"
+    case value6 = "reminders"
+    case value7 = "repo"
+    case value8 = "paths"
+    case value9 = "machine"
+    case value10 = "vault"
+    case value11 = "mcp"
+    case value12 = "people"
 }
 
 public struct WorkConnectorUseResultOption0ValueDataWaysItem: Codable, Sendable {
@@ -51733,6 +53985,11 @@ public final class GenesisToolsRPC {
         public func intakeRun(_ params: WorkIntakeRunParams) async throws -> WorkIntakeRunResult { try await owner.call("work.intakeRun", params, timeout: 140) }
         public func intakeInstall(_ params: WorkIntakeInstallParams) async throws -> WorkIntakeInstallResult { try await owner.call("work.intakeInstall", params, timeout: 140) }
         public func intakeUninstall(_ params: WorkIntakeUninstallParams) async throws -> WorkIntakeUninstallResult { try await owner.call("work.intakeUninstall", params, timeout: 140) }
+        public func routines(_ params: WorkRoutinesParams) async throws -> WorkRoutinesResult { try await owner.call("work.routines", params, timeout: 140) }
+        public func routineSet(_ params: WorkRoutineSetParams) async throws -> WorkRoutineSetResult { try await owner.call("work.routineSet", params, timeout: 140) }
+        public func routinesRun(_ params: WorkRoutinesRunParams) async throws -> WorkRoutinesRunResult { try await owner.call("work.routinesRun", params, timeout: 140) }
+        public func routinesInstall(_ params: WorkRoutinesInstallParams) async throws -> WorkRoutinesInstallResult { try await owner.call("work.routinesInstall", params, timeout: 140) }
+        public func routinesUninstall(_ params: WorkRoutinesUninstallParams) async throws -> WorkRoutinesUninstallResult { try await owner.call("work.routinesUninstall", params, timeout: 140) }
         public func machineSet(_ params: WorkMachineSetParams) async throws -> WorkMachineSetResult { try await owner.call("work.machineSet", params, timeout: 140) }
         public func snooze(_ params: WorkSnoozeParams) async throws -> WorkSnoozeResult { try await owner.call("work.snooze", params, timeout: 140) }
         public func unsnooze(_ params: WorkUnsnoozeParams) async throws -> WorkUnsnoozeResult { try await owner.call("work.unsnooze", params, timeout: 140) }
@@ -51927,6 +54184,11 @@ public final class GenesisToolsRPC {
         case "work.intakeRun": _ = try decoder.decode(WorkIntakeRunParams.self, from: params); _ = try decoder.decode(WorkIntakeRunResult.self, from: result)
         case "work.intakeInstall": _ = try decoder.decode(WorkIntakeInstallParams.self, from: params); _ = try decoder.decode(WorkIntakeInstallResult.self, from: result)
         case "work.intakeUninstall": _ = try decoder.decode(WorkIntakeUninstallParams.self, from: params); _ = try decoder.decode(WorkIntakeUninstallResult.self, from: result)
+        case "work.routines": _ = try decoder.decode(WorkRoutinesParams.self, from: params); _ = try decoder.decode(WorkRoutinesResult.self, from: result)
+        case "work.routineSet": _ = try decoder.decode(WorkRoutineSetParams.self, from: params); _ = try decoder.decode(WorkRoutineSetResult.self, from: result)
+        case "work.routinesRun": _ = try decoder.decode(WorkRoutinesRunParams.self, from: params); _ = try decoder.decode(WorkRoutinesRunResult.self, from: result)
+        case "work.routinesInstall": _ = try decoder.decode(WorkRoutinesInstallParams.self, from: params); _ = try decoder.decode(WorkRoutinesInstallResult.self, from: result)
+        case "work.routinesUninstall": _ = try decoder.decode(WorkRoutinesUninstallParams.self, from: params); _ = try decoder.decode(WorkRoutinesUninstallResult.self, from: result)
         case "work.machineSet": _ = try decoder.decode(WorkMachineSetParams.self, from: params); _ = try decoder.decode(WorkMachineSetResult.self, from: result)
         case "work.snooze": _ = try decoder.decode(WorkSnoozeParams.self, from: params); _ = try decoder.decode(WorkSnoozeResult.self, from: result)
         case "work.unsnooze": _ = try decoder.decode(WorkUnsnoozeParams.self, from: params); _ = try decoder.decode(WorkUnsnoozeResult.self, from: result)

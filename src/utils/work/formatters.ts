@@ -34,6 +34,7 @@ import type { Person } from "./people/types";
 import type { ConnectorShown } from "./ports";
 import type { ItemRow, ShowResult, TriageRow } from "./read";
 import type { ReopenData } from "./reopen";
+import type { RoutineRow, RoutineSetResult, RoutinesResult, RoutinesRunResult } from "./routines/shapes";
 import type { WriteData } from "./service";
 import type { SessionRow, SessionsResult } from "./sessions";
 import type { SprintRow } from "./sprints";
@@ -210,6 +211,35 @@ function intakeText({ reports, dryRun }: IntakeRunResult): string[] {
               ]
             : []),
     ]);
+}
+
+const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+function routineText(row: RoutineRow): string[] {
+    const days = row.days === null ? "every day" : row.days.map((day) => DAY_NAMES[day - 1]).join(" ");
+    const when =
+        row.at !== null
+            ? `${row.at} ${days}`
+            : row.minutesBefore !== null
+              ? `${row.minutesBefore} minutes before a meeting`
+              : "";
+    return [
+        `${row.id}  ${row.enabled ? "on" : "off"}  ${escapeTerminalControls(row.label)}  ${when}`,
+        `  tells ${row.reads.join(", ")} to ${row.deliver.join(", ")}`,
+        ...(row.lastRun === null ? [] : [`  last ${minuteOf(row.lastRun)}  ${row.outcome ?? ""}`]),
+        ...(row.problem === null ? [] : [`  problem: ${escapeTerminalControls(row.problem)}`]),
+    ];
+}
+
+function routinesRunText({ reports }: RoutinesRunResult): string[] {
+    return reports.length === 0
+        ? ["nothing is due"]
+        : reports.flatMap(({ routine, outcome, to, problem, fix, text }) => [
+              `${routine}  ${outcome}${to.length > 0 ? `  to ${to.join(", ")}` : ""}`,
+              ...(problem === null ? [] : [`  ${escapeTerminalControls(problem)}`]),
+              ...(fix === null ? [] : [`  ${fix}`]),
+              ...(text === null ? [] : text.split("\n").map((one) => `  ${escapeTerminalControls(one)}`)),
+          ]);
 }
 
 function triggersText(data: TriggersResult): string[] {
@@ -1021,6 +1051,24 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
             text: ({ task, installed, removed }) => [
                 removed
                     ? `removed the daemon task ${task}; nothing reads by itself until an install`
+                    : `the daemon task ${task} is ${installed ? "installed; an uninstall removes it" : "not installed"}`,
+            ],
+        }),
+        routines: defineFormatter<RoutinesResult>({ text: ({ routines }) => routines.flatMap(routineText) }),
+        routineSet: defineFormatter<RoutineSetResult>({
+            text: ({ routine, file }) => [...routineText(routine), `  saved in ${file}`],
+        }),
+        routinesRun: defineFormatter<RoutinesRunResult>({ text: routinesRunText }),
+        routinesInstall: defineFormatter<TriggersTaskView>({
+            text: ({ task, installed, every, command }) => [
+                `the daemon task ${task} ${installed ? "runs" : "is not installed; an install runs"} the routines ${every ?? ""}`,
+                `  ${command ?? ""}`,
+            ],
+        }),
+        routinesUninstall: defineFormatter<{ task: string; installed: boolean; removed: boolean }>({
+            text: ({ task, installed, removed }) => [
+                removed
+                    ? `removed the daemon task ${task}; nothing is told by itself until an install`
                     : `the daemon task ${task} is ${installed ? "installed; an uninstall removes it" : "not installed"}`,
             ],
         }),

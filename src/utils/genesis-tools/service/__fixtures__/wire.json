@@ -19660,6 +19660,1279 @@
     }
   },
   {
+    "method": "work.routines",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "scheduled": true,
+          "routines": []
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.routines",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "scheduled": null,
+          "routines": [
+            {
+              "id": "fixture",
+              "label": "fixture",
+              "enabled": true,
+              "at": "fixture",
+              "days": [],
+              "minutesBefore": 1,
+              "reads": [],
+              "deliver": [],
+              "lastRun": "fixture",
+              "outcome": "fixture",
+              "problem": "fixture"
+            }
+          ]
+        },
+        "diagnostics": [
+          {
+            "code": "fixture",
+            "severity": "error",
+            "message": "fixture",
+            "field": "fixture",
+            "data": null
+          }
+        ],
+        "next": [
+          {
+            "do": "fixture",
+            "call": {
+              "method": "fixture",
+              "params": {}
+            },
+            "ask": "fixture"
+          }
+        ],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [
+            1
+          ],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.routines",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "scheduled": true,
+          "routines": [
+            {
+              "id": "fixture",
+              "label": "fixture",
+              "enabled": true,
+              "at": null,
+              "days": [
+                1
+              ],
+              "minutesBefore": null,
+              "reads": [
+                "fixture"
+              ],
+              "deliver": [
+                "inbox"
+              ],
+              "lastRun": null,
+              "outcome": null,
+              "problem": null
+            }
+          ]
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.routines",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "scheduled": true,
+          "routines": [
+            {
+              "id": "fixture",
+              "label": "fixture",
+              "enabled": true,
+              "at": "fixture",
+              "days": null,
+              "minutesBefore": 1,
+              "reads": [],
+              "deliver": [],
+              "lastRun": "fixture",
+              "outcome": "fixture",
+              "problem": "fixture"
+            }
+          ]
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.routines",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.routines",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "work.routines",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.routineSet",
+    "params": {
+      "routine": "fixture",
+      "label": "fixture",
+      "enabled": true,
+      "at": "08:30",
+      "days": [
+        1
+      ],
+      "minutesBefore": 5,
+      "reads": [
+        "today"
+      ],
+      "deliver": [
+        "inbox"
+      ],
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "routine": {
+            "id": "fixture",
+            "label": "fixture",
+            "enabled": true,
+            "at": "fixture",
+            "days": [],
+            "minutesBefore": 1,
+            "reads": [],
+            "deliver": [],
+            "lastRun": "fixture",
+            "outcome": "fixture",
+            "problem": "fixture"
+          },
+          "file": "fixture"
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.routineSet",
+    "params": {
+      "routine": "fixture",
+      "label": "fixture",
+      "enabled": true,
+      "at": "08:30",
+      "days": [
+        1
+      ],
+      "minutesBefore": 5,
+      "reads": [
+        "today"
+      ],
+      "deliver": [
+        "inbox"
+      ],
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "routine": {
+            "id": "fixture",
+            "label": "fixture",
+            "enabled": true,
+            "at": null,
+            "days": [
+              1
+            ],
+            "minutesBefore": null,
+            "reads": [
+              "fixture"
+            ],
+            "deliver": [
+              "inbox"
+            ],
+            "lastRun": null,
+            "outcome": null,
+            "problem": null
+          },
+          "file": "fixture"
+        },
+        "diagnostics": [
+          {
+            "code": "fixture",
+            "severity": "error",
+            "message": "fixture",
+            "field": "fixture",
+            "data": null
+          }
+        ],
+        "next": [
+          {
+            "do": "fixture",
+            "call": {
+              "method": "fixture",
+              "params": {}
+            },
+            "ask": "fixture"
+          }
+        ],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [
+            1
+          ],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.routineSet",
+    "params": {
+      "routine": "fixture",
+      "label": "fixture",
+      "enabled": true,
+      "at": "08:30",
+      "days": [
+        1
+      ],
+      "minutesBefore": 5,
+      "reads": [
+        "today"
+      ],
+      "deliver": [
+        "inbox"
+      ],
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "routine": {
+            "id": "fixture",
+            "label": "fixture",
+            "enabled": true,
+            "at": "fixture",
+            "days": null,
+            "minutesBefore": 1,
+            "reads": [],
+            "deliver": [],
+            "lastRun": "fixture",
+            "outcome": "fixture",
+            "problem": "fixture"
+          },
+          "file": "fixture"
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.routineSet",
+    "params": {
+      "routine": "fixture",
+      "label": "fixture",
+      "enabled": true,
+      "at": "08:30",
+      "days": [
+        1
+      ],
+      "minutesBefore": 5,
+      "reads": [
+        "today"
+      ],
+      "deliver": [
+        "inbox"
+      ],
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.routineSet",
+    "params": {
+      "routine": "fixture",
+      "label": "fixture",
+      "enabled": true,
+      "at": "08:30",
+      "days": [
+        1
+      ],
+      "minutesBefore": 5,
+      "reads": [
+        "today"
+      ],
+      "deliver": [
+        "inbox"
+      ],
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "work.routineSet",
+    "params": {
+      "routine": "fixture",
+      "label": "fixture",
+      "enabled": true,
+      "at": "08:30",
+      "days": [
+        1
+      ],
+      "minutesBefore": 5,
+      "reads": [
+        "today"
+      ],
+      "deliver": [
+        "inbox"
+      ],
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.routinesRun",
+    "params": {
+      "routine": "fixture",
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "dryRun": true,
+          "reports": []
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.routinesRun",
+    "params": {
+      "routine": "fixture",
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "dryRun": true,
+          "reports": [
+            {
+              "routine": "fixture",
+              "outcome": "told",
+              "to": [],
+              "problem": "fixture",
+              "fix": "fixture",
+              "text": "fixture"
+            }
+          ]
+        },
+        "diagnostics": [
+          {
+            "code": "fixture",
+            "severity": "error",
+            "message": "fixture",
+            "field": "fixture",
+            "data": null
+          }
+        ],
+        "next": [
+          {
+            "do": "fixture",
+            "call": {
+              "method": "fixture",
+              "params": {}
+            },
+            "ask": "fixture"
+          }
+        ],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [
+            1
+          ],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.routinesRun",
+    "params": {
+      "routine": "fixture",
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "dryRun": true,
+          "reports": [
+            {
+              "routine": "fixture",
+              "outcome": "told",
+              "to": [
+                "inbox"
+              ],
+              "problem": null,
+              "fix": null,
+              "text": null
+            }
+          ]
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.routinesRun",
+    "params": {
+      "routine": "fixture",
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.routinesRun",
+    "params": {
+      "routine": "fixture",
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "work.routinesRun",
+    "params": {
+      "routine": "fixture",
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.routinesInstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "task": "fixture",
+          "installed": true,
+          "every": "fixture",
+          "command": "fixture"
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.routinesInstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "task": "fixture",
+          "installed": true,
+          "every": "fixture",
+          "command": "fixture"
+        },
+        "diagnostics": [
+          {
+            "code": "fixture",
+            "severity": "error",
+            "message": "fixture",
+            "field": "fixture",
+            "data": null
+          }
+        ],
+        "next": [
+          {
+            "do": "fixture",
+            "call": {
+              "method": "fixture",
+              "params": {}
+            },
+            "ask": "fixture"
+          }
+        ],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [
+            1
+          ],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.routinesInstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "task": "fixture",
+          "installed": true,
+          "every": "fixture",
+          "command": "fixture"
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.routinesInstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.routinesInstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "work.routinesInstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.routinesUninstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "task": "fixture",
+          "installed": true,
+          "removed": true
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.routinesUninstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "task": "fixture",
+          "installed": true,
+          "removed": true
+        },
+        "diagnostics": [
+          {
+            "code": "fixture",
+            "severity": "error",
+            "message": "fixture",
+            "field": "fixture",
+            "data": null
+          }
+        ],
+        "next": [
+          {
+            "do": "fixture",
+            "call": {
+              "method": "fixture",
+              "params": {}
+            },
+            "ask": "fixture"
+          }
+        ],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [
+            1
+          ],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.routinesUninstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "task": "fixture",
+          "installed": true,
+          "removed": true
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.routinesUninstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.routinesUninstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "work.routinesUninstall",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
     "method": "work.machineSet",
     "params": {
       "path": "triggers.everyMinutes",

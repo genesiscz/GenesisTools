@@ -9,6 +9,17 @@ import { PAIRING_STATES, SYNCED_FACTS } from "./connectors/types";
 import { intakeRunResultSchema, integrationsResultSchema, integrationUseResultSchema } from "./integrations/shapes";
 import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES, WAIT_KINDS } from "./model/vocab";
 import { ACCESS_LEVELS } from "./people/types";
+import {
+    ROUTINE_READS,
+    ROUTINE_TARGETS,
+    routineClockSchema,
+    routineDaysSchema,
+    routineMinutesSchema,
+    routineReadSchema,
+    routineSetResultSchema,
+    routinesResultSchema,
+    routinesRunResultSchema,
+} from "./routines/shapes";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, NOTIFY_SURFACES, notifyRuleSchema } from "./rules/config";
 import { MACHINE_SETTING_PATHS, TRIGGER_EFFECTS } from "./triggers/types";
 import {
@@ -1115,6 +1126,66 @@ export const workMethods = {
         effect: "reversible",
         doc: "Remove the daemon task work-intake from this Mac: nothing reads by itself until intakeInstall puts it back. The items, the settings and the saved positions stay. --dry-run says whether the task is installed and writes nothing.",
     }),
+    routines: defineMethod({
+        name: "routines",
+        params: z.object({}),
+        result: routinesResultSchema,
+        resultName: `${reply}, data: { scheduled, routines: { id, label, enabled, at, days, minutesBefore, reads, deliver, lastRun, outcome, problem }[] }`,
+        effect: "read",
+        doc: "The routines of this Mac: a short list from the work store that is told at a time of the day or before a meeting, with where it is told, the last telling and its problem. All are off until the owner turns one on.",
+    }),
+    routineSet: defineMethod({
+        name: "routineSet",
+        params: z.object({
+            routine: z
+                .string()
+                .regex(/^[a-z0-9][a-z0-9-]*$/)
+                .describe("the id of a routine, for example morning; a new id makes a new routine"),
+            label: z.string().min(1).optional().describe("the title of the message"),
+            enabled: z.boolean().optional().describe("turn it on or off"),
+            at: routineClockSchema.optional().describe("a local time of the day, HH:MM"),
+            days: routineDaysSchema.optional().describe("the days it is told, 1 is Monday; all seven when not given"),
+            minutesBefore: routineMinutesSchema
+                .optional()
+                .describe("tell it this many minutes before each meeting of the calendar, instead of at a time"),
+            reads: z
+                .array(routineReadSchema)
+                .min(1)
+                .optional()
+                .describe(`what it tells: ${ROUTINE_READS.join(", ")}, or found:<integration>`),
+            deliver: z.array(z.enum(ROUTINE_TARGETS)).min(1).optional().describe("where it is told"),
+        }),
+        result: routineSetResultSchema,
+        resultName: `${reply}, data: { routine, file }`,
+        effect: "reversible",
+        doc: "Turn a routine on or off, or change its time, its lists and where it is told. It writes one row of integrations.json. An agent needs the owner's words (ownerSaid), except to turn one off, because phone and telegram carry titles of items off this Mac.",
+    }),
+    routinesRun: defineMethod({
+        name: "routinesRun",
+        params: z.object({
+            routine: z.string().min(1).optional().describe("tell this one now, also when it is off or was told today"),
+        }),
+        result: routinesRunResultSchema,
+        resultName: `${reply}, data: { dryRun, reports: { routine, outcome, to, problem, fix, text }[] }`,
+        effect: "reversible",
+        doc: "One pass: each routine that is on and due is told once. A list with nothing in it is not told. --dry-run shows the text and sends nothing.",
+    }),
+    routinesInstall: defineMethod({
+        name: "routinesInstall",
+        params: z.object({}),
+        result: triggersInstallResultSchema,
+        resultName: `${reply}, data: { task, installed, every, command }`,
+        effect: "reversible",
+        doc: "Install the daemon task work-routines on this Mac: it runs routinesRun every 5 minutes through the app. It writes the daemon config and replaces an older task of that name. --dry-run shows the task and writes nothing.",
+    }),
+    routinesUninstall: defineMethod({
+        name: "routinesUninstall",
+        params: z.object({}),
+        result: triggersUninstallResultSchema,
+        resultName: `${reply}, data: { task, installed, removed }`,
+        effect: "reversible",
+        doc: "Remove the daemon task work-routines from this Mac: nothing is told by itself until routinesInstall puts it back. The routines stay.",
+    }),
     machineSet: defineMethod({
         name: "machineSet",
         params: z.object({
@@ -1424,6 +1495,7 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     unpair: ["ref", "connector"],
     pull: ["connector", "keys"],
     integrationUse: ["integration"],
+    routineSet: ["routine"],
     tagSet: ["name"],
     uiGet: ["keys"],
     uiSet: ["key", "value"],

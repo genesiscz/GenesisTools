@@ -278,7 +278,7 @@ header `x-work-caller` in [ADR 0070](../../docs/adr/0070-work-hosted-door.md).
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
 Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
 of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
-one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `proofEdit`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `triggersInstall`, `triggersUninstall`, `integrationUse`, `intakeRun`, `intakeInstall`, `intakeUninstall`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`, `machineSet`, `peopleAdd`, `peopleSet`, `connectorUse`, `mySet`.
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `proofEdit`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `triggersInstall`, `triggersUninstall`, `integrationUse`, `intakeRun`, `intakeInstall`, `intakeUninstall`, `routineSet`, `routinesRun`, `routinesInstall`, `routinesUninstall`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`, `machineSet`, `peopleAdd`, `peopleSet`, `connectorUse`, `mySet`.
 
 ```bash
 tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run
@@ -529,6 +529,35 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   position and the counts of the last read are in the table `intake_state`.
 - **A new integration** is a folder in `src/work/integrations/` with one `defineIntegration({ … })` and one row in its
   `index.ts`. The types say what it must answer (`src/utils/work/integrations/types.ts`).
+- **What nobody judged for a week** stands in triage in a group of its own, "Found, not touched for a week", so one
+  selection drops it. Nothing is dropped by itself, and what an agent spotted never stands there.
+
+## Routines
+
+A routine tells you a short list from this store at a time of the day, or some minutes before a meeting. It reads the
+store at that moment and calls no model. Five are offered, and all are off: `morning` (08:30: due, late or critical, and
+what waits for you), `shutdown` (17:30: done today and what is left), `promises` (13:00: the open next steps from your
+meetings), `waiting` (Tuesday and Thursday: whom you wait for longer than 3 days) and `meeting-prep` (15 minutes
+before a meeting: what is still open from the last one of that name).
+
+```bash
+tools work routines                                        # what is on, when, and the last telling
+tools work routines-run --routine morning --dry-run        # the text it would send now
+tools work routine-set morning --enabled true --at 08:00 --deliver inbox,telegram
+tools work routine-set friday --label "The week" --at 15:00 --days 5 --reads done-today,waits-for-others
+tools work routines-install                                # the daemon task work-routines: a pass every 5 minutes
+```
+
+- **What it reads.** `today`, `waits-for-me`, `waits-for-others`, `found` (what the integrations found; `found:meetings`
+  is one of them), `done-today`, and `last-time` for a meeting.
+- **Where it tells.** `inbox` (the widget, with a link on each item), `note` (the inbox note of the day in the vault), and
+  the channels of `tools notify`: `system`, `phone`, `telegram`, `say`. The last four carry titles off this Mac or say
+  them aloud, so an agent needs your words (`--owner-said`) for every change except to turn a routine off.
+- **Once.** The day of a telling is a row in the table `routine_runs` before anything is sent, so a crash never tells it
+  twice. An empty list is not told. A time that passed more than 90 minutes ago is not told late.
+- **The calendar** is the one of macOS, so `meeting-prep` needs the grant of GenesisTools.app. Without it the run says
+  so and how to fix it.
+- **Your changes** are rows under `routines` in `~/.genesis-tools/work/integrations.json`.
 
 ## Connectors
 

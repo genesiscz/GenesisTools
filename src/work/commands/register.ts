@@ -445,6 +445,10 @@ export function registerWorkCommands(program: Command): void {
     commands.get("intakeRun")?.alias("intake-run");
     commands.get("intakeInstall")?.alias("intake-install");
     commands.get("intakeUninstall")?.alias("intake-uninstall");
+    commands.get("routineSet")?.alias("routine-set");
+    commands.get("routinesRun")?.alias("routines-run");
+    commands.get("routinesInstall")?.alias("routines-install");
+    commands.get("routinesUninstall")?.alias("routines-uninstall");
     // Sprints (w_jdvvcrif).
     commands.get("sprintSet")?.alias("sprint-set");
     commands.get("sprintDelete")?.alias("sprint-delete");

@@ -28,6 +28,8 @@ export function readWith({ scopes, settings, from }: IntegrationConfig): string 
 const integrationsFileSchema = z.looseObject({
     version: z.literal(1),
     integrations: z.record(z.string(), z.unknown()).default({}),
+    /** One row for each routine that somebody changed (`../routines/shapes.ts`); each is parsed alone too. */
+    routines: z.record(z.string(), z.unknown()).optional(),
 });
 export type IntegrationsFile = z.output<typeof integrationsFileSchema>;
 
