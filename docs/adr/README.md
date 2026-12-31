@@ -231,6 +231,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | Number | Decision | Status | Date |
 | --- | --- | --- | --- |
 | 0138 | [A shell rule is off for a model that does not need it](0138-hooks-shell-rules-per-model.md) | Accepted | 2026-12-28 |
+| 0170 | [A standing order is read by each session, never sent](0170-standing-orders-are-pulled-and-need-the-users-words.md) | Accepted | 2026-12-31 |
 
 ## Reading X
 
