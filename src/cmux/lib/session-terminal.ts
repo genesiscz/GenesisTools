@@ -13,6 +13,7 @@ import {
     tmuxGenerationProblem,
     tmuxPaneProblem,
 } from "./session-close";
+import { isShellPromptReady } from "./terminal-ready";
 
 const { log } = logger.scoped("cmux-session");
 
@@ -182,4 +183,77 @@ const TERMINALS: Record<TerminalKind, (subject: AdoptedSession, deps: SessionTer
 /** The terminal the session's agent runs in: its tmux pane when it runs inside tmux, else its cmux surface. */
 export function sessionTerminal(subject: AdoptedSession, deps: SessionTerminalDeps = LIVE_DEPS): SessionTerminal {
     return TERMINALS[subject.tmuxSession ? "tmux-pane" : "cmux-surface"](subject, deps);
+}
+
+/** How often a shell line is typed before it counts as lost, and how long the prompt may take to show it each time. */
+const LINE_TRIES = 3;
+const LINE_SHOWN_MS = 3_000;
+/** How long the shell may take to draw an empty prompt. One whose prompt is not known is typed into after that. */
+const PROMPT_READY_MS = 2_000;
+const LINE_POLL_MS = 200;
+/** The lines read before the line is typed, and after: more after, so an older copy of the line stays in view. */
+const LINES_BEFORE = 80;
+const LINES_AFTER = 120;
+
+/** How often a line stands on a screen. White space does not count: the terminal wraps a long line at its width. */
+function timesShown(screen: string, line: string): number {
+    const flat = (text: string) => text.replace(/\s+/g, "");
+
+    return flat(screen).split(flat(line)).length - 1;
+}
+
+/**
+ * Types a line at the prompt of the shell that owns the terminal, and runs it only once the prompt shows all of it.
+ * Keys that came in while nobody read them still wait in the terminal, and the shell reads them first: an Escape and
+ * the `c` of `cd …` are Alt+C, which opened fzf's folder picker, and the picker took the rest of a resume command
+ * (2026-12-31, two sessions stayed down). Ctrl+C drops those keys and anything the prompt holds. Throws when the
+ * terminal cannot be read or the line never shows; then nothing was run.
+ */
+export async function runShellLine({
+    terminal,
+    line,
+    sleep = (ms) => Bun.sleep(ms),
+    now = Date.now,
+}: {
+    terminal: SessionTerminal;
+    line: string;
+    sleep?: (ms: number) => Promise<void>;
+    now?: () => number;
+}): Promise<void> {
+    /** The last screen read: the first one that `matches`, or the one at the deadline. */
+    const readUntil = async (matches: (screen: string) => boolean, lines: number, waitMs: number) => {
+        const by = now() + waitMs;
+        let screen: string | null = null;
+
+        do {
+            await sleep(LINE_POLL_MS);
+            screen = await terminal.read(lines);
+        } while ((screen === null || !matches(screen)) && now() < by);
+
+        return screen;
+    };
+
+    for (let attempt = 1; attempt <= LINE_TRIES; attempt++) {
+        await terminal.write({ keys: ["ctrl+c"] });
+        const before = await readUntil(isShellPromptReady, LINES_BEFORE, PROMPT_READY_MS);
+
+        if (before === null) {
+            throw new Error("the terminal could not be read, so nothing was typed");
+        }
+
+        const shown = timesShown(before, line);
+        const hasLine = (screen: string) => timesShown(screen, line) > shown;
+        await terminal.write({ keys: [{ text: line }] });
+        const after = await readUntil(hasLine, LINES_AFTER, LINE_SHOWN_MS);
+
+        if (after !== null && hasLine(after)) {
+            await terminal.write({ keys: ["enter"] });
+            return;
+        }
+
+        log.debug({ attempt, screen: after?.slice(-600) }, "the prompt does not show the typed line");
+    }
+
+    await terminal.write({ keys: ["ctrl+c"] });
+    throw new Error(`the prompt did not show the line after ${LINE_TRIES} tries, so it was not run`);
 }
