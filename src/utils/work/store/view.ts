@@ -9,11 +9,14 @@ import { localMinute } from "../snooze";
 import {
     type ItemRow,
     rowToItem,
+    selectAccepted,
     selectChanges,
     selectClaims,
     selectItem,
+    selectItemOfOrigin,
     selectLastRank,
     selectMemberBySlot,
+    selectPairings,
     selectPointers,
     selectRankNear,
     selectRanksFrom,
@@ -50,6 +53,11 @@ export interface StoreView {
     rankNear(rank: string, side: "below" | "above"): string | null;
     /** The ranked items from a rank on, that rank included, nearest first. */
     ranksFrom(rank: string, side: "below" | "above", limit: number): { id: ItemId; rank: string }[];
+    /** The one item that an integration filed for this origin key, in any state. */
+    itemOfOrigin(key: string): ItemId | null;
+    itemOfPairing(connector: string, remoteKey: string): ItemId | null;
+    /** Somebody accepted the item, and nobody took that back. */
+    accepted(id: string): boolean;
 }
 
 /** The order of the children of one parent and of the roots; a row with no rank comes last, oldest first. */
@@ -158,6 +166,9 @@ export function sqlView(db: Database): StoreView {
         lastRank: () => selectLastRank(db),
         rankNear: (rank, side) => selectRankNear(db, rank, side),
         ranksFrom: (rank, side, limit) => selectRanksFrom(db, { rank, side, limit }),
+        itemOfOrigin: (key) => selectItemOfOrigin(db, key),
+        accepted: (id) => selectAccepted(db, id),
+        itemOfPairing: (connector, remoteKey) => selectPairings(db, { connector, remoteKey })[0]?.item ?? null,
     };
 
     return view;

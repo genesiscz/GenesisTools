@@ -684,7 +684,7 @@ function filed(title: string, key: string): ItemId {
 }
 
 describe("what never leaves this Mac", () => {
-    type Step = "accept" | "finish" | "drop" | "reopen" | "evidence" | "waits for the owner" | "sync";
+    type Step = "accept" | "unaccept" | "finish" | "drop" | "reopen" | "evidence" | "waits for the owner" | "sync";
     const owner = () => ctx("owner-s", "owner");
 
     async function take(id: ItemId, step: Step): Promise<void> {
@@ -712,6 +712,9 @@ describe("what never leaves this Mac", () => {
             case "accept":
                 expect((await write(owner(), { verb: "accept", refs: [id] })).ok).toBe(true);
                 return;
+            case "unaccept":
+                expect((await write(owner(), { verb: "unaccept", refs: [id] })).ok).toBe(true);
+                return;
             case "finish":
                 expect((await write(owner(), { verb: "finish", ref: id, proof: "seen" })).ok).toBe(true);
                 return;
@@ -732,6 +735,8 @@ describe("what never leaves this Mac", () => {
         ["dropped", "integration", ["drop"], []],
         ["closed by evidence, then reopened", "integration", ["evidence", "reopen"], ["reopened"]],
         ["accepted after a sync that held it", "integration", ["sync", "accept"], ["open"]],
+        ["accepted, and the accept taken back", "integration", ["accept", "unaccept"], []],
+        ["the accept taken back, then finished", "integration", ["accept", "unaccept", "finish"], []],
         ["accepted and done before the first sync", "integration", ["accept", "finish"], ["done"]],
         ["accepted and dropped before the first sync", "integration", ["accept", "drop"], []],
         ["accepted, outside, then dropped", "integration", ["accept", "sync", "drop"], ["open", "dropped"]],
@@ -753,6 +758,18 @@ describe("what never leaves this Mac", () => {
         expect(fake.pushed.map(({ item }) => item.state).filter((state, at, all) => state !== all[at - 1])).toEqual(
             outside
         );
+    });
+
+    test("a session cannot accept a found item by a finish and a reopen", async () => {
+        const id = filed("found", "meetings:app/r1#9");
+        expect((await write(ctx("s1"), { verb: "finish", ref: id, proof: "done" })).ok).toBe(true);
+        const reply = await write(ctx("s1"), { verb: "reopen", ref: id, why: "not yet" });
+        expect(reply).toMatchObject({ ok: false, diagnostics: [{ code: "ROLE_REFUSED" }] });
+        expect(selectItem(db, id)?.state).toBe("done");
+
+        const own = await spot("s1", "bug", "its own find");
+        await write(ctx("s1"), { verb: "finish", ref: own, proof: "done" });
+        expect((await write(ctx("s1"), { verb: "reopen", ref: own, why: "not yet" })).ok).toBe(true);
     });
 
     test("a paired item that nobody accepted keeps its ticket as it is", async () => {

@@ -1,0 +1,183 @@
+/**
+ * One outside tool, described once: what it reads into the work store, what shows that an item is done, its two-way half,
+ * and what it may do outside. An author writes one folder under src/work/integrations/ and one row in its table.
+ */
+import type { Fix, UnavailableCode } from "@genesiscz/utils/genesis-tools/actions/define";
+import type { z } from "zod";
+import type { Connector } from "../connectors/types";
+import type { Origin, OriginGlyph } from "../model/origin";
+import type { IntakeEntry, IntakeItemType } from "../store/decide";
+import type { TriggerKind } from "../triggers/types";
+import type { IntegrationConfig } from "./settings";
+
+/** personal: read only where the owner named the scope, and no line of it can reach a model. */
+export type PrivacyKind = "work" | "personal";
+
+/** "No grant" is never "nothing new": a source that cannot read says why, and how a person fixes it. */
+export interface Blocked {
+    kind: "blocked";
+    code: UnavailableCode | "bad-section" | "bad-settings" | "bad-cursor" | "no-scope-named" | "project-not-here";
+    reason: string;
+    fix: Fix | null;
+}
+
+export interface ReadContext<S, C> {
+    settings: S;
+    /** null on the first run, and after a change of scopes or settings. */
+    cursor: C | null;
+    /** The earliest first day of any scope. A source may skip what is older; the engine checks each thing again. */
+    from: Date;
+    /** The scopes that the owner named. A source opens the content of a thing only when its scope is one of them. */
+    named: ReadonlySet<string>;
+    limit: number;
+    signal: AbortSignal;
+}
+
+/** One meeting, message or issue. */
+export interface Thing<C, Raw> {
+    /** The source's own id of it. One thing can come twice in a run (two records of one recording); it counts once. */
+    id: string;
+    /**
+     * The cursor just after this thing. It follows the order in which this Mac received or changed the things (a file
+     * time, a row id), never the time they happened: a message that arrives late has an old time and must still be read.
+     */
+    after: C;
+    /** Where it lives; null for nowhere. The engine drops a thing whose scope the owner did not name. */
+    scope: string | null;
+    /** When it happened (ISO). The engine drops a thing from before the first day of its scope. */
+    at: string;
+    raw: Raw;
+}
+
+export type ReadResult<C, Raw> =
+    /** end: after everything the source looked at, also what it left out. null when there was nothing. */
+    { kind: "page"; things: readonly Thing<C, Raw>[]; end: C | null; more: boolean } | Blocked;
+
+/** Who said what, where and when. The engine turns it into an Origin. */
+export type Said = Omit<Origin, "key" | "label" | "glyph">;
+
+interface Fact {
+    /** The source's own id of the fact: never an id that this Mac gave to a copy. */
+    id: string;
+    /** Other ids the same fact may have been filed under (a recording that was joined later). */
+    formerly?: readonly string[];
+    said: Said;
+}
+
+/** The outside state that ends the item. finish: it proves the work (a merge). note: it only says something (a reply). */
+export interface Watch<W extends string> {
+    kind: W;
+    target: string;
+    on: string;
+    arg?: string;
+    effect: "finish" | "note";
+}
+
+/** Why a fact that could be an item is not filed. Each one is counted, and the status shows the count. */
+export type WithheldReason = "unknown-person" | "another-person" | "owner-not-known" | "no-summary" | "no-copy";
+
+export type Finding<W extends string, P extends PrivacyKind> =
+    /** This is an item: the source says so itself. */
+    | (Fact & {
+          kind: "item";
+          title: string;
+          type: IntakeItemType;
+          due?: string;
+          /** Someone else owes it: the item waits for them. */
+          waitsFor?: string;
+          watch?: [W] extends [never] ? never : Watch<W>;
+      })
+    /** It is not filed, and why. The thing comes again when it changes. */
+    | { kind: "withheld"; id: string; why: WithheldReason }
+    /** Only a judge can tell. No judge is built yet, so it is counted as "no-judge". A personal source has no such finding. */
+    | (P extends "work" ? Fact & { kind: "maybe"; text: string; before?: string } : never);
+
+export interface ReadsSpec<S, C, Raw, W extends string, P extends PrivacyKind> {
+    everyMinutes: number;
+    /** named: only the scopes that the owner named are read. any: all of it is the owner's work (assigned to him). */
+    scopes: P extends "personal" ? "named" : "named" | "any";
+    /** The cursor comes back from disk as unknown, and this schema parses it. */
+    cursor: z.ZodType<C>;
+    read(ctx: ReadContext<S, C>): Promise<ReadResult<C, Raw>>;
+    /** Pure rules over one thing. No model, no store, no clock. */
+    find(raw: Raw, settings: S): readonly Finding<W, P>[];
+}
+
+declare const APPROVED: unique symbol;
+/** An outside write that the owner's level (`approvals.<action>`) or his yes allowed. Only the actions module makes one. */
+export type Approved<A> = A & { readonly [APPROVED]: true };
+
+/** An outside write: a reply, a comment. */
+export interface OutsideAction<A> {
+    title: string;
+    payload: z.ZodType<A>;
+    /** What the ask shows: the exact text or change that goes out. */
+    describe(payload: A): string;
+    run(approved: Approved<A>, signal: AbortSignal): Promise<{ ok: true; ref: string } | { ok: false; error: string }>;
+}
+// biome-ignore lint/suspicious/noExplicitAny: an existential type; the payload is parsed before it is used
+export type AnyOutsideAction = OutsideAction<any>;
+
+/** One outside tool. A half that it does not have is left out. */
+export interface IntegrationSpec<Id extends string, S, C, Raw, W extends string, P extends PrivacyKind> {
+    /** Also the id of its connector, because the pairings of the store name the connector by it. */
+    id: Id;
+    label: string;
+    glyph: OriginGlyph;
+    /** `settings` of the integration's section. `{}` must parse: a default is a setting. A secret is a SecureRef. */
+    settings: z.ZodType<S>;
+    privacy: P;
+    reads?: ReadsSpec<NoInfer<S>, C, Raw, NoInfer<W>, NoInfer<P>>;
+    /** What shows that an item is done: trigger kinds, by the name a finding uses. Nothing arms them yet. */
+    evidence?: Readonly<Record<W, TriggerKind>>;
+    /** The two-way half. Nothing reads it from here yet; the connectors have a table of their own. */
+    connector?: Connector<unknown> & { readonly id: NoInfer<Id> };
+    /** Nothing runs them yet. */
+    actions?: Readonly<Record<string, AnyOutsideAction>>;
+}
+
+/** How many, by reason: withheld, not named, too old, read by no judge. Counted, never silent. */
+export type Counts = Record<string, number>;
+
+export interface Page {
+    kind: "page";
+    entries: readonly IntakeEntry[];
+    /** null: nothing was read, so the cursor stays. */
+    cursor: unknown;
+    more: boolean;
+}
+
+/** What one run has seen, over all its pages: each thing and each fact counts once. */
+export interface RunTally {
+    read: number;
+    counts: Counts;
+    /** The scopes that nobody named, so the owner can pick one. */
+    unnamed: Set<string>;
+    seen: Set<string>;
+}
+
+export interface PageInput {
+    config: IntegrationConfig;
+    cursor: unknown;
+    /** intakeRun --since: this day in place of the first day of every scope. */
+    since: string | null;
+    limit: number;
+    signal: AbortSignal;
+    tally: RunTally;
+}
+
+/** What the engine, the doors and the derived tables see: no type parameter of a source. */
+export interface Integration<Id extends string = string> {
+    readonly id: Id;
+    readonly label: string;
+    readonly privacy: PrivacyKind;
+    /** The problem of these settings in words, or null. */
+    settingsProblem(settings: unknown): string | null;
+    readonly evidence: Readonly<Record<string, TriggerKind>>;
+    readonly connector: Connector<unknown> | null;
+    readonly actions: Readonly<Record<string, AnyOutsideAction>>;
+    readonly reads: {
+        everyMinutes: number;
+        page(input: PageInput, isLocal: (project: string) => boolean): Promise<Page | Blocked>;
+    } | null;
+}

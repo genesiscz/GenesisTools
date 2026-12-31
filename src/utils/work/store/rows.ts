@@ -5,6 +5,7 @@ import type { Change, ChangeKind, ChangeOrigin, ContextStamp } from "../model/ch
 import type { Actor, Claim, Item, ItemFields, ItemId, Pointer, Reference, WorkerStamp } from "../model/item";
 import { asItemId } from "../model/item";
 import type { ItemState, ItemType, RefKind, Severity } from "../model/vocab";
+import { ORIGIN_KEY_SQL } from "./schema";
 
 export interface ItemRow {
     id: string;
@@ -142,6 +143,27 @@ const CHANGE_COLUMNS = "seq, ts, item, actor, kind, payload, origin, request, st
 export function selectItem(db: Database, id: string): Item | null {
     const row = db.query<ItemRow, [string]>("SELECT * FROM items WHERE id = ?").get(id);
     return row === null ? null : rowToItem(row);
+}
+
+/**
+ * Did somebody take the item up, and nobody took that back? The journal says it: the item moved into a state of open work
+ * after it was last spotted. The state cannot say it, because a finish takes a spotted item to done or fixed in one move.
+ */
+export function selectAccepted(db: Database, item: string): boolean {
+    const last = db
+        .query<{ state: string }, [string]>(
+            `SELECT json_extract(payload, '$.to') AS state FROM changes
+             WHERE item = ? AND kind = 'moved'
+             AND json_extract(payload, '$.to') IN ('spotted', 'open', 'active', 'reopened') ORDER BY seq DESC LIMIT 1`
+        )
+        .get(item);
+    return last !== null && last.state !== "spotted";
+}
+
+/** The item with this origin key, through the unique index. */
+export function selectItemOfOrigin(db: Database, key: string): ItemId | null {
+    const row = db.query<{ id: string }, [string]>(`SELECT id FROM items WHERE ${ORIGIN_KEY_SQL} = ?`).get(key);
+    return row === null ? null : asItemId(row.id);
 }
 
 export function journalHead(db: Database): number {
