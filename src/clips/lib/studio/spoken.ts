@@ -1,4 +1,4 @@
-import { plainWords } from "@genesiscz/utils/ai/cues/read";
+import { openingCues, plainWords, readCues } from "@genesiscz/utils/ai/cues/read";
 import { hashOf } from "@genesiscz/utils/ai/media/order";
 import type { SpokenWord } from "@genesiscz/utils/ai/types";
 import { spelled } from "./spelling";
@@ -11,10 +11,36 @@ export const voiceText = ({ say, sayAs }: Said) => sayAs ?? say;
 /** The words that somebody hears. A cue is none of them. */
 export const spokenForm = (scene: Said) => plainWords(voiceText(scene));
 
-/** Cues that somebody wrote into the captions go to the voice, so nobody reads "[whisper]" in a video. */
+/**
+ * Cues that somebody wrote into the captions go to the voice, so nobody reads "[whisper]" in a video. When the voice has
+ * words of its own, they get the cues that the captions begin with. The place of a later one is known to the writer only.
+ */
 export function withCuesApart<Scene extends Said>(scene: Scene): Scene {
     const say = plainWords(scene.say);
-    return say === scene.say ? scene : { ...scene, say, sayAs: scene.sayAs ?? scene.say };
+
+    if (say === scene.say) {
+        return scene;
+    }
+
+    if (!scene.sayAs) {
+        return { ...scene, say, sayAs: scene.say };
+    }
+
+    const { cues } = readCues(scene.sayAs);
+
+    if (readCues(scene.say).cues.every((cue) => cues.includes(cue))) {
+        return { ...scene, say };
+    }
+
+    const opening = openingCues(scene.say);
+
+    if (!readCues(scene.say.slice(opening.length)).isPlain) {
+        throw new Error(
+            `"${scene.say}" has a cue behind its first word, and its voice has words of its own in sayAs. Write the cue there, at its place`
+        );
+    }
+
+    return { ...scene, say, sayAs: `${opening.trim()} ${scene.sayAs}` };
 }
 
 /** The name of the words that a recording speaks. */

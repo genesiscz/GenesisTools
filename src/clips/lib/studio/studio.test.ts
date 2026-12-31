@@ -26,7 +26,7 @@ import { scriptKey } from "./script-key";
 import { panSideOf } from "./shots";
 import { voicedStretch } from "./sound";
 import { addFact, addSource, siteOf } from "./sources";
-import { captionWords, unspoken, voiceNeed, wordStarts, wordsKey } from "./spoken";
+import { captionWords, unspoken, voiceNeed, withCuesApart, wordStarts, wordsKey } from "./spoken";
 import { newVideo, readVideo, StaleRevision, studioDir } from "./store";
 import { fakeDoor, PAGE_ONE, PAGE_TWO, sentence, VOICE_ROW, videoWith, yesTo } from "./test-video";
 import type { Fact, See, StudioScene, StudioVideo } from "./types";
@@ -496,6 +496,15 @@ describe("what a video needs", () => {
         const { verdict: _verdict, ...scene } = sentence("s1", "[sad] One cloud.");
         await setScript({ videoId: id, revision, change: { scenes: [scene] } });
         expect(readVideo(id).scenes[0]).toMatchObject({ say: "One cloud.", sayAs: "[sad] One cloud." });
+
+        // The voice has words of its own: they get the cue that the captions begin with, and no other one is lost in silence.
+        const own = { say: "[whisper] It weighs 500 t.", sayAs: "It weighs five hundred tonnes." };
+        expect(withCuesApart(own)).toEqual({
+            say: "It weighs 500 t.",
+            sayAs: "[whisper] It weighs five hundred tonnes.",
+        });
+        expect(withCuesApart({ ...own, sayAs: "It [whisper] weighs much." }).sayAs).toBe("It [whisper] weighs much.");
+        expect(() => withCuesApart({ ...own, say: "It weighs [pause] 500 t." })).toThrow("Write the cue there");
     });
 
     test("a paid picture waits for a yes to the sentence, and a movement for its picture", () => {
