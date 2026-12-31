@@ -31,7 +31,7 @@ const TRY_AGAIN = "Try again when it is back.";
  * reached says what it lost itself ("Not saved", "Not read"); a plain sentence (a check of the form) stays as it is.
  * `typed` is false where nothing was typed (a drag, a button, a pick): the words then promise no kept text (Y-04).
  */
-export function failureWords(error: unknown, verb: "saved" | "read" = "saved", typed = true): string {
+export function failureWords(error: unknown, verb: "saved" | "read" | "sent" = "saved", typed = true): string {
     if (!(error instanceof Error)) {
         return String(error);
     }
@@ -367,7 +367,7 @@ export function InlineError({
 }: {
     error: unknown;
     onRetry?: () => void;
-    verb?: "saved" | "read";
+    verb?: "saved" | "read" | "sent";
     /** False under a control with nothing typed (a verb button): the line does not promise to keep words. */
     typed?: boolean;
     className?: string;

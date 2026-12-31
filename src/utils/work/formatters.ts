@@ -25,6 +25,9 @@ import type {
     IntegrationsResult,
     IntegrationUseResult,
     LastRead,
+    OutboxResult,
+    OutboxRow,
+    ReplyResult,
 } from "./integrations/shapes";
 import type { CloseCheck, Item, OutsideBlocker, WaitingFor, WaitingRow } from "./model/item";
 import { OUTSIDE_HEAD, OUTSIDE_TEXT, originText, outsideText, type RowOrigin } from "./model/origin";
@@ -189,12 +192,18 @@ function integrationText(row: IntegrationRow): string[] {
     return [
         `${row.id}  ${row.enabled ? "on" : "off"}  ${row.project === null ? "not set up" : `items go to ${row.project}`}`,
         ...(scopes.length > 0 ? [`  may read: ${scopes.map(escapeTerminalControls).join(", ")}`] : []),
+        ...(row.actions.length > 0
+            ? [`  may send: ${row.actions.map(({ id, level }) => `${id} (${level})`).join(", ")}`]
+            : []),
         ...(row.lastRun === null ? [] : [`  last run ${minuteOf(row.lastRun)}  ${row.outcome ?? ""}`]),
         ...(row.problem === null ? [] : [`  problem: ${escapeTerminalControls(row.problem)}`]),
         ...(row.since === null ? [] : [`  still reads what is there since ${row.since}`]),
         ...(row.lastRead === null ? [] : readText(row.lastRead)),
     ];
 }
+
+const outLine = ({ item, place, state, note, ts }: OutboxRow) =>
+    `${minuteOf(ts)}  ${state}  ${item} → ${escapeTerminalControls(place)}${note === null ? "" : `  ${escapeTerminalControls(note)}`}`;
 
 function intakeText({ reports, dryRun }: IntakeRunResult): string[] {
     return reports.flatMap((report) => [
@@ -1040,6 +1049,18 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         }),
         integrationUse: defineFormatter<IntegrationUseResult>({
             text: ({ integration, file }) => [...integrationText(integration), `  saved in ${file}`],
+        }),
+        reply: defineFormatter<ReplyResult>({
+            text: ({ text, out, dryRun }) =>
+                dryRun || out === null
+                    ? ["would go out:", ...text.split("\n").map((line) => `> ${escapeTerminalControls(line)}`)]
+                    : [outLine(out)],
+        }),
+        outbox: defineFormatter<OutboxResult>({
+            text: ({ rows }) => (rows.length === 0 ? ["nothing went out, and nothing waits"] : rows.map(outLine)),
+        }),
+        outboxRun: defineFormatter<OutboxResult>({
+            text: ({ rows }) => (rows.length === 0 ? ["nothing to send"] : rows.map(outLine)),
         }),
         intakeRun: defineFormatter<IntakeRunResult>({ text: intakeText }),
         intakeInstall: defineFormatter<TriggersTaskView>({

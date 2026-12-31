@@ -113,6 +113,20 @@ export const requestOutcomeSchema = z.object({
 export type RequestOutcome = z.infer<typeof requestOutcomeSchema>;
 export const requestConfigSchema = z.object({ delivery: deliverySchema.default(Delivery.askNow) });
 
+/**
+ * The person pressed the confirm button of a surface that showed the request itself. Opening its notification, or marking
+ * it handled in a list, shows nothing of what it asks, so neither is a yes.
+ */
+export function answeredInWindow(outcome: RequestOutcome): boolean {
+    return (
+        outcome.status === "done" &&
+        (outcome.via === "app-window" ||
+            outcome.via === "system-dialog" ||
+            outcome.via === "terminal" ||
+            outcome.via === "native")
+    );
+}
+
 /** What an app window's answer needs besides the window itself: starting the app, and sending the answer back. */
 export const WINDOW_REPLY_RESERVE_MS = 5_000;
 

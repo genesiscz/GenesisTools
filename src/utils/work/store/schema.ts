@@ -401,4 +401,25 @@ export const WORK_MIGRATIONS: Migration[] = [
             db.run("CREATE INDEX routine_runs_last ON routine_runs (routine, ts)");
         },
     },
+    {
+        id: "2027-01-work-outbox",
+        description: "outbox: one row for each text that goes outside, so one yes is one send",
+        apply(db) {
+            // Run state of this Mac, like intake_state: not journaled. The text leaves the row when it is sent.
+            db.run(`CREATE TABLE outbox (
+                id TEXT PRIMARY KEY,
+                integration TEXT NOT NULL,
+                action TEXT NOT NULL,
+                item TEXT NOT NULL,
+                place TEXT NOT NULL,
+                payload TEXT,
+                state TEXT NOT NULL,
+                asks INTEGER NOT NULL,
+                note TEXT,
+                ts TEXT NOT NULL
+            )`);
+            db.run("CREATE INDEX outbox_item ON outbox (item, ts)");
+            db.run("CREATE INDEX outbox_asked ON outbox (ts) WHERE state = 'asked'");
+        },
+    },
 ];

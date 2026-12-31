@@ -6,7 +6,14 @@ import { defineApi, defineMethod } from "@genesiscz/utils/api-descriptor";
 import { workTemplatesCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { z } from "zod";
 import { PAIRING_STATES, SYNCED_FACTS } from "./connectors/types";
-import { intakeRunResultSchema, integrationsResultSchema, integrationUseResultSchema } from "./integrations/shapes";
+import {
+    APPROVAL_LEVELS,
+    intakeRunResultSchema,
+    integrationsResultSchema,
+    integrationUseResultSchema,
+    outboxResultSchema,
+    replyResultSchema,
+} from "./integrations/shapes";
 import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES, WAIT_KINDS } from "./model/vocab";
 import { ACCESS_LEVELS } from "./people/types";
 import {
@@ -1088,11 +1095,43 @@ export const workMethods = {
                 .record(z.string(), z.unknown())
                 .optional()
                 .describe("its own settings, as JSON, laid over the ones that are there"),
+            approvals: z
+                .record(z.string(), z.enum(APPROVAL_LEVELS))
+                .optional()
+                .describe('what it may send outside, as JSON: {"comment": "ask"}. allow: at once, off: never'),
         }),
         result: integrationUseResultSchema,
         resultName: `${reply}, data: { integration, file }`,
         effect: "reversible",
         doc: "Set one integration up: turn it on or off, name the project of its items, name what it may read, or change its settings. It writes one section of integrations.json. A new scope is read from 14 days back, and an integration that is turned on again starts at most 14 days back. Ask the owner which places may be read before you name one.",
+    }),
+    reply: defineMethod({
+        name: "reply",
+        params: z.object({
+            ref,
+            text: z.string().min(1).describe("what the comment says, word for word"),
+        }),
+        result: replyResultSchema,
+        resultName: `${reply}, data: { dryRun, text, out: { id, integration, action, item, place, state, note, ts } | null }`,
+        effect: "destructive",
+        reaches: ["user"],
+        doc: "Send a comment to the outside page that an item came from (GitHub, GitLab, Azure DevOps). Other people read it, and it cannot be taken back here. For an agent a window asks the owner first and shows the exact text; it goes out after his yes. The same text for the same item goes out once.",
+    }),
+    outbox: defineMethod({
+        name: "outbox",
+        params: z.object({ ref: ref.optional() }),
+        result: outboxResultSchema,
+        resultName: `${reply}, data: { rows: { id, integration, action, item, place, state, note, ts }[] }`,
+        effect: "read",
+        doc: "What went out or waits for the owner's yes, the newest first, without the texts. A row in sending with no address: nobody knows whether it arrived.",
+    }),
+    outboxRun: defineMethod({
+        name: "outboxRun",
+        params: z.object({}),
+        result: outboxResultSchema,
+        resultName: `${reply}, data: { rows: { id, integration, action, item, place, state, note, ts }[] }`,
+        effect: "destructive",
+        doc: "Send now what the owner said yes to, and close what he refused or left for a week. The window of his answer starts it, and each intakeRun does it too. --dry-run shows what waits.",
     }),
     intakeRun: defineMethod({
         name: "intakeRun",
@@ -1495,6 +1534,8 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     unpair: ["ref", "connector"],
     pull: ["connector", "keys"],
     integrationUse: ["integration"],
+    reply: ["ref", "text"],
+    outbox: ["ref"],
     routineSet: ["routine"],
     tagSet: ["name"],
     uiGet: ["keys"],

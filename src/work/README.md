@@ -514,7 +514,7 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
 - **GitHub, GitLab and Azure DevOps** (`github`, `gitlab`, `azure-devops`) read what stands open under your login: a
   review that waits for you, and an issue, merge request or work item that is assigned to you. Your own pull requests are
   left out. You name the repositories or projects, and a dry run lists the ones that have something. They read with the
-  sign-in of `gh`, `glab` and `az`, and they only read: an accept changes nothing outside. What did not change since the
+  sign-in of `gh`, `glab` and `az`, and an accept changes nothing outside. What did not change since the
   first day (14 days back) is not filed; `--since` goes back further. A review that is asked for again on the same
   request makes no second item. Azure DevOps needs the path of its config file:
   `--settings '{"config":"~/shop/.claude/azure/config.json"}'`. For `github`, `{"teams":true}` adds the reviews that a team
@@ -528,13 +528,21 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   mail, but the subject and the sender stand in the item, so an agent that reads your list reads them.
   `--settings '{"subjects":false}'` leaves the subject out, `{"days":3}` waits longer, and `{"me":["alias@example.com"]}` names
   an address that no account has. It needs Full Disk Access for GenesisTools.app.
+- **An answer goes out only after a yes.** `tools work reply <ref> "<text>"` sends a comment to the page that an item came
+  from, in GitHub, GitLab or Azure DevOps. What you type yourself goes at once. For an agent a window shows you the exact
+  text and the place, and the text goes out after your "Send it"; a yes counts for that text only. The same text for the
+  same item goes out once. A question with no answer for 7 days is taken back. `tools work outbox` lists what waits and
+  what went out. The state `sending` with a reason means that nobody knows whether it arrived: look at the page, because
+  nothing sends it a second time. The text leaves the store when it is sent.
+  `tools work integration-use github --approvals '{"comment":"allow"}'` lets an agent send without the window, `"off"`
+  sends nothing for anybody, and without a level it is `"ask"`. A sandbox home sends nothing.
 - **Done by itself.** An item from GitHub, GitLab or Azure DevOps ends when the event happens outside: you gave the review (or nobody waits for
   it any more), the request was merged or closed, the issue or work item was closed. The proof says
   "auto: acme/web#12 was merged" with its link, and the button Undo beside it opens the item again; the event does not end
   it a second time. An item with a close check waits for you as `fixed`. The task `work-triggers` must run
   (`tools work triggers-install`). A person arms the same with `tools work trigger <ref> <target> --effect finish`.
 - **Files.** The setup is one section for each integration in `~/.genesis-tools/work/integrations.json`. The saved
-  position and the counts of the last read are in the table `intake_state`.
+  position and the counts of the last read are in the table `intake_state`, and what goes out is in the table `outbox`.
 - **A new integration** is a folder in `src/work/integrations/` with one `defineIntegration({ … })` and one row in its
   `index.ts`. The types say what it must answer (`src/utils/work/integrations/types.ts`).
 - **What nobody judged for a week** stands in triage in a group of its own, "Found, not touched for a week", so one

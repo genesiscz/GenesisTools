@@ -6,12 +6,12 @@ import { InlineError, ReadError } from "@app/work/ui/components/Failure";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { DaemonTask, type DaemonTaskText } from "@app/work/ui/features/settings/DaemonTask";
 import { guessProject, integrationWords, namesToChoose, withScope } from "@app/work/ui/features/settings/outside-model";
-import { CONTROL_CLASS, Setting } from "@app/work/ui/features/settings/parts";
+import { Choice, CONTROL_CLASS, Setting } from "@app/work/ui/features/settings/parts";
 import { workQuery, writeWork } from "@app/work/ui/lib/hooks";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { Switch } from "@genesiscz/utils/ui/components/switch";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
-import type { IntakeRunResult, IntegrationRow } from "@genesiscz/utils/work/integrations/shapes";
+import { APPROVAL_LEVELS, type IntakeRunResult, type IntegrationRow } from "@genesiscz/utils/work/integrations/shapes";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 const TASK: DaemonTaskText = {
@@ -60,7 +60,11 @@ interface Change {
     enabled?: boolean;
     project?: string;
     scopes?: Record<string, string>;
+    approvals?: Record<string, IntegrationRow["actions"][number]["level"]>;
 }
+
+/** "off" holds for the owner's own comments too, so the words name who sends. */
+const LEVELS = { allow: "Agents send at once", ask: "Agents ask me first", off: "Nobody sends" };
 
 function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: readonly string[] }) {
     const client = useQueryClient();
@@ -146,6 +150,21 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
                         ))}
                     </ul>
                 )}
+                {row.project !== null &&
+                    row.actions.map(({ id, level }) => (
+                        <div key={id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem]">
+                            <span className="min-w-0 flex-1">
+                                A {id} to {row.label}
+                            </span>
+                            <Choice
+                                label={`Who sends a ${id} to ${row.label}`}
+                                list={APPROVAL_LEVELS}
+                                labels={LEVELS}
+                                value={level}
+                                onChange={(next) => change.mutate({ approvals: { [id]: next } })}
+                            />
+                        </div>
+                    ))}
                 {look.data !== undefined && <LookResult report={look.data} />}
                 <InlineError error={change.error ?? look.error} typed={false} />
             </div>

@@ -44,8 +44,23 @@ import {
 import { originFor, type Pairing } from "./connectors/types";
 import { type ContextReport, stampOf } from "./context";
 import { type About, aboutOf, type HostFacts, MAC_HOST_FACTS, refusalOf } from "./hosting/needs";
-import { intakeInstall, intakeRun, intakeUninstall, integrations, integrationUse } from "./integrations/doors";
-import type { IntakeRunResult, IntegrationsResult, IntegrationUseResult } from "./integrations/shapes";
+import {
+    intakeInstall,
+    intakeRun,
+    intakeUninstall,
+    integrations,
+    integrationUse,
+    outbox,
+    outboxRun,
+    replyOutside,
+} from "./integrations/doors";
+import type {
+    IntakeRunResult,
+    IntegrationsResult,
+    IntegrationUseResult,
+    OutboxResult,
+    ReplyResult,
+} from "./integrations/shapes";
 import { legacySessionTodoItem, SESSION_TODO_POINTER, type SessionTodoRow } from "./legacy/session-todos";
 import { identityOf } from "./model/identity";
 import { type Actor, type Item, type ItemPlan, waitingRowOf } from "./model/item";
@@ -314,6 +329,9 @@ export interface WorkResults {
     triggersUninstall: TriggerTaskRemoval & { installed: boolean };
     integrations: IntegrationsResult;
     integrationUse: IntegrationUseResult;
+    reply: ReplyResult;
+    outbox: OutboxResult;
+    outboxRun: OutboxResult;
     intakeRun: IntakeRunResult;
     intakeInstall: TriggerTask & { installed: boolean };
     intakeUninstall: TriggerTaskRemoval & { installed: boolean };
@@ -2459,6 +2477,9 @@ export const workHandlers: WorkHandlers = {
 
     integrations: (_p, session) => integrations(intakeAsk(session)),
     integrationUse: (p, session) => integrationUse(p, intakeAsk(session)),
+    reply: (p, session) => replyOutside(p, intakeAsk(session)),
+    outbox: (p, session) => outbox(p, intakeAsk(session)),
+    outboxRun: (_p, session) => outboxRun(intakeAsk(session)),
     intakeRun: (p, session) => intakeRun(p, intakeAsk(session)),
     intakeInstall: (_p, session) => intakeInstall(intakeAsk(session)),
     intakeUninstall: (_p, session) => intakeUninstall(intakeAsk(session)),
@@ -2885,6 +2906,14 @@ export const workHandlers: WorkHandlers = {
 
     async batch(p, session) {
         const replies: Reply<unknown>[] = [];
+        const forGood = p.calls.find(
+            ({ method }) => isMethod(method) && workMethods[method].effect === "destructive"
+        )?.method;
+
+        if (forGood !== undefined) {
+            const message = `${forGood} cannot be undone, so it is a call of its own; nothing of this batch ran.`;
+            return failReply("batch", [errorDiagnostic("NOT_IN_A_BATCH", message, "calls")]);
+        }
 
         for (const [index, call] of p.calls.entries()) {
             const resolved = resolveBatchRefs(call.params, replies);

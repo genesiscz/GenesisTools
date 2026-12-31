@@ -1,6 +1,7 @@
 /** GitHub: a pull request that waits for the owner's review, and an issue or pull request that is assigned to him. */
 import type { GitHubReads } from "@app/github/lib/my-work";
 import { assignedCursor, assignedPage, findAssigned } from "@genesiscz/utils/work/integrations/assigned";
+import { commentAction, NotSent, type OutsideComment } from "@genesiscz/utils/work/integrations/comment";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
@@ -15,6 +16,7 @@ const settingsSchema = z.strictObject({
 /** The GitHub tool loads on the first read only: every `tools work` command imports this file. */
 const github = () => import("@app/github/lib/my-work");
 const ownReads = async () => (await github()).gitHubReads();
+const ownClient = async () => (await import("@genesiscz/utils/github/octokit")).getOctokitForWrite();
 
 const noLogin = (reason: string) =>
     ({
@@ -24,9 +26,36 @@ const noLogin = (reason: string) =>
         fix: { command: "gh auth login", sentence: "Sign in to GitHub on this Mac." },
     }) as const;
 
+const PAGE = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/(?:issues|pull)\/(\d+)(?:[/?#].*)?$/i;
+
+/** A pull request takes its comments as an issue does. */
+async function postComment(
+    { page, text }: OutsideComment,
+    { client, signal }: { client: typeof ownClient; signal: AbortSignal }
+): Promise<string> {
+    const at = PAGE.exec(page);
+
+    if (at === null) {
+        throw new NotSent(`${page} is no issue or pull request of github.com.`);
+    }
+
+    const [, owner, repo, number] = at;
+    const octokit = await client();
+    const { data } = await octokit.rest.issues.createComment({
+        owner,
+        repo,
+        issue_number: Number(number),
+        body: text,
+        // retries: 0, because a second try after a lost answer is a second comment.
+        request: { signal, retries: 0 },
+    });
+    return data.html_url;
+}
+
 export function githubIntegration(
     connect: () => Promise<GitHubReads | null> = ownReads,
-    now = () => new Date()
+    now = () => new Date(),
+    client = ownClient
 ): Integration<"github"> {
     return defineIntegration({
         id: "github",
@@ -35,6 +64,7 @@ export function githubIntegration(
         privacy: "work",
         settings: settingsSchema,
         evidence: { request: githubPrKind(), issue: githubIssueKind() },
+        actions: { comment: commentAction((comment, { signal }) => postComment(comment, { client, signal })) },
         reads: {
             everyMinutes: 10,
             // Named, although it is his work: else each open-source project that asks him becomes an item.

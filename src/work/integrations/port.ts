@@ -8,6 +8,7 @@ import type { TriggerTask } from "@genesiscz/utils/work/triggers/types";
 import { routeOf } from "../doors/route";
 import { LOCAL_STORE, loadStores } from "../lib/stores";
 import { INTEGRATIONS } from "./index";
+import { outboxPerson } from "./person";
 
 export const INTAKE_TASK_NAME = "work-intake";
 
@@ -21,6 +22,7 @@ const TASK: TriggerTask = {
 export function integrationPort(): IntegrationPort {
     return {
         table: () => Object.values(INTEGRATIONS),
+        person: () => outboxPerson(),
         document: () => integrationsDocument(),
         isLocal(project) {
             const loaded = loadStores();

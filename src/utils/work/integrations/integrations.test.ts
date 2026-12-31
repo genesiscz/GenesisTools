@@ -621,6 +621,7 @@ describe("through the methods", () => {
         const integrationsPort = {
             table: () => [source],
             document: () => integrationsDocument(path),
+            person: () => null,
             isLocal: () => true,
             scheduled: async () => true,
             install: () => Promise.reject(new Error("not used")),

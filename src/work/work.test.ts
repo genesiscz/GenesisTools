@@ -327,11 +327,17 @@ describe("doors", () => {
             "work_myGet",
             // How a path of this Mac opens from a link (ADR 0061): a read and so its own tool.
             "work_openers",
+            // What went out or waits for a yes: a read and so its own tool.
+            "work_outbox",
+            // It sends what the owner said yes to, and that cannot be undone: a tool of its own.
+            "work_outboxRun",
             "work_outline",
             "work_outside",
             "work_people",
             "work_projects",
             "work_reopen",
+            // It sends a comment outside, and that cannot be undone: a tool of its own.
+            "work_reply",
             // What is told to the owner and when: a read and so its own tool.
             "work_routines",
             // Round 4 (point 12): the sessions by name, a read and so its own tool.
@@ -957,6 +963,16 @@ describe("batch call shape", () => {
         const reply = await callWork("batch", { calls }, liveSession(true));
         expect(reply.ok).toBe(false);
         expect(reply.diagnostics.map((d) => d.code)).toContain("BATCH_STOPPED");
+    });
+
+    test("a call that cannot be undone is refused before the first call runs", async () => {
+        const calls = [
+            { method: "add", params: { title: "first" } },
+            { method: "reply", params: { ref: "$1", text: "hello" } },
+        ];
+        const reply = await callWork("batch", { calls }, liveSession(false));
+        expect(reply).toMatchObject({ ok: false, diagnostics: [{ code: "NOT_IN_A_BATCH" }] });
+        expect(listItems(db, {})).toMatchObject({ ok: true, rows: [] });
     });
 
     test('a "$n" ref names the item an earlier call made, so one batch builds three levels', async () => {

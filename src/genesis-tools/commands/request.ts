@@ -19,6 +19,7 @@ import {
 import { logger, out } from "@genesiscz/utils/logger";
 import type { RpcSocketClient } from "@genesiscz/utils/rpc/socket-client";
 import { refuseHostEffectInTest } from "@genesiscz/utils/test-process";
+import { OUTBOX_REQUEST } from "@genesiscz/utils/work/integrations/outbox-request";
 import { type Command, Option } from "commander";
 
 /** The service shows the request and records the person's answer itself; a click on its notification takes focus. */
@@ -34,6 +35,12 @@ async function showRequestWindow(
             { timeoutMs: serviceActionClientTimeoutMs(person.actions.showWindow.timeoutMs) }
         )
     );
+    // A yes sends its text at once. Without this the next pass of the intake sends it.
+    if (request.id.startsWith(OUTBOX_REQUEST) && (result.status === "done" || result.status === "declined")) {
+        refuseHostEffectInTest("outbox run", "Answer the request in the journal in tests.");
+        spawnToolDetached(["work", "outbox-run"], { reparent: true });
+    }
+
     // Only the presenter of this fresh click follows through. Reading or opening an old receipt has no effects.
     if (
         request.id.startsWith("relayed:") &&

@@ -40,7 +40,7 @@ export interface WorkPorts {
     connectors?: ConnectorPort;
     /** The trigger kinds; a door without them answers trigger, untrigger, triggers and triggersRun with TRIGGERS_MISSING. */
     triggers?: TriggerPort;
-    /** The integrations; a door without them answers their five methods with INTEGRATIONS_MISSING. */
+    /** The integrations; a door without them answers their methods with INTEGRATIONS_MISSING. */
     integrations?: IntegrationPort;
     /** The routines; a door without them answers their five methods with ROUTINES_MISSING. */
     routines?: RoutinePort;

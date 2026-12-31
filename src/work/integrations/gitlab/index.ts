@@ -1,7 +1,8 @@
 /** GitLab: a merge request that waits for the owner's review, and an issue or merge request that is assigned to him. */
-import { type GitLabApi, hostnameOf } from "@genesiscz/utils/gitlab/client";
+import { type GitLabApi, hostnameOf, projectBase, restWrite } from "@genesiscz/utils/gitlab/client";
 import { HttpError } from "@genesiscz/utils/gitlab/http";
 import { assignedCursor, assignedPage, findAssigned, noAnswer } from "@genesiscz/utils/work/integrations/assigned";
+import { commentAction, NotSent, type OutsideComment } from "@genesiscz/utils/work/integrations/comment";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
@@ -27,6 +28,25 @@ const noLogin = (reason: string, hostname?: string) =>
         },
     }) as const;
 
+const PAGE = /^(https?:\/\/[^/]+)\/(.+?)\/-\/(merge_requests|issues)\/(\d+)(?:[/?#].*)?$/i;
+
+/** The token is the one that this Mac has for the host of the page. `restWrite` sends a POST once. */
+async function postComment({ page, text }: OutsideComment, connect: typeof ownApi): Promise<string> {
+    const at = PAGE.exec(page);
+
+    if (at === null) {
+        throw new NotSent(`${page} is no issue or merge request of GitLab.`);
+    }
+
+    const [, host, project, kind, iid] = at;
+    const api = await connect(host).catch((error: unknown) => {
+        throw new NotSent(error instanceof Error ? error.message.split("\n")[0] : String(error));
+    });
+    const path = `${projectBase({ ...api, project: decodeURIComponent(project) })}/${kind.toLowerCase()}/${iid}/notes`;
+    const note = await restWrite<{ id: number }>(api, { method: "POST", path, body: { body: text } });
+    return `${page.replace(/[?#].*$/, "")}#note_${note.id}`;
+}
+
 export function gitlabIntegration(connect: (host?: string) => Promise<GitLabApi> = ownApi): Integration<"gitlab"> {
     return defineIntegration({
         id: "gitlab",
@@ -35,6 +55,7 @@ export function gitlabIntegration(connect: (host?: string) => Promise<GitLabApi>
         privacy: "work",
         settings: settingsSchema,
         evidence: { request: gitlabMrKind(), issue: gitlabIssueKind() },
+        actions: { comment: commentAction((comment) => postComment(comment, connect)) },
         reads: {
             everyMinutes: 10,
             scopes: "named",

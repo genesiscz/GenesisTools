@@ -10,6 +10,7 @@ import { ORIGIN_QUOTE_MAX, originSchema } from "../model/origin";
 import type { IntakeEntry } from "../store/decide";
 import type { TriggerKind } from "../triggers/types";
 import type {
+    AnyOutsideAction,
     Blocked,
     Integration,
     IntegrationSpec,
@@ -57,7 +58,16 @@ export function defineIntegration<
         },
         evidence: spec.evidence ?? {},
         connector: spec.connector ?? null,
-        actions: spec.actions ?? {},
+        actions: Object.fromEntries(
+            Object.entries(spec.actions ?? {}).map(([id, action]) => [
+                id,
+                {
+                    ...action,
+                    run: (approved, { settings, signal }) =>
+                        action.run(approved, { settings: spec.settings.parse(settings), signal }),
+                } satisfies AnyOutsideAction,
+            ])
+        ),
         reads: reads
             ? {
                   everyMinutes: reads.everyMinutes,

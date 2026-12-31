@@ -442,6 +442,7 @@ export function registerWorkCommands(program: Command): void {
     commands.get("triggersInstall")?.alias("triggers-install");
     commands.get("triggersUninstall")?.alias("triggers-uninstall");
     commands.get("integrationUse")?.alias("integration-use");
+    commands.get("outboxRun")?.alias("outbox-run");
     commands.get("intakeRun")?.alias("intake-run");
     commands.get("intakeInstall")?.alias("intake-install");
     commands.get("intakeUninstall")?.alias("intake-uninstall");

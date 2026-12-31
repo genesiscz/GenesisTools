@@ -1,4 +1,4 @@
-/** The five methods of the integrations: what each door calls, and what it answers. */
+/** The methods of the integrations and of the outbox: what each door calls, and what it answers. */
 import { randomUUID } from "node:crypto";
 import { errorMessage } from "@genesiscz/utils/error-message";
 import { workIntakeInstallCommand, workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
@@ -16,6 +16,18 @@ import { type WorkContext, write } from "../service";
 import { itemOfEntry } from "../store/decide";
 import { sqlView } from "../store/view";
 import type { TriggerTask, TriggerTaskRemoval } from "../triggers/types";
+import { COMMENT } from "./comment";
+import {
+    checkOut,
+    type OutboxCall,
+    type OutboxDeps,
+    type OutboxPerson,
+    type OutboxRefusal,
+    outboxRows,
+    type Refused,
+    runOutbox,
+    sendOut,
+} from "./outbox";
 import { type IntakeReport, intakeActor, runIntake } from "./run";
 import { configOf, type IntegrationChange, type IntegrationsFile, type ReadConfig, withChange } from "./settings";
 import type {
@@ -24,6 +36,9 @@ import type {
     IntegrationRow,
     IntegrationsResult,
     IntegrationUseResult,
+    OutboxResult,
+    OutboxRow,
+    ReplyResult,
 } from "./shapes";
 import { intakeStore } from "./state";
 import type { Integration } from "./types";
@@ -32,6 +47,8 @@ import type { Integration } from "./types";
 export interface IntegrationPort {
     table(): readonly Integration[];
     document(): JsonDocument<IntegrationsFile>;
+    /** Who says yes to a text that goes out; null in a sandbox home, which sends nothing. */
+    person(): OutboxPerson | null;
     /** False for a project whose items are on a server store. */
     isLocal(project: string): boolean;
     /** The daemon task "work-intake" is registered; null when the daemon config cannot be read. */
@@ -44,6 +61,7 @@ export interface IntegrationPort {
 const PAGES = 40;
 const PAGE_SIZE = 25;
 const RUN_LIMIT_MS = 90_000;
+const SEND_LIMIT_MS = 30_000;
 
 interface Ask {
     ctx: WorkContext;
@@ -93,6 +111,11 @@ function rowOf(
         from: config?.from ?? null,
         scopes: config?.scopes ?? {},
         settings: config?.settings ?? {},
+        actions: Object.entries(integration.actions).map(([id, { title }]) => ({
+            id,
+            title,
+            level: config?.approvals[id] ?? "ask",
+        })),
         lastRun: state.lastRun?.toISOString() ?? null,
         outcome: state.outcome,
         problem: problem ?? state.problem,
@@ -199,7 +222,20 @@ export async function integrationUse(
         }
 
         const wrong = integration.settingsProblem(changed.settings);
-        return wrong === null ? { changed } : refuse("BAD_SETTINGS", wrong, "settings");
+
+        if (wrong !== null) {
+            return refuse("BAD_SETTINGS", wrong, "settings");
+        }
+
+        const actions = Object.keys(integration.actions);
+        const strange = Object.keys(change.approvals ?? {}).filter((action) => !actions.includes(action));
+        return strange.length === 0
+            ? { changed }
+            : refuse(
+                  "NO_SUCH_ACTION",
+                  `${integration.label} cannot send ${strange.join(", ")}. It can send: ${actions.join(", ") || "nothing"}.`,
+                  "approvals"
+              );
     };
 
     try {
@@ -316,6 +352,10 @@ export async function intakeRun(
         reports.push(reportOf(problem === null ? report : { ...report, outcome: "blocked", problem }));
     }
 
+    if (!dryRun) {
+        await runOutbox(outboxDeps(port, ctx, read.file));
+    }
+
     const failed = reports.filter(({ outcome }) => outcome === "failed");
 
     // A run that failed is no answer: the daemon and a script see it by the exit code. The counts stay in the store.
@@ -369,6 +409,156 @@ export async function intakeUninstall({
     } catch (error) {
         return failReply("intakeUninstall", [notWritten(error)]);
     }
+}
+
+function outboxDeps(port: IntegrationPort, ctx: WorkContext, file: IntegrationsFile): OutboxDeps {
+    const actions = new Map(port.table().map(({ id, actions }) => [id, actions]));
+    return {
+        db: ctx.db,
+        action(integration, action) {
+            const known = actions.get(integration);
+            return known !== undefined && Object.hasOwn(known, action) ? known[action] : undefined;
+        },
+        config: (integration) => configOf(file, integration).config,
+        person: port.person(),
+        now: () => new Date(ctx.now?.() ?? Date.now()),
+        signal: AbortSignal.timeout(SEND_LIMIT_MS),
+    };
+}
+
+/** Why it does not go out, and the command that changes it. */
+function refusedOut({ refused, why }: Refused, id: string, label: string): Diagnostic {
+    const words: Record<OutboxRefusal, [code: string, message: string]> = {
+        "no-such-action": ["NO_SUCH_ACTION", `${label} takes no comment from here.`],
+        "bad-payload": ["BAD_TEXT", `It cannot go out: ${why}`],
+        off: ["INTEGRATION_OFF", `${label} is off: ${workIntegrationUseCommand(id, "--enabled true")}`],
+        "action-off": [
+            "ACTION_OFF",
+            `Comments to ${label} are off: ${workIntegrationUseCommand(id, `--approvals '{"comment":"ask"}'`)}`,
+        ],
+        sandbox: ["SANDBOX", "A sandbox home sends nothing out."],
+    };
+    return errorDiagnostic(...words[refused]);
+}
+
+/** What a person or an agent does next, by the state of the text. */
+function outNote({ state, place, note }: OutboxRow): Diagnostic {
+    switch (state) {
+        case "asked":
+            return infoDiagnostic("ASKED", `A window asks the owner. It goes to ${place} after his yes, not before.`);
+        case "sent":
+            return infoDiagnostic("SENT", `It is on ${place}${note === null ? "" : `: ${note}`}`);
+        case "declined":
+            return warningDiagnostic(
+                "DECLINED",
+                "The owner said no. Do not send this text again unless he asks for it."
+            );
+        case "lapsed":
+            return warningDiagnostic("LAPSED", `It was not sent: ${note}. The same command asks again.`);
+        case "failed":
+            return errorDiagnostic("NOT_SENT", `${place} did not take it: ${note}`);
+        case "sending":
+            return warningDiagnostic(
+                "UNKNOWN",
+                `Nobody knows whether it arrived${note === null ? "" : ` (${note})`}. Look at ${place}; it is never sent a second time by itself.`
+            );
+    }
+}
+
+/** A comment on the page that an item came from. The owner's own goes at once; an agent's waits for his yes. */
+export async function replyOutside(
+    { ref, text }: { ref: string; text: string },
+    { ctx, dryRun }: Ask
+): Promise<Reply<ReplyResult>> {
+    const verb = "reply";
+    const port = ctx.ports.integrations;
+
+    if (port === undefined) {
+        return missing(verb);
+    }
+
+    const item = sqlView(ctx.db).resolve(ref)?.item;
+
+    if (item === undefined) {
+        return failReply(verb, [errorDiagnostic("NOT_FOUND", `No item ${ref}.`, "ref")]);
+    }
+
+    const { origin } = item.fields;
+
+    if (origin === undefined || origin.link === null) {
+        const message = `${item.id} came from no outside page, so there is no place to send it to.`;
+        return failReply(verb, [errorDiagnostic("NO_PAGE", message, "ref")]);
+    }
+
+    const read = readFile<ReplyResult>(verb, port);
+
+    if ("refused" in read) {
+        return read.refused;
+    }
+
+    const integration = origin.key.slice(0, origin.key.indexOf(":"));
+    const deps = outboxDeps(port, ctx, read.file);
+    const call: OutboxCall = {
+        integration,
+        action: COMMENT,
+        payload: { page: origin.link, text },
+        item: item.id,
+        place: origin.place,
+        byOwner: ctx.actor.kind === "owner",
+    };
+    const checked = checkOut(deps, call);
+
+    if ("refused" in checked) {
+        return failReply(verb, [refusedOut(checked, integration, origin.label)]);
+    }
+
+    if (dryRun) {
+        return okReply(verb, { dryRun, text: checked.text, out: null }, { dryRun });
+    }
+
+    const answer = await sendOut(deps, call);
+
+    if ("refused" in answer) {
+        return failReply(verb, [refusedOut(answer, integration, origin.label)]);
+    }
+
+    const note = outNote(answer.row);
+    return note.severity === "error"
+        ? failReply(verb, [note])
+        : okReply(verb, { dryRun, text: checked.text, out: answer.row }, { diagnostics: [note] });
+}
+
+export async function outbox({ ref }: { ref?: string }, { ctx }: Ask): Promise<Reply<OutboxResult>> {
+    const item = ref === undefined ? undefined : sqlView(ctx.db).resolve(ref)?.item.id;
+
+    if (ref !== undefined && item === undefined) {
+        return failReply("outbox", [errorDiagnostic("NOT_FOUND", `No item ${ref}.`, "ref")]);
+    }
+
+    return okReply("outbox", { rows: outboxRows(ctx.db, { item }) });
+}
+
+/** Sends what the owner said yes to since the last run, and closes what he refused or left for a week. */
+export async function outboxRun({ ctx, dryRun }: Ask): Promise<Reply<OutboxResult>> {
+    const verb = "outboxRun";
+    const port = ctx.ports.integrations;
+
+    if (port === undefined) {
+        return missing(verb);
+    }
+
+    const read = readFile<OutboxResult>(verb, port);
+
+    if ("refused" in read) {
+        return read.refused;
+    }
+
+    if (dryRun) {
+        const rows = outboxRows(ctx.db).filter(({ state }) => state === "asked");
+        return okReply(verb, { rows }, { dryRun });
+    }
+
+    return okReply(verb, { rows: await runOutbox(outboxDeps(port, ctx, read.file)) });
 }
 
 const notWritten = (error: unknown) =>

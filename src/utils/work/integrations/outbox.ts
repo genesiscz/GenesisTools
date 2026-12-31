@@ -1,0 +1,280 @@
+/**
+ * What goes out of this Mac for an item: one door, and one row of `outbox` for each text, before anything is sent. The
+ * id of a row is a hash of what goes out, so the same text on the same item goes out once.
+ */
+import type { Database } from "bun:sqlite";
+import { SafeJSON } from "@genesiscz/utils/json";
+import type { ItemId } from "../model/item";
+import { OUTBOX_REQUEST } from "./outbox-request";
+import type { IntegrationConfig, OutboxRow, OutboxState } from "./shapes";
+import type { AnyOutsideAction, Approved } from "./types";
+
+/** An answer after this many days is about something old, so the question is taken back. */
+export const ASK_DAYS = 7;
+
+export interface OutboxAsk {
+    /** The request of the person area. */
+    id: string;
+    title: string;
+    /** The exact text that goes out, and where. */
+    text: string;
+}
+
+/** The owner, asked in a window of his. */
+export interface OutboxPerson {
+    ask(request: OutboxAsk): Promise<void>;
+    /** waits: no answer yet. closed: marked as handled in a list, or withdrawn, which allows nothing. */
+    answer(request: OutboxAsk): Promise<"yes" | "no" | "waits" | "closed">;
+    takeBack(id: string): Promise<void>;
+}
+
+export interface OutboxDeps {
+    db: Database;
+    action(integration: string, action: string): AnyOutsideAction | undefined;
+    /** The owner's section of the integration; null when it is not set up or does not parse. */
+    config(integration: string): IntegrationConfig | null;
+    /** null: a sandbox home. It reaches neither the owner nor anybody outside. */
+    person: OutboxPerson | null;
+    now(): Date;
+    signal: AbortSignal;
+}
+
+interface Row {
+    id: string;
+    integration: string;
+    action: string;
+    item: string;
+    place: string;
+    payload: string | null;
+    state: OutboxState;
+    asks: number;
+    note: string | null;
+    ts: string;
+}
+
+export type OutboxRefusal = "no-such-action" | "bad-payload" | "off" | "action-off" | "sandbox";
+export interface Refused {
+    refused: OutboxRefusal;
+    why?: string;
+}
+
+export interface OutboxCall {
+    integration: string;
+    action: string;
+    payload: unknown;
+    item: ItemId;
+    place: string;
+    /** He wrote it himself on a surface of his, so his send is the yes. */
+    byOwner: boolean;
+}
+
+interface Checked {
+    action: AnyOutsideAction;
+    payload: unknown;
+    /** What goes out, word for word. */
+    text: string;
+    /** The owner is asked first. */
+    asks: boolean;
+}
+
+const approve = <A>(payload: A): Approved<A> => payload as Approved<A>;
+const shown = ({ payload: _payload, asks: _asks, ...row }: Row): OutboxRow => row;
+const rowOf = (db: Database, id: string) => db.query<Row, [string]>("SELECT * FROM outbox WHERE id = ?").get(id);
+
+/** From one state to the next, in one statement: of two runs at the same moment, one gets true. The text goes with the send. */
+function move(deps: OutboxDeps, id: string, from: OutboxState, to: OutboxState, note: string | null): boolean {
+    return (
+        deps.db.run(
+            `UPDATE outbox SET state = ?1, note = ?2, ts = ?3, payload = CASE WHEN ?1 = 'asked' THEN payload END
+             WHERE id = ?4 AND state = ?5`,
+            [to, note, deps.now().toISOString(), id, from]
+        ).changes > 0
+    );
+}
+
+function levelOf(config: IntegrationConfig | null, action: string): "allow" | "ask" | "action-off" | "off" {
+    if (config?.enabled !== true) {
+        return "off";
+    }
+
+    const level = config.approvals[action] ?? "ask";
+    return level === "off" ? "action-off" : level;
+}
+
+function askOf(row: Row, action: AnyOutsideAction, payload: unknown): OutboxAsk {
+    return {
+        id: `${OUTBOX_REQUEST}${row.id}:${row.asks}`,
+        title: `${action.title} ${row.place}?`.slice(0, 200),
+        text: action.describe(payload),
+    };
+}
+
+const payloadOf = (row: Row, action: AnyOutsideAction) =>
+    action.payload.safeParse(SafeJSON.parse(row.payload ?? "null", { strict: true }));
+
+/** Whether it may go out at all, with nothing written: what a dry run answers too. */
+export function checkOut(deps: OutboxDeps, call: OutboxCall): Checked | Refused {
+    const action = deps.action(call.integration, call.action);
+
+    if (action === undefined) {
+        return { refused: "no-such-action" };
+    }
+
+    const parsed = action.payload.safeParse(call.payload);
+
+    if (!parsed.success) {
+        return { refused: "bad-payload", why: parsed.error.issues.map(({ message }) => message).join("; ") };
+    }
+
+    const level = levelOf(deps.config(call.integration), call.action);
+
+    if (level === "off" || level === "action-off") {
+        return { refused: level };
+    }
+
+    if (deps.person === null) {
+        return { refused: "sandbox" };
+    }
+
+    const asks = level === "ask" && !call.byOwner;
+
+    return { action, payload: parsed.data, text: action.describe(parsed.data), asks };
+}
+
+/** Sends one text, or asks the owner first. */
+export async function sendOut(deps: OutboxDeps, call: OutboxCall): Promise<{ row: OutboxRow } | Refused> {
+    const { db } = deps;
+    const checked = checkOut(deps, call);
+
+    if ("refused" in checked) {
+        return checked;
+    }
+
+    const payload = SafeJSON.stringify(checked.payload, { strict: true });
+    const what = [call.integration, call.action, call.item, payload].join("\n");
+    const id = new Bun.CryptoHasher("sha256").update(what).digest("hex").slice(0, 24);
+    db.run(
+        `INSERT INTO outbox (id, integration, action, item, place, payload, state, asks, ts)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'asked', 1, ?7)
+         ON CONFLICT (id) DO UPDATE SET state = 'asked', payload = excluded.payload, ts = excluded.ts, note = NULL,
+             asks = asks + 1
+         WHERE state IN ('failed', 'lapsed')`,
+        [id, call.integration, call.action, call.item, call.place, payload, deps.now().toISOString()]
+    );
+    const row = rowOf(db, id);
+
+    if (row === null) {
+        throw new Error("the outbox lost a row");
+    }
+
+    if (row.state === "asked" && checked.asks) {
+        await deps.person?.ask(askOf(row, checked.action, checked.payload));
+    }
+
+    return { row: await settle(deps, id, call.byOwner) };
+}
+
+/** The intake pass calls it, and the window right after a yes: each text with an answer is sent or closed, once. */
+export async function runOutbox(deps: OutboxDeps, limit = 20): Promise<OutboxRow[]> {
+    if (deps.person === null) {
+        return [];
+    }
+
+    const asked = deps.db
+        .query<{ id: string }, [number]>("SELECT id FROM outbox WHERE state = 'asked' ORDER BY ts LIMIT ?")
+        .all(limit);
+    const moved: OutboxRow[] = [];
+
+    for (const { id } of asked) {
+        const row = await settle(deps, id, false);
+
+        if (row.state !== "asked") {
+            moved.push(row);
+        }
+    }
+
+    return moved;
+}
+
+async function settle(deps: OutboxDeps, id: string, byOwner: boolean): Promise<OutboxRow> {
+    const { db } = deps;
+    const now = () => {
+        const row = rowOf(db, id);
+
+        if (row === null) {
+            throw new Error("the outbox lost a row");
+        }
+
+        return row;
+    };
+    const row = now();
+    const action = deps.action(row.integration, row.action);
+
+    if (row.state !== "asked" || action === undefined) {
+        return shown(row);
+    }
+
+    const saved = payloadOf(row, action);
+
+    if (!saved.success) {
+        move(deps, id, "asked", "lapsed", "an older version saved this text, and this one cannot read it");
+        return shown(now());
+    }
+
+    const payload = saved.data;
+    const request = askOf(row, action, payload);
+
+    if (deps.now().getTime() - new Date(row.ts).getTime() > ASK_DAYS * 86_400_000) {
+        move(deps, id, "asked", "lapsed", `no answer in ${ASK_DAYS} days`);
+        await deps.person?.takeBack(request.id);
+        return shown(now());
+    }
+
+    // Read here again: what was turned off after the yes sends nothing.
+    const config = deps.config(row.integration);
+    const level = levelOf(config, row.action);
+
+    if (config === null || level === "off" || level === "action-off") {
+        return shown(row);
+    }
+
+    const answer = byOwner || level === "allow" ? "yes" : ((await deps.person?.answer(request)) ?? "waits");
+
+    if (answer === "waits") {
+        return shown(row);
+    }
+
+    if (answer !== "yes") {
+        const [to, note] =
+            answer === "no"
+                ? (["declined", null] as const)
+                : (["lapsed", "the question was closed without a yes"] as const);
+        move(deps, id, "asked", to, note);
+        return shown(now());
+    }
+
+    // From here on nobody may send it again: a crash or a lost answer leaves it in "sending", for a person to look at.
+    if (!move(deps, id, "asked", "sending", null)) {
+        return shown(now());
+    }
+
+    try {
+        const result = await action.run(approve(payload), { settings: config.settings, signal: deps.signal });
+        move(deps, id, "sending", result.ok ? "sent" : "failed", result.ok ? result.ref : result.error);
+    } catch (error) {
+        const why = error instanceof Error ? error.message : String(error);
+        db.run("UPDATE outbox SET note = ? WHERE id = ? AND state = 'sending'", [why.slice(0, 500), id]);
+    }
+
+    return shown(now());
+}
+
+/** The newest first. */
+export function outboxRows(db: Database, { item, limit = 50 }: { item?: ItemId; limit?: number } = {}): OutboxRow[] {
+    return db
+        .query<Row, [string | null, number]>(
+            "SELECT * FROM outbox WHERE ?1 IS NULL OR item = ?1 ORDER BY ts DESC, id LIMIT ?2"
+        )
+        .all(item ?? null, limit)
+        .map(shown);
+}

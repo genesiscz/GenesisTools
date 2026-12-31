@@ -1,14 +1,16 @@
 /** Azure DevOps: a work item that is assigned to the owner. */
+import type { Api } from "@app/azure-devops/api";
 import type { AdoReads } from "@app/azure-devops/lib/my-work";
 import type { AzureConfig } from "@app/azure-devops/types";
 import { azureConfigInput, readAzureConfigFile } from "@genesiscz/utils/azure-devops/config-file";
 import { workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { expandTilde } from "@genesiscz/utils/paths";
 import { assignedCursor, assignedPage, findAssigned, noAnswer } from "@genesiscz/utils/work/integrations/assigned";
+import { commentAction, NotSent, type OutsideComment } from "@genesiscz/utils/work/integrations/comment";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Blocked, Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
-import { adoItemKind } from "../../triggers/ado-item";
+import { adoItemKind, parseAdoTarget } from "../../triggers/ado-item";
 
 const settingsSchema = z.strictObject({
     /** The config.json that `tools azure-devops configure` wrote. The daemon has no folder of a project to find it in. */
@@ -28,7 +30,51 @@ const noConfig = (reason: string): Blocked => ({
     },
 });
 
-export function azureDevopsIntegration(reads?: AdoReads): Integration<"azure-devops"> {
+type Settings = z.output<typeof settingsSchema>;
+
+/** null: nobody named the file, or it is not there. */
+const configOf = (settings: Settings) =>
+    settings.config === undefined
+        ? null
+        : readAzureConfigFile<AzureConfig>(azureConfigInput(expandTilde(settings.config)));
+
+/** The Azure DevOps tool loads on the first use only. */
+const ownApi = async (config: AzureConfig): Promise<Pick<Api, "addComment">> =>
+    new (await import("@app/azure-devops/api")).Api(config);
+
+/** The org of the page must be the one of the config, because the sign-in belongs to it. */
+async function postComment(
+    { page, text }: OutsideComment,
+    { settings, connect }: { settings: Settings; connect: typeof ownApi }
+): Promise<string> {
+    const target = parseAdoTarget(page);
+    const config = configOf(settings);
+
+    if (target === null || config === null) {
+        throw new NotSent(target === null ? `${page} is no work item.` : "There is no Azure DevOps config file.");
+    }
+
+    const own = parseAdoTarget(
+        `${config.org.replace(/\/+$/, "")}/${encodeURIComponent(target.project)}/_workitems/edit/1`
+    );
+
+    if (own?.org.toLowerCase() !== target.org.toLowerCase()) {
+        throw new NotSent(`${page} is not in ${config.org}, the organization of the config file.`);
+    }
+
+    const { AzAuthError } = await import("@app/azure-devops/cli.utils");
+
+    try {
+        const api = await connect({ ...config, project: target.project });
+        const comment = await api.addComment({ workItemId: target.id, text, format: "markdown" });
+        return `${page.replace(/[?#].*$/, "")}#${comment.id}`;
+    } catch (error) {
+        // A sign-in that the server turned down: the text was not taken.
+        throw error instanceof AzAuthError ? new NotSent(error.message) : error;
+    }
+}
+
+export function azureDevopsIntegration(reads?: AdoReads, connect = ownApi): Integration<"azure-devops"> {
     return defineIntegration({
         id: "azure-devops",
         label: "Azure DevOps",
@@ -36,6 +82,11 @@ export function azureDevopsIntegration(reads?: AdoReads): Integration<"azure-dev
         privacy: "work",
         settings: settingsSchema,
         evidence: { item: adoItemKind() },
+        actions: {
+            comment: commentAction<Settings>((comment, ctx) =>
+                postComment(comment, { settings: ctx.settings, connect })
+            ),
+        },
         reads: {
             everyMinutes: 10,
             scopes: "named",
@@ -48,7 +99,7 @@ export function azureDevopsIntegration(reads?: AdoReads): Integration<"azure-dev
                 let config: AzureConfig | null;
 
                 try {
-                    config = readAzureConfigFile<AzureConfig>(azureConfigInput(expandTilde(settings.config)));
+                    config = configOf(settings);
                 } catch (error) {
                     return noConfig(error instanceof Error ? error.message : String(error));
                 }

@@ -125,15 +125,23 @@ declare const APPROVED: unique symbol;
 export type Approved<A> = A & { readonly [APPROVED]: true };
 
 /** An outside write: a reply, a comment. */
-export interface OutsideAction<A> {
+export interface OutsideAction<A, S = unknown> {
+    /** The question to the owner, before the place: "Send this comment to" acme/web#12. */
     title: string;
     payload: z.ZodType<A>;
     /** What the ask shows: the exact text or change that goes out. */
     describe(payload: A): string;
-    run(approved: Approved<A>, signal: AbortSignal): Promise<{ ok: true; ref: string } | { ok: false; error: string }>;
+    /**
+     * One send, and no second try in it. ok: false says for sure that nothing arrived (the server refused it). A throw
+     * says that nobody knows: a time-out, a lost answer.
+     */
+    run(
+        approved: Approved<A>,
+        ctx: { settings: S; signal: AbortSignal }
+    ): Promise<{ ok: true; ref: string } | { ok: false; error: string }>;
 }
 // biome-ignore lint/suspicious/noExplicitAny: an existential type; the payload is parsed before it is used
-export type AnyOutsideAction = OutsideAction<any>;
+export type AnyOutsideAction<S = unknown> = OutsideAction<any, S>;
 
 /** One outside tool. A half that it does not have is left out. */
 export interface IntegrationSpec<Id extends string, S, C, Raw, W extends string, P extends PrivacyKind> {
@@ -149,8 +157,8 @@ export interface IntegrationSpec<Id extends string, S, C, Raw, W extends string,
     evidence?: Readonly<Record<W, TriggerKind>>;
     /** The two-way half. Nothing reads it from here yet; the connectors have a table of their own. */
     connector?: Connector<unknown> & { readonly id: NoInfer<Id> };
-    /** Nothing runs them yet. */
-    actions?: Readonly<Record<string, AnyOutsideAction>>;
+    /** What it can send outside. Only outbox.ts runs one, after the owner's level or his yes. */
+    actions?: Readonly<Record<string, AnyOutsideAction<NoInfer<S>>>>;
 }
 
 /** How many, by reason: withheld, not named, too old, read by no judge. Counted, never silent. */
