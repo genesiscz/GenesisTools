@@ -22,6 +22,7 @@ import { githubIssueKind } from "./github-issue";
 import { githubPrKind } from "./github-pr";
 import { gitlabIssueKind } from "./gitlab-issue";
 import { gitlabMrKind } from "./gitlab-mr";
+import { mailKind } from "./mail";
 
 /** The daemon task that runs the triggers (`tools work triggers-install`). */
 export const TRIGGER_TASK_NAME = "work-triggers";
@@ -81,6 +82,7 @@ export const TRIGGER_KINDS = {
     "gitlab-issue": gitlabIssueKind(),
     "github-issue": githubIssueKind(),
     "ado-item": adoItemKind(),
+    mail: mailKind(),
     date: dateKind,
 } satisfies Record<string, TriggerKind>;
 

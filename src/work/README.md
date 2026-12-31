@@ -545,7 +545,15 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   of yours is asked for; for `gitlab`, `{"host":"gitlab.example.com"}` names another host. A host that does not answer is
   reported as such, and the next run asks again. Another Azure DevOps organization, or another GitHub or GitLab login,
   reads from the first day again, and what is filed does not come twice.
-- **Done by itself.** An item from these three ends when the event happens outside: you gave the review (or nobody waits for
+- **Mail** (`mail`) reads the index of Mail.app on this Mac and files "Reply: <subject>" for a mail that waits for your
+  answer: a person sent it to you (not only in copy), you wrote to that person before, no list and no machine sent it, and
+  you wrote nothing in the thread for a day. Several mails of one thread are one item, and a new one comes only after your
+  answer. Your answer ends the item, from any device, as soon as Mail has it. While Mail is closed nothing counts as
+  unanswered. The scopes are the addresses of your accounts. Fixed rules do this: no model and no code opens the text of a
+  mail, but the subject and the sender stand in the item, so an agent that reads your list reads them.
+  `--settings '{"subjects":false}'` leaves the subject out, `{"days":3}` waits longer, and `{"me":["alias@example.com"]}` names
+  an address that no account has. It needs Full Disk Access for GenesisTools.app.
+- **Done by itself.** An item from GitHub, GitLab or Azure DevOps ends when the event happens outside: you gave the review (or nobody waits for
   it any more), the request was merged or closed, the issue or work item was closed. The proof says
   "auto: acme/web#12 was merged" with its link, and the button Undo beside it opens the item again; the event does not end
   it a second time. An item with a close check waits for you as `fixed`. While the integration is off, its items do not

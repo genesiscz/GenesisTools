@@ -1,0 +1,68 @@
+/** The mail trigger kind: the owner answered a mail, read from Mail.app on this Mac. */
+import { formatLocalDate } from "@genesiscz/utils/date";
+import type { TriggerKind } from "@genesiscz/utils/work/triggers/types";
+import { type MailReader, openMail } from "./reader";
+
+const URL_SHAPE = /^message:(?:\/\/)?(?:%3C|<)(.+?)(?:%3E|>)$/i;
+
+/** The bare Message-ID of a `message:` address, the form in which Mail gives a link to a mail; null for anything else. */
+export function messageIdOf(input: string): string | null {
+    const found = URL_SHAPE.exec(input.trim())?.[1];
+
+    if (found === undefined) {
+        return null;
+    }
+
+    try {
+        return decodeURIComponent(found);
+    } catch {
+        return null;
+    }
+}
+
+export function messageAddress(messageId: string): string {
+    const bare = messageId.replace(/^<|>$/g, "");
+    return `message://%3C${encodeURIComponent(bare).replace(/%40/g, "@")}%3E`;
+}
+
+export function mailKind(open: () => Promise<MailReader> = openMail): TriggerKind {
+    return {
+        id: "mail",
+        label: "Mail",
+        events: [{ id: "answered", label: "is answered by you" }],
+        network: false,
+        accepts: (input) => messageIdOf(input) !== null,
+        async normalize(input) {
+            const id = messageIdOf(input);
+            return id === null
+                ? { ok: false, error: `${input} is not a mail: give the message:// address that Mail copies.` }
+                : { ok: true, target: messageAddress(id), label: "mail" };
+        },
+        async observe(def) {
+            const id = messageIdOf(def.target);
+
+            if (id === null) {
+                return { ok: false, error: `${def.target} is not the address of a mail`, retryable: false };
+            }
+
+            const mail = await open();
+
+            try {
+                const answer = mail.answer([...(await mail.accounts()).values()], id);
+
+                if (answer.state !== "answered") {
+                    return { ok: true, snapshot: answer.state, fired: null };
+                }
+
+                const when = answer.at === null ? "" : ` on ${formatLocalDate(new Date(answer.at * 1000))}`;
+                return {
+                    ok: true,
+                    snapshot: "answered",
+                    fired: { event: def.on, text: `you answered the mail${when}` },
+                };
+            } finally {
+                mail.close();
+            }
+        },
+    };
+}

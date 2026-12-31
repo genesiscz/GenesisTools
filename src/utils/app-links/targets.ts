@@ -73,6 +73,10 @@ export interface LinkTargets {
         /** Show a file or a folder in Finder. Only the router serves it: no app scheme opens Finder. */
         reveal: { target: string };
     };
+    mail: {
+        /** Open a message in Mail by its row (`tools macos mail open`). Only the router serves it. */
+        show: { rowid: number };
+    };
     "meetings-play": {
         /** Play a meeting's audio from a transcript time (`tools meetings play`). Only the router serves it. */
         play: { meeting: string; at: string };
@@ -123,6 +127,9 @@ export const APP_LINKS: AppLinkTable = {
         reveal: {
             path: (data) => `finder/reveal${linkQuery([["target", data.target]], { keepSlash: true })}`,
         },
+    },
+    mail: {
+        show: { path: ({ rowid }) => `mail/show/${rowid}` },
     },
     "meetings-play": {
         play: {

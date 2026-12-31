@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import { MailDatabase, selectStaleMailChunkIds } from "./MailDatabase";
+import { mailAnswer, readWaitingMails, type WaitingAsk } from "./mail/waiting";
 
 function setupIndex(db: Database): void {
     db.exec(
@@ -156,5 +157,187 @@ describe("MailDatabase null-sender JOIN regression", () => {
         expect(left).toHaveLength(2);
         expect(left[0]).toEqual({ ROWID: 100, address: null });
         expect(left[1]).toEqual({ ROWID: 101, address: "live@example.com" });
+    });
+});
+
+describe("mails that wait for the owner's answer", () => {
+    const HOUR = 3600;
+    const DAY = 24 * HOUR;
+    const START = 1_800_000_000;
+    const OWN = ["me@example.com", "alias@example.com"];
+    const ANSWERED = 4;
+    const DRAFT = 64;
+
+    /** Mail's own tables, as far as the reader looks at them. */
+    function mailbox() {
+        const db = new Database(":memory:");
+        db.exec(`
+            CREATE TABLE messages (ROWID INTEGER PRIMARY KEY, global_message_id INTEGER, sender INTEGER, subject INTEGER,
+                date_sent INTEGER, date_received INTEGER, mailbox INTEGER, flags INTEGER DEFAULT 0,
+                deleted INTEGER DEFAULT 0, conversation_id INTEGER, list_id_hash INTEGER, unsubscribe_type INTEGER,
+                automated_conversation INTEGER);
+            CREATE TABLE message_global_data (ROWID INTEGER PRIMARY KEY, message_id_header TEXT);
+            CREATE TABLE addresses (ROWID INTEGER PRIMARY KEY, address TEXT, comment TEXT);
+            CREATE TABLE subjects (ROWID INTEGER PRIMARY KEY, subject TEXT);
+            CREATE TABLE mailboxes (ROWID INTEGER PRIMARY KEY, url TEXT UNIQUE);
+            CREATE TABLE recipients (message INTEGER, address INTEGER, type INTEGER);
+        `);
+        const idOf = (table: string, column: string, value: string) => {
+            const held = db.query(`SELECT ROWID AS id FROM ${table} WHERE ${column} = ?`).get(value) as {
+                id: number;
+            } | null;
+            return held?.id ?? Number(db.run(`INSERT INTO ${table} (${column}) VALUES (?)`, [value]).lastInsertRowid);
+        };
+        let row = 0;
+
+        return {
+            db,
+            /** at: hours after the start. */
+            add(mail: {
+                from: string;
+                to?: string;
+                cc?: string;
+                at: number;
+                thread: number;
+                box?: string;
+                flags?: number;
+                list?: number;
+                machine?: number;
+                noId?: true;
+            }) {
+                row++;
+                const sent = START + mail.at * HOUR;
+                db.run("INSERT INTO message_global_data VALUES (?, ?)", [
+                    row,
+                    mail.noId ? null : `<m${row}@example.com>`,
+                ]);
+                db.run(
+                    `INSERT INTO messages (ROWID, global_message_id, sender, subject, date_sent, date_received, mailbox,
+                        flags, conversation_id, list_id_hash, automated_conversation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [
+                        row,
+                        row,
+                        idOf("addresses", "address", mail.from),
+                        idOf("subjects", "subject", `Thread ${mail.thread}`),
+                        sent,
+                        sent,
+                        idOf("mailboxes", "url", `imap://ACC-1/${mail.box ?? "INBOX"}`),
+                        mail.flags ?? 0,
+                        mail.thread,
+                        mail.list ?? null,
+                        mail.machine ?? 0,
+                    ]
+                );
+
+                for (const [type, address] of [mail.to ?? "Me@Example.com", mail.cc].entries()) {
+                    if (address !== undefined) {
+                        db.run("INSERT INTO recipients VALUES (?, ?, ?)", [
+                            row,
+                            idOf("addresses", "address", address),
+                            type,
+                        ]);
+                    }
+                }
+
+                return row;
+            },
+        };
+    }
+
+    const ask = (over: Partial<WaitingAsk> = {}): WaitingAsk => ({
+        own: OWN,
+        after: null,
+        from: new Date(START * 1000),
+        waitSeconds: DAY,
+        limit: 50,
+        ...over,
+    });
+    const threads = (db: Database, over: Partial<WaitingAsk> = {}) =>
+        readWaitingMails(db, ask(over)).mails.map(({ subject, known }) => `${subject}${known ? "" : " (stranger)"}`);
+
+    /** Mail received something two days later, so its clock is past every wait. */
+    const later = (box: ReturnType<typeof mailbox>) =>
+        box.add({ from: "news@example.org", at: 72, thread: 999, list: 5 });
+
+    it("takes a person's mail to him, and none of a list, a machine, a copy, his own, or one he answered", () => {
+        const box = mailbox();
+        box.add({ from: "me@example.com", to: "ann@example.org", at: 0, thread: 1 });
+        box.add({ from: "ann@example.org", at: 1, thread: 1 });
+        box.add({ from: "news@example.org", at: 1, thread: 2, list: 77 });
+        box.add({ from: "shop@example.org", at: 1, thread: 3, machine: 2 });
+        box.add({ from: "ann@example.org", to: "bob@example.org", cc: "me@example.com", at: 1, thread: 4 });
+        box.add({ from: "ann@example.org", at: 1, thread: 5 });
+        box.add({ from: "alias@example.com", to: "ann@example.org", at: 2, thread: 5 });
+        box.add({ from: "ann@example.org", at: 1, thread: 6, flags: ANSWERED });
+        box.add({ from: "zoe@example.org", at: 1, thread: 7 });
+        box.add({ from: "ann@example.org", at: 1, thread: 8, box: "Junk" });
+        box.add({ from: "ann@example.org", at: 1, thread: 9, box: "Odstran%C4%9Bn%C3%A1%20po%C5%A1ta" });
+        later(box);
+        expect(threads(box.db)).toEqual(["Thread 1", "Thread 7 (stranger)"]);
+    });
+
+    it("counts a draft as no answer, by its flag and by its mailbox", () => {
+        const box = mailbox();
+        box.add({ from: "ann@example.org", at: 1, thread: 1 });
+        box.add({ from: "me@example.com", to: "ann@example.org", at: 2, thread: 1, flags: DRAFT, box: "Local" });
+        box.add({ from: "ann@example.org", at: 1, thread: 2 });
+        box.add({ from: "me@example.com", to: "ann@example.org", at: 2, thread: 2, box: "Koncepty" });
+        later(box);
+        expect(threads(box.db)).toHaveLength(2);
+    });
+
+    it("keeps one wait for a thread, from the first mail since his last answer", () => {
+        const box = mailbox();
+        box.add({ from: "ann@example.org", at: 0, thread: 1 });
+        box.add({ from: "me@example.com", to: "ann@example.org", at: 1, thread: 1 });
+        const first = box.add({ from: "ann@example.org", at: 2, thread: 1 });
+        box.add({ from: "ann@example.org", at: 3, thread: 1 });
+        later(box);
+        const { mails } = readWaitingMails(box.db, ask());
+        expect(mails.map(({ waitId, rowid }) => [waitId, rowid])).toEqual([[`<m${first}@example.com>`, first]]);
+    });
+
+    it("stands still while Mail receives nothing, and goes on from the row it stopped at", () => {
+        const box = mailbox();
+        const old = box.add({ from: "ann@example.org", at: 0, thread: 1 });
+        box.add({ from: "ann@example.org", at: 30, thread: 2 });
+        // 30 hours after the first mail, the second is the newest: it is no day old by the clock of Mail.
+        const page = readWaitingMails(box.db, ask());
+        expect(page).toMatchObject({ end: old, more: false });
+        expect(page.mails).toHaveLength(1);
+        expect(readWaitingMails(box.db, ask({ after: page.end }))).toEqual({ mails: [], end: null, more: false });
+        later(box);
+        expect(threads(box.db, { after: page.end })).toEqual(["Thread 2 (stranger)"]);
+    });
+
+    it("gives a full page and says that there is more", () => {
+        const box = mailbox();
+        const rows = [1, 2, 3].map((thread) => box.add({ from: "ann@example.org", at: thread, thread }));
+        later(box);
+        const page = readWaitingMails(box.db, ask({ limit: 2 }));
+        expect(page).toMatchObject({ end: rows[1], more: true });
+        expect(readWaitingMails(box.db, ask({ limit: 2, after: page.end }))).toMatchObject({ more: false });
+        expect(threads(box.db, { after: page.end })).toEqual(["Thread 3 (stranger)"]);
+    });
+
+    it("reads nothing without an address of the owner, and nothing from before the first day", () => {
+        const box = mailbox();
+        box.add({ from: "ann@example.org", at: 0, thread: 1 });
+        later(box);
+        expect(threads(box.db, { own: [] })).toEqual([]);
+        expect(threads(box.db, { from: new Date((START + HOUR) * 1000) })).toEqual([]);
+    });
+
+    it("says whether a mail was answered, and never takes a mail that is gone for an answer", () => {
+        const box = mailbox();
+        const mail = box.add({ from: "ann@example.org", at: 1, thread: 1 });
+        const marked = box.add({ from: "ann@example.org", at: 1, thread: 2, flags: ANSWERED });
+        const id = `m${mail}@example.com`;
+        expect(mailAnswer(box.db, OWN, id)).toEqual({ state: "waiting" });
+        expect(mailAnswer(box.db, OWN, `<m${marked}@example.com>`)).toEqual({ state: "answered", at: null });
+        box.add({ from: "me@example.com", to: "ann@example.org", at: 4, thread: 1 });
+        expect(mailAnswer(box.db, OWN, id)).toEqual({ state: "answered", at: START + 4 * HOUR });
+        box.db.run("UPDATE messages SET deleted = 1 WHERE ROWID = ?", [mail]);
+        expect(mailAnswer(box.db, OWN, id)).toEqual({ state: "gone" });
     });
 });
