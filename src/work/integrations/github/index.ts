@@ -1,0 +1,63 @@
+/** GitHub: a pull request that waits for the owner's review, and an issue or pull request that is assigned to him. */
+import type { GitHubReads } from "@app/github/lib/my-work";
+import { assignedCursor, assignedPage, findAssigned } from "@genesiscz/utils/work/integrations/assigned";
+import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
+import type { Integration } from "@genesiscz/utils/work/integrations/types";
+import { z } from "zod";
+
+const settingsSchema = z.strictObject({
+    /** Also the reviews that a team of his is asked for. Off: only the ones that name him. */
+    teams: z.boolean().default(false),
+});
+
+/** The GitHub tool loads on the first read only: every `tools work` command imports this file. */
+const github = () => import("@app/github/lib/my-work");
+const ownReads = async () => (await github()).gitHubReads();
+
+const noLogin = (reason: string) =>
+    ({
+        kind: "blocked",
+        code: "grant-missing",
+        reason,
+        fix: { command: "gh auth login", sentence: "Sign in to GitHub on this Mac." },
+    }) as const;
+
+export function githubIntegration(
+    connect: () => Promise<GitHubReads | null> = ownReads,
+    now = () => new Date()
+): Integration<"github"> {
+    return defineIntegration({
+        id: "github",
+        label: "GitHub",
+        glyph: "code",
+        privacy: "work",
+        settings: settingsSchema,
+        reads: {
+            everyMinutes: 10,
+            // Named, although it is his work: else each open-source project that asks him becomes an item.
+            scopes: "named",
+            cursor: assignedCursor,
+            async read({ settings: { teams }, cursor, from, limit, signal }) {
+                const reads = await connect();
+
+                if (reads === null) {
+                    return noLogin("This Mac has no GitHub token.");
+                }
+
+                try {
+                    const { gitHubWork } = await github();
+                    const since = cursor === null ? from : new Date(cursor.at);
+                    const lists = await gitHubWork({ reads, since, now: now(), teams, signal });
+                    return await assignedPage({ lists, cursor, limit });
+                } catch (error) {
+                    if (error instanceof Error && "status" in error && error.status === 401) {
+                        return noLogin("GitHub refused the token of this Mac.");
+                    }
+
+                    throw error;
+                }
+            },
+            find: findAssigned,
+        },
+    });
+}

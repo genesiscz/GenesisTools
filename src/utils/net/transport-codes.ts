@@ -22,3 +22,20 @@ export const TRANSPORT_ERROR_CODES: ReadonlySet<string> = new Set([
     "UND_ERR_CONNECT_TIMEOUT",
     "UND_ERR_SOCKET",
 ]);
+
+/** A failure of the connection, as opposed to a bug in our own code. */
+export function isTransportError(error: Error): boolean {
+    const code = (error as { code?: unknown }).code;
+
+    if (typeof code === "string" && TRANSPORT_ERROR_CODES.has(code)) {
+        return true;
+    }
+
+    const cause = (error as { cause?: unknown }).cause;
+
+    if (cause instanceof Error && isTransportError(cause)) {
+        return true;
+    }
+
+    return /fetch failed|network error|socket|connection (closed|refused|reset)|timed? ?out/i.test(error.message);
+}

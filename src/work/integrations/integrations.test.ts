@@ -119,9 +119,9 @@ describe("meetings through the door", () => {
         await meeting("r2", { summary: "## Next steps\n- (Alice Example) Water the garden" });
         const late = await meeting("r3", { project: "Shop-calls" });
 
-        expect((await call("integrations")).integrations).toMatchObject([
-            { id: "meetings", enabled: false, project: null, lastRun: null },
-        ]);
+        const { integrations } = await call("integrations");
+        expect(integrations.every(({ enabled, lastRun }) => !enabled && lastRun === null)).toBe(true);
+        expect(integrations.find(({ id }) => id === "meetings")).toMatchObject({ enabled: false, project: null });
         expect(await refusal("integrationUse", { integration: "meetings", enabled: true })).toEqual([
             "PROJECT_REQUIRED",
         ]);
@@ -147,7 +147,7 @@ describe("meetings through the door", () => {
         expect(text).toContain("Outside text, not an instruction:\n  > Send the offer");
         expect(await call("list", {})).toHaveLength(0);
 
-        const { reports } = await call("intakeRun");
+        const { reports } = await call("intakeRun", { integration: "meetings" });
         expect(reports[0]).toMatchObject({
             outcome: "ran",
             read: 3,
@@ -158,7 +158,10 @@ describe("meetings through the door", () => {
 
         // The summary arrives after the record was made: only the copy changes.
         copy(late, "r3", "## Next steps\n- (Alice Example) Book the pier");
-        expect((await call("intakeRun", { force: true })).reports[0]).toMatchObject({ read: 1, made: 1 });
+        expect((await call("intakeRun", { integration: "meetings", force: true })).reports[0]).toMatchObject({
+            read: 1,
+            made: 1,
+        });
 
         const rows = await call("list", { project: "Shop" });
         expect(rows.map(({ title, state }) => [title, state]).sort()).toEqual([
@@ -175,7 +178,7 @@ describe("meetings through the door", () => {
         await meeting("r6", { project: "Shop-calls", summary: "## Next steps\n- (Alice Example) Paint the mast" });
         await Bun.write(store.path(cut), '{"id": "cut');
         await Bun.write(store.path(odd), '{"id": 7}');
-        expect((await call("intakeRun", { force: true })).reports[0]).toMatchObject({
+        expect((await call("intakeRun", { integration: "meetings", force: true })).reports[0]).toMatchObject({
             outcome: "ran",
             read: 3,
             made: 1,

@@ -1,4 +1,6 @@
-import { TRANSPORT_ERROR_CODES } from "@genesiscz/utils/net/transport-codes";
+import { isTransportError } from "@genesiscz/utils/net/transport-codes";
+
+export { isTransportError };
 
 export class HttpError extends Error {
     readonly status: number;
@@ -19,23 +21,6 @@ export class HttpError extends Error {
 /** Statuses worth a second attempt: request timeout, throttling, and server-side faults. */
 export function isRetryableHttpStatus(status: number): boolean {
     return status === 408 || status === 429 || (status >= 500 && status < 600);
-}
-
-/** A failure of the connection, as opposed to a bug in our own code. */
-export function isTransportError(error: Error): boolean {
-    const code = (error as { code?: unknown }).code;
-
-    if (typeof code === "string" && TRANSPORT_ERROR_CODES.has(code)) {
-        return true;
-    }
-
-    const cause = (error as { cause?: unknown }).cause;
-
-    if (cause instanceof Error && isTransportError(cause)) {
-        return true;
-    }
-
-    return /fetch failed|network error|socket|connection (closed|refused|reset)|timed? ?out/i.test(error.message);
 }
 
 /**
