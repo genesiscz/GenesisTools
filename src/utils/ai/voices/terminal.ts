@@ -348,10 +348,12 @@ async function askMissing({
     const here = offered.filter(({ missing, sendsTo }) => !missing && !sendsTo).map(({ id }) => id);
     const ways = await p.multiselect({
         message: "How is it learned? Each way makes a voice of its own.",
-        options: offered.map(({ id, title, missing, sendsTo }) => ({
+        options: offered.map(({ id, title, learner, missing, sendsTo }) => ({
             value: id,
             label: title,
-            hint: sendsTo ? `sent to ${sendsTo}` : missing ? `loads ${missing.size}` : "ready",
+            hint: sendsTo
+                ? `sent to ${sendsTo}`
+                : `${learner} on this Mac, ${missing ? `loads ${missing.size}` : "ready"}`,
         })),
         initialValues: here.length > 0 ? here : offered.slice(0, 1).map(({ id }) => id),
         required: true,

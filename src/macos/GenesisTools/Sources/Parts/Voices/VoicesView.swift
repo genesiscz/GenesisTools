@@ -110,7 +110,7 @@ private struct VoicePage: View {
             }
             Section {
                 HStack {
-                    Text(verbatim: voice.heldAt.map { "It is held at \($0)." } ?? "It is only on this Mac.").foregroundStyle(.secondary)
+                    Text(verbatim: "Learned by \(voice.learner). \(voice.heldAt.map { "It is held at \($0)." } ?? "It is only on this Mac.")").foregroundStyle(.secondary)
                     Spacer()
                     Button("Forget this voice…") { asksToForget = true }.buttonStyle(.kit(.tinted, hue: .danger)).disabled(model.isBusy)
                 }

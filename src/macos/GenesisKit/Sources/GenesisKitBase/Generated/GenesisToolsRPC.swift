@@ -44453,16 +44453,18 @@ public struct VoicesStateResultOption0ValueVoicesItem: Codable, Sendable {
     public var `id`: String
     public var `name`: String
     public var `way`: String
+    public var `learner`: String
     public var `language`: String
     public var `languageCode`: VoicesStateResultOption0ValueVoicesItemLanguageCode
     public var `learnedAt`: String
     public var `heldAt`: String?
     public var `canListen`: Bool
     public var `problem`: String?
-    public init(`id`: String, `name`: String, `way`: String, `language`: String, `languageCode`: VoicesStateResultOption0ValueVoicesItemLanguageCode, `learnedAt`: String, `heldAt`: String? = nil, `canListen`: Bool, `problem`: String? = nil) {
+    public init(`id`: String, `name`: String, `way`: String, `learner`: String, `language`: String, `languageCode`: VoicesStateResultOption0ValueVoicesItemLanguageCode, `learnedAt`: String, `heldAt`: String? = nil, `canListen`: Bool, `problem`: String? = nil) {
         self.`id` = `id`
         self.`name` = `name`
         self.`way` = `way`
+        self.`learner` = `learner`
         self.`language` = `language`
         self.`languageCode` = `languageCode`
         self.`learnedAt` = `learnedAt`
@@ -44470,12 +44472,13 @@ public struct VoicesStateResultOption0ValueVoicesItem: Codable, Sendable {
         self.`canListen` = `canListen`
         self.`problem` = `problem`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `name`; case `way`; case `language`; case `languageCode`; case `learnedAt`; case `heldAt`; case `canListen`; case `problem` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `name`; case `way`; case `learner`; case `language`; case `languageCode`; case `learnedAt`; case `heldAt`; case `canListen`; case `problem` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
         self.`name` = try box.decode(String.self, forKey: .`name`)
         self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`learner` = try box.decode(String.self, forKey: .`learner`)
         self.`language` = try box.decode(String.self, forKey: .`language`)
         self.`languageCode` = try box.decode(VoicesStateResultOption0ValueVoicesItemLanguageCode.self, forKey: .`languageCode`)
         self.`learnedAt` = try box.decode(String.self, forKey: .`learnedAt`)
@@ -44488,6 +44491,7 @@ public struct VoicesStateResultOption0ValueVoicesItem: Codable, Sendable {
         try box.encode(`id`, forKey: .`id`)
         try box.encode(`name`, forKey: .`name`)
         try box.encode(`way`, forKey: .`way`)
+        try box.encode(`learner`, forKey: .`learner`)
         try box.encode(`language`, forKey: .`language`)
         try box.encode(`languageCode`, forKey: .`languageCode`)
         try box.encode(`learnedAt`, forKey: .`learnedAt`)
@@ -44526,25 +44530,28 @@ public struct VoicesStateResultOption0ValueWaysItemMissing: Codable, Sendable {
 public struct VoicesStateResultOption0ValueWaysItem: Codable, Sendable {
     public var `id`: VoicesStateResultOption0ValueWaysItemId
     public var `title`: String
+    public var `learner`: String
     public var `note`: String?
     public var `hint`: String
     public var `sendsTo`: String?
     public var `missing`: VoicesStateResultOption0ValueWaysItemMissing?
     public var `why`: String?
-    public init(`id`: VoicesStateResultOption0ValueWaysItemId, `title`: String, `note`: String? = nil, `hint`: String, `sendsTo`: String? = nil, `missing`: VoicesStateResultOption0ValueWaysItemMissing? = nil, `why`: String? = nil) {
+    public init(`id`: VoicesStateResultOption0ValueWaysItemId, `title`: String, `learner`: String, `note`: String? = nil, `hint`: String, `sendsTo`: String? = nil, `missing`: VoicesStateResultOption0ValueWaysItemMissing? = nil, `why`: String? = nil) {
         self.`id` = `id`
         self.`title` = `title`
+        self.`learner` = `learner`
         self.`note` = `note`
         self.`hint` = `hint`
         self.`sendsTo` = `sendsTo`
         self.`missing` = `missing`
         self.`why` = `why`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `note`; case `hint`; case `sendsTo`; case `missing`; case `why` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `learner`; case `note`; case `hint`; case `sendsTo`; case `missing`; case `why` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(VoicesStateResultOption0ValueWaysItemId.self, forKey: .`id`)
         self.`title` = try box.decode(String.self, forKey: .`title`)
+        self.`learner` = try box.decode(String.self, forKey: .`learner`)
         self.`note` = try box.decode(String?.self, forKey: .`note`)
         self.`hint` = try box.decode(String.self, forKey: .`hint`)
         self.`sendsTo` = try box.decode(String?.self, forKey: .`sendsTo`)
@@ -44555,6 +44562,7 @@ public struct VoicesStateResultOption0ValueWaysItem: Codable, Sendable {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`id`, forKey: .`id`)
         try box.encode(`title`, forKey: .`title`)
+        try box.encode(`learner`, forKey: .`learner`)
         try box.encode(`note`, forKey: .`note`)
         try box.encode(`hint`, forKey: .`hint`)
         try box.encode(`sendsTo`, forKey: .`sendsTo`)

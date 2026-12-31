@@ -40,8 +40,14 @@ struct NewVoicePage: View {
                 }
                 .pickerStyle(.radioGroup)
             }
-            Section("How it is learned") {
-                ForEach(state.ways) { way in WayRowView(model: model, way: way) }
+            let learners = state.learners
+            ForEach(learners) { learner in
+                Section {
+                    LearnerRow(model: model, learner: learner)
+                    ForEach(learner.ways) { way in WayRowView(model: model, way: way) }
+                } header: {
+                    if learner.id == learners.first?.id { Text("Who learns it, and how") }
+                }
             }
         }
         .formStyle(.grouped)
@@ -149,6 +155,35 @@ private struct MicrophoneMenu: View {
     }
 
     @State private var name = "Microphone of this Mac"
+}
+
+/// Who learns the voice and where the recording goes, above its ways. A service that is off can be turned on here.
+private struct LearnerRow: View {
+    let model: VoicesModel
+    let learner: VoicesState.Learner
+
+    var body: some View {
+        let _ = RenderProbe.hit("voices.learner")
+        HStack(spacing: 10) {
+            Image(systemName: learner.site == nil ? "laptopcomputer" : "network").foregroundStyle(.secondary).frame(width: 20).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: learner.title).fontWeight(.medium)
+                Text(verbatim: words).font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            if let service = learner.service, !service.on {
+                // lint-rules-ignore: short list (2 rows)
+                Button("Turn on") { Task { await model.set(service, on: true) } }
+                    .buttonStyle(.kit(.soft)).fixedSize().disabled(model.isBusy || service.why != nil)
+            }
+        }
+    }
+
+    private var words: String {
+        guard let site = learner.site else { return "On this Mac. The recording does not leave it." }
+        guard let service = learner.service, !service.on else { return "A service. The recording is sent to \(site)." }
+        return service.why ?? "Off. The recording would be sent to \(site), and each sentence costs money there."
+    }
 }
 
 private struct WayRowView: View {

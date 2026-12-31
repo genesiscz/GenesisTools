@@ -24898,6 +24898,7 @@
             "id": "fixture",
             "name": "fixture",
             "way": "fixture",
+            "learner": "fixture",
             "language": "fixture",
             "languageCode": "cs",
             "learnedAt": "fixture",
@@ -24910,6 +24911,7 @@
           {
             "id": "fingerprint",
             "title": "fixture",
+            "learner": "fixture",
             "note": "fixture",
             "hint": "fixture",
             "sendsTo": "fixture",
@@ -24983,6 +24985,7 @@
             "id": "fixture",
             "name": "fixture",
             "way": "fixture",
+            "learner": "fixture",
             "language": "fixture",
             "languageCode": "cs",
             "learnedAt": "fixture",
@@ -24995,6 +24998,7 @@
           {
             "id": "fingerprint",
             "title": "fixture",
+            "learner": "fixture",
             "note": null,
             "hint": "fixture",
             "sendsTo": null,

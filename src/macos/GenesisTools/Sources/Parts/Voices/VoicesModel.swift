@@ -357,13 +357,14 @@ final class VoicesModel {
 
     /// The page shows what the service holds, so a refused change goes back by itself.
     private func act(_ outcome: String, _ action: String, _ change: @escaping () async throws -> Void) async {
+        let note: ReferenceWritableKeyPath<VoicesModel, Note?> = place == .new ? \.newNote : \.voiceNote
         isBusy = true
         defer { isBusy = false }
         do {
             try await change()
-            voiceNote = nil
+            self[keyPath: note] = nil
         } catch {
-            voiceNote = failed(error, outcome, action)
+            self[keyPath: note] = failed(error, outcome, action)
         }
         await read()
     }

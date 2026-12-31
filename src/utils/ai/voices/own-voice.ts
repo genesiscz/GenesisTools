@@ -80,6 +80,7 @@ export async function ownVoiceState(learnerOf: LearnerOf = voiceLearner): Promis
             return {
                 id,
                 title,
+                learner: learner.title,
                 note,
                 hint: hintOf(learner),
                 sendsTo: learner.sendsTo ?? null,

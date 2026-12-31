@@ -25,6 +25,9 @@ voice for tools say also, not just clips. clips just use that".
    of the connection, so an agent cannot make a voice by saying that it is a person.
 6. **The window records to memory.** The recording becomes a file only while the voice is made, readable by its owner
    only, and it is deleted when the call ends, also after a refusal.
+7. **The page of a new voice names who learns it.** The model of this Mac stands with its ways, and a service that is off
+   stands below it with the site it would send to and a button. At first it was named on the page of the services only,
+   and the owner could not tell which one had learned his voice. Turning it on chooses nothing and sends nothing.
 
 Main disadvantage: a person who makes a video leaves Clips for another window, and Clips does not show how far the
 learning is.

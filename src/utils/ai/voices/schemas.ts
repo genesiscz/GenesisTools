@@ -14,6 +14,8 @@ export const ownVoiceStateSchema = z.object({
         z.object({
             id: z.enum(OWN_VOICE_WAYS),
             title: z.string(),
+            /** Who learns it this way: a model of this Mac or a service, by its name. */
+            learner: z.string(),
             note: z.string().nullable(),
             /** What a good recording is, and where it goes. */
             hint: z.string(),
@@ -59,6 +61,8 @@ export const learnedVoiceRowSchema = z.object({
     name: z.string(),
     /** In words: "exact", "Czech". */
     way: z.string(),
+    /** The model or the service that learned it, by its name. */
+    learner: z.string(),
     language: z.string(),
     languageCode: z.enum(OWN_VOICE_LANGUAGES),
     learnedAt: z.string(),

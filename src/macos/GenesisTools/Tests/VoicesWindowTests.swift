@@ -166,6 +166,25 @@ final class VoicesWindowTests: XCTestCase {
         XCTAssertEqual(model.makeTitle, "Send to elevenlabs.io and make the voice")
     }
 
+    /// Without the service: it is off, as it is at first.
+    private static func serviceOff(_ held: inout VoicesState) {
+        held.ways.removeAll { $0.id == .elevenlabs }
+        held.services = held.services.map { .init(provider: $0.provider, title: $0.title, site: $0.site, on: false, why: nil) }
+    }
+
+    func testThePageNamesWhoLearnsAVoiceAlsoAServiceThatIsOff() async throws {
+        let (on, _, _) = try await opened()
+        XCTAssertEqual(on.state?.learners.map(\.title), ["ZONOS3-Mini", "ElevenLabs"])
+        XCTAssertEqual(on.state?.learners.map(\.ways.count), [2, 1])
+        let (off, client, _) = try await opened(Self.serviceOff)
+        XCTAssertEqual(off.state?.learners.map(\.ways.count), [2, 0])
+        XCTAssertEqual(off.state?.learners.map(\.site), [nil, "elevenlabs.io"])
+        off.go(.new)
+        await off.set(try XCTUnwrap(off.state?.learners.last?.service), on: true)
+        XCTAssertEqual(client.calls, ["elevenlabs true"])
+        XCTAssertEqual(off.ways, [.fingerprint], "a service that is turned on is not chosen by that")
+    }
+
     func testARefusalKeepsTheRecordingAndAStopIsNoFailure() async throws {
         let (model, client, tone) = try await opened()
         model.go(.new)
@@ -214,16 +233,16 @@ final class VoicesWindowTests: XCTestCase {
     func testTwoVoicesWithOneNameAreTypedByTheirIds() throws {
         var held = try state()
         XCTAssertEqual(held.typedName(of: held.voices[2]), "Bob")
-        held.voices.append(.init(id: "bob-2", name: "bob", way: "quick", language: "Czech", languageCode: .cs, learnedAt: "", heldAt: nil, canListen: true, problem: nil))
+        held.voices.append(.init(id: "bob-2", name: "bob", way: "quick", learner: "ZONOS3-Mini", language: "Czech", languageCode: .cs, learnedAt: "", heldAt: nil, canListen: true, problem: nil))
         XCTAssertEqual(held.typedName(of: held.voices[2]), "bob-held-9c0d1e2f")
-        held.voices.append(.init(id: "c-3", name: "bob-2", way: "quick", language: "Czech", languageCode: .cs, learnedAt: "", heldAt: nil, canListen: true, problem: nil))
+        held.voices.append(.init(id: "c-3", name: "bob-2", way: "quick", learner: "ZONOS3-Mini", language: "Czech", languageCode: .cs, learnedAt: "", heldAt: nil, canListen: true, problem: nil))
         XCTAssertEqual(held.typedName(of: held.voices[held.voices.count - 1]), "c-3", "its name is the id of another voice")
     }
 
     func testTheCommandOfAVoiceIsSafeInAShell() throws {
         var now = try state()
         now.voices = ["Al $(id) \"x\"", "O'Neil", "-Alice", "=cat"].enumerated().map { at, name in
-            .init(id: "v-\(at)", name: name, way: "quick", language: "English", languageCode: .en, learnedAt: "", heldAt: nil, canListen: true, problem: nil)
+            .init(id: "v-\(at)", name: name, way: "quick", learner: "ZONOS3-Mini", language: "English", languageCode: .en, learnedAt: "", heldAt: nil, canListen: true, problem: nil)
         }
         let commands = now.voices.map { now.command(for: $0) }
         XCTAssertTrue(commands[0].hasPrefix("tools say --voice 'Al $(id) \"x\"' "), commands[0])
@@ -320,13 +339,14 @@ final class VoicesWindowTests: XCTestCase {
     func testPictures() async throws {
         guard let folder = ProcessInfo.processInfo.environment["VOICES_PICTURES"] else { throw XCTSkip("pictures, for VOICES_PICTURES=<folder>") }
         let all: [(String, VoicesModel.Place, VoicesRequest.Show?)] = [
-            ("voice", .voice("alice-exact-1a2b3c4d"), nil), ("voice-held", .voice("bob-held-9c0d1e2f"), nil), ("settings", .settings, nil), ("new", .new, nil),
+            ("voice", .voice("alice-exact-1a2b3c4d"), nil), ("voice-held", .voice("bob-held-9c0d1e2f"), nil), ("settings", .settings, nil), ("new", .new, nil), ("new-service-off", .new, nil),
             ("new-recording", .new, .recording), ("new-taken", .new, .taken), ("new-making", .new, .making), ("new-failed", .new, .failed),
         ]
         for (name, place, show) in all {
             for (look, size) in [("dark", VoicesRequest([]).size), ("light", VoicesWindow.minimumSize)] {
-                let (model, _, _) = try await opened()
-                let window = VoicesWindow.makeWindow(model: model, size: size)
+                let isOff = name == "new-service-off"
+                let (model, _, _) = try await isOff ? opened(Self.serviceOff) : opened()
+                let window = VoicesWindow.makeWindow(model: model, size: isOff ? NSSize(width: 860, height: 1180) : size)
                 window.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua)
                 window.orderInForSnapshot()
                 model.language = .cs

@@ -5,8 +5,8 @@ import { changeVoiceSettings, readVoiceSettings, voiceSettingsPath } from "./set
 import type { LearnedVoiceProvider } from "./types";
 
 /**
- * The services that learn a voice from a recording that is sent to them. Each one is off until a person turns it on, and
- * before that no question and no window offers it.
+ * The services that learn a voice from a recording that is sent to them. Each one is off until a person turns it on.
+ * Before that no question offers it, and the window names it as off, so nobody has to guess who learns a voice.
  */
 
 /** Null when the file cannot be read. A recording never leaves this Mac because of a broken file. */

@@ -50,6 +50,7 @@ function rowOf(voice: LearnedVoice, blocked: ReadonlySet<string>): LearnedVoiceR
         id,
         name,
         way: wayOf(voice),
+        learner: voiceLearner(provider).title,
         language: LANGUAGE_NAMES[languageCode],
         languageCode,
         learnedAt,

@@ -193,7 +193,10 @@ describe("a voice of his own at the terminal", () => {
             "How is it learned? Each way makes a voice of its own.",
             "Is this your own voice, and may a program learn it? It loads 5.3 GB first.",
         ]);
-        expect(asked[4]?.options?.map(({ hint }) => hint)).toEqual(["loads 42.9 MB", "loads 5.2 GB"]);
+        expect(asked[4]?.options?.map(({ hint }) => hint)).toEqual([
+            "ZONOS3-Mini on this Mac, loads 42.9 MB",
+            "ZONOS3-Mini on this Mac, loads 5.2 GB",
+        ]);
         expect(state.loads).toEqual(["fingerprint", "codes"]);
         // It said how long he spoke, it played the take when he asked, and nothing of the recording stays.
         expect(takes.shown.some((line) => line.includes("0:24") && line.includes("Long enough"))).toBe(true);

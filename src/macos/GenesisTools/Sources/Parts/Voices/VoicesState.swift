@@ -19,6 +19,8 @@ struct VoicesState: Decodable, Equatable {
         let id: String
         let name: String
         let way: String
+        /// The model or the service that learned it.
+        let learner: String
         let language: String
         let languageCode: Language
         let learnedAt: String
@@ -35,6 +37,7 @@ struct VoicesState: Decodable, Equatable {
     struct WayRow: Decodable, Equatable, Identifiable {
         let id: Way
         let title: String
+        let learner: String
         let note: String?
         let hint: String
         let sendsTo: String?
@@ -93,6 +96,25 @@ struct VoicesState: Decodable, Equatable {
     var learning: Learning?
 
     func reading(in language: Language) -> Reading? { reading.first { $0.language == language } }
+
+    /// Who can learn a voice, with the ways it has. A service that is off has none yet.
+    struct Learner: Equatable, Identifiable {
+        let title: String
+        let site: String?
+        let ways: [WayRow]
+        let service: Service?
+
+        var id: String { title }
+    }
+
+    var learners: [Learner] {
+        var ready: [Learner] = []
+        for way in ways where !ready.contains(where: { $0.title == way.learner }) {
+            ready.append(Learner(title: way.learner, site: way.sendsTo, ways: ways.filter { $0.learner == way.learner }, service: services.first { $0.title == way.learner }))
+        }
+        let off = services.filter { service in !ready.contains { $0.title == service.title } }
+        return ready + off.map { Learner(title: $0.title, site: $0.site, ways: [], service: $0) }
+    }
 
     /// What somebody types after `tools say --voice`: the name, or the id when the name means another voice too. An id wins there.
     func typedName(of voice: Voice) -> String {
