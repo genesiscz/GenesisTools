@@ -83,8 +83,13 @@ func runLocalNetworkRules() -> Never {
 /// Starts `GenesisTools --permission-dialog <kind>` through Launch Services, so the dialog face is its own responsible
 /// process and outlives the face that asked (which exits right after). Waits at most 5 s for the launch.
 func launchPermissionDialog(_ kind: PermissionKind, reason: String? = nil) {
+    let arguments = ["--permission-dialog", kind.rawValue] + (reason.map { ["--reason", $0] } ?? [])
+    guard FaceLaunch.inBundle() else {
+        FaceLaunch.start(arguments, activates: false)
+        return
+    }
     let configuration = NSWorkspace.OpenConfiguration()
-    configuration.arguments = ["--permission-dialog", kind.rawValue] + (reason.map { ["--reason", $0] } ?? [])
+    configuration.arguments = arguments
     configuration.createsNewApplicationInstance = true
     configuration.activates = false
     let opened = DispatchSemaphore(value: 0)

@@ -102,7 +102,7 @@ package func runHost() -> Never {
         LinkRelay.run()
     }
 
-    if !NativePreview.enabled && LinkRelay.shouldEnsure(arguments) {
+    if !NativePreview.enabled && FaceLaunch.inBundle() && LinkRelay.shouldEnsure(arguments) {
         LinkRelay.ensure(arguments)
     }
 

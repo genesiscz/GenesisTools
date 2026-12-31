@@ -18,7 +18,7 @@ package enum FaceLaunch {
             HubPerf.log("face: \(arguments.first ?? "") did not start: \(error.localizedDescription)")
             Task { @MainActor in failed(error) }
         }
-        guard inBundle else {
+        guard inBundle() else {
             do {
                 try startChild(arguments)
             } catch {
@@ -37,7 +37,7 @@ package enum FaceLaunch {
     /// For a face that has no NSApplication yet and exits right after: waits up to `timeout` for Launch Services.
     /// Returns the new instance's pid (0 outside a bundle, where it runs as a child), or the error.
     package static func startAndWait(_ arguments: [String], activates: Bool? = nil, timeout: TimeInterval) -> Result<pid_t, Error> {
-        guard inBundle else {
+        guard inBundle() else {
             return Result { try startChild(arguments) }
         }
         let answer = LaunchAnswer()
@@ -55,9 +55,11 @@ package enum FaceLaunch {
         return result
     }
 
-    /// A build run outside its bundle (`.build/debug/GenesisTools`) cannot be started by Launch Services.
-    static var inBundle: Bool {
-        Bundle.main.bundlePath.hasSuffix(".app")
+    /// A build run outside its bundle (`.build/debug/GenesisTools`) cannot be started by Launch Services: macOS takes
+    /// the folder for an application and shows "You can't open the application “debug”" for each try (nine of them stood
+    /// on the screen on 2026-12-31). So nothing in this app opens its own bundle before it asked here.
+    static func inBundle(_ path: String = Bundle.main.bundlePath) -> Bool {
+        path.hasSuffix(".app")
     }
 
     private static func configuration(_ arguments: [String], activates: Bool?) -> NSWorkspace.OpenConfiguration {

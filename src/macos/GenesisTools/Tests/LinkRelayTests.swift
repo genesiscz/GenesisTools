@@ -95,6 +95,13 @@ final class LinkRelayTests: XCTestCase {
         XCTAssertFalse(LinkRelay.shouldEnsure(["https://example.org/"]))
     }
 
+    /// A debug build that opened its own folder left one "You can't open the application “debug”" for each run (2026-12-31).
+    func testABuildOutsideItsBundleNeverAsksLaunchServicesToOpenIt() {
+        XCTAssertTrue(FaceLaunch.inBundle("/Users/example/Applications/GenesisTools.app"))
+        XCTAssertFalse(FaceLaunch.inBundle("/repo/src/macos/GenesisTools/.build/arm64-apple-macosx/debug"))
+        XCTAssertFalse(FaceLaunch.inBundle("/repo/src/macos/GenesisTools/.build/opt/release"))
+    }
+
     func testABareLaunchIsNotRunAgainBecauseItMayCarryABannerClick() {
         XCTAssertTrue(LinkRelay.mayRunAgain(["--hub", "--pr", "7"]))
         XCTAssertTrue(LinkRelay.mayRunAgain(["--review"]))
