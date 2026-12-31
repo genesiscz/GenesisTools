@@ -18,6 +18,10 @@ describe("the silences of speech", () => {
     it("finds each one", () => {
         expect(silent(sound(-0.2, 1, -0.6, 1, -0.1))).toEqual([0.2, 0.6, 0.1]);
         expect(silent(sound(-1))).toEqual([]);
+        // One short word in a long silence.
+        expect(silent(sound(-5, 0.1, -5))).toEqual([5, 5]);
+        expect(withoutEdges(sound(-5, 0.1, -5), RATE).length / RATE).toBeCloseTo(0.16, 2);
+        expect(silent(shortenPauses(sound(-9, 0.1, -2, 0.1, -9), RATE, 0.3))).toEqual([9, 0.3, 9]);
     });
 
     it("makes only the long ones shorter and leaves the edges", () => {

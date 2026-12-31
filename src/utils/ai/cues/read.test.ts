@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { type Manner, plainWords, readCues, type SpokenPiece } from "./read";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { HELD_CUES, HELD_IDS, SOUND_CUES, SOUND_IDS } from "./catalog";
+import { type Manner, openingCues, plainWords, readCues, type SpokenPiece } from "./read";
 
 const speech = (text: string, more: Partial<SpokenPiece> = {}): SpokenPiece => ({
     is: "speech",
@@ -40,6 +44,42 @@ describe("the cues in a text", () => {
             speech("here it is."),
         ]);
         expect(plainWords("Wait [pause], here it is.")).toBe("Wait, here it is.");
+    });
+
+    it("keeps a sign that stands alone between cues, at the word before it or after it", () => {
+        expect(readCues("Really[pause]? [happy] Yes.").pieces).toEqual([
+            speech("Really?"),
+            { is: "pause", seconds: 0.5 },
+            speech("Yes.", { manner: { mood: { cue: "happy", strength: "plain" } } }),
+        ]);
+        expect(plainWords("One [pause] – [pause] two [pause]…")).toBe("One – two…");
+        expect(plainWords('"[whisper]Nobody knows[/whisper]"')).toBe('"Nobody knows"');
+        expect(readCues("[pause] ... [pause]").pieces).toHaveLength(2);
+    });
+
+    it("knows the cues that a text begins with", () => {
+        const opening = ["[sad] [pause 1s] One. [slow] Two.", "[INFO] [sad] One.", "One. [sad]"].map(openingCues);
+        expect(opening).toEqual(["[sad] [pause 1s]", "", ""]);
+    });
+
+    /** The app counts the words of a sentence while it is typed, and its tests read the same file. */
+    it("gives the app the words of each cue", () => {
+        const names = [
+            ...HELD_IDS.flatMap((id) => [id, ...HELD_CUES[id].also]),
+            ...SOUND_IDS.flatMap((id) => [id, ...SOUND_CUES[id].also]),
+        ];
+        const written = [
+            ...names.map((name) => `[${name}] Go.`),
+            "[very sad, slow] One [/slow] two. [a little happy] [/] Three.",
+            "Wait [pause], [pause 1,5s] here [long pause] it [break 700 ms] is[short pause]. [Pause  2 sec]",
+            "[tight] One. [tight 0.1s] Two. [/tight] [normal]",
+            "I *never* said [loud] *that one*.",
+            "[INFO] 3 of 5 done [1]",
+            "[sarcastic] Sure. [sad, sarcastic] Really. [pause for a while] [very] [slows]",
+        ];
+        expect(SafeJSON.parse(readFileSync(join(import.meta.dir, "__fixtures__/plain.json"), "utf8"))).toEqual(
+            written.map((text) => ({ text, plain: plainWords(text) }))
+        );
     });
 
     it("holds a cue until another one of its kind, and [normal] ends all of them", () => {

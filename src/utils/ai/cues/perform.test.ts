@@ -86,6 +86,16 @@ describe("an engine that reads cues", () => {
 
     it("refuses a text that has only cues", async () => {
         await expect(engine().voice.synthesize("[whisper] [pause]")).rejects.toThrow("only cues");
+
+        // An engine with marks of its own would take the money for it.
+        const spoken: string[] = [];
+        const { asked, voice } = engine(XAI_CUES, { speak: async (text) => void spoken.push(text) });
+        await expect(voice.synthesize("[whisper] [pause]")).rejects.toThrow("only cues");
+        await expect(voice.speak?.("[whisper] [pause]")).rejects.toThrow("only cues");
+        expect([asked, spoken]).toEqual([[], []]);
+        await voice.synthesize("[laugh]");
+        expect(asked.map(({ text }) => text)).toEqual(["[laugh]"]);
+        await expect(engine(MACOS_CUES).voice.synthesize("[laugh]")).rejects.toThrow("only cues");
     });
 
     it("gives an engine with takes the manner of each one", async () => {
@@ -134,6 +144,25 @@ describe("an engine that reads cues", () => {
         });
         const { words } = await voice.synthesize("[very sad] One [pause] *two*.", { words: true });
         expect(words).toEqual([at("One", 1), at("two.", 3)]);
+    });
+
+    it("never takes a mark for the word that it is named after", async () => {
+        const at = (word: string, start: number) => ({ word, start, end: start + 0.1 });
+        const timed = async (text: string, words: TTSResult["words"], model = "eleven_v4") => {
+            const { voice } = engine(elevenLabsCues(model), {
+                synthesize: async () => ({ audio: TAKE, contentType: "audio/wav", words }),
+            });
+            return (await voice.synthesize(text, { words: true })).words;
+        };
+        expect(await timed("[sad] sad day", [at("[sad]", 0), at("sad", 1), at("day", 2)])).toEqual([
+            at("sad", 1),
+            at("day", 2),
+        ]);
+        const breaks = [at("<break", 0), at('time="0.5s"', 0), at("/>", 0), at("Break", 1), at("[a]", 2)];
+        expect(await timed("[pause] Break [a]", breaks, "eleven_multilingual_v2")).toEqual([
+            at("Break", 1),
+            at("[a]", 2),
+        ]);
     });
 });
 

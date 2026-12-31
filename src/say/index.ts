@@ -33,6 +33,7 @@ import * as p from "@genesiscz/utils/prompts/p";
 import { formatTable } from "@genesiscz/utils/table.ts";
 import { Command } from "commander";
 import pc from "picocolors";
+import { accountSpeaker, typedOptions } from "./lib/account-speaker";
 import { SayAudioCache } from "./lib/cache";
 import { captureCallerContext } from "./lib/caller";
 import { failedSayOutcome, newCallId, type SayCallRequest, tryRecordCall, withCallLog } from "./lib/calls";
@@ -250,43 +251,20 @@ const program = new Command()
 
         const { effective, asked, error: unfit } = await chooseSpeaker({ mgr, opts, unsetList });
         await tellAboutVoice(opts, async () => effective);
-        const effectiveForRun: EffectiveSettings = { ...effective };
-        let provider: SayProvider = effective.provider ?? "macos";
-        let fallbackFrom: SayProvider | null = null;
-        let account: SayAccount | null = null;
-
         // The account decides the provider, so it is found before the text overrides run. No key
         // is read here: a phrase routed to macos below must never cost a gate prompt.
-        if (effective.account || unfit) {
-            const found = unfit ? new Error(unfit) : (asked ?? (await findAccount(effective.account as string)));
-            const mismatch =
-                !(found instanceof Error) && isFromCLI(cmd, "provider") && opts.provider !== found.provider
-                    ? `--provider ${opts.provider} does not match account ${found.entry.name} (${found.provider})`
-                    : null;
+        const speaker = await accountSpeaker({ settings: effective, asked, unfit, typed: opts, find: findAccount });
+        const { account, error: noAccount } = speaker;
+        const effectiveForRun: EffectiveSettings = { ...speaker.settings };
+        let provider: SayProvider = speaker.provider;
+        let fallbackFrom: SayProvider | null = null;
 
-            if (found instanceof Error || mismatch) {
-                const error = found instanceof Error ? found.message : (mismatch as string);
-                await withCallLog(request, async (setOutcome) => {
-                    setOutcome(failedSayOutcome({ provider, error }));
-                });
-                out.error(pc.red(`[say] --account: ${error}`));
-                process.exit(1);
-            }
-
-            // An account on another provider than the profile's: its voice and model belong to the old
-            // provider (a macOS voice sent to xAI), so they go unless passed on the CLI, as for a text override.
-            if (found.provider !== provider) {
-                if (!isFromCLI(cmd, "voice")) {
-                    effectiveForRun.voice = null;
-                }
-
-                if (!isFromCLI(cmd, "model")) {
-                    effectiveForRun.model = null;
-                }
-            }
-
-            account = found;
-            provider = found.provider;
+        if (noAccount) {
+            await withCallLog(request, async (setOutcome) => {
+                setOutcome(failedSayOutcome({ provider, error: noAccount }));
+            });
+            out.error(pc.red(`[say] --account: ${noAccount}`));
+            process.exit(1);
         }
 
         // Per-text provider override: route phrases like "Permission needed"
@@ -485,9 +463,15 @@ registerSyntaxCommand(program, async () => {
         return null;
     }
 
-    const { effective, error } = await chooseSpeaker({ mgr: new SayConfigManager(), opts, unsetList: [] });
-    const { voice, provider: maker, model = null } = effective;
-    const provider = maker ?? "macos";
+    const chosen = await chooseSpeaker({ mgr: new SayConfigManager(), opts, unsetList: [] });
+    const { settings, provider, error } = await accountSpeaker({
+        settings: chosen.effective,
+        asked: chosen.asked,
+        unfit: chosen.error,
+        typed: opts,
+        find: findAccount,
+    });
+    const { voice, model = null } = settings;
     const problem = error ?? (voice ? await typedVoiceProblem({ provider, name: voice }) : null);
 
     if (problem) {
@@ -495,7 +479,8 @@ registerSyntaxCommand(program, async () => {
         process.exit(1);
     }
 
-    return { name: typeof opts.voice === "string" ? opts.voice : (voice ?? null), provider, model };
+    const name = typeof opts.voice === "string" ? opts.voice : (voice ?? null);
+    return { name, provider, model, typed: typedOptions(opts) };
 });
 
 /** The first word that is no option of `say` and no value of one: a command, or the message. */

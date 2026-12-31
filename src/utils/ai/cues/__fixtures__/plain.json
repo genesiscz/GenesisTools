@@ -1,0 +1,266 @@
+[
+    {
+        "text": "[slow] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[slowly] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[slower] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[fast] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[quickly] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[faster] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[rushed] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[whisper] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[whispers] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[whispering] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[whispered] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[quietly] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[loud] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[loudly] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[shouting] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[shouts] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[happy] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[happily] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[cheerful] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[cheerfully] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[excited] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[excitedly] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[hyped] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[sad] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[sadly] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[sorrowful] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[angry] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[angrily] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[annoyed] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[serious] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[seriously] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[deep] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[dramatic] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[dramatically] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[calm] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[calmly] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[gently] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[scared] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[fearful] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[nervous] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[nervously] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[surprised] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[amazed] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[shocked] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[unsure] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[confused] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[hesitant] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[hesitantly] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[hesitates] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[casual] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[conversational] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[relaxed] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[laugh] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[laughs] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[laughing] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[laughter] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[chuckles] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[sigh] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[sighs] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[sighing] Go.",
+        "plain": "Go."
+    },
+    {
+        "text": "[very sad, slow] One [/slow] two. [a little happy] [/] Three.",
+        "plain": "One two. Three."
+    },
+    {
+        "text": "Wait [pause], [pause 1,5s] here [long pause] it [break 700 ms] is[short pause]. [Pause  2 sec]",
+        "plain": "Wait, here it is."
+    },
+    {
+        "text": "[tight] One. [tight 0.1s] Two. [/tight] [normal]",
+        "plain": "One. Two."
+    },
+    {
+        "text": "I *never* said [loud] *that one*.",
+        "plain": "I never said that one."
+    },
+    {
+        "text": "[INFO] 3 of 5 done [1]",
+        "plain": "[INFO] 3 of 5 done [1]"
+    },
+    {
+        "text": "[sarcastic] Sure. [sad, sarcastic] Really. [pause for a while] [very] [slows]",
+        "plain": "[sarcastic] Sure. [sad, sarcastic] Really. [pause for a while] [very] [slows]"
+    }
+]

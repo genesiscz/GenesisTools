@@ -33,6 +33,8 @@ export interface AskedVoice {
     name: string | null;
     provider: string;
     model: string | null;
+    /** The options that chose it, for the example. */
+    typed: readonly string[];
 }
 
 /** A text of pauses and moods with nothing to say. A laugh alone is something to say. */
@@ -109,7 +111,9 @@ export function registerSyntaxCommand(program: Command, askedVoice: () => Promis
             const asked = await askedVoice();
             const shown = asked ? cuesFor(asked.provider, asked.model) : CUES_SHOWN;
             const can = shown.map(({ id }) => id);
-            const voices = asked ? [{ ...asked, can }] : performers();
+            const voices = asked
+                ? [{ name: asked.name, provider: asked.provider, model: asked.model, can }]
+                : performers();
 
             if (json) {
                 out.result({ cues: shown, rules: cueRules(can), voices, example: cueExample(can) });
@@ -153,8 +157,7 @@ export function registerSyntaxCommand(program: Command, askedVoice: () => Promis
             }
 
             out.println();
-            out.println(
-                toolCommand("say", cueExample(can), "--output", "take.wav", "--voice", asked?.name ?? "<name>")
-            );
+            const speaker = asked?.typed ?? ["--voice", "<name>"];
+            out.println(toolCommand("say", cueExample(can), "--output", "take.wav", ...speaker));
         });
 }

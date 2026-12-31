@@ -25,7 +25,11 @@ export function silencesOf(samples: Float32Array, rate: number): Silence[] {
         const frame = samples.subarray(index * size, (index + 1) * size);
         return 10 * Math.log10(frame.reduce((sum, value) => sum + value * value, 0) / frame.length + 1e-12);
     });
-    const loud = levels.toSorted((a, b) => b - a)[Math.floor(levels.length * LOUD_SHARE)] ?? -120;
+    const sorted = levels.toSorted((a, b) => b - a);
+    const loudOf = (frames: readonly number[]) => frames[Math.floor(frames.length * LOUD_SHARE)] ?? -120;
+    const heard = sorted.filter((level) => level >= (sorted[0] ?? -120) - SILENT_DB);
+    // One short word in a long silence does not fill a tenth of the frames. Then only the frames with a sound count.
+    const loud = loudOf(heard.length > levels.length * LOUD_SHARE ? sorted : heard);
 
     if (loud < -90) {
         return [];

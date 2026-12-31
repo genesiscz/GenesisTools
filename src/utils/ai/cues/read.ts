@@ -149,6 +149,8 @@ function tidied({ text, stressed }: Pick<SpokenPiece, "text" | "stressed">): Pic
 }
 
 const isSpoken = (text: string) => /[\p{L}\p{N}]/u.test(text);
+/** It stands at the word before it, with no space. */
+const CLOSES = /^[,.!?…;:)"“”»]/;
 
 export function readCues(text: string): CuedText {
     const pieces: CuePiece[] = [];
@@ -161,11 +163,20 @@ export function readCues(text: string): CuedText {
 
     const close = () => {
         const words = tidied(withoutStars(open));
-        open = "";
 
         if (!isSpoken(words.text)) {
+            const last = pieces.findLast((piece): piece is SpokenPiece => piece.is === "speech");
+
+            // A sign is no take of its own: "Really[pause]?" asks with the word before it. The first ones wait for a word.
+            if (last && words.text) {
+                last.text += CLOSES.test(words.text) ? words.text : ` ${words.text}`;
+            }
+
+            open = last ? "" : open.trim();
             return;
         }
+
+        open = "";
 
         if (words.stressed.length > 0) {
             cues.add("emphasis");
@@ -218,6 +229,21 @@ export function readCues(text: string): CuedText {
     open += text.slice(at);
     close();
     return { isPlain: !hasBrackets && cues.size === 0, pieces, cues: [...cues], strange };
+}
+
+/** The cues that a text begins with, as they are written. */
+export function openingCues(text: string): string {
+    let end = 0;
+
+    for (const match of text.matchAll(BRACKETS)) {
+        if (text.slice(end, match.index).trim() || !ordersOf(match[1] ?? "")) {
+            break;
+        }
+
+        end = match.index + match[0].length;
+    }
+
+    return text.slice(0, end);
 }
 
 /** What is spoken, without its cues: for captions, for a search and for a guess of the length. */

@@ -3,7 +3,8 @@ import { cueExample, cueRules, cuesFor } from "@genesiscz/utils/ai/cues/guide";
 import { readCues } from "@genesiscz/utils/ai/cues/read";
 import { out } from "@genesiscz/utils/logger";
 import { voicesInList } from "@genesiscz/utils/macos/tts";
-import { hasNothingToSay, tellAboutCues } from "./syntax";
+import { Command } from "commander";
+import { hasNothingToSay, registerSyntaxCommand, tellAboutCues } from "./syntax";
 
 const LONG = "Dneska jsme na streamu zažili něco, co jsem ještě nikdy neviděl. ".repeat(4);
 const println = spyOn(out, "println").mockImplementation(() => {});
@@ -22,6 +23,21 @@ describe("the guide of one voice", () => {
             });
             expect(cueRules(can).some((rule) => rule.includes("Two stars"))).toBe(can.includes("emphasis"));
         }
+    });
+});
+
+describe("the page of one voice", () => {
+    it("ends with a command that speaks with the same voice", async () => {
+        const program = new Command();
+        registerSyntaxCommand(program, async () => ({
+            name: "eve",
+            provider: "xai",
+            model: null,
+            typed: ["--provider", "xai", "--voice", "eve"],
+        }));
+        await program.parseAsync(["syntax"], { from: "user" });
+        expect(said()).toContain("eve (xai) performs:");
+        expect(said()).toEndWith("--output take.wav --provider xai --voice eve");
     });
 });
 

@@ -4,7 +4,7 @@ import { voiceSyntaxCommand } from "@genesiscz/utils/genesis-tools/tools/system"
 import { logger } from "@genesiscz/utils/logger";
 import type { AITextToSpeechProvider, SpokenWord, TTSOptions, TTSResult } from "../types";
 import type { CueId } from "./catalog";
-import { type CuedText, plainWords, readCues, type SpokenPiece } from "./read";
+import { type CuedText, type CuePiece, plainWords, readCues, type SpokenPiece } from "./read";
 import type { CuePerformer, MarkedCues } from "./types";
 
 /** Every engine that speaks in takes has them, because they are made here. */
@@ -83,14 +83,43 @@ async function inTakes(
         before = piece.text;
     }
 
-    if (takes.length === 0) {
-        throw new Error("There are only cues in this text and no words.");
-    }
-
     const rooms = takes.map(({ samples }) => roomOf(samples, rate)).filter((room) => room !== null);
     const room = rooms.toSorted((a, b) => b.length - a.length)[0] ?? null;
     const joined = joinSpeech(takes, rate, { afterSec: asked ?? 0, room });
     return { audio: wavOfPcm16(pcm16([joined]), rate), contentType: "audio/wav", notes };
+}
+
+const CLOSED_BY: Readonly<Record<string, string>> = { "[": "]", "<": ">" };
+
+/** Without the marks that the engine was given, such as "[very", "sad]". A bracket of the text itself stays. */
+function withoutMarks(words: readonly SpokenWord[], plain: string): SpokenWord[] {
+    const kept: SpokenWord[] = [];
+    let open: SpokenWord[] = [];
+    let end: string | undefined;
+
+    for (const word of words) {
+        end ??= CLOSED_BY[word.word[0] ?? ""];
+
+        if (!end) {
+            kept.push(word);
+            continue;
+        }
+
+        open.push(word);
+        const at = word.word.indexOf(end);
+
+        if (at === -1) {
+            continue;
+        }
+
+        const mark = open.map((part) => part.word).join(" ");
+        const isText = plain.includes(mark.slice(0, mark.indexOf(end) + 1));
+        kept.push(...(isText ? open : [{ ...word, word: word.word.slice(at + 1) }]));
+        open = [];
+        end = undefined;
+    }
+
+    return [...kept, ...open];
 }
 
 const letters = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
@@ -100,11 +129,10 @@ const letters = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu,
  * text is missing in them: then the times are guessed from the sound, as for an engine that names none.
  */
 function spokenOnly(words: readonly SpokenWord[], text: string): SpokenWord[] | undefined {
-    const said = plainWords(text)
-        .split(/\s+/)
-        .filter((word) => letters(word) !== "");
+    const plain = plainWords(text);
+    const said = plain.split(/\s+/).filter((word) => letters(word) !== "");
     let next = 0;
-    const found = words.flatMap((word) => {
+    const found = withoutMarks(words, plain).flatMap((word) => {
         const wanted = said[next];
 
         if (wanted === undefined || letters(word.word) !== letters(wanted)) {
@@ -132,8 +160,23 @@ async function withMarks(
  */
 export function withCues(engine: AITextToSpeechProvider): AITextToSpeechProvider {
     const performer: CuePerformer | undefined = engine.cues;
-    const synthesize = async (text: string, options?: TTSOptions): Promise<TTSResult> => {
+    const makes = performer?.by === "marks" ? performer.can : [];
+
+    /** Cues alone would cost a request and say nothing. A laugh is something to say for a voice that laughs. */
+    const read = (text: string): CuedText => {
         const script = readCues(text);
+        const isSaid = (piece: CuePiece) =>
+            piece.is === "speech" || (piece.is === "sound" && makes.includes(piece.cue));
+
+        if (!script.isPlain && !script.pieces.some(isSaid)) {
+            throw new Error("There are only cues in this text and no words.");
+        }
+
+        return script;
+    };
+
+    const synthesize = async (text: string, options?: TTSOptions): Promise<TTSResult> => {
+        const script = read(text);
         const missed = cueNote(script, engine);
 
         if (script.isPlain) {
@@ -180,7 +223,7 @@ export function withCues(engine: AITextToSpeechProvider): AITextToSpeechProvider
         speak:
             speak &&
             (async (text, options) => {
-                const script = readCues(text);
+                const script = read(text);
                 told(script);
                 const words = script.isPlain
                     ? text
@@ -193,7 +236,7 @@ export function withCues(engine: AITextToSpeechProvider): AITextToSpeechProvider
         synthesizeStream:
             stream &&
             ((text, options) => {
-                const script = readCues(text);
+                const script = read(text);
                 told(script);
 
                 if (script.isPlain) {
