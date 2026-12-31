@@ -665,6 +665,38 @@ test("readBackward walks from the end back to the entry `until` accepts, and ret
     expect(none.entries.map((entry) => entry.text)[0]).toBe("start");
 });
 
+test("readBackward reads a message typed while the agent worked as the user's, and no other queued delivery", async () => {
+    const { path, source } = fixture();
+    const queued = (minute: number, attachment: Record<string, unknown>, row: Record<string, unknown> = {}) => ({
+        type: "attachment",
+        sessionId: MAIN_ID,
+        timestamp: `2026-09-01T11:0${minute}:00.000Z`,
+        attachment: { type: "queued_command", ...attachment },
+        ...row,
+    });
+    writeFileSync(
+        path,
+        jsonl(
+            { type: "user", sessionId: MAIN_ID, message: { content: "start" } },
+            queued(1, { prompt: "D1 b)", commandMode: "prompt", origin: { kind: "human" } }),
+            queued(2, { prompt: [{ type: "text", text: "and D2 a)" }], humanTurn: true }),
+            queued(3, { prompt: "D3 a)", commandMode: "task-notification", origin: { kind: "task-notification" } }),
+            queued(4, { prompt: "D4 a)", origin: { kind: "peer" } }),
+            queued(5, { prompt: "D5 a)", origin: { kind: "human" } }, { isSidechain: true })
+        )
+    );
+
+    const read = await createClaudeHistoryOperations().readBackward(source, { until: () => false });
+
+    expect(read.entries.filter((entry) => entry.role === "user").map((entry) => [entry.text, entry.timestamp])).toEqual(
+        [
+            ["start", undefined],
+            ["D1 b)", "2026-09-01T11:01:00.000Z"],
+            ["and D2 a)", "2026-09-01T11:02:00.000Z"],
+        ]
+    );
+});
+
 test("readTurnBoundary ignores Claude meta, sidechain and tool-result rows", async () => {
     const { path, source } = fixture();
     const timestamp = "2026-09-01T11:00:00.000Z";

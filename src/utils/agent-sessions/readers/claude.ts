@@ -718,6 +718,20 @@ async function readClaudeForward(
  * The session JSONL from its end. A tool result's name comes from its call, an earlier row, so walking back from a
  * result leaves the name out until the call is reached; message text is whole.
  */
+/**
+ * A message the user typed while the agent worked: Claude Code hands it to the running turn as a `queued_command`
+ * attachment and writes no user row for it. The same attachment carries task results and peer mail, whose origin is not
+ * a human. Null for every other row.
+ */
+function midTurnUserRow(row: JsonRecord): JsonRecord | null {
+    const attachment = row.type === "attachment" ? asRecord(row.attachment) : {};
+    const typed = asRecord(attachment.origin).kind === "human" || attachment.humanTurn === true;
+
+    return attachment.type === "queued_command" && typed && row.isSidechain !== true
+        ? { ...row, type: "user", message: { role: "user", content: attachment.prompt ?? null } }
+        : null;
+}
+
 async function readClaudeBackward(
     source: NativeSessionSource<"claude">,
     options: ReadBackwardOptions
@@ -735,7 +749,7 @@ async function readClaudeBackward(
                 return [];
             }
 
-            return recordEntries(row, line, tools);
+            return recordEntries(midTurnUserRow(row) ?? row, line, tools);
         },
     });
 }
