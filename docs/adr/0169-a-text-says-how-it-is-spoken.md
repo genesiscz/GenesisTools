@@ -38,7 +38,8 @@ over a cue that stands in its middle. The rules that an agent reads say so.
   makes the whole text invalid.
 - **The marks of each engine as they are.** Rejected: a script would have to be written again for another voice, and a voice
   that does not know a mark reads it aloud.
-- **A stress for the local voice, by its control or by capitals.** Rejected for now: the control changed nothing that could
-  be measured in 96 takes, and a word in capitals sounded like its spelled letters in 8 of 24.
+- **A stress for the local voice, by its control or by capitals.** Rejected for now: in 96 takes the control
+  moved a word by less than a semitone and by 2 dB at most, and not more with a higher dose. A word in capitals sounded
+  like its spelled letters in 8 of 24.
 - **Fields beside the text, one mood for each sentence.** Rejected: a pause and a whisper belong to a place in the text, and
   a text can be copied to another tool while fields cannot.

@@ -238,6 +238,9 @@ describe("a learned voice", () => {
         expect(requests().slice(from)).toHaveLength(4);
         // The fake makes the last take the closest one.
         expect(bad.note).toContain("36.0 s");
+        expect(bad.note).not.toContain("learned from");
+        const foreign = await engine.speak({ text: "Short words here. [off:9]", voice: voice.id, language: "en" });
+        expect(foreign.note).toContain("learned from Czech, and the text is English");
     });
 
     test("a take that stops inside its last sound is made again, and the answer says when none is whole", async () => {

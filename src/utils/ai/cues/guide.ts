@@ -37,7 +37,7 @@ const shown = (
 
 export const CUES_SHOWN: readonly CueShown[] = [
     shown("pause", "pause", OTHER_CUES.pause, "[pause 0.5s] "),
-    shown("tight", "pause", OTHER_CUES.tight),
+    shown("tight", "pause", OTHER_CUES.tight, "[tight] ", " [/tight]"),
     shown("emphasis", "word", OTHER_CUES.emphasis, "*", "*"),
     ...HELD_IDS.map((id) => shown(id, HELD_CUES[id].kind, HELD_CUES[id], `[${id}] `, ` [/${id}]`)),
     ...SOUND_IDS.map((id) => shown(id, "sound", SOUND_CUES[id])),

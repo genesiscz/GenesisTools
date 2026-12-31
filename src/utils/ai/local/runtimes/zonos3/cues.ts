@@ -44,8 +44,9 @@ const DOSES: Readonly<Record<HeldCue, Dose>> = {
 };
 
 /**
- * No stress on a word. The control for it (`emphasis_nv_nodur.emphasis`, up to 10) changed no pitch, no length and no
- * loudness of a Czech word in 96 takes, and a word in capitals sounded like its spelled letters in 8 of 24.
+ * No stress on a word. In 96 takes the control for it (`emphasis_nv_nodur.emphasis`, 3 to 10) moved a Czech word by less than
+ * a semitone and by 2 dB at most, and not more with a higher dose. A word in capitals sounded like its spelled letters in
+ * 8 of 24.
  */
 export const ZONOS3_CUES = HELD_IDS;
 

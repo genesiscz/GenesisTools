@@ -56,6 +56,9 @@ const isCut = (wav: Buffer): boolean => (fadeAtEnd(wav) ?? FADED_DB) < FADED_DB;
 /** Less than each wrong length: a cut sound is the smaller fault of the two. */
 const CUT_FAULT = 0.1;
 
+const languages = new Intl.DisplayNames(["en"], { type: "language" });
+const nameOf = (language: string): string => languages.of(language) ?? language;
+
 /** What the program is asked for one voice, read from its small file and checked. */
 function speakerOf(voice: LearnedVoice): Record<string, unknown> {
     if (voice.way === "fingerprint") {
@@ -215,9 +218,15 @@ export function createZonos3Engine({
                 ? "was spoken to its end. The last sound of this one can be cut."
                 : `had a length that fits the words. The closest one lasts ${best.seconds.toFixed(1)} s.`;
             const doubt = `None of ${1 + RETAKES} takes ${fault} Listen to it before you use it.`;
+            // One voice that was learned from English needed 18 s for a Czech text, and the same person's Czech one 10 s.
+            const own = voice.language.split("-")[0];
+            const foreign =
+                !best.fits && own !== short
+                    ? `This voice was learned from ${nameOf(own)}, and the text is ${nameOf(short)}: one that was learned from ${nameOf(short)} fits it better.`
+                    : null;
             return {
                 wav: levelSpeech(best.wav, delivery?.levelDb),
-                note: [doubt, uncued].filter(Boolean).join(" "),
+                note: [doubt, foreign, uncued].filter(Boolean).join(" "),
             };
         },
     };
