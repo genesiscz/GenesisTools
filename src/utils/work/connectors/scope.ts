@@ -71,7 +71,7 @@ export function staysHere(
 
 const LINKS = new Set<string>(LINK_KINDS);
 
-function isLinkKind(kind: string): kind is LinkKind {
+export function isLinkKind(kind: string): kind is LinkKind {
     return LINKS.has(kind);
 }
 
@@ -85,13 +85,15 @@ export function referencedItems(db: Database, item: ItemId): ItemId[] {
 /**
  * The parent's and the link targets' outside keys on one connector, read when the push is about to run. A local
  * "related" points one way, but outside it is one link for both items, so another item's "related" to this one counts
- * as this item's too. `linksComplete` is false while a link target has no outside key yet.
+ * as this item's too. `linksComplete` is false while a link target has no outside key yet; one that never gets a key
+ * (`leftOut`) holds nothing up.
  */
 export function outsideRefs(
     db: Database,
     item: ItemId,
     connector: string,
-    own = selectRefsFrom(db, item)
+    own = selectRefsFrom(db, item),
+    leftOut: (target: ItemId) => boolean = () => false
 ): Pick<PushIntent, "parentKey" | "links" | "linksComplete"> {
     const reverse = selectRefsTo(db, item)
         .filter((ref) => ref.kind === "related")
@@ -116,7 +118,7 @@ export function outsideRefs(
         const key = keys.get(ref.to);
 
         if (key === undefined) {
-            linksComplete &&= !isLinkKind(ref.kind);
+            linksComplete &&= !isLinkKind(ref.kind) || leftOut(ref.to);
             continue;
         }
 

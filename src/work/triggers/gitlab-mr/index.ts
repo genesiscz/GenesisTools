@@ -2,7 +2,7 @@
 
 import { glabPipelineStatus, rollupCi } from "@genesiscz/utils/git/origins/prs";
 import { projectBase, resolveApi, resolveHost, restGet } from "@genesiscz/utils/gitlab/client";
-import { fetchMrApprovals } from "@genesiscz/utils/gitlab/merge-requests";
+import { fetchMrApprovals, fetchMrReviewersAsked } from "@genesiscz/utils/gitlab/merge-requests";
 import type { TriggerKind } from "@genesiscz/utils/work/triggers/types";
 import { observePr, PR_EVENTS, type PrFacts, readOnce, untilAborted } from "../read";
 
@@ -21,6 +21,7 @@ export interface GitLabMrReaders {
     /** pipeline: GitLab's status of the head pipeline (success, failed, running, …); null without one. */
     mr(target: MrTarget): Promise<{ state: string; sha: string; pipeline: string | null }>;
     approvals(target: MrTarget): Promise<{ approved: boolean; approvedBy: string[] }>;
+    reviewersAsked(target: MrTarget): Promise<string[]>;
 }
 
 const URL_SHAPE = /^(https?:\/\/[^/]+)\/(.+?)\/-\/merge_requests\/(\d+)(?:[/?#].*)?$/i;
@@ -54,6 +55,7 @@ export const GITLAB_READERS: GitLabMrReaders = {
         return { state: mr.state, sha: mr.sha, pipeline: mr.head_pipeline?.status ?? null };
     },
     approvals: async (target) => fetchMrApprovals(await projectApi(target), target.iid),
+    reviewersAsked: async (target) => fetchMrReviewersAsked(await projectApi(target), target.iid),
 };
 
 export function gitlabMrKind(readers: GitLabMrReaders = GITLAB_READERS): TriggerKind {
@@ -110,6 +112,7 @@ export function gitlabMrKind(readers: GitLabMrReaders = GITLAB_READERS): Trigger
                     // and the MR's rules must be met as well.
                     return { by: read.approvedBy, decided: read.approved && read.approvedBy.length > 0 };
                 },
+                reviewersAsked: () => untilAborted(signal, readers.reviewersAsked(target)),
                 ci: async () => rollupCi([glabPipelineStatus(mr.pipeline)]),
             };
             return observePr(def, previous, facts);

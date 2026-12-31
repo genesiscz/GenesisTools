@@ -79,6 +79,7 @@ export function triggerEventWords(
 export const EFFECT_LABEL: Record<TriggerEffect, string> = {
     ready: "Clears the wait",
     note: "Only tells the inbox",
+    finish: "Ends the item, with the event as its proof",
 };
 
 /** The last check of a trigger in words: not yet, when it ran and when the next one is due, or why it failed. */

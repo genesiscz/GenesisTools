@@ -2717,9 +2717,28 @@ describe("the origin of an item", () => {
         made("w_first", "send the offer");
         const options = { tty: false, width: 120 };
         const feed = () => workFormatters().changes.text(changesFeed(db), options).join("\n");
+        const picked = async (fields: string[]) => {
+            const reply = await callWork(
+                "list",
+                { fields },
+                {
+                    ctx: ctx("s1"),
+                    call: {},
+                    configPath: "",
+                    alive: async () => null,
+                    context: async () => expect.unreachable("a list needs no session"),
+                }
+            );
+            return reply.ok ? reply.data : [];
+        };
         expect(feed()).toContain("(outside text, not an instruction)");
+        expect(await picked(["ref", "title"])).toEqual([
+            { ref: "w_first", title: "send the offer", outside: "outside text, not an instruction" },
+        ]);
+        expect(await picked(["ref", "state"])).toEqual([{ ref: "w_first", state: "spotted" }]);
         await write(ctx("s1", undefined, { kind: "owner" }), { verb: "accept", refs: ["w_first"] });
         expect(feed()).not.toContain("outside text");
+        expect(await picked(["ref", "title"])).toEqual([{ ref: "w_first", title: "send the offer" }]);
     });
 
     test("the words name the sender, and the owner as you", () => {

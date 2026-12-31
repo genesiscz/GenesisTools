@@ -30766,6 +30766,7 @@ public enum WorkUiSetResult: Codable, Sendable {
 public enum WorkTriggerParamsEffect: String, Codable, Sendable {
     case value0 = "ready"
     case value1 = "note"
+    case value2 = "finish"
 }
 
 public struct WorkTriggerParamsCall: Codable, Sendable {
@@ -31641,6 +31642,7 @@ public enum WorkTriggersResultOption0ValueV: Double, Codable, Sendable { case va
 public enum WorkTriggersResultOption0ValueDataRowsItemDefEffect: String, Codable, Sendable {
     case value0 = "ready"
     case value1 = "note"
+    case value2 = "finish"
 }
 
 public enum WorkTriggersResultOption0ValueDataRowsItemDefFromWait: Codable, Sendable {

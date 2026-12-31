@@ -42,6 +42,8 @@ export async function adoWork(ask: {
                 title,
                 url: Api.workItemWebUrl(config, id, scope),
                 author,
+                kind: "issue" as const,
+                me: assignee ?? "",
             };
         });
         rows.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));

@@ -18,7 +18,9 @@ import type {
 } from "@genesiscz/utils/work/triggers/types";
 import { adoItemKind } from "./ado-item";
 import { dateKind } from "./date";
+import { githubIssueKind } from "./github-issue";
 import { githubPrKind } from "./github-pr";
+import { gitlabIssueKind } from "./gitlab-issue";
 import { gitlabMrKind } from "./gitlab-mr";
 
 /** The daemon task that runs the triggers (`tools work triggers-install`). */
@@ -76,6 +78,8 @@ async function uninstallTriggerTask({ dryRun }: { dryRun: boolean }): Promise<Tr
 export const TRIGGER_KINDS = {
     "gitlab-mr": gitlabMrKind(),
     "github-pr": githubPrKind(),
+    "gitlab-issue": gitlabIssueKind(),
+    "github-issue": githubIssueKind(),
     "ado-item": adoItemKind(),
     date: dateKind,
 } satisfies Record<string, TriggerKind>;

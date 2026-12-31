@@ -71,17 +71,26 @@ interface Fact {
     said: Said;
 }
 
-/** The outside state that ends the item. finish: it proves the work (a merge). note: it only says something (a reply). */
+/** What happens outside that says something about the item. The intake arms it as a trigger of the new item. */
 export interface Watch<W extends string> {
+    /** A key of the integration's `evidence`. */
     kind: W;
+    /** What the trigger kind reads: the page of the merge request. */
     target: string;
     on: string;
     arg?: string;
+    /** finish: it proves that the item is done (a merge). note: it only tells (a reply). */
     effect: "finish" | "note";
 }
 
 /** Why a fact that could be an item is not filed. Each one is counted, and the status shows the count. */
-export type WithheldReason = "unknown-person" | "another-person" | "owner-not-known" | "no-summary" | "no-copy";
+export type WithheldReason =
+    | "unknown-person"
+    | "another-person"
+    | "owner-not-known"
+    | "no-summary"
+    | "no-copy"
+    | "reviewed-already";
 
 export type Finding<W extends string, P extends PrivacyKind> =
     /** This is an item: the source says so itself. */
@@ -92,7 +101,7 @@ export type Finding<W extends string, P extends PrivacyKind> =
           due?: string;
           /** Someone else owes it: the item waits for them. */
           waitsFor?: string;
-          watch?: [W] extends [never] ? never : Watch<W>;
+          watch?: Watch<W>;
       })
     /** It is not filed, and why. The thing comes again when it changes. */
     | { kind: "withheld"; id: string; why: WithheldReason }
@@ -135,7 +144,7 @@ export interface IntegrationSpec<Id extends string, S, C, Raw, W extends string,
     settings: z.ZodType<S>;
     privacy: P;
     reads?: ReadsSpec<NoInfer<S>, C, Raw, NoInfer<W>, NoInfer<P>>;
-    /** What shows that an item is done: trigger kinds, by the name a finding uses. Nothing arms them yet. */
+    /** What shows that an item is done: trigger kinds (rows of src/work/triggers), by the name a finding uses. */
     evidence?: Readonly<Record<W, TriggerKind>>;
     /** The two-way half. Nothing reads it from here yet; the connectors have a table of their own. */
     connector?: Connector<unknown> & { readonly id: NoInfer<Id> };
@@ -154,7 +163,7 @@ export interface Page {
     more: boolean;
 }
 
-/** What one run has seen, over all its pages: each thing and each fact counts once. */
+/** What one run has seen, over all its pages: each thing, and each reason for a fact, counts once. */
 export interface RunTally {
     read: number;
     counts: Counts;

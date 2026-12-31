@@ -49,6 +49,8 @@ export interface IntakeStore {
         lease: { owner: string; now: Date },
         saved: { cursor: unknown; readWith: string; since: string | null }
     ): boolean;
+    /** How many of these changes made an item; the others gave a known one more keys. */
+    made(changes: readonly number[]): number;
     /** Gives the lease back and keeps what the run did. */
     end(integration: string, owner: string, run: RunEnd): void;
 }
@@ -94,6 +96,15 @@ export function intakeStore(db: Database): IntakeStore {
                 [saved, readWith, since, until(now), integration, owner, now.toISOString()]
             );
             return moved.changes > 0;
+        },
+
+        made(changes) {
+            const row = db
+                .query<{ made: number }, [string]>(
+                    "SELECT COUNT(*) AS made FROM changes WHERE kind = 'created' AND seq IN (SELECT value FROM json_each(?))"
+                )
+                .get(SafeJSON.stringify(changes, { strict: true }));
+            return row?.made ?? 0;
         },
 
         end(integration, owner, { started, outcome, problem, read }) {

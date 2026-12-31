@@ -112,7 +112,10 @@ export async function runIntake(
         return { ...report, outcome: "reads-nothing" };
     }
 
-    if (config === null || (!config.enabled && !dryRun)) {
+    // The owner turned it off, so also a dry run opens nothing. It still names the places, for the day he turns it on.
+    const off = deps.config?.enabled === false;
+
+    if (config === null || (off && !(dryRun && reads.needsScope))) {
         return { ...report, outcome: "off" };
     }
 
@@ -133,17 +136,23 @@ export async function runIntake(
 
     const current = readWith(config);
     const since = options.since ?? row.since;
-    let cursor = options.since === null && row.readWith === current ? row.cursor : null;
     // Nobody named what may be read. A person who asks still gets the names, so there is something to pick from.
-    const onlyNames = reads.needsScope && Object.keys(config.scopes).length === 0;
+    const onlyNames = off || (reads.needsScope && Object.keys(config.scopes).length === 0);
+    const opens = onlyNames ? { ...config, scopes: {} } : config;
+    let cursor = options.since === null && !onlyNames && row.readWith === current ? row.cursor : null;
     const looks = dryRun || onlyNames;
+    const previewed = new Set<string>();
+    const keysOf = ({ origin, formerly }: IntakeEntry) => [origin.key, ...formerly];
     const pages = onlyNames && !dryRun && !options.force ? 0 : options.pages;
     const tally: RunTally = { read: 0, counts: report.counts, unnamed: new Set(), seen: new Set() };
 
     try {
         for (let count = 0; count < pages; count++) {
             signal.throwIfAborted();
-            const page = await reads.page({ config, cursor, since, limit: options.limit, signal, tally }, deps.isLocal);
+            const page = await reads.page(
+                { config: opens, cursor, since, limit: options.limit, signal, tally },
+                deps.isLocal
+            );
 
             if (page.kind === "blocked") {
                 report.outcome = "blocked";
@@ -153,9 +162,19 @@ export async function runIntake(
             }
 
             if (looks) {
-                const fresh = page.entries.filter((entry) => !deps.holds(entry));
-                report.preview.push(...fresh);
-                report.known += page.entries.length - fresh.length;
+                for (const entry of page.entries) {
+                    const keys = keysOf(entry);
+
+                    if (deps.holds(entry) || keys.some((key) => previewed.has(key))) {
+                        report.known++;
+                    } else {
+                        report.preview.push(entry);
+                    }
+
+                    for (const key of keys) {
+                        previewed.add(key);
+                    }
+                }
             } else {
                 if (page.entries.length > 0) {
                     const filed = await deps.takeIn({ verb: "take-in", integration: id, entries: page.entries });
@@ -185,13 +204,22 @@ export async function runIntake(
 
     if (onlyNames && report.outcome === "ran") {
         report.outcome = "blocked";
-        report.problem = "Nobody named what it may read, so nothing is read.";
+        report.problem = off
+            ? "It is off, so it names the places and opens none of them."
+            : "Nobody named what it may read, so nothing is read.";
+        const project = deps.config === null ? "--project <project> " : "";
+        const named = Object.keys(config.scopes).length > 0;
         report.fix = {
             command: workIntegrationUseCommand(
                 id,
-                `${deps.config === null ? "--enabled true --project <project> " : ""}--scopes '{"<name>": "<project>"}'`
+                [
+                    ...(deps.config === null || off ? [`--enabled true ${project}`.trim()] : []),
+                    ...(named ? [] : [`--scopes '{"<name>": "<project>"}'`]),
+                ].join(" ")
             ),
-            sentence: "Name each place that may be read, with the project of its items.",
+            sentence: named
+                ? "Turn it on when it may read the places that are named."
+                : "Name each place that may be read, with the project of its items.",
         };
     }
 

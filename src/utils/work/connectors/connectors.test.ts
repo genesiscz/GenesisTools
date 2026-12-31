@@ -30,7 +30,15 @@ import {
     type SyncDeps,
     waitingToSync,
 } from "./sync";
-import { type Connector, type ConnectorContext, type PushIntent, pairingLinkFor, type RemoteItem } from "./types";
+import {
+    type Connector,
+    type ConnectorContext,
+    originFor,
+    type Pairing,
+    type PushIntent,
+    pairingLinkFor,
+    type RemoteItem,
+} from "./types";
 
 let db: Database;
 let configPath: string;
@@ -182,7 +190,7 @@ afterEach(() => {
     db.close();
 });
 
-async function spot(sessionId: string, type: "bug" | "epic" | "task", title = "x"): Promise<ItemId> {
+async function spot(sessionId: string, type: "bug" | "epic" | "task" | "idea", title = "x"): Promise<ItemId> {
     const reply = await write(ctx(sessionId), { verb: "spot", title, type, fields: {} });
     return reply.ok ? reply.data.items[0].id : asItemId("none");
 }
@@ -791,6 +799,15 @@ describe("what never leaves this Mac", () => {
             expect(selectItem(db, id)?.state).toBe("spotted");
         }
 
+        // A place that another session gave, or one with no id, is no word of the owner either.
+        for (const session of ["s2", null]) {
+            const id = filed(`placed by ${session}`, `meetings:app/r2#by-${session}`);
+            const by = { ...ctx("s2"), actor: { ...actor("s2"), sessionId: session } };
+            expect((await write(by, { verb: "edit", ref: id, parent: mine })).ok).toBe(true);
+            const accept = await write(ctx("s1"), { verb: "accept", refs: [id] });
+            expect(accept).toMatchObject({ ok: false, diagnostics: [{ code: "ROLE_REFUSED" }] });
+        }
+
         // The place that the owner gave it does count.
         const placed = filed("placed", "meetings:app/r2#placed");
         expect((await write(owner(), { verb: "edit", ref: placed, parent: mine })).ok).toBe(true);
@@ -812,7 +829,15 @@ describe("what never leaves this Mac", () => {
             origin: { via: "connector", id: "fake" },
             payload: { from: "spotted", to: "open" },
         });
+        // An edit makes the next pass look at it, and only the missing accept keeps it here.
+        await write(owner(), { verb: "edit", ref: id, title: "moved outside" });
         await runSyncOnce(deps(), { all: true });
+        expect(fake.pushed).toEqual([]);
+
+        // To claim it would be the accept, which a session with no role may not give.
+        const claim = await write(ctx("s1"), { verb: "claim", ref: id });
+        expect(claim).toMatchObject({ ok: false, diagnostics: [{ code: "ROLE_REFUSED" }] });
+        await runSyncOnce(deps());
         expect(fake.pushed).toEqual([]);
         await take(id, "unaccept");
         await take(id, "accept");
@@ -843,6 +868,91 @@ describe("what never leaves this Mac", () => {
         expect(fake.pushed.map(({ item, parentKey }) => [item.title, parentKey ?? null])).toEqual([
             ["found parent", null],
             ["child", `R-${parent}`],
+        ]);
+    });
+
+    test("a link to an item that stays here holds nothing up, and goes out when its target does", async () => {
+        fake.can = { ...fake.can, links: true };
+        const target = filed("found target", "meetings:app/r5#1");
+        const dropped = await spot("s1", "bug", "dropped target");
+        const from = await spot("s1", "bug", "links to both");
+        await write(owner(), { verb: "link", ref: from, kind: "blocks", to: target });
+        await write(owner(), { verb: "link", ref: from, kind: "blocks", to: dropped });
+        await take(dropped, "drop");
+        const later = (seconds: number) => ({
+            ...deps(),
+            now: () => new Date(Date.now() + seconds * 1000).toISOString(),
+        });
+
+        for (const seconds of [0, 31, 62]) {
+            expect((await runSyncOnce(later(seconds))).failed).toBe(0);
+        }
+
+        expect(fake.pushed.map(({ item, linksComplete }) => [item.title, linksComplete])).toEqual([
+            ["links to both", true],
+        ]);
+        expect(selectPairings(db, { item: from })[0].state).toBe("in-sync");
+
+        fake.pushed = [];
+        await take(target, "accept");
+        await runSyncOnce(later(93));
+        expect(fake.pushed.map(({ item, links }) => [item.title, links])).toEqual([
+            ["found target", []],
+            ["links to both", [{ kind: "blocks", remoteKey: `R-${target}` }]],
+        ]);
+    });
+
+    test("a parent that goes out by hand brings its child, but not one with a change that nobody judged", async () => {
+        fake.can = { ...fake.can, parents: true };
+        const release = async (name: string, change: boolean) => {
+            const parent = filed(`parent ${name}`, `meetings:app/r6#${name}`);
+            const child = await spot("s1", "bug", `child ${name}`);
+            await write(owner(), { verb: "edit", ref: child, parent });
+            await runSyncOnce(deps());
+            await take(parent, "accept");
+
+            if (change) {
+                await write(ctx("s1"), { verb: "edit", ref: child, title: `child ${name}, changed` });
+            }
+
+            const held: Pairing = {
+                item: parent,
+                connector: "fake",
+                remoteKey: "",
+                born: "local",
+                origin: originFor("local"),
+                state: "held",
+                updatedTs: new Date().toISOString(),
+            };
+            applyChange(db, {
+                v: 1,
+                ts: held.updatedTs,
+                item: parent,
+                actor: actor("s1"),
+                kind: "paired",
+                origin: { via: "connector", id: "fake" },
+                payload: { pairing: held },
+            });
+            fake.pushed = [];
+            await releaseHeld(deps(), parent);
+            return fake.pushed.map(({ item, parentKey }) => [item.title, parentKey === `R-${parent}`]);
+        };
+
+        expect(await release("a", false)).toEqual([
+            ["parent a", false],
+            ["child a", true],
+        ]);
+        expect(await release("b", true)).toEqual([["parent b", false]]);
+    });
+
+    test("a parent of a type that is not made outside holds no child up", async () => {
+        fake.can = { ...fake.can, parents: true };
+        const parent = await spot("s1", "idea", "an idea");
+        const child = await spot("s1", "bug", "child of an idea");
+        await write(owner(), { verb: "edit", ref: child, parent });
+        expect((await runSyncOnce(deps())).failed).toBe(0);
+        expect(fake.pushed.map(({ item, parentKey }) => [item.title, parentKey ?? null])).toEqual([
+            ["child of an idea", null],
         ]);
     });
 

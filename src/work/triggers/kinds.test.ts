@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import type { TriggerDef, TriggerKind } from "@genesiscz/utils/work/triggers/types";
 import { type AdoItemFacts, adoItemKind } from "./ado-item";
 import { dateKind } from "./date";
+import { githubIssueKind } from "./github-issue";
 import { type GitHubPrView, githubPrKind } from "./github-pr";
+import { gitlabIssueKind } from "./gitlab-issue";
 import { gitlabMrKind } from "./gitlab-mr";
 import { TRIGGER_KINDS } from "./index";
 import { readOnce } from "./read";
@@ -36,6 +38,8 @@ describe("the trigger kinds", () => {
         expect(pick("group/sub/proj!17")).toBe("gitlab-mr");
         expect(pick("https://github.com/owner/repo/pull/42")).toBe("github-pr");
         expect(pick("owner/repo#42")).toBe("github-pr");
+        expect(pick("https://github.com/owner/repo/issues/42")).toBe("github-issue");
+        expect(pick("https://gitlab.example.com/group/proj/-/work_items/17")).toBe("gitlab-issue");
         expect(pick("305949")).toBe("ado-item");
         expect(pick("2026-12-15")).toBe("date");
         expect(pick("2026-12-15T09:00")).toBe("date");
@@ -47,9 +51,17 @@ describe("the trigger kinds", () => {
             host: () => "https://gitlab.example.com",
             mr: async () => ({ state: "opened", sha: "a", pipeline: null }),
             approvals: async () => ({ approved: false, approvedBy: [] }),
+            reviewersAsked: async () => [],
         });
         const github = githubPrKind({
-            pr: async () => ({ state: "OPEN", headRefOid: "a", reviewDecision: "", latestReviews: [], ci: null }),
+            pr: async () => ({
+                state: "OPEN",
+                headRefOid: "a",
+                reviewDecision: "",
+                latestReviews: [],
+                reviewRequests: [],
+                ci: null,
+            }),
         });
         const ado = adoItemKind({
             config: () => ({ org: "https://dev.azure.com/org", project: "My Project" }),
@@ -94,7 +106,14 @@ describe("the trigger kinds", () => {
             githubPrKind({
                 pr: async () => {
                     reads++;
-                    return { state, headRefOid: sha, reviewDecision: "", latestReviews: reviews, ci: null };
+                    return {
+                        state,
+                        headRefOid: sha,
+                        reviewDecision: "",
+                        latestReviews: reviews,
+                        reviewRequests: [],
+                        ci: null,
+                    };
                 },
             });
         const url = "https://github.com/owner/repo/pull/42";
@@ -122,7 +141,14 @@ describe("the trigger kinds", () => {
         // Without a user the review as a whole decides; one approval counts only where the repository requires none.
         const approvedOn = (reviewDecision: string, latestReviews: GitHubPrView["latestReviews"]) => {
             const kind = githubPrKind({
-                pr: async () => ({ state: "OPEN", headRefOid: sha, reviewDecision, latestReviews, ci: null }),
+                pr: async () => ({
+                    state: "OPEN",
+                    headRefOid: sha,
+                    reviewDecision,
+                    latestReviews,
+                    reviewRequests: [],
+                    ci: null,
+                }),
             });
             return kind.observe(def(kind, url, "approved"), null, ctx());
         };
@@ -157,6 +183,7 @@ describe("the trigger kinds", () => {
             host: () => "https://gitlab.example.com",
             mr: async () => ({ state: "merged", sha: "c", pipeline: null }),
             approvals: async () => ({ approved: true, approvedBy: [] }),
+            reviewersAsked: async () => [],
         });
         const mr = "https://gitlab.example.com/group/proj/-/merge_requests/17";
         expect(await gitlab.observe(def(gitlab, mr, "approved"), null, ctx())).toMatchObject({ fired: null });
@@ -166,6 +193,7 @@ describe("the trigger kinds", () => {
                 host: () => "https://gitlab.example.com",
                 mr: async () => ({ state: "opened", sha: "c", pipeline: null }),
                 approvals: async () => ({ approved, approvedBy }),
+                reviewersAsked: async () => [],
             });
             return kind.observe(def(kind, mr, "approved"), null, ctx());
         };
@@ -216,7 +244,14 @@ describe("the trigger kinds", () => {
     test("observe: pipeline-passed and pipeline-failed fire on the head's CI result, and a running one waits", async () => {
         let ci: GitHubPrView["ci"] = "running";
         const github = githubPrKind({
-            pr: async () => ({ state: "OPEN", headRefOid: "dddddddd4", reviewDecision: "", latestReviews: [], ci }),
+            pr: async () => ({
+                state: "OPEN",
+                headRefOid: "dddddddd4",
+                reviewDecision: "",
+                latestReviews: [],
+                reviewRequests: [],
+                ci,
+            }),
         });
         const pr = "https://github.com/owner/repo/pull/42";
         const passed = def(github, pr, "pipeline-passed");
@@ -227,7 +262,14 @@ describe("the trigger kinds", () => {
 
         ci = "success";
         const fresh = githubPrKind({
-            pr: async () => ({ state: "OPEN", headRefOid: "dddddddd4", reviewDecision: "", latestReviews: [], ci }),
+            pr: async () => ({
+                state: "OPEN",
+                headRefOid: "dddddddd4",
+                reviewDecision: "",
+                latestReviews: [],
+                reviewRequests: [],
+                ci,
+            }),
         });
         expect(await fresh.observe(passed, null, ctx())).toMatchObject({
             fired: { event: "pipeline-passed", text: "owner/repo#42's pipeline passed on dddddddd" },
@@ -240,6 +282,7 @@ describe("the trigger kinds", () => {
                 host: () => "https://gitlab.example.com",
                 mr: async () => ({ state: "opened", sha: "eeeeeeee5", pipeline }),
                 approvals: async () => ({ approved: false, approvedBy: [] }),
+                reviewersAsked: async () => [],
             });
         const mr = "https://gitlab.example.com/group/proj/-/merge_requests/17";
         expect(await gitlab().observe(def(gitlab(), mr, "pipeline-failed"), null, ctx())).toMatchObject({
@@ -252,6 +295,60 @@ describe("the trigger kinds", () => {
         pipeline = "skipped";
         expect(await gitlab().observe(def(gitlab(), mr, "pipeline-passed"), null, ctx())).toMatchObject({
             fired: { text: "group/proj!17's pipeline passed on eeeeeeee" },
+        });
+    });
+
+    test("observe: a review is done when nobody waits for it any more, also after a merge or a close", async () => {
+        const url = "https://github.com/owner/repo/pull/42";
+        const github = (state: string, reviewRequests: string[], user?: string) => {
+            const view = { state, headRefOid: "a", reviewDecision: "", latestReviews: [], reviewRequests, ci: null };
+            const kind = githubPrKind({ pr: async () => view });
+            return kind.observe(def(kind, url, "review-done", user), null, ctx());
+        };
+        expect(await github("OPEN", ["Alice", "bob"], "alice")).toMatchObject({ fired: null });
+        expect(await github("OPEN", ["bob"], "alice")).toMatchObject({
+            fired: { text: "owner/repo#42 waits for no review by alice any more" },
+        });
+        expect(await github("OPEN", ["web team"])).toMatchObject({ fired: null });
+        expect(await github("OPEN", [])).toMatchObject({ fired: { event: "review-done" } });
+        expect(await github("MERGED", ["alice"], "alice")).toMatchObject({
+            fired: { text: "owner/repo#42 was merged" },
+        });
+
+        const gitlab = (state: string, on: string, asked: string[]) => {
+            const kind = gitlabMrKind({
+                host: () => "https://gitlab.example.com",
+                mr: async () => ({ state, sha: "a", pipeline: null }),
+                approvals: async () => ({ approved: false, approvedBy: [] }),
+                reviewersAsked: async () => asked,
+            });
+            const target = "https://gitlab.example.com/group/proj/-/merge_requests/17";
+            return kind.observe(def(kind, target, on, on === "ended" ? undefined : "alice"), null, ctx());
+        };
+        expect(await gitlab("opened", "review-done", ["alice"])).toMatchObject({ fired: null });
+        expect(await gitlab("opened", "review-done", ["bob"])).toMatchObject({ fired: { event: "review-done" } });
+        expect(await gitlab("opened", "ended", [])).toMatchObject({ fired: null });
+        expect(await gitlab("closed", "ended", [])).toMatchObject({
+            fired: { text: "group/proj!17 was closed without a merge" },
+        });
+    });
+
+    test("observe: an issue fires when it is closed, and says when it was not planned", async () => {
+        const url = "https://github.com/owner/repo/issues/42";
+        const github = (state: string, state_reason: string | null) => {
+            const kind = githubIssueKind(async () => ({ state, state_reason }));
+            return kind.observe(def(kind, url, "closed"), null, ctx());
+        };
+        expect(await github("open", "reopened")).toMatchObject({ ok: true, fired: null });
+        expect(await github("closed", "completed")).toMatchObject({ fired: { text: "owner/repo#42 was closed" } });
+        expect(await github("closed", "not_planned")).toMatchObject({
+            fired: { text: "owner/repo#42 was closed as not planned" },
+        });
+        const gitlab = gitlabIssueKind(async () => ({ state: "closed" }));
+        const page = await target(gitlab, "https://gitlab.example.com/group/sub/proj/-/work_items/17#note_1");
+        expect(page).toBe("https://gitlab.example.com/group/sub/proj/-/issues/17");
+        expect(await gitlab.observe(def(gitlab, page, "closed"), null, ctx())).toMatchObject({
+            fired: { text: "group/sub/proj#17 was closed" },
         });
     });
 

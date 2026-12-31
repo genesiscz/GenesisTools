@@ -17,7 +17,7 @@ describe("dashboard-smoke", () => {
     });
 
     test("a change in another tool's folder that a dashboard imports reaches that dashboard", () => {
-        expect(names(["src/azure-devops/config.ts"])).toEqual(["clarity"]);
+        expect(names(["src/azure-devops/config.ts"])).toEqual(["clarity", "work"]);
         expect(names(["src/youtube/lib/config.ts"])).toEqual(["youtube"]);
         expect(names(["src/daemon/lib/launchd.ts"])).toEqual(["dev-dashboard", "shops"]);
     });

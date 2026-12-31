@@ -8,7 +8,18 @@ import { workIntakeRunCommand, workIntegrationUseCommand } from "@genesiscz/util
 import { z } from "zod";
 import { ORIGIN_QUOTE_MAX, originSchema } from "../model/origin";
 import type { IntakeEntry } from "../store/decide";
-import type { Blocked, Integration, IntegrationSpec, Page, PageInput, PrivacyKind, ReadsSpec, RunTally } from "./types";
+import type { TriggerKind } from "../triggers/types";
+import type {
+    Blocked,
+    Integration,
+    IntegrationSpec,
+    Page,
+    PageInput,
+    PrivacyKind,
+    ReadsSpec,
+    RunTally,
+    Watch,
+} from "./types";
 
 const TITLE_MAX = 200;
 const PLACE_MAX = 200;
@@ -93,8 +104,23 @@ function notHere(id: string, project: string): Blocked {
     };
 }
 
+/** The watch of a finding as the trigger that a new item gets; null when its kind does not read such a target. */
+async function armed<W extends string>(
+    evidence: Readonly<Record<W, TriggerKind>> | undefined,
+    { kind, target, on, arg, effect }: Watch<W>
+): Promise<IntakeEntry["watch"] | null> {
+    const reader = evidence?.[kind];
+
+    if (reader === undefined || !reader.events.some((event) => event.id === on)) {
+        return null;
+    }
+
+    const read = await reader.normalize(target);
+    return read.ok ? { kind: reader.id, target: read.target, on, ...(arg !== undefined ? { arg } : {}), effect } : null;
+}
+
 async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask: {
-    spec: Pick<IntegrationSpec<string, S, C, Raw, W, P>, "id" | "label" | "glyph" | "settings">;
+    spec: Pick<IntegrationSpec<string, S, C, Raw, W, P>, "id" | "label" | "glyph" | "settings" | "evidence">;
     reads: ReadsSpec<S, C, Raw, W, P>;
     input: PageInput;
     isLocal: (project: string) => boolean;
@@ -220,21 +246,16 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
                 continue;
             }
 
-            const keys = [origin.data.key, ...formerly.map(keyOf)];
-
-            // The same fact again in this run: a second record of one recording.
-            if (keys.some((key) => tally.seen.has(`key ${key}`))) {
-                continue;
-            }
-
-            for (const key of keys) {
-                tally.seen.add(`key ${key}`);
-            }
-
             const day = due === undefined ? undefined : z.iso.date().safeParse(due);
 
             if (day?.success === false) {
                 count(tally, "bad-due", finding.id);
+            }
+
+            const watch = finding.watch === undefined ? undefined : await armed(spec.evidence, finding.watch);
+
+            if (watch === null) {
+                count(tally, "bad-watch", finding.id);
             }
 
             entries.push({
@@ -242,9 +263,10 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
                 type,
                 project,
                 origin: origin.data,
-                formerly: keys.slice(1),
+                formerly: formerly.map(keyOf),
                 ...(day?.success ? { due: day.data } : {}),
                 ...(waitsFor !== undefined ? { waitsFor } : {}),
+                ...(watch ? { watch } : {}),
             });
         }
     }

@@ -12,13 +12,15 @@ import { type IntakeEntry, itemOfEntry } from "../store/decide";
 import { selectItem } from "../store/rows";
 import { ORIGIN_ALSO_SQL, ORIGIN_KEY_SQL } from "../store/schema";
 import { sqlView } from "../store/view";
+import { armedItems, TRIGGER_ACTOR } from "../triggers/run";
+import type { TriggerKind } from "../triggers/types";
 import { defineIntegration, defineIntegrations } from "./define";
 import { intakeRun, integrationUse } from "./doors";
 import { type IntakeDeps, type IntakeOptions, intakeActor, runIntake } from "./run";
 import { configOf, integrationsDocument, withChange } from "./settings";
 import type { IntegrationConfig } from "./shapes";
 import { intakeStore } from "./state";
-import type { Finding, Integration } from "./types";
+import type { Finding, Integration, Watch } from "./types";
 
 interface Note {
     n: number;
@@ -121,7 +123,7 @@ function deps(extra: Partial<IntakeDeps> = {}): IntakeDeps {
                 throw new Error(reply.diagnostics.map(({ message }) => message).join("; "));
             }
 
-            const made = reply.data.changes.length;
+            const made = intakeStore(db).made(reply.data.changes);
             return { made, known: command.entries.length - made };
         },
         owner: "run-1",
@@ -166,7 +168,7 @@ describe("one pass", () => {
         expect(made.fields).toMatchObject({
             origin: { key: "notes:1#a", label: "Notes", glyph: "note", place: "Design" },
             due: "2027-01-05",
-            waitingFor: { who: "Bob", what: "other" },
+            waitingFor: { who: "Bob", what: "other", since: NOW.toISOString() },
         });
 
         expect((await write(owner(), { verb: "drop", refs: [made.id], why: "no" })).ok).toBe(true);
@@ -214,6 +216,26 @@ describe("one pass", () => {
         note([item("part2#a")]);
         expect(await run()).toMatchObject({ made: 0, known: 1 });
         expect(items()).toHaveLength(1);
+    });
+
+    test("a part, then the joined recording, then its other part are one fact, also in one run", async () => {
+        const facts = [item("part1#b"), item("joined#b", { formerly: ["part1#b", "part2#b"] }), item("part2#b")];
+
+        for (const [at, fact] of facts.entries()) {
+            note([fact]);
+            expect(await run()).toMatchObject({ made: at === 0 ? 1 : 0, known: at === 0 ? 0 : 1 });
+        }
+
+        const [first] = items();
+        expect(first.fields.origin).toMatchObject({ key: "notes:part1#b", also: ["notes:joined#b", "notes:part2#b"] });
+        expect(first).toMatchObject({ title: "do part1#b", state: "spotted" });
+
+        // The same three in one page, and none of them takes a key that another item holds.
+        const other = ["part1#c", "joined#c", "part2#c"];
+        note([item(other[0]), item(other[1], { formerly: [other[0], other[2], "part1#b"] }), item(other[2])]);
+        expect(await run()).toMatchObject({ made: 1, known: 2 });
+        expect(items()[1].fields.origin?.also).toEqual(["notes:joined#c", "notes:part2#c"]);
+        expect(items()).toHaveLength(2);
     });
 
     test("what does not read is counted, and what stands beside it is filed", async () => {
@@ -331,7 +353,8 @@ describe("a dry run", () => {
         note([item("2#a"), item("3#a")]);
         const before = db.query("SELECT * FROM intake_state").all();
         const report = await run({ config: { ...CONFIG, from: "2026-12-18" } }, { dryRun: true, limit: 1 });
-        expect(report).toMatchObject({ made: 0, known: 1, read: 3 });
+        // Known: the one in the store, and the second time that this run meets "2#a".
+        expect(report).toMatchObject({ made: 0, known: 2, read: 3 });
         expect(report.preview.map(({ title }) => title)).toEqual(["do 2#a", "do 3#a"]);
         expect(db.query("SELECT * FROM intake_state").all()).toEqual(before);
         expect(items()).toHaveLength(1);
@@ -344,6 +367,18 @@ describe("a dry run", () => {
         expect(report.fix?.command).toContain("--enabled true --project <project> --scopes");
         expect(await run({ config: null })).toMatchObject({ outcome: "off", read: 0 });
         expect(items()).toEqual([]);
+    });
+
+    test("of one that the owner turned off, it names the places and opens none", async () => {
+        note([item("1#a")]);
+        await run();
+        const report = await run({ config: { ...CONFIG, enabled: false } }, { dryRun: true });
+        expect(report).toMatchObject({ outcome: "blocked", unnamed: ["web"], preview: [], known: 0 });
+        expect(report.problem).toContain("It is off");
+        expect(report.fix?.command).toEndWith("--enabled true");
+        reads = 0;
+        expect(await run({ config: { ...CONFIG, enabled: false } })).toMatchObject({ outcome: "off" });
+        expect(reads).toBe(0);
     });
 });
 
@@ -390,6 +425,133 @@ describe("a source that cannot read says why, and how to fix it", () => {
         note([item("1#a")]);
         await run({ isLocal: (project) => project === "Home" });
         expect(items()[0].project).toBe("Home");
+    });
+});
+
+describe("the event outside that ends an item", () => {
+    const doc: TriggerKind = {
+        id: "doc",
+        label: "Doc",
+        events: [{ id: "signed", label: "is signed" }],
+        network: true,
+        accepts: (input) => input.startsWith("https://"),
+        normalize: async (input) =>
+            input.startsWith("https://") ? { ok: true, target: input, label: input } : { ok: false, error: "no page" },
+        observe: async () => ({ ok: true, snapshot: "", fired: null }),
+    };
+    const page = "https://docs.example.com/7";
+
+    /** One item that waits for the event, and what the triggers run writes when it comes. */
+    async function filed(watch: Partial<Watch<"doc">> = {}) {
+        const signs = defineIntegration({
+            id: "notes",
+            label: "Notes",
+            glyph: "note",
+            privacy: "work",
+            settings: z.object({}),
+            evidence: { doc },
+            reads: {
+                everyMinutes: 5,
+                scopes: "named",
+                cursor: z.object({ n: z.number() }),
+                read: async () => {
+                    const at = "2026-12-30T09:00:00.000Z";
+                    const things = [{ id: "1", after: { n: 1 }, scope: "web", at, raw: null }];
+                    return { kind: "page", things, unreadable: [], end: { n: 1 }, more: false };
+                },
+                find: () => [
+                    {
+                        kind: "item",
+                        id: "1",
+                        title: "sign it",
+                        type: "task",
+                        said: {
+                            who: null,
+                            place: "Docs",
+                            quote: null,
+                            link: page,
+                            remote: null,
+                            at: "2026-12-30T09:00:00.000Z",
+                        },
+                        watch: { kind: "doc", target: page, on: "signed", effect: "finish", ...watch },
+                    },
+                ],
+            },
+        });
+        const options = {
+            since: null,
+            force: true,
+            dryRun: false,
+            signal: AbortSignal.timeout(5000),
+            pages: 1,
+            limit: 5,
+        };
+        const report = await runIntake(signs, deps(), options);
+        return { report, item: items()[0] };
+    }
+
+    const fire = (ref: string, rules?: WorkContext["rules"]) =>
+        write(ctx({ actor: TRIGGER_ACTOR, ...(rules !== undefined ? { rules } : {}) }), {
+            verb: "trigger-fired",
+            ref,
+            trigger: "r1",
+            event: "signed",
+            text: "doc 7 was signed",
+        });
+    const now = (id: string) => selectItem(db, id);
+    const proofs = (id: string) =>
+        db
+            .query<{ text: string }, [string]>(
+                "SELECT json_extract(payload, '$.proof.text') AS text FROM changes WHERE item = ? AND kind = 'moved' AND text NOT NULL"
+            )
+            .all(id)
+            .map(({ text }) => text);
+
+    test("the intake arms it, and the event finishes the item once, with itself as the proof", async () => {
+        const { item } = await filed();
+        expect(item.fields.triggers).toEqual([
+            { id: "r1", kind: "doc", target: page, on: "signed", effect: "finish", addedTs: NOW.toISOString() },
+        ]);
+        expect((await write(owner(), { verb: "accept", refs: [item.id] })).ok).toBe(true);
+        expect((await fire(item.id)).ok).toBe(true);
+        expect(now(item.id)?.state).toBe("done");
+        expect(proofs(item.id)).toEqual([`auto: [doc 7 was signed](${page})`]);
+        expect(now(item.id)?.fields.triggers).toBeUndefined();
+        expect(await fire(item.id)).toMatchObject({ ok: true, data: { noop: true } });
+
+        // The undo: the owner opens it again, and no trigger is left that could close it once more.
+        expect((await write(owner(), { verb: "reopen", ref: item.id, why: "not yet" })).ok).toBe(true);
+        expect(now(item.id)?.state).toBe("reopened");
+        expect(armedItems(db)).toEqual([]);
+    });
+
+    test("an item that nobody accepted ends here too, and still counts as not accepted", async () => {
+        const { item } = await filed();
+        await fire(item.id);
+        expect(now(item.id)?.state).toBe("done");
+        expect(sqlView(db).accepted(item.id)).toBe(false);
+    });
+
+    test("a close check is a question for a person, so the item waits for the owner with the proof", async () => {
+        const { item } = await filed();
+        const closeCheck = { text: "does it look right?" };
+        expect((await write(owner(), { verb: "edit", ref: item.id, closeCheck })).ok).toBe(true);
+        await fire(item.id);
+        expect(now(item.id)?.state).toBe("fixed");
+        expect(proofs(item.id)).toHaveLength(1);
+    });
+
+    test("the effect note only tells", async () => {
+        const { item } = await filed({ effect: "note" });
+        await fire(item.id);
+        expect(now(item.id)?.state).toBe("spotted");
+        expect(now(item.id)?.fields.triggers).toBeUndefined();
+    });
+
+    test("a watch that its kind cannot read is counted, and the item is filed without it", async () => {
+        const { report, item } = await filed({ target: "page seven" });
+        expect(report).toMatchObject({ made: 1, counts: { "bad-watch": 1 } });
+        expect(item.fields.triggers).toBeUndefined();
     });
 });
 
@@ -443,6 +605,12 @@ describe("through the methods", () => {
         const words = { words: "read the web notes", at: NOW.toISOString() };
         expect(await Bun.file(path).json()).toMatchObject({ integrations: { notes: { ownerSaid: words } } });
 
+        // Off alone needs no words; a change that rides along with it does.
+        const rides = { integration: "notes", enabled: false, scopes: { web: "Shop", app: "App" } };
+        expect(await integrationUse(rides, ask)).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "OWNER_REQUIRED" }],
+        });
         expect((await integrationUse({ integration: "notes", enabled: false }, ask)).ok).toBe(true);
         expect(await Bun.file(path).json()).toMatchObject({
             integrations: { notes: { enabled: false, ownerSaid: words } },

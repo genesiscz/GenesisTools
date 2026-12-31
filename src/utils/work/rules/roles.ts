@@ -26,8 +26,8 @@ export function roleAskOf(actor: IdentitySource, lineage: readonly string[]): Ro
     };
 }
 
-/** ownLinks false: a session is no lead of an item through a place that it gave the item by itself. */
-export function rolesOf(view: StoreView, item: Item, ask: RoleAsk, ownLinks = true): Role[] {
+/** places "owner": a session is a lead only through a place that an owner gave the item, not one that a session gave. */
+export function rolesOf(view: StoreView, item: Item, ask: RoleAsk, places: "all" | "owner" = "all"): Role[] {
     const roles = new Set<Role>();
     const self = ask.sessionId;
 
@@ -36,7 +36,7 @@ export function rolesOf(view: StoreView, item: Item, ask: RoleAsk, ownLinks = tr
     }
 
     if (self !== null || ask.lineage.length > 0) {
-        const evidence = view.roleEvidence(item.id, self, ask.lineage, ownLinks);
+        const evidence = view.roleEvidence(item.id, self, ask.lineage, places);
 
         if (evidence.worker) {
             roles.add("worker");
