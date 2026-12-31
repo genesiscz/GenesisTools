@@ -32,6 +32,11 @@ public struct NativeSettingsGeneralPage: View {
                 NativeSettingsToggle(
                     "Reduce transparency", detail: "Use solid surfaces while keeping motion unchanged.",
                     identifier: "settings.appearance.reduceTransparency", isOn: $appearance.reduceTransparency)
+                Divider()
+                NativeSettingsToggle(
+                    "Blur in background windows",
+                    detail: "The Glass theme keeps its live blur in windows you do not use. The Mac draws them again for every change near them.",
+                    identifier: "settings.appearance.blursInBackground", isOn: $appearance.blursInBackground)
             }
             NativeSettingsCard("Accessibility") {
                 Label(

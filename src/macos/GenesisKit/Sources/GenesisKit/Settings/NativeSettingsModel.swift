@@ -294,7 +294,11 @@ public final class NativeSettingsAppearance: ObservableObject {
         didSet { if oldValue != reduceTransparency { persist(fields: [.transparency]) } }
     }
     @Published public var theme: NativeSettingsTheme { didSet { if oldValue != theme { persist(fields: [.theme]) } } }
-    private enum Field { case motion, transparency, theme }
+    /// The Glass theme keeps its live blur in a window that is not the active one (`WindowGlass`).
+    @Published public var blursInBackground: Bool {
+        didSet { if oldValue != blursInBackground { persist(fields: [.backgroundBlur]) } }
+    }
+    private enum Field { case motion, transparency, theme, backgroundBlur }
     public let notificationNamespace: String
     public let notificationName: Notification.Name
     private let defaults: UserDefaults
@@ -319,6 +323,7 @@ public final class NativeSettingsAppearance: ObservableObject {
         reduceMotion = defaults.bool(forKey: "\(keyPrefix).reduceMotion")
         reduceTransparency = defaults.bool(forKey: "\(keyPrefix).reduceTransparency")
         theme = NativeSettingsTheme(stored: defaults.string(forKey: "\(keyPrefix).theme")) ?? .glass
+        blursInBackground = defaults.bool(forKey: "\(keyPrefix).blursInBackground")
         if observeExternalChanges {
             observer = DistributedNotificationCenter.default().addObserver(
                 forName: notificationName, object: notificationNamespace, queue: .main
@@ -354,10 +359,12 @@ public final class NativeSettingsAppearance: ObservableObject {
         let motion = defaults.bool(forKey: "\(keyPrefix).reduceMotion")
         let transparency = defaults.bool(forKey: "\(keyPrefix).reduceTransparency")
         let storedTheme = NativeSettingsTheme(stored: defaults.string(forKey: "\(keyPrefix).theme")) ?? .glass
+        let backgroundBlur = defaults.bool(forKey: "\(keyPrefix).blursInBackground")
         applyingExternal = true
         if reduceMotion != motion { reduceMotion = motion }
         if reduceTransparency != transparency { reduceTransparency = transparency }
         if theme != storedTheme { theme = storedTheme }
+        if blursInBackground != backgroundBlur { blursInBackground = backgroundBlur }
         applyingExternal = false
     }
 
@@ -368,6 +375,7 @@ public final class NativeSettingsAppearance: ObservableObject {
             case .motion: defaults.set(reduceMotion, forKey: "\(keyPrefix).reduceMotion")
             case .transparency: defaults.set(reduceTransparency, forKey: "\(keyPrefix).reduceTransparency")
             case .theme: defaults.set(theme.rawValue, forKey: "\(keyPrefix).theme")
+            case .backgroundBlur: defaults.set(blursInBackground, forKey: "\(keyPrefix).blursInBackground")
             }
         }
         if !defaults.synchronize() { log.warning("Could not flush shared appearance preferences") }

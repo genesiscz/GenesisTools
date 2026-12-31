@@ -4,6 +4,7 @@ import SwiftUI
 // `nativeSettingsReduceMotion` is in GenesisKitBase (Style/MotionEnvironment.swift), beside GenMotion, which reads it.
 private struct NativeReduceTransparencyKey: EnvironmentKey { static let defaultValue = false }
 private struct NativeThemeKey: EnvironmentKey { static let defaultValue = NativeSettingsTheme.glass }
+private struct NativeBlursInBackgroundKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
     public var nativeSettingsTheme: NativeSettingsTheme {
@@ -13,6 +14,11 @@ extension EnvironmentValues {
     public var nativeSettingsReduceTransparency: Bool {
         get { self[NativeReduceTransparencyKey.self] }
         set { self[NativeReduceTransparencyKey.self] = newValue }
+    }
+    /// `NativeSettingsAppearance.blursInBackground`, for `WindowGlass`.
+    public var nativeSettingsBlursInBackground: Bool {
+        get { self[NativeBlursInBackgroundKey.self] }
+        set { self[NativeBlursInBackgroundKey.self] = newValue }
     }
 }
 
@@ -315,15 +321,43 @@ public struct NativeSettingsGradient: View {
     }
 }
 
+/// When a window's blur of what lies behind it is live. A live blur makes WindowServer draw a wide area again for every
+/// change near it, also for one in a see-through terminal on top of it: a hub behind one had its whole window drawn 58
+/// to 76 times a second while nothing in it moved (2026-12-31). So a window in the background shows the material still,
+/// as macOS does by itself, unless General → "Blur in background windows" is on.
+public enum WindowGlass {
+    /// A panel that can never be the main window would look inactive for good, so its blur stays live.
+    @MainActor
+    public static func state(canBecomeMain: Bool, blursInBackground: Bool) -> NSVisualEffectView.State {
+        canBecomeMain && !blursInBackground ? .followsWindowActiveState : .active
+    }
+}
+
 private struct NativeWindowMaterial: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
+    @Environment(\.nativeSettingsBlursInBackground) private var blursInBackground
+
+    func makeNSView(context: Context) -> MaterialView {
+        let view = MaterialView()
         view.material = .underWindowBackground
         view.blendingMode = .behindWindow
-        view.state = .active
         return view
     }
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+
+    func updateNSView(_ view: MaterialView, context: Context) { view.blursInBackground = blursInBackground }
+
+    final class MaterialView: NSVisualEffectView {
+        var blursInBackground = false { didSet { follow() } }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            follow()
+        }
+
+        private func follow() {
+            let wanted = WindowGlass.state(canBecomeMain: window?.canBecomeMain ?? true, blursInBackground: blursInBackground)
+            if state != wanted { state = wanted }
+        }
+    }
 }
 
 @MainActor
@@ -335,6 +369,7 @@ private struct NativeAppearanceModifier: ViewModifier {
             reduceTransparency: appearance.reduceTransparency
         )
         .environment(\.nativeSettingsTheme, appearance.theme)
+        .environment(\.nativeSettingsBlursInBackground, appearance.blursInBackground)
     }
 }
 
