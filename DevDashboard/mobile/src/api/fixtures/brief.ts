@@ -20,14 +20,6 @@ export const MOCK_BRIEF: MorningBriefDto = {
         titles: ["Port the parser", "Fix the flaky test", "Review the shop api"],
     },
     decisionsWaiting: 4,
-    work: {
-        due: [
-            { ref: "w_a1b2c3d4", title: "Repair the berth plan", project: "harbor", note: "critical" },
-            { ref: "w_b2c3d4e5", title: "Send the invoice", project: "office", note: "due 2026-10-01" },
-        ],
-        dueTotal: 6,
-        waiting: 3,
-    },
     resets: [
         { provider: "anthropic-sub", account: "work", label: "5h", utilization: 82, resetsAt: "2026-10-01T05:00:00.000Z" },
         { provider: "openai-sub", account: "personal", label: "5h", utilization: 12, resetsAt: null },

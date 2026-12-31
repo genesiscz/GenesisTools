@@ -18,7 +18,8 @@ describe("the morning brief", () => {
         expect(commuteLine({ ...MOCK_BRIEF, commute: null })).toBeNull();
         expect(overnightLine(MOCK_BRIEF)).toBe("3 sessions, 7 commits, 2 decisions answered");
         expect(resetLine(MOCK_BRIEF.resets[1])).toBe("12 %");
-        expect(workLine(MOCK_BRIEF)).toBe("6 due, late or critical, 3 wait for you");
+        const due = [{ ref: "w_a1b2c3d4", title: "Repair the berth plan", project: "harbor", note: "critical" }];
+        expect(workLine({ ...MOCK_BRIEF, work: { due, dueTotal: 6, waiting: 3 } })).toBe("6 due, late or critical, 3 wait for you");
         expect(workLine({ ...MOCK_BRIEF, work: undefined })).toBeNull();
     });
 
