@@ -54,7 +54,8 @@
 :root,
 .light,
 .cyberpunk,
-.gold-bento {
+.gold-bento,
+.ember {
     /* An unselected segment of a switch (Tree, Board, Week) is a label: the muted text colour, not a dimmer mix of it
        (2.9:1 before in native and cyberpunk). Arc's controls take it in both looks. */
     --arc-text-muted: var(--muted-foreground);
@@ -62,7 +63,7 @@
 
 /* The kit's faintest text (the grid's column heads, refs and dates): nearly the muted text colour (4.0:1 on the page
    in native before). The kit palette (data-look="vitrinka") keeps its own. */
-:where(:root, .light, .cyberpunk, .gold-bento):not([data-look="vitrinka"]) {
+:where(:root, .light, .cyberpunk, .gold-bento, .ember):not([data-look="vitrinka"]) {
     --text-3: color-mix(in oklab, var(--muted-foreground) 95%, var(--background));
 }
 
@@ -79,6 +80,43 @@
     --work-tone-success: var(--sage);
     --work-tone-warn: var(--apricot);
     --work-tone-danger: var(--destructive);
+}
+
+/* Ember spends its accent on attention only, so work in progress reads cream and the late tone keeps the red. */
+.ember {
+    --work-tone-info: var(--chart-2);
+    --work-tone-progress: var(--secondary);
+    --work-tone-success: var(--chart-3);
+    --work-tone-warn: color-mix(in oklch, var(--primary) 55%, var(--destructive));
+    --work-tone-danger: var(--destructive);
+    --work-hairline: color-mix(in oklch, var(--foreground) 9%, transparent);
+    --work-wash: color-mix(in oklch, var(--foreground) 5%, transparent);
+    --work-wash-strong: color-mix(in oklch, var(--foreground) 10%, transparent);
+}
+
+/* P0 and P1 are the attention the accent is for, in the edges and the head dots: P0 lit, P1 the accent itself. P2
+   and P3 stay quiet. */
+.ember .work-grid-row[data-edge="danger"],
+.ember [data-severity-dot="danger"] {
+    --work-edge: color-mix(in oklch, var(--primary) 70%, white);
+}
+
+.ember .work-grid-row[data-edge="warn"],
+.ember [data-severity-dot="warn"] {
+    --work-edge: var(--primary);
+}
+
+.ember [data-severity-dot="danger"],
+.ember [data-severity-dot="warn"] {
+    color: var(--work-edge);
+}
+
+.ember .work-grid-row[data-edge="neutral"] {
+    --work-edge: color-mix(in oklch, var(--foreground) 28%, transparent);
+}
+
+.ember [data-severity-dot="neutral"] {
+    color: var(--muted-foreground);
 }
 
 :root:has([data-status-bar]) {
@@ -142,6 +180,63 @@
         display: flex;
         flex: 1;
         min-height: 0;
+    }
+
+    /* The list tabs above the toolbar: links, the current one on a raised ground. */
+    /* A list grouped by severity: each row of a group has an edge in the severity's tone. */
+    .work-grid-row[data-edge]::before {
+        content: "";
+        position: absolute;
+        inset-block: 0;
+        inset-inline-start: 0;
+        width: 3px;
+        background: var(--work-edge);
+    }
+
+    .work-grid-row[data-edge="danger"] {
+        --work-edge: var(--work-tone-danger);
+    }
+
+    .work-grid-row[data-edge="warn"] {
+        --work-edge: var(--work-tone-warn);
+    }
+
+    .work-grid-row[data-edge="neutral"] {
+        --work-edge: color-mix(in oklch, var(--foreground) 45%, transparent);
+    }
+
+    .work-grid-row[data-edge="muted"] {
+        --work-edge: color-mix(in oklch, var(--muted-foreground) 45%, transparent);
+    }
+
+    .work-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        flex: none;
+        gap: 0.25rem;
+        padding: 0.375rem var(--work-pad-x) 0;
+    }
+
+    .work-tab {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.375rem;
+        height: 1.75rem;
+        padding-inline: 0.625rem;
+        border-radius: 0.375rem;
+        font-size: 0.8125rem;
+        color: var(--muted-foreground);
+    }
+
+    .work-tab:hover {
+        background: var(--accent);
+        color: var(--foreground);
+    }
+
+    .work-tab[aria-current="page"] {
+        background: var(--muted);
+        color: var(--foreground);
+        font-weight: 500;
     }
 
     /* Positioned, so the words only a screen reader gets (absolute, by `sr-only`) scroll with it instead of widening the page. */

@@ -451,7 +451,9 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                   ? (item: GridItem) => updatedBucket(item.node.updatedTs)
                   : first === "estimate"
                     ? (item: GridItem) => estimateBucket(item.node.estimate)
-                    : undefined;
+                    : first === "severity"
+                      ? (item: GridItem) => item.node.severity ?? ""
+                      : undefined;
         return bucketOf === undefined || first === undefined ? items : inBucketOrder(items, first, bucketOf);
     }, [items, grouping]);
 
@@ -723,6 +725,8 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
             time: settings.time,
             reportError: (error) => setWriteError(error),
             words,
+            severityWording: settings.severityWording,
+            severityEdge: grouping.includes("severity"),
             ...(settings.changes.mark && settings.changes.seen !== null ? { seenTs: settings.changes.seen.ts } : {}),
             ...(settings.tagClick === "filter" ? { onTagFilter: filterByTag } : {}),
             ...(waitBadge ? { waitBadge } : {}),
@@ -734,6 +738,8 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
             titles,
             settings.staleDays,
             settings.time,
+            settings.severityWording,
+            grouping,
             words,
             settings.changes,
             settings.tagClick,

@@ -1,32 +1,9 @@
-import { BUILTIN_VIEWS, nodeMatchesView, viewMatches } from "@app/work/ui/features/filters/filters";
+import { BUILTIN_VIEWS, countIn, viewMatches } from "@app/work/ui/features/filters/filters";
 import { useGridOutline } from "@app/work/ui/features/grid/data";
 import type { WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
-import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { Check } from "lucide-react";
 import { useMemo } from "react";
-
-/** How many rows a view shows, or undefined when only the store can say. */
-function countIn(nodes: readonly OutlineNode[], search: Partial<WorkSearch>): number | undefined {
-    let count = 0;
-
-    for (const node of nodes) {
-        // The head of a project on the page across projects is no item.
-        if (node.type === "project") {
-            continue;
-        }
-
-        const hit = nodeMatchesView(node, search);
-
-        if (hit === undefined) {
-            return undefined;
-        }
-
-        count += hit ? 1 : 0;
-    }
-
-    return count;
-}
 
 /**
  * The built-in views as rows of the Views menu, with their counts: the ones the settings pick come first, in their

@@ -188,8 +188,10 @@ export function PlanList({
             time: settings.time,
             reportError: setError,
             words: [],
+            severityWording: settings.severityWording,
+            severityEdge: false,
         }),
-        [nodes, project, settings.time]
+        [nodes, project, settings.time, settings.severityWording]
     );
     const perProject = useMemo(() => {
         const counts = new Map<string, number>();

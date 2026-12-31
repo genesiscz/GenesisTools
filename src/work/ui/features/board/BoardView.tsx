@@ -41,9 +41,17 @@ import {
 import { namedByTitle, quotedTitle } from "@app/work/ui/lib/refusal";
 import type { BoardLane, WorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
-import { severityFace, stateFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
+import {
+    type SeverityWording,
+    severityFace,
+    severityLabel,
+    stateFace,
+    toneClass,
+    typeFace,
+} from "@app/work/ui/lib/vocab";
 import { formatCount } from "@genesiscz/utils/format";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
+import { SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { IconButton } from "@ui/vitrinka/atoms/button";
@@ -107,6 +115,12 @@ const COLUMN_TITLE: Record<BoardGroup, (id: string) => string> = {
     worker: (id) => (id === NO_VALUE ? "Nobody" : id),
     due: (id) => DUE_TITLE[id] ?? id,
 };
+
+/** The words of a severity band, in the wording of the settings. */
+function severityBandWords(id: string, wording: SeverityWording): string {
+    const severity = SEVERITIES.find((value) => value === id);
+    return severity === undefined ? labelWords("severity", id) : severityLabel(severity, wording);
+}
 
 const DUE_TITLE: Record<string, string> = {
     overdue: "Overdue",
@@ -337,8 +351,15 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
         [sessions.data]
     );
     const titleOf = useCallback(
-        (id: string): string => (group === "worker" ? workerWords(id) : COLUMN_TITLE[group](id)),
-        [group, workerWords]
+        (id: string): string => {
+            if (group === "worker") {
+                return workerWords(id);
+            }
+
+            const severity = group === "severity" ? SEVERITIES.find((value) => value === id) : undefined;
+            return severity === undefined ? COLUMN_TITLE[group](id) : severityLabel(severity, settings.severityWording);
+        },
+        [group, workerWords, settings.severityWording]
     );
     // Columns the reader opened or folded in this visit; the others are as the setting says.
     const [visitFolds, setVisitFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
@@ -792,12 +813,17 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                 valued && lanes === "worker"
                     ? workerWords(band.id)
                     : valued && lanes === "severity"
-                      ? labelWords("severity", band.id)
+                      ? severityBandWords(band.id, settings.severityWording)
                       : (band.label ?? band.node?.title ?? "No parent");
             // A band of a severity or a project is its label; a worker's band is the shared name (w_iuxbgqtw).
             const title =
                 valued && (lanes === "severity" || lanes === "project") ? (
-                    <LabelChip key={band.id} kind={lanes} value={band.id} />
+                    <LabelChip
+                        key={band.id}
+                        kind={lanes}
+                        value={band.id}
+                        words={lanes === "severity" ? name : undefined}
+                    />
                 ) : valued && lanes === "worker" ? (
                     <WorkerName key={band.id} who={band.id} />
                 ) : (
@@ -815,7 +841,7 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                 },
             };
         });
-    }, [board, group, project, search.under, lanes, titleOf, workerWords]);
+    }, [board, group, project, search.under, lanes, titleOf, workerWords, settings.severityWording]);
 
     const tracks = {
         "--board-tracks": boardTracks(

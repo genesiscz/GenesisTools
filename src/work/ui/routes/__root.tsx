@@ -341,6 +341,7 @@ const THEME_LABEL: Record<DashboardThemeName, string> = {
     native: "Native",
     cyberpunk: "Cyberpunk",
     "gold-bento": "Gold bento",
+    ember: "Ember",
 };
 
 /** The look of the dashboard: the current one by name, and all three, with the names the Settings page uses. */

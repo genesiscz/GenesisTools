@@ -73,6 +73,17 @@ const SEVERITY: Record<Severity, VocabFace> = {
     low: { label: "Low", tone: "muted", icon: ChevronDown },
 };
 
+/** How a severity reads where the list is split by it: with its priority code ("P1 High") or plain ("High"). */
+export const SEVERITY_WORDINGS = ["priority", "plain"] as const;
+export type SeverityWording = (typeof SEVERITY_WORDINGS)[number];
+
+const PRIORITY_CODE: Record<Severity, string> = { critical: "P0", high: "P1", medium: "P2", low: "P3" };
+
+export function severityLabel(severity: Severity, wording: SeverityWording): string {
+    const { label } = SEVERITY[severity];
+    return wording === "priority" ? `${PRIORITY_CODE[severity]} ${label}` : label;
+}
+
 function sentence(value: string): string {
     return value.length === 0 ? value : value[0].toUpperCase() + value.slice(1).replaceAll("-", " ");
 }

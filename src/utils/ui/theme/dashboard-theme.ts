@@ -15,10 +15,15 @@ import { type DashboardKey, type DashboardThemeName, getDashboard } from "../das
  *
  * `native` means no theme class at all: the app keeps whatever its own CSS paints.
  */
-export const DASHBOARD_THEMES = ["native", "cyberpunk", "gold-bento"] as const satisfies readonly DashboardThemeName[];
+export const DASHBOARD_THEMES = [
+    "native",
+    "cyberpunk",
+    "gold-bento",
+    "ember",
+] as const satisfies readonly DashboardThemeName[];
 
 /** Every class a theme can put on the document; the sync removes all of them before adding one. */
-const THEME_CLASSES = ["cyberpunk", "gold-bento"] as const;
+const THEME_CLASSES = ["cyberpunk", "gold-bento", "ember"] as const;
 
 const STORAGE_PREFIX = "gt-ui-theme:";
 

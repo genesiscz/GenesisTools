@@ -80,7 +80,7 @@ import {
     writeLayerOf,
 } from "@app/work/ui/lib/settings";
 import { pushUndo } from "@app/work/ui/lib/undo";
-import { stateFace, typeFace } from "@app/work/ui/lib/vocab";
+import { SEVERITY_WORDINGS, type SeverityWording, stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { ChipGroup } from "@genesiscz/utils/ui/arc/chip-group/chip-group";
@@ -107,6 +107,7 @@ const THEME_LABEL: Record<DashboardThemeName, string> = {
     native: "Native",
     cyberpunk: "Cyberpunk",
     "gold-bento": "Gold bento",
+    ember: "Ember",
 };
 
 // The words say what the choice does (W3-44): the kit's own palette, not a name a person has to know.
@@ -127,6 +128,9 @@ const CREATE_SURFACE_LABEL: Record<WebSettings["createWith"], string> = {
     row: "Row in the list",
 };
 const STATUS_BAR_LABEL: Record<WebSettings["statusBar"], string> = { off: "Off", on: "On", hints: "With next keys" };
+const LIST_TABS_LABEL: Record<WebSettings["listTabs"], string> = { on: "On", off: "Off" };
+const SEVERITY_WORDING_LABEL: Record<SeverityWording, string> = { priority: "P1 High", plain: "High" };
+const LIST_TABS_CHOICES = ["on", "off"] as const;
 const FILTER_LINE_LABEL: Record<WebSettings["filterLine"], string> = { inline: "In the toolbar", line: "Own line" };
 
 const CARD_FIELD_LABEL: Record<(typeof BOARD_CARD_FIELDS)[number], string> = {
@@ -944,6 +948,32 @@ function SettingsGroups() {
             </Group>
 
             <Group title="Filters">
+                <Setting
+                    name="listTabs"
+                    label="List tabs"
+                    detail="All, Active, Monitoring, Snoozed and History above a project's list, each one a filter in the address."
+                >
+                    <Choice
+                        label="List tabs"
+                        list={LIST_TABS_CHOICES}
+                        labels={LIST_TABS_LABEL}
+                        value={settings.listTabs}
+                        onChange={(listTabs) => updateSettings({ listTabs })}
+                    />
+                </Setting>
+                <Setting
+                    name="severityWording"
+                    label="Severity words"
+                    detail="How a severity reads where the list or the board is split by it."
+                >
+                    <Choice
+                        label="Severity words"
+                        list={SEVERITY_WORDINGS}
+                        labels={SEVERITY_WORDING_LABEL}
+                        value={settings.severityWording}
+                        onChange={(severityWording) => updateSettings({ severityWording })}
+                    />
+                </Setting>
                 <Setting
                     name="filterLine"
                     label="Filter chips"

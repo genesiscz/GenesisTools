@@ -9,7 +9,13 @@ import { dayKey as dayString, formatDate } from "@app/work/ui/lib/dates";
 import { WORK_KEYS, type WorkKeySpec } from "@app/work/ui/lib/keys";
 import type { LabelKind } from "@app/work/ui/lib/labels";
 import { assignedTo, assigneeText, blockersOf, waitsFor } from "@app/work/ui/lib/outline";
-import { parseWorkSearch, SEVERITY_FILTERS, type SeverityFilter, type WorkSearch } from "@app/work/ui/lib/search";
+import {
+    parseWorkSearch,
+    patchWorkSearch,
+    SEVERITY_FILTERS,
+    type SeverityFilter,
+    type WorkSearch,
+} from "@app/work/ui/lib/search";
 import type { SavedView } from "@app/work/ui/lib/settings";
 import { severityFace, stateFace, typeFace } from "@app/work/ui/lib/vocab";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -371,6 +377,74 @@ export const BUILTIN_VIEWS: readonly BuiltinView[] = [
         search: () => ({ view: "list", sort: "-updated", closed: true }),
     },
 ];
+
+/** How many rows of the read a view shows, or undefined when only the store can say (see `nodeMatchesView`). */
+export function countIn(nodes: readonly OutlineNode[], search: Partial<WorkSearch>): number | undefined {
+    let count = 0;
+
+    for (const node of nodes) {
+        // The head of a project on the page across projects is no item.
+        if (node.type === "project") {
+            continue;
+        }
+
+        const hit = nodeMatchesView(node, search);
+
+        if (hit === undefined) {
+            return undefined;
+        }
+
+        count += hit ? 1 : 0;
+    }
+
+    return count;
+}
+
+export const LIST_TAB_IDS = ["all", "active", "monitoring", "snoozed", "history"] as const;
+export type ListTabId = (typeof LIST_TAB_IDS)[number];
+
+/** One tab above a project's list: a fixed filter written into the address, so the tab is a link. */
+export interface ListTab {
+    id: ListTabId;
+    name: string;
+    /** A function like a built-in view's, so a tab may name a day later. */
+    search: (today: Date) => Partial<WorkSearch>;
+    /** False where the page does not load the rows to count (History: closed items). */
+    counted: boolean;
+}
+
+export const LIST_TABS: readonly ListTab[] = [
+    { id: "all", name: "All", search: () => ({}), counted: false },
+    { id: "active", name: "Active", search: () => ({ waiting: ["none"] }), counted: true },
+    { id: "monitoring", name: "Monitoring", search: () => ({ waiting: ["any"] }), counted: true },
+    { id: "snoozed", name: "Snoozed", search: () => ({ snoozed: "only" }), counted: true },
+    { id: "history", name: "History", search: () => ({ closed: true, state: ["done", "dropped"] }), counted: false },
+];
+
+/** The keys the tabs write; a tab replaces all of them and leaves every other filter of the address. */
+const TAB_KEYS = ["waiting", "snoozed", "closed", "state"] as const satisfies readonly (keyof WorkSearch)[];
+
+/** The tab the address shows; "all" when the keys of the tabs match none of them. */
+export function listTabOf(search: WorkSearch): ListTabId {
+    const today = new Date();
+    const found = LIST_TABS.find((tab) => {
+        if (tab.id === "all") {
+            return false;
+        }
+
+        const own = tab.search(today);
+        // `closed=false` hides closed items, which is what a tab without `closed` shows too.
+        return TAB_KEYS.every((key) => sameValue(own[key], search[key] === false ? undefined : search[key]));
+    });
+
+    return found?.id ?? "all";
+}
+
+/** The search after a press on a tab: the keys of the other tabs are cleared, then the tab's own are set. */
+export function listTabPatch(search: WorkSearch, tab: ListTabId): WorkSearch {
+    const own = LIST_TABS.find((entry) => entry.id === tab)?.search(new Date()) ?? {};
+    return patchWorkSearch(search, { ...cleared(TAB_KEYS), ...own });
+}
 
 const VIEW_RESET = [...FILTER_KEYS, "group", "lanes", "sort"] as const satisfies readonly (keyof WorkSearch)[];
 

@@ -1,0 +1,84 @@
+/* ============================================================================
+   EMBER THEME: warm near-black rooms, cream text, one saffron accent that is
+   spent only on attention (P0 and P1 edges, the New mark, the primary button).
+   Flat on purpose: it takes no part in the glass panels of `surfaces.css`.
+   Opt in like the other themes (`?theme=ember`, the header switch or the
+   settings page; see `@ui/theme/dashboard-theme`). Radii 4 / 6 / 8 / 12 on the
+   4 px grid, shadows tinted with the room's own hue. No font files.
+   ============================================================================ */
+
+/* `html.ember` outranks the `:root` token block an app may inline after this file. */
+html.ember,
+.ember {
+  color-scheme: dark;
+
+  --background: #17110d;
+  --foreground: #f4ecdf;
+  --card: #1e1712;
+  --card-foreground: #f4ecdf;
+  --popover: #271f18;
+  --popover-foreground: #f4ecdf;
+
+  /* The one accent. Nothing decorative may wear it. */
+  --primary: #e9ab3c;
+  --primary-foreground: #1c1206;
+  --secondary: #d8cbb6;
+  --secondary-foreground: #1c1206;
+  --muted: #2a2119;
+  --muted-foreground: #b4a693;
+  --accent: #322820;
+  --accent-foreground: #f4ecdf;
+  --destructive: #ee8a78;
+  --destructive-foreground: #1c1206;
+
+  --border: #372b21;
+  --input: #463729;
+  --ring: #e9ab3c;
+
+  --chart-1: #c8b49a;
+  --chart-2: #95c0c9;
+  --chart-3: #a9c79a;
+  --chart-4: #cfaed1;
+  --chart-5: #a9b4de;
+  --chart-6: #e9ab3c;
+  --chart-grid: rgb(180 166 147 / 0.1);
+  --chart-axis: rgb(180 166 147 / 0.75);
+
+  --radius: 0.5rem;
+
+  --sidebar: #120d09;
+  --sidebar-foreground: #f4ecdf;
+  --sidebar-primary: #e3d5bf;
+  --sidebar-primary-foreground: #1c1206;
+  --sidebar-accent: #241c15;
+  --sidebar-accent-foreground: #f4ecdf;
+  --sidebar-border: #2d231b;
+  --sidebar-ring: #e9ab3c;
+
+  /* DaisyUI defines its own `--color-*` on :root, which wins inside arbitrary values; pin them. */
+  --color-primary: var(--primary);
+  --color-secondary: var(--secondary);
+  --color-accent: var(--accent);
+
+  --ember-shadow: 0 8px 32px rgb(31 15 4 / 0.55), 0 1px 2px rgb(31 15 4 / 0.6);
+}
+
+.ember ::selection {
+  background-color: color-mix(in oklch, var(--primary) 28%, transparent);
+  color: var(--foreground);
+}
+
+.ember * {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklch, var(--muted-foreground) 35%, transparent) transparent;
+}
+
+/* The shells' glow layer and grid stay off: a room has one flat ground. */
+.ember [data-glow-orbs] > *,
+.ember :is(.cyber-grid, .scan-lines):empty {
+  display: none;
+}
+
+.ember :is([role="dialog"], [role="menu"], [role="listbox"]) {
+  box-shadow: var(--ember-shadow);
+}

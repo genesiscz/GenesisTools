@@ -138,15 +138,17 @@ export interface LabelChipProps {
     kind: LabelKind;
     value: string;
     className?: string;
+    /** The words of the chip where a place says more than the value's name, such as "P1 High". */
+    words?: string;
 }
 
 /** The label of a type, a severity or a project, in its saved or generated look. */
-export function LabelChip({ kind, value, className }: LabelChipProps) {
+export function LabelChip({ kind, value, className, words }: LabelChipProps) {
     const style = useLabelStyle(kind, value);
 
     return (
         <span className="inline-flex min-w-0 max-w-full" data-label={`${kind}:${value}`}>
-            <LabelChipView style={style} value={value} words={labelWords(kind, value)} className={className} />
+            <LabelChipView style={style} value={value} words={words ?? labelWords(kind, value)} className={className} />
         </span>
     );
 }

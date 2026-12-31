@@ -8,7 +8,7 @@ import type { WorkSearch } from "@app/work/ui/lib/search";
 import { GRID_COLUMNS } from "@app/work/ui/lib/settings";
 import { TIME_DEFAULTS, timeVerdict } from "@app/work/ui/lib/time-tone";
 import { SafeJSON } from "@genesiscz/utils/json";
-import type { ItemState } from "@genesiscz/utils/work/model/vocab";
+import { type ItemState, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 
 export type GridColumn = (typeof GRID_COLUMNS)[number];
@@ -611,6 +611,7 @@ const BUCKET_ORDER: Record<string, readonly string[]> = {
     due: ["overdue", "today", "week", "later", "past", ""],
     updated: ["today", "week", "older"],
     estimate: ["hour", "half", "day", "days", "more", ""],
+    severity: [...SEVERITIES, ""],
 };
 
 /** Items in the order of their bucket in `column`, so its groups come in that order (first seen is first drawn). */

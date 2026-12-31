@@ -1,5 +1,6 @@
 import type { PathStep } from "@app/work/ui/components/item-path";
 import type { TimeOptions } from "@app/work/ui/lib/time-tone";
+import type { SeverityWording } from "@app/work/ui/lib/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { createContext, useContext } from "react";
 
@@ -17,6 +18,10 @@ export interface GridContextValue {
     time: TimeOptions;
     /** A write the store or the door refused: the grid shows its diagnostics above the rows. */
     reportError: (error: unknown) => void;
+    /** How a severity head reads ("P1 High" or "High"). */
+    severityWording: SeverityWording;
+    /** The rows carry an edge in their severity's tone: the list is grouped by severity. */
+    severityEdge: boolean;
     /** The words of the search, marked in the titles (M2-20); empty when there is no search. */
     words: readonly string[];
     /** The time of your last look; a row changed after it carries a dot (M2-10). Absent: no dots. */

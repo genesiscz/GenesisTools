@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import type { DashboardKey } from "../dashboards";
 import {
+    isDashboardTheme,
     readDashboardTheme,
     resolveDashboardTheme,
     serverDashboardTheme,
@@ -164,6 +165,31 @@ describe("the theme store in a browser", () => {
 });
 
 describe("syncDocumentClass", () => {
+    it("knows ember and takes its class off again", () => {
+        expect(isDashboardTheme("ember")).toBe(true);
+        const classes = new Set(["dark"]);
+        const root = {
+            classList: {
+                add: (...tokens: string[]) => {
+                    for (const token of tokens) {
+                        classes.add(token);
+                    }
+                },
+                remove: (...tokens: string[]) => {
+                    for (const token of tokens) {
+                        classes.delete(token);
+                    }
+                },
+            },
+        };
+
+        syncDocumentClass("ember", root);
+        expect([...classes].sort()).toEqual(["dark", "ember"]);
+
+        syncDocumentClass("cyberpunk", root);
+        expect([...classes].sort()).toEqual(["cyberpunk", "dark"]);
+    });
+
     it("replaces the previous theme class and leaves every other class alone", () => {
         const classes = new Set(["dark", "cyberpunk"]);
         const root = {

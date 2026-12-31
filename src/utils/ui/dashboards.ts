@@ -46,7 +46,7 @@ export type DashboardTech = "vite+tanstack-start" | "vite+tanstack-router" | "vi
 export type WebServiceKind = "http-api" | "extension" | "proxy" | "other";
 
 /** Look a dashboard wears by default; `native` = no shared theme class. See `@ui/theme/dashboard-theme`. */
-export type DashboardThemeName = "native" | "cyberpunk" | "gold-bento";
+export type DashboardThemeName = "native" | "cyberpunk" | "gold-bento" | "ember";
 
 /** Live process fields available when matching a listening port. */
 export interface PortMatchContext {

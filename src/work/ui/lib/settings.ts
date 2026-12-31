@@ -17,6 +17,7 @@ import { LABEL_FILLS } from "@app/work/ui/lib/labels";
 import { followOtherTabs } from "@app/work/ui/lib/other-tabs";
 import { WORK_VIEWS } from "@app/work/ui/lib/search";
 import { TIME_DEFAULTS, TIME_TEXTS } from "@app/work/ui/lib/time-tone";
+import { SEVERITY_WORDINGS } from "@app/work/ui/lib/vocab";
 import { PATH_OPENER_IDS, type PathKind } from "@genesiscz/utils/app-links/path-links";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
@@ -172,6 +173,10 @@ const settingsShape = {
         z.object({ tree: z.optional(z.array(columnSchema)), list: z.optional(z.array(columnSchema)) }),
         {}
     ),
+    /** The tabs All, Active, Monitoring, Snoozed and History above a project's list. */
+    listTabs: z.catch(z.enum(["on", "off"]), "on"),
+    /** A severity in a group head or a board lane: "P1 High", or plain "High". */
+    severityWording: z.catch(z.enum(SEVERITY_WORDINGS), "priority"),
     /** The built-in views shown as tabs above the list, in their order (M2-22). */
     quickViews: z.catch(z.array(z.string()), [
         "my-active",
@@ -394,6 +399,8 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
     columns: "Every grid column with its order, whether it shows, and its width.",
     viewColumns:
         "The tree and the list can each keep their own columns; a view without its own set uses the shared one.",
+    listTabs: "The tabs All, Active, Monitoring, Snoozed and History above a project's list.",
+    severityWording: "A severity where the list or the board is split by it: with its priority code, or plain.",
     quickViews: "The built-in views listed first in the Views menu of the toolbar, in this order.",
     staleDays: "How many days an item may stay active, fixed or reopened before the grid marks it as stale.",
     sort: "How the grid sorts; empty keeps the manual order.",

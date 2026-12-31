@@ -12,6 +12,7 @@ import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { MarkedText } from "@app/work/ui/components/MarkedText";
 import { OriginLine } from "@app/work/ui/components/OriginLine";
 import { BlockedBadge } from "@app/work/ui/components/pickers";
+import { SeverityDot } from "@app/work/ui/components/SeverityDot";
 import { StateGlyph } from "@app/work/ui/components/StateGlyph";
 import { TimeCell } from "@app/work/ui/components/TimeCell";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
@@ -36,7 +37,7 @@ import { useFavorites } from "@app/work/ui/features/views/pins";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { useKeptField } from "@app/work/ui/lib/drafts";
 import { keyHint } from "@app/work/ui/lib/keys";
-import { typeFace } from "@app/work/ui/lib/vocab";
+import { severityFace, severityLabel, typeFace } from "@app/work/ui/lib/vocab";
 import { useDraggable } from "@dnd-kit/core";
 import {
     DropdownMenu,
@@ -51,7 +52,7 @@ import {
 } from "@genesiscz/utils/ui/components/dropdown-menu";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { WaitingRow } from "@genesiscz/utils/work/model/item";
-import { ITEM_TYPES, type ItemState, type ItemType } from "@genesiscz/utils/work/model/vocab";
+import { ITEM_TYPES, type ItemState, type ItemType, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { Link } from "@tanstack/react-router";
 import { flexRender, type Row } from "@tanstack/react-table";
@@ -405,7 +406,7 @@ export const ItemRow = memo(function ItemRow({
     const item = row.original;
     const { node } = item;
     const project = isProjectNode(node);
-    const { words, seenTs, waitBadge, pathOf, allProjects } = useGridContext();
+    const { words, seenTs, waitBadge, pathOf, allProjects, severityEdge } = useGridContext();
     // Where the row hangs, after its title, in the list (W-13); it gives way before the title does.
     const path = mode === "list" && pathOf !== undefined && !project ? pathOf(node) : undefined;
     // The whole path rides in the title's tooltip too, since the line after the title drops parents it has no room for.
@@ -492,6 +493,7 @@ export const ItemRow = memo(function ItemRow({
         "data-selected": current ? "true" : undefined,
         "data-focused": focused ? "true" : undefined,
         "data-checked": tick === "all" ? "true" : tick === "some" ? "mixed" : undefined,
+        "data-edge": severityEdge && !project ? severityFace(node.severity)?.tone : undefined,
     };
 
     // A modified click on the title link is the browser's (a new tab), on a tag chip it hides the tag; anywhere else it
@@ -857,7 +859,13 @@ function groupHours(row: Row<GridFeatures, GridItem>): number {
 /** The head of one group of the list: its name, how many rows it holds and their estimate; a press folds it. */
 export function GroupRow({ row, index, titles, measure }: GroupRowProps) {
     const expanded = row.getIsExpanded();
-    const label = groupWords(row.groupingColumnId ?? "", row.groupingValue, titles);
+    const { severityWording } = useGridContext();
+    const severity =
+        row.groupingColumnId === "severity" ? SEVERITIES.find((value) => value === row.groupingValue) : undefined;
+    const label =
+        severity === undefined
+            ? groupWords(row.groupingColumnId ?? "", row.groupingValue, titles)
+            : severityLabel(severity, severityWording);
     const count = row.getLeafRows().filter((leaf) => !leaf.getIsGrouped()).length;
     const hours = groupHours(row);
 
@@ -877,6 +885,7 @@ export function GroupRow({ row, index, titles, measure }: GroupRowProps) {
                     onClick={row.getToggleExpandedHandler()}
                 >
                     <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", expanded && "rotate-90")} />
+                    {severity !== undefined && <SeverityDot severity={severity} />}
                     <span className="truncate" title={label}>
                         {label}
                     </span>

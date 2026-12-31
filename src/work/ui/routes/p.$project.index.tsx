@@ -3,6 +3,7 @@ import { BoardView } from "@app/work/ui/features/board/BoardView";
 import { ItemPanel } from "@app/work/ui/features/detail/ItemPanel";
 import { FilterBar } from "@app/work/ui/features/filters/FilterBar";
 import { FILTER_KEYS } from "@app/work/ui/features/filters/filters";
+import { ListTabs } from "@app/work/ui/features/filters/ListTabs";
 import { GridView } from "@app/work/ui/features/grid/GridView";
 import { TimelineView } from "@app/work/ui/features/timeline/TimelineView";
 import type { WorkViewProps } from "@app/work/ui/lib/contracts";
@@ -96,6 +97,13 @@ function Workspace() {
 
     return (
         <div className="work-page">
+            {settings.listTabs === "on" && (
+                <ListTabs
+                    project={project}
+                    search={urlSearch}
+                    onApply={(next) => void navigate({ search: () => next })}
+                />
+            )}
             <div className="work-bar">
                 <SegmentedControl
                     label="View"

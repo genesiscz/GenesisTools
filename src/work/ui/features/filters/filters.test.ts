@@ -13,6 +13,10 @@ import {
     hasFilter,
     keySteps,
     keysByGroup,
+    LIST_TAB_IDS,
+    LIST_TABS,
+    listTabOf,
+    listTabPatch,
     matchesQuery,
     nodeMatchesView,
     parentRows,
@@ -43,6 +47,7 @@ import { isCharacterPress, WORK_KEYS } from "@app/work/ui/lib/keys";
 import { outlineParams, waitsFor } from "@app/work/ui/lib/outline";
 import { parseWorkSearch, patchWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import type { UndoEntry } from "@app/work/ui/lib/undo";
+import { severityLabel as severityWords } from "@app/work/ui/lib/vocab";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { QueryClient } from "@tanstack/react-query";
@@ -763,4 +768,49 @@ test("mark as duplicates ends when two cached outlines place two rows under each
     ];
 
     expect(mergeChoice(["w_c", "w_other"], outline)).toEqual(["w_c", "w_other"]);
+});
+
+describe("list tabs", () => {
+    test("each tab writes its own filter, and the address reads back as that tab", () => {
+        const own = Object.fromEntries(LIST_TABS.map((tab) => [tab.id, tab.search(WEDNESDAY)]));
+
+        expect(own).toEqual({
+            all: {},
+            active: { waiting: ["none"] },
+            monitoring: { waiting: ["any"] },
+            snoozed: { snoozed: "only" },
+            history: { closed: true, state: ["done", "dropped"] },
+        });
+
+        for (const id of LIST_TAB_IDS) {
+            expect(listTabOf(listTabPatch({}, id))).toBe(id);
+        }
+
+        expect(listTabOf({ state: ["dropped", "done"], closed: true })).toBe("history");
+        expect(listTabOf({ waiting: ["none"], closed: false, severity: ["high"] })).toBe("active");
+    });
+
+    test("a filter no tab writes is All", () => {
+        expect(listTabOf({})).toBe("all");
+        expect(listTabOf({ state: ["open"] })).toBe("all");
+        expect(listTabOf({ waiting: ["UX"] })).toBe("all");
+        expect(listTabOf({ waiting: ["none"], snoozed: "only" })).toBe("all");
+    });
+
+    test("a tab clears the keys of the others and keeps every other filter", () => {
+        const history: WorkSearch = { closed: true, state: ["done", "dropped"], severity: ["high"], view: "list" };
+
+        expect(listTabPatch(history, "snoozed")).toEqual({ snoozed: "only", severity: ["high"], view: "list" });
+        expect(listTabPatch({ snoozed: "only", waiting: ["any"], q: "x" }, "all")).toEqual({ q: "x" });
+    });
+});
+
+describe("severity wording", () => {
+    test("priority wording names the code, plain wording only the word", () => {
+        expect(severityWords("critical", "priority")).toBe("P0 Critical");
+        expect(severityWords("high", "priority")).toBe("P1 High");
+        expect(severityWords("medium", "priority")).toBe("P2 Medium");
+        expect(severityWords("low", "priority")).toBe("P3 Low");
+        expect(severityWords("high", "plain")).toBe("High");
+    });
 });
