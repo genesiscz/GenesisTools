@@ -1,16 +1,16 @@
-import { severityFace, toneClass } from "@app/work/ui/lib/vocab";
-import { cn } from "@genesiscz/utils/ui/lib/utils";
+import { useLabelsDoc } from "@app/work/ui/components/LabelChip";
+import { severityColorCss } from "@app/work/ui/lib/labels";
 import type { Severity } from "@genesiscz/utils/work/model/vocab";
 
-/** The dot in a severity's tone, before the head of its group. */
+/** The dot in a severity's colour, before the head of its group. */
 export function SeverityDot({ severity }: { severity: Severity }) {
-    const tone = severityFace(severity)?.tone ?? "muted";
+    const labels = useLabelsDoc();
 
     return (
         <span
             aria-hidden="true"
-            data-severity-dot={tone}
-            className={cn("size-2 shrink-0 rounded-full bg-current", toneClass(tone))}
+            className="size-2 shrink-0 rounded-full"
+            style={{ backgroundColor: severityColorCss(labels, severity) }}
         />
     );
 }

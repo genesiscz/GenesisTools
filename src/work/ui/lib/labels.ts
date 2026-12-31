@@ -7,7 +7,7 @@
  */
 import { severityFace, type Tone, typeFace } from "@app/work/ui/lib/vocab";
 import { isObject } from "@genesiscz/utils/object";
-import { ITEM_TYPES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
+import { ITEM_TYPES, SEVERITIES, type Severity } from "@genesiscz/utils/work/model/vocab";
 import {
     ArrowRightLeft,
     BookOpen,
@@ -472,6 +472,12 @@ export function labelColorCss(color: LabelColor): string {
 
 export function labelGlyph(icon: LabelIcon): (typeof ICONS)[LabelGlyphId] | undefined {
     return isGlyphId(icon) ? ICONS[icon] : undefined;
+}
+
+/** The colour of a severity's group head, row edge and column: the colour you saved for its label, else the theme's. */
+export function severityColorCss(doc: LabelsDoc, severity: Severity): string {
+    const saved = savedLabel(doc, "severity", severity)?.color;
+    return saved === undefined ? `var(--work-severity-${severity})` : labelColorCss(saved);
 }
 
 /** The chip's box and words for a fill, from theme tokens; the icon takes `mark`. */

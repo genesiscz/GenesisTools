@@ -101,7 +101,10 @@ export function AppSidebar({
                     ? renderBrand()
                     : brand && (
                           <LinkComponent to={brand.to ?? "/dashboard"} className="flex items-center gap-3">
-                              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-amber-500 to-amber-600 text-black font-bold text-sm">
+                              <div
+                                  data-brand-tile=""
+                                  className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-amber-500 to-amber-600 text-black font-bold text-sm"
+                              >
                                   {brand.initial}
                               </div>
                               <div className="flex flex-col">

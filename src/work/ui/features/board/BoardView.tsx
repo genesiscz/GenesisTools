@@ -28,7 +28,15 @@ import {
     workQuery,
     writeWork,
 } from "@app/work/ui/lib/hooks";
-import { labelColorCss, labelWords, resolveLabelStyle } from "@app/work/ui/lib/labels";
+import {
+    type LabelFill,
+    type LabelKind,
+    type LabelsDoc,
+    labelColorCss,
+    labelWords,
+    resolveLabelStyle,
+    severityColorCss,
+} from "@app/work/ui/lib/labels";
 import { publishListOrder } from "@app/work/ui/lib/list-order";
 import {
     blockedSentence,
@@ -107,6 +115,14 @@ const STATE_DOT: Partial<Record<string, string>> = {
     dropped: "var(--muted-foreground)",
     reopened: "var(--work-tone-warn)",
 };
+
+/** The lead dot of a column by type, severity or project. A severity wears the colour its group head and edge have. */
+function labelDot(labels: LabelsDoc, kind: LabelKind, id: string, fill: LabelFill): string {
+    const severity = kind === "severity" ? SEVERITIES.find((name) => name === id) : undefined;
+    return severity === undefined
+        ? labelColorCss(resolveLabelStyle(labels, kind, id, fill).color)
+        : severityColorCss(labels, severity);
+}
 
 const COLUMN_TITLE: Record<BoardGroup, (id: string) => string> = {
     state: (id) => stateFace(id).label,
@@ -743,7 +759,7 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                             ? "var(--work-tone-warn)"
                             : STATE_DOT[column.id]
                         : labelKind !== undefined && column.id !== NO_VALUE
-                          ? labelColorCss(resolveLabelStyle(labels, labelKind, column.id, labelFill).color)
+                          ? labelDot(labels, labelKind, column.id, labelFill)
                           : undefined,
                 items: column.cards,
                 // An empty lane says how many are hidden under its head (LaneTail), so the narrow head keeps its count.

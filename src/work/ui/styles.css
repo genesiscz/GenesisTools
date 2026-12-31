@@ -94,29 +94,18 @@
     --work-wash-strong: color-mix(in oklch, var(--foreground) 10%, transparent);
 }
 
-/* P0 and P1 are the attention the accent is for, in the edges and the head dots: P0 lit, P1 the accent itself. P2
-   and P3 stay quiet. */
-.ember .work-grid-row[data-edge="danger"],
-.ember [data-severity-dot="danger"] {
-    --work-edge: color-mix(in oklch, var(--primary) 70%, white);
+/* The colour of a severity in a group head, a row edge and a board column. P2 and P3 stay quiet, so P0 and P1 stand out. */
+:where(:root, .light, .cyberpunk, .gold-bento, .ember) {
+    --work-severity-critical: var(--work-tone-danger);
+    --work-severity-high: var(--work-tone-warn);
+    --work-severity-medium: color-mix(in oklch, var(--foreground) 45%, transparent);
+    --work-severity-low: color-mix(in oklch, var(--foreground) 22%, transparent);
 }
 
-.ember .work-grid-row[data-edge="warn"],
-.ember [data-severity-dot="warn"] {
-    --work-edge: var(--primary);
-}
-
-.ember [data-severity-dot="danger"],
-.ember [data-severity-dot="warn"] {
-    color: var(--work-edge);
-}
-
-.ember .work-grid-row[data-edge="neutral"] {
-    --work-edge: color-mix(in oklch, var(--foreground) 28%, transparent);
-}
-
-.ember [data-severity-dot="neutral"] {
-    color: var(--muted-foreground);
+/* P0 and P1 are the attention Ember's accent is for: P0 lit, P1 the accent itself. */
+.ember {
+    --work-severity-critical: color-mix(in oklch, var(--primary) 70%, white);
+    --work-severity-high: var(--primary);
 }
 
 :root:has([data-status-bar]) {
@@ -191,22 +180,6 @@
         inset-inline-start: 0;
         width: 3px;
         background: var(--work-edge);
-    }
-
-    .work-grid-row[data-edge="danger"] {
-        --work-edge: var(--work-tone-danger);
-    }
-
-    .work-grid-row[data-edge="warn"] {
-        --work-edge: var(--work-tone-warn);
-    }
-
-    .work-grid-row[data-edge="neutral"] {
-        --work-edge: color-mix(in oklch, var(--foreground) 45%, transparent);
-    }
-
-    .work-grid-row[data-edge="muted"] {
-        --work-edge: color-mix(in oklch, var(--muted-foreground) 45%, transparent);
     }
 
     .work-tabs {

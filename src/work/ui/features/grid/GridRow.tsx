@@ -8,7 +8,7 @@ import { KeptLine } from "@app/work/ui/components/DraftLine";
 import { isPlainClick, itemHref } from "@app/work/ui/components/ItemLink";
 import { ItemPath } from "@app/work/ui/components/ItemPath";
 import { pathWords } from "@app/work/ui/components/item-path";
-import { LabelIcon } from "@app/work/ui/components/LabelChip";
+import { LabelIcon, useLabelsDoc } from "@app/work/ui/components/LabelChip";
 import { MarkedText } from "@app/work/ui/components/MarkedText";
 import { OriginLine } from "@app/work/ui/components/OriginLine";
 import { BlockedBadge } from "@app/work/ui/components/pickers";
@@ -37,7 +37,8 @@ import { useFavorites } from "@app/work/ui/features/views/pins";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { useKeptField } from "@app/work/ui/lib/drafts";
 import { keyHint } from "@app/work/ui/lib/keys";
-import { severityFace, severityLabel, typeFace } from "@app/work/ui/lib/vocab";
+import { severityColorCss } from "@app/work/ui/lib/labels";
+import { severityLabel, typeFace } from "@app/work/ui/lib/vocab";
 import { useDraggable } from "@dnd-kit/core";
 import {
     DropdownMenu,
@@ -58,6 +59,7 @@ import { Link } from "@tanstack/react-router";
 import { flexRender, type Row } from "@tanstack/react-table";
 import { ChevronRight, Ellipsis, GripVertical, Hourglass, Moon, Plus } from "lucide-react";
 import {
+    type CSSProperties,
     type KeyboardEvent,
     type MouseEvent,
     memo,
@@ -407,6 +409,7 @@ export const ItemRow = memo(function ItemRow({
     const { node } = item;
     const project = isProjectNode(node);
     const { words, seenTs, waitBadge, pathOf, allProjects, severityEdge } = useGridContext();
+    const labels = useLabelsDoc();
     // Where the row hangs, after its title, in the list (W-13); it gives way before the title does.
     const path = mode === "list" && pathOf !== undefined && !project ? pathOf(node) : undefined;
     // The whole path rides in the title's tooltip too, since the line after the title drops parents it has no room for.
@@ -484,6 +487,9 @@ export const ItemRow = memo(function ItemRow({
         </a>
     );
 
+    const edge =
+        severityEdge && !project && node.severity !== undefined ? severityColorCss(labels, node.severity) : undefined;
+    const edgeStyle: CSSProperties & { "--work-edge"?: string } = { "--work-edge": edge };
     const data: Record<`data-${string}`, string | number | undefined> = {
         "data-index": index,
         "data-key": node.key,
@@ -493,7 +499,7 @@ export const ItemRow = memo(function ItemRow({
         "data-selected": current ? "true" : undefined,
         "data-focused": focused ? "true" : undefined,
         "data-checked": tick === "all" ? "true" : tick === "some" ? "mixed" : undefined,
-        "data-edge": severityEdge && !project ? severityFace(node.severity)?.tone : undefined,
+        "data-edge": edge === undefined ? undefined : "true",
     };
 
     // A modified click on the title link is the browser's (a new tab), on a tag chip it hides the tag; anywhere else it
@@ -534,6 +540,7 @@ export const ItemRow = memo(function ItemRow({
             ref={rowRef}
             role="row"
             {...data}
+            style={edgeStyle}
             className={cn(
                 ROW_CLASS,
                 !project && "cursor-pointer",

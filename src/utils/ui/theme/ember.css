@@ -73,6 +73,18 @@ html.ember,
   scrollbar-color: color-mix(in oklch, var(--muted-foreground) 35%, transparent) transparent;
 }
 
+/* The shells' brand tile and gradient titles are decoration, so they take no accent here. */
+.ember .gradient-text {
+  background: none;
+  -webkit-text-fill-color: currentColor;
+  color: var(--foreground);
+}
+
+.ember [data-brand-tile] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
 /* The shells' glow layer and grid stay off: a room has one flat ground. */
 .ember [data-glow-orbs] > *,
 .ember :is(.cyber-grid, .scan-lines):empty {

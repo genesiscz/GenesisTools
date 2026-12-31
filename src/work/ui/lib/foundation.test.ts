@@ -42,6 +42,7 @@ import {
     colorsOfKinds,
     emptyLabelsDoc,
     generatedLabelStyle,
+    LABEL_COLORS,
     LABEL_FILLS,
     labelAnchor,
     labelChipStyle,
@@ -54,6 +55,7 @@ import {
     savedLabel,
     setKnownProjects,
     setLabelOverride,
+    severityColorCss,
 } from "@app/work/ui/lib/labels";
 import { createEscapeStack, escapeRoute } from "@app/work/ui/lib/layers";
 import {
@@ -1076,6 +1078,13 @@ describe("labels", () => {
         });
         expect(resolveLabelStyle(both, "type", "task", "soft")).toEqual(generatedLabelStyle("type", "task", "soft"));
         expect(savedLabel(empty, "type", "bug")).toBeUndefined();
+
+        // A severity's dot, edge and column take the colour you saved for its label, else the theme's own.
+        const [first] = LABEL_COLORS;
+        const recoloured = putLabelOverride(empty, "severity", "high", { color: first.id });
+        expect(severityColorCss(empty, "high")).toBe("var(--work-severity-high)");
+        expect(severityColorCss(recoloured, "high")).toBe(first.css);
+        expect(severityColorCss(recoloured, "low")).toBe("var(--work-severity-low)");
 
         const back = putLabelOverride(both, "type", "bug", undefined);
         expect(back.kinds.type).toEqual({});
