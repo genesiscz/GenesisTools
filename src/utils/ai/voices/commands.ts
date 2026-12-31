@@ -179,7 +179,7 @@ export function registerVoiceCommands(parent: Command): void {
         .option("--language [code]", `what is said in the recording: ${OWN_VOICE_LANGUAGES.join(", ")}`)
         .option(
             "--way [ways]",
-            `${OWN_VOICE_WAYS.join(", ")}, or several with a comma; elevenlabs only after "voice service"`
+            `${OWN_VOICE_WAYS.join(", ")}, or several with a comma; elevenlabs and zyphra only after "voice service"`
         )
         .option("--written-consent", "somebody else speaks, and you have the written consent")
         .action(async (recording: string | undefined, flags: LearnFlags) => {

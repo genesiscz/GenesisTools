@@ -52,7 +52,7 @@ export async function checkSayCredential(args: {
 }
 
 /** The cloud providers `tools say` can speak through with a chosen account. */
-const ACCOUNT_PROVIDERS = ["xai", "openai", "elevenlabs"] as const satisfies readonly SayProvider[];
+const ACCOUNT_PROVIDERS = ["xai", "openai", "elevenlabs", "zyphra"] as const satisfies readonly SayProvider[];
 
 export type SayAccountProvider = (typeof ACCOUNT_PROVIDERS)[number];
 

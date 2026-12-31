@@ -4,7 +4,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { atomicWriteFileSync, Storage } from "@genesiscz/utils/storage/storage.ts";
 
 /** "zonos3" speaks with a voice that was learned on this Mac. */
-export type SayProvider = "macos" | "xai" | "openai" | "elevenlabs" | "zonos3";
+export type SayProvider = "macos" | "xai" | "openai" | "elevenlabs" | "zonos3" | "zyphra";
 
 /** They speak on this Mac: no key, no price. */
 export const LOCAL_PROVIDERS: ReadonlySet<SayProvider> = new Set(["macos", "zonos3"]);

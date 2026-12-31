@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { ModelLoad } from "../local/artifacts/model-files";
 
 /** The services that learn a voice. A new one is one file, one row in `learners.ts` and one name here. */
-export const LEARNED_VOICE_PROVIDERS = ["zonos3", "elevenlabs"] as const;
+export const LEARNED_VOICE_PROVIDERS = ["zonos3", "elevenlabs", "zyphra"] as const;
 export type LearnedVoiceProvider = (typeof LEARNED_VOICE_PROVIDERS)[number];
 
 /** The folder name of a learned voice. It goes into paths, so it has no dots and no separators. */

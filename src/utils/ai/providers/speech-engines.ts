@@ -5,6 +5,7 @@ import { AIZonos3TextToSpeechProvider } from "./AIZonos3TextToSpeechProvider";
 import { AIElevenLabsTextToSpeechProvider } from "./elevenlabs/AIElevenLabsTextToSpeechProvider";
 import { AIOpenAITextToSpeechProvider } from "./openai/AIOpenAITextToSpeechProvider";
 import { AIXAITextToSpeechProvider } from "./xai/AIXAITextToSpeechProvider";
+import { AIZyphraTextToSpeechProvider } from "./zyphra/AIZyphraTextToSpeechProvider";
 
 /**
  * Plugin id → the full-fat TTS engine behind it.
@@ -36,6 +37,7 @@ const ENGINES: Record<string, (options: SpeechEngineOptions) => AITextToSpeechPr
     xai: ({ apiKey }) => new AIXAITextToSpeechProvider({ apiKey }),
     openai: ({ apiKey, modelId }) => new AIOpenAITextToSpeechProvider({ apiKey, modelId }),
     elevenlabs: ({ apiKey, modelId }) => new AIElevenLabsTextToSpeechProvider({ apiKey, modelId }),
+    zyphra: ({ apiKey, modelId }) => new AIZyphraTextToSpeechProvider({ apiKey, modelId }),
 };
 
 export interface SpeechEngineOptions {

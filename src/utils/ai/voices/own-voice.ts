@@ -42,6 +42,13 @@ const WAYS: Readonly<
         short: "ElevenLabs",
         note: "Takes one of the voices of your plan there.",
     },
+    zyphra: {
+        provider: "zyphra",
+        way: "zyphra",
+        title: "ZONOS3-Small: learned at the service",
+        short: "ZONOS3-Small",
+        note: "Each sentence that it speaks costs money.",
+    },
 };
 
 export type LearnerOf = (provider: LearnedVoiceProvider) => VoiceLearner;

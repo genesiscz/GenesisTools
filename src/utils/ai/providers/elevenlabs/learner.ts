@@ -4,11 +4,18 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { z } from "zod";
-import { AiConfigStore } from "../../config/AiConfigStore";
 import type { AccountEntry } from "../../config/schema";
 import type { LearnedVoice, VoiceLearner } from "../../voices/types";
 import { resolveCredential } from "../credentials";
 import { elevenLabsPlugin } from "../plugins/elevenlabs";
+import {
+    holdingAccount,
+    learningAccount,
+    logRefusal,
+    noServiceAccount,
+    serviceAccounts,
+    voiceMayBeThere,
+} from "../voice-service";
 import { ELEVENLABS_PROVIDER_ID, ElevenLabsClient } from "./ElevenLabsClient";
 
 const SITE = "elevenlabs.io";
@@ -56,25 +63,17 @@ async function mp3Of(recording: string, signal?: AbortSignal): Promise<Uint8Arra
 }
 
 const live: ElevenLabsLearnerDeps = {
-    accounts: async () =>
-        (await AiConfigStore.readOnly()).accounts({ provider: ELEVENLABS_PROVIDER_ID, enabled: true }),
+    accounts: () => serviceAccounts(ELEVENLABS_PROVIDER_ID),
     site: async (account) =>
         new ElevenLabsClient((await resolveCredential(account, elevenLabsPlugin.credential)).apiKey),
     mp3: mp3Of,
 };
 
-/** Logs what the site said and gives it back. A person reads our own sentence. */
-async function refusal(response: Response, what: string): Promise<string> {
-    const said = (await response.text().catch(() => "")).slice(0, 500);
-    logger.warn({ status: response.status, said }, `[elevenlabs] ${what}`);
-    return said;
-}
-
 async function readPlan(site: Site): Promise<z.infer<typeof planSchema>> {
     const response = await site.fetch("/v1/user/subscription", { signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
 
     if (!response.ok) {
-        await refusal(response, "the plan is not readable");
+        await logRefusal(response, ELEVENLABS_PROVIDER_ID, "the plan is not readable");
         throw new Error(
             response.status === 401
                 ? `${TITLE} does not take the key of this account, or the key may not read the plan.`
@@ -87,8 +86,6 @@ async function readPlan(site: Site): Promise<z.infer<typeof planSchema>> {
 
 export function createElevenLabsLearner(given: Partial<ElevenLabsLearnerDeps> = {}): VoiceLearner {
     const deps = { ...live, ...given };
-    const firstAccount = async () => (await deps.accounts())[0];
-
     const end = async (site: Site, voiceId: string): Promise<void> => {
         const response = await site.fetch(`/v1/voices/${encodeURIComponent(voiceId)}`, {
             method: "DELETE",
@@ -99,7 +96,7 @@ export function createElevenLabsLearner(given: Partial<ElevenLabsLearnerDeps> = 
             return;
         }
 
-        const said = await refusal(response, "a deletion was refused");
+        const said = await logRefusal(response, ELEVENLABS_PROVIDER_ID, "a deletion was refused");
 
         // A voice that is gone there is what was asked for.
         if (response.status === 404 || /voice_(not_found|does_not_exist)/.test(said)) {
@@ -118,17 +115,13 @@ export function createElevenLabsLearner(given: Partial<ElevenLabsLearnerDeps> = 
 
         // Whether the plan may do it is known only at the site, so `learn` asks there before it sends anything.
         async needs() {
-            const ready = (await firstAccount()) !== undefined;
-            const why = ready ? null : `There is no ${TITLE} account in the AI accounts of this Mac.`;
+            const ready = (await deps.accounts()).length > 0;
+            const why = ready ? null : noServiceAccount(TITLE);
             return { missing: null, costs: "plan", ready, blocked: !ready, why };
         },
 
         async learn({ recording, name, language, signal, progress }) {
-            const account = await firstAccount();
-
-            if (!account) {
-                throw new Error(`There is no ${TITLE} account in the AI accounts of this Mac.`);
-            }
+            const account = learningAccount(await deps.accounts(), TITLE);
 
             const site = await deps.site(account);
             progress?.(null, `Asking ${TITLE} what the plan may do`);
@@ -151,10 +144,7 @@ export function createElevenLabsLearner(given: Partial<ElevenLabsLearnerDeps> = 
             signal?.throwIfAborted();
             progress?.(null, `Sending the recording to ${SITE}`);
 
-            const maybeThere = (what: string, cause?: unknown) =>
-                new Error(`${what} The voice "${name}" may be there already: look on its site before you try again.`, {
-                    cause,
-                });
+            const maybeThere = (what: string, cause?: unknown) => voiceMayBeThere({ what, name, cause });
 
             // Without the signal of the caller, and once: a request that is cut off may have made the voice already. A stop
             // takes effect after the answer, when there is an id to delete.
@@ -165,7 +155,7 @@ export function createElevenLabsLearner(given: Partial<ElevenLabsLearnerDeps> = 
                 });
 
             if (!response.ok) {
-                await refusal(response, "no voice was made");
+                await logRefusal(response, ELEVENLABS_PROVIDER_ID, "no voice was made");
 
                 // A gateway that gave up says nothing about what the site behind it did.
                 if (response.status >= 500) {
@@ -216,14 +206,7 @@ export function createElevenLabsLearner(given: Partial<ElevenLabsLearnerDeps> = 
                 return;
             }
 
-            const account = (await deps.accounts()).find(({ id }) => id === held.accountId);
-
-            if (!account) {
-                throw new Error(
-                    `The ${TITLE} account that holds this voice is not on this Mac any more. Delete "${voice.name}" on its site.`
-                );
-            }
-
+            const account = holdingAccount({ accounts: await deps.accounts(), voice, title: TITLE });
             await end(await deps.site(account), held.voiceId);
         },
     };

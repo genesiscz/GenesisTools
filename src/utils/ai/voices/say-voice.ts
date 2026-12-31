@@ -163,6 +163,7 @@ const PROVIDER_NAMES: Readonly<Record<SayProvider, string>> = {
     xai: "xAI",
     openai: "OpenAI",
     elevenlabs: "ElevenLabs",
+    zyphra: "ZONOS3-Small",
     zonos3: "a voice that is not on this Mac any more",
 };
 

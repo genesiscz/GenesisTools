@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { zyphraLearner } from "@genesiscz/utils/ai/providers/zyphra/learner";
 import { testSpeech } from "@genesiscz/utils/audio/test-speech";
 import { pcm16, samplesOfWav, wavOfPcm16 } from "@genesiscz/utils/audio/wav";
 import { env } from "@genesiscz/utils/env";
@@ -113,8 +114,12 @@ const prompts = makeScriptedBackend();
 const ownBackend = getBackend();
 
 /** This learner for the ways of this Mac. The service is the played one, and it is off. */
-const onThisMac = (learner: VoiceLearner) => (provider: string) =>
-    provider === "elevenlabs" ? playedElevenLabs().learner : learner;
+const onThisMac = (learner: VoiceLearner, service?: VoiceLearner) => (provider: string) =>
+    provider === "elevenlabs"
+        ? (service ?? playedElevenLabs().learner)
+        : provider === "zyphra"
+          ? zyphraLearner
+          : learner;
 
 /** What he answers, in order. A question that is not among them fails the test. */
 function answers(...steps: ScriptedStep[]) {
@@ -234,7 +239,7 @@ describe("a voice of his own at the terminal", () => {
         const { terminal, takes } = playedTerminal(["enter", "enter"], [24]);
         const rest = { agent: null, learnerOf: onThisMac(learner), terminal, say: () => {} };
         const wrong = [
-            [{ way: "loud" }, "--way is fingerprint, codes, elevenlabs"],
+            [{ way: "loud" }, "--way is fingerprint, codes, elevenlabs, zyphra"],
             [{ language: "de" }, "--language is cs, sk, en"],
             [{ language: "cs,sk" }, "--language takes one language"],
             [{ name: "  " }, "--name is empty"],
@@ -390,7 +395,7 @@ describe("a service that learns the voice", () => {
     const sent = { ...flags, way: "elevenlabs" } as const;
     const quiet = { recording, agent: null, say: () => {} };
     const learnerOf = (service: VoiceLearner) => (provider: string) =>
-        provider === "elevenlabs" ? service : fakeLearner().learner;
+        provider === "elevenlabs" ? service : provider === "zyphra" ? zyphraLearner : fakeLearner().learner;
 
     test("it is off at first: no way names it, and nothing asks or sends", async () => {
         const { learner, asked } = playedElevenLabs();
@@ -430,6 +435,7 @@ describe("a service that learns the voice", () => {
         const why = `It is off, because the file with your choice cannot be read: ${path}`;
         expect(await voiceServices()).toEqual([
             { provider: "elevenlabs", title: "ElevenLabs", site: "elevenlabs.io", on: false, why, unread: true },
+            { provider: "zyphra", title: "ZONOS3-Small", site: "zyphra.com", on: false, why, unread: true },
         ]);
     });
 });
@@ -453,7 +459,8 @@ describe("the Voices window", () => {
         expect(state.reading.map(({ language, lines }) => [language, lines])).toEqual(
             OWN_VOICE_LANGUAGES.map((language) => [language, [...READ_THIS[language]]])
         );
-        expect(state.ways.map(({ id }) => id)).toEqual([...OWN_VOICE_WAYS]);
+        // A service that is off is not among the ways of a window.
+        expect(state.ways.map(({ id }) => id)).toEqual(OWN_VOICE_WAYS.filter((id) => id !== "zyphra"));
     });
 
     const quickWay = { id: "fingerprint", loadsBytes: 45_000_000, sendsTo: null } as const;
@@ -491,7 +498,7 @@ describe("the Voices window", () => {
         const { learner, state } = fakeLearner();
         turnVoiceService("elevenlabs", true);
         const { learner: site, asked } = playedElevenLabs();
-        const learnerOf = (provider: string) => (provider === "elevenlabs" ? site : learner);
+        const learnerOf = onThisMac(learner, site);
         const learn = (change: Partial<Parameters<typeof learnAtDesk>[0]["args"]>) =>
             learnAtDesk({ args: { ...args, recording, ways: [quickWay], ...change }, learnerOf });
 
