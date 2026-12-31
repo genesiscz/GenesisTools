@@ -1,0 +1,208 @@
+/** The routines, one row for each: on or off, when, where it is told, and its text now without sending it. */
+import { InlineError, ReadError } from "@app/work/ui/components/Failure";
+import { LoadingRows } from "@app/work/ui/components/notes";
+import { DaemonTask, type DaemonTaskText } from "@app/work/ui/features/settings/DaemonTask";
+import { DAYS, routineWords } from "@app/work/ui/features/settings/outside-model";
+import { CONTROL_CLASS, NumberField, Setting } from "@app/work/ui/features/settings/parts";
+import { workQuery, writeWork } from "@app/work/ui/lib/hooks";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { ChipGroup } from "@genesiscz/utils/ui/arc/chip-group/chip-group";
+import { Switch } from "@genesiscz/utils/ui/components/switch";
+import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
+import { ROUTINE_TARGETS, type RoutineRow, type RoutineTarget } from "@genesiscz/utils/work/routines/shapes";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+
+const TASK: DaemonTaskText = {
+    name: "routines",
+    label: "Who tells them",
+    running: "The daemon task work-routines looks every 5 minutes which routine is due.",
+    missing: "No daemon task tells them yet, so nothing is told by itself.",
+    unknown: "The daemon config cannot be read, so it is not known whether a task tells them.",
+    command: toolCommand("work", "routines-install"),
+    install: "routinesInstall",
+    uninstall: "routinesUninstall",
+    question: "Stop the routines?",
+    stops: "Nothing is told by itself on this Mac until you install it again. The routines stay.",
+    failed: "The task could not be uninstalled",
+};
+const READ = workQuery("routines", {});
+const TARGET_LABEL: Record<RoutineTarget, string> = {
+    inbox: "Widget inbox",
+    note: "Vault note",
+    system: "Banner",
+    phone: "Phone",
+    telegram: "Telegram",
+    say: "Voice",
+};
+
+export function RoutinesSettings() {
+    const read = useQuery(READ);
+
+    if (read.isPending) {
+        return <LoadingRows />;
+    }
+
+    if (read.data === undefined) {
+        return <ReadError what="The routines" read={read} className="px-[var(--work-pad-x)] py-2.5" />;
+    }
+
+    return (
+        <>
+            {read.isError && <ReadError what="The routines" read={read} className="px-[var(--work-pad-x)] py-2.5" />}
+            {read.data.routines.map((row) => (
+                <RoutineSetting key={row.id} row={row} />
+            ))}
+            <DaemonTask text={TASK} scheduled={read.data.scheduled} readKey={READ.queryKey} />
+        </>
+    );
+}
+
+interface Change {
+    enabled?: boolean;
+    at?: string;
+    days?: number[];
+    minutesBefore?: number;
+    deliver?: RoutineTarget[];
+}
+
+function RoutineSetting({ row }: { row: RoutineRow }) {
+    const client = useQueryClient();
+    const change = useMutation({
+        mutationFn: async (params: Change) => {
+            await writeWork(client, "routineSet", { params: { routine: row.id, ...params } });
+            await client.refetchQueries({ queryKey: READ.queryKey });
+        },
+    });
+    const run = useMutation({
+        mutationFn: async ({ dryRun }: { dryRun: boolean }) => {
+            const reply = await writeWork(client, "routinesRun", { params: { routine: row.id }, call: { dryRun } });
+            return { dryRun, report: reply.data.reports[0] };
+        },
+    });
+    const start = (dryRun: boolean) => {
+        if (!run.isPending) {
+            run.mutate({ dryRun });
+        }
+    };
+    const shown = run.data;
+
+    return (
+        <Setting name="routines" label={row.label} detail={routineWords(row)} keywords={row.id} wide>
+            <div className="flex flex-col gap-2" data-routine={row.id}>
+                <div className="flex flex-wrap items-center gap-3">
+                    <Switch
+                        aria-label={`Tell ${row.label}`}
+                        checked={row.enabled}
+                        disabled={change.isPending}
+                        onCheckedChange={(enabled) => change.mutate({ enabled })}
+                    />
+                    {row.at !== null && (
+                        <ClockField
+                            label={`Time of ${row.label}`}
+                            value={row.at}
+                            onCommit={(at) => change.mutate({ at })}
+                        />
+                    )}
+                    {row.minutesBefore !== null && (
+                        <NumberField
+                            label={`Minutes before a meeting for ${row.label}`}
+                            value={row.minutesBefore}
+                            min={5}
+                            max={120}
+                            unit="minutes before"
+                            onCommit={(minutesBefore) => change.mutate({ minutesBefore })}
+                        />
+                    )}
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-busy={run.isPending}
+                        onClick={() => start(true)}
+                        data-routine-show=""
+                    >
+                        Show the text
+                    </Button>
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-busy={run.isPending}
+                        onClick={() => start(false)}
+                        data-routine-tell=""
+                    >
+                        Tell me now
+                    </Button>
+                </div>
+                {row.at !== null && (
+                    <ChipGroup
+                        label={`Days of ${row.label}`}
+                        options={DAYS}
+                        value={(row.days ?? DAYS.map(({ value }) => Number(value))).map(String)}
+                        onValueChange={(picked) => {
+                            // A routine with no day would be off without saying so: the switch does that.
+                            if (picked.length > 0) {
+                                change.mutate({ days: picked.map(Number).sort((a, b) => a - b) });
+                            }
+                        }}
+                    />
+                )}
+                <ChipGroup
+                    label={`Where ${row.label} is told`}
+                    options={ROUTINE_TARGETS.map((value) => ({ value, label: TARGET_LABEL[value] }))}
+                    value={row.deliver}
+                    onValueChange={(picked) => {
+                        const deliver = ROUTINE_TARGETS.filter((target) => picked.includes(target));
+
+                        if (deliver.length > 0) {
+                            change.mutate({ deliver });
+                        }
+                    }}
+                />
+                {shown !== undefined && (
+                    <p
+                        className="whitespace-pre-wrap border-l border-[var(--work-hairline)] pl-3 text-[0.75rem] text-muted-foreground"
+                        data-routine-text=""
+                    >
+                        {shown.report?.problem ??
+                            (shown.report?.text == null
+                                ? "There is nothing to tell now."
+                                : shown.dryRun
+                                  ? shown.report.text
+                                  : `Told: ${shown.report.to.map((target) => TARGET_LABEL[target]).join(", ")}.`)}
+                    </p>
+                )}
+                <InlineError error={change.error ?? run.error} typed={false} />
+            </div>
+        </Setting>
+    );
+}
+
+/** A time of the day, written on Enter or when the field loses focus, never on each key. Escape puts it back. */
+function ClockField({ label, value, onCommit }: { label: string; value: string; onCommit: (value: string) => void }) {
+    const [draft, setDraft] = useState<string>();
+    const commit = () => {
+        if (draft !== undefined && draft !== "" && draft !== value) {
+            onCommit(draft);
+        }
+
+        setDraft(undefined);
+    };
+
+    return (
+        <input
+            type="time"
+            aria-label={label}
+            className={CONTROL_CLASS}
+            value={draft ?? value}
+            onChange={(event) => setDraft(event.currentTarget.value)}
+            onBlur={commit}
+            onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                    commit();
+                } else if (event.key === "Escape") {
+                    setDraft(undefined);
+                }
+            }}
+        />
+    );
+}

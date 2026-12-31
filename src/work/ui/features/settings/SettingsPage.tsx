@@ -1,9 +1,7 @@
-import { ConfirmPopover } from "@app/work/ui/arc-pro/confirm-popover/confirm-popover";
 import { InlineError, ReadError } from "@app/work/ui/components/Failure";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { BoardDisplay } from "@app/work/ui/features/board/BoardBar";
 import { useWidgetNotices } from "@app/work/ui/features/comments/widget-notices";
-import { CopyButton } from "@app/work/ui/features/detail/Outside";
 import { BUILTIN_VIEWS } from "@app/work/ui/features/filters/filters";
 import { SavedViewsManager } from "@app/work/ui/features/filters/SavedViewsManager";
 import { COLUMN_LABEL } from "@app/work/ui/features/grid/columns";
@@ -15,7 +13,9 @@ import { TemplatesSettings } from "@app/work/ui/features/power";
 import { BlocksSettings, WorkloadSettings } from "@app/work/ui/features/settings/BlocksSettings";
 import { CalendarSettings } from "@app/work/ui/features/settings/CalendarSettings";
 import { ConnectionSettings } from "@app/work/ui/features/settings/ConnectionSettings";
+import { DaemonTask, type DaemonTaskText } from "@app/work/ui/features/settings/DaemonTask";
 import { DetailSettings } from "@app/work/ui/features/settings/DetailSettings";
+import { IntegrationsSettings } from "@app/work/ui/features/settings/IntegrationsSettings";
 import { LabelsSettings } from "@app/work/ui/features/settings/LabelsSettings";
 import { LinksSettings } from "@app/work/ui/features/settings/LinksSettings";
 import { NotesSettings } from "@app/work/ui/features/settings/NotesSettings";
@@ -41,6 +41,7 @@ import {
     searchWords,
     useShownRows,
 } from "@app/work/ui/features/settings/parts";
+import { RoutinesSettings } from "@app/work/ui/features/settings/RoutinesSettings";
 import {
     revertSettings,
     SETTINGS_DOCUMENTS,
@@ -55,7 +56,7 @@ import {
 } from "@app/work/ui/features/settings/settings-file";
 import { TimeSettings } from "@app/work/ui/features/settings/TimeSettings";
 import { GLOSSARY } from "@app/work/ui/lib/glossary";
-import { useWorkWrite, workQuery, writeWork } from "@app/work/ui/lib/hooks";
+import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { WORK_GROUPS, WORK_VIEWS, type WorkView } from "@app/work/ui/lib/search";
 import {
     ASSIGN_KEY_CHOICES,
@@ -97,7 +98,7 @@ import {
     TRIGGER_MINUTES,
     type TriggerBatteryMode,
 } from "@genesiscz/utils/work/triggers/types";
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClientOnly } from "@tanstack/react-router";
 import { Download, RotateCcw, Upload } from "lucide-react";
 import { Fragment, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -1093,6 +1094,14 @@ function SettingsGroups() {
                 <ReminderSettings />
             </Group>
 
+            <Group title="Integrations" keywords="meetings github gitlab azure devops intake triage found">
+                <IntegrationsSettings />
+            </Group>
+
+            <Group title="Routines" keywords="morning evening shutdown meeting daily brief telegram inbox">
+                <RoutinesSettings />
+            </Group>
+
             <Group title="Sidebar, tab and marks">
                 <Setting
                     name="sidebar"
@@ -1326,16 +1335,6 @@ function WidgetNoticeSettings() {
                 />
             </Setting>
         </>
-    );
-}
-
-/** One command of a read-only setting, with a copy button: the change happens in a terminal, not here. */
-function CommandLine({ command }: { command: string }) {
-    return (
-        <div className="flex min-w-0 items-center gap-1" data-command="">
-            <code className="work-ref min-w-0 shrink [overflow-wrap:anywhere]">{command}</code>
-            <CopyButton text={command} label="Copy the command" />
-        </div>
     );
 }
 
@@ -1675,6 +1674,20 @@ function batteryWords(settings: { onBattery: "normal" | "slow" | "skip"; battery
     }
 }
 
+const TRIGGER_TASK: DaemonTaskText = {
+    name: "triggers",
+    label: "Who runs the checks",
+    running: "The daemon task work-triggers checks the due triggers every 5 minutes.",
+    missing: "No daemon task runs them yet, so a trigger fires only on a manual run.",
+    unknown: "The daemon config cannot be read, so it is not known whether a task runs them.",
+    command: toolCommand("work", "triggers-install"),
+    install: "triggersInstall",
+    uninstall: "triggersUninstall",
+    question: "Uninstall the trigger checks?",
+    stops: "Trigger checks and reminders stop on this Mac until you install them again.",
+    failed: "The trigger checks could not be uninstalled",
+};
+
 /**
  * The trigger checks of this Mac (spec WorkWaitsTriggers P6): whether the daemon task runs them, how often on power and
  * on battery, and the notice a firing sends. The cadence is a setting of the machine file, because each Mac checks for
@@ -1684,8 +1697,6 @@ function batteryWords(settings: { onBattery: "normal" | "slow" | "skip"; battery
 function TriggerSettings() {
     const read = useQuery(workQuery("triggers", {}));
     const config = useQuery(workQuery("config", {}));
-    // After an install or an uninstall the row changes, and the keyboard goes to the button that takes its place.
-    const [handOff, setHandOff] = useState(false);
 
     if (read.isPending) {
         return <LoadingRows />;
@@ -1703,26 +1714,7 @@ function TriggerSettings() {
             {read.isError && (
                 <ReadError what="This machine's settings" read={read} className="px-[var(--work-pad-x)] py-2.5" />
             )}
-            <Setting
-                name="triggers"
-                label="Who runs the checks"
-                detail={
-                    scheduled === true
-                        ? "The daemon task work-triggers checks the due triggers every 5 minutes."
-                        : scheduled === false
-                          ? "No daemon task runs them yet, so a trigger fires only on a manual run."
-                          : "The daemon config cannot be read, so it is not known whether a task runs them."
-                }
-                wide={scheduled !== true}
-            >
-                {scheduled === true ? (
-                    <TriggerUninstall focus={handOff} onDone={() => setHandOff(true)} />
-                ) : scheduled === false ? (
-                    <TriggerInstall focus={handOff} onDone={() => setHandOff(true)} />
-                ) : (
-                    <CommandLine command={toolCommand("work", "triggers-install")} />
-                )}
-            </Setting>
+            <DaemonTask text={TRIGGER_TASK} scheduled={scheduled} readKey={workQuery("triggers", {}).queryKey} />
             <Setting
                 name="triggers"
                 label="How often on power"
@@ -1766,98 +1758,5 @@ function TriggerSettings() {
                 )}
             </Setting>
         </>
-    );
-}
-
-interface TriggerTaskProps {
-    /** The keyboard comes here when this button takes the place of the other one. */
-    focus: boolean;
-    /** The write went through; the row changes once the triggers read says so. */
-    onDone: () => void;
-}
-
-/**
- * A write of the daemon task (triggersInstall or triggersUninstall). It ends when the triggers read says the new state,
- * so a button keeps its progress until the row changes, and a refused write leaves the row as it was.
- */
-async function writeTriggerTask(
-    client: QueryClient,
-    method: "triggersInstall" | "triggersUninstall",
-    onDone: () => void
-): Promise<void> {
-    await writeWork(client, method, { params: {} });
-    onDone();
-    await client.refetchQueries({ queryKey: workQuery("triggers", {}).queryKey });
-}
-
-/** A Mac without the daemon task: Install, with the command kept beside it for a terminal, and a failure in place. */
-function TriggerInstall({ focus, onDone }: TriggerTaskProps) {
-    const client = useQueryClient();
-    const install = useMutation({ mutationFn: () => writeTriggerTask(client, "triggersInstall", onDone) });
-    const button = useRef<HTMLButtonElement>(null);
-
-    useEffect(() => {
-        if (focus) {
-            button.current?.focus();
-        }
-    }, [focus]);
-
-    return (
-        <div className="flex flex-col gap-1" data-triggers-task="missing">
-            <div className="flex flex-wrap items-center gap-3">
-                <Button
-                    ref={button}
-                    size="sm"
-                    onClick={() => {
-                        // A second press while the install runs starts nothing; the button keeps the keyboard focus.
-                        if (!install.isPending) {
-                            install.mutate();
-                        }
-                    }}
-                    aria-disabled={install.isPending}
-                    aria-busy={install.isPending}
-                    data-triggers-install=""
-                >
-                    {install.isPending ? "Installing…" : "Install"}
-                </Button>
-                <CommandLine command={toolCommand("work", "triggers-install")} />
-            </div>
-            <InlineError error={install.error} typed={false} />
-        </div>
-    );
-}
-
-/**
- * A Mac with the daemon task: a quiet Uninstall that asks in place first (the kit's ConfirmPopover), because the trigger
- * checks and the reminders stop on this Mac. Escape or a press outside cancels; the progress runs on its Uninstall, and
- * a failure stays in the question with its reason and Retry.
- */
-function TriggerUninstall({ focus, onDone }: TriggerTaskProps) {
-    const client = useQueryClient();
-    const holder = useRef<HTMLSpanElement>(null);
-
-    useEffect(() => {
-        if (focus) {
-            holder.current?.querySelector("button")?.focus();
-        }
-    }, [focus]);
-
-    return (
-        <span ref={holder} className="flex justify-end" data-triggers-task="installed">
-            <ConfirmPopover
-                tone="neutral"
-                align="end"
-                title="Uninstall the trigger checks?"
-                description="Trigger checks and reminders stop on this Mac until you install them again."
-                confirmLabel="Uninstall"
-                pendingLabel="Uninstalling"
-                successLabel="Uninstalled"
-                errorTitle="The trigger checks could not be uninstalled"
-                retryLabel="Retry"
-                onConfirm={() => writeTriggerTask(client, "triggersUninstall", onDone)}
-            >
-                Uninstall
-            </ConfirmPopover>
-        </span>
     );
 }
