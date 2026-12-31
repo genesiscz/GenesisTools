@@ -7,6 +7,9 @@ import { handleKeyOf } from "../people/types";
 /** The scope of the work store's migrations in `_migrations`. */
 export const WORK_SCHEMA_SCOPE = "work";
 
+/** The origin key of a row, as the unique index holds it. json_valid first: one damaged row must not stop the migration. */
+export const ORIGIN_KEY_SQL = "CASE WHEN json_valid(fields) THEN json_extract(fields, '$.origin.key') END";
+
 export const WORK_MIGRATIONS: Migration[] = [
     {
         id: "2026-11-work-v1",
@@ -355,6 +358,28 @@ export const WORK_MIGRATIONS: Migration[] = [
             }
 
             db.run("CREATE UNIQUE INDEX people_handle_key ON people (handle_key)");
+        },
+    },
+    {
+        id: "2027-01-work-intake",
+        description: "intake: one item per origin key for ever, and the run state of each integration",
+        apply(db) {
+            db.run(
+                `CREATE UNIQUE INDEX items_origin_key ON items (${ORIGIN_KEY_SQL}) WHERE ${ORIGIN_KEY_SQL} IS NOT NULL`
+            );
+            // Run state of this Mac, like trigger_state: not journaled.
+            db.run(`CREATE TABLE intake_state (
+                integration TEXT PRIMARY KEY,
+                cursor TEXT,
+                read_with TEXT,
+                since TEXT,
+                lease_owner TEXT,
+                lease_until TEXT,
+                last_run_ts TEXT,
+                failures INTEGER NOT NULL DEFAULT 0,
+                problem TEXT,
+                last_read TEXT
+            )`);
         },
     },
 ];
