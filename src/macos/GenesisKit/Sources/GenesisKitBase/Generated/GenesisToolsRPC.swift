@@ -13492,7 +13492,8 @@ public enum WorkTriageResultOption0ValueDataItemGroup: String, Codable, Sendable
     case value1 = "reopened-no-worker"
     case value2 = "active-worker-gone"
     case value3 = "spotted-in-finished"
-    case value4 = "awaits-owner"
+    case value4 = "found-untouched"
+    case value5 = "awaits-owner"
 }
 
 public enum WorkTriageResultOption0ValueDataItemType: String, Codable, Sendable {

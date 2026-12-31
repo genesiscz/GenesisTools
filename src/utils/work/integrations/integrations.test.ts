@@ -5,6 +5,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { z } from "zod";
 import type { Connector } from "../connectors/types";
+import { triage } from "../read";
 import { type WorkContext, write } from "../service";
 import { applyChange } from "../store/apply";
 import { openWorkDb } from "../store/db";
@@ -553,6 +554,42 @@ describe("the event outside that ends an item", () => {
         expect(report).toMatchObject({ made: 1, counts: { "bad-watch": 1 } });
         expect(item.fields.triggers).toBeUndefined();
     });
+});
+
+test("triage offers a find for a drop after a week with no change, and never what somebody spotted on purpose", async () => {
+    const entry = (key: string): IntakeEntry => ({
+        title: key,
+        type: "todo",
+        project: "Shop",
+        formerly: [],
+        origin: {
+            key: `notes:${key}`,
+            label: "Notes",
+            glyph: "note",
+            who: null,
+            place: "Design",
+            quote: null,
+            link: null,
+            remote: null,
+            at: NOW.toISOString(),
+        },
+    });
+    await write(ctx(), { verb: "take-in", integration: "notes", entries: [entry("found"), entry("spotted")] });
+    // The same row with no origin is what an agent spots.
+    db.run("UPDATE items SET fields = json_remove(fields, '$.origin') WHERE title = 'spotted'");
+
+    const groups = async (days: number) => {
+        const rows = await triage(db, "Shop", async () => null, minutes(days * 1440));
+        return Object.fromEntries(rows.map(({ title, group }) => [title, group]));
+    };
+    expect(await groups(6)).toEqual({ found: "spotted", spotted: "spotted" });
+    expect(await groups(8)).toEqual({ found: "found-untouched", spotted: "spotted" });
+
+    const [offered] = (await triage(db, "Shop", async () => null, minutes(8 * 1440))).filter(
+        ({ group }) => group === "found-untouched"
+    );
+    expect(offered?.next.map(({ call }) => call?.method)).toEqual(["drop", "accept"]);
+    expect(offered?.state).toBe("spotted");
 });
 
 test("only the intake reaches take-in", async () => {

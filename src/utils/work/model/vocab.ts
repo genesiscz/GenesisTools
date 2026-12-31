@@ -109,6 +109,7 @@ export const TRIAGE_GROUPS = [
     "reopened-no-worker",
     "active-worker-gone",
     "spotted-in-finished",
+    "found-untouched",
     "awaits-owner",
 ] as const;
 export type TriageGroup = (typeof TRIAGE_GROUPS)[number];
