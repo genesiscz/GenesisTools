@@ -53,9 +53,11 @@ export interface Zonos3Engine {
  * and 8 stopped before that. The same seed gives the same take, so a sentence that is cut stays cut until another one.
  */
 const FADED_DB = 28;
-const isCut = (wav: Buffer): boolean => (fadeAtEnd(wav) ?? FADED_DB) < FADED_DB;
+/** A few words in the middle of a sentence seldom fade that far. An end with a tenth of the loudness is not heard as a cut. */
+const HEARD_CUT_DB = 20;
 /** Less than each wrong length: a cut sound is the smaller fault of the two. */
 const CUT_FAULT = 0.1;
+const cutFault = (fadeDb: number): number => CUT_FAULT * Math.max(0, 1 - Math.max(0, fadeDb) / FADED_DB);
 
 const languages = new Intl.DisplayNames(["en"], { type: "language" });
 const nameOf = (language: string): string => languages.of(language) ?? language;
@@ -183,7 +185,7 @@ export function createZonos3Engine({
             }
 
             const takes = takesFor(text);
-            let best: { wav: Buffer; fault: number; seconds: number; fits: boolean } | undefined;
+            let best: { wav: Buffer; fault: number; seconds: number; fits: boolean; fadeDb: number } | undefined;
 
             for (let seed = 1; seed <= takes; seed++) {
                 const made = await running.generate({
@@ -198,23 +200,21 @@ export function createZonos3Engine({
                 });
                 const whole = Buffer.from(made.buffer, made.byteOffset, made.byteLength);
                 const { wav, seconds } = spokenPart(whole);
-                const [off, cut] = [
-                    lengthFault(seconds, text, delivery?.length),
-                    !delivery?.endsSoftly && isCut(whole),
-                ];
-                const fault = off + (cut ? CUT_FAULT : 0);
+                const off = lengthFault(seconds, text, delivery?.length);
+                const fadeDb = delivery?.endsSoftly ? FADED_DB : (fadeAtEnd(whole) ?? FADED_DB);
+                const fault = off + cutFault(fadeDb);
 
                 if (fault === 0) {
                     return { wav: levelSpeech(wav, delivery?.levelDb), note: uncued };
                 }
 
                 logger.debug(
-                    { voice: voice.id, seed, seconds, cut, characters: text.length },
+                    { voice: voice.id, seed, seconds, fadeDb, characters: text.length },
                     "[zonos3] a take is off"
                 );
 
                 if (!best || fault < best.fault) {
-                    best = { wav, fault, seconds, fits: off === 0 };
+                    best = { wav, fault, seconds, fits: off === 0, fadeDb };
                 }
             }
 
@@ -225,7 +225,10 @@ export function createZonos3Engine({
             const fault = best.fits
                 ? "was spoken to its end. The last sound of this one can be cut."
                 : `had a length that fits the words. The closest one lasts ${best.seconds.toFixed(1)} s.`;
-            const doubt = `None of ${takes} takes ${fault} Listen to it before you use it.`;
+            const doubt =
+                best.fits && best.fadeDb >= HEARD_CUT_DB
+                    ? null
+                    : `None of ${takes} takes ${fault} Listen to it before you use it.`;
             const quick =
                 !best.fits && text.trim().length < SHORT_TEXT && voice.way === "fingerprint"
                     ? "A voice that was learned the quick way adds sounds to a short text. The exact way is cleaner there."
@@ -238,7 +241,7 @@ export function createZonos3Engine({
                     : null;
             return {
                 wav: levelSpeech(best.wav, delivery?.levelDb),
-                note: [doubt, foreign, quick, uncued].filter(Boolean).join(" "),
+                note: [doubt, foreign, quick, uncued].filter(Boolean).join(" ") || null,
             };
         },
     };

@@ -258,6 +258,9 @@ describe("a learned voice", () => {
         expect(requests().slice(from)).toHaveLength(3);
         const cut = await engine.speak({ text: "Short words here. [cut:9]", voice: voice.id });
         expect(cut.note).toContain("last sound of this one can be cut");
+        const at = requests().length;
+        const soft = await engine.speak({ text: "Short words here. [soft]", voice: voice.id });
+        expect([requests().length - at, soft.note]).toEqual([8, null]);
         const long = await engine.speak({ text: "Short words here. [off:9] [cut:9]", voice: voice.id });
         expect(long.note).toContain("length that fits");
     });
