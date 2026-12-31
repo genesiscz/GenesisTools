@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { levelSpeech } from "@genesiscz/utils/audio/speech-level";
 import { formatBytes } from "@genesiscz/utils/format";
 import { logger } from "@genesiscz/utils/logger";
 import { getLearnedVoice, listLearnedVoices, voiceDir } from "../../../voices/store";
@@ -39,6 +40,8 @@ export interface Zonos3Engine {
     server: () => Zonos3Server | null;
     stop(): Promise<void>;
 }
+
+const levelled = (wav: Uint8Array) => levelSpeech(Buffer.from(wav.buffer, wav.byteOffset, wav.byteLength));
 
 /** What the program is asked for one voice, read from its small file and checked. */
 function speakerOf(voice: LearnedVoice): Record<string, unknown> {
@@ -149,7 +152,7 @@ export function createZonos3Engine({
                 const fault = lengthFault(seconds, text);
 
                 if (fault === 0) {
-                    return { wav, note: null };
+                    return { wav: levelled(wav), note: null };
                 }
 
                 logger.warn({ voice: voice.id, seed, seconds, characters: text.length }, "[zonos3] a take is off");
@@ -164,7 +167,7 @@ export function createZonos3Engine({
             }
 
             return {
-                wav: best.wav,
+                wav: levelled(best.wav),
                 note: `None of ${1 + RETAKES} takes had a length that fits the words. The closest one lasts ${best.seconds.toFixed(1)} s. Listen to it before you use it.`,
             };
         },

@@ -214,6 +214,7 @@ tools say voice service elevenlabs --on              # a second place that can l
   speaks in the recording. Both at once make two voices, so you can compare them.
 - **The language is found for each text**: Czech, Slovak or English. A text in another language is spoken as the language
   of the recording. `--language` says it instead. The `language` of the profile belongs to its earlier voice.
+- **It is as loud as the voices of macOS** (-16 LUFS), also when the recording was quiet.
 - **When it cannot speak**, macOS says the text, unless `--no-fallback` is set. A voice that you forget gives each
   profile its earlier voice back.
 - **ElevenLabs** sends the recording to elevenlabs.io once, after a question that names the site. The voice is kept there
