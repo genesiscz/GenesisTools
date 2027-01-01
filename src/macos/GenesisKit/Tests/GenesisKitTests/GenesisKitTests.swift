@@ -152,10 +152,11 @@ final class SpinningArcTests: XCTestCase {
 
     func testSpinAttachesStopsAndReattachesWithoutChangingTrim() throws {
         _ = NSApplication.shared
-        // A test window is never ordered in, so nothing would see it.
-        let sees = LoopingLayerView.sees
+        // A test window is never ordered in, so nothing would see it. And somebody is at the Mac, also in a run at night.
+        let (sees, shared) = (LoopingLayerView.sees, MotionPace.shared)
         LoopingLayerView.sees = { _ in true }
-        defer { LoopingLayerView.sees = sees }
+        MotionPace.shared = MotionPace(idleSeconds: { 0 })
+        defer { (LoopingLayerView.sees, MotionPace.shared) = (sees, shared) }
         let window = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 40, height: 40),
                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

@@ -315,7 +315,9 @@ extension WorkWaitsTests {
 
     @MainActor
     func testTheSnoozeAndBlockerWritesHaveTheirWordsAndTheListReadsTheSnoozedItems() throws {
-        XCTAssertEqual(WorkScreenAction.snooze(ref: "w_1", until: "2026-12-15").done, "Snoozed until Dec 15")
+        // A day of another year reads with its year.
+        let year = Calendar.current.component(.year, from: Date())
+        XCTAssertEqual(WorkScreenAction.snooze(ref: "w_1", until: "\(year)-12-15").done, "Snoozed until Dec 15")
         XCTAssertEqual(WorkScreenAction.unsnooze(ref: "w_1").done, "Unsnoozed")
         XCTAssertEqual(WorkScreenAction.block(ref: "w_1", target: "x").done, "Blocker added")
         XCTAssertEqual(WorkScreenAction.unblock(ref: "w_1", blocker: "b1").done, "Blocker removed")
