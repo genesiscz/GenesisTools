@@ -7,7 +7,7 @@ import { expandTilde } from "@genesiscz/utils/paths";
 import type { z } from "zod";
 import { type AnswerModel, modelHere, type WrittenAnswer, writeAnswer } from "./answer";
 import { type BrainMethodName, brainMethods } from "./api";
-import { type Answers, askSources, type BrainSources } from "./ask";
+import { type AskDeps, askForAnswer, askSources, type BrainSources, type Question } from "./ask";
 import { readNotes, startNotes } from "./notes";
 import { accessOf, type BrainConfig, brainDocument, closedTo } from "./settings";
 import { brainSources } from "./sources";
@@ -60,16 +60,22 @@ export class Brain {
     }
 
     private readonly methods: { [M in BrainMethodName]: (params: Params<M>) => Promise<BrainResults[M]> } = {
-        ask: (params) => this.find(params, this.deps.reader),
+        ask: (params) => askSources(this.question(params), this.askDeps()),
         answer: async (params) => {
-            // What a model reads here is what an agent may read, also when the owner asks.
-            const found = await this.find(params, "model");
-            const answer: WrittenAnswer = await writeAnswer(found, this.deps.model ?? modelHere, this.deps.now);
-            return { found, answer };
+            // The asker keeps his own passages; a model reads only what an agent may read, also when the owner asks.
+            const { shown, read } = await askForAnswer(this.question(params), this.askDeps());
+            const model = this.deps.model ?? modelHere;
+            const answer: WrittenAnswer = await writeAnswer(read, model, this.deps.now, shown);
+            return { found: shown, answer };
         },
         notes: async ({ only }) => {
             const config = this.document.read();
             const closed = closedTo(config, "notes", this.sourcesOf(config).notes, this.deps.reader);
+
+            if (closed === "off" && this.deps.reader === "owner") {
+                // His own switch is no failure for him: the page says it and shows the switch.
+                return { folder: config.folder ?? null, notes: [], empty: [], left: [], off: true };
+            }
 
             if (closed === "off") {
                 throw new BrainRefusal(
@@ -146,23 +152,24 @@ export class Brain {
         };
     }
 
-    private async find({ question, sources, since, until, limit }: Params<"ask">, reader: Reader): Promise<Answers> {
+    private question({ question, sources, since, until, limit }: Params<"ask">): Question {
+        return {
+            question,
+            since: dayOf(since, parseSince),
+            until: dayOf(until, parseUntil),
+            ...(sources === undefined ? {} : { sources }),
+            ...(limit === undefined ? {} : { limit }),
+        };
+    }
+
+    private askDeps(): AskDeps {
         const config = this.document.read();
-        return askSources(
-            {
-                question,
-                since: dayOf(since, parseSince),
-                until: dayOf(until, parseUntil),
-                ...(sources === undefined ? {} : { sources }),
-                ...(limit === undefined ? {} : { limit }),
-            },
-            {
-                sources: this.sourcesOf(config),
-                config,
-                reader,
-                ...(this.deps.now === undefined ? {} : { now: this.deps.now }),
-            }
-        );
+        return {
+            sources: this.sourcesOf(config),
+            config,
+            reader: this.deps.reader,
+            ...(this.deps.now === undefined ? {} : { now: this.deps.now }),
+        };
     }
 
     private ownerOnly(ownerSaid: string | undefined, act: string): void {

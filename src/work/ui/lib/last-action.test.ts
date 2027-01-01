@@ -26,6 +26,7 @@ describe("the status bar's last action", () => {
         expect(text("startAgent", false)).toBe("Not started: an agent on w_a1b2c3d4");
         expect(text("startAgent", true)).toBe("Started an agent on w_a1b2c3d4 · 61 ms");
         expect(text("reply", false)).toBe("Not sent: the answer of w_a1b2c3d4");
+        expect(text("reminderWrite", true)).toBe("Wrote a reminder about w_a1b2c3d4 · 61 ms");
     });
 
     test('a lost write does not say "Not saved" twice', () => {

@@ -4,7 +4,7 @@
  */
 import { BackendMarkdown } from "@app/work/ui/components/BackendLink";
 import { InlineError } from "@app/work/ui/components/Failure";
-import { MarkedText } from "@app/work/ui/components/MarkedText";
+import { Marked } from "@app/work/ui/components/MarkedText";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { MARKDOWN_CLASS, MARKDOWN_HEADING_OFFSET } from "@app/work/ui/features/detail/parts";
 import { formatDate } from "@app/work/ui/lib/dates";
@@ -14,7 +14,7 @@ import { Link } from "@tanstack/react-router";
 import { Input } from "@ui/arc/input/input";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { useEffect, useState } from "react";
-import { type BrainResults, callBrain, itemRefOf, marksOf } from "./brain";
+import { type BrainResults, callBrain, itemRefOf, markedParts } from "./brain";
 
 type Found = BrainResults["ask"];
 type Passage = Found["passages"][number];
@@ -36,6 +36,9 @@ export function AskPage({ question, onAsk }: { question: string | undefined; onA
     });
     const written = useMutation({ mutationFn: (text: string) => callBrain("answer", { question: text }) });
     const { reset } = written;
+
+    // The answer reads the same search again, and its numbers name the passages of that read.
+    const shown = written.data?.found ?? found.data;
 
     // The question of a link, or of Back, fills the field; an answer belongs to its own question.
     useEffect(() => {
@@ -74,6 +77,7 @@ export function AskPage({ question, onAsk }: { question: string | undefined; onA
                         type="submit"
                         size="sm"
                         variant="primary"
+                        className="h-10"
                         disabled={typed.trim() === "" || found.isFetching}
                     >
                         {found.isFetching ? "Looking…" : "Ask"}
@@ -84,7 +88,7 @@ export function AskPage({ question, onAsk }: { question: string | undefined; onA
                 <div className="flex flex-col gap-5" data-ask="">
                     {!asked ? (
                         <Start />
-                    ) : found.data === undefined ? (
+                    ) : found.data === undefined || shown === undefined ? (
                         found.error !== null ? (
                             <InlineError
                                 error={found.error}
@@ -118,11 +122,8 @@ export function AskPage({ question, onAsk }: { question: string | undefined; onA
                                 busy={written.isPending}
                                 onWrite={() => written.mutate(found.data.question)}
                             />
-                            <Passages
-                                found={found.data}
-                                title={written.data === undefined ? null : "Everything found"}
-                            />
-                            <LookedAt sources={found.data.sources} />
+                            <Passages found={shown} />
+                            <LookedAt sources={shown.sources} />
                         </>
                     )}
                 </div>
@@ -151,7 +152,7 @@ function Written(props: {
                     {busy ? "Writing…" : "Write an answer"}
                 </Button>
                 <p className={QUIET}>
-                    A model of your accounts reads the passages that you let models read, and names the passage of each
+                    A subscription model reads the passages that you let models read, and names the passage of each
                     fact.
                 </p>
                 {error !== null && <InlineError error={error} verb="read" typed={false} />}
@@ -159,7 +160,7 @@ function Written(props: {
         );
     }
 
-    const { answer, found } = result;
+    const { answer } = result;
     return (
         <section aria-label="The answer" className="flex flex-col gap-3" data-ask-answer="">
             {answer.text === null ? (
@@ -170,14 +171,15 @@ function Written(props: {
             {answer.text !== null && !answer.enough && (
                 <p className={QUIET}>The passages do not answer the question in full.</p>
             )}
-            {answer.by !== null && <p className={QUIET}>Written by {answer.by} from these passages.</p>}
-            <Passages found={found} title="What the model read" />
+            {answer.closed !== null && <p className={QUIET}>{answer.closed}</p>}
+            {answer.by !== null && (
+                <p className={QUIET}>Written by {answer.by}. The numbers name the passages below.</p>
+            )}
         </section>
     );
 }
 
-function Passages({ found, title }: { found: Found; title: string | null }) {
-    const marks = marksOf(found.words);
+function Passages({ found }: { found: Found }) {
     const labels = new Map(found.sources.map(({ id, label }) => [id, label]));
 
     if (found.passages.length === 0) {
@@ -185,8 +187,7 @@ function Passages({ found, title }: { found: Found; title: string | null }) {
     }
 
     return (
-        <section aria-label={title ?? "What was found"}>
-            {title !== null && <h2 className={HEADING}>{title}</h2>}
+        <section aria-label="What was found">
             {found.weak && <p className={QUIET}>Each of these holds less than half of the question.</p>}
             <ol className="m-0 list-none p-0">
                 {found.passages.map((passage) => (
@@ -194,7 +195,7 @@ function Passages({ found, title }: { found: Found; title: string | null }) {
                         key={passage.n}
                         passage={passage}
                         source={labels.get(passage.source) ?? passage.source}
-                        marks={marks}
+                        words={found.words}
                     />
                 ))}
             </ol>
@@ -202,10 +203,10 @@ function Passages({ found, title }: { found: Found; title: string | null }) {
     );
 }
 
-function PassageRow({ passage, source, marks }: { passage: Passage; source: string; marks: readonly string[] }) {
+function PassageRow({ passage, source, words }: { passage: Passage; source: string; words: readonly string[] }) {
     const { n, title, text, by, at, project, url, command } = passage;
     const ref = itemRefOf(url);
-    const name = <MarkedText text={title} words={marks} />;
+    const name = <Marked parts={markedParts(title, words)} />;
     const face = "min-w-0 text-left font-medium [overflow-wrap:anywhere]";
     const facts = [source, by, project, at === null ? null : formatDate(at, "day")].filter((fact) => fact !== null);
 
@@ -228,7 +229,7 @@ function PassageRow({ passage, source, marks }: { passage: Passage; source: stri
             <p className={`${QUIET} pl-7`}>{facts.join(" · ")}</p>
             {text !== "" && text !== title && (
                 <p className="m-0 pl-7 text-[0.8125rem] [overflow-wrap:anywhere]">
-                    <MarkedText text={text} words={marks} />
+                    <Marked parts={markedParts(text, words)} />
                 </p>
             )}
             {url === null && command !== null && (
@@ -272,7 +273,8 @@ function Start() {
             <section aria-label="Your notes" className="flex flex-col gap-3">
                 <h2 className={HEADING}>Your notes</h2>
                 {notes.error !== null && <InlineError error={notes.error} verb="read" typed={false} />}
-                {notes.data?.folder === null && (
+                {notes.data?.off && <NotesOff />}
+                {!notes.data?.off && notes.data?.folder === null && (
                     <div className="flex flex-col items-start gap-2">
                         <p className={QUIET}>
                             Four notes in your vault say what you work for, what is yours, who the people are and how
@@ -285,7 +287,7 @@ function Start() {
                         {start.error !== null && <InlineError error={start.error} typed={false} />}
                     </div>
                 )}
-                {notes.data?.folder != null && notes.data.notes.length === 0 && (
+                {!notes.data?.off && notes.data?.folder != null && notes.data.notes.length === 0 && (
                     <p className={QUIET}>Nothing is written yet in {notes.data.folder}.</p>
                 )}
                 {notes.data?.notes.map(({ path, text }) => (
@@ -301,6 +303,27 @@ function Start() {
                 )}
             </section>
         </>
+    );
+}
+
+function NotesOff() {
+    const client = useQueryClient();
+    const turnOn = useMutation({
+        mutationFn: () => callBrain("use", { source: "notes", on: true }),
+        onSuccess: () => client.invalidateQueries({ queryKey: ["brain"] }),
+    });
+
+    return (
+        <div className="flex flex-wrap items-center gap-3" data-notes-off="">
+            <p className="m-0 text-[0.8125rem]">Your notes are off.</p>
+            <Switch
+                checked={false}
+                disabled={turnOn.isPending}
+                onCheckedChange={() => turnOn.mutate()}
+                aria-label="Turn your notes on"
+            />
+            {turnOn.error !== null && <InlineError error={turnOn.error} typed={false} />}
+        </div>
     );
 }
 
@@ -327,8 +350,13 @@ function PlaceRow({ source }: { source: Source }) {
     const client = useQueryClient();
     const change = useMutation({
         mutationFn: (params: { on?: boolean; models?: boolean }) => callBrain("use", { source: source.id, ...params }),
-        onSuccess: (row) =>
-            client.setQueryData<Source[]>(SOURCES, (rows) => rows?.map((old) => (old.id === row.id ? row : old))),
+        onSuccess: (row) => {
+            client.setQueryData<Source[]>(SOURCES, (rows) => rows?.map((old) => (old.id === row.id ? row : old)));
+
+            if (row.id === "notes") {
+                void client.invalidateQueries({ queryKey: ["brain", "notes"] });
+            }
+        },
     });
 
     return (

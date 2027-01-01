@@ -57,6 +57,7 @@ public final class BrainAskModel: ObservableObject {
         let mine = generation
         writing = true
         failure = nil
+        written = nil
         do {
             let both = try await source.answer(words)
             guard mine == generation else { return }
@@ -64,6 +65,8 @@ public final class BrainAskModel: ObservableObject {
             written = both.written
         } catch {
             guard mine == generation else { return }
+            // The passages of the same question stay; the ones of an older question go.
+            if answers?.question != words { answers = nil }
             failure = error.localizedDescription
         }
         writing = false

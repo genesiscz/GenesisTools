@@ -58,18 +58,21 @@ export const brainText: { [M in BrainMethodName]: (result: BrainResults[M]) => s
         [
             answer.text ?? answer.note ?? "No answer.",
             ...(answer.text !== null && !answer.enough ? ["The passages do not answer the question in full."] : []),
-            ...(answer.by === null ? [] : [`Written by ${answer.by} from these passages:`]),
+            ...(answer.closed === null ? [] : [answer.closed]),
+            ...(answer.by === null ? [] : [`Written by ${answer.by}. The numbers name these passages:`]),
             answersText(found),
         ].join("\n\n"),
-    notes: ({ folder, notes, empty, left }) =>
-        folder === null
-            ? `There is no folder with notes yet. The owner makes it: ${toolCommand("brain", "start")}`
-            : [
-                  ...notes.map(({ name, path, text }) => `<!-- ${name}: ${path} -->\n${text}`),
-                  ...(notes.length === 0 ? [`Nothing is written in ${folder} yet.`] : []),
-                  ...(empty.length > 0 ? [`Empty: ${empty.join(", ")}.`] : []),
-                  ...(left.length > 0 ? [`Too long to show: ${left.join(", ")}. Name one: --only.`] : []),
-              ].join("\n\n"),
+    notes: ({ folder, notes, empty, left, off }) =>
+        off
+            ? `Your notes are off. You turn them on: ${toolCommand("brain", "use", "notes", "--on", "true")}`
+            : folder === null
+              ? `There is no folder with notes yet. The owner makes it: ${toolCommand("brain", "start")}`
+              : [
+                    ...notes.map(({ name, path, text }) => `<!-- ${name}: ${path} -->\n${text}`),
+                    ...(notes.length === 0 ? [`Nothing is written in ${folder} yet.`] : []),
+                    ...(empty.length > 0 ? [`Empty: ${empty.join(", ")}.`] : []),
+                    ...(left.length > 0 ? [`Too long to show: ${left.join(", ")}. Name one: --only.`] : []),
+                ].join("\n\n"),
     sources: (rows) => rows.map(sourceRowText).join("\n"),
     use: sourceRowText,
     start: ({ folder, made }) =>

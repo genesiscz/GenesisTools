@@ -1,6 +1,42 @@
 import SwiftUI
 import XCTest
 @testable import GenesisKit
+@testable import GenesisKitBase
+
+extension FakeRPCPeer {
+    /// Answers the client's handshake and then each call in order with its value, and gives back the parameters
+    /// that went out.
+    func serve(_ calls: [(method: String, value: [String: Any])]) -> Task<[[String: Any]], Error> {
+        let calls = calls.map { (method: $0.method, value: try! JSONSerialization.data(withJSONObject: $0.value)) }
+        return Task.detached { [self] in
+            var seen = 0
+            var answered: [[String: Any]] = []
+            while answered.count < calls.count {
+                let deadline = Date().addingTimeInterval(5)
+                while received.count <= seen {
+                    guard Date() < deadline else { throw BrainError("the client sent no further call") }
+                    try await Task.sleep(for: .milliseconds(5))
+                }
+                let request = received[seen]
+                seen += 1
+                guard request["id"] != nil else { continue }
+                let id = try XCTUnwrap(request["id"])
+                let method = request["method"] as? String
+                if method == "hello" || method == "subscribe" {
+                    send(["jsonrpc": "2.0", "id": id, "result": [:]])
+                    continue
+                }
+                let next = calls[answered.count]
+                XCTAssertEqual(method, next.method)
+                let value = try JSONSerialization.jsonObject(with: next.value)
+                send(["jsonrpc": "2.0", "id": id,
+                      "result": ["status": "ran", "via": "service", "skipped": [], "value": value]])
+                answered.append(request["params"] as? [String: Any] ?? [:])
+            }
+            return answered
+        }
+    }
+}
 
 @MainActor
 private final class FakeBrain: BrainSource {
@@ -11,6 +47,13 @@ private final class FakeBrain: BrainSource {
     var made = 0
     var hold = false
     var release: CheckedContinuation<Void, Never>?
+    var answerFails = false
+    var uses: [(source: String, on: Bool?, models: Bool?)] = []
+    var holdUse = false
+    var releaseUse: CheckedContinuation<Void, Never>?
+    var notesReads = 0
+    var notesOff = false
+    var closedLine: String?
 
     private func found(_ question: String) -> BrainAnswers {
         BrainAnswers(question: question,
@@ -25,11 +68,18 @@ private final class FakeBrain: BrainSource {
     }
     func answer(_ question: String) async throws -> (found: BrainAnswers, written: BrainWritten) {
         written += 1
-        return (found(question), BrainWritten(text: "Friday [1].", by: "a model"))
+        if hold { hold = false; await withCheckedContinuation { release = $0 } }
+        if answerFails { throw BrainError("No subscription account can answer.") }
+        return (found(question), BrainWritten(text: "Friday [1].", by: "a model", closed: closedLine))
     }
-    func notes() async throws -> BrainNotes { BrainNotes(folder: made > 0 ? "/vault/Brain" : nil, notes: []) }
+    func notes() async throws -> BrainNotes {
+        notesReads += 1
+        return BrainNotes(folder: made > 0 ? "/vault/Brain" : nil, notes: [], off: notesOff ? true : nil)
+    }
     func sources() async throws -> [BrainSourceRow] { rows }
     func use(_ source: String, on: Bool?, models: Bool?) async throws -> BrainSourceRow {
+        uses.append((source, on, models))
+        if holdUse { holdUse = false; await withCheckedContinuation { releaseUse = $0 } }
         var row = rows[0]
         row.on = on ?? row.on
         row.models = models ?? row.models
@@ -108,6 +158,120 @@ final class BrainAskModelTests: XCTestCase {
         await model.makeNotes()
         XCTAssertEqual(model.notes?.folder, "/vault/Brain")
         XCTAssertFalse(model.makingNotes)
+    }
+
+    func testANewAnswerClearsTheOldOneAndAFailureLeavesNone() async {
+        let source = FakeBrain()
+        let model = BrainAskModel(source: source)
+        model.question = "crate"
+        await model.writeAnswer()
+        XCTAssertEqual(model.written?.text, "Friday [1].")
+        source.hold = true
+        source.answerFails = true
+        let next = Task { await model.writeAnswer() }
+        while source.release == nil { await Task.yield() }
+        XCTAssertNil(model.written, "the old answer stays while a new one is written")
+        source.release?.resume()
+        await next.value
+        XCTAssertNil(model.written)
+        XCTAssertEqual(model.answers?.question, "crate", "the passages of the same question stay")
+        model.question = "another question"
+        await model.writeAnswer()
+        XCTAssertNil(model.written)
+        XCTAssertNil(model.answers, "nothing of an older question stays beside the failure")
+    }
+
+    func testTheAnswerSaysWhatNoModelMayRead() async throws {
+        let source = FakeBrain()
+        source.closedLine = "No model may read 3 sources."
+        let model = BrainAskModel(source: source)
+        model.question = "crate"
+        await model.writeAnswer()
+        let drawn = try WidgetInboxRender.draw(BrainAskView(model: model), size: CGSize(width: 640, height: 420),
+                                               name: "p18-closed").joined(separator: "\n")
+        for words in ["No model may read 3 sources", "the crate ships Friday"] {
+            XCTAssertTrue(drawn.contains(words), "\(words) is not on the page:\n\(drawn)")
+        }
+    }
+
+    func testNotesThatAreOffAreAPlainLineWithASwitchAndNoFailure() async throws {
+        let source = FakeBrain()
+        source.notesOff = true
+        let model = BrainAskModel(source: source)
+        await model.loadSidebar()
+        XCTAssertNil(model.notesFailure)
+        let drawn = try WidgetInboxRender.draw(BrainSidebarView(model: model), size: CGSize(width: 280, height: 320),
+                                               name: "p18-notes-off").joined(separator: "\n")
+        XCTAssertTrue(drawn.contains("Your notes are off"), drawn)
+        XCTAssertFalse(drawn.contains("Could not read"), drawn)
+        XCTAssertFalse(drawn.contains("Make the notes"), drawn)
+    }
+
+    func testASecondClickOnASourceSwitchWaitsForTheFirst() async {
+        let source = FakeBrain()
+        source.holdUse = true
+        let model = BrainAskModel(source: source)
+        let first = Task { await model.set("mail", on: true) }
+        while source.releaseUse == nil { await Task.yield() }
+        XCTAssertEqual(model.pendingSources, ["mail"])
+        await model.set("mail", on: false)
+        source.releaseUse?.resume()
+        await first.value
+        XCTAssertEqual(source.uses.map(\.on), [true])
+        XCTAssertTrue(model.pendingSources.isEmpty)
+    }
+
+    func testTheNotesAreReadAgainAfterTheirSwitchOnly() async {
+        let source = FakeBrain()
+        source.rows = [BrainSourceRow(id: "notes", label: "Your notes", reads: "four notes", on: true, models: true)]
+        let model = BrainAskModel(source: source)
+        await model.loadSidebar()
+        let read = source.notesReads
+        source.notesOff = true
+        await model.set("notes", on: false)
+        XCTAssertEqual(source.notesReads, read + 1)
+        XCTAssertEqual(model.notes?.off, true)
+        await model.set("mail", on: true)
+        XCTAssertEqual(source.notesReads, read + 1)
+    }
+
+    func testEachSwitchOfASourceSendsItsOwnChange() async throws {
+        let source = FakeBrain()
+        let row = BrainSourceRow(id: "mail", label: "Mail", reads: "your mail", on: true, models: false)
+        source.rows = [row]
+        let page = BrainSidebarView(model: BrainAskModel(source: source))
+        func sent(_ count: Int) async throws {
+            for _ in 0..<100 where source.uses.count < count { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        XCTAssertTrue(page.switchOn(row).wrappedValue)
+        XCTAssertFalse(page.switchModels(row).wrappedValue)
+        page.switchOn(row).wrappedValue = false
+        try await sent(1)
+        page.switchModels(row).wrappedValue = true
+        try await sent(2)
+        XCTAssertEqual(source.uses.map(\.on), [false, nil])
+        XCTAssertEqual(source.uses.map(\.models), [nil, true])
+    }
+
+    func testTheLiveSourceSendsEachSwitchAsItself() async throws {
+        let peer = FakeRPCPeer()
+        try peer.start()
+        defer { peer.stop() }
+        let rpc = GenesisToolsRPC(path: peer.path, startService: {})
+        defer { rpc.close() }
+        let row: [String: Any] = ["id": "mail", "label": "Mail", "reads": "your mail", "on": true, "models": false,
+                                  "said": NSNull()]
+        let reply: [String: Any] = ["ok": true, "data": row]
+        let sent = peer.serve([("brain.use", reply), ("brain.use", reply)])
+        let source = LiveBrainSource(rpc: rpc)
+        _ = try await source.use("mail", on: true, models: nil)
+        _ = try await source.use("mail", on: nil, models: false)
+        let params = try await sent.value
+        XCTAssertEqual(params.map { $0["source"] as? String }, ["mail", "mail"])
+        XCTAssertEqual(params[0]["on"] as? Bool, true)
+        XCTAssertNil(params[0]["models"])
+        XCTAssertEqual(params[1]["models"] as? Bool, false)
+        XCTAssertNil(params[1]["on"])
     }
 
     func testAReplyIsReadOutOfTheActionOutcome() throws {

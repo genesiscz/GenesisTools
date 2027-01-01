@@ -232,6 +232,8 @@ export interface ShowResult {
     titleOutside?: true;
     /** When an outside event ended it and nobody said so since; a surface offers to undo that. */
     eventEnded?: string;
+    /** With eventEnded: a reopen sends its reason to the session that worked on it. */
+    reopenTells?: boolean;
     refs: { out: Reference[]; in: Reference[] };
     pointers: Pointer[];
     log: Change[];
@@ -385,6 +387,7 @@ export function showItem(db: Database, ref: string, watcher?: string): ShowResul
 
     if (ended !== null) {
         result.eventEnded = ended;
+        result.reopenTells = reopenTells(db, item.id);
     }
 
     const rollup = rollupOf(db, [item.id]).get(item.id);
@@ -434,6 +437,12 @@ export function itemEndedByEventAt(db: Database, ref: string): string | null {
     const view = sqlView(db);
     const resolved = view.resolve(ref);
     return resolved === null ? null : endedByEventAt(foldProofs(view.changes(resolved.item.id)));
+}
+
+/** Whether a reopen has a session to message. */
+export function reopenTells(db: Database, ref: string): boolean {
+    const resolved = sqlView(db).resolve(ref);
+    return resolved !== null && Boolean(workerOf(db, resolved.item.id)?.sessionId);
 }
 
 /** The worker a reopen goes to: the last finisher, else the last claimer of the item or of a handoff that holds it. */

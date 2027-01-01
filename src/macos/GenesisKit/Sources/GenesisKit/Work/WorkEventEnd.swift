@@ -10,6 +10,13 @@ struct WorkEventEndRow: View {
     @State private var undoing = false
 
     var body: some View {
+        // Drawn once more at the moment the day is over, so the row goes with nothing else changing.
+        TimelineView(.explicit([WorkItemDetail.eventUndoEnds(detail.eventEnded)].compactMap { $0 })) { _ in
+            row
+        }
+    }
+
+    @ViewBuilder private var row: some View {
         if detail.offersEventUndo(), let ended = detail.eventEnded {
             HStack(spacing: 8) {
                 Image(systemName: "bolt.circle").foregroundStyle(.secondary).accessibilityHidden(true)
@@ -17,7 +24,7 @@ struct WorkEventEndRow: View {
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 KitButton(undoing ? "Opening" : "Undo", symbol: "arrow.uturn.backward", kind: .ghost, size: .small,
-                          tooltip: "Nobody said that it is done. This opens the item again.",
+                          tooltip: WorkItemDetail.eventUndoHelp(tells: detail.reopenTells == true),
                           identifier: "work.detail.event-undo") {
                     Task {
                         undoing = true

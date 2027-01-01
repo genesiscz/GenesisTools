@@ -524,9 +524,10 @@ describe("the event outside that ends an item", () => {
         expect(showItem(db, item.id)?.eventEnded).toBe(NOW.toISOString());
         expect(itemEndedByEventAt(db, item.id)).toBe(NOW.toISOString());
         const ended = async (since: Date, page: { order?: "updated"; limit?: number } = {}) => {
+            const fields = ["ref", "eventEnded", "reopenTells"];
             return callWork(
                 "list",
-                { state: ["done"], byEvent: true, since: since.toISOString(), fields: ["ref"], ...page },
+                { state: ["done"], byEvent: true, since: since.toISOString(), fields, ...page },
                 {
                     ctx: ctx({ actor: TRIGGER_ACTOR }),
                     call: {},
@@ -537,13 +538,24 @@ describe("the event outside that ends an item", () => {
                 }
             );
         };
-        expect(await ended(NOW)).toMatchObject({ ok: true, data: [{ ref: item.id }] });
+        expect(await ended(NOW)).toMatchObject({
+            ok: true,
+            data: [{ ref: item.id, eventEnded: NOW.toISOString(), reopenTells: false }],
+        });
+        expect(await ended(new Date(NOW.getTime() + 1000))).toMatchObject({ ok: true, data: [] });
+        // A later change of the item does not move when the event ended it.
+        const later = new Date(NOW.getTime() + 3_600_000);
+        expect(
+            (await write(ctx({ now: () => later.toISOString() }), { verb: "edit", ref: item.id, title: "sign it now" }))
+                .ok
+        ).toBe(true);
         expect(await ended(new Date(NOW.getTime() + 1000))).toMatchObject({ ok: true, data: [] });
 
         // A newer item that a person finished takes no place of the page.
         const own = await write(owner(), { verb: "add", type: "task", project: "Home", title: "Done by hand" });
         const hand = own.ok ? own.data.items[0].id : "";
-        expect((await write(owner(), { verb: "finish", ref: hand, proof: "done" })).ok).toBe(true);
+        const newest = { ...owner(), now: () => new Date(NOW.getTime() + 7_200_000).toISOString() };
+        expect((await write(newest, { verb: "finish", ref: hand, proof: "done" })).ok).toBe(true);
         expect(await ended(NOW, { order: "updated", limit: 1 })).toMatchObject({ ok: true, data: [{ ref: item.id }] });
         // The event did no work, so the item names no worker and a reopen sends it no message.
         expect([now(item.id)?.worker, workerOf(db, item.id)]).toEqual([undefined, null]);
@@ -560,6 +572,27 @@ describe("the event outside that ends an item", () => {
         // Finished again by hand: done, and no event ended it.
         expect((await write(owner(), { verb: "finish", ref: item.id, proof: "signed by hand" })).ok).toBe(true);
         expect(await ended(NOW)).toMatchObject({ ok: true, data: [] });
+    });
+
+    test("an item a session claimed says that a reopen will message it", async () => {
+        const { item } = await filed();
+        expect((await write(owner(), { verb: "accept", refs: [item.id] })).ok).toBe(true);
+        expect((await write(owner(), { verb: "claim", ref: item.id })).ok).toBe(true);
+        expect((await fire(item.id)).ok).toBe(true);
+        expect(showItem(db, item.id)).toMatchObject({ eventEnded: NOW.toISOString(), reopenTells: true });
+        const listed = await callWork(
+            "list",
+            { state: ["done"], byEvent: true, fields: ["reopenTells"] },
+            {
+                ctx: ctx({ actor: TRIGGER_ACTOR }),
+                call: {},
+                alive: async () => null,
+                context: async () => {
+                    throw new Error("a list needs no context report");
+                },
+            }
+        );
+        expect(listed).toMatchObject({ ok: true, data: [{ reopenTells: true }] });
     });
 
     test("an item that nobody accepted ends here too, and still counts as not accepted", async () => {

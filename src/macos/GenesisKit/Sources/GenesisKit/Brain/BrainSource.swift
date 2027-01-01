@@ -51,8 +51,10 @@ public struct BrainWritten: Decodable, Equatable, Sendable {
     public var enough: Bool
     public var by: String?
     public var note: String?
-    public init(text: String?, enough: Bool = true, by: String? = nil, note: String? = nil) {
-        self.text = text; self.enough = enough; self.by = by; self.note = note
+    /// Says how many sources no model may read, when the answer left some out.
+    public var closed: String?
+    public init(text: String?, enough: Bool = true, by: String? = nil, note: String? = nil, closed: String? = nil) {
+        self.text = text; self.enough = enough; self.by = by; self.note = note; self.closed = closed
     }
 }
 
@@ -83,8 +85,10 @@ public struct BrainNotes: Decodable, Equatable, Sendable {
     public var empty: [String]
     /// Notes that did not fit.
     public var left: [String]
-    public init(folder: String?, notes: [BrainNote], empty: [String] = [], left: [String] = []) {
-        self.folder = folder; self.notes = notes; self.empty = empty; self.left = left
+    /// The owner turned his notes off.
+    public var off: Bool?
+    public init(folder: String?, notes: [BrainNote], empty: [String] = [], left: [String] = [], off: Bool? = nil) {
+        self.folder = folder; self.notes = notes; self.empty = empty; self.left = left; self.off = off
     }
 }
 

@@ -7633,7 +7633,9 @@ public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
     public var `rev`: Int?
     public var `pairings`: [WorkListResultOption0ValueDataItemPairingsItem]?
     public var `waiting`: WorkListResultOption0ValueDataItemWaiting?
-    public init(`ref`: String? = nil, `state`: WorkListResultOption0ValueDataItemState? = nil, `type`: WorkListResultOption0ValueDataItemType? = nil, `severity`: WorkListResultOption0ValueDataItemSeverity? = nil, `worker`: String? = nil, `title`: String? = nil, `project`: String? = nil, `slot`: String? = nil, `parent`: String? = nil, `children`: Int? = nil, `assignee`: String? = nil, `outsideBlockers`: Int? = nil, `origin`: WorkListResultOption0ValueDataItemOrigin? = nil, `rank`: String? = nil, `due`: String? = nil, `tags`: [String]? = nil, `updated`: String? = nil, `rev`: Int? = nil, `pairings`: [WorkListResultOption0ValueDataItemPairingsItem]? = nil, `waiting`: WorkListResultOption0ValueDataItemWaiting? = nil) {
+    public var `eventEnded`: String?
+    public var `reopenTells`: Bool?
+    public init(`ref`: String? = nil, `state`: WorkListResultOption0ValueDataItemState? = nil, `type`: WorkListResultOption0ValueDataItemType? = nil, `severity`: WorkListResultOption0ValueDataItemSeverity? = nil, `worker`: String? = nil, `title`: String? = nil, `project`: String? = nil, `slot`: String? = nil, `parent`: String? = nil, `children`: Int? = nil, `assignee`: String? = nil, `outsideBlockers`: Int? = nil, `origin`: WorkListResultOption0ValueDataItemOrigin? = nil, `rank`: String? = nil, `due`: String? = nil, `tags`: [String]? = nil, `updated`: String? = nil, `rev`: Int? = nil, `pairings`: [WorkListResultOption0ValueDataItemPairingsItem]? = nil, `waiting`: WorkListResultOption0ValueDataItemWaiting? = nil, `eventEnded`: String? = nil, `reopenTells`: Bool? = nil) {
         self.`ref` = `ref`
         self.`state` = `state`
         self.`type` = `type`
@@ -7654,8 +7656,10 @@ public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
         self.`rev` = `rev`
         self.`pairings` = `pairings`
         self.`waiting` = `waiting`
+        self.`eventEnded` = `eventEnded`
+        self.`reopenTells` = `reopenTells`
     }
-    private enum CodingKeys: String, CodingKey { case `ref`; case `state`; case `type`; case `severity`; case `worker`; case `title`; case `project`; case `slot`; case `parent`; case `children`; case `assignee`; case `outsideBlockers`; case `origin`; case `rank`; case `due`; case `tags`; case `updated`; case `rev`; case `pairings`; case `waiting` }
+    private enum CodingKeys: String, CodingKey { case `ref`; case `state`; case `type`; case `severity`; case `worker`; case `title`; case `project`; case `slot`; case `parent`; case `children`; case `assignee`; case `outsideBlockers`; case `origin`; case `rank`; case `due`; case `tags`; case `updated`; case `rev`; case `pairings`; case `waiting`; case `eventEnded`; case `reopenTells` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`ref` = try box.decodeIfPresent(String.self, forKey: .`ref`)
@@ -7678,6 +7682,8 @@ public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
         self.`rev` = try box.decodeIfPresent(Int.self, forKey: .`rev`)
         self.`pairings` = try box.decodeIfPresent([WorkListResultOption0ValueDataItemPairingsItem].self, forKey: .`pairings`)
         self.`waiting` = try box.decodeIfPresent(WorkListResultOption0ValueDataItemWaiting.self, forKey: .`waiting`)
+        self.`eventEnded` = try box.decodeIfPresent(String.self, forKey: .`eventEnded`)
+        self.`reopenTells` = try box.decodeIfPresent(Bool.self, forKey: .`reopenTells`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -7701,6 +7707,8 @@ public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
         try box.encodeIfPresent(`rev`, forKey: .`rev`)
         try box.encodeIfPresent(`pairings`, forKey: .`pairings`)
         try box.encodeIfPresent(`waiting`, forKey: .`waiting`)
+        try box.encodeIfPresent(`eventEnded`, forKey: .`eventEnded`)
+        try box.encodeIfPresent(`reopenTells`, forKey: .`reopenTells`)
     }
 }
 
@@ -53274,19 +53282,22 @@ public struct BrainAnswerResultOption0ValueDataAnswer: Codable, Sendable {
     public var `enough`: Bool
     public var `by`: String?
     public var `note`: String?
-    public init(`text`: String? = nil, `enough`: Bool, `by`: String? = nil, `note`: String? = nil) {
+    public var `closed`: String?
+    public init(`text`: String? = nil, `enough`: Bool, `by`: String? = nil, `note`: String? = nil, `closed`: String? = nil) {
         self.`text` = `text`
         self.`enough` = `enough`
         self.`by` = `by`
         self.`note` = `note`
+        self.`closed` = `closed`
     }
-    private enum CodingKeys: String, CodingKey { case `text`; case `enough`; case `by`; case `note` }
+    private enum CodingKeys: String, CodingKey { case `text`; case `enough`; case `by`; case `note`; case `closed` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`text` = try box.decode(String?.self, forKey: .`text`)
         self.`enough` = try box.decode(Bool.self, forKey: .`enough`)
         self.`by` = try box.decode(String?.self, forKey: .`by`)
         self.`note` = try box.decode(String?.self, forKey: .`note`)
+        self.`closed` = try box.decode(String?.self, forKey: .`closed`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -53294,6 +53305,7 @@ public struct BrainAnswerResultOption0ValueDataAnswer: Codable, Sendable {
         try box.encode(`enough`, forKey: .`enough`)
         try box.encode(`by`, forKey: .`by`)
         try box.encode(`note`, forKey: .`note`)
+        try box.encode(`closed`, forKey: .`closed`)
     }
 }
 
@@ -53562,19 +53574,22 @@ public struct BrainNotesResultOption0ValueData: Codable, Sendable {
     public var `notes`: [BrainNotesResultOption0ValueDataNotesItem]
     public var `empty`: [String]
     public var `left`: [String]
-    public init(`folder`: String? = nil, `notes`: [BrainNotesResultOption0ValueDataNotesItem], `empty`: [String], `left`: [String]) {
+    public var `off`: Bool?
+    public init(`folder`: String? = nil, `notes`: [BrainNotesResultOption0ValueDataNotesItem], `empty`: [String], `left`: [String], `off`: Bool? = nil) {
         self.`folder` = `folder`
         self.`notes` = `notes`
         self.`empty` = `empty`
         self.`left` = `left`
+        self.`off` = `off`
     }
-    private enum CodingKeys: String, CodingKey { case `folder`; case `notes`; case `empty`; case `left` }
+    private enum CodingKeys: String, CodingKey { case `folder`; case `notes`; case `empty`; case `left`; case `off` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`folder` = try box.decode(String?.self, forKey: .`folder`)
         self.`notes` = try box.decode([BrainNotesResultOption0ValueDataNotesItem].self, forKey: .`notes`)
         self.`empty` = try box.decode([String].self, forKey: .`empty`)
         self.`left` = try box.decode([String].self, forKey: .`left`)
+        self.`off` = try box.decodeIfPresent(Bool.self, forKey: .`off`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -53582,6 +53597,7 @@ public struct BrainNotesResultOption0ValueData: Codable, Sendable {
         try box.encode(`notes`, forKey: .`notes`)
         try box.encode(`empty`, forKey: .`empty`)
         try box.encode(`left`, forKey: .`left`)
+        try box.encodeIfPresent(`off`, forKey: .`off`)
     }
 }
 

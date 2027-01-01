@@ -59,6 +59,34 @@ private final class AssistSource: WorkSource {
     }
 }
 
+/// A clock a test moves by hand; `sleep` returns once the clock passed it.
+private final class Clock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var moment: Date
+    private var asked: [Duration] = []
+    private var passed: TimeInterval = 0
+
+    init(_ start: Date) { moment = start }
+
+    var now: Date {
+        get { lock.withLock { moment } }
+        set { lock.withLock { moment = newValue } }
+    }
+    var waits: [Duration] { lock.withLock { asked } }
+
+    func pass(_ seconds: TimeInterval) {
+        lock.withLock { moment = moment.addingTimeInterval(seconds); passed += seconds }
+    }
+
+    func sleep(_ duration: Duration) async throws {
+        let until: TimeInterval = lock.withLock {
+            asked.append(duration)
+            return passed + Double(duration.components.seconds)
+        }
+        while lock.withLock({ passed < until }) { try await Task.sleep(for: .milliseconds(5)) }
+    }
+}
+
 @MainActor
 final class WorkAssistTests: XCTestCase {
     private let choices = WorkAgentChoices(folder: nil, agents: [
@@ -183,7 +211,7 @@ final class WorkAssistTests: XCTestCase {
         XCTAssertNil(model.failure)
     }
 
-    func testAFailedUndoKeepsTheRowAndSaysWhy() async {
+    func testAFailedUndoKeepsTheRowAndSaysWhy() async throws {
         let source = AssistSource()
         source.ended = [WorkRowValue(ref: "w_one", state: "done", type: "task", title: "Ship the crate")]
         source.undoFails = true
@@ -192,5 +220,157 @@ final class WorkAssistTests: XCTestCase {
         await model.undo(model.rows[0])
         XCTAssertEqual(model.rows.count, 1)
         XCTAssertNil(model.pending.first)
+        XCTAssertEqual(model.undoFailures["w_one"], "it changed in the meantime", "the reload keeps the reason")
+        await model.load(project: nil)
+        XCTAssertEqual(model.undoFailures["w_one"], "it changed in the meantime")
+        let list = WidgetEventEndedList(model: model, project: nil)
+            .padding(8).modifier(NativeGlassSurface(radius: 14)).environment(\.nativeSettingsTheme, .ember)
+        let drawn = try WidgetInboxRender.draw(list, size: CGSize(width: 360, height: 150), name: "p18-undo-failed")
+            .joined(separator: "\n")
+        XCTAssertTrue(drawn.contains("changed in the meantime"), drawn)
+        source.undoFails = false
+        await model.undo(model.rows[0])
+        XCTAssertNil(model.undoFailures["w_one"])
+        XCTAssertTrue(model.rows.isEmpty)
+    }
+
+    private func endedRow(_ ref: String, _ title: String, at moment: Date) -> WorkRowValue {
+        WorkRowValue(ref: ref, state: "done", type: "task", title: title,
+                     eventEnded: ISO8601DateFormatter().string(from: moment))
+    }
+
+    func testAnUndoRowGoesWhenItsDayIsOverWithNothingElseChanging() async throws {
+        let source = AssistSource()
+        let start = Date(timeIntervalSince1970: 2_000_000_000)
+        source.ended = [endedRow("w_one", "Ship the crate", at: start.addingTimeInterval(-23 * 3600)),
+                        endedRow("w_two", "Paint the pier", at: start.addingTimeInterval(-3600))]
+        let model = WidgetEventEnded(source: source)
+        let clock = Clock(start)
+        model.now = { clock.now }
+        model.wait = { try await clock.sleep($0) }
+        await model.load(project: nil)
+        XCTAssertEqual(model.rows.map(\.ref), ["w_one", "w_two"])
+        for _ in 0..<100 where clock.waits.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(clock.waits, [.seconds(3600)], "one timer, for the next row that ends")
+        clock.pass(3601)
+        for _ in 0..<100 where model.rows.count == 2 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(model.rows.map(\.ref), ["w_two"])
+    }
+
+    func testARowPastItsDayIsNotDrawnEvenBeforeTheTimerRuns() async throws {
+        let source = AssistSource()
+        let start = Date(timeIntervalSince1970: 2_000_000_000)
+        source.ended = [endedRow("w_one", "Ship the crate", at: start.addingTimeInterval(-23 * 3600))]
+        let model = WidgetEventEnded(source: source)
+        let clock = Clock(start)
+        model.now = { clock.now }
+        model.wait = { try await clock.sleep($0) }
+        await model.load(project: nil)
+        clock.now = start.addingTimeInterval(2 * 3600)
+        let list = WidgetEventEndedList(model: model, project: nil)
+            .padding(8).modifier(NativeGlassSurface(radius: 14)).environment(\.nativeSettingsTheme, .ember)
+        let drawn = try WidgetInboxRender.draw(list, size: CGSize(width: 360, height: 120), name: "p18-expired")
+            .joined(separator: "\n")
+        XCTAssertFalse(drawn.contains("Ship the crate"), drawn)
+    }
+
+    func testTheUndoSaysThatASessionGetsAMessageOnlyWhenItDoes() {
+        XCTAssertTrue(WorkItemDetail.eventUndoHelp(tells: true).contains("gets a message"))
+        XCTAssertFalse(WorkItemDetail.eventUndoHelp(tells: false).contains("message"))
+    }
+
+    func testAModelsTextKeepsWhatWasTypedAndGivesItBack() async throws {
+        let drafts = WorkItemInspectorDrafts()
+        let key = WorkItemInspectorDrafts.Key(ref: "w_one", purpose: "reminder:neutral:en")
+        let reply = WorkReminderText(who: "Ada", language: "en", text: "Model text", by: "work, a model")
+        drafts.binding(key).wrappedValue = "My own words"
+        drafts.takeModelText(reply, into: key)
+        XCTAssertEqual(drafts.typed(key), "Model text")
+        XCTAssertEqual(drafts.ownText(key), "My own words")
+        XCTAssertEqual(drafts.modelWriter(key), "work, a model")
+        drafts.takeModelText(reply, into: key)
+        XCTAssertEqual(drafts.ownText(key), "My own words", "a second model text does not take the place of mine")
+
+        let source = AssistSource()
+        let section = WorkReminderSection(
+            model: WorkScreenModel(source: source), drafts: drafts,
+            item: detail(state: "open", eventEnded: nil).item,
+            wait: WorkWait(who: "Ada", what: "answer", since: "2026-12-30T10:00:00Z"), startsOpen: true
+        ) { _, _ in AnyView(EmptyView()) }
+        let drawn = try WidgetInboxRender.draw(section, size: CGSize(width: 380, height: 420), name: "p18-model-text",
+                                               waitForDetail: true) { _, _ in
+            WidgetInboxRender.waitFor("the fixed text") { !source.draftsRead.isEmpty }
+        }.joined(separator: "\n")
+        for words in ["Written by work, a model", "Back to my text", "Back to the fixed text"] {
+            XCTAssertTrue(drawn.contains(words), "\(words) is not in the panel:\n\(drawn)")
+        }
+        drafts.binding(key).wrappedValue = "Changed by hand"
+        XCTAssertNil(drafts.modelWriter(key))
+    }
+
+    func testAnActiveItemOffersOneMoreStart() async throws {
+        let source = AssistSource()
+        source.choices = WorkAgentChoices(folder: "/code/pier", agents: choices.agents, brief: "Read w_one first.")
+        let screen = WorkScreenModel(source: source)
+        let section = WorkAgentStartSection(model: screen, drafts: WorkItemInspectorDrafts(),
+                                            item: detail(state: "active", eventEnded: nil).item, startsOpen: true)
+        let drawn = try WidgetInboxRender.draw(section, size: CGSize(width: 380, height: 320), name: "p18-one-more",
+                                               waitForDetail: true) { _, _ in
+            WidgetInboxRender.waitFor("the choices") { source.agentReads > 0 }
+        }.joined(separator: "\n")
+        XCTAssertTrue(drawn.contains("Start one more"), drawn)
+    }
+
+    func testTheLiveSourceNamesTheRevisionOfAnUndo() async throws {
+        let peer = FakeRPCPeer()
+        try peer.start()
+        defer { peer.stop() }
+        let rpc = GenesisToolsRPC(path: peer.path, startService: {})
+        defer { rpc.close() }
+        let sent = peer.serve([("work.reopen", Self.reply("reopen", [:]))])
+        let source = LiveWorkSource(rpc: rpc, walPath: peer.path + "-store/work.db-wal")
+        try await source.undoEventEnd(ref: "w_one", rev: 7, project: "Pier")
+        let params = try await sent.value
+        XCTAssertEqual(params[0]["ref"] as? String, "w_one")
+        XCTAssertEqual(params[0]["ifRev"] as? Int, 7)
+    }
+
+    func testAnAgentStartThatFailedDoesNotReadAsStartedAndOneMoreSaysAgain() async throws {
+        let peer = FakeRPCPeer()
+        try peer.start()
+        defer { peer.stop() }
+        let rpc = GenesisToolsRPC(path: peer.path, startService: {})
+        defer { rpc.close() }
+        let sent = peer.serve([
+            ("work.startAgent", Self.reply("startAgent", Self.started(error: "the launcher ended with 1"))),
+            ("work.startAgent", Self.reply("startAgent", Self.started(error: nil))),
+        ])
+        let source = LiveWorkSource(rpc: rpc, walPath: peer.path + "-store/work.db-wal")
+        let first = WorkAgentRequest(ref: "w_one", agent: "claude", account: "work", note: nil, folder: nil,
+                                     again: false)
+        do {
+            try await source.startAgent(first, project: "Pier")
+            XCTFail("a failed launch read as started")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "the launcher ended with 1")
+        }
+        var second = first
+        second.again = true
+        try await source.startAgent(second, project: "Pier")
+        let params = try await sent.value
+        XCTAssertNil(params[0]["again"])
+        XCTAssertEqual(params[1]["again"] as? Bool, true)
+    }
+
+    private static func started(error: String?) -> [String: Any] {
+        var start: [String: Any] = ["item": "w_one", "agent": "claude", "account": "work", "folder": "/code/pier",
+                                    "name": NSNull(),
+                                    "ts": "2027-01-01T09:00:00Z"]
+        start["error"] = error ?? NSNull()
+        return ["dryRun": false, "brief": "Read w_one first.", "start": start]
+    }
+
+    private static func reply(_ verb: String, _ data: [String: Any]) -> [String: Any] {
+        ["v": 1, "verb": verb, "ok": true, "data": data, "diagnostics": [], "next": []]
     }
 }

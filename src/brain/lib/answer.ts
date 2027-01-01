@@ -3,7 +3,11 @@
  * and names the passage behind each fact. An answer that cites a passage that is not there is thrown away.
  */
 
-import { askSubscriptionModel, NoSubscriptionAccount } from "@genesiscz/utils/ai/core/subscription-call";
+import {
+    askSubscriptionModel,
+    NoSubscriptionAccount,
+    type SubscriptionCall,
+} from "@genesiscz/utils/ai/core/subscription-call";
 import { z } from "zod";
 import type { Answers, CitedPassage } from "./ask";
 import { BrainRefusal } from "./types";
@@ -27,6 +31,8 @@ export interface WrittenAnswer {
     /** The account and the model. */
     by: string | null;
     note: string | null;
+    /** How many sources the answer could not use because no model may read them; null when there is none. */
+    closed: string | null;
 }
 
 const SYSTEM = `You answer a question of the owner of this Mac from numbered passages of his own tools.
@@ -59,16 +65,37 @@ export const citedIn = (text: string): number[] => [
     ),
 ];
 
-export async function writeAnswer(found: Answers, model: AnswerModel, now = new Date()): Promise<WrittenAnswer> {
-    if (found.passages.length === 0) {
-        return {
-            text: null,
-            enough: false,
-            by: null,
-            note: "No passage holds a word of the question, so no model was asked.",
-        };
+const SWITCH = "The switch “A model may read it” opens a source.";
+
+function whyNoModel(found: Answers, shown: Answers, withheld: number): string {
+    if (withheld > 0 && found.sources.every(({ state }) => state === "withheld" || state === "off")) {
+        return `No model may read any of your sources, so no model was asked. ${SWITCH}`;
     }
 
+    if (withheld > 0 && shown.passages.length > 0) {
+        return `Only sources that no model may read hold these words, so no model was asked. ${SWITCH}`;
+    }
+
+    return "No passage holds a word of the question, so no model was asked.";
+}
+
+/** `found` is what the model reads; `shown` is what the asker sees of the same search. */
+export async function writeAnswer(
+    found: Answers,
+    model: AnswerModel,
+    now = new Date(),
+    shown: Answers = found
+): Promise<WrittenAnswer> {
+    const withheld = found.sources.filter(({ state }) => state === "withheld").length;
+
+    if (found.passages.length === 0) {
+        return { text: null, enough: false, by: null, note: whyNoModel(found, shown, withheld), closed: null };
+    }
+
+    const closed =
+        withheld === 0
+            ? null
+            : `No model may read ${withheld === 1 ? "1 source, so the answer does not use it" : `${withheld} sources, so the answer does not use them`}.`;
     const { answer, by } = await model({ system: SYSTEM, prompt: promptOf(found, now) });
     const cited = citedIn(answer.answer);
     const known = new Set(found.passages.map(({ n }) => n));
@@ -79,32 +106,43 @@ export async function writeAnswer(found: Answers, model: AnswerModel, now = new 
             enough: false,
             by,
             note: "The model cited a passage that is not there, so its answer is left out.",
+            closed,
         };
     }
 
     if (answer.enough && cited.length === 0) {
-        return { text: null, enough: false, by, note: "The model named no passage for its answer, so it is left out." };
+        const note = "The model named no passage for its answer, so it is left out.";
+        return { text: null, enough: false, by, note, closed };
     }
 
-    return { text: answer.answer.trim(), enough: answer.enough, by, note: null };
+    return { text: answer.answer.trim(), enough: answer.enough, by, note: null, closed };
 }
 
-/** The model of this Mac: the `brain` default when he set one, else the subscription account with the most room. */
-export const modelHere: AnswerModel = async ({ system, prompt, signal }) => {
-    try {
-        const { object, by } = await askSubscriptionModel({
-            app: "brain",
-            system,
-            prompt,
-            schema: answerSchema,
-            signal,
-        });
-        return { answer: object, by };
-    } catch (error) {
-        if (error instanceof NoSubscriptionAccount) {
-            throw new BrainRefusal(error.message, error.fix);
-        }
+/**
+ * The model of this Mac: the `brain` default when he set one, else the subscription account with the most room. Never
+ * an account that bills per call.
+ */
+export function modelOn(deps: Pick<SubscriptionCall<ModelAnswer>, "store" | "call"> = {}): AnswerModel {
+    return async ({ system, prompt, signal }) => {
+        try {
+            const { object, by } = await askSubscriptionModel({
+                app: "brain",
+                system,
+                prompt,
+                schema: answerSchema,
+                signal,
+                subscriptionOnly: true,
+                ...deps,
+            });
+            return { answer: object, by };
+        } catch (error) {
+            if (error instanceof NoSubscriptionAccount) {
+                throw new BrainRefusal(error.message, error.fix);
+            }
 
-        throw error;
-    }
-};
+            throw error;
+        }
+    };
+}
+
+export const modelHere: AnswerModel = modelOn();

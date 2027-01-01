@@ -91,6 +91,7 @@ import {
     listItems,
     membersByContainer,
     READ_CAP,
+    reopenTells,
     type ShowResult,
     showItem,
     type TriageRow,
@@ -1367,9 +1368,14 @@ export const workHandlers: WorkHandlers = {
 
         if (p.byEvent === true) {
             result.rows = result.rows
-                .filter((row) => {
+                .flatMap((row) => {
                     const ended = row.state === "done" ? itemEndedByEventAt(session.ctx.db, row.ref) : null;
-                    return ended !== null && (p.since === undefined || Date.parse(ended) >= Date.parse(p.since));
+
+                    if (ended === null || (p.since !== undefined && Date.parse(ended) < Date.parse(p.since))) {
+                        return [];
+                    }
+
+                    return [{ ...row, eventEnded: ended, reopenTells: reopenTells(session.ctx.db, row.ref) }];
                 })
                 .slice(0, p.limit ?? READ_CAP);
         }

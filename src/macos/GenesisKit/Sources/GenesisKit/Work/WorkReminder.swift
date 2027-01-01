@@ -88,6 +88,7 @@ private struct WorkReminderPanel: View {
     private func editor(_ draft: WorkReminderText) -> some View {
         let key = key(draft)
         let edited = drafts.typed(key)
+        let mine = drafts.ownText(key)
         let text = Binding(get: { drafts.typed(key) ?? draft.text }, set: { drafts.binding(key).wrappedValue = $0 })
         return VStack(alignment: .leading, spacing: 8) {
             GenSegmentedTabs("Tone", items: WorkReminderTone.allCases.map { .init($0, $0.title) },
@@ -106,6 +107,10 @@ private struct WorkReminderPanel: View {
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.12)))
                 .accessibilityLabel("Reminder for \(who)")
                 .accessibilityIdentifier("work.detail.reminder.text")
+            if let by = drafts.modelWriter(key) {
+                Text(verbatim: "Written by \(by).").font(.system(size: 11)).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("work.detail.reminder.by")
+            }
             WrapLayout(spacing: 8, lineSpacing: 6) {
                 KitButton("Copy", symbol: "doc.on.doc", size: .small, tooltip: "Copy the text. Nothing is sent.",
                           identifier: "work.detail.reminder.copy") {
@@ -123,6 +128,10 @@ private struct WorkReminderPanel: View {
                 if edited != nil {
                     KitButton("Back to the fixed text", kind: .ghost, size: .small,
                               identifier: "work.detail.reminder.reset") { drafts.forget(key) }
+                }
+                if let mine, mine != text.wrappedValue {
+                    KitButton("Back to my text", kind: .ghost, size: .small,
+                              identifier: "work.detail.reminder.mine") { text.wrappedValue = mine }
                 }
                 KitButton("Mark as reminded", symbol: "checkmark", kind: .ghost, size: .small,
                           tooltip: "Note that you sent it. \(who) leaves the waiting list for a while.",
@@ -168,7 +177,7 @@ private struct WorkReminderPanel: View {
             let written = try await model.source.reminderWrite(
                 who: who, refs: [item.id], tone: tone,
                 language: draft.flatMap { WorkReminderLanguage(rawValue: $0.language) }, project: item.project)
-            drafts.binding(key).wrappedValue = written.text
+            drafts.takeModelText(written, into: key)
         } catch {
             writeFailure = error.localizedDescription
         }
@@ -180,6 +189,29 @@ private struct WorkReminderPanel: View {
         defer { marking = false }
         // The line under the closed panel says "Reminded <day>"; a failure keeps the text on screen.
         if await model.markReminded(who: who, ref: item.id, project: item.project) { close() }
+    }
+}
+
+/// A model's text goes into the field; what the person had typed is kept beside it.
+extension WorkItemInspectorDrafts {
+    private func beside(_ key: Key, _ part: String) -> Key { Key(ref: key.ref, purpose: "\(key.purpose):\(part)") }
+
+    func takeModelText(_ written: WorkReminderText, into key: Key) {
+        // Read when the text arrives, so words typed while the model wrote are kept too.
+        if let current = typed(key), current != typed(beside(key, "model")) {
+            binding(beside(key, "mine")).wrappedValue = current
+        }
+        binding(beside(key, "model")).wrappedValue = written.text
+        binding(beside(key, "by")).wrappedValue = written.by ?? "a model"
+        binding(key).wrappedValue = written.text
+    }
+
+    /// What the person typed before a model wrote over it.
+    func ownText(_ key: Key) -> String? { typed(beside(key, "mine")) }
+
+    /// Who wrote the text in the field; nil once it is another text.
+    func modelWriter(_ key: Key) -> String? {
+        typed(key) != nil && typed(key) == typed(beside(key, "model")) ? typed(beside(key, "by")) : nil
     }
 }
 
