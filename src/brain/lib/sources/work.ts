@@ -1,6 +1,7 @@
 import { callWorkDoor } from "@app/work/doors";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { env } from "@genesiscz/utils/env";
+import { formatCount } from "@genesiscz/utils/format";
 import { heldTerms } from "@genesiscz/utils/text/question-terms";
 import { DASHBOARDS, resolveDashboardPort } from "@genesiscz/utils/ui/dashboards";
 import type { ShowResult } from "@genesiscz/utils/work/read";
@@ -95,6 +96,9 @@ export const workSource: BrainSource = {
             passages.push(...batch.filter(({ title, text }) => heldTerms(`${title} ${text}`, terms).length > 0));
         }
 
-        return { passages: passages.slice(0, BODIES), scope: `${found.size} items with one of the words` };
+        return {
+            passages: passages.slice(0, BODIES),
+            scope: `${formatCount(found.size, "item")} with one of the words`,
+        };
     },
 };
