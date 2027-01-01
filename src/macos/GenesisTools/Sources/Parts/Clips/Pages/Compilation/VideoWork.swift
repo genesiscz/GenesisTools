@@ -28,7 +28,7 @@ struct VideoWork: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var needsDraft: Bool { !video.entries.isEmpty && video.state != .ready }
+    private var needsDraft: Bool { !video.entries.isEmpty && video.needsDraft }
     private var open: [ClipsCompilation.Entry] { video.entries.filter { $0.part.draft != .have } }
 
     private var share: Double? {
@@ -48,7 +48,7 @@ struct VideoWork: View {
         let all = video.entries.count, open = video.entries.filter(isOpen), seconds = Int(video.toRender.draft.seconds.rounded())
         guard all > 0 else { return ("There is no clip yet.", nil) }
         if video.state == .failed, open.isEmpty { return ("The last try did not work.", "The clips are drawn, and they were not put together.") }
-        guard !open.isEmpty else { return video.state == .ready ? ("Everything is drawn.", nil) : ("Every clip is drawn.", "What you changed is not in the draft yet. That is quick.") }
+        guard !open.isEmpty else { return !video.needsDraft ? ("Everything is drawn.", nil) : ("Every clip is drawn.", "What you changed is not in the draft yet. That is quick.") }
         if open.count == all { return (all == 1 ? "The clip is still to draw." : "\(all == 2 ? "Both" : "All \(NumberWords.of(all))") clips are still to draw.", "\(ClipsTime.length(Double(seconds))) of video.") }
         return ("\(NumberWords.of(open.count).capitalized) of the \(NumberWords.of(all)) clips \(open.count == 1 ? "is" : "are") still to draw.", open.count > 2 ? "\(ClipsTime.length(Double(seconds))) of video. The rest is ready." : "\(names(video)), \(ClipsTime.length(Double(seconds))) of video.")
     }

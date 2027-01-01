@@ -62,10 +62,15 @@ function fitted(context: SKRSContext2D, text: string, { width, height }: Size): 
 function drawHeads(context: SKRSContext2D, heads: readonly Picture[], at: number, { width, height }: Size): void {
     const isWide = width > height;
     const place = (isWide ? WIDE : TALL)[heads.length - 1];
-    const wide = Math.round(Math.min(width * (place?.width ?? 0), height * (isWide ? 0.7 : 0.5)));
+    const usual = Math.min(width * (place?.width ?? 0), height * (isWide ? 0.7 : 0.5));
     const unit = Math.min(width, height) / 1080;
+    // A head with both shoulders is a wide picture: at the usual width it is short, and its face lies at the lower edge.
+    const widest = Math.max(usual, (width * 0.92) / heads.length);
+    const widthOf = (head: Picture) =>
+        Math.min(widest, Math.max(usual, (height * (isWide ? 0.5 : 0.28) * head.width) / head.height));
 
     for (const [index, head] of heads.entries()) {
+        const wide = Math.round(widthOf(head));
         const { canvas, margin } = stickerOf(head, {
             width: wide,
             ...{ edge: Math.round(13 * unit), shadow: Math.round(14 * unit) },
@@ -75,7 +80,8 @@ function drawHeads(context: SKRSContext2D, heads: readonly Picture[], at: number
         // Never so high that the straight lower end of the picture is seen.
         const under = Math.max(-margin * 0.5, rest * canvas.height * 0.6);
         context.save();
-        context.translate(width * (place?.middles[index] ?? 0.5), height + 2 * margin + 8 * unit + under);
+        const middle = Math.min(width - wide / 2, Math.max(wide / 2, width * (place?.middles[index] ?? 0.5)));
+        context.translate(middle, height + 2 * margin + 8 * unit + under);
         context.rotate(Math.sin(at * 1.9 + index * 2.1) * 0.016);
         context.drawImage(canvas, -canvas.width / 2, -canvas.height + Math.sin(at * 2.4 + index * 1.6) * 5 * unit);
         context.restore();

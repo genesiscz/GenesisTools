@@ -157,7 +157,7 @@ struct WebcamStrip: View {
     private var words: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(verbatim: question.found == nil ? "Where is the webcam of \(name)?" : "Is this the webcam of \(name)?").fontWeight(.medium)
-            Text("Drag the frame or a corner to correct it. Later clips look there first.").font(.callout).foregroundStyle(.secondary)
+            Text("Drag it to correct it. Later clips look there first.").font(.callout).foregroundStyle(.secondary)
         }
         .lineLimit(1)
     }

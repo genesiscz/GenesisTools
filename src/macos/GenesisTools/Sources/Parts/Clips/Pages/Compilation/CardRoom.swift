@@ -56,7 +56,7 @@ struct CardRoom: View {
         .onChange(of: card.line) { line = card.line ?? "" }
     }
 
-    private var needsDraft: Bool { video.state != .ready }
+    private var needsDraft: Bool { video.needsDraft }
 
     private func set(_ edit: (inout VideoCard) -> Void) {
         var next = card
