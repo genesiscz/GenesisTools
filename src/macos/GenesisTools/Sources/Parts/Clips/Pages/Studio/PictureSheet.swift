@@ -143,8 +143,9 @@ private struct PictureCell: View {
 }
 
 /// A small picture from an archive, or from a file. It says when it could not be loaded.
-private struct SmallPicture: View {
+struct SmallPicture: View {
     let address: String
+    var isMoving = false
     @Environment(\.clipsSkin) private var skin
     @State private var local: CGImage?
 
@@ -166,7 +167,7 @@ private struct SmallPicture: View {
             }
         }
         .task(id: address) {
-            guard !address.hasPrefix("http"), case .ready(let picture) = await MediaThumbnailCache.shared.thumbnail(path: address, maxPixels: 360, kind: .image) else { return }
+            guard !address.hasPrefix("http"), case .ready(let picture) = await MediaThumbnailCache.shared.thumbnail(path: address, maxPixels: 360, kind: isMoving ? .video : .image) else { return }
             local = picture.image
         }
         .accessibilityHidden(true)
@@ -188,6 +189,7 @@ struct StudioSheetView: View {
             switch sheet {
             case .find(let finder): PictureSheet(model: model, finder: finder)
             case .make(let order): MakeSheet(model: model, order: order)
+            case .takes(let scene): TakesSheet(model: model, scene: scene)
             }
         }
         .environment(\.clipsSkin, skin)

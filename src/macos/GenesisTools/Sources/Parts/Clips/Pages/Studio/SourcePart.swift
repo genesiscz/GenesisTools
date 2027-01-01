@@ -95,6 +95,7 @@ struct SourcePart: View {
         }
         Button("Change the words") { model.edit(row.id) }.buttonStyle(.clipsKey())
         if model.canFindPictures { Button("Find a picture") { model.findPicture(row.id) }.buttonStyle(.clipsKey()) }
+        if !model.takes(of: row.id).isEmpty { Button("Older takes") { model.showTakes(row.id) }.buttonStyle(.clipsKey()) }
         if model.canOrderPictures { Button("Let a service make it") { model.orderPicture(row.id) }.buttonStyle(.clipsKey()) }
         if row.fixes.isEmpty, !addsPage, model.can(ClipsAPI.StudioFact.name) { Button("Add a page") { addsPage = true }.buttonStyle(.clipsKey()) }
     }

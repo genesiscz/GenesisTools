@@ -134,6 +134,8 @@ struct ClipsStudio: Decodable, Equatable {
         let costs: String
         let maxUsd: Double?
         let orderId: String?
+        struct Take: Decodable, Equatable, Identifiable { let orderId: String; let take: Int; let path: String; var id: String { orderId } }
+        var takes: [Take]? = nil
         let path: String?
         let seconds: Double?
         /// It waits for nothing but a voice model that is not on this Mac. The line under the voice says it once for all sentences.

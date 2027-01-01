@@ -13,6 +13,7 @@ extension StudioModel {
         case "bill": readBill()
         case "make": make()
         case "rewrite": askWrite()
+        case "takes": if let chosen { showTakes(chosen) }
         case "order": if let chosen { orderPicture(chosen) }
         case "priced":
             if let chosen { orderPicture(chosen) }

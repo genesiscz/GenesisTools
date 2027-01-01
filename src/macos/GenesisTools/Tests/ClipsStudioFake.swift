@@ -64,6 +64,13 @@ final class StudioFake: ClipsBackend {
         }
     }
 
+    func setTakes(_ takes: [[String: Any]], scene: String, part: String) {
+        studio["needs"] = (studio["needs"] as? [[String: Any]] ?? []).map { need in
+            guard need["scene"] as? String == scene, need["part"] as? String == part else { return need }
+            return need.merging(["takes": takes, "orderId": takes.first?["orderId"] ?? ""]) { _, new in new }
+        }
+    }
+
     func setLimit(_ usd: Double) { studio["limit"] = ["usd": usd, "heldUsd": 0] }
 
     private func setCheck(_ scene: String, _ change: (inout [String: Any]) -> Void) {

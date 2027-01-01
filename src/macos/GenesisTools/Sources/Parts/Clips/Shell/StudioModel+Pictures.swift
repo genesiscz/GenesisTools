@@ -8,13 +8,37 @@ extension StudioModel {
     enum Sheet: Identifiable {
         case find(PictureFinder)
         case make(PictureOrder)
+        case takes(scene: String)
 
-        var id: ObjectIdentifier {
+        var id: String {
             switch self {
-            case .find(let finder): ObjectIdentifier(finder)
-            case .make(let order): ObjectIdentifier(order)
+            case .find(let finder): "find \(finder.scene)"
+            case .make(let order): "make \(order.scene)"
+            case .takes(let scene): "takes \(scene)"
             }
         }
+    }
+
+    /// The parts of a sentence that have more than one take.
+    func takes(of scene: String) -> [ClipsStudio.Need] { studio?.needs.filter { $0.scene == scene && ($0.takes?.count ?? 0) > 1 } ?? [] }
+
+    func showTakes(_ id: String) {
+        guard !takes(of: id).isEmpty else { return }
+        choose(id)
+        draft = nil
+        HubMainBusy.measure("clips.studio.takesSheet")
+        sheet = .takes(scene: id)
+    }
+
+    /// The take that the video shows from now on, as one step of Undo.
+    func choose(take order: String, part: String, scene: String) {
+        change("Choose a Take") { scenes in scenes.map { $0.id == scene ? $0.picking(order, part: part) : $0 } }
+    }
+
+    func playTake(_ path: String) {
+        HubMainBusy.measure("clips.studio.playTake")
+        player.pause()
+        voices.play(path)
     }
 
     var canFindPictures: Bool { can(ClipsAPI.StudioSearch.name) && can(ClipsAPI.StudioFind.name) }
@@ -174,6 +198,14 @@ final class PictureFinder {
 
 extension StudioScene {
     var shotIds: [String] { (fields["shots"]?.items ?? []).compactMap { $0["id"]?.string } }
+
+    func picking(_ order: String, part: String) -> StudioScene {
+        var next = self, all: [String: ClipsJSON] = [:]
+        if case .fields(let now) = fields["picked"] { all = now }
+        all[part] = .text(order)
+        next.set("picked", .fields(all))
+        return next
+    }
 
     /// Another picture in one shot; the word from which it shows stays.
     func showing(_ see: ClipsJSON, shot: String) -> StudioScene {

@@ -676,6 +676,21 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertTrue(backend.names("studio.make").isEmpty)
     }
 
+    func testAnotherTakeIsChosenAsOneStep() async throws {
+        let (model, backend) = try await openStudio { fake in
+            let takes: [[String: Any]] = [["orderId": "o-1", "take": 0, "path": "/dev/null/a.mp3"], ["orderId": "o-2", "take": 1, "path": "/dev/null/b.mp3"]]
+            fake.setTakes(takes, scene: "s1", part: "voice")
+        }
+        XCTAssertEqual(model.takes(of: "s1").first?.takes?.count, 2)
+        model.choose(take: "o-2", part: "voice", scene: "s1")
+        await model.settled()
+        XCTAssertEqual((backend.scenes[0]["picked"] as? [String: Any])?["voice"] as? String, "o-2")
+        XCTAssertEqual(model.undoTitle, "Undo Choose a Take")
+        model.undo()
+        await model.settled()
+        XCTAssertNil((backend.scenes[0]["picked"] as? [String: Any])?["voice"])
+    }
+
     // MARK: Making
 
     private func job(_ id: String, _ kind: String, _ state: String, _ message: String? = nil) throws -> ClipsJob {

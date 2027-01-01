@@ -21,7 +21,7 @@ import { readyToPaint } from "./paint/canvas";
 import { creditsOf, madeByAiOf, postFaults, sourceLines } from "./post-rules";
 import { maySay, proofKey } from "./proof";
 import { SCIENCE } from "./science";
-import { giveVerdict, OtherWords, setScript } from "./script";
+import { giveVerdict, OtherWords, pickTake, setScript } from "./script";
 import { scriptKey } from "./script-key";
 import { panSideOf } from "./shots";
 import { voicedStretch } from "./sound";
@@ -708,7 +708,11 @@ describe("a video on the disk", () => {
         expect((await makeParts({ videoId: id, until: "voice", door, signal })).made).toEqual([]);
         await makeAgain({ videoId: id, scene: "s1", part: "voice", until: "voice", door, signal });
         expect(door.asked.map(({ take }) => take)).toEqual([1, 2]);
-        expect(videoNeeds(readVideo(id), door, "voice")[0]?.order?.take).toBe(2);
+        const [voice] = videoNeeds(readVideo(id), door, "voice").map(needRow);
+        expect([voice?.take, voice?.takes?.map(({ take }) => take)]).toEqual([2, [1, 2]]);
+        const older = voice?.takes?.[0]?.orderId ?? "";
+        await pickTake({ videoId: id, scene: "s1", part: "voice", orderId: older });
+        expect(videoNeeds(readVideo(id), door, "voice")[0]?.order?.id).toBe(older);
     });
 });
 
