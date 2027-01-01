@@ -59,6 +59,7 @@ export const noAnalysis: SessionAnalysisReader = {
     lastContext: () => null,
     resumes: async () => ({ supported: false, reason: "test reader" }),
     callTrace: async () => ({ supported: false, reason: "test reader" }),
+    appendedCalls: async () => ({ supported: false, reason: "test reader" }),
     compactions: async () => ({ supported: false, reason: "test reader" }),
     quotaReadings: async () => ({ supported: false, reason: "test reader" }),
 };

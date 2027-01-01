@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    rmSync,
+    utimesSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
@@ -11,6 +20,7 @@ import { claudeDriver } from "./drivers/claude";
 import { codexDriver } from "./drivers/codex";
 import { isolateAgentHomeEnv } from "./drivers/test-env";
 import type { DriverRoot, MonitorDriver } from "./drivers/types";
+import { SpendEventStore, spendStorePath } from "./event-store";
 import { collectSeriesEvents } from "./events-cache";
 import { readTail } from "./monitor";
 import { DEFAULT_PRICING } from "./pricing";
@@ -170,28 +180,37 @@ describe("buildSpendSeries", () => {
         expect(without.points[0].byModel).toBeUndefined();
     });
 
-    test("a read-only collect parses the transcripts and never writes the cache", () => {
-        const cacheFile = join(storage.getCacheDir(), "events-cache.json");
-        const events = collectSeriesEvents({
-            storage,
-            pricing: DEFAULT_PRICING,
-            home,
-            sources: ["codex"],
-            minMtimeMs: 0,
-            accounts: options.accounts,
-            drivers: options.drivers,
-            readOnly: true,
-        });
+    test("a read-only collect reads the store and what the transcripts gained, and never writes it", async () => {
+        const collect = (readTailFn = readTail) =>
+            collectSeriesEvents({
+                storage,
+                pricing: DEFAULT_PRICING,
+                home,
+                sources: ["codex"],
+                minMtimeMs: 0,
+                accounts: options.accounts,
+                drivers: options.drivers,
+                readTailFn,
+                readOnly: true,
+            }).reduce((sum, event) => sum + event.tokens, 0);
+        expect(collect()).toBe(600_000);
+        expect(existsSync(spendStorePath(storage))).toBe(false);
 
-        expect(events.reduce((sum, event) => sum + event.tokens, 0)).toBe(600_000);
-        expect(existsSync(cacheFile)).toBe(false);
+        await buildSpendSeries({ ...window(), grain: "day" }, options);
+        writeFileSync(join(homes.work, "sessions", "rollout-new.jsonl"), codexRollout(yesterdayAt(12), 50_000));
+        const opened: string[] = [];
+        const reading: typeof readTail = (path, offset, size) => {
+            opened.push(path);
+            return readTail(path, offset, size);
+        };
+        // Twice the same read: nothing of the first one was kept.
+        expect([collect(reading), collect(reading)]).toEqual([650_000, 650_000]);
+        expect(opened.map((path) => path.endsWith("rollout-new.jsonl"))).toEqual([true, true]);
     });
 
     test("an unchanged file is never re-read on the second call", async () => {
         await buildSpendSeries({ ...window(), grain: "day" }, options);
 
-        const cacheFile = join(storage.getCacheDir(), "events-cache.json");
-        const original = statSync(cacheFile);
         const opened: string[] = [];
         const second = await buildSpendSeries(
             { ...window(), grain: "day" },
@@ -206,10 +225,30 @@ describe("buildSpendSeries", () => {
         );
 
         expect(opened).toEqual([]);
-        expect(statSync(cacheFile).ino).toBe(original.ino);
-        expect(statSync(cacheFile).mtimeMs).toBe(original.mtimeMs);
         // Negative control: the cached numbers are still the real ones.
         expect(second.points[0].tokens).toBe(600_000);
+    });
+
+    test("a file that only got a new time is not read again on the next call", async () => {
+        await buildSpendSeries({ ...window(), grain: "day" }, options);
+        const later = new Date(Date.now() + 3_600_000);
+        for (const name of readdirSync(join(homes.work, "sessions"))) {
+            utimesSync(join(homes.work, "sessions", name), later, later);
+        }
+
+        const opened: string[] = [];
+        const next = await buildSpendSeries(
+            { ...window(), grain: "day" },
+            {
+                ...options,
+                readTailFn: (path) => {
+                    opened.push(path);
+                    return "";
+                },
+            }
+        );
+        expect(opened).toEqual([]);
+        expect(next.points[0].tokens).toBe(600_000);
     });
 
     test("two identical historical queries return the same points, cold cache or warm", async () => {
@@ -233,34 +272,7 @@ describe("buildSpendSeries", () => {
         expect(warm.points[0].byAccount[WORK].tokens).toBe(100_000);
     });
 
-    test("a cache from before the OpenAI pricing update (version 8) is re-read, and the one it writes is reused", async () => {
-        await buildSpendSeries({ ...window(), grain: "day" }, options);
-
-        const cacheFile = join(storage.getCacheDir(), "events-cache.json");
-        const written = SafeJSON.parse(readFileSync(cacheFile, "utf8"), { strict: true }) as { version: number };
-        expect(written.version).toBe(9);
-        writeFileSync(cacheFile, SafeJSON.stringify({ ...written, version: 8 }, { strict: true }));
-
-        const opened: string[] = [];
-        const reading = {
-            ...options,
-            readTailFn: (path: string, offset: number, size: number) => {
-                opened.push(path);
-
-                return readTail(path, offset, size);
-            },
-        };
-        const rebuilt = await buildSpendSeries({ ...window(), grain: "day" }, reading);
-
-        expect(opened.length).toBeGreaterThan(0);
-        expect(rebuilt.points[0].tokens).toBe(600_000);
-        // Negative control: the version 8 cache it just wrote is reused, so nothing is opened again.
-        opened.length = 0;
-        await buildSpendSeries({ ...window(), grain: "day" }, reading);
-        expect(opened).toEqual([]);
-    });
-
-    test("events older than the retention window are dropped from the cache", async () => {
+    test("events older than the retention window are dropped from the store", async () => {
         const old = new Date(Date.now() - 200 * 86_400_000);
         const oldFile = join(homes.work, "sessions", "rollout-old.jsonl");
         writeFileSync(oldFile, codexRollout(old.toISOString(), 900_000));
@@ -270,12 +282,15 @@ describe("buildSpendSeries", () => {
             options
         );
 
-        const cache = SafeJSON.parse(readFileSync(join(storage.getCacheDir(), "events-cache.json"), "utf8"), {
-            strict: true,
-        }) as { files: Record<string, { events: unknown[] }> };
-        expect(cache.files[oldFile].events).toEqual([]);
-        // Negative control: the in-window file kept its event.
-        expect(cache.files[join(homes.work, "sessions", "rollout-work.jsonl")].events).toHaveLength(1);
+        const store = SpendEventStore.open(storage);
+        try {
+            const held = (path: string) => store.events(store.transcript(path)?.file ?? 0, 0).length;
+            expect(held(oldFile)).toBe(0);
+            // Negative control: the in-window file kept its event.
+            expect(held(join(homes.work, "sessions", "rollout-work.jsonl"))).toBe(1);
+        } finally {
+            store.close();
+        }
     });
 
     test("one claude message in two transcripts is counted once, like the reports loader", async () => {

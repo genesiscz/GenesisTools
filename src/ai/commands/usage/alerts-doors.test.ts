@@ -605,7 +605,7 @@ describe("tools ai usage sessions --cost", () => {
             contextTokens: 100_000,
             cacheLifetimeSec: 3600,
         };
-        const [costed] = await withSessionCost([row], NOW.getTime());
+        const [costed] = await withSessionCost([row], { now: NOW.getTime() });
 
         expect(Object.keys(costed ?? {}).filter((key) => !(key in row))).toEqual([
             "spentUsd",
@@ -617,5 +617,44 @@ describe("tools ai usage sessions --cost", () => {
         expect(costed?.usdPerHour).toBe(costed?.spentUsd ?? null);
         expect(costed?.coldRebuildUsd).toBeGreaterThan(0);
         removeDbFile(file);
+    });
+
+    test("a second ask reads only what the transcript gained, and an ask without a cache write leaves the store alone", async () => {
+        const file = join(tmpdir(), `gt-session-cost-grow-${process.pid}.jsonl`);
+        const path = `${file}.store.json`;
+        const line = (id: string, at: string) =>
+            `${SafeJSON.stringify({ type: "assistant", timestamp: at, message: { id, model: "claude-sonnet-4-5", usage: { input_tokens: 0, output_tokens: 1_000_000 } } })}\n`;
+        const padding = `${" ".repeat(400)}\n`;
+        const first = line("m1", "2026-11-03T05:00:00Z");
+        const row: AgentSessionRow = {
+            provider: "claude",
+            sessionId: "s1",
+            title: null,
+            cwd: "/repo",
+            cwdShort: "~/repo",
+            project: null,
+            mtime: NOW.getTime(),
+            model: "claude-sonnet-4-5",
+            account: null,
+            filePath: file,
+        };
+        const ask = async (cacheWrite: boolean) => {
+            const [costed] = await withSessionCost([row], { now: NOW.getTime(), path, cacheWrite });
+            return costed;
+        };
+
+        await Bun.write(file, first + padding);
+        const one = (await ask(false))?.spentUsd ?? 0;
+        expect(one).toBeGreaterThan(0);
+        expect(await Bun.file(path).exists()).toBe(false);
+        await ask(true);
+
+        // The first line no longer holds a call: only a full read would notice, and lose its dollars.
+        await Bun.write(file, `${" ".repeat(first.length - 1)}\n${padding}${line("m2", "2026-11-03T09:30:00Z")}`);
+        const two = await ask(true);
+        expect(two?.spentUsd).toBeCloseTo(one * 2, 6);
+        expect(two?.usdPerHour).toBeCloseTo(one, 6);
+        removeDbFile(file);
+        removeDbFile(path);
     });
 });

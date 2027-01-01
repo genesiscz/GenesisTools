@@ -553,3 +553,39 @@ Columns below give reference-word recall (%) / helper CPU per kept frame (ms). W
 Verdict: meetings defaults to `capture.ocr.read: "tiles"`. Weighted word recall rises from 55.1% to 75.8% (+20.7 points), and CPU falls from 203.1 to 187.0 ms (0.92×), meeting the recall-gain and <=1.5× CPU gate. On the ultrawide display alone it costs 400 vs 70 ms (5.71×) for 76.2% vs 1.4% recall; ordinary displays save CPU but gain no recall. Users can select `frame`. The shared OCR API and generic recorder retain their frame default, and oversized-image vertical cropping is unchanged.
 
 Load: first 75.3, median 51.4, max 98.2, last 33.4; Bun 1.4.2. CPU remains sensitive to machine load. One earlier 8-frame, 3-repeat attempt timed out on vision.ocr after 60 s and produced no valid summary. Measurement also exposed a helper-discovery bug: a loose darwinkit match selected the Swift helper because the scratch directory contained darwinkit-ocr. The matcher now identifies the executable basename, missing helpers fail the bench, and completed repeats save count-only checkpoints. The table uses only the successful rerun with the corrected matcher. Swift whole and darwinkit whole differ on display 2 (75% vs 65% recall); the cause is unknown, and the default comparison uses the shipped native whole arm.
+
+## 2026-12-30 16:57 — Transcript scans: a bounded prefix check and a store that outlives the process
+
+The 2026-10-08 budget above accepted O(consumed bytes) per append at 223 MB. Sessions reached 2.86 GB, so the check now hashes the first 16 MB
+whole and one 4 KB block per MB after it (ADR 0166), and the byte scans of `file-scan.ts` are stored in `ai/cache/transcript-scans.db`.
+
+Bun 1.4.2, load 7 to 12, one run per row unless noted; "disk" is `ri_diskio_bytesread` of the process and its children, so a warm file cache hides
+reads of the old code.
+
+| Case | Before | After |
+| --- | --- | --- |
+| One appended line in a 2,856 MB transcript (`readTaskNotifications`, 5 appends) | 219 ms CPU | 5.5 to 7.2 ms CPU |
+| The same file in a new process | 667 ms CPU, 2,856 MB disk | 15 ms CPU, 0 MB disk |
+| `hub agents --json --since 7d --limit 150`, new process, cold | 15.9 s CPU, 13,960 MB disk | 1.4 s CPU, 5 to 8 MB disk (3rd run: 8) |
+| The same, warm file cache | 6.7 s CPU | 1.4 s CPU |
+| `hub agents --session` of that session, for its workers | 2.2 s CPU, whole tree | `--workers`: 0.32 s CPU, no transcript opened |
+
+Parity: 1,497 rows of the tree, old against new code on the live sessions, 1,495 equal; the 2 others belong to a session that wrote between the
+runs. A CPU profile of the new process has no `scanFileMatches` left. The first process after the change pays one full scan (16 GB here).
+The start of the hooks did not change (57 against 58 ms CPU, 11 interleaved runs).
+
+## 2026-12-30 17:11 — A new time on a transcript is no new transcript
+
+Claude Code sets a new modification time on the transcript of every open session once an hour and writes nothing. The spend monitor, the spend series
+cache and the turn index took "same size, new time" for a rewrite and read the file from its start: 814 MB in one second for one session at 17:00,
+then the next one. They keep a prefix mark now (`prefixMarkOf`) and compare it first.
+
+Bun 1.4.2, load 6 to 9, a clone of a 720 MB transcript in an empty home, CPU of one run each:
+
+| Command | Unchanged | After a touch, before | After a touch, now |
+| --- | ---: | ---: | ---: |
+| `ai-spend monitor --json` | 266 ms | 842 ms, and the cache written again | 266 ms, no write |
+| `ai sessions tail <id> --json` | 245 ms | 807 ms | 245 ms |
+| `hub insights <id> --json` | 1,968 ms | 2,761 ms | 1,912 ms |
+
+A cache row from before has no mark, so the first touch after the change still costs one whole read.

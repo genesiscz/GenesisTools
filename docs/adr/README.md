@@ -273,3 +273,10 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | --- | --- | --- | --- |
 | 0157 | [X is read through a ladder of drivers that say what they can give, and the answers are merged](0157-x-is-read-through-drivers-that-say-what-they-can-give.md) | Accepted | 2026-12-29 |
 | 0158 | [An agent looks at a video in two calls: its facts with a plan, then pictures](0158-an-agent-looks-at-a-video-in-two-calls.md) | Accepted | 2026-12-29 |
+
+## Agent transcripts
+
+| Number | Decision | Status | Date |
+| --- | --- | --- | --- |
+| 0166 | [A long transcript is checked by samples, and its scans outlive the process](0166-a-long-transcript-is-checked-by-samples.md) | Accepted | 2026-12-30 |
+| 0167 | [One store for every usage event of the agents' transcripts](0167-one-store-for-every-usage-event.md) | Accepted | 2026-12-30 |

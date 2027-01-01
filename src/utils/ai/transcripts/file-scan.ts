@@ -12,7 +12,9 @@
  */
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { logger } from "@genesiscz/utils/logger";
+import { isRecord } from "@genesiscz/utils/object";
 import { detachedCopy } from "@genesiscz/utils/string";
+import { loadScan, saveScan } from "./scan-store";
 
 const CHUNK_BYTES = 4 * 1024 * 1024;
 
@@ -101,13 +103,15 @@ export function scanFileMatches(
 
 interface ScanEntry<S> {
     ino: number;
+    /** The file's size and change times when `mark` was last seen to hold. */
+    generation: string;
     /** Every match that starts before this offset is in `state`, whole. */
     committed: number;
-    /**
-     * Digest of every byte before `committed`, to detect rewrites anywhere in the already scanned region.
-     */
+    /** The prefix mark of the bytes before `committed` (`readPrefixMark`), to detect a rewritten file. */
     mark: string;
     state: S;
+    /** What the scan store holds of this entry. */
+    stored: { committed: number; generation: string } | null;
 }
 
 const MARK_CACHE_LIMIT = 40_000;
@@ -122,10 +126,20 @@ function prefixIdentity(fd: number): { key: string; generation: string } {
     };
 }
 
+export interface PrefixCheckpoint {
+    digest: string;
+    /** False when the file changed while it was read. */
+    stable: boolean;
+    /** The bytes the digest stands for. */
+    consumed: number;
+    /** The file's size and change times when the mark was taken. */
+    generation: string;
+}
+
 export interface PrefixMark {
     digest(): string;
     update(bytes: Uint8Array): void;
-    finish(): { digest: string; stable: boolean };
+    finish(): PrefixCheckpoint;
 }
 
 /**
@@ -134,16 +148,31 @@ export interface PrefixMark {
  */
 const BLOCK_BYTES = 4 * 1024;
 
-/** What a cache keeps of a prefix hash: the hash of its whole blocks and a copy of the bytes after them. */
+/**
+ * A prefix is hashed whole up to here. After it one block per `SAMPLE_STEP` is hashed, and the last whole block before
+ * the prefix's end, so a check costs a bounded read however long the transcript is. Hashing every byte cost 219 ms of
+ * CPU per appended line of a 2.86 GB session, and a read of the whole file from the disk whenever it had left the file
+ * cache (2026-12-30).
+ *
+ * A rewrite that changes the length moves every later byte, so the blocks after it tell. What is not seen: bytes past
+ * `WHOLE_BYTES` changed in place, at the same length, between two sampled blocks. The harnesses only append, and
+ * a tool that rewrites a transcript writes a new file and renames it (another inode).
+ */
+const WHOLE_BYTES = 16 * 1024 * 1024;
+const SAMPLE_STEP = 1024 * 1024;
+
+/** What a cache keeps of a prefix hash: the hash of its blocks and a copy of the bytes after them. */
 interface SavedPrefix {
     chain: bigint;
     aligned: number;
     tail: Uint8Array;
+    /** The last whole block, once the prefix is longer than `WHOLE_BYTES`. */
+    last?: Uint8Array;
 }
 
 /**
- * A streaming 64-bit xxHash3 of a file prefix, over 4 KB blocks at fixed file offsets: each whole block is hashed
- * with the hash of the blocks before it as its seed, and the digest hashes the partial last block the same way,
+ * A streaming 64-bit xxHash3 of a file prefix, over 4 KB blocks at fixed file offsets: each whole block that
+ * counts (`WHOLE_BYTES`) is hashed with the hash of the blocks before it as its seed, and the digest hashes the partial last block the same way,
  * with the length. Any split of the same bytes into updates gives the same digest, which the prefix check needs: a
  * scan extends the hash with the slices it reads, a later check hashes the same bytes in 4 MB reads.
  *
@@ -156,6 +185,7 @@ class PrefixHash {
     private tailLength = 0;
     private chain = 0n;
     private aligned = 0;
+    private last: Uint8Array | undefined;
 
     constructor(saved?: SavedPrefix) {
         if (saved) {
@@ -163,6 +193,7 @@ class PrefixHash {
             this.aligned = saved.aligned;
             this.tail.set(saved.tail);
             this.tailLength = saved.tail.byteLength;
+            this.last = saved.last && new Uint8Array(saved.last);
         }
     }
 
@@ -171,7 +202,54 @@ class PrefixHash {
             chain: this.chain,
             aligned: this.aligned,
             tail: new Uint8Array(this.tail.subarray(0, this.tailLength)),
+            ...(this.last ? { last: new Uint8Array(this.last) } : {}),
         };
+    }
+
+    /** One whole block at `aligned`: hashed when it lies in the whole part or is a sampled one. */
+    private block(bytes: Uint8Array): void {
+        if (this.aligned < WHOLE_BYTES || this.aligned % SAMPLE_STEP === 0) {
+            this.chain = Bun.hash.xxHash3(bytes, this.chain);
+        }
+
+        this.aligned += BLOCK_BYTES;
+    }
+
+    private keepLast(bytes: Uint8Array): void {
+        if (this.aligned > WHOLE_BYTES) {
+            this.last ??= new Uint8Array(BLOCK_BYTES);
+            this.last.set(bytes);
+        }
+    }
+
+    /** Extends a hash of the first `WHOLE_BYTES` to `until`, reading only the blocks that count. */
+    readSamples(fd: number, until: number): void {
+        const end = until - (until % BLOCK_BYTES);
+        const read = (at: number, length: number): Uint8Array => {
+            const bytes = Buffer.allocUnsafe(length);
+            for (let got = 0; got < length; ) {
+                const count = readSync(fd, bytes, got, length - got, at + got);
+                if (count === 0) {
+                    throw new Error("Transcript shortened while checking its consumed prefix");
+                }
+
+                got += count;
+            }
+
+            return bytes;
+        };
+
+        for (; this.aligned < end; this.aligned += SAMPLE_STEP) {
+            this.chain = Bun.hash.xxHash3(read(this.aligned, BLOCK_BYTES), this.chain);
+        }
+
+        this.aligned = end;
+        if (end > WHOLE_BYTES) {
+            this.keepLast(read(end - BLOCK_BYTES, BLOCK_BYTES));
+        }
+
+        this.tail.set(read(end, until - end));
+        this.tailLength = until - end;
     }
 
     update(bytes: Uint8Array): void {
@@ -185,15 +263,19 @@ class PrefixHash {
                 return;
             }
 
-            this.chain = Bun.hash.xxHash3(this.tail, this.chain);
-            this.aligned += BLOCK_BYTES;
+            this.block(this.tail);
+            this.keepLast(this.tail);
             this.tailLength = 0;
         }
 
+        const blocksFrom = offset;
         while (bytes.byteLength - offset >= BLOCK_BYTES) {
-            this.chain = Bun.hash.xxHash3(bytes.subarray(offset, offset + BLOCK_BYTES), this.chain);
-            this.aligned += BLOCK_BYTES;
+            this.block(bytes.subarray(offset, offset + BLOCK_BYTES));
             offset += BLOCK_BYTES;
+        }
+
+        if (offset > blocksFrom) {
+            this.keepLast(bytes.subarray(offset - BLOCK_BYTES, offset));
         }
 
         if (offset < bytes.byteLength) {
@@ -203,34 +285,36 @@ class PrefixHash {
     }
 
     digest(): string {
-        const last = Bun.hash.xxHash3(this.tail.subarray(0, this.tailLength), this.chain);
-        return `${this.aligned + this.tailLength}:${last.toString(16)}`;
+        const seed = this.last ? Bun.hash.xxHash3(this.last, this.chain) : this.chain;
+        const digest = Bun.hash.xxHash3(this.tail.subarray(0, this.tailLength), seed);
+        return `${this.aligned + this.tailLength}:${digest.toString(16)}`;
     }
 }
 
-// hashRange is synchronous and PrefixHash copies its tail. Verifying hundreds of files can share this buffer.
+// hashPrefix is synchronous and PrefixHash copies its tail. Verifying hundreds of files can share this buffer.
 let hashBuffer: Buffer | undefined;
 
-/** Feeds the bytes `[from, until)` of the file to the hash, in reads of at most 4 MB. */
-function hashRange(fd: number, hash: PrefixHash, from: number, until: number): void {
-    if (until <= from) {
-        return;
-    }
-
-    const length = Math.min(CHUNK_BYTES, until - from);
+/** Feeds the file's first `until` bytes to an empty hash: whole up to `WHOLE_BYTES`, in samples after it. */
+function hashPrefix(fd: number, hash: PrefixHash, until: number): void {
+    const whole = Math.min(until, WHOLE_BYTES);
+    const length = Math.min(CHUNK_BYTES, whole);
     if (!hashBuffer || hashBuffer.length < length) {
         hashBuffer = Buffer.allocUnsafe(length);
     }
     const buffer = hashBuffer;
-    let position = from;
-    while (position < until) {
-        const read = readSync(fd, buffer, 0, Math.min(buffer.length, until - position), position);
+    let position = 0;
+    while (position < whole) {
+        const read = readSync(fd, buffer, 0, Math.min(buffer.length, whole - position), position);
         if (read === 0) {
             throw new Error("Transcript shortened while checking its consumed prefix");
         }
 
         hash.update(buffer.subarray(0, read));
         position += read;
+    }
+
+    if (until > whole) {
+        hash.readSamples(fd, until);
     }
 }
 
@@ -240,11 +324,8 @@ function hashRange(fd: number, hash: PrefixHash, from: number, until: number): v
  * nothing. Metadata-equal mutations are outside that fast-cache contract. Every retained state is checked after the
  * read.
  *
- * Cost on the live path: every append changes the generation, so each resumed read hashes the whole consumed
- * prefix again, O(file size). That is the price of detecting a rewrite anywhere before the kept end; a shorter
- * marker missed edits in the middle. Measured 2026-11-05 on a page-cached 207 MB Claude transcript: 18 ms per
- * verification with the xxHash3 blocks, 85 ms with the SHA-256 it replaced (152 ms for a 412 MB rollout on
- * 2026-10-09). What a resumed read saves is the JSON parse of that prefix, which costs several times more.
+ * Cost on the live path: every append changes the generation, so each resumed read checks the consumed prefix again:
+ * every byte of its first `WHOLE_BYTES`, then the sampled blocks (see there for what a sample cannot see).
  */
 export function readPrefixMark(fd: number, offset: number): PrefixMark {
     const identity = prefixIdentity(fd);
@@ -252,7 +333,9 @@ export function readPrefixMark(fd: number, offset: number): PrefixMark {
     const cached = marks.get(oldKey);
     const reused = cached?.generation === identity.generation ? cached : undefined;
     const hash = new PrefixHash(reused);
-    hashRange(fd, hash, reused ? offset : 0, offset);
+    if (!reused) {
+        hashPrefix(fd, hash, offset);
+    }
 
     let consumed = offset;
     const retain = (key: string): void => {
@@ -286,14 +369,63 @@ export function readPrefixMark(fd: number, offset: number): PrefixMark {
                 marks.delete(key);
             }
 
-            return { digest: hash.digest(), stable };
+            return { digest: hash.digest(), stable, consumed, generation: identity.generation };
         },
     };
+}
+
+/** A file that a live session writes can change between any two reads of it, but not many times in a row. */
+const SETTLE_TRIES = 3;
+
+/**
+ * The end of a resumed read. A live session appends while its transcript is read, and the bytes that were consumed
+ * still count when they hash the same afterwards. Without this second look the longest transcripts, whose first scan
+ * takes a second or more, were the ones whose scan was never kept.
+ */
+export function finishPrefix(fd: number, prefix: PrefixMark): PrefixCheckpoint {
+    const read = prefix.finish();
+    if (read.stable) {
+        return read;
+    }
+
+    for (let tries = 0; tries < SETTLE_TRIES; tries++) {
+        const again = readPrefixMark(fd, read.consumed).finish();
+        if (again.digest !== read.digest) {
+            return read;
+        }
+
+        if (again.stable) {
+            return again;
+        }
+    }
+
+    return read;
 }
 
 /** A compatibility read for callers that only need the current prefix digest. */
 export function markBefore(fd: number, offset: number): string {
     return readPrefixMark(fd, offset).finish().digest;
+}
+
+/**
+ * The mark of a file's first `offset` bytes, for a cache that knows a file by its size and time. Claude Code sets a new
+ * time on the transcript of every open session once an hour and writes nothing, so a new time alone is no rewrite: the
+ * caches that took it for one read every open session whole, each hour (720 MB for one of them, 2026-12-30).
+ * Undefined when the file cannot be read.
+ */
+export function prefixMarkOf(path: string, offset: number): string | undefined {
+    let fd: number | null = null;
+    try {
+        fd = openSync(path, "r");
+        return markBefore(fd, offset);
+    } catch (error) {
+        logger.debug({ error, path, offset }, "[transcripts] no mark of a file's start");
+        return undefined;
+    } finally {
+        if (fd !== null) {
+            closeSync(fd);
+        }
+    }
 }
 
 /**
@@ -304,13 +436,67 @@ export function markBefore(fd: number, offset: number): string {
 const SCAN_CACHE_LIMIT = 20_000;
 const scanCache = new Map<string, ScanEntry<unknown>>();
 
+/** How a scan's state goes into the scan store and back. */
+export interface ScanStoring<S> {
+    /** Names the scan and its version: a change of what `apply` keeps needs a new name, or old rows answer for it. */
+    kind: string;
+    pack: (state: S) => unknown;
+    /** The state of a stored row; null when it does not have the expected shape. */
+    unpack: (stored: unknown) => S | null;
+}
+
+/** A growing transcript is stored again once it grew this much; a fresh process scans at most this much of it. */
+const STORE_STEP_BYTES = 4 * 1024 * 1024;
+/** A transcript that nobody wrote for this long is stored whatever its size. */
+const STORE_QUIET_MS = 10 * 60_000;
+
+function storedEntry<S>(storing: ScanStoring<S>, path: string): ScanEntry<S> | undefined {
+    const found = loadScan(storing.kind, path);
+    const state = found ? storing.unpack(found.state) : null;
+
+    return found && state !== null
+        ? { ...found, state, stored: { committed: found.committed, generation: found.generation } }
+        : undefined;
+}
+
+function storeEntry<S>(options: { storing: ScanStoring<S>; path: string; entry: ScanEntry<S>; mtimeMs: number }): void {
+    const { storing, path, entry, mtimeMs } = options;
+    const grew = entry.committed - (entry.stored?.committed ?? 0) >= STORE_STEP_BYTES;
+    const quiet = Date.now() - mtimeMs > STORE_QUIET_MS && entry.stored?.generation !== entry.generation;
+    if (!grew && !quiet) {
+        return;
+    }
+
+    const { ino, generation, committed, mark } = entry;
+    saveScan(storing.kind, path, { ino, generation, committed, mark, state: storing.pack(entry.state) });
+    entry.stored = { committed, generation };
+}
+
+function rememberScan(key: string, entry: ScanEntry<unknown>): void {
+    scanCache.delete(key);
+    scanCache.set(key, entry);
+    if (scanCache.size > SCAN_CACHE_LIMIT) {
+        const oldest = scanCache.keys().next().value;
+        if (oldest !== undefined) {
+            scanCache.delete(oldest);
+        }
+    }
+}
+
+/** For a test: what a new process knows, which is only what the scan store holds. */
+export function forgetScans(): void {
+    scanCache.clear();
+    marks.clear();
+}
+
 /**
  * `scanFileMatches` over an append-only file, resumed where the last scan of the same file and needle
  * stopped. A transcript only grows, so the matches before the old end stay what they were: only the new
  * bytes are read. Matches whose window may still grow (the last `span` bytes) are scanned each time into
  * a copy and never kept. A file that was replaced (another inode) or shrank starts over. Measured
  * 2026-10-08: the hub's agents list read every sub-agent transcript of every parent on every refresh
- * (158 refreshes, 1.29 s each); a resident process now reads only what was appended since.
+ * (158 refreshes, 1.29 s each); a resident process now reads only what was appended since. With `storing` a
+ * new process does too.
  */
 export function scanAppendOnly<S>(options: {
     path: string;
@@ -319,19 +505,36 @@ export function scanAppendOnly<S>(options: {
     initial: () => S;
     copy: (state: S) => S;
     apply: (state: S, slice: Buffer) => void;
+    storing?: ScanStoring<S>;
 }): S | null {
-    const { path, needle, window } = options;
+    const { path, needle, window, storing } = options;
     const key = `${needle}\u0000${path}`;
-    const cached = scanCache.get(key) as ScanEntry<S> | undefined;
     let fd: number | null = null;
     try {
         fd = openSync(path, "r");
-        const { size, ino } = fstatSync(fd);
+        const { size, ino, mtimeMs } = fstatSync(fd);
+        const cached =
+            (scanCache.get(key) as ScanEntry<S> | undefined) ?? (storing ? storedEntry(storing, path) : undefined);
+        if (cached?.ino === ino && cached.generation === prefixIdentity(fd).generation) {
+            const state = options.copy(cached.state);
+            if (
+                scanFileMatches(path, needle, window, (slice) => options.apply(state, slice), {
+                    from: cached.committed,
+                    fd,
+                })
+            ) {
+                rememberScan(key, cached as ScanEntry<unknown>);
+                return state;
+            }
+        }
+
         let prefix = readPrefixMark(fd, cached?.ino === ino && cached.committed <= size ? cached.committed : 0);
         const usable =
             cached !== undefined && cached.ino === ino && cached.committed <= size && prefix.digest() === cached.mark;
         const entry: ScanEntry<S> =
-            usable && cached ? cached : { ino, committed: 0, mark: "", state: options.initial() };
+            usable && cached
+                ? cached
+                : { ino, generation: "", committed: 0, mark: "", state: options.initial(), stored: null };
         if (!usable) {
             prefix = readPrefixMark(fd, 0);
         }
@@ -365,16 +568,14 @@ export function scanAppendOnly<S>(options: {
             return null;
         }
 
-        const checkpoint = prefix.finish();
+        const checkpoint = finishPrefix(fd, prefix);
         entry.mark = checkpoint.digest;
+        entry.generation = checkpoint.generation;
         scanCache.delete(key);
         if (checkpoint.stable) {
-            scanCache.set(key, entry as ScanEntry<unknown>);
-            if (scanCache.size > SCAN_CACHE_LIMIT) {
-                const oldest = scanCache.keys().next().value;
-                if (oldest !== undefined) {
-                    scanCache.delete(oldest);
-                }
+            rememberScan(key, entry as ScanEntry<unknown>);
+            if (storing) {
+                storeEntry({ storing, path, entry, mtimeMs });
             }
         }
 
@@ -396,6 +597,27 @@ export interface ToolCallScan {
     agentCalls: string[];
 }
 
+const TOOL_CALL_STORING: ScanStoring<ToolCallScan> = {
+    kind: "claude-tool-calls@1",
+    pack: (scan) => scan,
+    unpack: (stored) =>
+        isRecord(stored) &&
+        typeof stored.toolCalls === "number" &&
+        Array.isArray(stored.agentCalls) &&
+        stored.agentCalls.every((id) => typeof id === "string")
+            ? { toolCalls: stored.toolCalls, agentCalls: stored.agentCalls }
+            : null,
+};
+
+/** The scans that only count: a worker's log grows as a transcript does. */
+function countStoring(kind: string): ScanStoring<{ count: number }> {
+    return {
+        kind,
+        pack: (state) => state,
+        unpack: (stored) => (isRecord(stored) && typeof stored.count === "number" ? { count: stored.count } : null),
+    };
+}
+
 const CLAUDE_TOOL_USE = '"type":"tool_use","id":"';
 const CLAUDE_AGENT_CALL = /^"type":"tool_use","id":"([^"]+)","name":"(?:Agent|Task)"/;
 
@@ -415,6 +637,7 @@ export function scanClaudeToolCalls(path: string): ToolCallScan | null {
                 scan.agentCalls.push(detachedCopy(agent[1]));
             }
         },
+        storing: TOOL_CALL_STORING,
     });
 }
 
@@ -437,6 +660,7 @@ export function scanCodexWorkerToolCalls(path: string): number | null {
                     state.count++;
                 }
             },
+            storing: countStoring("codex-worker-tool-calls@1"),
         })?.count ?? null
     );
 }
@@ -453,6 +677,7 @@ export function scanGrokToolCalls(path: string): number | null {
             apply: (state) => {
                 state.count++;
             },
+            storing: countStoring("grok-tool-calls@1"),
         })?.count ?? null
     );
 }
@@ -468,6 +693,24 @@ export interface TaskNotification {
 // The JSON-escaped newline between the tags is a literal backslash and `n` in the file.
 const NOTIFICATION = "<task-notification>\\n<task-id>";
 const NOTIFICATION_WINDOW = 1500;
+
+function isNotification(value: unknown): value is TaskNotification {
+    return (
+        isRecord(value) &&
+        typeof value.taskId === "string" &&
+        typeof value.status === "string" &&
+        (value.toolUseId === null || typeof value.toolUseId === "string")
+    );
+}
+
+const NOTIFICATION_STORING: ScanStoring<Map<string, TaskNotification>> = {
+    kind: "claude-task-notifications@1",
+    pack: (notifications) => [...notifications.values()],
+    unpack: (stored) =>
+        Array.isArray(stored) && stored.every(isNotification)
+            ? new Map(stored.map((notification) => [notification.taskId, notification]))
+            : null,
+};
 
 /**
  * The last `<task-notification>` status per task id in a parent transcript, in file order, so a
@@ -502,6 +745,7 @@ export function readTaskNotifications(path: string): Map<string, TaskNotificatio
                     status: detachedCopy(status),
                 });
             },
+            storing: NOTIFICATION_STORING,
         }) ?? new Map()
     );
 }

@@ -1,6 +1,14 @@
 import { isRecord } from "@genesiscz/utils/ai/usage/transcripts/parse-helpers";
 import type { SessionAnalysisReader, SessionCompaction, SessionQuotaReading } from "../analysis-types";
-import { callsOfParser, factsOrFailure, forEachTranscriptLine, isoOf, parseRow } from "./analysis-lines";
+import {
+    appendedParserOf,
+    callsOfParser,
+    factsOrFailure,
+    forEachTranscriptLine,
+    isoOf,
+    parseRow,
+    readAppendedCalls,
+} from "./analysis-lines";
 import { createCodexUsageParser } from "./codex-usage";
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -48,6 +56,14 @@ export const codexAnalysis: SessionAnalysisReader = {
     }),
     async callTrace(transcriptPath) {
         return callsOfParser(transcriptPath, createCodexUsageParser({ file: transcriptPath, state: undefined }));
+    },
+
+    async appendedCalls(transcriptPath, since) {
+        return readAppendedCalls({
+            path: transcriptPath,
+            since,
+            parser: (state) => appendedParserOf(createCodexUsageParser({ file: transcriptPath, state })),
+        });
     },
 
     async compactions(transcriptPath) {

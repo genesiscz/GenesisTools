@@ -202,6 +202,7 @@ function registerPivot(program: Command): void {
             const grain = GRAINS.find((value) => value === grainGiven) ?? (span <= 7 * 86_400_000 ? "hour" : "day");
             const directory = await accountDirectory();
             const events = await loadAttributedSpend({
+                keep: true,
                 from: window.from,
                 now,
                 directory,
@@ -308,6 +309,7 @@ function registerPlans(program: Command): void {
                 }
 
                 const events = await loadAttributedSpend({
+                    keep: true,
                     from,
                     now,
                     directory: await accountDirectory(),
@@ -527,6 +529,7 @@ function registerWaste(program: Command): void {
             }
 
             const events = await loadAttributedSpend({
+                keep: true,
                 from: window.from,
                 now,
                 directory: await accountDirectory(),
