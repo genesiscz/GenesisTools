@@ -238,6 +238,16 @@ final class ClipsInputTests: ClipsWindowCase {
         return try JSONDecoder().decode(ClipsJob.self, from: JSONSerialization.data(withJSONObject: row.compactMapValues { $0 }))
     }
 
+    func testAStretchOfColourStaysChosenWhenTheElementsAreReadAgain() async throws {
+        let model = try await openWindow(try fixture(), clip: "the-bridge")
+        model.element = ItemRef(kind: ClipsKind.colour, id: "g1")
+        model.took(model.items, of: "the-bridge")
+        XCTAssertEqual(model.element?.id, "g1", "the service does not list it, and it is there")
+        model.element = ItemRef(kind: "zoom", id: "gone")
+        model.took(model.items, of: "the-bridge")
+        XCTAssertNil(model.element)
+    }
+
     func testAClickOnTheSourceNamesTheThingToFollow() async throws {
         let backend = try fixture()
         let model = try await openWindow(backend, clip: "the-bridge")
