@@ -18,8 +18,13 @@ const BUDGET_MS: Record<BrainMethodName, number> = {
     start: 30_000,
 };
 
-function actionOf(name: BrainMethodName) {
-    const method = brainMethods[name];
+function actionOf<TArgs extends z.ZodType, TData extends z.ZodType>(method: {
+    name: BrainMethodName;
+    doc: string;
+    params: TArgs;
+    result: TData;
+}) {
+    const { name } = method;
     const result = z.object({
         ok: z.boolean(),
         data: method.result.optional(),
@@ -45,9 +50,15 @@ function actionOf(name: BrainMethodName) {
     });
 }
 
-const actions = Object.fromEntries(
-    (Object.keys(brainMethods) as BrainMethodName[]).map((name) => [name, actionOf(name)])
-) as { [M in BrainMethodName]: ReturnType<typeof actionOf> };
+// Written out, each from its own method, so every action keeps that method's arguments and result.
+const actions = {
+    ask: actionOf(brainMethods.ask),
+    answer: actionOf(brainMethods.answer),
+    notes: actionOf(brainMethods.notes),
+    sources: actionOf(brainMethods.sources),
+    use: actionOf(brainMethods.use),
+    start: actionOf(brainMethods.start),
+} satisfies Record<BrainMethodName, unknown>;
 
 export const brain = defineArea({
     area: "brain",

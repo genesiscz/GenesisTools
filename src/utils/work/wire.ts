@@ -442,7 +442,7 @@ export const triggerRunReportSchema = z.object({
 });
 
 /** The reply envelope every door returns (`Reply<T>` in `src/utils/output/reply.ts`). */
-export function replySchemaOf(data: z.ZodType) {
+export function replySchemaOf<TData extends z.ZodType>(data: TData) {
     return z.object({
         v: z.literal(1),
         verb: z.string(),

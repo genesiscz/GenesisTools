@@ -6,6 +6,7 @@ import { type IdentitySource, identityOf } from "../model/identity";
 import type { Claim, Item, ItemId, Pointer, Reference } from "../model/item";
 import { OPEN_STATES } from "../model/vocab";
 import { localMinute } from "../snooze";
+import { EVENT_PROOF } from "../triggers/types";
 import {
     type ItemRow,
     rowToItem,
@@ -266,6 +267,8 @@ export interface ListFilter {
     waitingSinceBefore?: string;
     /** Closed at or after this time (ISO). */
     closedSince?: string;
+    /** Done, and an outside event ended it (`endedByEventAt`); `since`: at or after that time (ISO). */
+    endedByEvent?: { since?: string };
     ids?: string[];
     workerSession?: string;
     /** "owner": the last worker was an owner, at any surface. It is what "me" means for an owner, who has no session. */
@@ -310,6 +313,21 @@ const READY_SQL = `(items.state IN ('open', 'reopened')
             SELECT m.to_id FROM refs m JOIN below ON m.from_id = below.id WHERE m.kind = 'member'
         )
         SELECT 1 FROM below JOIN items d ON d.id = below.id WHERE d.id <> items.id AND d.state IN (${OPEN_SQL})))`;
+
+/**
+ * `endedByEventAt` of the read side as a condition, so a limit counts only such items: the newest finish that has a
+ * proof is a connector's, and its proof, as last edited, is an event's.
+ */
+const EVENT_ENDED_SQL = `EXISTS (SELECT 1 FROM changes f WHERE f.seq = (
+        SELECT m.seq FROM changes m WHERE m.item = items.id AND m.kind = 'moved'
+        AND json_extract(m.payload, '$.to') IN ('done', 'fixed') AND json_type(m.payload, '$.proof.text') = 'text'
+        ORDER BY m.seq DESC LIMIT 1)
+    AND json_extract(f.actor, '$.kind') = 'connector'
+    AND instr(COALESCE((SELECT json_extract(e.payload, '$.text') FROM changes e
+            WHERE e.item = items.id AND e.kind = 'proof-edited' AND json_extract(e.payload, '$.finish') = f.seq
+            AND json_type(e.payload, '$.text') = 'text' ORDER BY e.seq DESC LIMIT 1),
+        json_extract(f.payload, '$.proof.text')), '${EVENT_PROOF}') = 1
+    AND julianday(f.ts) >= julianday(?))`;
 
 /** The local day or minute a snooze ends (fields.waitingFor.until, w_5ijkz4x5). */
 const SNOOZE_UNTIL_SQL = "json_extract(items.fields, '$.waitingFor.until')";
@@ -575,6 +593,11 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
     if (filter.closedSince !== undefined) {
         clauses.push("closed_ts >= ?");
         params.push(filter.closedSince);
+    }
+
+    if (filter.endedByEvent !== undefined) {
+        clauses.push("state = 'done'", EVENT_ENDED_SQL);
+        params.push(filter.endedByEvent.since ?? "0000-01-01T00:00:00Z");
     }
 
     if (filter.workerSession !== undefined) {
