@@ -1,4 +1,5 @@
 /** This Mac's side of a reminder draft: the owner's notes that a model may read, and a subscription model. */
+import { randomUUID } from "node:crypto";
 import { askSubscriptionModel } from "@genesiscz/utils/ai/core/subscription-call";
 import { logger } from "@genesiscz/utils/logger";
 import type { ReminderWriterPort } from "@genesiscz/utils/work/reminder/doors";
@@ -43,13 +44,19 @@ export function reminderWriterPort(): ReminderWriterPort {
                 return { style: null, person: null };
             }
         },
-        async write({ system, prompt }) {
+        async write({ system, prompt, items }) {
             const { object, by } = await askSubscriptionModel({
                 app: "work",
                 system,
                 prompt,
                 schema: z.object({ text: z.string().min(1) }),
                 subscriptionOnly: true,
+                usageTag: {
+                    use: "reminder",
+                    run: randomUUID(),
+                    about: `It wrote a reminder about ${items.length} ${items.length === 1 ? "item" : "items"}.`,
+                    items,
+                },
             });
             return { text: object.text, by };
         },

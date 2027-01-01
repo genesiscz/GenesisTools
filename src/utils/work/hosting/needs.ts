@@ -121,6 +121,7 @@ export const METHOD_NEEDS: Record<WorkMethodName, MethodNeeds> = {
     trigger: member("triggers"),
     untrigger: member("triggers"),
     waits: read(),
+    aiUsage: read("machine"),
     reminderDraft: read(),
     reminderWrite: member("machine"),
     reminded: member(),

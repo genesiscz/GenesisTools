@@ -6,6 +6,7 @@ import { defineApi, defineMethod } from "@genesiscz/utils/api-descriptor";
 import { workTemplatesCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { z } from "zod";
 import { agentsResultSchema, startAgentResultSchema } from "./agents/shapes";
+import { AI_RUN_KINDS, AI_RUN_OUTCOMES, aiUsageResultSchema } from "./ai-usage/shapes";
 import { PAIRING_STATES, SYNCED_FACTS } from "./connectors/types";
 import {
     APPROVAL_LEVELS,
@@ -1330,6 +1331,30 @@ export const workMethods = {
         resultName: `${reply}, data: { path, from, to, file }`,
         effect: "reversible",
         doc: "Set one setting of this Mac in the machine file (~/.genesis-tools/work/config.json): triggers.everyMinutes and triggers.batteryEveryMinutes (5 to 1440 minutes), triggers.onBattery (normal, slow or skip), reminders.due.enabled, reminders.due.hour (0 to 23), reminders.wait.enabled, reminders.wait.afterDays (1 to 365), reminders.calls.hold (a banner waits for the end of a call), week.from and week.to (HH:MM, the working hours), week.days (a JSON array, 1 is Monday), week.defaultHours (an item with no estimate), week.keepFree (percent of each day that stays free), week.calendars (a JSON array of calendar names; none: all). The same writer and bounds as the CLI's config set of machine.<path>; a value out of bounds is refused with CONFIG_REFUSED and nothing is written. machineSet with the reply's from undoes it.",
+    }),
+    aiUsage: defineMethod({
+        name: "aiUsage",
+        params: z.object({
+            since: z.string().min(1).optional().describe("from when: 24h, 7d, today or a day YYYY-MM-DD; default 7d"),
+            until: z.string().min(1).optional().describe("until when, in the same words; default now"),
+            tz: z.string().min(1).optional().describe("the time zone of the days; default that of this Mac"),
+            kind: z
+                .enum(AI_RUN_KINDS)
+                .optional()
+                .describe(
+                    "integration: a model read for it. agent: a coding agent. answer: a text for the owner. tool: the rest"
+                ),
+            source: z.string().min(1).optional().describe("only this one, by its id in sources, e.g. integration:mail"),
+            account: z.string().min(1).optional().describe("only this account, by its id in accounts"),
+            model: z.string().min(1).optional().describe("only this model"),
+            outcome: z.enum(AI_RUN_OUTCOMES).optional().describe("only runs that ended so"),
+            limit: z.number().int().min(1).max(200).optional().describe("how many runs; default 50"),
+            before: z.string().min(1).optional().describe("the next of the last answer: the page after it"),
+        }),
+        result: aiUsageResultSchema,
+        resultName: `${reply}, data: { window, pauses, held, sources, accounts, cells, runs, matching, next, notes }`,
+        effect: "read",
+        doc: "What the AI accounts of this Mac did for the work: the integrations that let a model read, the agents that touched an item, the texts that a model wrote, and the other tools. runs is the log, the newest first, each with its account, model, tokens, price, time, how it ended and the items that came out. cells holds the sums of the whole window by time, source, account and model, whatever the filters say. listUsd is the list price of what a subscription covers, and nobody was charged it; paidUsd is real money. pauses names each integration that stands still, since when, why, and what repairs it; held names one that a run reads now.",
     }),
     waits: defineMethod({
         name: "waits",

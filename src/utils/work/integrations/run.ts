@@ -54,6 +54,8 @@ export interface IntakeReport {
     unnamed: string[];
     problem: string | null;
     fix: Fix | null;
+    /** Another run reads now: when its lock ends by itself. A read that was killed leaves its lock until then. */
+    until?: string;
     /** Nobody named a place, and `problem` says only that. A source that cannot be read says its own problem. */
     nothingNamed?: true;
     /** A dry run: what a real one would file. */
@@ -185,7 +187,8 @@ export async function runIntake(
 
     const started = now();
     const reader = readerOf(reads.ai, config.ai);
-    const { lastRun: last, lastRead, readWith: before, failures, bound: kept } = store.peek(id);
+    const peeked = store.peek(id);
+    const { lastRun: last, lastRead, readWith: before, failures, bound: kept } = peeked;
     const bound = new Map(Object.entries(kept).filter(([name]) => Object.hasOwn(config.scopes, name)));
     // A name with no id could be another place by now: the file was changed by hand, or an older build kept no id.
     const known = Object.entries(config.scopes).filter(([name]) => reads.idsOf === null || bound.has(name));
@@ -198,13 +201,20 @@ export async function runIntake(
     const wait = (reads.everyMinutes - INTAKE_TICK_MINUTES / 2) * 60_000;
 
     if (!options.force && !dryRun && !atOnce && last !== null && started.getTime() - last.getTime() < wait) {
-        return { ...report, outcome: "not-due" };
+        // It waits for its time, and the owner still hears that the last run stood still.
+        const stands = peeked.outcome === "blocked" || peeked.outcome === "failed";
+        return {
+            ...report,
+            outcome: "not-due",
+            ...(stands ? { problem: peeked.problem, fix: store.stop(id)?.fix ?? null } : {}),
+        };
     }
 
     const row = dryRun ? store.peek(id) : store.take(id, { owner, now: started, since: options.since });
 
     if (row === null) {
-        return { ...report, outcome: "busy" };
+        const until = store.heldUntil(id, started);
+        return { ...report, outcome: "busy", ...(until === null ? {} : { until }) };
     }
 
     const since = options.since ?? row.since;
@@ -388,11 +398,12 @@ export async function runIntake(
     const open = asked ?? (options.force || answered ? null : askedAt);
 
     if (!dryRun) {
-        const { outcome, problem, read, made, known, counts, unnamed } = report;
+        const { outcome, problem, fix, read, made, known, counts, unnamed } = report;
         store.end(id, owner, {
             started,
             outcome,
             problem,
+            fix,
             read:
                 read === 0
                     ? null

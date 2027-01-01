@@ -56,6 +56,7 @@ export interface WorkCallRecord {
 export const WORK_READ_NAMES = [
     "about",
     "agents",
+    "aiUsage",
     "changes",
     "config",
     "connectorCheck",

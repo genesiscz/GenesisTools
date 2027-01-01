@@ -22,6 +22,8 @@ import {
 import { t3ThreadTitles } from "@genesiscz/utils/t3code/session-thread";
 import { agents, startAgent } from "./agents/doors";
 import type { AgentsResult, StartAgentResult } from "./agents/shapes";
+import { aiUsage } from "./ai-usage/doors";
+import type { AiUsageResult } from "./ai-usage/shapes";
 import { type WorkMethodName, type WorkParams, workMethods } from "./api";
 import { dropAttachment, isStoredAttachment } from "./attachments";
 import { type ChangesResult, changesFeed } from "./changes";
@@ -327,6 +329,7 @@ export interface WorkResults {
     trigger: WriteData;
     untrigger: WriteData;
     waits: PersonWaits[];
+    aiUsage: AiUsageResult;
     reminderDraft: ReminderDraftResult;
     reminderWrite: ReminderWriteResult;
     reminded: WriteData;
@@ -2673,6 +2676,8 @@ export const workHandlers: WorkHandlers = {
         });
         return okReply("triggersRun", { ...report, reminded }, { dryRun });
     },
+
+    aiUsage: (p, session) => aiUsage(p, { ctx: callContext(session), now: new Date(nowOf(session)) }),
 
     async waits(p, session) {
         const days = p.days ?? reminderSettingsOf(session).wait.afterDays;

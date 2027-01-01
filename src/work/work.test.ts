@@ -352,6 +352,7 @@ describe("doors", () => {
             "work_about",
             // Who can start on an item, and what was started: a read and so its own tool.
             "work_agents",
+            "work_aiUsage",
             "work_changes",
             "work_config",
             "work_connectorCheck",

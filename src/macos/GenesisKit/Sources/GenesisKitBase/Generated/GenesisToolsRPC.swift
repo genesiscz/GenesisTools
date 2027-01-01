@@ -39263,9 +39263,10 @@ public struct WorkIntakeRunResultOption0ValueDataReportsItem: Codable, Sendable 
     public var `unnamed`: [String]
     public var `problem`: String?
     public var `fix`: WorkIntakeRunResultOption0ValueDataReportsItemFix?
+    public var `until`: String?
     public var `nothingNamed`: WorkIntakeRunResultOption0ValueDataReportsItemNothingNamed?
     public var `preview`: [WorkIntakeRunResultOption0ValueDataReportsItemPreviewItem]
-    public init(`integration`: String, `outcome`: WorkIntakeRunResultOption0ValueDataReportsItemOutcome, `read`: Double, `made`: Double, `known`: Double, `counts`: [String: Double], `unnamed`: [String], `problem`: String? = nil, `fix`: WorkIntakeRunResultOption0ValueDataReportsItemFix? = nil, `nothingNamed`: WorkIntakeRunResultOption0ValueDataReportsItemNothingNamed? = nil, `preview`: [WorkIntakeRunResultOption0ValueDataReportsItemPreviewItem]) {
+    public init(`integration`: String, `outcome`: WorkIntakeRunResultOption0ValueDataReportsItemOutcome, `read`: Double, `made`: Double, `known`: Double, `counts`: [String: Double], `unnamed`: [String], `problem`: String? = nil, `fix`: WorkIntakeRunResultOption0ValueDataReportsItemFix? = nil, `until`: String? = nil, `nothingNamed`: WorkIntakeRunResultOption0ValueDataReportsItemNothingNamed? = nil, `preview`: [WorkIntakeRunResultOption0ValueDataReportsItemPreviewItem]) {
         self.`integration` = `integration`
         self.`outcome` = `outcome`
         self.`read` = `read`
@@ -39275,10 +39276,11 @@ public struct WorkIntakeRunResultOption0ValueDataReportsItem: Codable, Sendable 
         self.`unnamed` = `unnamed`
         self.`problem` = `problem`
         self.`fix` = `fix`
+        self.`until` = `until`
         self.`nothingNamed` = `nothingNamed`
         self.`preview` = `preview`
     }
-    private enum CodingKeys: String, CodingKey { case `integration`; case `outcome`; case `read`; case `made`; case `known`; case `counts`; case `unnamed`; case `problem`; case `fix`; case `nothingNamed`; case `preview` }
+    private enum CodingKeys: String, CodingKey { case `integration`; case `outcome`; case `read`; case `made`; case `known`; case `counts`; case `unnamed`; case `problem`; case `fix`; case `until`; case `nothingNamed`; case `preview` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`integration` = try box.decode(String.self, forKey: .`integration`)
@@ -39290,6 +39292,7 @@ public struct WorkIntakeRunResultOption0ValueDataReportsItem: Codable, Sendable 
         self.`unnamed` = try box.decode([String].self, forKey: .`unnamed`)
         self.`problem` = try box.decode(String?.self, forKey: .`problem`)
         self.`fix` = try box.decode(WorkIntakeRunResultOption0ValueDataReportsItemFix?.self, forKey: .`fix`)
+        self.`until` = try box.decodeIfPresent(String.self, forKey: .`until`)
         self.`nothingNamed` = try box.decodeIfPresent(WorkIntakeRunResultOption0ValueDataReportsItemNothingNamed.self, forKey: .`nothingNamed`)
         self.`preview` = try box.decode([WorkIntakeRunResultOption0ValueDataReportsItemPreviewItem].self, forKey: .`preview`)
     }
@@ -39304,6 +39307,7 @@ public struct WorkIntakeRunResultOption0ValueDataReportsItem: Codable, Sendable 
         try box.encode(`unnamed`, forKey: .`unnamed`)
         try box.encode(`problem`, forKey: .`problem`)
         try box.encode(`fix`, forKey: .`fix`)
+        try box.encodeIfPresent(`until`, forKey: .`until`)
         try box.encodeIfPresent(`nothingNamed`, forKey: .`nothingNamed`)
         try box.encode(`preview`, forKey: .`preview`)
     }
@@ -44498,6 +44502,983 @@ public enum WorkMachineSetResult: Codable, Sendable {
         if let value = try? WorkMachineSetResultOption0(from: decoder) { self = .option0(value); return }
         if let value = try? WorkMachineSetResultOption1(from: decoder) { self = .option1(value); return }
         throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No WorkMachineSetResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public enum WorkAiUsageParamsKind: String, Codable, Sendable {
+    case value0 = "integration"
+    case value1 = "agent"
+    case value2 = "answer"
+    case value3 = "tool"
+}
+
+public enum WorkAiUsageParamsOutcome: String, Codable, Sendable {
+    case value0 = "done"
+    case value1 = "running"
+    case value2 = "failed"
+    case value3 = "waits"
+}
+
+public struct WorkAiUsageParamsCall: Codable, Sendable {
+    public var `request`: String?
+    public var `dryRun`: Bool?
+    public var `ownerSaid`: String?
+    public var `override`: String?
+    public var `project`: String?
+    public init(`request`: String? = nil, `dryRun`: Bool? = nil, `ownerSaid`: String? = nil, `override`: String? = nil, `project`: String? = nil) {
+        self.`request` = `request`
+        self.`dryRun` = `dryRun`
+        self.`ownerSaid` = `ownerSaid`
+        self.`override` = `override`
+        self.`project` = `project`
+    }
+    private enum CodingKeys: String, CodingKey { case `request`; case `dryRun`; case `ownerSaid`; case `override`; case `project` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`request` = try box.decodeIfPresent(String.self, forKey: .`request`)
+        self.`dryRun` = try box.decodeIfPresent(Bool.self, forKey: .`dryRun`)
+        self.`ownerSaid` = try box.decodeIfPresent(String.self, forKey: .`ownerSaid`)
+        self.`override` = try box.decodeIfPresent(String.self, forKey: .`override`)
+        self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`request`, forKey: .`request`)
+        try box.encodeIfPresent(`dryRun`, forKey: .`dryRun`)
+        try box.encodeIfPresent(`ownerSaid`, forKey: .`ownerSaid`)
+        try box.encodeIfPresent(`override`, forKey: .`override`)
+        try box.encodeIfPresent(`project`, forKey: .`project`)
+    }
+}
+
+public struct WorkAiUsageParams: Codable, Sendable {
+    public var `since`: String?
+    public var `until`: String?
+    public var `tz`: String?
+    public var `kind`: WorkAiUsageParamsKind?
+    public var `source`: String?
+    public var `account`: String?
+    public var `model`: String?
+    public var `outcome`: WorkAiUsageParamsOutcome?
+    public var `limit`: Int?
+    public var `before`: String?
+    public var `call`: WorkAiUsageParamsCall?
+    public init(`since`: String? = nil, `until`: String? = nil, `tz`: String? = nil, `kind`: WorkAiUsageParamsKind? = nil, `source`: String? = nil, `account`: String? = nil, `model`: String? = nil, `outcome`: WorkAiUsageParamsOutcome? = nil, `limit`: Int? = nil, `before`: String? = nil, `call`: WorkAiUsageParamsCall? = nil) {
+        self.`since` = `since`
+        self.`until` = `until`
+        self.`tz` = `tz`
+        self.`kind` = `kind`
+        self.`source` = `source`
+        self.`account` = `account`
+        self.`model` = `model`
+        self.`outcome` = `outcome`
+        self.`limit` = `limit`
+        self.`before` = `before`
+        self.`call` = `call`
+    }
+    private enum CodingKeys: String, CodingKey { case `since`; case `until`; case `tz`; case `kind`; case `source`; case `account`; case `model`; case `outcome`; case `limit`; case `before`; case `call` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`since` = try box.decodeIfPresent(String.self, forKey: .`since`)
+        self.`until` = try box.decodeIfPresent(String.self, forKey: .`until`)
+        self.`tz` = try box.decodeIfPresent(String.self, forKey: .`tz`)
+        self.`kind` = try box.decodeIfPresent(WorkAiUsageParamsKind.self, forKey: .`kind`)
+        self.`source` = try box.decodeIfPresent(String.self, forKey: .`source`)
+        self.`account` = try box.decodeIfPresent(String.self, forKey: .`account`)
+        self.`model` = try box.decodeIfPresent(String.self, forKey: .`model`)
+        self.`outcome` = try box.decodeIfPresent(WorkAiUsageParamsOutcome.self, forKey: .`outcome`)
+        self.`limit` = try box.decodeIfPresent(Int.self, forKey: .`limit`)
+        self.`before` = try box.decodeIfPresent(String.self, forKey: .`before`)
+        self.`call` = try box.decodeIfPresent(WorkAiUsageParamsCall.self, forKey: .`call`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`since`, forKey: .`since`)
+        try box.encodeIfPresent(`until`, forKey: .`until`)
+        try box.encodeIfPresent(`tz`, forKey: .`tz`)
+        try box.encodeIfPresent(`kind`, forKey: .`kind`)
+        try box.encodeIfPresent(`source`, forKey: .`source`)
+        try box.encodeIfPresent(`account`, forKey: .`account`)
+        try box.encodeIfPresent(`model`, forKey: .`model`)
+        try box.encodeIfPresent(`outcome`, forKey: .`outcome`)
+        try box.encodeIfPresent(`limit`, forKey: .`limit`)
+        try box.encodeIfPresent(`before`, forKey: .`before`)
+        try box.encodeIfPresent(`call`, forKey: .`call`)
+    }
+}
+
+public enum WorkAiUsageResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public enum WorkAiUsageResultOption0ValueV: Double, Codable, Sendable { case value0 = 1 }
+
+public enum WorkAiUsageResultOption0ValueDataWindowGrain: String, Codable, Sendable {
+    case value0 = "hour"
+    case value1 = "day"
+    case value2 = "week"
+}
+
+public struct WorkAiUsageResultOption0ValueDataWindow: Codable, Sendable {
+    public var `from`: String
+    public var `to`: String
+    public var `tz`: String
+    public var `label`: String
+    public var `grain`: WorkAiUsageResultOption0ValueDataWindowGrain
+    public var `buckets`: [String]
+    public init(`from`: String, `to`: String, `tz`: String, `label`: String, `grain`: WorkAiUsageResultOption0ValueDataWindowGrain, `buckets`: [String]) {
+        self.`from` = `from`
+        self.`to` = `to`
+        self.`tz` = `tz`
+        self.`label` = `label`
+        self.`grain` = `grain`
+        self.`buckets` = `buckets`
+    }
+    private enum CodingKeys: String, CodingKey { case `from`; case `to`; case `tz`; case `label`; case `grain`; case `buckets` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`from` = try box.decode(String.self, forKey: .`from`)
+        self.`to` = try box.decode(String.self, forKey: .`to`)
+        self.`tz` = try box.decode(String.self, forKey: .`tz`)
+        self.`label` = try box.decode(String.self, forKey: .`label`)
+        self.`grain` = try box.decode(WorkAiUsageResultOption0ValueDataWindowGrain.self, forKey: .`grain`)
+        self.`buckets` = try box.decode([String].self, forKey: .`buckets`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`from`, forKey: .`from`)
+        try box.encode(`to`, forKey: .`to`)
+        try box.encode(`tz`, forKey: .`tz`)
+        try box.encode(`label`, forKey: .`label`)
+        try box.encode(`grain`, forKey: .`grain`)
+        try box.encode(`buckets`, forKey: .`buckets`)
+    }
+}
+
+public enum WorkAiUsageResultOption0ValueDataPausesItemOutcome: String, Codable, Sendable {
+    case value0 = "blocked"
+    case value1 = "failed"
+}
+
+public struct WorkAiUsageResultOption0ValueDataPausesItemFix: Codable, Sendable {
+    public var `sentence`: String
+    public var `command`: String
+    public var `reads`: Bool
+    public init(`sentence`: String, `command`: String, `reads`: Bool) {
+        self.`sentence` = `sentence`
+        self.`command` = `command`
+        self.`reads` = `reads`
+    }
+    private enum CodingKeys: String, CodingKey { case `sentence`; case `command`; case `reads` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`reads` = try box.decode(Bool.self, forKey: .`reads`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`sentence`, forKey: .`sentence`)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`reads`, forKey: .`reads`)
+    }
+}
+
+public struct WorkAiUsageResultOption0ValueDataPausesItem: Codable, Sendable {
+    public var `integration`: String
+    public var `label`: String
+    public var `outcome`: WorkAiUsageResultOption0ValueDataPausesItemOutcome
+    public var `since`: String
+    public var `lastRead`: String?
+    public var `why`: String
+    public var `fix`: WorkAiUsageResultOption0ValueDataPausesItemFix
+    public init(`integration`: String, `label`: String, `outcome`: WorkAiUsageResultOption0ValueDataPausesItemOutcome, `since`: String, `lastRead`: String? = nil, `why`: String, `fix`: WorkAiUsageResultOption0ValueDataPausesItemFix) {
+        self.`integration` = `integration`
+        self.`label` = `label`
+        self.`outcome` = `outcome`
+        self.`since` = `since`
+        self.`lastRead` = `lastRead`
+        self.`why` = `why`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `integration`; case `label`; case `outcome`; case `since`; case `lastRead`; case `why`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`integration` = try box.decode(String.self, forKey: .`integration`)
+        self.`label` = try box.decode(String.self, forKey: .`label`)
+        self.`outcome` = try box.decode(WorkAiUsageResultOption0ValueDataPausesItemOutcome.self, forKey: .`outcome`)
+        self.`since` = try box.decode(String.self, forKey: .`since`)
+        self.`lastRead` = try box.decode(String?.self, forKey: .`lastRead`)
+        self.`why` = try box.decode(String.self, forKey: .`why`)
+        self.`fix` = try box.decode(WorkAiUsageResultOption0ValueDataPausesItemFix.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`integration`, forKey: .`integration`)
+        try box.encode(`label`, forKey: .`label`)
+        try box.encode(`outcome`, forKey: .`outcome`)
+        try box.encode(`since`, forKey: .`since`)
+        try box.encode(`lastRead`, forKey: .`lastRead`)
+        try box.encode(`why`, forKey: .`why`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct WorkAiUsageResultOption0ValueDataHeldItem: Codable, Sendable {
+    public var `integration`: String
+    public var `label`: String
+    public var `until`: String
+    public init(`integration`: String, `label`: String, `until`: String) {
+        self.`integration` = `integration`
+        self.`label` = `label`
+        self.`until` = `until`
+    }
+    private enum CodingKeys: String, CodingKey { case `integration`; case `label`; case `until` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`integration` = try box.decode(String.self, forKey: .`integration`)
+        self.`label` = try box.decode(String.self, forKey: .`label`)
+        self.`until` = try box.decode(String.self, forKey: .`until`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`integration`, forKey: .`integration`)
+        try box.encode(`label`, forKey: .`label`)
+        try box.encode(`until`, forKey: .`until`)
+    }
+}
+
+public enum WorkAiUsageResultOption0ValueDataSourcesItemKind: String, Codable, Sendable {
+    case value0 = "integration"
+    case value1 = "agent"
+    case value2 = "answer"
+    case value3 = "tool"
+}
+
+public struct WorkAiUsageResultOption0ValueDataSourcesItem: Codable, Sendable {
+    public var `id`: String
+    public var `kind`: WorkAiUsageResultOption0ValueDataSourcesItemKind
+    public var `title`: String
+    public init(`id`: String, `kind`: WorkAiUsageResultOption0ValueDataSourcesItemKind, `title`: String) {
+        self.`id` = `id`
+        self.`kind` = `kind`
+        self.`title` = `title`
+    }
+    private enum CodingKeys: String, CodingKey { case `id`; case `kind`; case `title` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+        self.`kind` = try box.decode(WorkAiUsageResultOption0ValueDataSourcesItemKind.self, forKey: .`kind`)
+        self.`title` = try box.decode(String.self, forKey: .`title`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`kind`, forKey: .`kind`)
+        try box.encode(`title`, forKey: .`title`)
+    }
+}
+
+public enum WorkAiUsageResultOption0ValueDataAccountsItemCosts: String, Codable, Sendable {
+    case value0 = "plan"
+    case value1 = "money"
+    case value2 = "unknown"
+}
+
+public struct WorkAiUsageResultOption0ValueDataAccountsItem: Codable, Sendable {
+    public var `id`: String
+    public var `name`: String
+    public var `provider`: String
+    public var `costs`: WorkAiUsageResultOption0ValueDataAccountsItemCosts
+    public init(`id`: String, `name`: String, `provider`: String, `costs`: WorkAiUsageResultOption0ValueDataAccountsItemCosts) {
+        self.`id` = `id`
+        self.`name` = `name`
+        self.`provider` = `provider`
+        self.`costs` = `costs`
+    }
+    private enum CodingKeys: String, CodingKey { case `id`; case `name`; case `provider`; case `costs` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+        self.`name` = try box.decode(String.self, forKey: .`name`)
+        self.`provider` = try box.decode(String.self, forKey: .`provider`)
+        self.`costs` = try box.decode(WorkAiUsageResultOption0ValueDataAccountsItemCosts.self, forKey: .`costs`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`name`, forKey: .`name`)
+        try box.encode(`provider`, forKey: .`provider`)
+        try box.encode(`costs`, forKey: .`costs`)
+    }
+}
+
+public struct WorkAiUsageResultOption0ValueDataCellsItemTokens: Codable, Sendable {
+    public var `input`: Double
+    public var `output`: Double
+    public var `cacheRead`: Double
+    public var `cacheWrite`: Double
+    public init(`input`: Double, `output`: Double, `cacheRead`: Double, `cacheWrite`: Double) {
+        self.`input` = `input`
+        self.`output` = `output`
+        self.`cacheRead` = `cacheRead`
+        self.`cacheWrite` = `cacheWrite`
+    }
+    private enum CodingKeys: String, CodingKey { case `input`; case `output`; case `cacheRead`; case `cacheWrite` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`input` = try box.decode(Double.self, forKey: .`input`)
+        self.`output` = try box.decode(Double.self, forKey: .`output`)
+        self.`cacheRead` = try box.decode(Double.self, forKey: .`cacheRead`)
+        self.`cacheWrite` = try box.decode(Double.self, forKey: .`cacheWrite`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`input`, forKey: .`input`)
+        try box.encode(`output`, forKey: .`output`)
+        try box.encode(`cacheRead`, forKey: .`cacheRead`)
+        try box.encode(`cacheWrite`, forKey: .`cacheWrite`)
+    }
+}
+
+public struct WorkAiUsageResultOption0ValueDataCellsItem: Codable, Sendable {
+    public var `calls`: Int
+    public var `failed`: Int
+    public var `tokens`: WorkAiUsageResultOption0ValueDataCellsItemTokens
+    public var `listUsd`: Double
+    public var `paidUsd`: Double
+    public var `unpriced`: Int
+    public var `ms`: Double
+    public var `timed`: Int
+    public var `t`: String
+    public var `source`: String
+    public var `account`: String
+    public var `model`: String
+    public var `runs`: Int
+    public init(`calls`: Int, `failed`: Int, `tokens`: WorkAiUsageResultOption0ValueDataCellsItemTokens, `listUsd`: Double, `paidUsd`: Double, `unpriced`: Int, `ms`: Double, `timed`: Int, `t`: String, `source`: String, `account`: String, `model`: String, `runs`: Int) {
+        self.`calls` = `calls`
+        self.`failed` = `failed`
+        self.`tokens` = `tokens`
+        self.`listUsd` = `listUsd`
+        self.`paidUsd` = `paidUsd`
+        self.`unpriced` = `unpriced`
+        self.`ms` = `ms`
+        self.`timed` = `timed`
+        self.`t` = `t`
+        self.`source` = `source`
+        self.`account` = `account`
+        self.`model` = `model`
+        self.`runs` = `runs`
+    }
+    private enum CodingKeys: String, CodingKey { case `calls`; case `failed`; case `tokens`; case `listUsd`; case `paidUsd`; case `unpriced`; case `ms`; case `timed`; case `t`; case `source`; case `account`; case `model`; case `runs` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`calls` = try box.decode(Int.self, forKey: .`calls`)
+        self.`failed` = try box.decode(Int.self, forKey: .`failed`)
+        self.`tokens` = try box.decode(WorkAiUsageResultOption0ValueDataCellsItemTokens.self, forKey: .`tokens`)
+        self.`listUsd` = try box.decode(Double.self, forKey: .`listUsd`)
+        self.`paidUsd` = try box.decode(Double.self, forKey: .`paidUsd`)
+        self.`unpriced` = try box.decode(Int.self, forKey: .`unpriced`)
+        self.`ms` = try box.decode(Double.self, forKey: .`ms`)
+        self.`timed` = try box.decode(Int.self, forKey: .`timed`)
+        self.`t` = try box.decode(String.self, forKey: .`t`)
+        self.`source` = try box.decode(String.self, forKey: .`source`)
+        self.`account` = try box.decode(String.self, forKey: .`account`)
+        self.`model` = try box.decode(String.self, forKey: .`model`)
+        self.`runs` = try box.decode(Int.self, forKey: .`runs`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`calls`, forKey: .`calls`)
+        try box.encode(`failed`, forKey: .`failed`)
+        try box.encode(`tokens`, forKey: .`tokens`)
+        try box.encode(`listUsd`, forKey: .`listUsd`)
+        try box.encode(`paidUsd`, forKey: .`paidUsd`)
+        try box.encode(`unpriced`, forKey: .`unpriced`)
+        try box.encode(`ms`, forKey: .`ms`)
+        try box.encode(`timed`, forKey: .`timed`)
+        try box.encode(`t`, forKey: .`t`)
+        try box.encode(`source`, forKey: .`source`)
+        try box.encode(`account`, forKey: .`account`)
+        try box.encode(`model`, forKey: .`model`)
+        try box.encode(`runs`, forKey: .`runs`)
+    }
+}
+
+public struct WorkAiUsageResultOption0ValueDataRunsItemTokens: Codable, Sendable {
+    public var `input`: Double
+    public var `output`: Double
+    public var `cacheRead`: Double
+    public var `cacheWrite`: Double
+    public init(`input`: Double, `output`: Double, `cacheRead`: Double, `cacheWrite`: Double) {
+        self.`input` = `input`
+        self.`output` = `output`
+        self.`cacheRead` = `cacheRead`
+        self.`cacheWrite` = `cacheWrite`
+    }
+    private enum CodingKeys: String, CodingKey { case `input`; case `output`; case `cacheRead`; case `cacheWrite` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`input` = try box.decode(Double.self, forKey: .`input`)
+        self.`output` = try box.decode(Double.self, forKey: .`output`)
+        self.`cacheRead` = try box.decode(Double.self, forKey: .`cacheRead`)
+        self.`cacheWrite` = try box.decode(Double.self, forKey: .`cacheWrite`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`input`, forKey: .`input`)
+        try box.encode(`output`, forKey: .`output`)
+        try box.encode(`cacheRead`, forKey: .`cacheRead`)
+        try box.encode(`cacheWrite`, forKey: .`cacheWrite`)
+    }
+}
+
+public enum WorkAiUsageResultOption0ValueDataRunsItemOutcome: String, Codable, Sendable {
+    case value0 = "done"
+    case value1 = "running"
+    case value2 = "failed"
+    case value3 = "waits"
+}
+
+public enum WorkAiUsageResultOption0ValueDataRunsItemItemsItemUnaccepted: Codable, Sendable {
+    case value0
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(Bool.self)
+        guard value == true else { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Expected true")) }
+        self = .value0
+    }
+    public func encode(to encoder: Encoder) throws { var box = encoder.singleValueContainer(); try box.encode(true) }
+}
+
+public struct WorkAiUsageResultOption0ValueDataRunsItemItemsItem: Codable, Sendable {
+    public var `id`: String
+    public var `title`: String
+    public var `project`: String
+    public var `state`: String
+    public var `unaccepted`: WorkAiUsageResultOption0ValueDataRunsItemItemsItemUnaccepted?
+    public init(`id`: String, `title`: String, `project`: String, `state`: String, `unaccepted`: WorkAiUsageResultOption0ValueDataRunsItemItemsItemUnaccepted? = nil) {
+        self.`id` = `id`
+        self.`title` = `title`
+        self.`project` = `project`
+        self.`state` = `state`
+        self.`unaccepted` = `unaccepted`
+    }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `project`; case `state`; case `unaccepted` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+        self.`title` = try box.decode(String.self, forKey: .`title`)
+        self.`project` = try box.decode(String.self, forKey: .`project`)
+        self.`state` = try box.decode(String.self, forKey: .`state`)
+        self.`unaccepted` = try box.decodeIfPresent(WorkAiUsageResultOption0ValueDataRunsItemItemsItemUnaccepted.self, forKey: .`unaccepted`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`title`, forKey: .`title`)
+        try box.encode(`project`, forKey: .`project`)
+        try box.encode(`state`, forKey: .`state`)
+        try box.encodeIfPresent(`unaccepted`, forKey: .`unaccepted`)
+    }
+}
+
+public struct WorkAiUsageResultOption0ValueDataRunsItemSession: Codable, Sendable {
+    public var `id`: String
+    public var `harness`: String
+    public var `title`: String?
+    public init(`id`: String, `harness`: String, `title`: String? = nil) {
+        self.`id` = `id`
+        self.`harness` = `harness`
+        self.`title` = `title`
+    }
+    private enum CodingKeys: String, CodingKey { case `id`; case `harness`; case `title` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+        self.`harness` = try box.decode(String.self, forKey: .`harness`)
+        self.`title` = try box.decode(String?.self, forKey: .`title`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`harness`, forKey: .`harness`)
+        try box.encode(`title`, forKey: .`title`)
+    }
+}
+
+public struct WorkAiUsageResultOption0ValueDataRunsItem: Codable, Sendable {
+    public var `calls`: Int
+    public var `failed`: Int
+    public var `tokens`: WorkAiUsageResultOption0ValueDataRunsItemTokens
+    public var `listUsd`: Double
+    public var `paidUsd`: Double
+    public var `unpriced`: Int
+    public var `ms`: Double
+    public var `timed`: Int
+    public var `id`: String
+    public var `at`: String
+    public var `endedAt`: String
+    public var `source`: String
+    public var `about`: String
+    public var `accounts`: [String]
+    public var `models`: [String]
+    public var `outcome`: WorkAiUsageResultOption0ValueDataRunsItemOutcome
+    public var `why`: String?
+    public var `items`: [WorkAiUsageResultOption0ValueDataRunsItemItemsItem]
+    public var `itemCount`: Int
+    public var `session`: WorkAiUsageResultOption0ValueDataRunsItemSession?
+    public init(`calls`: Int, `failed`: Int, `tokens`: WorkAiUsageResultOption0ValueDataRunsItemTokens, `listUsd`: Double, `paidUsd`: Double, `unpriced`: Int, `ms`: Double, `timed`: Int, `id`: String, `at`: String, `endedAt`: String, `source`: String, `about`: String, `accounts`: [String], `models`: [String], `outcome`: WorkAiUsageResultOption0ValueDataRunsItemOutcome, `why`: String? = nil, `items`: [WorkAiUsageResultOption0ValueDataRunsItemItemsItem], `itemCount`: Int, `session`: WorkAiUsageResultOption0ValueDataRunsItemSession? = nil) {
+        self.`calls` = `calls`
+        self.`failed` = `failed`
+        self.`tokens` = `tokens`
+        self.`listUsd` = `listUsd`
+        self.`paidUsd` = `paidUsd`
+        self.`unpriced` = `unpriced`
+        self.`ms` = `ms`
+        self.`timed` = `timed`
+        self.`id` = `id`
+        self.`at` = `at`
+        self.`endedAt` = `endedAt`
+        self.`source` = `source`
+        self.`about` = `about`
+        self.`accounts` = `accounts`
+        self.`models` = `models`
+        self.`outcome` = `outcome`
+        self.`why` = `why`
+        self.`items` = `items`
+        self.`itemCount` = `itemCount`
+        self.`session` = `session`
+    }
+    private enum CodingKeys: String, CodingKey { case `calls`; case `failed`; case `tokens`; case `listUsd`; case `paidUsd`; case `unpriced`; case `ms`; case `timed`; case `id`; case `at`; case `endedAt`; case `source`; case `about`; case `accounts`; case `models`; case `outcome`; case `why`; case `items`; case `itemCount`; case `session` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`calls` = try box.decode(Int.self, forKey: .`calls`)
+        self.`failed` = try box.decode(Int.self, forKey: .`failed`)
+        self.`tokens` = try box.decode(WorkAiUsageResultOption0ValueDataRunsItemTokens.self, forKey: .`tokens`)
+        self.`listUsd` = try box.decode(Double.self, forKey: .`listUsd`)
+        self.`paidUsd` = try box.decode(Double.self, forKey: .`paidUsd`)
+        self.`unpriced` = try box.decode(Int.self, forKey: .`unpriced`)
+        self.`ms` = try box.decode(Double.self, forKey: .`ms`)
+        self.`timed` = try box.decode(Int.self, forKey: .`timed`)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+        self.`at` = try box.decode(String.self, forKey: .`at`)
+        self.`endedAt` = try box.decode(String.self, forKey: .`endedAt`)
+        self.`source` = try box.decode(String.self, forKey: .`source`)
+        self.`about` = try box.decode(String.self, forKey: .`about`)
+        self.`accounts` = try box.decode([String].self, forKey: .`accounts`)
+        self.`models` = try box.decode([String].self, forKey: .`models`)
+        self.`outcome` = try box.decode(WorkAiUsageResultOption0ValueDataRunsItemOutcome.self, forKey: .`outcome`)
+        self.`why` = try box.decode(String?.self, forKey: .`why`)
+        self.`items` = try box.decode([WorkAiUsageResultOption0ValueDataRunsItemItemsItem].self, forKey: .`items`)
+        self.`itemCount` = try box.decode(Int.self, forKey: .`itemCount`)
+        self.`session` = try box.decode(WorkAiUsageResultOption0ValueDataRunsItemSession?.self, forKey: .`session`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`calls`, forKey: .`calls`)
+        try box.encode(`failed`, forKey: .`failed`)
+        try box.encode(`tokens`, forKey: .`tokens`)
+        try box.encode(`listUsd`, forKey: .`listUsd`)
+        try box.encode(`paidUsd`, forKey: .`paidUsd`)
+        try box.encode(`unpriced`, forKey: .`unpriced`)
+        try box.encode(`ms`, forKey: .`ms`)
+        try box.encode(`timed`, forKey: .`timed`)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`at`, forKey: .`at`)
+        try box.encode(`endedAt`, forKey: .`endedAt`)
+        try box.encode(`source`, forKey: .`source`)
+        try box.encode(`about`, forKey: .`about`)
+        try box.encode(`accounts`, forKey: .`accounts`)
+        try box.encode(`models`, forKey: .`models`)
+        try box.encode(`outcome`, forKey: .`outcome`)
+        try box.encode(`why`, forKey: .`why`)
+        try box.encode(`items`, forKey: .`items`)
+        try box.encode(`itemCount`, forKey: .`itemCount`)
+        try box.encode(`session`, forKey: .`session`)
+    }
+}
+
+public struct WorkAiUsageResultOption0ValueData: Codable, Sendable {
+    public var `window`: WorkAiUsageResultOption0ValueDataWindow
+    public var `pauses`: [WorkAiUsageResultOption0ValueDataPausesItem]
+    public var `held`: [WorkAiUsageResultOption0ValueDataHeldItem]
+    public var `sources`: [WorkAiUsageResultOption0ValueDataSourcesItem]
+    public var `accounts`: [WorkAiUsageResultOption0ValueDataAccountsItem]
+    public var `cells`: [WorkAiUsageResultOption0ValueDataCellsItem]
+    public var `runs`: [WorkAiUsageResultOption0ValueDataRunsItem]
+    public var `matching`: Int
+    public var `next`: String?
+    public var `notes`: [String]
+    public init(`window`: WorkAiUsageResultOption0ValueDataWindow, `pauses`: [WorkAiUsageResultOption0ValueDataPausesItem], `held`: [WorkAiUsageResultOption0ValueDataHeldItem], `sources`: [WorkAiUsageResultOption0ValueDataSourcesItem], `accounts`: [WorkAiUsageResultOption0ValueDataAccountsItem], `cells`: [WorkAiUsageResultOption0ValueDataCellsItem], `runs`: [WorkAiUsageResultOption0ValueDataRunsItem], `matching`: Int, `next`: String? = nil, `notes`: [String]) {
+        self.`window` = `window`
+        self.`pauses` = `pauses`
+        self.`held` = `held`
+        self.`sources` = `sources`
+        self.`accounts` = `accounts`
+        self.`cells` = `cells`
+        self.`runs` = `runs`
+        self.`matching` = `matching`
+        self.`next` = `next`
+        self.`notes` = `notes`
+    }
+    private enum CodingKeys: String, CodingKey { case `window`; case `pauses`; case `held`; case `sources`; case `accounts`; case `cells`; case `runs`; case `matching`; case `next`; case `notes` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`window` = try box.decode(WorkAiUsageResultOption0ValueDataWindow.self, forKey: .`window`)
+        self.`pauses` = try box.decode([WorkAiUsageResultOption0ValueDataPausesItem].self, forKey: .`pauses`)
+        self.`held` = try box.decode([WorkAiUsageResultOption0ValueDataHeldItem].self, forKey: .`held`)
+        self.`sources` = try box.decode([WorkAiUsageResultOption0ValueDataSourcesItem].self, forKey: .`sources`)
+        self.`accounts` = try box.decode([WorkAiUsageResultOption0ValueDataAccountsItem].self, forKey: .`accounts`)
+        self.`cells` = try box.decode([WorkAiUsageResultOption0ValueDataCellsItem].self, forKey: .`cells`)
+        self.`runs` = try box.decode([WorkAiUsageResultOption0ValueDataRunsItem].self, forKey: .`runs`)
+        self.`matching` = try box.decode(Int.self, forKey: .`matching`)
+        self.`next` = try box.decode(String?.self, forKey: .`next`)
+        self.`notes` = try box.decode([String].self, forKey: .`notes`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`window`, forKey: .`window`)
+        try box.encode(`pauses`, forKey: .`pauses`)
+        try box.encode(`held`, forKey: .`held`)
+        try box.encode(`sources`, forKey: .`sources`)
+        try box.encode(`accounts`, forKey: .`accounts`)
+        try box.encode(`cells`, forKey: .`cells`)
+        try box.encode(`runs`, forKey: .`runs`)
+        try box.encode(`matching`, forKey: .`matching`)
+        try box.encode(`next`, forKey: .`next`)
+        try box.encode(`notes`, forKey: .`notes`)
+    }
+}
+
+public enum WorkAiUsageResultOption0ValueDiagnosticsItemSeverity: String, Codable, Sendable {
+    case value0 = "error"
+    case value1 = "warning"
+    case value2 = "info"
+}
+
+public struct WorkAiUsageResultOption0ValueDiagnosticsItem: Codable, Sendable {
+    public var `code`: String
+    public var `severity`: WorkAiUsageResultOption0ValueDiagnosticsItemSeverity
+    public var `message`: String
+    public var `field`: String?
+    public var `data`: GenesisToolsJSON?
+    public init(`code`: String, `severity`: WorkAiUsageResultOption0ValueDiagnosticsItemSeverity, `message`: String, `field`: String? = nil, `data`: GenesisToolsJSON? = nil) {
+        self.`code` = `code`
+        self.`severity` = `severity`
+        self.`message` = `message`
+        self.`field` = `field`
+        self.`data` = `data`
+    }
+    private enum CodingKeys: String, CodingKey { case `code`; case `severity`; case `message`; case `field`; case `data` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`severity` = try box.decode(WorkAiUsageResultOption0ValueDiagnosticsItemSeverity.self, forKey: .`severity`)
+        self.`message` = try box.decode(String.self, forKey: .`message`)
+        self.`field` = try box.decodeIfPresent(String.self, forKey: .`field`)
+        self.`data` = try box.decodeIfPresent(GenesisToolsJSON.self, forKey: .`data`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`severity`, forKey: .`severity`)
+        try box.encode(`message`, forKey: .`message`)
+        try box.encodeIfPresent(`field`, forKey: .`field`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+    }
+}
+
+public struct WorkAiUsageResultOption0ValueNextItemCall: Codable, Sendable {
+    public var `method`: String
+    public var `params`: [String: GenesisToolsJSON]
+    public init(`method`: String, `params`: [String: GenesisToolsJSON]) {
+        self.`method` = `method`
+        self.`params` = `params`
+    }
+    private enum CodingKeys: String, CodingKey { case `method`; case `params` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`method` = try box.decode(String.self, forKey: .`method`)
+        self.`params` = try box.decode([String: GenesisToolsJSON].self, forKey: .`params`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`method`, forKey: .`method`)
+        try box.encode(`params`, forKey: .`params`)
+    }
+}
+
+public struct WorkAiUsageResultOption0ValueNextItem: Codable, Sendable {
+    public var `do`: String
+    public var `call`: WorkAiUsageResultOption0ValueNextItemCall?
+    public var `ask`: String?
+    public init(`do`: String, `call`: WorkAiUsageResultOption0ValueNextItemCall? = nil, `ask`: String? = nil) {
+        self.`do` = `do`
+        self.`call` = `call`
+        self.`ask` = `ask`
+    }
+    private enum CodingKeys: String, CodingKey { case `do`; case `call`; case `ask` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`do` = try box.decode(String.self, forKey: .`do`)
+        self.`call` = try box.decodeIfPresent(WorkAiUsageResultOption0ValueNextItemCall.self, forKey: .`call`)
+        self.`ask` = try box.decodeIfPresent(String.self, forKey: .`ask`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`do`, forKey: .`do`)
+        try box.encodeIfPresent(`call`, forKey: .`call`)
+        try box.encodeIfPresent(`ask`, forKey: .`ask`)
+    }
+}
+
+public enum WorkAiUsageResultOption0ValueDryRun: Codable, Sendable {
+    case value0
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(Bool.self)
+        guard value == true else { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Expected true")) }
+        self = .value0
+    }
+    public func encode(to encoder: Encoder) throws { var box = encoder.singleValueContainer(); try box.encode(true) }
+}
+
+public struct WorkAiUsageResultOption0ValueReceipt: Codable, Sendable {
+    public var `requestId`: String?
+    public var `changes`: [Double]
+    public var `subjects`: [String]?
+    public var `replayed`: Bool
+    public init(`requestId`: String? = nil, `changes`: [Double], `subjects`: [String]? = nil, `replayed`: Bool) {
+        self.`requestId` = `requestId`
+        self.`changes` = `changes`
+        self.`subjects` = `subjects`
+        self.`replayed` = `replayed`
+    }
+    private enum CodingKeys: String, CodingKey { case `requestId`; case `changes`; case `subjects`; case `replayed` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`requestId` = try box.decodeIfPresent(String.self, forKey: .`requestId`)
+        self.`changes` = try box.decode([Double].self, forKey: .`changes`)
+        self.`subjects` = try box.decodeIfPresent([String].self, forKey: .`subjects`)
+        self.`replayed` = try box.decode(Bool.self, forKey: .`replayed`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`requestId`, forKey: .`requestId`)
+        try box.encode(`changes`, forKey: .`changes`)
+        try box.encodeIfPresent(`subjects`, forKey: .`subjects`)
+        try box.encode(`replayed`, forKey: .`replayed`)
+    }
+}
+
+public struct WorkAiUsageResultOption0Value: Codable, Sendable {
+    public var `v`: WorkAiUsageResultOption0ValueV
+    public var `verb`: String
+    public var `ok`: Bool
+    public var `data`: WorkAiUsageResultOption0ValueData?
+    public var `diagnostics`: [WorkAiUsageResultOption0ValueDiagnosticsItem]
+    public var `next`: [WorkAiUsageResultOption0ValueNextItem]
+    public var `dryRun`: WorkAiUsageResultOption0ValueDryRun?
+    public var `receipt`: WorkAiUsageResultOption0ValueReceipt?
+    public init(`v`: WorkAiUsageResultOption0ValueV, `verb`: String, `ok`: Bool, `data`: WorkAiUsageResultOption0ValueData? = nil, `diagnostics`: [WorkAiUsageResultOption0ValueDiagnosticsItem], `next`: [WorkAiUsageResultOption0ValueNextItem], `dryRun`: WorkAiUsageResultOption0ValueDryRun? = nil, `receipt`: WorkAiUsageResultOption0ValueReceipt? = nil) {
+        self.`v` = `v`
+        self.`verb` = `verb`
+        self.`ok` = `ok`
+        self.`data` = `data`
+        self.`diagnostics` = `diagnostics`
+        self.`next` = `next`
+        self.`dryRun` = `dryRun`
+        self.`receipt` = `receipt`
+    }
+    private enum CodingKeys: String, CodingKey { case `v`; case `verb`; case `ok`; case `data`; case `diagnostics`; case `next`; case `dryRun`; case `receipt` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`v` = try box.decode(WorkAiUsageResultOption0ValueV.self, forKey: .`v`)
+        self.`verb` = try box.decode(String.self, forKey: .`verb`)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+        self.`data` = try box.decodeIfPresent(WorkAiUsageResultOption0ValueData.self, forKey: .`data`)
+        self.`diagnostics` = try box.decode([WorkAiUsageResultOption0ValueDiagnosticsItem].self, forKey: .`diagnostics`)
+        self.`next` = try box.decode([WorkAiUsageResultOption0ValueNextItem].self, forKey: .`next`)
+        self.`dryRun` = try box.decodeIfPresent(WorkAiUsageResultOption0ValueDryRun.self, forKey: .`dryRun`)
+        self.`receipt` = try box.decodeIfPresent(WorkAiUsageResultOption0ValueReceipt.self, forKey: .`receipt`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`v`, forKey: .`v`)
+        try box.encode(`verb`, forKey: .`verb`)
+        try box.encode(`ok`, forKey: .`ok`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+        try box.encode(`diagnostics`, forKey: .`diagnostics`)
+        try box.encode(`next`, forKey: .`next`)
+        try box.encodeIfPresent(`dryRun`, forKey: .`dryRun`)
+        try box.encodeIfPresent(`receipt`, forKey: .`receipt`)
+    }
+}
+
+public struct WorkAiUsageResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct WorkAiUsageResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: WorkAiUsageResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: WorkAiUsageResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(WorkAiUsageResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct WorkAiUsageResultOption0: Codable, Sendable {
+    public var `status`: WorkAiUsageResultOption0Status
+    public var `via`: String
+    public var `value`: WorkAiUsageResultOption0Value
+    public var `skipped`: [WorkAiUsageResultOption0SkippedItem]
+    public init(`status`: WorkAiUsageResultOption0Status, `via`: String, `value`: WorkAiUsageResultOption0Value, `skipped`: [WorkAiUsageResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(WorkAiUsageResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(WorkAiUsageResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([WorkAiUsageResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum WorkAiUsageResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct WorkAiUsageResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct WorkAiUsageResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: WorkAiUsageResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: WorkAiUsageResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(WorkAiUsageResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct WorkAiUsageResultOption1: Codable, Sendable {
+    public var `status`: WorkAiUsageResultOption1Status
+    public var `skipped`: [WorkAiUsageResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: WorkAiUsageResultOption1Status, `skipped`: [WorkAiUsageResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(WorkAiUsageResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([WorkAiUsageResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum WorkAiUsageResult: Codable, Sendable {
+    case option0(WorkAiUsageResultOption0)
+    case option1(WorkAiUsageResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? WorkAiUsageResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? WorkAiUsageResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No WorkAiUsageResult variant matched"))
     }
     public func encode(to encoder: Encoder) throws {
         switch self {
@@ -66199,6 +67180,7 @@ public final class GenesisToolsRPC {
         public func week(_ params: WorkWeekParams) async throws -> WorkWeekResult { try await owner.call("work.week", params, timeout: 140) }
         public func weekAccept(_ params: WorkWeekAcceptParams) async throws -> WorkWeekAcceptResult { try await owner.call("work.weekAccept", params, timeout: 140) }
         public func machineSet(_ params: WorkMachineSetParams) async throws -> WorkMachineSetResult { try await owner.call("work.machineSet", params, timeout: 140) }
+        public func aiUsage(_ params: WorkAiUsageParams) async throws -> WorkAiUsageResult { try await owner.call("work.aiUsage", params, timeout: 140) }
         public func waits(_ params: WorkWaitsParams) async throws -> WorkWaitsResult { try await owner.call("work.waits", params, timeout: 140) }
         public func reminderDraft(_ params: WorkReminderDraftParams) async throws -> WorkReminderDraftResult { try await owner.call("work.reminderDraft", params, timeout: 140) }
         public func reminderWrite(_ params: WorkReminderWriteParams) async throws -> WorkReminderWriteResult { try await owner.call("work.reminderWrite", params, timeout: 140) }
@@ -66443,6 +67425,7 @@ public final class GenesisToolsRPC {
         case "work.week": _ = try decoder.decode(WorkWeekParams.self, from: params); _ = try decoder.decode(WorkWeekResult.self, from: result)
         case "work.weekAccept": _ = try decoder.decode(WorkWeekAcceptParams.self, from: params); _ = try decoder.decode(WorkWeekAcceptResult.self, from: result)
         case "work.machineSet": _ = try decoder.decode(WorkMachineSetParams.self, from: params); _ = try decoder.decode(WorkMachineSetResult.self, from: result)
+        case "work.aiUsage": _ = try decoder.decode(WorkAiUsageParams.self, from: params); _ = try decoder.decode(WorkAiUsageResult.self, from: result)
         case "work.waits": _ = try decoder.decode(WorkWaitsParams.self, from: params); _ = try decoder.decode(WorkWaitsResult.self, from: result)
         case "work.reminderDraft": _ = try decoder.decode(WorkReminderDraftParams.self, from: params); _ = try decoder.decode(WorkReminderDraftResult.self, from: result)
         case "work.reminderWrite": _ = try decoder.decode(WorkReminderWriteParams.self, from: params); _ = try decoder.decode(WorkReminderWriteResult.self, from: result)

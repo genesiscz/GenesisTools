@@ -16,6 +16,8 @@ import {
 import type { Reply } from "@genesiscz/utils/output/reply";
 import { clipOneLine, escapeTerminalControls } from "@genesiscz/utils/string";
 import type { AgentStart, AgentsResult, StartAgentResult } from "./agents/shapes";
+import type { AiUsageResult } from "./ai-usage/shapes";
+import { aiUsageText } from "./ai-usage/text";
 import { type ChangesResult, changeSummary } from "./changes";
 import type { AssignData } from "./comment";
 import type { SyncReport } from "./connectors/sync";
@@ -246,7 +248,7 @@ const outLine = ({ item, place, state, note, ts }: OutboxRow) =>
 
 function intakeText({ reports, dryRun }: IntakeRunResult): string[] {
     return reports.flatMap((report) => [
-        `${report.integration}  ${report.outcome}`,
+        `${report.integration}  ${report.outcome}${report.until === undefined ? "" : `: another run reads it. If that run was killed, its lock ends at ${minuteOf(report.until)}`}`,
         ...(report.problem === null ? [] : [`  ${escapeTerminalControls(report.problem)}`]),
         ...(report.fix === null ? [] : [`  ${report.fix.sentence} ${report.fix.command}`]),
         ...(report.read === 0 ? [] : readText(report)),
@@ -740,6 +742,7 @@ function syncLines(d: SyncReport): string[] {
 
 export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResults]: Formatter<WorkResults[M]> } {
     return {
+        aiUsage: defineFormatter<AiUsageResult>({ text: aiUsageText }),
         waits: defineFormatter<PersonWaits[]>({
             text: (people) =>
                 people.length === 0

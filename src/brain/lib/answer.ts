@@ -3,6 +3,7 @@
  * and names the passage behind each fact. An answer that cites a passage that is not there is thrown away.
  */
 
+import { randomUUID } from "node:crypto";
 import {
     askSubscriptionModel,
     NoSubscriptionAccount,
@@ -131,6 +132,11 @@ export function modelOn(deps: Pick<SubscriptionCall<ModelAnswer>, "store" | "cal
                 schema: answerSchema,
                 signal,
                 subscriptionOnly: true,
+                usageTag: {
+                    use: "answer",
+                    run: randomUUID(),
+                    about: "It answered a question from what this Mac knows.",
+                },
                 ...deps,
             });
             return { answer: object, by };
