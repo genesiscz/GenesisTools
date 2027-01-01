@@ -6,10 +6,12 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import * as security from "@genesiscz/utils/security";
 import type { WorkDoorCall } from "@genesiscz/utils/work/door";
+import { actorHere } from "../adapters/actor";
 import { cliDoorFor } from "../commands/emit";
 import { runMethod } from "../commands/register";
 import { joinStore, leaveStore, listFormatter, listStores, useStore } from "../commands/store";
 import { emptyStores, loadStores, storesPath, storeTokenPath, updateStores } from "../lib/stores";
+import { todayWork } from "../lib/today";
 import { callWorkDoor, depositWorkDoor, movedStore, routeHere } from "./index";
 import { remoteDoor } from "./remote";
 import { routeOf } from "./route";
@@ -87,6 +89,12 @@ afterEach(() => {
 afterAll(() => {
     security._resetMasterKeyProviders();
     security._resetSecretsForTest();
+});
+
+test("a caller that says nothing about itself is an agent when one stands behind its process", () => {
+    const kind = (behind: object | null) => actorHere({ model: false, behind: () => behind }).actor.kind;
+
+    expect([kind({ agent: "claude" }), kind(null)]).toEqual(["agent", "owner"]);
 });
 
 describe("routeOf", () => {
@@ -199,6 +207,52 @@ describe("callWorkDoor", () => {
 
         expect(codes(await callWorkDoor("list", {}, HUB))).toEqual(["STORES_BROKEN"]);
         expect((await callWorkDoor("list", {}, { ...HUB, store: "local" })).ok).toBe(true);
+    });
+});
+
+describe("the morning brief", () => {
+    const critical = (ref: string, project: string) => ({
+        ref,
+        title: `Item ${ref}`,
+        project,
+        state: "open",
+        severity: "critical",
+    });
+
+    test("counts the items of a server store, and not this Mac's old rows of a bound project", async () => {
+        await (await security.secrets()).set(ref.path, TOKEN);
+        const project = "BriefBound";
+        await callWorkDoor(
+            "add",
+            { title: "left over", type: "task", severity: "critical" },
+            { caller: { kind: "surface", project, surface: "hub" } }
+        );
+        await updateStores((file) => {
+            file.stores.team = entry;
+            file.projects[project] = { store: "team" };
+        });
+        fakeServer(() => okAnswer([critical("w_remote01", project)]));
+
+        try {
+            const brief = await todayWork(new Date());
+
+            expect(brief.warnings.filter((line) => line.includes("team"))).toEqual([]);
+            expect(brief.due.map((line) => line.ref)).toContain("w_remote01");
+            expect(brief.due.map((line) => line.title)).not.toContain("left over");
+            expect(bodyOf(sent[0]).params.projects).toContain(project);
+
+            for (const undo of restore.splice(0)) {
+                undo();
+            }
+
+            fakeServer(() => okAnswer(), 100);
+            const without = await todayWork(new Date());
+            expect(without.warnings).toContainEqual(expect.stringContaining("the store team did not answer"));
+        } finally {
+            await updateStores((file) => {
+                delete file.projects[project];
+            });
+        }
     });
 });
 

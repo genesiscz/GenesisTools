@@ -299,6 +299,42 @@ describe("the owner", () => {
         expect(asked).toEqual([]);
     });
 
+    test("his own text closes the window that an agent opened for the same words", async () => {
+        const ref = await filed();
+        await setUp({ approvals: { comment: "ask" } });
+        await replyOutside({ ref, text: "Done." }, agent());
+        expect(takenBack).toEqual([]);
+        await replyOutside({ ref, text: "Done." }, owner());
+        expect(arrived).toHaveLength(1);
+        expect(takenBack).toEqual(asked.map(({ id }) => id));
+        expect(rowsOf(await outboxRun(agent()))).toEqual([]);
+        expect(arrived).toHaveLength(1);
+    });
+
+    test('his send leaves the row "asked" before the window is withdrawn, and a failed withdraw stops nothing', async () => {
+        const ref = await filed();
+        await replyOutside({ ref, text: "Done." }, agent());
+        const states: string[] = [];
+        const failing: OutboxPerson = {
+            ...person,
+            async takeBack() {
+                states.push(
+                    ...db
+                        .query<{ state: string }, []>("SELECT state FROM outbox")
+                        .all()
+                        .map((r) => r.state)
+                );
+                throw new Error("the widget is gone");
+            },
+        };
+
+        const reply = await replyOutside({ ref, text: "Done." }, owner(port({ person: () => failing })));
+
+        expect(states).toEqual(["sending"]);
+        expect(reply).toMatchObject({ ok: true, data: { out: { state: "sent" } } });
+        expect(arrived).toHaveLength(1);
+    });
+
     test("a dry run shows the text and writes nothing", async () => {
         const reply = await replyOutside({ ref: await filed(), text: "On it." }, owner(port(), true));
         expect(reply).toMatchObject({ ok: true, data: { out: null, text: "On it.", place: "desk#7" } });

@@ -164,6 +164,25 @@ describe("TeamsCache ingest and query", () => {
         cache.close();
     });
 
+    test("the days and the second test stand before the limit of a search", () => {
+        const cache = new TeamsCache(":memory:");
+        const newer = Object.fromEntries(
+            Array.from({ length: 12 }, (_, index) => [
+                `n${index}`,
+                adaMessage({ id: `m-new${index}`, at: ADA_AUG6 + index, content: "<p>invoices</p>" }),
+            ])
+        );
+        const old = adaMessage({ id: "m-old", at: ADA_JUN8, content: "<p>invoice</p>" });
+        cache.ingestDump(dumpWith({ ...newer, old }));
+        const ids = (opts: Parameters<TeamsCache["searchMessages"]>[1]) =>
+            cache.searchMessages("invoice", { prefix: true, limit: 2, ...opts }).map((m) => m.id);
+
+        expect(ids({ to: new Date(ADA_JUN8 + 1) })).toEqual(["m-old"]);
+        expect(ids({ accepts: (row) => row.text === "invoice" })).toEqual(["m-old"]);
+        expect(ids({})).toEqual(["m-new11", "m-new10"]);
+        cache.close();
+    });
+
     test("resolves a meeting by topic", () => {
         const cache = new TeamsCache(":memory:");
         cache.ingestDump(sampleDump());

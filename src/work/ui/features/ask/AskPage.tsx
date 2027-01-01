@@ -1,0 +1,364 @@
+/**
+ * One question to everything on this Mac: the notes, the work items, the agent sessions, the meetings, the mail and
+ * Teams. It shows the passages with their place; a model writes an answer only when the owner asks for one.
+ */
+import { BackendMarkdown } from "@app/work/ui/components/BackendLink";
+import { InlineError } from "@app/work/ui/components/Failure";
+import { MarkedText } from "@app/work/ui/components/MarkedText";
+import { LoadingRows } from "@app/work/ui/components/notes";
+import { MARKDOWN_CLASS, MARKDOWN_HEADING_OFFSET } from "@app/work/ui/features/detail/parts";
+import { formatDate } from "@app/work/ui/lib/dates";
+import { Switch } from "@genesiscz/utils/ui/components/switch";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { Input } from "@ui/arc/input/input";
+import { Button } from "@ui/vitrinka/atoms/button";
+import { useEffect, useState } from "react";
+import { type BrainResults, callBrain, itemRefOf, marksOf } from "./brain";
+
+type Found = BrainResults["ask"];
+type Passage = Found["passages"][number];
+type Source = BrainResults["sources"][number];
+
+const HEADING = "m-0 border-b border-[var(--work-hairline)] pb-1 text-[0.8125rem] font-medium";
+const QUIET = "m-0 text-xs text-muted-foreground";
+const SOURCES = ["brain", "sources"] as const;
+
+export function AskPage({ question, onAsk }: { question: string | undefined; onAsk: (question?: string) => void }) {
+    const [typed, setTyped] = useState(question ?? "");
+    const asked = question !== undefined;
+    const found = useQuery({
+        queryKey: ["brain", "ask", question],
+        queryFn: ({ signal }) => callBrain("ask", { question }, signal),
+        enabled: asked,
+        staleTime: 60_000,
+        retry: false,
+    });
+    const written = useMutation({ mutationFn: (text: string) => callBrain("answer", { question: text }) });
+    const { reset } = written;
+
+    // The question of a link, or of Back, fills the field; an answer belongs to its own question.
+    useEffect(() => {
+        setTyped(question ?? "");
+        reset();
+    }, [question, reset]);
+
+    return (
+        <div className="work-page">
+            <h1 className="sr-only">Ask everything on this Mac</h1>
+            <form
+                className="work-bar"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    const next = typed.trim();
+
+                    if (next === question && !found.isFetching) {
+                        void found.refetch();
+                    } else {
+                        onAsk(next === "" ? undefined : next);
+                    }
+                }}
+            >
+                <div className="mx-auto flex w-full max-w-[calc(64rem_-_2*var(--work-pad-x))] flex-wrap items-end gap-3">
+                    <div className="min-w-0 flex-1 basis-64">
+                        <Input
+                            label="Ask everything on this Mac"
+                            type="search"
+                            value={typed}
+                            placeholder="What did we say about the price of hosting?"
+                            autoFocus
+                            onChange={(event) => setTyped(event.currentTarget.value)}
+                        />
+                    </div>
+                    <Button
+                        type="submit"
+                        size="sm"
+                        variant="primary"
+                        disabled={typed.trim() === "" || found.isFetching}
+                    >
+                        {found.isFetching ? "Looking…" : "Ask"}
+                    </Button>
+                </div>
+            </form>
+            <div className="work-scroll w-full">
+                <div className="flex flex-col gap-5" data-ask="">
+                    {!asked ? (
+                        <Start />
+                    ) : found.data === undefined ? (
+                        found.error !== null ? (
+                            <InlineError
+                                error={found.error}
+                                verb="read"
+                                typed={false}
+                                onRetry={() => void found.refetch()}
+                            />
+                        ) : (
+                            <div>
+                                <p className={QUIET} role="status">
+                                    Looking through every place at once. It takes some seconds, 20 at most.
+                                </p>
+                                <LoadingRows />
+                            </div>
+                        )
+                    ) : (
+                        <>
+                            {/* A failed refresh keeps the passages of the last good read, so it says that they are old. */}
+                            {found.error !== null && (
+                                <InlineError
+                                    error={found.error}
+                                    verb="read"
+                                    typed={false}
+                                    onRetry={() => void found.refetch()}
+                                />
+                            )}
+                            <Written
+                                ready={found.data.passages.length > 0}
+                                result={written.data}
+                                error={written.error}
+                                busy={written.isPending}
+                                onWrite={() => written.mutate(found.data.question)}
+                            />
+                            <Passages
+                                found={found.data}
+                                title={written.data === undefined ? null : "Everything found"}
+                            />
+                            <LookedAt sources={found.data.sources} />
+                        </>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function Written(props: {
+    ready: boolean;
+    result: BrainResults["answer"] | undefined;
+    error: Error | null;
+    busy: boolean;
+    onWrite: () => void;
+}) {
+    const { ready, result, error, busy, onWrite } = props;
+
+    if (!ready) {
+        return null;
+    }
+
+    if (result === undefined) {
+        return (
+            <div className="flex flex-wrap items-center gap-3" data-ask-write="">
+                <Button size="sm" variant="ghost" aria-busy={busy} disabled={busy} onClick={onWrite}>
+                    {busy ? "Writing…" : "Write an answer"}
+                </Button>
+                <p className={QUIET}>
+                    A model of your accounts reads the passages that you let models read, and names the passage of each
+                    fact.
+                </p>
+                {error !== null && <InlineError error={error} verb="read" typed={false} />}
+            </div>
+        );
+    }
+
+    const { answer, found } = result;
+    return (
+        <section aria-label="The answer" className="flex flex-col gap-3" data-ask-answer="">
+            {answer.text === null ? (
+                <p className="m-0 text-[0.8125rem]">{answer.note}</p>
+            ) : (
+                <BackendMarkdown md={answer.text} className={MARKDOWN_CLASS} headingOffset={MARKDOWN_HEADING_OFFSET} />
+            )}
+            {answer.text !== null && !answer.enough && (
+                <p className={QUIET}>The passages do not answer the question in full.</p>
+            )}
+            {answer.by !== null && <p className={QUIET}>Written by {answer.by} from these passages.</p>}
+            <Passages found={found} title="What the model read" />
+        </section>
+    );
+}
+
+function Passages({ found, title }: { found: Found; title: string | null }) {
+    const marks = marksOf(found.words);
+    const labels = new Map(found.sources.map(({ id, label }) => [id, label]));
+
+    if (found.passages.length === 0) {
+        return <p className="work-note">Nothing holds the words {found.words.join(", ")}.</p>;
+    }
+
+    return (
+        <section aria-label={title ?? "What was found"}>
+            {title !== null && <h2 className={HEADING}>{title}</h2>}
+            {found.weak && <p className={QUIET}>Each of these holds less than half of the question.</p>}
+            <ol className="m-0 list-none p-0">
+                {found.passages.map((passage) => (
+                    <PassageRow
+                        key={passage.n}
+                        passage={passage}
+                        source={labels.get(passage.source) ?? passage.source}
+                        marks={marks}
+                    />
+                ))}
+            </ol>
+        </section>
+    );
+}
+
+function PassageRow({ passage, source, marks }: { passage: Passage; source: string; marks: readonly string[] }) {
+    const { n, title, text, by, at, project, url, command } = passage;
+    const ref = itemRefOf(url);
+    const name = <MarkedText text={title} words={marks} />;
+    const face = "min-w-0 text-left font-medium [overflow-wrap:anywhere]";
+    const facts = [source, by, project, at === null ? null : formatDate(at, "day")].filter((fact) => fact !== null);
+
+    return (
+        <li className="flex min-w-0 flex-col gap-0.5 border-b border-[var(--work-hairline)] py-2" data-passage={n}>
+            <div className="flex min-w-0 items-baseline gap-2 text-[0.8125rem]">
+                <span className="work-ref flex-none">[{n}]</span>
+                {ref !== null ? (
+                    <Link to="/item/$ref" params={{ ref }} className={`${face} hover:underline`}>
+                        {name}
+                    </Link>
+                ) : url !== null ? (
+                    <a href={url} className={`${face} hover:underline`}>
+                        {name}
+                    </a>
+                ) : (
+                    <span className={face}>{name}</span>
+                )}
+            </div>
+            <p className={`${QUIET} pl-7`}>{facts.join(" · ")}</p>
+            {text !== "" && text !== title && (
+                <p className="m-0 pl-7 text-[0.8125rem] [overflow-wrap:anywhere]">
+                    <MarkedText text={text} words={marks} />
+                </p>
+            )}
+            {url === null && command !== null && (
+                <code className="pl-7 text-xs text-muted-foreground [overflow-wrap:anywhere]">{command}</code>
+            )}
+        </li>
+    );
+}
+
+function LookedAt({ sources }: { sources: Found["sources"] }) {
+    return (
+        <section aria-label="Where it looked">
+            <h2 className={HEADING}>Where it looked</h2>
+            <ul className="m-0 list-none p-0 pt-1">
+                {sources.map(({ id, label, state, note }) => (
+                    <li key={id} className="text-xs text-muted-foreground" data-looked={state}>
+                        <span className="text-foreground">{label}</span>: {note}
+                    </li>
+                ))}
+            </ul>
+        </section>
+    );
+}
+
+/** The page before a question: the owner's notes, and what may be read. */
+function Start() {
+    const client = useQueryClient();
+    const notes = useQuery({ queryKey: ["brain", "notes"], queryFn: () => callBrain("notes", {}), retry: false });
+    const start = useMutation({
+        mutationFn: () => callBrain("start", {}),
+        onSuccess: () => client.invalidateQueries({ queryKey: ["brain"] }),
+    });
+
+    return (
+        <>
+            <p className={QUIET}>
+                Ask in Czech or English. Fixed rules find the passages with the words of your question, and nothing
+                leaves this Mac until you want an answer in words.
+            </p>
+            <Places />
+            <section aria-label="Your notes" className="flex flex-col gap-3">
+                <h2 className={HEADING}>Your notes</h2>
+                {notes.error !== null && <InlineError error={notes.error} verb="read" typed={false} />}
+                {notes.data?.folder === null && (
+                    <div className="flex flex-col items-start gap-2">
+                        <p className={QUIET}>
+                            Four notes in your vault say what you work for, what is yours, who the people are and how
+                            you write. A question reads them too, and an agent that starts on an item is told to read
+                            them.
+                        </p>
+                        <Button size="sm" variant="ghost" disabled={start.isPending} onClick={() => start.mutate()}>
+                            Make the notes
+                        </Button>
+                        {start.error !== null && <InlineError error={start.error} typed={false} />}
+                    </div>
+                )}
+                {notes.data?.folder != null && notes.data.notes.length === 0 && (
+                    <p className={QUIET}>Nothing is written yet in {notes.data.folder}.</p>
+                )}
+                {notes.data?.notes.map(({ path, text }) => (
+                    <BackendMarkdown
+                        key={path}
+                        md={text}
+                        className={MARKDOWN_CLASS}
+                        headingOffset={MARKDOWN_HEADING_OFFSET}
+                    />
+                ))}
+                {notes.data !== undefined && notes.data.notes.length > 0 && notes.data.empty.length > 0 && (
+                    <p className={QUIET}>Still empty: {notes.data.empty.join(", ")}.</p>
+                )}
+            </section>
+        </>
+    );
+}
+
+function Places() {
+    const sources = useQuery({ queryKey: SOURCES, queryFn: () => callBrain("sources", {}), retry: false });
+
+    if (sources.error !== null) {
+        return <InlineError error={sources.error} verb="read" typed={false} />;
+    }
+
+    return (
+        <section aria-label="What a question reads">
+            <h2 className={HEADING}>What a question reads</h2>
+            <ul className="m-0 list-none p-0">
+                {sources.data?.map((source) => (
+                    <PlaceRow key={source.id} source={source} />
+                ))}
+            </ul>
+        </section>
+    );
+}
+
+function PlaceRow({ source }: { source: Source }) {
+    const client = useQueryClient();
+    const change = useMutation({
+        mutationFn: (params: { on?: boolean; models?: boolean }) => callBrain("use", { source: source.id, ...params }),
+        onSuccess: (row) =>
+            client.setQueryData<Source[]>(SOURCES, (rows) => rows?.map((old) => (old.id === row.id ? row : old))),
+    });
+
+    return (
+        <li
+            className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-[var(--work-hairline)] py-2"
+            data-place={source.id}
+        >
+            <div className="min-w-0 flex-1 basis-72">
+                <p className="m-0 text-[0.8125rem] font-medium">{source.label}</p>
+                <p className={QUIET}>It reads {source.reads}.</p>
+                {change.error !== null && <InlineError error={change.error} typed={false} />}
+            </div>
+            <label className="flex items-center gap-2 text-xs">
+                <Switch
+                    checked={source.on}
+                    disabled={change.isPending}
+                    onCheckedChange={(on) => change.mutate({ on })}
+                    aria-label={`Read ${source.label}`}
+                />
+                Read it
+            </label>
+            <label className="flex items-center gap-2 text-xs">
+                <Switch
+                    checked={source.models}
+                    disabled={change.isPending || !source.on}
+                    onCheckedChange={(models) => change.mutate({ models })}
+                    aria-label={`Let a model read ${source.label}`}
+                />
+                A model may read it
+            </label>
+        </li>
+    );
+}

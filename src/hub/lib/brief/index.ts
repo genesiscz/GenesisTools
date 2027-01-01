@@ -5,6 +5,7 @@ import type {
     BriefOvernightDto,
     BriefResetDto,
     BriefWeatherDto,
+    BriefWorkDto,
     MorningBriefDto,
 } from "@app/dev-dashboard/contract/brief";
 import type { AccountUsageSnapshot } from "@genesiscz/utils/ai/providers/account-features";
@@ -122,6 +123,7 @@ export interface BriefDeps {
     weather(): Promise<BriefWeatherDto>;
     overnight(since: Date, until: Date): Promise<BriefOvernightDto>;
     decisionsWaiting(): Promise<number>;
+    work(now: Date): Promise<BriefWorkDto & { warnings?: string[] }>;
     snapshots(): Promise<AccountUsageSnapshot[]>;
 }
 
@@ -185,6 +187,11 @@ async function liveDecisionsWaiting(): Promise<number> {
     return (await loadWaitingQueue()).total;
 }
 
+async function liveWork(now: Date): ReturnType<BriefDeps["work"]> {
+    const { todayWork } = await import("@app/work/lib/today");
+    return todayWork(now);
+}
+
 async function cachedSnapshots(): Promise<AccountUsageSnapshot[]> {
     // The poller's cache only: the brief fetches no account, so no refresh token is spent.
     const cache = await readSnapshotsCache();
@@ -196,6 +203,7 @@ export const realBriefDeps: BriefDeps = {
     weather: liveWeather,
     overnight: liveOvernight,
     decisionsWaiting: liveDecisionsWaiting,
+    work: liveWork,
     snapshots: cachedSnapshots,
 };
 
@@ -249,13 +257,22 @@ export async function buildBrief({
     const warnings: string[] = [];
     const window = overnightWindow(config.overnight.since, now);
     const trip = config.commute;
-    const [commute, weather, overnight, decisionsWaiting, snapshots] = await Promise.all([
+    const [commute, weather, overnight, decisionsWaiting, work, snapshots] = await Promise.all([
         trip ? part("commute", warnings, () => deps.commute(trip)) : Promise.resolve(null),
         part("weather", warnings, () => deps.weather()),
         part("overnight", warnings, () => deps.overnight(window.since, window.until)),
         part("decisions", warnings, () => deps.decisionsWaiting()),
+        part("work", warnings, () => deps.work(now)),
         part("resets", warnings, () => deps.snapshots()),
     ]);
+
+    let lists: BriefWorkDto | null = null;
+
+    if (work) {
+        const { warnings: partly = [], ...counted } = work;
+        warnings.push(...partly);
+        lists = counted;
+    }
 
     if (!trip) {
         warnings.push(`commute: no trip set (${toolCommand("hub brief config")} --from <place> --to <place>)`);
@@ -267,6 +284,7 @@ export async function buildBrief({
         weather,
         overnight,
         decisionsWaiting,
+        work: lists,
         resets: briefResets(snapshots ?? []),
         warnings,
     };
@@ -298,6 +316,10 @@ export function briefNoticeLines(brief: MorningBriefDto): { title: string; messa
 
     if (brief.decisionsWaiting) {
         parts.push(`${brief.decisionsWaiting} decisions wait`);
+    }
+
+    if (brief.work?.dueTotal) {
+        parts.push(`${brief.work.dueTotal} due, late or critical`);
     }
 
     if (brief.overnight) {

@@ -7264,6 +7264,8 @@ public struct WorkListParams: Codable, Sendable {
     public var `severity`: [WorkListParamsSeverityItem]?
     public var `due`: WorkListParamsDue?
     public var `start`: WorkListParamsStart?
+    public var `since`: String?
+    public var `until`: String?
     public var `projects`: [String]?
     public var `tag`: WorkListParamsTag?
     public var `tagMode`: WorkListParamsTagMode?
@@ -7286,7 +7288,7 @@ public struct WorkListParams: Codable, Sendable {
     public var `order`: WorkListParamsOrder?
     public var `pairing`: [WorkListParamsPairingItem]?
     public var `call`: WorkListParamsCall?
-    public init(`project`: String? = nil, `under`: String? = nil, `deep`: Bool? = nil, `top`: Bool? = nil, `q`: String? = nil, `spottedIn`: String? = nil, `state`: [WorkListParamsStateItem]? = nil, `type`: [WorkListParamsTypeItem]? = nil, `severity`: [WorkListParamsSeverityItem]? = nil, `due`: WorkListParamsDue? = nil, `start`: WorkListParamsStart? = nil, `projects`: [String]? = nil, `tag`: WorkListParamsTag? = nil, `tagMode`: WorkListParamsTagMode? = nil, `notTag`: [String]? = nil, `worker`: WorkListParamsWorker? = nil, `ready`: Bool? = nil, `blocked`: Bool? = nil, `createdAfter`: String? = nil, `createdBefore`: String? = nil, `createdBy`: WorkListParamsCreatedBy? = nil, `waitingFor`: WorkListParamsWaitingFor? = nil, `waitingWhat`: [WorkListParamsWaitingWhatItem]? = nil, `assignee`: WorkListParamsAssignee? = nil, `about`: WorkListParamsAbout? = nil, `snoozed`: WorkListParamsSnoozed? = nil, `waitingDays`: Int? = nil, `fields`: [String]? = nil, `limit`: Int? = nil, `after`: String? = nil, `order`: WorkListParamsOrder? = nil, `pairing`: [WorkListParamsPairingItem]? = nil, `call`: WorkListParamsCall? = nil) {
+    public init(`project`: String? = nil, `under`: String? = nil, `deep`: Bool? = nil, `top`: Bool? = nil, `q`: String? = nil, `spottedIn`: String? = nil, `state`: [WorkListParamsStateItem]? = nil, `type`: [WorkListParamsTypeItem]? = nil, `severity`: [WorkListParamsSeverityItem]? = nil, `due`: WorkListParamsDue? = nil, `start`: WorkListParamsStart? = nil, `since`: String? = nil, `until`: String? = nil, `projects`: [String]? = nil, `tag`: WorkListParamsTag? = nil, `tagMode`: WorkListParamsTagMode? = nil, `notTag`: [String]? = nil, `worker`: WorkListParamsWorker? = nil, `ready`: Bool? = nil, `blocked`: Bool? = nil, `createdAfter`: String? = nil, `createdBefore`: String? = nil, `createdBy`: WorkListParamsCreatedBy? = nil, `waitingFor`: WorkListParamsWaitingFor? = nil, `waitingWhat`: [WorkListParamsWaitingWhatItem]? = nil, `assignee`: WorkListParamsAssignee? = nil, `about`: WorkListParamsAbout? = nil, `snoozed`: WorkListParamsSnoozed? = nil, `waitingDays`: Int? = nil, `fields`: [String]? = nil, `limit`: Int? = nil, `after`: String? = nil, `order`: WorkListParamsOrder? = nil, `pairing`: [WorkListParamsPairingItem]? = nil, `call`: WorkListParamsCall? = nil) {
         self.`project` = `project`
         self.`under` = `under`
         self.`deep` = `deep`
@@ -7298,6 +7300,8 @@ public struct WorkListParams: Codable, Sendable {
         self.`severity` = `severity`
         self.`due` = `due`
         self.`start` = `start`
+        self.`since` = `since`
+        self.`until` = `until`
         self.`projects` = `projects`
         self.`tag` = `tag`
         self.`tagMode` = `tagMode`
@@ -7321,7 +7325,7 @@ public struct WorkListParams: Codable, Sendable {
         self.`pairing` = `pairing`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `project`; case `under`; case `deep`; case `top`; case `q`; case `spottedIn`; case `state`; case `type`; case `severity`; case `due`; case `start`; case `projects`; case `tag`; case `tagMode`; case `notTag`; case `worker`; case `ready`; case `blocked`; case `createdAfter`; case `createdBefore`; case `createdBy`; case `waitingFor`; case `waitingWhat`; case `assignee`; case `about`; case `snoozed`; case `waitingDays`; case `fields`; case `limit`; case `after`; case `order`; case `pairing`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `project`; case `under`; case `deep`; case `top`; case `q`; case `spottedIn`; case `state`; case `type`; case `severity`; case `due`; case `start`; case `since`; case `until`; case `projects`; case `tag`; case `tagMode`; case `notTag`; case `worker`; case `ready`; case `blocked`; case `createdAfter`; case `createdBefore`; case `createdBy`; case `waitingFor`; case `waitingWhat`; case `assignee`; case `about`; case `snoozed`; case `waitingDays`; case `fields`; case `limit`; case `after`; case `order`; case `pairing`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
@@ -7335,6 +7339,8 @@ public struct WorkListParams: Codable, Sendable {
         self.`severity` = try box.decodeIfPresent([WorkListParamsSeverityItem].self, forKey: .`severity`)
         self.`due` = try box.decodeIfPresent(WorkListParamsDue.self, forKey: .`due`)
         self.`start` = try box.decodeIfPresent(WorkListParamsStart.self, forKey: .`start`)
+        self.`since` = try box.decodeIfPresent(String.self, forKey: .`since`)
+        self.`until` = try box.decodeIfPresent(String.self, forKey: .`until`)
         self.`projects` = try box.decodeIfPresent([String].self, forKey: .`projects`)
         self.`tag` = try box.decodeIfPresent(WorkListParamsTag.self, forKey: .`tag`)
         self.`tagMode` = try box.decodeIfPresent(WorkListParamsTagMode.self, forKey: .`tagMode`)
@@ -7371,6 +7377,8 @@ public struct WorkListParams: Codable, Sendable {
         try box.encodeIfPresent(`severity`, forKey: .`severity`)
         try box.encodeIfPresent(`due`, forKey: .`due`)
         try box.encodeIfPresent(`start`, forKey: .`start`)
+        try box.encodeIfPresent(`since`, forKey: .`since`)
+        try box.encodeIfPresent(`until`, forKey: .`until`)
         try box.encodeIfPresent(`projects`, forKey: .`projects`)
         try box.encodeIfPresent(`tag`, forKey: .`tag`)
         try box.encodeIfPresent(`tagMode`, forKey: .`tagMode`)
@@ -8227,6 +8235,8 @@ public struct WorkCountParams: Codable, Sendable {
     public var `severity`: [WorkCountParamsSeverityItem]?
     public var `due`: WorkCountParamsDue?
     public var `start`: WorkCountParamsStart?
+    public var `since`: String?
+    public var `until`: String?
     public var `projects`: [String]?
     public var `tag`: WorkCountParamsTag?
     public var `tagMode`: WorkCountParamsTagMode?
@@ -8245,7 +8255,7 @@ public struct WorkCountParams: Codable, Sendable {
     public var `waitingDays`: Int?
     public var `pairing`: [WorkCountParamsPairingItem]?
     public var `call`: WorkCountParamsCall?
-    public init(`project`: String? = nil, `under`: String? = nil, `deep`: Bool? = nil, `top`: Bool? = nil, `q`: String? = nil, `spottedIn`: String? = nil, `state`: [WorkCountParamsStateItem]? = nil, `type`: [WorkCountParamsTypeItem]? = nil, `severity`: [WorkCountParamsSeverityItem]? = nil, `due`: WorkCountParamsDue? = nil, `start`: WorkCountParamsStart? = nil, `projects`: [String]? = nil, `tag`: WorkCountParamsTag? = nil, `tagMode`: WorkCountParamsTagMode? = nil, `notTag`: [String]? = nil, `worker`: WorkCountParamsWorker? = nil, `ready`: Bool? = nil, `blocked`: Bool? = nil, `createdAfter`: String? = nil, `createdBefore`: String? = nil, `createdBy`: WorkCountParamsCreatedBy? = nil, `waitingFor`: WorkCountParamsWaitingFor? = nil, `waitingWhat`: [WorkCountParamsWaitingWhatItem]? = nil, `assignee`: WorkCountParamsAssignee? = nil, `about`: WorkCountParamsAbout? = nil, `snoozed`: WorkCountParamsSnoozed? = nil, `waitingDays`: Int? = nil, `pairing`: [WorkCountParamsPairingItem]? = nil, `call`: WorkCountParamsCall? = nil) {
+    public init(`project`: String? = nil, `under`: String? = nil, `deep`: Bool? = nil, `top`: Bool? = nil, `q`: String? = nil, `spottedIn`: String? = nil, `state`: [WorkCountParamsStateItem]? = nil, `type`: [WorkCountParamsTypeItem]? = nil, `severity`: [WorkCountParamsSeverityItem]? = nil, `due`: WorkCountParamsDue? = nil, `start`: WorkCountParamsStart? = nil, `since`: String? = nil, `until`: String? = nil, `projects`: [String]? = nil, `tag`: WorkCountParamsTag? = nil, `tagMode`: WorkCountParamsTagMode? = nil, `notTag`: [String]? = nil, `worker`: WorkCountParamsWorker? = nil, `ready`: Bool? = nil, `blocked`: Bool? = nil, `createdAfter`: String? = nil, `createdBefore`: String? = nil, `createdBy`: WorkCountParamsCreatedBy? = nil, `waitingFor`: WorkCountParamsWaitingFor? = nil, `waitingWhat`: [WorkCountParamsWaitingWhatItem]? = nil, `assignee`: WorkCountParamsAssignee? = nil, `about`: WorkCountParamsAbout? = nil, `snoozed`: WorkCountParamsSnoozed? = nil, `waitingDays`: Int? = nil, `pairing`: [WorkCountParamsPairingItem]? = nil, `call`: WorkCountParamsCall? = nil) {
         self.`project` = `project`
         self.`under` = `under`
         self.`deep` = `deep`
@@ -8257,6 +8267,8 @@ public struct WorkCountParams: Codable, Sendable {
         self.`severity` = `severity`
         self.`due` = `due`
         self.`start` = `start`
+        self.`since` = `since`
+        self.`until` = `until`
         self.`projects` = `projects`
         self.`tag` = `tag`
         self.`tagMode` = `tagMode`
@@ -8276,7 +8288,7 @@ public struct WorkCountParams: Codable, Sendable {
         self.`pairing` = `pairing`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `project`; case `under`; case `deep`; case `top`; case `q`; case `spottedIn`; case `state`; case `type`; case `severity`; case `due`; case `start`; case `projects`; case `tag`; case `tagMode`; case `notTag`; case `worker`; case `ready`; case `blocked`; case `createdAfter`; case `createdBefore`; case `createdBy`; case `waitingFor`; case `waitingWhat`; case `assignee`; case `about`; case `snoozed`; case `waitingDays`; case `pairing`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `project`; case `under`; case `deep`; case `top`; case `q`; case `spottedIn`; case `state`; case `type`; case `severity`; case `due`; case `start`; case `since`; case `until`; case `projects`; case `tag`; case `tagMode`; case `notTag`; case `worker`; case `ready`; case `blocked`; case `createdAfter`; case `createdBefore`; case `createdBy`; case `waitingFor`; case `waitingWhat`; case `assignee`; case `about`; case `snoozed`; case `waitingDays`; case `pairing`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
@@ -8290,6 +8302,8 @@ public struct WorkCountParams: Codable, Sendable {
         self.`severity` = try box.decodeIfPresent([WorkCountParamsSeverityItem].self, forKey: .`severity`)
         self.`due` = try box.decodeIfPresent(WorkCountParamsDue.self, forKey: .`due`)
         self.`start` = try box.decodeIfPresent(WorkCountParamsStart.self, forKey: .`start`)
+        self.`since` = try box.decodeIfPresent(String.self, forKey: .`since`)
+        self.`until` = try box.decodeIfPresent(String.self, forKey: .`until`)
         self.`projects` = try box.decodeIfPresent([String].self, forKey: .`projects`)
         self.`tag` = try box.decodeIfPresent(WorkCountParamsTag.self, forKey: .`tag`)
         self.`tagMode` = try box.decodeIfPresent(WorkCountParamsTagMode.self, forKey: .`tagMode`)
@@ -8322,6 +8336,8 @@ public struct WorkCountParams: Codable, Sendable {
         try box.encodeIfPresent(`severity`, forKey: .`severity`)
         try box.encodeIfPresent(`due`, forKey: .`due`)
         try box.encodeIfPresent(`start`, forKey: .`start`)
+        try box.encodeIfPresent(`since`, forKey: .`since`)
+        try box.encodeIfPresent(`until`, forKey: .`until`)
         try box.encodeIfPresent(`projects`, forKey: .`projects`)
         try box.encodeIfPresent(`tag`, forKey: .`tag`)
         try box.encodeIfPresent(`tagMode`, forKey: .`tagMode`)

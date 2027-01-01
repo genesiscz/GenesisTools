@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { fixtureDashboardClient } from "@/api/fixture-wire";
 import { MOCK_BRIEF } from "@/api/fixtures/brief";
-import { briefQuery, commuteLine, isStale, overnightLine, resetLine } from "@/features/brief/queries";
+import { briefQuery, commuteLine, isStale, overnightLine, resetLine, workLine } from "@/features/brief/queries";
 
 describe("the morning brief", () => {
     it("reads the stored brief through the real client", async () => {
@@ -18,6 +18,9 @@ describe("the morning brief", () => {
         expect(commuteLine({ ...MOCK_BRIEF, commute: null })).toBeNull();
         expect(overnightLine(MOCK_BRIEF)).toBe("3 sessions, 7 commits, 2 decisions answered");
         expect(resetLine(MOCK_BRIEF.resets[1])).toBe("12 %");
+        const due = [{ ref: "w_a1b2c3d4", title: "Repair the berth plan", project: "harbor", note: "critical" }];
+        expect(workLine({ ...MOCK_BRIEF, work: { due, dueTotal: 6, waiting: 3 } })).toBe("6 due, late or critical, 3 wait for you");
+        expect(workLine({ ...MOCK_BRIEF, work: undefined })).toBeNull();
     });
 
     it("marks a brief from another day as stale", () => {

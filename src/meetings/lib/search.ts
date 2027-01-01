@@ -63,8 +63,15 @@ function playbackOf(record: MeetingRecord, { fromSec, toSec }: { fromSec: number
 export async function searchMeetings(
     store: MeetingStore,
     request: MeetingSearchParams,
-    /** The source a record is read through instead of its local one; the service's tests give a fake. */
-    linked?: (record: MeetingRecord) => LinkedSource | undefined
+    {
+        linked,
+        wordsIn,
+    }: {
+        /** The source a record is read through instead of its local one; the service's tests give a fake. */
+        linked?: (record: MeetingRecord) => LinkedSource | undefined;
+        /** How many of the words a line holds, for a caller with its own rule. The default is a part of the line. */
+        wordsIn?: (line: string) => number;
+    } = {}
 ): Promise<MeetingSearchResult> {
     const params = meetingSearchParamsSchema.parse(request);
     const words = params.words.map(foldText).filter(Boolean);
@@ -89,6 +96,9 @@ export async function searchMeetings(
     const config = await new MeetingsConfigStore().read();
     const merges = new PeopleBook({ storage: store.storage }).read().merges;
     const limit = params.limit ?? SEARCH_LIMIT;
+    const any = params.match === "any";
+    /** With `any`: the hits by how many of the words their line holds, `limit` of each at most, the newest first. */
+    const ranked: MeetingSearchResult["hits"][] = [];
     const result: MeetingSearchResult = {
         hits: [],
         total: 0,
@@ -162,19 +172,27 @@ export async function searchMeetings(
         const lines = new TranscriptLines(entries);
         entries.forEach((entry, index) => {
             const text = foldText(entry.text);
+            const count = wordsIn ? wordsIn(entry.text) : words.filter((word) => text.includes(word)).length;
 
-            if (!words.every((word) => text.includes(word)) || (person && !foldText(entry.speaker).includes(person))) {
+            if (count < (any ? 1 : words.length) || (person && !foldText(entry.speaker).includes(person))) {
                 return;
             }
 
             result.total++;
 
-            if (result.hits.length >= limit) {
+            let into = result.hits;
+
+            if (any) {
+                into = ranked[count] ?? [];
+                ranked[count] = into;
+            }
+
+            if (into.length >= limit) {
                 return;
             }
 
             const span = lines.span(index);
-            result.hits.push({
+            const hit = {
                 meeting: record.id,
                 title: record.title,
                 start: record.start,
@@ -182,8 +200,13 @@ export async function searchMeetings(
                 speaker: entry.speaker,
                 text: entry.text,
                 ...(span ? playbackOf(record, span) : {}),
-            });
+            };
+            into.push(hit);
         });
+    }
+
+    if (any) {
+        result.hits = ranked.reverse().flat().slice(0, limit);
     }
 
     log.debug(

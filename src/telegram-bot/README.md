@@ -22,6 +22,9 @@ make test 2>&1 | tail -20 | tools telegram-bot send --stdin -
 # Answer /status, /tasks, /run, /tools and /help from the phone (long-polling; Ctrl+C stops)
 tools telegram-bot start
 
+# Make a work item of each text that you send to the bot
+tools telegram-bot items enable web
+
 # Post the decisions of the project in ~/Projects/app with letter buttons
 tools telegram-bot decisions enable app
 ```
@@ -89,6 +92,23 @@ command to the terminal.
   limited command gets "Too many requests. Try again in Ns."
 - Only the commands chat reaches these commands. `/run` and `/tools` run code on this Mac, so treat the commands
   chat as a remote shell.
+
+### Work items from a text
+
+| Command | What it does |
+|---|---|
+| `items enable <project>` | Make a work item of each text without a slash |
+| `items disable` | A text does nothing again |
+| `items status [--json]` | Whether it is on, and the project |
+
+It is off until you enable it, and it needs the running bot. The first line is the title and the rest is the body. The
+item is a task, yours and open, as if you added it in the work web. `#web Fix the login` puts it into the project `web`; every
+other text goes to the project of `enable`. The bot answers with the project and the id, or with "Not saved" and why.
+
+- It works only in the private chat with the bot: in a group another member could write in your name.
+- A forward of somebody else is not saved, because an agent would read those words as yours. Write it in your own words.
+- One message makes one item, also when Telegram delivers it twice. An edit of the message changes nothing.
+- `tools work routine-set <routine> --deliver telegram` is the other direction: a routine tells you here.
 
 ### Webhook
 

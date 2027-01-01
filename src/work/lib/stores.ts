@@ -95,6 +95,19 @@ export async function withStoreNameLock<T>(
     return withFileLock(`${path}.name-${encodeURIComponent(name)}.lock`, run, NAME_LOCK_WAIT_MS);
 }
 
+/** The projects that are bound to a server store, by the name of the store. */
+export function boundStores(file: StoresFile): Map<string, string[]> {
+    const stores = new Map<string, string[]>();
+
+    for (const [project, { store }] of Object.entries(file.projects)) {
+        if (store !== LOCAL_STORE) {
+            stores.set(store, [...(stores.get(store) ?? []), project]);
+        }
+    }
+
+    return stores;
+}
+
 /** One change of the file under its lock. A broken file is never written over. */
 export async function updateStores(change: (file: StoresFile) => void, path: string = storesPath()): Promise<void> {
     mkdirSync(dirname(path), { recursive: true });

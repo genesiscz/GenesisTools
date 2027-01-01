@@ -112,6 +112,13 @@ export interface AgentSearchFilters {
     tool?: string;
     context?: number;
     summaryOnly?: boolean;
+    /** How much of a session's own words a `summaryOnly` match carries (default 1200). */
+    matchedChars?: number;
+    /**
+     * A second test of the text that `query` matched (titles, summary, the owner's words). It runs before `limit`, so a
+     * match that the caller would drop takes no place of one that it keeps.
+     */
+    accepts?: (text: string) => boolean;
     /**
      * "Conversation topics" means the sessions that have one: keep only rows with a summary or a
      * custom title, BEFORE the limit is applied, so a topic listing is not filled with

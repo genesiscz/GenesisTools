@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { Connection } from "@app/work/ui/lib/connection";
 import { JSDOM } from "jsdom";
 import type { ReactNode } from "react";
@@ -25,6 +25,7 @@ const { createRoot } = await import("react-dom/client");
 const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 const { CodeForm, JOIN_DEVICE_SCOPE } = await import("@app/work/ui/features/join/JoinScreen");
 const { ADD_PERSON_SCOPE, AddPerson, OneTimeCode } = await import("@app/work/ui/features/people/PeopleSettings");
+const { AskPage } = await import("@app/work/ui/features/ask/AskPage");
 const { savedTokenServes } = await import("@app/work/ui/features/settings/ConnectionSettings");
 
 let root: ReturnType<typeof createRoot> | undefined;
@@ -171,6 +172,52 @@ describe("the drafts of the hosted forms", () => {
         const kept = Object.keys(dom.window.sessionStorage).map((key) => dom.window.sessionStorage.getItem(key));
         expect(kept.join(" ")).not.toContain("SECRET-CODE");
         expect(Object.keys(dom.window.sessionStorage).some((key) => key.includes(JOIN_DEVICE_SCOPE))).toBe(true);
+    });
+});
+
+describe("the ask page", () => {
+    test("a failed refresh keeps the passages and says that the read failed", async () => {
+        const found = {
+            question: "hosting",
+            words: ["hosting"],
+            passages: [
+                {
+                    n: 1,
+                    source: "work",
+                    title: "Hosting",
+                    text: "It costs 40 euro.",
+                    by: null,
+                    at: null,
+                    project: null,
+                    url: null,
+                    command: null,
+                },
+            ],
+            sources: [],
+            weak: false,
+        };
+        const answers = [
+            Response.json({ data: found }),
+            Response.json({ error: "the store is busy" }, { status: 422 }),
+        ];
+        const spy = spyOn(globalThis, "fetch").mockImplementation(
+            Object.assign(async () => answers.shift() ?? answers[0]!, { preconnect: fetch.preconnect })
+        );
+
+        try {
+            await show(<AskPage question="hosting" onAsk={() => undefined} />);
+            await act(() => Bun.sleep(20));
+            expect(app().textContent).toContain("40 euro");
+            const form = app().querySelector("form");
+            await act(async () => {
+                form?.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+                await Bun.sleep(20);
+            });
+            expect(app().textContent).toContain("the store is busy");
+            expect(app().textContent).toContain("40 euro");
+        } finally {
+            spy.mockRestore();
+        }
     });
 });
 

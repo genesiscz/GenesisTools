@@ -3,7 +3,7 @@ import { type Href, router, Stack } from "expo-router";
 import type { ReactNode } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useMorningBrief } from "@/features/brief/hooks";
-import { commuteLine, isStale, overnightLine, resetLine } from "@/features/brief/queries";
+import { commuteLine, isStale, overnightLine, resetLine, workLine } from "@/features/brief/queries";
 import { Empty } from "@/ui/Empty";
 import { MockBadge } from "@/ui/MockBadge";
 import { StatusPill } from "@/ui/StatusPill";
@@ -64,6 +64,7 @@ export default function BriefScreen() {
     const brief = query.data ?? null;
     const commute = brief ? commuteLine(brief) : null;
     const overnight = brief ? overnightLine(brief) : null;
+    const work = brief ? workLine(brief) : null;
     const weather = brief?.weather
         ? brief.weather.tempC === null
             ? brief.weather.description
@@ -130,6 +131,20 @@ export default function BriefScreen() {
                                 {decisions}
                             </Text>
                         </BriefLine>
+                        {work && brief.work ? (
+                            <BriefLine
+                                testID="brief-work"
+                                title="Work"
+                                summary={[work, ...brief.work.due.map((item) => item.title)].join(". ")}
+                            >
+                                <Text style={{ color: brief.work.dueTotal ? c.warning : c.textPrimary, fontSize: 15 }}>{work}</Text>
+                                {brief.work.due.map((item) => (
+                                    <Text key={item.ref} numberOfLines={1} style={{ color: c.textSecondary, fontSize: 12 }}>
+                                        {[item.title, item.note].filter(Boolean).join(" · ")}
+                                    </Text>
+                                ))}
+                            </BriefLine>
+                        ) : null}
                         {overnight && brief.overnight ? (
                             <BriefLine
                                 testID="brief-overnight"

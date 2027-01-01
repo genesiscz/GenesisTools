@@ -35,6 +35,12 @@ export interface TelegramDecisionsConfig {
     projects: Record<string, TelegramDecisionProject>;
 }
 
+/** A text in the private commands chat becomes a work item. Absent: off. */
+export interface TelegramItemsConfig {
+    /** Where an item goes when the text names no project ("#web Fix the login" names one). */
+    project: string;
+}
+
 /** The one Telegram bot config (`~/.genesis-tools/telegram-bot/config.json`), version 2: chats nested by purpose. */
 export interface TelegramBotConfig {
     botToken: string;
@@ -45,9 +51,10 @@ export interface TelegramBotConfig {
     apiRoot?: string;
     webhook?: TelegramWebhookConfig;
     decisions?: TelegramDecisionsConfig;
+    items?: TelegramItemsConfig;
 }
 
 /** Version 1, written before 2026-11-03: one flat `chatId` for everything. `migrateTelegramBotConfig` reads it. */
-export interface TelegramBotConfigV1 extends Omit<TelegramBotConfig, "chats" | "decisions"> {
+export interface TelegramBotConfigV1 extends Omit<TelegramBotConfig, "chats" | "decisions" | "items"> {
     chatId: number;
 }

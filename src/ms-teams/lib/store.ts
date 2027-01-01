@@ -591,38 +591,52 @@ export class TeamsCache {
 
     searchMessages(
         text: string,
-        opts: { withName?: string; conversationId?: string; from?: Date; to?: Date; limit?: number }
+        opts: {
+            withName?: string;
+            conversationId?: string;
+            from?: Date;
+            to?: Date;
+            limit?: number;
+            /** The text is the beginning of a word. */
+            prefix?: boolean;
+            /** A second test of a match. It runs before `limit`, so a dropped match takes no place. */
+            accepts?: (row: MessageRow) => boolean;
+        }
     ): MessageRow[] {
         const requested = opts.limit ?? 50;
         const limit = Number.isFinite(requested) && requested > 0 ? Math.min(Math.floor(requested), 500) : 50;
-        const rows = this.db
-            .query(
-                `SELECT m.* FROM messages_fts f
-                 JOIN messages m ON m.rowid = f.rowid
-                 WHERE messages_fts MATCH ?
-                 ORDER BY m.original_arrival_time DESC
-                 LIMIT ?`
-            )
-            .all(escapeFts(text), limit * 4) as Array<Record<string, unknown>>;
-        const fromMs = opts.from?.getTime();
-        const toMs = opts.to?.getTime();
         const foldedWith = opts.withName ? foldTeamsText(opts.withName) : "";
+        // Every bound that SQL can hold stands before LIMIT, else matches outside it use the limit up.
+        const where = ["messages_fts MATCH ?"];
+        const params: (string | number)[] = [`${escapeFts(text)}${opts.prefix ? "*" : ""}`];
+
+        if (opts.conversationId) {
+            where.push("m.conversation_id = ?");
+            params.push(opts.conversationId);
+        }
+
+        if (opts.from) {
+            where.push("m.original_arrival_time >= ?");
+            params.push(opts.from.getTime());
+        }
+
+        if (opts.to) {
+            where.push("m.original_arrival_time <= ?");
+            params.push(opts.to.getTime());
+        }
+
+        // The two tests that run here read on, row by row, until enough rows passed them.
+        const testedHere = foldedWith !== "" || opts.accepts !== undefined;
+        const statement = this.db.query<Record<string, unknown>, (string | number)[]>(
+            `SELECT m.* FROM messages_fts f
+             JOIN messages m ON m.rowid = f.rowid
+             WHERE ${where.join(" AND ")}
+             ORDER BY m.original_arrival_time DESC${testedHere ? "" : " LIMIT ?"}`
+        );
         const out: MessageRow[] = [];
 
-        for (const raw of rows) {
+        for (const raw of statement.iterate(...params, ...(testedHere ? [] : [limit]))) {
             const row = mapMessageRow(raw);
-
-            if (opts.conversationId && row.conversationId !== opts.conversationId) {
-                continue;
-            }
-
-            if (fromMs !== undefined && row.originalArrivalTime < fromMs) {
-                continue;
-            }
-
-            if (toMs !== undefined && row.originalArrivalTime > toMs) {
-                continue;
-            }
 
             if (foldedWith) {
                 const conv = this.getConversation(row.conversationId);
@@ -631,6 +645,10 @@ export class TeamsCache {
                 if (!hay.includes(foldedWith)) {
                     continue;
                 }
+            }
+
+            if (opts.accepts && !opts.accepts(row)) {
+                continue;
             }
 
             out.push(row);

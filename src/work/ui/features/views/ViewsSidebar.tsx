@@ -12,7 +12,7 @@ import type { SidebarNavGroup } from "@genesiscz/utils/ui/custom";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { CalendarDays, ChartColumn, Gauge, Search, X } from "lucide-react";
+import { CalendarDays, ChartColumn, Gauge, MessageCircleQuestion, Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { PeekHost } from "./Peek";
 import { isGone, type Pin, type Recent, useFavorites, useRecents } from "./pins";
@@ -26,6 +26,7 @@ export function viewsNavGroup(): SidebarNavGroup {
         theme: "neutral",
         items: [
             { title: "Search", url: "/search", icon: Search },
+            { title: "Ask", url: "/ask", icon: MessageCircleQuestion },
             { title: "Calendar", url: "/calendar", icon: CalendarDays },
             { title: "Workload", url: "/workload", icon: Gauge },
             { title: "Charts", url: "/charts", icon: ChartColumn },
@@ -93,6 +94,12 @@ export function ViewsHost() {
                     title: "Search every project",
                     group: "Go to",
                     run: () => void navigate({ to: "/search" }),
+                },
+                {
+                    id: "views.ask",
+                    title: "Ask everything on this Mac",
+                    group: "Go to",
+                    run: () => void navigate({ to: "/ask" }),
                 },
                 {
                     id: "views.calendar",

@@ -15,6 +15,8 @@ export interface LastAction {
 interface Words {
     past: string;
     verb: string;
+    /** How a failure starts, for a call that saves nothing. Default: "Not saved". */
+    lost?: string;
 }
 
 /** A method this table does not know reads "Saved". */
@@ -35,6 +37,8 @@ const WORDS: Record<string, Words> = {
     edit: { past: "Edited", verb: "edit" },
     finish: { past: "Finished", verb: "finish" },
     handoff: { past: "Made the handoff", verb: "make the handoff" },
+    intakeRun: { past: "Looked for new items", verb: "look for new items", lost: "Not done" },
+    integrationUse: { past: "Saved the integration", verb: "save the integration" },
     link: { past: "Linked", verb: "link" },
     log: { past: "Logged on", verb: "log on" },
     move: { past: "Moved", verb: "move" },
@@ -43,8 +47,11 @@ const WORDS: Record<string, Words> = {
     proofEdit: { past: "Edited the proof of", verb: "edit the proof of" },
     release: { past: "Released", verb: "release" },
     reopen: { past: "Reopened", verb: "reopen" },
+    reply: { past: "Sent the answer of", verb: "the answer of", lost: "Not sent" },
+    routineSet: { past: "Saved the routine", verb: "save the routine" },
     snooze: { past: "Snoozed", verb: "snooze" },
     spot: { past: "Spotted", verb: "spot" },
+    startAgent: { past: "Started an agent on", verb: "an agent on", lost: "Not started" },
     sync: { past: "Synced", verb: "sync" },
     unaccept: { past: "Took back the acceptance of", verb: "take back the acceptance of" },
     unblock: { past: "Unblocked", verb: "unblock" },
@@ -81,7 +88,7 @@ export function lastActionOf(call: WorkCallRecord): LastAction | undefined {
         return undefined;
     }
 
-    const words = Object.hasOwn(WORDS, call.method) ? WORDS[call.method] : { past: "Saved", verb: call.method };
+    const words: Words = Object.hasOwn(WORDS, call.method) ? WORDS[call.method] : { past: "Saved", verb: call.method };
     const items = itemsWords(call.refs);
 
     if (call.ok) {
@@ -90,7 +97,7 @@ export function lastActionOf(call: WorkCallRecord): LastAction | undefined {
 
     return {
         ok: false,
-        text: `Not saved: ${words.verb}${items}`,
+        text: `${words.lost ?? "Not saved"}: ${words.verb}${items}`,
         // A lost write's own words start with "Not saved:" too, which the line above already says.
         ...(call.reason === undefined || call.reason === "" ? {} : { reason: bareReason(call.reason) }),
     };

@@ -80,4 +80,13 @@ export const TOOL_GROUPS: readonly ToolGroupRow[] = [
         // lint-rules-ignore: the MCP server loads a tool group only when a capability list exposes it
         load: () => import("@app/work/mcp/genesis-tools").then((m) => m.toolGroup()),
     },
+    {
+        // The owner's notes and one question to everything. Opt-in: a new group changes the tool list of every session,
+        // and what it answers goes to the model that asks.
+        id: "brain",
+        prefix: "brain_",
+        optIn: true,
+        // lint-rules-ignore: the MCP server loads a tool group only when a capability list exposes it
+        load: () => import("@app/brain/mcp/genesis-tools").then((m) => m.toolGroup()),
+    },
 ];

@@ -4,6 +4,7 @@
  */
 import { env } from "@genesiscz/utils/env";
 import { mainCheckoutOf } from "@genesiscz/utils/git/repo-root";
+import { logger } from "@genesiscz/utils/logger";
 import { sandboxInstalled } from "@genesiscz/utils/storage/real-home-guard";
 import { hostEffectRefusal } from "@genesiscz/utils/test-process";
 import type { AgentPort } from "@genesiscz/utils/work/agents/doors";
@@ -45,6 +46,16 @@ export function agentPort({ load = launcher }: { load?: () => Promise<Launcher> 
 
             const { name, error } = await (await load()).startAgent({ ...ask, repo: folder });
             return { name, error };
+        },
+        async ownerNotes() {
+            const { hasNotes } = await import("@app/brain/lib/service");
+
+            try {
+                return hasNotes();
+            } catch (error) {
+                logger.warn({ error }, "the notes of the owner do not read; the brief of the agent does not name them");
+                return false;
+            }
         },
     };
 }

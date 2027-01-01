@@ -91,6 +91,23 @@ export interface FullRunPhase {
     testArgs: string[];
 }
 
+/** Which of the runners of one suite this is, from `--shard=2/3`; null for a run that is whole. */
+export function shardOf(args: readonly string[]): number | null {
+    const given = args.find((arg) => arg.startsWith("--shard="));
+
+    if (given === undefined) {
+        return null;
+    }
+
+    const [index, count] = given.slice("--shard=".length).split("/").map(Number);
+
+    if (!Number.isInteger(index) || !Number.isInteger(count) || index < 1 || index > count) {
+        throw new Error(`${given} names no part of a suite; write --shard=1/2`);
+    }
+
+    return index;
+}
+
 /**
  * The phases of a full run: the parallel bulk, then the load-sensitive files serially in one
  * process, then each own-process file in a `bun test` of its own. Every listed file is ignored
@@ -107,12 +124,16 @@ export function fullRunPhases(options: {
     parallelTimeoutMs: number;
 }): FullRunPhase[] {
     const { args, excludes, loadSensitive, ownProcess, parallelTimeoutMs } = options;
+    const shard = shardOf(args);
     const hasExplicitTimeout = args.some((arg) => arg === "--timeout" || arg.startsWith("--timeout="));
     // `startsWith`, not equality: bun also accepts `--parallel=N`, and an exact match would let
     // that form through into the phases whose whole purpose is to keep these files apart.
     // `--parallel 4` carries its count in the next argument: left behind, bun reads `4` as a test filter.
     const serialArgs = args.filter(
-        (arg, index) => !arg.startsWith("--parallel") && !(args[index - 1] === "--parallel" && /^\d+$/.test(arg))
+        (arg, index) =>
+            !arg.startsWith("--parallel") &&
+            !arg.startsWith("--shard=") &&
+            !(args[index - 1] === "--parallel" && /^\d+$/.test(arg))
     );
     const phases: FullRunPhase[] = [
         {
@@ -126,6 +147,11 @@ export function fullRunPhases(options: {
             ],
         },
     ];
+
+    // Several runners share only the bulk. The few files that need a quiet machine run once, on the first of them.
+    if (shard !== null && shard !== 1) {
+        return phases;
+    }
 
     // An empty list must not become a `bun test` with no path, which would run the whole repo.
     if (loadSensitive.length > 0) {

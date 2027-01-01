@@ -3,6 +3,7 @@ import { CALLBACK_ROUTES } from "@app/telegram-bot/lib/callback-routes";
 import { createCallbackRouter } from "@app/telegram-bot/lib/callbacks";
 import { botChats, loadTelegramConfig, notConfiguredMessage, saveWebhookUrl } from "@app/telegram-bot/lib/config";
 import { COMMANDS } from "@app/telegram-bot/lib/handlers/help";
+import { itemsPort } from "@app/telegram-bot/lib/items-port";
 import { createTelegramApi } from "@app/telegram-bot/lib/webhook/api";
 import { runWebhookService } from "@app/telegram-bot/lib/webhook/service";
 import {
@@ -31,6 +32,7 @@ async function startPolling(config: TelegramBotConfig): Promise<void> {
     const bot = createBot(config.botToken, botChats(config), {
         apiRoot: resolveApiRoot(config.apiRoot),
         callbacks: createCallbackRouter(CALLBACK_ROUTES),
+        items: itemsPort(),
     });
 
     const me = await bot.api.getMe();
@@ -63,6 +65,7 @@ async function startWebhook(config: TelegramBotConfig, opts: StartOptions): Prom
     const bot = createBot(config.botToken, botChats(config), {
         apiRoot: resolveApiRoot(config.apiRoot),
         callbacks: createCallbackRouter(CALLBACK_ROUTES),
+        items: itemsPort(),
     });
     await bot.init();
     await bot.api.setMyCommands(COMMANDS);

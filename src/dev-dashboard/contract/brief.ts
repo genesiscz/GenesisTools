@@ -38,12 +38,22 @@ export interface BriefResetDto {
     resetsAt: string | null;
 }
 
+export interface BriefWorkDto {
+    /** Due today, late or critical, the worst first, at most five. */
+    due: { ref: string; title: string; project: string; note: string | null }[];
+    dueTotal: number;
+    /** Items that wait for the owner: his confirmation or his answer. */
+    waiting: number;
+}
+
 export interface MorningBriefDto {
     generatedAt: string;
     commute: BriefCommuteDto | null;
     weather: BriefWeatherDto | null;
     overnight: BriefOvernightDto | null;
     decisionsWaiting: number | null;
+    /** Absent in a brief that was stored before the brief had it. */
+    work?: BriefWorkDto | null;
     /** Each account's short window and when it resets. */
     resets: BriefResetDto[];
     /** What could not be read, one line per part. */

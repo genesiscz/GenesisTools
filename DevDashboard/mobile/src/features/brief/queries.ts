@@ -45,6 +45,11 @@ export function overnightLine(brief: MorningBriefDto): string | null {
         : null;
 }
 
+/** "6 due, late or critical, 3 wait for you"; null for a brief that has no work list. */
+export function workLine(brief: MorningBriefDto): string | null {
+    return brief.work ? `${brief.work.dueTotal} due, late or critical, ${brief.work.waiting} wait for you` : null;
+}
+
 /** True when the stored brief is not from today (the daemon task did not run, or the Mac slept through it). */
 export function isStale(brief: MorningBriefDto, now: Date): boolean {
     return new Date(brief.generatedAt).toDateString() !== now.toDateString();

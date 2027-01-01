@@ -2,7 +2,7 @@
 import type { Database } from "bun:sqlite";
 import { formatLocalDate } from "@genesiscz/utils/date";
 import type { Item } from "../model/item";
-import { SEVERITIES } from "../model/vocab";
+import { SEVERITIES, type Severity } from "../model/vocab";
 import { waitsForOwner } from "../model/wait";
 import { selectAllItems } from "../store/view";
 import type { RoutineListName } from "./shapes";
@@ -45,27 +45,52 @@ const line = (item: Item, note: string | null): RoutineLine => ({
     project: item.project,
     note,
 });
-const judged = ({ state }: Item) => state !== "spotted" && state !== "fixed";
-const weight = ({ severity }: Item) => (severity === undefined ? SEVERITIES.length : SEVERITIES.indexOf(severity));
+/** What the rules of a day read of an item. A row that a server's list gave holds the same facts. */
+export interface DayFacts {
+    state: string;
+    severity?: Severity | undefined;
+    due?: string | undefined;
+    /** For whom it waits. */
+    waitsFor?: string | undefined;
+}
+
+const weight = ({ severity }: DayFacts) => (severity === undefined ? SEVERITIES.length : SEVERITIES.indexOf(severity));
+
+/** Due, late or critical, the most important one first. Few items have a due day, so a critical one counts without it. */
+export function dueOn<T>(rows: readonly T[], factsOf: (row: T) => DayFacts, today: string): { row: T; note: string }[] {
+    return rows
+        .flatMap((row) => {
+            const facts = factsOf(row);
+            const day = (facts.due ?? "9999").slice(0, 10);
+            const late = day <= today;
+            const judged = facts.state !== "spotted" && facts.state !== "fixed";
+            return judged && (late || facts.severity === "critical")
+                ? [{ row, facts, day, note: late ? `due ${day}` : "critical" }]
+                : [];
+        })
+        .sort((a, b) => weight(a.facts) - weight(b.facts) || a.day.localeCompare(b.day))
+        .map(({ row, note }) => ({ row, note }));
+}
+
+/** A finished item that the owner confirms, or one whose wait is for him. */
+export const waitsHere = ({ state, waitsFor }: DayFacts) =>
+    state === "fixed" || (waitsFor !== undefined && waitsForOwner(waitsFor));
+
+const factsOf = ({ state, severity, fields }: Item): DayFacts => ({
+    state,
+    severity,
+    due: fields.due,
+    waitsFor: fields.waitingFor?.who,
+});
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 const LISTS: Readonly<Record<RoutineListName, ReadList>> = {
     today(open, { now }) {
-        const today = formatLocalDate(now);
-        const dueNow = ({ fields }: Item) => (fields.due ?? "9999").slice(0, 10) <= today;
-        // Few items have a due day, and a critical one is for today without it.
-        const due = open.filter((item) => judged(item) && (dueNow(item) || item.severity === "critical"));
-        due.sort((a, b) => weight(a) - weight(b) || (a.fields.due ?? "9999").localeCompare(b.fields.due ?? "9999"));
-        return {
-            heading: "Due today, late or critical",
-            lines: due.map((item) => line(item, dueNow(item) ? `due ${item.fields.due?.slice(0, 10)}` : "critical")),
-        };
+        const due = dueOn(open, factsOf, formatLocalDate(now));
+        return { heading: "Due today, late or critical", lines: due.map(({ row, note }) => line(row, note)) };
     },
     "waits-for-me"(open) {
-        const mine = open.filter(
-            ({ state, fields }) =>
-                state === "fixed" || (fields.waitingFor !== undefined && waitsForOwner(fields.waitingFor.who))
-        );
+        const mine = open.filter((item) => waitsHere(factsOf(item)));
         return {
             heading: "Waits for you",
             lines: mine.map((item) => line(item, item.state === "fixed" ? "to confirm" : "asked")),
