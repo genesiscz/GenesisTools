@@ -96,8 +96,7 @@ export function isHeard(movie: string): boolean {
 }
 
 /** Cleans the transcript that a local model just wrote beside a movie. Answers how many lines are left. */
-export function cleanTranscript(movie: string, durationSec: number): number {
-    const path = transcriptPathFor(movie);
+export function cleanTranscript(movie: string, durationSec: number, path = transcriptPathFor(movie)): number {
     const heard = readJsonFile(path, heardSchema);
 
     if (!heard) {
