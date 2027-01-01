@@ -358,6 +358,11 @@ describe("doors", () => {
             verb: "list",
         });
 
+        // Whoever the client is, a model calls: it turns nothing on without the owner's words.
+        const wish = { integration: "github", enabled: true, project: "Shop" };
+        const used = await group.entries.work_write.handler({ method: "integrationUse", params: wish });
+        expect(typeof used === "string" ? used : used.text).toContain("OWNER_REQUIRED");
+
         const { WorkToolset } = await import("@app/node-repl/lib/toolsets/work");
         const globals = await new WorkToolset().bootstrap();
         const work = globals.work as Record<

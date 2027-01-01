@@ -8,10 +8,26 @@ import { failureCaller } from "@genesiscz/utils/cli/failures/caller";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
-import { STAMP_FACETS, whoIsCallingHere } from "./caller-identity";
+import { modelCallsHere, STAMP_FACETS, whoIsCallingHere } from "./caller-identity";
 import { resolveAgentHost } from "./host";
 import { toRuntimeContext } from "./identity";
 import { callerCwd, currentCaller, getAgentRuntimeContext, gitCommonRoot, runAsCaller } from "./runtime";
+
+describe("a model behind a call", () => {
+    const person = { env: {}, behind: () => null };
+
+    it("is named by the environment, or by a parent when the environment was cleared", () => {
+        expect(modelCallsHere(person)).toBe(false);
+        expect(modelCallsHere({ ...person, env: { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "c1" } })).toBe(true);
+        expect(modelCallsHere({ ...person, behind: () => ({ harness: "claude-code" }) })).toBe(true);
+    });
+
+    it("is every client of the gateway, also one that nobody knows", async () => {
+        expect(
+            await runAsCaller({ agent: "unknown", sessionId: null, cwd: null }, async () => modelCallsHere(person))
+        ).toBe(true);
+    });
+});
 
 describe("characterization: host, runtime, poster and failure caller agree on identity", () => {
     const layout = {

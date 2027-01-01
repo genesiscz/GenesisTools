@@ -40,7 +40,8 @@ async function answer(
     call: CallOptions,
     view: { section?: string; explain?: boolean }
 ) {
-    const reply = await callWorkDoor(method, params, call);
+    // An MCP client is a model, so an unknown one is an agent without a name, and never the owner.
+    const reply = await callWorkDoor(method, params, { ...call, caller: { kind: "here", model: true } });
     // The door answers unknown data, so the formatter of this method is widened to match.
     const formatter = workFormatters(view)[method] as Formatter<unknown>;
     return replyToToolAnswer(reply, formatter, mcpDoor, outsideNote);

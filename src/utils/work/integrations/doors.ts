@@ -62,7 +62,11 @@ export function integrationOff(port: IntegrationPort | undefined): (id: string) 
 /** One run stops after this many pages, and the next one goes on from there. */
 const PAGES = 40;
 const PAGE_SIZE = 25;
-const RUN_LIMIT_MS = 90_000;
+/**
+ * One run over all integrations: a new one starts every five minutes, and the daemon ends it after two. Nothing starts in
+ * the second half, so a slow source does not leave the one behind it a few seconds to fail in.
+ */
+const RUN_LIMIT_MS = 100_000;
 
 interface Ask {
     ctx: WorkContext;
@@ -269,7 +273,7 @@ function reportOf({ preview, fix, ...report }: IntakeReport): IntakeRunResult["r
 
 export async function intakeRun(
     ask: { integration?: string; since?: string; force?: boolean },
-    { ctx, dryRun }: Ask
+    { ctx, dryRun, limitMs = RUN_LIMIT_MS }: Ask & { limitMs?: number }
 ): Promise<Reply<IntakeRunResult>> {
     const verb = "intakeRun";
     const port = ctx.ports.integrations;
@@ -302,10 +306,19 @@ export async function intakeRun(
 
     const view = sqlView(ctx.db);
     const store = intakeStore(ctx.db);
-    const signal = AbortSignal.timeout(RUN_LIMIT_MS);
+    const signal = AbortSignal.timeout(limitMs);
+    const began = performance.now();
     const reports: IntakeRunResult["reports"] = [];
+    const left: string[] = [];
+    // The one that waits the longest goes first, so what this run leaves is the first of the next one.
+    const lastRun = ({ id }: Integration) => store.peek(id).lastRun?.getTime() ?? 0;
 
-    for (const integration of chosen) {
+    for (const integration of chosen.toSorted((a, b) => lastRun(a) - lastRun(b))) {
+        if (performance.now() - began > limitMs / 2) {
+            left.push(integration.label);
+            continue;
+        }
+
         const { config, problem } = configOf(read.file, integration.id);
         const writer: WorkContext = { ...ctx, actor: intakeActor(integration.id) };
         const report = await runIntake(
@@ -357,7 +370,15 @@ export async function intakeRun(
         );
     }
 
-    return okReply(verb, { dryRun, reports }, dryRun ? { dryRun } : {});
+    const late = infoDiagnostic(
+        "INTAKE_LATER",
+        `The time of this run is used. The next one reads: ${left.join(", ")}.`
+    );
+    return okReply(
+        verb,
+        { dryRun, reports },
+        { ...(dryRun ? { dryRun } : {}), ...(left.length > 0 ? { diagnostics: [late] } : {}) }
+    );
 }
 
 export async function intakeInstall({ ctx, dryRun }: Ask): Promise<Reply<TriggerTask & { installed: boolean }>> {

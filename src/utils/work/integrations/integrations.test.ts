@@ -718,6 +718,42 @@ describe("through the methods", () => {
         db.run("DROP TRIGGER full");
         expect(await intakeRun({ force: true }, ask)).toMatchObject({ ok: true, data: { reports: [{ made: 1 }] } });
     });
+
+    test("a slow source leaves the others for the next run, which reads them first", async () => {
+        const { ask } = agent({ ownerSaid: "read the web notes" });
+        await integrationUse(wish, ask);
+        const port = ask.ctx.ports.integrations;
+
+        if (port === undefined) {
+            throw new Error("the fixture has no integrations");
+        }
+
+        let first = true;
+        const slow = (one: Integration): Integration => ({
+            ...one,
+            reads: one.reads && {
+                ...one.reads,
+                async page(input, isLocal) {
+                    // Only the first run is slow. 60 of its 100 ms are gone then.
+                    await Bun.sleep(first ? 60 : 0);
+                    return one.reads?.page(input, isLocal) ?? Promise.reject(new Error("it reads nothing"));
+                },
+            },
+        });
+        const other = { ...source, id: "other", label: "Other" } as Integration;
+        const two = { ...port, table: () => [slow(source), other] };
+        const ctx = { ...ask.ctx, ports: { ...ask.ctx.ports, integrations: two } };
+        const named = async () => {
+            const reply = await intakeRun({ force: true }, { ctx, dryRun: false, limitMs: 100 });
+            return {
+                read: reply.ok && reply.data.reports.map(({ integration }) => integration),
+                says: reply.diagnostics,
+            };
+        };
+        expect(await named()).toMatchObject({ read: ["notes"], says: [{ code: "INTAKE_LATER" }] });
+        first = false;
+        expect(await named()).toMatchObject({ read: ["other", "notes"], says: [] });
+    });
 });
 
 test("the search for an origin key uses the unique index", () => {
