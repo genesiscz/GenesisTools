@@ -63,12 +63,27 @@ export interface ChatReader<C extends ChatPlace = ChatPlace> {
     /** In the order of the rows. `opens` false: the text stays closed and each line has null. */
     lines(ask: { chats: readonly C[]; row: number; from: Date; limit: number; opens: boolean }): ChatLine<C>[];
     beside(line: ChatLine<C>, side: "before" | "after", limit: number): ChatLine<C>[];
+    /** Absent: this copy does not say which message was edited. */
+    edits?: {
+        /** The newest edit in the copy, as a number that only grows. */
+        last: number;
+        /** The lines up to `row` that were edited after `edited`, in the order of the edits. */
+        after(ask: {
+            chats: readonly C[];
+            row: number;
+            edited: number;
+            from: Date;
+            limit: number;
+        }): { edited: number; line: ChatLine<C> }[];
+    };
     close(): void;
 }
 
 export interface ChatCursor {
     row: number;
     mark?: string;
+    /** Each edit up to here was looked at. */
+    edited?: number;
 }
 
 export type ChatRaw<C extends ChatPlace = ChatPlace> = ChatLine<C> & {
@@ -278,36 +293,58 @@ export function chatPage<C extends ChatPlace>(
 ): ReadPage<ChatCursor, ChatRaw<C> | null> {
     const { cursor, from, named, limit, personal, model, toMeOnly = false } = ask;
     const markAt = (row: number) => chats.markAt?.(row) ?? null;
-    const position = (row: number): ChatCursor => {
+    const position = (row: number, edited: number | undefined): ChatCursor => {
         const mark = markAt(row);
-        return mark === null ? { row } : { row, mark };
+        return { row, ...(mark !== null ? { mark } : {}), ...(edited !== undefined ? { edited } : {}) };
     };
     // A copy that was made anew counts its rows from the start again. A row that holds another message, or none, says
     // so. A deleted message says it too, and then what is filed already makes nothing.
     const other = (saved: ChatCursor) => saved.mark !== undefined && markAt(saved.row) !== saved.mark;
-    const row = cursor !== null && cursor.row <= chats.lastRow && !other(cursor) ? cursor.row : 0;
+    const saved = cursor !== null && cursor.row <= chats.lastRow && !other(cursor) ? cursor : null;
+    const row = saved?.row ?? 0;
     const { all, answers, gone } = scopedChats(chats, ask);
     const offered: Thing<ChatCursor, null>[] = all
         .filter(({ name }) => !named.has(name))
-        .map(({ id, name }) => ({ id, after: position(row), scope: name, at: from.toISOString(), raw: null }));
-    const opens = !personal || model === "reads";
-    const lines = chats.lines({ chats: answers, row, from, limit, opens });
-    const read = withContext(chats, lines, toMeOnly).map((raw) => ({
+        .map(({ id, name }) => ({
+            id,
+            after: position(row, saved?.edited),
+            scope: name,
+            at: from.toISOString(),
+            raw: null,
+        }));
+    const thingOf = (raw: ChatRaw<C>, after: ChatCursor) => ({
         id: `${raw.chat.id}/${raw.id}`,
-        after: position(raw.row),
+        after,
         scope: raw.chat.name,
         at: raw.at,
         raw,
-    }));
+    });
+    // Only "to me" keeps a line from the model for a reason that an edit can take away: the owner was not mentioned yet.
+    const looksAtEdits = toMeOnly && saved?.edited !== undefined;
+    const edits = looksAtEdits
+        ? (chats.edits?.after({ chats: answers, row, edited: saved.edited ?? 0, from, limit }) ?? [])
+        : [];
+    const moreEdits = edits.length === limit;
+    const edited = moreEdits ? edits.at(-1)?.edited : chats.edits?.last;
+    const nowToHim = edits.filter(({ line }) => !line.chat.direct && line.mentionsMe);
+    const opens = !personal || model === "reads";
+    // New lines wait until the edits are through, else the next page would take them for edits.
+    const left = moreEdits ? 0 : limit - nowToHim.length;
+    const lines = left > 0 ? chats.lines({ chats: answers, row, from, limit: left, opens }) : [];
+    const mentioned = nowToHim.map(({ line }) => line);
+    const read = [
+        ...withContext(chats, mentioned, toMeOnly).map((raw, n) => thingOf(raw, position(row, nowToHim[n]?.edited))),
+        ...withContext(chats, lines, toMeOnly).map((raw) => thingOf(raw, position(raw.row, edited))),
+    ];
     const waits = personal && model === "none";
-    const more = !waits && lines.length === limit;
+    const more = !waits && lines.length === left;
     const last = lines.at(-1)?.row ?? row;
 
     return {
         kind: "page",
         things: [...offered, ...read],
         unreadable: [],
-        end: waits ? null : position(more ? last : Math.max(last, chats.lastRow)),
+        end: waits ? null : position(more ? last : Math.max(last, chats.lastRow), edited),
         more,
         gone,
     };

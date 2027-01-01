@@ -582,6 +582,17 @@ describe("mails that wait for the owner's answer", () => {
             expect(rows("done")).toHaveLength(5);
         });
 
+        it("reads a notice when the first one of its week has no Message-ID, which nobody can read", () => {
+            const box = mailbox();
+            const bot = { from: "alerts@example.org", machine: 2, subject: "Disk is full" };
+            box.add({ ...bot, at: 1, thread: 1, noId: true });
+            box.add({ ...bot, at: 2, thread: 2 });
+            box.add({ ...bot, at: 3, thread: 3 });
+            const page = incoming(box.db);
+            expect(page.mails.map(({ rowid }) => rowid)).toEqual([2]);
+            expect(page.skipped).toEqual({ "same-again": 1 });
+        });
+
         it("tells who writes to whom, and of an account that nobody named only that it is there", () => {
             const box = mailbox();
             box.add({ from: "me@example.com", to: "ann@example.org", at: 0, thread: 1 });

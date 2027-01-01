@@ -354,7 +354,10 @@ function isCopy(db: Database, { global, rowid }: Row, account: string): boolean 
         .some((box) => box.account === account && !THROWN_AWAY.test(box.name));
 }
 
-/** The first row of this notice in its week and account, so each notice is read once a week. */
+/**
+ * The first row of this notice in its week and account, so each notice is read once a week. A mail with no Message-ID
+ * is never read, so it is not the first one.
+ */
 function firstOfWeek(
     db: Database,
     ask: { row: Row; account: string; since: number; firsts: Map<string, Map<string, number>> }
@@ -370,7 +373,9 @@ function firstOfWeek(
             .query<{ rowid: number; subject: string | null; url: string }, [number, number, number]>(
                 `SELECT m.ROWID AS rowid, s.subject AS subject, mb.url AS url FROM messages m
                  JOIN mailboxes mb ON mb.ROWID = m.mailbox LEFT JOIN subjects s ON s.ROWID = m.subject
-                 WHERE m.sender = ? AND m.date_received >= ? AND m.date_received < ? AND +m.deleted = 0 ORDER BY m.ROWID`
+                 JOIN message_global_data g ON g.ROWID = m.global_message_id
+                 WHERE m.sender = ? AND m.date_received >= ? AND m.date_received < ? AND +m.deleted = 0
+                   AND g.message_id_header IS NOT NULL ORDER BY m.ROWID`
             )
             .all(row.sender, Math.max(since, week * WEEK), (week + 1) * WEEK);
 

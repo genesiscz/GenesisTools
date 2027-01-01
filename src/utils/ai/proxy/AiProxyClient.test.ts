@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { AiProxyClient } from "./AiProxyClient";
+import { PROXY_ACCESS_HEADER } from "./access";
 
 /** Serve one SSE stream and record what the client asked for. */
 function serveSse(frames: string[]): { url: string; stop: () => void } {
@@ -44,6 +45,28 @@ function serveRaw(body: string): { url: string; stop: () => void } {
 function chunk(delta: Record<string, string>): string {
     return SafeJSON.stringify({ choices: [{ delta }] });
 }
+
+test("a caller that allows subscriptions only says so in a header, and other calls say nothing", async () => {
+    const asked: (string | null)[] = [];
+    const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(request) {
+            asked.push(request.headers.get(PROXY_ACCESS_HEADER));
+            return Response.json({ choices: [{ message: { content: "yes" } }] });
+        },
+    });
+
+    try {
+        const client = new AiProxyClient({ baseUrl: `http://127.0.0.1:${server.port}`, apiKey: "test" });
+        const question = { model: "plan/small", messages: [{ role: "user" as const, content: "hi" }] };
+        await client.chat({ ...question, access: "subscriptions" });
+        await client.chat(question);
+        expect(asked).toEqual(["subscriptions", null]);
+    } finally {
+        server.stop(true);
+    }
+});
 
 describe("AiProxyClient streaming", () => {
     test("reports reasoning deltas separately from content", async () => {

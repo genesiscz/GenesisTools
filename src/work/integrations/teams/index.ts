@@ -53,7 +53,11 @@ export function teamsIntegration(
         reads: {
             everyMinutes: 60,
             scopes: "named",
-            cursor: z.strictObject({ row: z.number().int().nonnegative() }),
+            cursor: z.strictObject({
+                row: z.number().int().nonnegative(),
+                mark: z.string().optional(),
+                edited: z.number().optional(),
+            }),
             ai: { by: "account", does: "finds your tasks in the chats that you named", task: CHAT_TASK },
             refresh,
             async read({ settings, cursor, from, named, bound, bind, limit, model }) {

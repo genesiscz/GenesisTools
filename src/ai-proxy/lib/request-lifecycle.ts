@@ -1,3 +1,4 @@
+import { costsMoney, describeAccountCredential } from "@app/ai-proxy/lib/account-config";
 import { resolveProxyRoute } from "@app/ai-proxy/lib/account-model-ref";
 import { type ResolvedClient, resolveClient, routeDenial } from "@app/ai-proxy/lib/clients";
 import { jsonError } from "@app/ai-proxy/lib/http-error";
@@ -16,6 +17,7 @@ import { checkClientQuota } from "@app/ai-proxy/lib/usage/client-ledger";
 import type { PrefixDiff } from "@app/ai-proxy/lib/usage/prefix-diff";
 import { scheduleUsageTracking } from "@app/ai-proxy/lib/usage/track-response";
 import type { RequestTags } from "@app/ai-proxy/lib/usage/types";
+import { METERED_REFUSED, PROXY_ACCESS_HEADER } from "@genesiscz/utils/ai/proxy/access";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { isObject } from "@genesiscz/utils/object";
@@ -298,6 +300,8 @@ export async function gateModelRoute(input: {
     config: AiProxyConfig;
     model: string;
     providers: Map<string, ProxyProvider>;
+    /** The caller's own limit on who may pay (`PROXY_ACCESS_HEADER`) is read from these. */
+    headers: Headers;
     /** Names the door in the refusal logs (`realtime`, `transcriptions`); the model doors log without one. */
     logLabel?: string;
 }): Promise<GateResult> {
@@ -330,6 +334,22 @@ export async function gateModelRoute(input: {
 
         return {
             refusal: { status: 403, message: denial, detail: { type: "forbidden", code: "provider_not_allowed" } },
+        };
+    }
+
+    // Here and not before the request: the account behind a model can change until its route is picked.
+    if (
+        input.headers.get(PROXY_ACCESS_HEADER) === "subscriptions" &&
+        costsMoney(describeAccountCredential(route.account))
+    ) {
+        logger.warn({ client: client.name, model }, `ai-proxy: ${label}metered account refused, as the caller asked`);
+
+        return {
+            refusal: {
+                status: 403,
+                message: `account "${route.account.name}" costs money for each call, and the caller allows subscriptions only`,
+                detail: { type: "forbidden", code: METERED_REFUSED },
+            },
         };
     }
 
@@ -501,6 +521,7 @@ async function runModelDoor<Body extends DoorBody>(input: {
         config: deps.config,
         model: body.model,
         providers: deps.providers,
+        headers: request.headers,
     });
 
     if ("refusal" in gated) {

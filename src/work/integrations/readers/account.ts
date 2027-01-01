@@ -35,6 +35,9 @@ const OFFERS: AiUse["offers"] = [
 const MAX_OUTPUT_TOKENS = 6_000;
 const REASON_MAX = 200;
 
+/** The next request would pass the limit of the day, so it is not sent. */
+class DayIsSpent extends Error {}
+
 /** Where a test puts an invented account, yes and model. */
 export interface AccountDeps {
     openUse: typeof openAiUse;
@@ -153,6 +156,11 @@ export function accountReader(deps: Partial<AccountDeps> = {}): ReaderKind<"acco
             // A wait can begin after a request, such as the limit that the last account hits with it.
             let sent = false;
             const sending = () => {
+                // The first request is counted before the call. One on the next account is one more.
+                if (sent && !ask.another()) {
+                    throw new DayIsSpent();
+                }
+
                 sent = true;
             };
             const waits = (reason: string, fix: JudgeStopped["fix"] = null): JudgeStopped => ({
@@ -168,6 +176,10 @@ export function accountReader(deps: Partial<AccountDeps> = {}): ReaderKind<"acco
             } catch (error) {
                 if (error instanceof AiUseStopped) {
                     return waits(error.message, FIX[error.code] ?? null);
+                }
+
+                if (error instanceof DayIsSpent) {
+                    return waits("it read as often as you allow in a day. It goes on tomorrow.");
                 }
 
                 if (error instanceof ModelAccessError) {

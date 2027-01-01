@@ -243,7 +243,7 @@ export interface Page {
     more: boolean;
     /** The model did not answer: the cursor stands before the first line that it did not read. */
     stopped: JudgeStopped | null;
-    /** What the model said to this page: an answer that reads, one that does not, or none (not asked, or no answer). */
+    /** What the model said to this page: "unreadable" while a line waits for an answer that reads, null for no answer. */
     answer: "read" | "unreadable" | null;
 }
 

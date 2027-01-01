@@ -5,7 +5,7 @@ import { isOneToOneId, TeamsCache } from "@app/ms-teams/lib/store";
 import type { ConversationRow, MessageRow } from "@app/ms-teams/lib/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
-import { type ChatKeep, isKept, uniqueNames } from "../chats";
+import { type ChatKeep, type ChatReader, isKept, uniqueNames } from "../chats";
 
 /** A chat is offered by its name while somebody wrote in it so lately. */
 const OFFERED_DAYS = 60;
@@ -42,6 +42,8 @@ export interface TeamsReader {
     chats(keep?: ChatKeep): TeamsChat[];
     lines(ask: { chats: readonly TeamsChat[]; row: number; from: Date; limit: number }): TeamsLine[];
     beside(line: TeamsLine, side: "before" | "after", limit: number): TeamsLine[];
+    markAt(row: number): string | null;
+    edits: NonNullable<ChatReader<TeamsChat>["edits"]>;
     close(): void;
 }
 
@@ -98,6 +100,22 @@ export async function openTeams(now = new Date(), path = cacheDbPath()): Promise
                 const chat = byId.get(found.message.conversationId);
                 return chat === undefined ? [] : [lineOf(chat, found.message, found.row)];
             });
+        },
+        markAt: (row) => cache.messageAt(row),
+        edits: {
+            last: cache.lastVersion(),
+            after({ chats, row, edited, from, limit }) {
+                const byId = new Map(chats.map((chat) => [chat.id, chat]));
+                const conversationIds = [...byId.keys()];
+                return cache
+                    .messagesEditedAfter({ conversationIds, row, version: edited, from, limit })
+                    .flatMap(({ row: at, message }) => {
+                        const chat = byId.get(message.conversationId);
+                        return chat === undefined
+                            ? []
+                            : [{ edited: message.version ?? edited, line: lineOf(chat, message, at) }];
+                    });
+            },
         },
         beside: ({ chat, id }, side, limit) =>
             cache

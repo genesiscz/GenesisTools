@@ -336,6 +336,34 @@ describe("when it does not answer", () => {
         expect(intakeStore(db).peek("chats").lastRead?.unreadable).toBe(1);
     });
 
+    test("a page with sure items only takes no try from the next line", async () => {
+        for (const n of [1, 2]) {
+            lines.push({ n, text: "sign it", sure: "read" });
+            expect(await run(stops("unreadable"), {}, often)).toMatchObject({ outcome: "failed", made: 1 });
+        }
+
+        lines.push({ n: 3, text: "do it" });
+        const first = await run(stops("unreadable"), {}, often);
+        expect(first).toMatchObject({ outcome: "failed", made: 0 });
+        expect(first.counts["not-judged"]).toBeUndefined();
+        expect(await run(model, {}, often)).toMatchObject({ made: 1 });
+    });
+
+    test("a reader that needs more than one request counts each, and gets none over the limit of the day", async () => {
+        say("do one");
+        const left: boolean[] = [];
+        const again: JudgeCall = async (ask) => {
+            for (let n = 0; n < PER_DAY; n++) {
+                left.push(ask.another());
+            }
+
+            return model(ask);
+        };
+        expect(await run(again)).toMatchObject({ made: 1 });
+        expect(left).toEqual([...Array(PER_DAY - 1).fill(true), false]);
+        expect(today()).toBe(PER_DAY);
+    });
+
     test("a request that went out counts in the limit of the day, also when a wait follows it", async () => {
         say("do one");
         const afterSend: JudgeCall = async () => ({
@@ -569,9 +597,11 @@ describe("what a verdict adds", () => {
 });
 
 test("the question and the answer: one JSON row for each line, and only a real day is a day", () => {
+    // The model gets the day of this Mac, so the time is one of this Mac too.
+    const noon = new Date(2026, 11, 30, 12).toISOString();
     const prompt = judgePrompt([
-        { place: "Alice", at: at(1), text: 'a "quoted"\nline', before: "earlier" },
-        { place: "Bob", at: at(2), text: "b" },
+        { place: "Alice", at: noon, text: 'a "quoted"\nline', before: "earlier" },
+        { place: "Bob", at: noon, text: "b" },
     ]);
     const rows = prompt.split("\n").map((row) => SafeJSON.parse(row, { strict: true }));
     expect(rows).toEqual([
