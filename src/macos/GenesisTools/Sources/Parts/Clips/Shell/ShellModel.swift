@@ -287,11 +287,12 @@ final class ShellModel {
     @ObservationIgnored private(set) var texts: [String: PublishModel] = [:]
 
     /// Words that were typed in the last moment, here or in the editor.
-    var hasUnsavedWords: Bool { !work.unsavedTitles.isEmpty || texts.values.contains(where: \.hasUnsaved) }
+    var hasUnsavedWords: Bool { !work.unsavedTitles.isEmpty || texts.values.contains(where: \.hasUnsaved) || studio.owesTakeBack }
 
     func saveWords() async {
         await work.saveTitles()
         for post in texts.values { await post.saveWords() }
+        await studio.takeBackBeforeQuit()
     }
 
     /// The page of the text was opened from the editor of this clip.
@@ -522,8 +523,9 @@ final class ShellModel {
     }
 
     func put(effect: String, into clip: String) {
-        HubMainBusy.measure("clips.clip.putEffect")
         // It goes in where the picture shows it. Somebody who played the clip stands at a second of his own.
+        guard player.second > 0 || !looks.seen.isWaiting else { return }
+        HubMainBusy.measure("clips.clip.putEffect")
         let second = player.second > 0 ? player.second : looks.seen.second ?? 0
         Task {
             do {

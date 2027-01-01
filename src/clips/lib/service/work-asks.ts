@@ -1,3 +1,4 @@
+import { chunk } from "@genesiscz/utils/array";
 import { listPrepareFiles, type MissingWords, type PrepareFile } from "../prepare/state";
 import { missingTogether, missingWords, wordsQuestion } from "../prepare/words";
 import { readRecording } from "../recording";
@@ -8,6 +9,8 @@ import type { JobQueue } from "./jobs";
 
 /** Measured on this Mac: a clip takes 1 to 2 minutes from the cut to the preview. */
 const CLIP_SEC = 100;
+/** One yes to "prepare.words" takes a source and at most 200 more. */
+const SOURCES_PER_QUESTION = 201;
 
 const minutes = (clips: number) => Math.max(1, Math.round((clips * CLIP_SEC) / 60));
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
@@ -71,7 +74,7 @@ function writeWords(jobs: JobQueue): Ask[] {
     const streams = silent.filter(({ source }) => source.kind !== "clip");
     // Clips that were made one by one would fill the page with the same question.
     const alone = silent.filter(({ source }) => source.kind === "clip");
-    return [...streams.map((one) => [one]), ...(alone.length > 0 ? [alone] : [])].map(askForWords);
+    return [...streams.map((one) => [one]), ...chunk(alone, SOURCES_PER_QUESTION)].map(askForWords);
 }
 
 type Silent = { source: PrepareFile["source"]; missing: MissingWords };

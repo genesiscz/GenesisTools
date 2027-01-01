@@ -182,6 +182,16 @@ final class ClipsEditTests: ClipsWindowCase {
         XCTAssertEqual(model.edit.tileNotes["face"], "No head is seen here.")
     }
 
+    func testTheWebcamQuestionStaysWhenItIsAskedFromAPageThatShowsTheSource() async throws {
+        let model = try await openClip()
+        model.tool = .effects
+        model.preview.picture = .source
+        model.pointAtWebcam()
+        XCTAssertEqual(model.tool, .clip)
+        XCTAssertNotNil(model.webcam)
+        XCTAssertTrue(model.showsWebcam)
+    }
+
     func testAFailedChangeShowsWhatTheClipReallyHas() async throws {
         let backend = try fixture()
         let model = try await openClip(backend)

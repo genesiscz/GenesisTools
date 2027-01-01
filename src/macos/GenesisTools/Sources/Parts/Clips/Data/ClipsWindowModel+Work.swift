@@ -142,15 +142,22 @@ extension ClipsWindowModel {
         }
     }
 
-    /// Reads the views of one post now. Nil when a number came, else the sentence beside the field for it.
-    func countViews(of item: ClipsPublication) async -> String? {
+    enum ViewCount: Equatable {
+        case counted
+        /// The site answered without a number, in a sentence for the field beside it.
+        case gaveNone(String)
+        case failed(ClipsFailure)
+    }
+
+    /// Reads the views of one post now.
+    func countViews(of item: ClipsPublication) async -> ViewCount {
         do {
             let answer = try await backend.call(ClipsAPI.CountViews.self, .init(clipId: item.clipId, platform: item.platform))
             await loadOverview()
-            return answer.counted ? nil : "\(ClipsWords.site(item.platform)) gave no number. Write the one on the post."
+            return answer.counted ? .counted : .gaveNone("\(ClipsWords.site(item.platform)) gave no number. Write the one on the post.")
         } catch {
             HubPerf.log("clips: publication.count failed: \(error)")
-            return ClipsService.failure(error, of: ClipsAPI.CountViews.name).sentence
+            return .failed(ClipsService.failure(error, of: ClipsAPI.CountViews.name))
         }
     }
 

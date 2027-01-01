@@ -162,7 +162,7 @@ describe("warnings", () => {
             at(13, "Mise", { x: 0.05, y: 0.4, width: 0.1, height: 0.03 }),
         ]);
         const [warning] = sponsorWarning.propose(facts, contextWith());
-        expect(warning.reason).toContain('12 to 20 s ("NEW TV 65")');
+        expect(warning.reason).toContain('0:12.0 to 0:20.0 ("NEW TV 65")');
         expect(warning.reason).not.toContain("Sponsor words");
         const cutting = contextWith({
             values: valueReader((id) => (id === "sponsor-warning" ? [{ action: "cut" }] : [])),
