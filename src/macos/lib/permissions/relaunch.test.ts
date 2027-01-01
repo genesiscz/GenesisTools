@@ -51,6 +51,13 @@ describe("windowFaceKind", () => {
         expect(windowFaceKind(["--clicky", "--page", "general"])).toBe("features");
         expect(windowFaceKind(["--recorder", "--edit", "/x/screen.mp4"])).toBe("recorder");
         expect(windowFaceKind(["--recorder", "--edit", "/x/screen.mp4", "--snapshot", "/tmp/r.png"])).toBeNull();
+
+        for (const flag of ["--still", "--sheet", "--export", "--looks"]) {
+            expect(windowFaceKind(["--recorder", flag, "/x/screen.mp4"])).toBeNull();
+        }
+
+        expect(windowFaceKind(["--meetings", "--sheet", "export"])).toBe("meetings");
+
         expect(windowFaceKind(["--meetings", "--meeting", "2026-11-05_10-00-sync"])).toBe("meetings");
         expect(windowFaceKind(["--meetings", "--snapshot", "/tmp/m.png"])).toBeNull();
     });
