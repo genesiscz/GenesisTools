@@ -281,7 +281,7 @@ export const studioArea: AgentArea = {
             positional: ["video", "words"],
             result: z.unknown(),
             resultName: "{ pictures: { title, author, archive, page, from, licence }[], leftOut, failed }",
-            doc: "Searches free archives for a picture under a licence that the series takes. Then take one with find({ id, from, title, author, archive, page, licence }).",
+            doc: "Searches free archives for a picture under a licence that the series takes. Then take one with find(video, { id, from, title, author, archive, page, licence }).",
             effect: "read",
         }),
         defineMethod({
@@ -389,7 +389,16 @@ export const studioArea: AgentArea = {
         },
         search: (name: string, words: string) =>
             searchPictures({ words, licences: readVideo(name).series.rules.licences, signal: within(LOAD_MS) }),
-        series: (change: Omit<SeriesChange, "licences" | "madePictures">) => setSeries(change),
+        series: (change: SeriesChange) => {
+            // The service asks for a person here, but this call does not go through the service.
+            if (change.licences !== undefined || change.madePictures !== undefined) {
+                throw new Error(
+                    "Which licences a kind of video takes, and whether pictures may be made for it, is a rule of the person. He sets it with `tools clips studio series set`."
+                );
+            }
+
+            return setSeries(change);
+        },
         set: async (name: string, revision: number, change: ScriptChange) =>
             stateOf(await setScript({ videoId: name, revision, change })),
         look: (name: string, options: Parameters<typeof lookAt>[1] = {}) => lookAt(name, options, eyes),

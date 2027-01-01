@@ -99,6 +99,14 @@ describe("a text that nobody wrote", () => {
         expect(rules("Name\nWho it is")).toContain("text-starter");
         expect(rules("Alice\nA guest")).not.toContain("text-starter");
     });
+
+    it("is named also when it begins inside a cut and shows after it", () => {
+        const op = { op: "text", from: 1.5, to: 5, text: "Name\nWho it is", size: 0.06, x: 0.5, y: 0.5 } as const;
+        const project = applyOp(applyOp(whole(), op), { op: "cut", from: 1, to: 2 });
+        const found = textReadable({ project, texts: drawnTexts(project), lines: [] } as unknown as Evidence);
+
+        expect(found.map(({ rule }) => rule)).toContain("text-starter");
+    });
 });
 
 describe("what a cut leaves of an effect", () => {
