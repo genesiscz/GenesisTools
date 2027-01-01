@@ -111,10 +111,11 @@ const PAGES = 40;
 const REST_PAGES = 10_000;
 const PAGE_SIZE = 25;
 /**
- * One run of the task, over all integrations: a new one starts every five minutes, and the daemon ends it after two.
- * Nothing starts in the second half, so a slow source never leaves the one behind it a few seconds to fail in.
+ * One run of the task, over all integrations: a new one starts every five minutes. The daemon waits longer than this,
+ * for the window of the vault. Nothing starts in the second half, so a slow source never leaves the one behind it a few
+ * seconds to fail in.
  */
-const RUN_LIMIT_MS = 100_000;
+export const RUN_LIMIT_MS = 100_000;
 /** A person waits for it. The lease is renewed with every page. */
 const REST_LIMIT_MS = 15 * 60_000;
 const SEND_LIMIT_MS = 30_000;

@@ -13,6 +13,11 @@ import { INTEGRATIONS } from "./index";
 import { outboxPerson } from "./person";
 
 export const INTAKE_TASK_NAME = "work-intake";
+/**
+ * Longer than a run, because the window of the vault stands for three minutes and no signal ends it. A task that is
+ * killed under that window writes down no refusal, so the next run opens the window again instead of after a day.
+ */
+export const INTAKE_TASK_LIMIT_MS = 300_000;
 
 /** A `tools` command, so the task runs through the app and a privacy grant belongs to the app, never to bun. */
 const TASK: TriggerTask = {
@@ -65,7 +70,7 @@ export function integrationPort(): IntegrationPort {
                     every: TASK.every,
                     priority: "low",
                     retries: 0,
-                    timeoutMs: 120_000,
+                    timeoutMs: INTAKE_TASK_LIMIT_MS,
                     notify: false,
                     overwrite: true,
                     description: "File what the integrations of the work store find as spotted items",
