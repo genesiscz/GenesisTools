@@ -5,6 +5,7 @@ import { WorkerLink } from "@app/work/ui/features/overview/WorkerLink";
 import { dayKey, formatDate } from "@app/work/ui/lib/dates";
 import { formatNumber } from "@genesiscz/utils/format";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
+import { usd } from "@genesiscz/utils/work/ai-usage/money";
 import type { AiItem, AiRun, AiUsageResult } from "@genesiscz/utils/work/ai-usage/shapes";
 import {
     Bot,
@@ -18,7 +19,7 @@ import {
     Wrench,
 } from "lucide-react";
 import { useState } from "react";
-import { OUTCOME_WORDS, timeWords, usd } from "./ai-usage-model";
+import { OUTCOME_WORDS, timeWords } from "./ai-usage-model";
 
 const KIND_ICONS = { integration: Inbox, agent: Bot, answer: MessageSquareText, tool: Wrench } as const;
 const SHOWN_ITEMS = 3;

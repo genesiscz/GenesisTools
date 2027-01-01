@@ -70,7 +70,10 @@ describe("cells", () => {
         expect(measureOf(sumCells([cell({ timed: 0 })], {}), "time")).toBeNull();
         expect(formatMeasure(null, "time")).toBe("not known");
         expect(formatMeasure(0, "paid")).toBe("$0.00");
-        expect(formatMeasure(0.004, "list")).toBe("<$0.01");
+        expect(formatMeasure(0.00123, "paid")).toBe("$0.0012");
+        expect(formatMeasure(0.00003, "paid")).toBe("<$0.0001");
+        expect(formatMeasure(828.456, "list")).toBe("$828.46");
+        expect(formatMeasure(1500.76, "list")).toBe("$1,501");
     });
 });
 

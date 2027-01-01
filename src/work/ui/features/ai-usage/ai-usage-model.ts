@@ -1,6 +1,7 @@
 /** The pure sums of the AI usage page: what the address holds, which cells a filter keeps, and what the charts draw. */
 
 import { formatDuration, formatNumber } from "@genesiscz/utils/format";
+import { usd } from "@genesiscz/utils/work/ai-usage/money";
 import {
     AI_RUN_KINDS,
     type AI_RUN_OUTCOMES,
@@ -185,18 +186,6 @@ export function measureOf(total: AiTotals, measure: AiMeasure): number | null {
         case "runs":
             return total.runs;
     }
-}
-
-export function usd(value: number): string {
-    if (value === 0) {
-        return "$0.00";
-    }
-
-    if (value < 0.01) {
-        return "<$0.01";
-    }
-
-    return value < 1000 ? `$${value.toFixed(2)}` : `$${Math.round(value).toLocaleString("en-US")}`;
 }
 
 export function timeWords(ms: number, timed: number): string {

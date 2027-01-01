@@ -2,10 +2,10 @@
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { formatDuration, formatTokens } from "@genesiscz/utils/format";
 import { escapeTerminalControls } from "@genesiscz/utils/string";
+import { usd } from "./money";
 import { emptySum } from "./runs";
 import type { AiRun, AiSum, AiUsageResult } from "./shapes";
 
-const usd = (amount: number) => `$${amount.toFixed(2)}`;
 const minute = (at: string) => formatLocalDateTimeStamp(at, { seconds: false });
 
 const tokensOf = ({ tokens }: AiSum) => tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;

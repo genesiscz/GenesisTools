@@ -1,7 +1,8 @@
 /** The figures of the range, as the filters leave them. */
 import { formatNumber } from "@genesiscz/utils/format";
+import { usd } from "@genesiscz/utils/work/ai-usage/money";
 import type { ReactNode } from "react";
-import { type AiTotals, allTokens, timeWords, usd } from "./ai-usage-model";
+import { type AiTotals, allTokens, timeWords } from "./ai-usage-model";
 
 function Figure({ label, value, children }: { label: string; value: string; children?: ReactNode }) {
     return (
