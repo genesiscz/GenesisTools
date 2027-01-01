@@ -25,6 +25,9 @@ const values = z.object({
 type Values = z.infer<typeof values>;
 
 const CARRIER_WIDTH = 820;
+const TITLE_EDGE = 18;
+/** What stays free between the title and the side of the picture. */
+const SIDE = 24;
 const FALL_SEC = 0.4;
 /** One more elephant falls when everybody has read the sources. */
 const lateAt = (seconds: number) => Math.max(1.5, seconds * 0.62);
@@ -67,7 +70,10 @@ export class SourceLine extends Drawing<typeof values.shape> {
             this.carrier(context, frame, own, colors);
         }
 
-        const enter = spring(at - 0.04, { hz: 2.5, damp: 0.36 });
+        const letters = { size: 220, maxWidth: 860 };
+        const wide = measured(context, own.title, letters).width + 2 * TITLE_EDGE;
+        // The spring goes a third past its place, and a wide title would leave the picture at both sides.
+        const enter = Math.min(spring(at - 0.04, { hz: 2.5, damp: 0.36 }), (width - 2 * SIDE) / wide);
         context.save();
         context.translate(width / 2, 795);
         context.scale(enter, enter);
@@ -75,10 +81,9 @@ export class SourceLine extends Drawing<typeof values.shape> {
         type(context, own.title, {
             x: 0,
             y: 0,
-            size: 220,
-            maxWidth: 860,
+            ...letters,
             color: colors.accent,
-            edge: { color: colors.ink, width: 18 },
+            edge: { color: colors.ink, width: TITLE_EDGE },
             depth: 18,
             depthColor: colors.ink,
         });

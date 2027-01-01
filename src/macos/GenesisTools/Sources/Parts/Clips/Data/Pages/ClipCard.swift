@@ -72,8 +72,10 @@ struct ClipCard: Decodable, Equatable, Identifiable {
     /// Its second in the recording.
     let atSec: Double?
     let recordingId: String?
-    /// "viewers", "app", "person" or "studio".
+    /// "viewers", "app", "person", "studio", or "compilation" for a full video of many clips.
     let origin: String
+    /// The viewer who made the clip on the site.
+    var clippedBy: String?
     /// Who kept or dropped it: "you", or the name of an agent.
     let decidedBy: String?
     let why: [ClipsWhy]
@@ -154,7 +156,7 @@ struct ClipCard: Decodable, Equatable, Identifiable {
 
     /// "he laughs, 24 clipped it"
     var words: String {
-        if why.isEmpty { return heard ?? (isByHand ? "Cut by hand" : "") }
+        if why.isEmpty { return heard ?? clippedBy.map { "Clipped by \($0)" } ?? (isByHand ? "Cut by hand" : origin == "compilation" ? "A video of many clips" : "") }
         let own = why.filter { $0.reason != .viewers }.max { $0.score * $0.weight < $1.score * $1.weight }?.say
         // The service says it in a whole sentence; the number is enough beside a face.
         let theirs = why.first { $0.reason == .viewers }.map { $0.theirs ?? $0.say }

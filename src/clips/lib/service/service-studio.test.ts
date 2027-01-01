@@ -241,6 +241,15 @@ describe("the clips service on its socket: the subjects that stand alone", () =>
         );
         expect((await call("overview", {})).channels.map(({ id }) => id)).toContain("alice-clips");
         await call("publication.add", { clipId: clip.id, channelId: "mixed", platform: "tiktok" });
+        const publicOut = { clipId: clip.id, platform: "x" as const };
+        await call("publication.add", { ...publicOut, channelId: "mixed" });
+        await expect(call("publication.count", publicOut)).rejects.toThrow("no link");
+        const publicLink = "https://x.com/alice-clips/status/1";
+        await call("publication.add", { ...publicOut, channelId: "mixed", url: publicLink });
+        const readNow = await call("publication.count", publicOut);
+        expect(readNow).toMatchObject({ counted: true, publication: { views: [{ count: 4200 }] } });
+        const typedViews = await call("publication.views", { ...publicOut, count: 4300 });
+        expect(typedViews.publication.views.at(-1)?.count).toBe(4300);
 
         const studioOverTheSocket = async () => {
             const videoId = (await call("studio.new", { question: "Why does it not fall?", id: "cloud" })).video.id;
@@ -299,6 +308,11 @@ describe("the clips service on its socket: the subjects that stand alone", () =>
                 ["Man, Supertonic 3", "post", "Supertonic 3"],
             ]);
             expect((await call("studio.voices", { language: "de" })).voices).toEqual([]);
+            const found = await call("studio.search", { videoId, words: "cloud" });
+            expect(found).toEqual({ pictures: [], leftOut: 5, failed: [] });
+            const kind = await call("studio.series", { from: "science", title: "Deep sea", madePictures: "never" });
+            expect([kind.id, kind.rules.madePictures]).toEqual(["deep-sea", "never"]);
+            expect((await call("studio.series", { id: "deep-sea", title: "Hlubiny" })).title).toBe("Hlubiny");
             const loading = { ...supertonic, confirmed: true };
             await expect(call("studio.loadVoice", supertonic)).rejects.toThrow("different versions");
             await expect(call("studio.loadVoice", { ...loading, model: "another" })).rejects.toThrow("No voice needs");
@@ -445,6 +459,8 @@ describe("the clips service on its socket: the subjects that stand alone", () =>
         await expect(call("who.set", { job: "words", choice: null })).rejects.toThrow("Somebody has to do this");
         expect((await call("who.limit", { usd: 2, confirmed: true })).spend.limitUsd).toBe(2);
         expect((await call("disk.get", {})).streamers.map(({ streamer }) => streamer)).toContain("streamer-a");
+        expect(await call("disk.clean", { on: true })).toMatchObject({ on: true, dropDays: 7, outDays: 14 });
+        await call("disk.clean", { on: false });
         await expect(call("clip.add", { url: "https://kick.com/streamer-a" })).rejects.toThrow("This is a channel");
         rmSync(clip.movie);
         const gone = (await call("clip.list", {})).clips.find((card) => card.clipId === clip.id);

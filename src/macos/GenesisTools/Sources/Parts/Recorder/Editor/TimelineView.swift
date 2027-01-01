@@ -1,3 +1,5 @@
+import AppKit
+import GenesisKitEditing
 import SwiftUI
 
 /// The viewport-wide page the scroll view's left edge is in. It changes when a scroll crosses into another page and when
@@ -136,6 +138,7 @@ struct TimelineView: View {
             if page != scrollPage { scrollPage = page }
         }
         .modifier(TimelineScrollWatch(viewport: viewportWidth, page: $scrollPage))
+        .modifier(TimelineFollowsPlayhead(clock: model.clock, room: .init(scale: scale, viewport: viewportWidth, content: contentWidth)))
         .background(RecorderPalette.window)
         .onAppear { model.fittedPointsPerSecond = fit }
         .onChange(of: fit) { _, value in model.fittedPointsPerSecond = value }
@@ -159,6 +162,67 @@ private struct TimelineScrollWatch: ViewModifier {
             }
         } else {
             content
+        }
+    }
+}
+
+/// The view goes with the playhead when it leaves the screen (TimelineFollow). macOS 15 can be told where to scroll to.
+private struct TimelineFollowsPlayhead: ViewModifier {
+    struct Room: Equatable {
+        let scale: TimelineScale
+        let viewport: CGFloat
+        let content: CGFloat
+    }
+
+    let clock: PlayheadClock
+    let room: Room
+
+    func body(content: Content) -> some View {
+        let _ = RenderProbe.hit("recorder.timelineFollowsPlayhead")
+        if #available(macOS 15, *) { content.modifier(Follower(clock: clock, room: room)) } else { content }
+    }
+
+    /// What the last scroll and the last layout left. Nothing is drawn from it.
+    @MainActor private final class Seen {
+        var offset: CGFloat = 0
+        var us: Int64 = 0
+        var room: Room?
+    }
+
+    @available(macOS 15, *)
+    private struct Follower: ViewModifier {
+        let clock: PlayheadClock
+        let room: Room
+        @State private var position = ScrollPosition()
+        @State private var seen = Seen()
+        @State private var watch = ClockWatch<Int64>()
+
+        func body(content: Content) -> some View {
+            let _ = RenderProbe.hit("recorder.timelineFollower")
+            content
+                .scrollPosition($position)
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x + $0.contentInsets.leading } action: { seen.offset = $1 }
+                .onChange(of: room, initial: true) { old, next in
+                    seen.room = next
+                    guard old.scale != next.scale, let offset = TimelineFollow.zoomed(from: old.scale.x(seen.us), to: next.scale.x(seen.us), offset: seen.offset,
+                                                                                     viewport: next.viewport, content: next.content) else { return }
+                    position.scrollTo(x: offset)
+                }
+                .onAppear {
+                    seen.us = clock.outUs
+                    watch.took = { moved(to: $0) }
+                    watch.follow { clock.outUs }
+                }
+        }
+
+        private func moved(to us: Int64) {
+            let old = seen.us
+            seen.us = us
+            // A hand that holds the playhead moves it itself.
+            guard let room = seen.room, NSEvent.pressedMouseButtons & 1 == 0,
+                  let offset = TimelineFollow.page(from: room.scale.x(old), to: room.scale.x(us), offset: seen.offset, viewport: room.viewport, content: room.content)
+            else { return }
+            position.scrollTo(x: offset)
         }
     }
 }

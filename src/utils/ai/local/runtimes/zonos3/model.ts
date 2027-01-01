@@ -9,6 +9,11 @@ const PARTS: Readonly<Record<Zonos3Set, Omit<VoiceModelPart, "id">>> = {
         about: "Every voice that it learned speaks with this part.",
         role: "speaks",
     },
+    delivery: {
+        title: "Follows the cues in a text",
+        about: "Whispers, speaks slowly or sounds sad where the text says so. It is loaded by itself at the first cue.",
+        role: "speaks",
+    },
     "full-sound": {
         title: "Speaks with the full-size sound",
         about: "Turns the voice into sound with a file that is five times larger. The same voices speak with it.",

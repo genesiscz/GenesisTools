@@ -10,13 +10,17 @@ final class StudioVoices {
     var speak: (String, ClipsStudio.Voice) -> Void
     /// Plays a sentence that was spoken already, for a voice that is not of this Mac.
     var play: (String) -> Void
+    /// What a voice can be asked for in its sentences.
+    var cues: (ClipsStudio.Voice) async throws -> [SpeechCue]
     private var speaker: NSSpeechSynthesizer?
     private var sound: NSSound?
 
     init(silent: Bool) {
         speak = { _, _ in }
         play = { _ in }
+        cues = { _ in [] }
         guard !silent else { return }
+        cues = { try await SpeechCue.performed(by: $0.provider, model: $0.model) }
         speak = { [weak self] in self?.say($0, $1) }
         play = { [weak self] path in
             self?.stop()

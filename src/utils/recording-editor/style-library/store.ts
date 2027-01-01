@@ -4,8 +4,10 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { atomicWriteFileSync, preserveUnreadableFile } from "@genesiscz/utils/storage/atomic-file";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { underLock } from "@genesiscz/utils/storage/under-lock";
+import { fontsOfLook, fontTitle, missingFontWarnings } from "../text-fonts";
 import { lookIdSchema, newLookIdSchema, type TextLook, textLookSchema } from "../text-look";
 import { builtInStyles } from "./built-in";
+import { rememberFontNames } from "./fonts";
 import {
     historyFileSchema,
     type LibraryFile,
@@ -15,6 +17,7 @@ import {
     type StyleKind,
     type StyleSave,
     type StyleUse,
+    slugOf,
     styleFileSchema,
     styleSchema,
     styleTitleSchema,
@@ -107,16 +110,6 @@ function styleOrThrow(id: string): Style {
 
     return style;
 }
-
-/** Letters that an id can carry, so that a title in Czech still gives a name that a person knows again. */
-export const slugOf = (title: string): string =>
-    title
-        .normalize("NFD")
-        .replace(/\p{Diacritic}/gu, "")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 36) || "style";
 
 /** An own id that no style has yet. Ask inside the lock, or another process can take the same one. */
 function freeId(title: string, file: LibraryFile): string {
@@ -264,8 +257,20 @@ export function restoreStyle(id: string, revision: number): Style {
 }
 
 export function exportStyle(id: string, path: string): void {
-    written(resolve(path), { kind: "genesis-tools-style", version: 1, style: styleOrThrow(id) });
+    const style = styleOrThrow(id);
+    const own = style.kind === "text" ? fontsOfLook(style.look).filter((family) => family.startsWith("own-")) : [];
+    const fonts = [...new Set(own)].map((family) => ({ family, title: fontTitle(family) }));
+    written(resolve(path), {
+        kind: "genesis-tools-style",
+        version: 1,
+        style,
+        ...(fonts.length ? { fonts } : {}),
+    });
 }
+
+/** What to say about the fonts that these styles name and this Mac does not have. */
+export const styleFontWarnings = (styles: readonly Style[]): string[] =>
+    missingFontWarnings(styles.flatMap((style) => (style.kind === "text" ? [style.look] : [])));
 
 /** The copy of a text style that goes into an edit: it says which style and revision it came from. */
 export function lookForEdit(style: TextStyle): TextLook {
@@ -274,7 +279,8 @@ export function lookForEdit(style: TextStyle): TextLook {
 
 /** A style of a file becomes an own one; it never replaces a style that is here. */
 export function importStyle(path: string): Style {
-    const { style } = styleFileSchema.parse(jsonOf(resolve(path)));
+    const { style, fonts } = styleFileSchema.parse(jsonOf(resolve(path)));
+    rememberFontNames(fonts ?? []);
 
     return storeStyle(
         {

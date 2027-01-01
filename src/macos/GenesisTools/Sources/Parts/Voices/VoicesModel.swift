@@ -61,6 +61,11 @@ final class VoicesModel {
     // A voice that is there.
     var sentence = ""
     var spokenLanguage: VoicesState.Language = .en
+    /// What the voice on the page can be asked for in the sentence.
+    private(set) var cues: [SpeechCue] = []
+    /// Why the menus of the cues are not there. The voice speaks without them too.
+    private(set) var cuesFailure: FailureReport?
+    @ObservationIgnored private var knownCues: [String: [SpeechCue]] = [:]
     private(set) var isSpeaking = false
     var voiceNote: Note?
     private(set) var busyProfiles: Set<String> = []
@@ -160,6 +165,26 @@ final class VoicesModel {
         guard let voice else { return }
         (voiceNote, spokenLanguage) = (nil, voice.languageCode)
         sentence = state?.reading(in: voice.languageCode)?.sample ?? ""
+        Task { await readCues(of: voice) }
+    }
+
+    /// Voices of one model can all be asked for the same.
+    private func readCues(of voice: VoicesState.Voice) async {
+        let speaker = "\(voice.provider) \(voice.model)"
+        (cues, cuesFailure) = (knownCues[speaker] ?? [], nil)
+        guard voice.canListen, knownCues[speaker] == nil else { return }
+        do {
+            let answer = try await client.cues(of: voice)
+            knownCues[speaker] = answer
+            if self.voice?.id == voice.id { cues = answer }
+        } catch {
+            guard self.voice?.id == voice.id else { return }
+            cuesFailure = report(error, outcome: "The pauses and moods of this voice did not load", action: "Read what a voice can be asked for")
+        }
+    }
+
+    func readCuesAgain() async {
+        if let voice { await readCues(of: voice) }
     }
 
     var voice: VoicesState.Voice? {

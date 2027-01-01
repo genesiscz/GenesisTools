@@ -28,6 +28,12 @@ extension RecorderCommands {
     }
 
     private static func argv(_ method: String, _ params: LookValue) -> [String] {
+        // The two doors of a font are a level deeper than the others.
+        if method == "styles.font.add" {
+            let title = params["title"]?.text.map { ["--title", $0] } ?? []
+            return ["recorder", "styles", "font", "add", params["path"]?.text ?? "", "--licence", params["licence"]?.text ?? ""] + title + ["--json"]
+        }
+        if method == "styles.font.remove" { return ["recorder", "styles", "font", "remove", params["family"]?.text ?? "", "--json"] }
         let verb = method.split(separator: ".").last.map(String.init) ?? "", use = params["use"]?.text.map { ["--kind", "text", "--use", $0] } ?? []
         let word = params["word"]?.text.map { ["--word", $0] } ?? []
         let names = [params["id"]?.text, params["title"]?.text, params["revision"]?.number.map { String(Int($0)) }].compactMap { $0 }
@@ -67,6 +73,7 @@ final class RecorderStyleShelf: StyleShelf {
     private var word: String?
 
     var styles: [LookStyle]? { library.styles }
+    var fontDoor: LookFontDoor? { LookFontDoor(library) { ($0 as? EditorModel.ApplyFailure)?.reason ?? EditorSession.reason($0) } }
     func picture(of style: LookStyle) -> CGImage? { library.picture(of: style, word: word ?? "") }
     func seen(_ styles: [LookStyle]) { library.seen(styles, word: word) }
 

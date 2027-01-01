@@ -120,7 +120,8 @@ struct PointStrip: View {
                 Text("Click the thing to follow").fontWeight(.medium)
                 Text("Go to the second that shows it first. A circle or an arrow can go with it then.").font(.callout).foregroundStyle(.secondary)
             }
-            .lineLimit(1)
+            .lineLimit(3)
+            .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Button { model.stopPointing() } label: { KeyedLabel("Cancel", "Esc") }.buttonStyle(.clipsKey())
         }
@@ -157,17 +158,17 @@ struct WebcamStrip: View {
     private var words: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(verbatim: question.found == nil ? "Where is the webcam of \(name)?" : "Is this the webcam of \(name)?").fontWeight(.medium)
-            Text("Drag the frame or a corner to correct it. Later clips look there first.").font(.callout).foregroundStyle(.secondary)
+            Text("Drag it to correct it. Later clips look there first.").font(.callout).foregroundStyle(.secondary)
         }
         .lineLimit(1)
     }
 
     private var buttons: some View {
         HStack(spacing: 6) {
-            Button { model.answerWebcam(question.box) } label: { KeyedLabel(question.found == nil || question.isMoved ? "Save This Frame" : "Yes", "↩") }
+            Button { model.answerWebcam(question.box) } label: { KeyedLabel(question.found == nil || question.isMoved ? "Save this frame" : "Yes", "↩") }
                 .buttonStyle(.clipsKey(.main))
             if question.found != nil {
-                Button { model.answerWebcam(nil) } label: { KeyedLabel("No Webcam", "⌫") }.buttonStyle(.clipsKey())
+                Button { model.answerWebcam(nil) } label: { KeyedLabel("No webcam", "⌫") }.buttonStyle(.clipsKey())
             }
             Button { model.postponeWebcam() } label: { KeyedLabel(question.found == nil ? "Cancel" : "Later", "Esc") }.buttonStyle(.clipsKey(.quiet))
         }

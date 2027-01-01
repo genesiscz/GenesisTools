@@ -4,6 +4,8 @@ import SwiftUI
 struct WhenSection: View {
     let model: ClipsWindowModel
     let chance: ClipsChance
+    /// The effect whose page this is, when the clip has it or an idea for it. Its reason stands on the page already.
+    var shown: ClipsProposal?
     private var trial: ClipEdit.Trial? { model.edit.trial.flatMap { $0.effect == chance.effect ? $0 : nil } }
 
     var body: some View {
@@ -16,16 +18,24 @@ struct WhenSection: View {
                     .contentTransition(.numericText())
             }
             if let when = chance.when {
-                Text(verbatim: Self.sentence(trial?.say ?? when.say)).font(.callout).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Self.ways(trial?.say ?? when.say), id: \.self) { Text(verbatim: $0).font(.callout).fixedSize(horizontal: false, vertical: true) }
+                }
                 ForEach(when.params) { param in ParamControl(handle: model.handle(param, of: chance), labels: .above) }
             }
             // The reason of an effect that is there names its moment; without one it says what was missing.
-            if trial == nil { Text(verbatim: chance.why).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if trial == nil, chance.why != shown?.reason { Text(verbatim: chance.why).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         }
     }
 
     private var moments: [ClipsMoment] { trial?.moments ?? chance.moments }
-    private var count: String { moments.isEmpty ? "Not in this clip" : "\(Plural.count(moments.count, "moment")) here" }
+    private var count: String { moments.isEmpty ? shown.map(model.isIn) == true ? "In this clip" : "Not in this clip" : "\(Plural.count(moments.count, "moment")) here" }
+
+    /// A condition with many ways has a line for each of them: twelve lines of "or" in one paragraph read badly.
+    static func ways(_ say: String) -> [String] {
+        let all = sentence(say).components(separatedBy: ", or ")
+        return all.count < 3 ? [sentence(say)] : all.enumerated().map { $0.offset == 0 ? $0.element : "or \($0.element)" }
+    }
 
     static func sentence(_ say: String) -> String {
         let text = say.prefix(1).uppercased() + say.dropFirst()
@@ -48,7 +58,7 @@ struct EffectMenu: View {
             Button("Reset") { model.reset(proposal) }.disabled(proposal.changed == false)
             Divider()
         }
-        if proposal.may?.move == true, model.chance(of: proposal.effect)?.notByHand == nil { Button("Copy to the Playhead") { model.duplicateAtPlayhead(proposal) } }
+        if proposal.may?.move == true, model.whyNotByHand(proposal.effect) == nil { Button("Copy to the Playhead") { model.duplicateAtPlayhead(proposal) } }
         if model.isIn(proposal) {
             Button("Take Out of the Clip") { model.set(proposal, on: false) }
         } else if proposal.state == .proposed {

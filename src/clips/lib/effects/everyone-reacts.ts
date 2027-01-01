@@ -1,6 +1,7 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { UPRIGHT_ONLY } from "../clip-format";
+import { clockAt } from "../clock-text";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import { factsOf } from "../facts";
 import { defineParams, type ValuesOf } from "../params";
@@ -51,7 +52,7 @@ const peaks = defineFact<number>({
                       peakSec,
                       score: isLoud ? Math.min(1, 0.6 + loudest.z / 12) : 0.7,
                       sure: 0.9,
-                      say: `${isLoud ? "it is the loudest moment" : "the chat explodes there"} (${peakSec.toFixed(1)} s)`,
+                      say: `${isLoud ? "it is the loudest moment" : "the chat explodes there"} (${clockAt(peakSec)})`,
                       data: peakSec,
                   },
               ]

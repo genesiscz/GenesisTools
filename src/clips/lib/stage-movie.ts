@@ -64,14 +64,16 @@ export function stageMovie(clip: Pick<Clip, "id" | "movie" | "durationSec">): St
         return { path: shown.movie, isNow: true, spans: spansNow(clip) };
     }
 
-    const [newest] = [readDraft(clip.id)?.preview, ...exportsOf(clip.id).slice(0, 1)]
+    // The preview that showed the whole clip before its last change knows its cuts. An old export often does not.
+    const [newest] = [shown?.movie, readDraft(clip.id)?.preview, ...exportsOf(clip.id).slice(0, 1)]
         .flatMap((path) => (path && existsSync(path) ? [{ path, at: changedAt(path) }] : []))
         .sort((a, b) => b.at - a.at);
     if (!newest) {
         return null;
     }
 
-    const isNow = newest.at >= lastChange;
+    // What another version of the app drew is an older movie, also when nothing was changed since.
+    const isNow = newest.at >= lastChange && newest.path !== shown?.movie;
     // The edit of today says nothing about a movie that was rendered before its last change.
     return { path: newest.path, isNow, spans: isNow ? spansNow(clip) : savedSpansOf(newest.path) };
 }

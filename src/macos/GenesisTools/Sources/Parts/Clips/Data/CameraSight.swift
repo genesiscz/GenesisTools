@@ -20,7 +20,7 @@ final class CameraSight {
     enum Seen: Equatable { case corner, large(ClipsBox), small(ClipsBox), nobody }
 
     /// Looks at the picture on screen once.
-    func look(at player: ClipsPlayer, camera: ClipsBox?, aspect: Double) async {
+    func look(at player: ClipsPlayer, camera: ClipsBox?, isSure: Bool, aspect: Double) async {
         guard let now = player.av.currentItem else { return }
         if item !== now {
             item?.remove(output)
@@ -34,7 +34,7 @@ final class CameraSight {
             if let picture = output.copyPixelBuffer(forItemTime: now.currentTime(), itemTimeForDisplay: nil) {
                 let faces = await Self.faces(in: picture)
                 guard !Task.isCancelled else { return }
-                switch Self.seen(faces, camera: camera, aspect: aspect) {
+                switch Self.seen(faces, camera: camera, isSure: isSure, aspect: aspect) {
                 case .corner: if part != nil { (part, fills) = (nil, false) }
                 case .large(let next): take(next, fills: true)
                 case .small(let next): take(next, fills: false)
@@ -54,7 +54,7 @@ final class CameraSight {
     }
 
     /// What the faces say, each 0...1 from the top left. Nobody: he looks away, so the picture stays as it is.
-    nonisolated static func seen(_ faces: [CGRect], camera: ClipsBox?, aspect: Double) -> Seen {
+    nonisolated static func seen(_ faces: [CGRect], camera: ClipsBox?, isSure: Bool = true, aspect: Double) -> Seen {
         func isHisCorner(_ face: CGRect) -> Bool {
             guard let camera else { return false }
             return CGRect(x: camera.x, y: camera.y, width: camera.width, height: camera.height).contains(CGPoint(x: face.midX, y: face.midY)) && face.height < camera.height * 0.8
@@ -65,8 +65,8 @@ final class CameraSight {
             return .large(ClipsBox(x: min(max(0, largest.midX - width / 2), 1 - width), y: 0, width: width, height: 1))
         }
         if faces.contains(where: isHisCorner) { return .corner }
-        // Without a known corner the one with the largest face is he. Other faces are in the game, or guests.
-        guard camera == nil, largest.height >= small else { return .nobody }
+        // Without a corner that a person confirmed the one with the largest face is he. Other faces are in the game, or guests.
+        guard camera == nil || !isSure, largest.height >= small else { return .nobody }
         let height = min(1, largest.height * 2.6), width = min(1, height * 1.65 / max(0.1, aspect))
         return .small(ClipsBox(x: min(max(0, largest.midX - width / 2), 1 - width), y: min(max(0, largest.midY - height * 0.46), 1 - height), width: width, height: height))
     }

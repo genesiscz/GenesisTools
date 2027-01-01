@@ -5,7 +5,8 @@ import SwiftUI
 enum JoinSign {
     static func symbol(_ look: String) -> String {
         ["cut": "scissors", "crossfade": "square.on.square", "whip": "rectangle.righthalf.inset.filled.arrow.right", "zoom": "plus.magnifyingglass", "dip-black": "circle.lefthalf.filled", "dip-white": "sun.max.fill",
-         "slide": "arrow.left.arrow.right", "blur": "drop.fill"][look] ?? "wand.and.stars"
+         "slide": "arrow.left.arrow.right", "blur": "drop.fill",
+         "push-up": "arrow.up", "spin": "arrow.clockwise", "sweep": "arrow.down.to.line", "swing": "door.left.hand.open", "stack": "square.stack.fill"][look] ?? "wand.and.stars"
     }
 }
 

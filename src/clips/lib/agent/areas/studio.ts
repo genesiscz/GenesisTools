@@ -12,6 +12,8 @@ import { UNTIL, type Until } from "../../studio/needs";
 import { needRow, studioDetail } from "../../studio/overview";
 import { sceneGuide } from "../../studio/scenes/guide";
 import { pickTake, type ScriptChange, setScript } from "../../studio/script";
+import { searchPictures } from "../../studio/search";
+import { type SeriesChange, setSeries } from "../../studio/series";
 import { addFact, addSource } from "../../studio/sources";
 import { stillOfShot } from "../../studio/stills";
 import { listSeries, listVideos, newVideo, readVideo, studioDir } from "../../studio/store";
@@ -106,7 +108,7 @@ export const studioArea: AgentArea = {
     about: "Short videos that are made from a script, with sources, drawings by code and a voice of this Mac.",
     notes: [
         "clips.studio makes a video from nothing: new(question), source(url) for each page, fact() with a quote word for word, set() with the sentences, look() at the shots, make(), build(). build() answers the id of a normal clip for clips.open().",
-        'A sentence is { id, say, sayAs?, claims: [{ part, kind, facts, sum }], shots: [{ id, fromWord, see }] }. Every number and every strong word of it stands in a claim. Write digits in say and words in sayAs. see is { from: "drawing", drawing, values } or { from: "found", picture, move }.',
+        'A sentence is { id, say, sayAs?, claims: [{ part, kind, facts, sum }], shots: [{ id, fromWord, see }] }. Every number and every strong word of it stands in a claim. Write digits in say and words in sayAs. sayAs may also hold cues for the voice, such as "[whisper]" or "[pause 0.4s]": `tools say syntax` lists them and which voice performs which. see is { from: "drawing", drawing, values } or { from: "found", picture, move }.',
         "Five things are for a person only: the spending limit, a yes to something that costs, the answer to an order whose end nobody knows, the yes to a sentence before a post, and the yes to a music, a made picture or a changed edit in the movie. Nothing here does them.",
     ],
     methods: [
@@ -208,6 +210,15 @@ export const studioArea: AgentArea = {
             effect: "reversible",
         }),
         defineMethod({
+            name: "series",
+            params: z.object({ change: z.record(z.string(), z.unknown()) }).strict(),
+            positional: ["change"],
+            result: z.unknown(),
+            resultName: "{ id, title, language, voice }",
+            doc: 'Makes a kind of video from another one, series({ from: "science", title: "Deep sea" }), or changes one by its id: title, language, voice, look. Licences and the rule of made pictures are for a person.',
+            effect: "reversible",
+        }),
+        defineMethod({
             name: "set",
             params: z.object({ video, revision: z.number().int(), change: z.record(z.string(), z.unknown()) }).strict(),
             positional: ["video", "revision", "change"],
@@ -263,6 +274,15 @@ export const studioArea: AgentArea = {
             resultName: "{ order, take, state }",
             doc: "Makes one free part once more. The newest take shows.",
             effect: "reversible",
+        }),
+        defineMethod({
+            name: "search",
+            params: z.object({ video, words: text }).strict(),
+            positional: ["video", "words"],
+            result: z.unknown(),
+            resultName: "{ pictures: { title, author, archive, page, from, licence }[], leftOut, failed }",
+            doc: "Searches free archives for a picture under a licence that the series takes. Then take one with find({ id, from, title, author, archive, page, licence }).",
+            effect: "read",
         }),
         defineMethod({
             name: "pick",
@@ -367,6 +387,9 @@ export const studioArea: AgentArea = {
             );
             return now.found.find(({ id }) => id === item.id);
         },
+        search: (name: string, words: string) =>
+            searchPictures({ words, licences: readVideo(name).series.rules.licences, signal: within(LOAD_MS) }),
+        series: (change: Omit<SeriesChange, "licences" | "madePictures">) => setSeries(change),
         set: async (name: string, revision: number, change: ScriptChange) =>
             stateOf(await setScript({ videoId: name, revision, change })),
         look: (name: string, options: Parameters<typeof lookAt>[1] = {}) => lookAt(name, options, eyes),

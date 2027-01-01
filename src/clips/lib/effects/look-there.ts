@@ -2,6 +2,7 @@ import { focusAt } from "@genesiscz/utils/recording-editor/focus-track";
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { planCamera } from "../camera-path";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { all, defineFact, layout, type Moment, type Scene } from "../conditions";
 import type { FactsFile } from "../facts";
 import { factsOf } from "../facts";
@@ -283,7 +284,7 @@ export class LookThere extends ClipEffect<typeof PARAMS> {
         };
         return {
             ops: [op],
-            does: `Look to the ${side} at ${fromSec.toFixed(1)} s and back`,
+            does: `Look to the ${side} at ${clockAt(fromSec)} and back`,
             fromSec,
             toSec,
             values: { hold: sec(hold), side },

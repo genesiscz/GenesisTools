@@ -1,8 +1,10 @@
+import { plainWords } from "@genesiscz/utils/ai/cues/read";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { drawingNamed } from "../drawings";
 import { faultsOf, numbersIn } from "../evidence";
 import { readScene } from "../scenes/guide";
 import { mendScene } from "../scenes/mend";
+import { withCuesApart } from "../spoken";
 import { sourceText } from "../store";
 import type { StudioScene, StudioVideo } from "../types";
 import { clockOf, formFaults } from "./form";
@@ -103,7 +105,19 @@ export function draftOf(answer: ScriptAnswer, video: StudioVideo): Draft {
     const faults: string[] = [];
     const scenes: DraftScene[] = answer.scenes.map((scene, index) => {
         const id = `s${index + 1}`;
-        const count = wordsIn(scene.say);
+        const written = { say: scene.say.trim(), sayAs: scene.sayAs?.trim() || null };
+        // Until the model puts the cue at its place in its own words, the voice reads the caption, so no cue is lost.
+        let words = { say: plainWords(written.say), sayAs: written.sayAs };
+
+        try {
+            words = withCuesApart(written);
+        } catch (error) {
+            words.sayAs = written.say;
+            faults.push(`${id}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+
+        // A shot begins at a word of the captions, and a cue is none of them.
+        const count = wordsIn(words.say);
         let last = -1;
         const shots = scene.shots.slice(0, 3).flatMap(({ fromWord, drawing, valuesJson }, shot) => {
             const at = shot === 0 ? 0 : Math.min(Math.max(Math.round(fromWord), last + 1), count - 1);
@@ -147,7 +161,7 @@ export function draftOf(answer: ScriptAnswer, video: StudioVideo): Draft {
             shots.push({ id: "a", fromWord: 0, see: plainAfter("") });
         }
 
-        return { id, say: scene.say.trim(), sayAs: scene.sayAs?.trim() || null, shots, claims: scene.claims };
+        return { id, ...words, shots, claims: scene.claims };
     });
 
     const unproved = new Set<string>();

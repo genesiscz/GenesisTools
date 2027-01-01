@@ -1,3 +1,4 @@
+import { clockAt } from "../clock-text";
 import { HeardWarning, mentions } from "./heard-warning";
 
 /** The headings of an open mail box. This only warns: what private-blur covers is its own effect, and a person can drop it. */
@@ -11,5 +12,5 @@ export const mailWarning = new HeardWarning({
     phrase: "a mail box shows on screen",
     none: "no mail box shows on screen",
     reason: (hits) =>
-        `A mail box shows from ${hits[0].atSec.toFixed(1)} s on ("${hits[0].text}", ${mentions(hits)}). Names and subject lines are never blurred, so look at them, and check that each address is covered.`,
+        `A mail box shows from ${clockAt(hits[0].atSec)} on ("${hits[0].text}", ${mentions(hits)}). Names and subject lines are never blurred, so look at them, and check that each address is covered.`,
 });

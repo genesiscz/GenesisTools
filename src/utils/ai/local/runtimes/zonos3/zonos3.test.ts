@@ -7,6 +7,7 @@ import {
     mkdtempSync,
     readdirSync,
     readFileSync,
+    renameSync,
     rmSync,
     truncateSync,
     writeFileSync,
@@ -18,6 +19,7 @@ import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { findProcesses } from "@genesiscz/utils/process/processes";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
+import { withCues } from "../../../cues/perform";
 import { AIZonos3TextToSpeechProvider } from "../../../providers/AIZonos3TextToSpeechProvider";
 import { personConsent } from "../../../voices/consent";
 import { forgetVoice, learnVoice } from "../../../voices/learn";
@@ -27,6 +29,7 @@ import { spokenLanguage } from "../../../voices/spoken-language";
 import { getLearnedVoice, voiceDir, voicesDir } from "../../../voices/store";
 import { loadModelFiles } from "../../artifacts/model-files";
 import { FAKE_SETS, fakeStore } from "./__fixtures__/fake-store";
+import { deliveryOf } from "./cues";
 import { createZonos3Engine } from "./engine";
 import { createZonos3Store, ZONOS3_MODEL } from "./files";
 import { createZonos3Learner } from "./learner";
@@ -221,7 +224,7 @@ describe("a learned voice", () => {
         expect(engine.server()!.address()).toBeNull();
     });
 
-    test("a take of the wrong length is made again, three times at most, and the answer says so", async () => {
+    test("a take of the wrong length is made again, a short text more often, and the answer says so", async () => {
         const voice = await learn();
         const before = () => requests().length;
         let from = before();
@@ -233,9 +236,20 @@ describe("a learned voice", () => {
         ).toEqual([1, 2, 3]);
         from = before();
         const bad = await engine.speak({ text: "Short words here. [off:9]", voice: voice.id });
+        expect(requests().slice(from)).toHaveLength(8);
+        // The fake makes the last take the closest one, and 0.2 s of it are silence.
+        expect(bad.note).toContain("31.8 s");
+        expect(bad.note).not.toContain("the quick way");
+        expect(bad.note).not.toContain("learned from");
+        from = before();
+        const long = await engine.speak({ text: "More words than a short text has. [off:9]", voice: voice.id });
         expect(requests().slice(from)).toHaveLength(4);
-        // The fake makes the last take the closest one.
-        expect(bad.note).toContain("36.0 s");
+        expect(long.note).toContain("None of 4 takes");
+        const quick = await learn("fingerprint");
+        const added = await engine.speak({ text: "Short words here. [off:9]", voice: quick.id });
+        expect(added.note).toContain("the quick way adds sounds to a short text");
+        const foreign = await engine.speak({ text: "Short words here. [off:9]", voice: voice.id, language: "en" });
+        expect(foreign.note).toContain("learned from Czech, and the text is English");
     });
 
     test("a take that stops inside its last sound is made again, and the answer says when none is whole", async () => {
@@ -245,6 +259,9 @@ describe("a learned voice", () => {
         expect(requests().slice(from)).toHaveLength(3);
         const cut = await engine.speak({ text: "Short words here. [cut:9]", voice: voice.id });
         expect(cut.note).toContain("last sound of this one can be cut");
+        const at = requests().length;
+        const soft = await engine.speak({ text: "Short words here. [soft]", voice: voice.id });
+        expect([requests().length - at, soft.note]).toEqual([8, null]);
         const long = await engine.speak({ text: "Short words here. [off:9] [cut:9]", voice: voice.id });
         expect(long.note).toContain("length that fits");
     });
@@ -265,6 +282,45 @@ describe("a learned voice", () => {
         expect(await decoder()).toBe("zac-keep2.gguf");
     });
 
+    test("a cue becomes a control of the program, and a text without one asks for none", async () => {
+        const voice = await learn();
+        const says = async (text: string) => {
+            const from = requests().length;
+            const { note } = await withCues(new AIZonos3TextToSpeechProvider(engine)).synthesize(text, {
+                voice: voice.id,
+                language: "auto",
+            });
+            return { note, asked: requests().slice(from) };
+        };
+        const plain = await says("Ahoj, jak se máš.");
+        expect(plain.asked).toHaveLength(1);
+        expect(plain.asked[0]?.controls).toBeUndefined();
+
+        const { asked, note } = await says("[very whisper] Nikdo to neví. [normal] Ale já to *vím* [pause] dobře.");
+        expect(note).toContain("does not do *stress*");
+        expect(asked.map(({ text }) => text)).toEqual(["Nikdo to neví.", "Ale já to vím,", "dobře."]);
+        expect(Object.keys(asked[0]?.controls ?? {})).toEqual(["delivery.whisper"]);
+        expect([asked[1]?.controls, asked[2]?.controls]).toEqual([undefined, undefined]);
+        expect(asked.every(({ steers }) => steers)).toBe(true);
+    });
+
+    test("without the small file for the cues the voice speaks anyway, and the answer says so", async () => {
+        const voice = await learn();
+        rmSync(join(dir, "steer.gguf"));
+        const alone = createZonos3Engine({ store: { ...store, load: () => Promise.reject(new Error("offline")) } });
+
+        try {
+            const delivery = deliveryOf({ mood: { cue: "sad", strength: "plain" } });
+            const { note } = await alone.speak({ text: "Short words here.", voice: voice.id, delivery });
+            expect(note).toContain("could not be loaded");
+            expect(requests().at(-1)).toMatchObject({ steers: false });
+            expect(requests().at(-1)?.controls).toBeUndefined();
+        } finally {
+            await alone.stop();
+            writeFileSync(join(dir, "steer.gguf"), "steer.gguf");
+        }
+    });
+
     test("a voice that is gone is an error, and no other voice speaks", async () => {
         const voice = await learn();
         await forgetVoice(voice.id, learner);
@@ -272,6 +328,19 @@ describe("a learned voice", () => {
         expect(() => getLearnedVoice(voice.id)).toThrow("No other voice");
         expect(engine.speak({ text: "x", voice: voice.id })).rejects.toThrow("No other voice");
         expect(engine.speak({ text: "x" })).rejects.toThrow("Name a learned voice");
+    });
+
+    test("a voice without its file says what to do, and names no path", async () => {
+        for (const [way, name] of [
+            ["codes", "codes.npy"],
+            ["fingerprint", "embedding.npy"],
+        ] as const) {
+            const voice = await learn(way);
+            renameSync(join(voiceDir(voice.id), name), join(dir, `${voice.id}-${name}`));
+            await expect(engine.speak({ text: "Mrak váží 500 t.", voice: voice.id })).rejects.toThrow(
+                `A file of the voice "${voice.name}" is no longer on this Mac (${name}). Learn the voice again`
+            );
+        }
     });
 
     test("its server ends with its process, also when the process is killed", async () => {
@@ -321,7 +390,10 @@ describe("the files and arrays of ZONOS3", () => {
         expect(expectedSeconds(text)).toBeGreaterThan(6);
         expect(lengthFault(7.9, text)).toBe(0);
         expect(lengthFault(23, text)).toBeGreaterThan(0);
-        expect(lengthFault(1.2, "Plyn je.")).toBe(0);
+        expect(lengthFault(0.7, "Plyn je.")).toBe(0);
+        expect(["Ahoj.", "Hotovo."].map((short) => lengthFault(0.5, short))).toEqual([0, 0]);
+        expect(["ahoj", "Hotovo."].every((short) => lengthFault(1.6, short) > 0)).toBe(true);
+        expect(lengthFault(1.4, "CI je OK.")).toBe(0);
     });
 
     test("learning asks for the part that speaks too, because the new voice speaks with it", async () => {
@@ -371,6 +443,7 @@ describe("the files and arrays of ZONOS3", () => {
             dir: () => folder,
             sets: {
                 speak: [file("a.gguf")],
+                delivery: [file("e.gguf")],
                 "full-sound": [file("d.gguf")],
                 fingerprint: [file("b.gguf")],
                 codes: [file("c.gguf")],
@@ -389,6 +462,7 @@ describe("the files and arrays of ZONOS3", () => {
         const { size, parts, remove } = createZonos3Model(loaded);
         expect(parts.map(({ id }) => size(id))).toEqual([
             { whole: 6, here: 6, missing: 0 },
+            { whole: 6, here: 0, missing: 6 },
             { whole: 6, here: 0, missing: 6 },
             { whole: 6, here: 6, missing: 0 },
             { whole: 6, here: 6, missing: 0 },

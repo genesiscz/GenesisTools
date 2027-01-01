@@ -1,8 +1,8 @@
-import { formatDuration } from "@genesiscz/utils/format";
 import { logger } from "@genesiscz/utils/logger";
 import { RpcError } from "@genesiscz/utils/rpc/errors";
 import { z } from "zod";
 import type { Actor } from "../decision";
+import { plainLength } from "../plain-length";
 import { loadSettings } from "../prepare/settings";
 import { noTrack, savedTrack } from "../reader/recording-track";
 import { type OpenSound, transcribeRecording, YOUTUBE_NOT_YET } from "../reader/recording-transcribe";
@@ -26,8 +26,7 @@ function savedWords(vod: KnownVod) {
 }
 
 /** This Mac can write them down, and it takes this long. */
-const ASKS = (workSec: number) =>
-    `This Mac can write down what he says, for free, in about ${formatDuration(workSec, "s", "hms")}.`;
+const ASKS = (workSec: number) => `This Mac can write down what he says, for free, in about ${plainLength(workSec)}.`;
 
 function jobRequest(vodId: string, by: Actor, shown: string) {
     return {

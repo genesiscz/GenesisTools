@@ -695,6 +695,16 @@ describe("a person changes a clip", () => {
         ]);
     });
 
+    test("a drawn video shows its whole picture, where a stream without a face shows only the game", async () => {
+        saveFacts({ ...factsWith([]), movie });
+        const state = await openClip(movie);
+        const clip = readClip("streamer-a-1");
+        const layoutOf = (origin: typeof clip.origin) => shownScenes({ ...state, clip: { ...clip, origin } })[0].layout;
+        expect(layoutOf({ kind: "moment", momentId: "m1" })).toBe("game-full");
+        expect(layoutOf({ kind: "studio", video: "v1" })).toBe("whole");
+        expect(layoutOf({ kind: "compilation", compilation: "c1" })).toBe("whole");
+    });
+
     test("a layout for one stretch is one change with one undo, and a layout made in the editor is not lost", async () => {
         await acceptProposals(movie, [(await only("face-over-game")).id]);
         const face = () => edit().layers?.media.find((layer) => layer.name === "Face");
@@ -712,6 +722,37 @@ describe("a person changes a clip", () => {
         await changeScenes(clip, { span: "s0", layout: "half", replace: true });
         expect(await shown()).toMatchObject([{ layout: "half", chosen: true }]);
     });
+
+    test.each([
+        ["another layout", "a cut"],
+        ["another layout", "a move"],
+        ["no layout", "a cut"],
+        ["no layout", "a move"],
+    ])(
+        "%s, an undo and %s in the editor: the next layout takes the place of the one that stands there",
+        async (choice, byHand) => {
+            const clip = { movie, streamer: "streamer-a" };
+            const layers = () => edit().layers?.media ?? [];
+            const face = () => layers().find((layer) => layer.name === "Face");
+            const layout = async () =>
+                (await openClip(movie)).file.proposals.find(({ effect }) => effect === "face-over-game");
+            await acceptProposals(movie, [(await only("face-over-game")).id]);
+            const before = face();
+            await (choice === "no layout"
+                ? dropProposals(movie, [(await layout())?.id ?? ""])
+                : changeScenes(clip, { span: "s0", layout: "small-camera" }));
+            expect(face()).not.toEqual(before);
+            // The editor undoes and changes, and the clip hears of neither.
+            await undoLastEdit(movie);
+            await applyEdit(movie, [
+                byHand === "a cut" ? { op: "cut", from: 1, to: 1.4 } : { op: "layer", id: before?.id ?? "", x: 0.3 },
+            ]);
+            expect(await layout()).toMatchObject({ state: "accepted" });
+            expect((await layout())?.changedInEditor).toBe(byHand === "a move" ? true : undefined);
+            await changeScenes(clip, { span: "s0", layout: "half", replace: byHand === "a move" });
+            expect(layers().map(({ name }) => name)).toEqual(["Game", "Face"]);
+        }
+    );
 
     test("a no to the webcam question takes the face out of the clip, and a corrected window moves it", async () => {
         await acceptProposals(movie, [(await only("face-over-game")).id]);

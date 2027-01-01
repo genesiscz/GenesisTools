@@ -63,6 +63,23 @@ struct ClipsDisk: Decodable, Equatable {
     let bytes: Double
     let freeBytes: Double
     let folder: String
+    /// Nil from a service before it could remove old movies.
+    var oldMovies: OldMovies? = nil
+
+    struct OldMovies: Decodable, Equatable {
+        let on: Bool
+        let count: Int
+        let bytes: Double
+        let dropDays: Int
+        let outDays: Int
+
+        /// What the switch does, and what it would free now.
+        var says: String {
+            let movies = count == 1 ? "1 movie" : "\(count) movies"
+            let now = count == 0 ? "No movie is old enough now." : "\(movies) would go now and free \(ClipsDisk.size(bytes))."
+            return "Dropped clips lose their movie after \(dropDays) days, clips that are out after \(outDays). The edit, the words and the finished video stay, and only a movie goes that its site keeps, so it can be loaded again. \(now)"
+        }
+    }
 
     /// "4.5 GB", "380 MB", as the Finder counts. Nobody clears a disk by the second digit after the point.
     static func size(_ bytes: Double) -> String {
@@ -109,5 +126,10 @@ extension ClipsAPI {
         static let name = "disk.get"
         struct Params: Encodable {}
         typealias Result = ClipsDisk
+    }
+    enum DiskClean: ClipsMethod {
+        static let name = "disk.clean"
+        struct Params: Encodable { let on: Bool }
+        typealias Result = ClipsDisk.OldMovies
     }
 }

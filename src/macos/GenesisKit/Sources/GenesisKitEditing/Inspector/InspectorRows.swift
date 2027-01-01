@@ -389,6 +389,7 @@ private struct InspectorRowView: View {
 private struct ChoiceControl: View {
     let row: InspectorRow
     let choice: InspectorRow.Choice
+    @Environment(\.kitLook) private var look
 
     var body: some View {
         let _ = RenderProbe.hit("kit.choiceControl")
@@ -396,6 +397,9 @@ private struct ChoiceControl: View {
         if choice.options.count <= 4, choice.options.reduce(0, { $0 + $1.title.count }) <= 28 {
             GenSegmentedTabs(row.spoken ?? row.title, items: choice.options.map { .init($0.id, $0.title) }, selection: picked,
                              minSegmentWidth: 44, identifier: row.id, fillsWidth: true)
+        } else if look == .keys {
+            LookMenu(title: row.spoken ?? row.title, options: choice.options.map { .init(id: $0.id, title: $0.title) }, chosen: choice.value, pick: choice.pick).fixedSize()
+                .accessibilityIdentifier(row.id)
         } else {
             Picker(row.title, selection: picked) {
                 ForEach(choice.options) { Text(verbatim: $0.title).tag($0.id) }

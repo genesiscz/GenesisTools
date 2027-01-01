@@ -4,6 +4,7 @@
  * profile of `tools say`; only a person learns a voice or ends one.
  */
 import {
+    cueShownSchema,
     learnedWaysSchema,
     learningNowSchema,
     learnVoiceArgs,
@@ -79,11 +80,23 @@ export const voices = defineArea({
             summary: "Speak one sentence with a voice of this Mac into a file; nothing is played",
             args: z.object({
                 id,
-                text: z.string().max(300).optional(),
+                /** With its cues. */
+                text: z.string().max(2_000).optional(),
                 language: z.enum(OWN_VOICE_LANGUAGES).optional(),
             }),
             result: z.object({ path: z.string(), note: z.string().nullable() }),
             native: async (ctx) => (await desk()).sampleVoice(ctx.args),
+        }),
+        cues: defineAction({
+            summary: "What a voice can be asked for in its text: pauses, pace, whisper, moods and stress",
+            args: z.object({ provider: z.string().min(1), model: z.string().nullable() }),
+            result: z.object({ cues: z.array(cueShownSchema) }),
+            native: async ({ args: { provider, model } }) => {
+                const { CUE_GROUP_TITLES, cuesFor } = await import("@genesiscz/utils/ai/cues/guide");
+                return {
+                    cues: cuesFor(provider, model).map((cue) => ({ ...cue, group: CUE_GROUP_TITLES[cue.group] })),
+                };
+            },
         }),
         useFor: defineAction({
             summary: "Give a profile of spoken messages a learned voice, or with no voice what it spoke with before",

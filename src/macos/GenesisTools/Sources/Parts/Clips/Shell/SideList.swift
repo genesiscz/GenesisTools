@@ -197,7 +197,7 @@ private struct WorkLine: View {
         .buttonStyle(.plain)
         .onHover { isPointed = $0 }
         .modifier(TooltipWhen(text: isNarrow ? line : nil))
-        .accessibilityLabel([line, work.needsYou > 0 && !isAsking ? "\(work.needsYou) need you" : nil, "Show the work"].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([line.hasSuffix(".") ? String(line.dropLast()) : line, work.needsYou > 0 && !isAsking ? "\(work.needsYou) \(work.needsYou == 1 ? "needs" : "need") you" : nil, "Show the work"].compactMap { $0 }.joined(separator: ", "))
     }
 
     private var mood: SnipDrawing.Mood { isWorking ? .works : work.needsYou > 0 ? .looks : .sleeps }

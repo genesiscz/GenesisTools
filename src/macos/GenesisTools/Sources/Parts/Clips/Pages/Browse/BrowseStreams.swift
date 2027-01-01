@@ -53,5 +53,6 @@ struct BrowseStreams: View {
         .id(stream.id)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityAction { if stream.locked == nil { model.click(stream.id, shift: false, command: true) } }
     }
 }

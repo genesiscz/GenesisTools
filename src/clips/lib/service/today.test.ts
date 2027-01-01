@@ -502,6 +502,39 @@ test("a clip that he makes ready alone is ready and stands once in the list, alt
     expect(workAsks(jobs).map(({ key }) => key)).toEqual(["words:twitch-1000001"]);
 });
 
+test("a card knows the viewer who made the clip, and a full video of many clips", () => {
+    const origin = { kind: "compilation" as const, compilation: "best-of" };
+    const made = [clip("file-c", { clippedBy: "carol" }), clip("compilation-best-of", { origin }), clip("file-d")];
+    const cards = clipCards(made, { saved: () => [], waitOf: () => null });
+    expect(cards.map((card) => [card.origin, card.clippedBy])).toEqual([
+        ["viewers", "carol"],
+        ["compilation", null],
+        ["person", null],
+    ]);
+});
+
+test("clips that were made one by one are asked about together, and a yes counts for all of them", () => {
+    const ids = ["file-a", "file-b"];
+
+    for (const id of ids) {
+        writeFileSync(clip(id).movie, "movie");
+        drafted(id);
+        prepared({ kind: "clip", id: `clip-${id}`, title: id, from: `clip:${id}` }, [madeUpTo(id, 6)]);
+        const [ask, ...others] = workAsks(parts().jobs);
+        expect(others).toEqual([]);
+
+        if (id === "file-a") {
+            expect(ask?.text).toBe('The clip "file-a" has no words, so no captions. Write down what is said?');
+            expect(ask?.answers[0]?.params).toEqual({ sourceId: "clip-file-a", confirmed: true });
+        } else {
+            expect(ask?.text).toBe("2 clips have no words, so no captions. Write down what is said?");
+            expect(ask?.costs).toBe("2 clips, 1 min of sound, about 14 s of work");
+            const { sourceId, also } = ask?.answers[0]?.params ?? {};
+            expect([sourceId, ...(Array.isArray(also) ? also : [])].toSorted()).toEqual(["clip-file-a", "clip-file-b"]);
+        }
+    }
+});
+
 /** A recording with its chat, its viewers' clips and six moments, and four clips of it in every state. */
 async function invented(): Promise<void> {
     const url = "https://www.twitch.tv/videos/1000001";

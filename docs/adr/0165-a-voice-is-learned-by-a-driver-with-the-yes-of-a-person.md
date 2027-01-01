@@ -27,7 +27,7 @@ service. The words are his: "maybe have it like drivers again".
    recording) and the small files of the driver. The recording is not kept, and no log holds its name.
 4. **A program that speaks is a child of the process that needs it**: this Mac only, a free port, a random token, ended
    after two quiet minutes, with its owner, and also when the owner is killed. It is never a daemon.
-5. **Each take is measured against its words** and made again up to three times. The best one is taken with a note when
+5. **Each take is measured against its words** and made again up to three times, one of a short text up to seven times. The best one is taken with a note when
    none fits, so a broken take is never silent.
 6. **A video with such a voice says that the voice is made by AI**, as it does for the other synthetic voices.
 7. **A service that learns is the second driver, and it is off until a person turns it on.** The first one is ElevenLabs.

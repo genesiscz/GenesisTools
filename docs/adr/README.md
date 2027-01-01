@@ -252,6 +252,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0164 | [A tool asks before it uses an AI account, and the yes holds for one kind of work](0164-a-tool-asks-before-it-uses-an-ai-account.md) | Accepted | 2026-12-30 | The owner wants to choose the account and how long his yes holds, and one yes for all work would cover five hours of reading |
 | 0165 | [A voice is learned by a driver, only from a prepared recording and only with the yes of a person](0165-a-voice-is-learned-by-a-driver-with-the-yes-of-a-person.md) | Accepted | 2026-12-30 | The owner wants his own voice from a model on his Mac now and perhaps from a paid service later, and nobody may copy the voice of another person |
 | 0168 | [Learned voices belong to the AI layer and have one window, which every tool opens](0168-learned-voices-have-one-window-that-every-tool-opens.md) | Accepted | 2026-12-30 | The owner wants to learn a voice once and hear it from `tools say` too, not only in a video |
+| 0169 | [A text says how it is spoken, in one syntax for every voice](0169-a-text-says-how-it-is-spoken.md) | Accepted | 2026-12-31 | A voice-over sounded alike throughout, and each engine takes pauses and moods in another way |
 
 ## Agent hooks
 

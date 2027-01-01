@@ -19,6 +19,8 @@ export interface Finding {
     /** `missing` refuses the clip; `check` is for the person, because the tool cannot see it. */
     status: "ok" | "missing" | "check";
     message: string;
+    /** With the rule "submit": the form or the address that the link goes to. */
+    submit?: { how: "form" | "email"; to: string };
 }
 
 export interface CheckResult {
@@ -186,7 +188,10 @@ export function checkClip(input: CheckInput): CheckResult {
     }
 
     if (rules.submit) {
-        add("submit", "check", `send the link by ${rules.submit.how}: ${rules.submit.to}`);
+        findings.push({
+            ...{ rule: "submit", status: "check", message: `send the link by ${rules.submit.how}: ${rules.submit.to}` },
+            submit: rules.submit,
+        });
     }
 
     return { verdict: findings.some((finding) => finding.status === "missing") ? "refused" : "ready", findings };

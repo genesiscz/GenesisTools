@@ -1,3 +1,4 @@
+import { canonicalAgent } from "@genesiscz/utils/agent/recipient";
 import { getAgentRuntimeContext } from "@genesiscz/utils/agent/runtime";
 import { agentHere } from "@genesiscz/utils/cli/person";
 import { type Clip, type ClipInput, changeClip } from "./clip";
@@ -21,9 +22,7 @@ export const PERSON: Actor = { kind: "person", name: null, session: null };
 export function actorHere(): Actor {
     const { agent: named, isInAgent, sessionId } = getAgentRuntimeContext();
     const agent = isInAgent || named !== "unknown" ? named : agentAbove();
-    return agent === null
-        ? PERSON
-        : { kind: "agent", name: agent === "claude-code" ? "claude" : agent, session: sessionId };
+    return agent === null ? PERSON : { kind: "agent", name: canonicalAgent(agent) ?? agent, session: sessionId };
 }
 
 /** Where a clip of before 2026-12-28 came from: only those say nothing about it. */

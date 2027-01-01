@@ -8,6 +8,7 @@ import { type Condition, defineFact, type FactCondition, type Moment, type Scene
 import { type Box, type FactsFile, factsOf, readFacts } from "../facts";
 import { readJsonFile, writeJsonFile } from "../json-file";
 import { defineParams, type ValuesOf } from "../params";
+import { textRoom } from "../place-text";
 import { type Band, bandsOps, ownFace } from "./call-faces";
 import { sec } from "./make";
 import { portraitFrame } from "./portrait";
@@ -34,6 +35,9 @@ export const saveBefore = (movie: string, before: Before) => writeJsonFile(befor
 
 /** How far the words stand from the line between the halves. */
 const BESIDE = 0.065;
+/** How far they go into their half when another text, such as the hook, stands at the line. */
+const STEP = 0.03;
+const STEPS = 8;
 
 /** The person of the earlier clip: their webcam window, else the largest head seen in the part that is shown. */
 function personIn(facts: FactsFile, fromSec: number, toSec: number): Pair["face"] {
@@ -183,20 +187,26 @@ export class BeforeAfter extends ClipEffect<typeof PARAMS> {
         const apart = before.apartSec ? `\n${label(language, "earlier", { n: apartText(before.apartSec) })}` : "";
         const above = own.above ?? `${label(language, "before")}${apart}`;
         const below = own.below ?? label(language, "after");
-        const words = (text: string, y: number): EditOp => ({
-            op: "text",
-            from: sec(during.fromSec),
-            to: sec(during.toSec),
-            text,
-            x: 0.5,
-            y: sec(y),
-            size: own.size,
-            look: own.look,
-            ...(own.color ? { color: own.color } : {}),
-        });
+        const room = textRoom({ facts, context });
         // Both words stand beside the line between the halves: there no app lays a button and no face stands.
         const line = own.swap ? 1 - own.share : own.share;
-        const [first, second] = own.swap ? [line + BESIDE, line - BESIDE] : [line - BESIDE, line + BESIDE];
+        const words = (text: string, side: 1 | -1): EditOp => {
+            const shape = { text, size: own.size, look: own.look };
+            const places = Array.from({ length: STEPS }, (_, step) => ({
+                x: 0.5,
+                y: sec(line + side * (BESIDE + step * STEP)),
+            }));
+            const place = room.offTexts(shape, places, during) ?? places[0];
+            return {
+                op: "text",
+                from: sec(during.fromSec),
+                to: sec(during.toSec),
+                ...shape,
+                ...place,
+                ...(own.color ? { color: own.color } : {}),
+            };
+        };
+        const firstSide = own.swap ? 1 : -1;
         const earlier = {
             other: { movie: before.earlierMovie, streamer: null, durationSec: earlierSec ?? 1e9, ...before.source },
             offsetSec,
@@ -226,8 +236,8 @@ export class BeforeAfter extends ClipEffect<typeof PARAMS> {
                 // The two halves are cut for an upright picture.
                 portraitFrame(),
                 ...bandsOps({ context, ...during, bands: own.swap ? bands.reverse() : bands }),
-                ...(above ? [words(above, first)] : []),
-                ...(below ? [words(below, second)] : []),
+                ...(above ? [words(above, firstSide)] : []),
+                ...(below ? [words(below, own.swap ? -1 : 1)] : []),
             ],
             does: "",
             reason: `The earlier try plays ${own.swap ? "below" : "above"} this one for ${(during.toSec - during.fromSec).toFixed(1)} s, as you paired them.`,

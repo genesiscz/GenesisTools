@@ -4,6 +4,7 @@ import type { AIProviderType } from "@genesiscz/utils/config/ai.types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { shouldRetrySynthesize, speechRefused } from "../synthesize-retry";
+import { XAI_CUES } from "./cues";
 import { XAIClient } from "./XAIClient";
 
 const MAX_TTS_DELTA_CHARS = 15_000;
@@ -49,6 +50,7 @@ export class AIXAITextToSpeechProvider implements AITextToSpeechProvider {
      * loudness. The limiter keeps peaks below -0.3 dBFS so no audible distortion at any user volume.
      */
     readonly loudnessOffsetDb = 7;
+    readonly cues = XAI_CUES;
     private readonly client: XAIClient;
     /**
      * The voice list is a 7-day presentation cache, not configuration. It used to

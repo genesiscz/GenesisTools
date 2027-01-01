@@ -1,3 +1,4 @@
+import { plainWords } from "@genesiscz/utils/ai/cues/read";
 import { hashOf } from "@genesiscz/utils/ai/media/order";
 import { z } from "zod";
 import { readJsonFile, writeJsonFile } from "../../json-file";
@@ -41,7 +42,7 @@ export function askedOf(video: Pick<StudioVideo, "facts">, scene: StudioScene): 
     const quotes = video.facts.filter(({ id }) => scene.claims.some((claim) => claim.facts.includes(id)));
     return hashOf([
         scene.say,
-        scene.sayAs,
+        scene.sayAs && plainWords(scene.sayAs),
         scene.shots.map(({ see }) => see),
         quotes.map(({ source, quote }) => [source, quote]),
     ]).slice(0, 24);

@@ -78,7 +78,7 @@ describe("find moments", () => {
         expect(rest).toEqual([]);
         expect(best.fromSec).toBeLessThanOrEqual(1780);
         expect(best.toSec).toBeGreaterThan(1810);
-        expect(best.reasons[0]).toBe("14 people laughed in chat, against 0 usually");
+        expect(best.reasons[0]).toBe("14 people laughed in chat, usually nobody does");
         expect(best.why[0]).toMatchObject({ reason: "chat", signal: "chat-laugh", count: 14, say: best.reasons[0] });
         // The parts are the score, so a later question can say which of them a person drops.
         const parts = best.why.reduce((sum, part) => sum + part.score * part.weight, 0);
@@ -287,7 +287,7 @@ describe("find moments", () => {
         ]);
         // One loud second is one reason, also when the level and a signal both noticed it.
         const loud = [
-            at(100, 4, "the sound was louder than usual (z 5.0)"),
+            at(100, 4, "the sound was much louder than usual"),
             at(900, 4, "the sound was louder than usual"),
         ];
         expect(joinSignals({ heard: loud, shown, hasChat: false }).map((m) => [m.peakSec, m.score])).toEqual([

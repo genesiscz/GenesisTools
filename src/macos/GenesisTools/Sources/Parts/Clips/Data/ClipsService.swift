@@ -1,21 +1,23 @@
 import Foundation
+import Observation
 
 /// The window's connection to the Clips service (`tools clips serve`, src/clips/lib/service/): one process that owns
 /// the clips while the window is open. The service names its socket in `<genesis-tools>/clips-service/service.json`.
 /// Without one, this side starts it (`tools clips serve` through the launcher) and waits for its file. A closed
 /// connection is opened again, and the window reads everything again, because it heard nothing in between.
-@MainActor
+@MainActor @Observable
 final class ClipsService: ClipsBackend {
     static let events = ["job", "changed", "prepare"]
 
-    var onSignal: ((ClipsSignal) -> Void)?
-    private(set) var methods: Set<String> = []
+    @ObservationIgnored var onSignal: ((ClipsSignal) -> Void)?
+    /// Watched, because a page that is drawn before the service answers has to learn what the service can do.
+    var methods: Set<String> = []
     private let folder: URL
-    private let bridge = ToolsBridge(resolveBinaryPath: { ToolsBridge.defaultBinaryPath() })
+    @ObservationIgnored private let bridge = ToolsBridge(resolveBinaryPath: { ToolsBridge.defaultBinaryPath() })
     private let decoding = DispatchQueue(label: "genesis.clips.service")
-    private var client: JSONRPCSocketClient?
-    private var connecting: Task<JSONRPCSocketClient, Error>?
-    private var retry: Task<Void, Never>?
+    @ObservationIgnored private var client: JSONRPCSocketClient?
+    @ObservationIgnored private var connecting: Task<JSONRPCSocketClient, Error>?
+    @ObservationIgnored private var retry: Task<Void, Never>?
 
     init(folder: URL = GenesisToolsHome.url("clips-service")) { self.folder = folder }
 

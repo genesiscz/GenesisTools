@@ -197,13 +197,10 @@ private struct PlaceControl: View {
 
     var body: some View {
         let _ = RenderProbe.hit("clips.placeControl")
-        Picker(handle.param.label, selection: Binding(get: { UsualHeight.of(place) }, set: { if let next = $0 { handle.settle(.place(.init(x: place.x, y: next.y))) } })) {
-            ForEach(UsualHeight.allCases) { Text($0.rawValue).tag(Optional($0)) }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.small)
-        .help("Or drag it on the picture")
+        GenSegmentedTabs(handle.param.label, items: UsualHeight.allCases.map { .init($0.id, $0.rawValue) },
+                         selection: Binding(get: { UsualHeight.of(place)?.id ?? "" }, set: { if let next = UsualHeight(rawValue: $0) { handle.settle(.place(.init(x: place.x, y: next.y))) } }),
+                         minSegmentWidth: 44, identifier: handle.param.id, fillsWidth: true)
+            .instantTooltip("Or drag it on the picture")
     }
 }
 

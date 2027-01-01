@@ -31,6 +31,8 @@ final class RecordingModel {
     private(set) var words: ClipsRecordingWords?
     private(set) var nothingBecause: String?
     private(set) var camera: ClipsBox?
+    /// A person said that this is his camera.
+    private(set) var isCameraSure = false
     /// Whether he sits there at the second on screen.
     let sight = CameraSight()
 
@@ -121,7 +123,10 @@ final class RecordingModel {
             if nothingBecause != found?.nothingBecause { nothingBecause = found?.nothingBecause }
             if activity.value != read { activity = .loaded(read) }
             guard let slug = read.vod.streamer else { return }
-            if camera == nil { camera = try? await backend.call(ClipsAPI.GetWebcam.self, .init(streamer: slug)).box }
+            if camera == nil, let known = try? await backend.call(ClipsAPI.GetWebcam.self, .init(streamer: slug)) {
+                // Before his yes, the window that the app found in his newest clip is better than a cut around his face.
+                (camera, isCameraSure) = (known.box ?? known.seen?.box, known.box != nil)
+            }
             guard backend.methods.contains(ClipsAPI.StreamerRecordings.name) else { return }
             row = try? await backend.call(ClipsAPI.StreamerRecordings.self, .init(streamer: slug)).recordings.first { $0.recordingId == id }
         } catch {

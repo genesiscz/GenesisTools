@@ -1,0 +1,132 @@
+{
+    "cues": [
+        {
+            "id": "pause",
+            "group": "Pauses",
+            "title": "Pause",
+            "about": "A silence of half a second, or as long as you write, up to 10 s: [pause 1.2s]",
+            "before": "[pause 0.5s] ",
+            "after": ""
+        },
+        {
+            "id": "tight",
+            "group": "Pauses",
+            "title": "Tight",
+            "about": "Cuts each longer silence of the voice down to a quarter of a second",
+            "before": "[tight] ",
+            "after": " [/tight]"
+        },
+        {
+            "id": "slow",
+            "group": "Pace",
+            "title": "Slow",
+            "about": "Speaks slowly",
+            "before": "[slow] ",
+            "after": " [/slow]"
+        },
+        {
+            "id": "fast",
+            "group": "Pace",
+            "title": "Fast",
+            "about": "Speaks fast",
+            "before": "[fast] ",
+            "after": " [/fast]"
+        },
+        {
+            "id": "whisper",
+            "group": "Volume",
+            "title": "Whisper",
+            "about": "Whispers",
+            "before": "[whisper] ",
+            "after": " [/whisper]"
+        },
+        {
+            "id": "loud",
+            "group": "Volume",
+            "title": "Loud",
+            "about": "Speaks up, as over a crowd",
+            "before": "[loud] ",
+            "after": " [/loud]"
+        },
+        {
+            "id": "happy",
+            "group": "Mood",
+            "title": "Happy",
+            "about": "Glad, with a smile",
+            "before": "[happy] ",
+            "after": " [/happy]"
+        },
+        {
+            "id": "excited",
+            "group": "Mood",
+            "title": "Excited",
+            "about": "High and quick",
+            "before": "[excited] ",
+            "after": " [/excited]"
+        },
+        {
+            "id": "sad",
+            "group": "Mood",
+            "title": "Sad",
+            "about": "Slow and low",
+            "before": "[sad] ",
+            "after": " [/sad]"
+        },
+        {
+            "id": "angry",
+            "group": "Mood",
+            "title": "Angry",
+            "about": "Sharp, near to a shout",
+            "before": "[angry] ",
+            "after": " [/angry]"
+        },
+        {
+            "id": "serious",
+            "group": "Mood",
+            "title": "Serious",
+            "about": "Low and slow, as in a report",
+            "before": "[serious] ",
+            "after": " [/serious]"
+        },
+        {
+            "id": "calm",
+            "group": "Mood",
+            "title": "Calm",
+            "about": "Quiet and slow",
+            "before": "[calm] ",
+            "after": " [/calm]"
+        },
+        {
+            "id": "scared",
+            "group": "Mood",
+            "title": "Scared",
+            "about": "High and tense",
+            "before": "[scared] ",
+            "after": " [/scared]"
+        },
+        {
+            "id": "surprised",
+            "group": "Mood",
+            "title": "Surprised",
+            "about": "As if it had not expected it",
+            "before": "[surprised] ",
+            "after": " [/surprised]"
+        },
+        {
+            "id": "unsure",
+            "group": "Mood",
+            "title": "Unsure",
+            "about": "Hesitates",
+            "before": "[unsure] ",
+            "after": " [/unsure]"
+        },
+        {
+            "id": "casual",
+            "group": "Mood",
+            "title": "Casual",
+            "about": "Talks, and does not read",
+            "before": "[casual] ",
+            "after": " [/casual]"
+        }
+    ]
+}

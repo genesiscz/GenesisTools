@@ -7,7 +7,10 @@ import { shape as format } from "./shape";
 const clipId = z.string().min(1);
 const sec = z.number().nonnegative();
 
-export const pieceSchema = z.object({ id: z.string(), fromSec: z.number(), toSec: z.number() });
+export const pieceSchema = z.object({
+    ...{ id: z.string(), fromSec: z.number(), toSec: z.number() },
+    plays: z.int().positive().optional(),
+});
 
 export const ownCutSchema = z.object({ fromSec: z.number(), toSec: z.number(), say: z.string() });
 

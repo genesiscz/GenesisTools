@@ -1,5 +1,6 @@
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import { type Box, type FactsFile, factsOf } from "../facts";
 import { middleOf } from "../layout";
@@ -189,7 +190,7 @@ export class OtherFaces extends ClipEffect<typeof PARAMS> {
             does: "",
             reason:
                 own.action === "tell"
-                    ? `Up to ${most} faces show at once from ${moment.fromSec.toFixed(1)} s. The app cannot tell a child from an adult: look, and hide the faces with one click.`
+                    ? `Up to ${most} faces show at once from ${clockAt(moment.fromSec)}. The app cannot tell a child from an adult: look, and hide the faces with one click.`
                     : `Hides every face but the largest one (${tracks.length} places). A face that turns away is not seen, so look at the whole clip.`,
         };
     }

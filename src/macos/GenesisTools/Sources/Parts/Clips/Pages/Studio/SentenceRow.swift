@@ -22,6 +22,7 @@ struct SentenceRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .trailing, spacing: 2) {
                 Text(verbatim: row.picture).font(ClipsFont.read(12.5)).foregroundStyle(skin(.second)).truncationMode(.middle)
+                if row.lacksPhoto, model.canFindPictures { Button("Find one") { model.findPicture(row.id) }.buttonStyle(.clipsKey(.quiet)).instantTooltip("Searches the free archives") }
                 // The foot of the page says that it is free, so a row speaks only of money that it costs.
                 if row.price != .free { Text(verbatim: row.price.words).font(ClipsFont.name(13.5)).monospacedDigit().foregroundStyle(skin(.text)) }
             }
@@ -49,6 +50,7 @@ struct SentenceRow: View {
         .accessibilityAction { model.choose(row.id) }
         .accessibilityAction(named: "Change the words") { model.edit(row.id) }
         .accessibilityAction(named: "Show the source") { model.choose(row.id, source: true) }
+        .accessibilityAction(named: "Find a picture") { model.findPicture(row.id) }
         .accessibilityAction(named: "Take out") { model.takeOut(row.id) }
     }
 
@@ -86,6 +88,9 @@ struct SentenceMenu: View {
         let _ = RenderProbe.hit("clips.sentenceMenu")
         Button("Change the Words") { model.edit(row.id) }
         Button("Show the Source") { model.choose(row.id, source: true) }
+        if model.canFindPictures { Button("Find a Picture\u{2026}") { model.findPicture(row.id) } }
+        if !model.takes(of: row.id).isEmpty { Button("Older Takes\u{2026}") { model.showTakes(row.id) } }
+        if model.canOrderPictures { Button("Let a Service Make It\u{2026}") { model.orderPicture(row.id) } }
         if !model.photos.isEmpty {
             Menu("Show a Photo") { ForEach(model.photos) { photo in Button(photo.title) { model.show(photo: photo.id, in: row.id) } } }
         }
@@ -122,9 +127,19 @@ struct SentenceEditor: View {
                         .modifier(TypedField(isTyping: focus == .spoken))
                 }
             }
+            if !model.voiceCues.isEmpty { bar(.cues) }
+            if let failure = model.cuesFailure {
+                HStack(spacing: 8) {
+                    Text(verbatim: "The pauses and moods of this voice are not here. \(failure.sentence)").font(ClipsFont.read(12.5)).foregroundStyle(skin(.warning)).fixedSize(horizontal: false, vertical: true)
+                    if !failure.detail.isEmpty { DetailKey(text: failure.detail) }
+                    Button("Try again") { model.readCues() }.buttonStyle(.clipsKey(.quiet)).fixedSize().instantTooltip("Reads what this voice can be asked for again")
+                }
+            }
             HStack(spacing: 8) {
                 Button("Keep it") { model.save() }.buttonStyle(.clipsKey(.main))
                 Button("Leave it") { model.draft = nil }.buttonStyle(.clipsKey())
+                Spacer(minLength: 0)
+                bar(.keys)
             }
         }
         .textFieldStyle(.plain)
@@ -133,6 +148,13 @@ struct SentenceEditor: View {
         .onExitCommand { model.draft = nil }
         .onAppear { focus = .say }
     }
+
+    private func bar(_ part: CueBar.Part) -> some View {
+        let text = Binding(get: { model.draft?.spoken ?? model.draft?.say ?? "" }, set: { voiceSays($0) })
+        return CueBar(part, cues: model.voiceCues, text: text) { focus = model.draft?.spoken == nil ? .say : .spoken }.buttonStyle(.clipsKey(.quiet))
+    }
+
+    private func voiceSays(_ words: String) { if model.draft?.spoken == nil { model.type(words) } else { model.type(spoken: words) } }
 }
 
 struct TypedField: ViewModifier {

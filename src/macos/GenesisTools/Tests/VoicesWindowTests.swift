@@ -32,8 +32,17 @@ final class VoicesWindowTests: XCTestCase {
         var stopWaits: CheckedContinuation<Void, Never>?
         var waits: CheckedContinuation<Void, Never>?
         var holds = false
+        /// Whose cues were asked for.
+        var speakers: [String] = []
+        var cuesRefusal: AreaAnswer.Refusal?
 
         init(_ held: VoicesState) { self.held = held }
+
+        func cues(of voice: VoicesState.Voice) async throws -> [SpeechCue] {
+            speakers.append("\(voice.provider) \(voice.model)")
+            if let cuesRefusal { throw cuesRefusal }
+            return try VoicesWindowTests.cues()
+        }
 
         func state() async throws -> VoicesState { held }
         func learn(_ request: LearnRequest) async throws -> LearnedVoices {
@@ -108,12 +117,18 @@ final class VoicesWindowTests: XCTestCase {
         }
     }
 
+    /// The answer of the service for a voice of ZONOS3, which own-voice.test.ts compares with its table.
+    private static func cues() throws -> [SpeechCue] {
+        try JSONDecoder().decode(SpeechCue.Answer.self, from: Data(contentsOf: answer.deletingLastPathComponent().appendingPathComponent("cues.json"))).cues
+    }
+
     private func state() throws -> VoicesState { try JSONDecoder().decode(VoicesState.self, from: Data(contentsOf: Self.answer)) }
 
-    private func opened(_ change: (inout VoicesState) -> Void = { _ in }) async throws -> (VoicesModel, Client, Tone) {
+    private func opened(cuesRefusal: AreaAnswer.Refusal? = nil, _ change: (inout VoicesState) -> Void = { _ in }) async throws -> (VoicesModel, Client, Tone) {
         var held = try state()
         change(&held)
         let client = Client(held), tone = Tone()
+        client.cuesRefusal = cuesRefusal
         let model = VoicesModel(client: client, source: tone, defaults: defaults)
         await model.read()
         return (model, client, tone)
@@ -272,19 +287,140 @@ final class VoicesWindowTests: XCTestCase {
         XCTAssertEqual(model.place, .voice("alice-quick-5e6f7a8b"), "the next voice shows")
     }
 
+    func testTheCuesOfAModelAreAskedForOnce() async throws {
+        let (model, client, _) = try await opened()
+        try await until("the cues") { !model.cues.isEmpty }
+        model.go(.voice("alice-quick-5e6f7a8b"))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(client.speakers, ["zonos3 zonos3-mini"])
+        XCTAssertEqual(model.cues.prefix(3).map(\.title), ["Pause", "Tight", "Slow"])
+    }
+
+    func testCuesThatDidNotLoadSayWhyAndCanBeReadAgain() async throws {
+        let (model, client, _) = try await opened(cuesRefusal: .init(message: "The service did not answer."))
+        try await until("the reason") { model.cuesFailure != nil }
+        XCTAssertTrue(model.cues.isEmpty)
+        client.cuesRefusal = nil
+        await model.readCuesAgain()
+        XCTAssertNil(model.cuesFailure)
+        XCTAssertFalse(model.cues.isEmpty)
+    }
+
+    func testTheMenusOfTheCuesTakeAsManyLinesAsTheyNeed() {
+        let sizes = [80, 70, 90, 60, 160].map { CGSize(width: $0, height: 24) }
+        let places = { (width: CGFloat) in CueLines.lines(sizes, right: [4], in: width).map { line in line.places.map { "\($0.index)@\(Int($0.x))" } } }
+        XCTAssertEqual(places(600), [["0@0", "1@86", "2@162", "3@258", "4@440"]], "the keys stand at the right end")
+        XCTAssertEqual(places(400), [["0@0", "1@86", "2@162", "3@258"], ["4@0"]])
+        XCTAssertEqual(places(200), [["0@0", "1@86"], ["2@0", "3@96"], ["4@0"]])
+        XCTAssertEqual(places(50), [["0@0"], ["1@0"], ["2@0"], ["3@0"], ["4@0"]], "one that is too wide has a line of its own")
+        XCTAssertEqual(places(.infinity), [["0@0", "1@86", "2@162", "3@258", "4@330"]])
+    }
+
+    func testACueGoesToTheCursorOrAroundTheChosenWords() throws {
+        let cues = try Self.cues(), text = "Ahoj, to jsem já. Uvidíme se zítra.", first = NSRange(location: 0, length: 17)
+        let write = { (id: String, chosen: NSRange?) -> String? in cues.first { $0.id == id }?.edit(text, chosen: chosen)?.applied(to: text) }
+        XCTAssertEqual(write("pause", NSRange(location: 17, length: 0)), "Ahoj, to jsem já. [pause 0.5s] Uvidíme se zítra.")
+        XCTAssertEqual(write("whisper", first), "[whisper] Ahoj, to jsem já. [/whisper] Uvidíme se zítra.")
+        XCTAssertEqual(write("whisper", NSRange(location: 17, length: 18)), "Ahoj, to jsem já. [whisper] Uvidíme se zítra.", "the end of the text ends it")
+        XCTAssertEqual(write("whisper", NSRange(location: 5, length: 0)), "Ahoj, [whisper] to jsem já. Uvidíme se zítra.")
+        XCTAssertEqual(write("pause", NSRange(location: 90, length: 4)), text + " [pause 0.5s] ", "a place behind the text is its end")
+        XCTAssertEqual(write("pause", nil), text + " [pause 0.5s] ")
+        XCTAssertEqual(write("sad", nil), "[sad] " + text)
+        XCTAssertEqual(write("tight", nil), "[tight] " + text)
+        for cue in cues { XCTAssertEqual(SpeechCue.plain(cue.edit(text, chosen: first)?.applied(to: text) ?? ""), text, cue.id) }
+
+        let json = Data(#"{"id":"emphasis","group":"Words","title":"Stress","about":"","before":"*","after":"*"}"#.utf8)
+        let stress = try JSONDecoder().decode(SpeechCue.self, from: json)
+        XCTAssertEqual(stress.edit(text, chosen: NSRange(location: 20, length: 0))?.applied(to: text), "Ahoj, to jsem já. *Uvidíme* se zítra.", "the word at the cursor")
+        XCTAssertEqual(write("pause", NSRange(location: 4, length: 0)), "Ahoj [pause 0.5s], to jsem já. Uvidíme se zítra.", "no space before the comma")
+        let slow = try XCTUnwrap(cues.first { $0.id == "slow" }), sad = "[sad] " + text, length = (sad as NSString).length
+        for (place, why) in [(NSRange(location: length, length: 0), "behind the last word"), (NSRange(location: 0, length: length), "all of it chosen")] {
+            XCTAssertEqual(slow.edit(sad, chosen: place)?.applied(to: sad), "[sad] [slow] " + text, why)
+        }
+        XCTAssertEqual(slow.edit("", chosen: NSRange(location: 0, length: 0))?.applied(to: ""), "[slow] ")
+
+        let excited = try XCTUnwrap(cues.first { $0.id == "excited" }), moved = "[slow] [sad] Ahoj, to jsem já. [/sad] Uvidíme se zítra."
+        let swap = { (from: String, chosen: NSRange?) in excited.edit(from, chosen: chosen, among: cues)?.applied(to: from) }
+        XCTAssertEqual(swap("[slow] " + sad, nil), "[slow] [excited] " + text, "the new mood instead of the old one")
+        XCTAssertEqual(swap(moved, NSRange(location: 0, length: 37)), "[slow] [excited] Ahoj, to jsem já. [/excited] Uvidíme se zítra.", "with its end")
+        XCTAssertNil(stress.edit(text, chosen: nil), "nobody stresses a whole text")
+        XCTAssertNil(stress.edit("", chosen: NSRange(location: 0, length: 0)))
+    }
+
+    func testTheWordsOfATextStandWithoutItsCues() throws {
+        struct Pair: Decodable { let text: String, plain: String }
+        let file = Self.answer.deletingLastPathComponent().appendingPathComponent("../../cues/__fixtures__/plain.json").standardizedFileURL
+        for pair in try JSONDecoder().decode([Pair].self, from: Data(contentsOf: file)) {
+            XCTAssertEqual(SpeechCue.plain(pair.text), pair.plain, "the service reads \(pair.text) like this")
+        }
+        XCTAssertEqual(SpeechCue.opening(of: "[INFO] [sad] Sbohem."), "", "a word in brackets is spoken")
+        XCTAssertEqual(SpeechCue.plain("[whisper] Já to *nikdy* neřekl. [pause 0.5s] Fakt."), "Já to nikdy neřekl. Fakt.")
+        XCTAssertEqual(SpeechCue.plain("Dva * tři * čtyři."), "Dva * tři * čtyři.")
+        XCTAssertEqual(SpeechCue.opening(of: "[slow] [sad] Sbohem. [normal] Ahoj."), "[slow] [sad] ")
+        XCTAssertEqual(SpeechCue.opening(of: "Sbohem. [sad]"), "")
+        XCTAssertEqual(SpeechCue.between("5 [pause 0.5s] 5") { $0.replacingOccurrences(of: "5", with: "pět") }, "pět [pause 0.5s] pět")
+    }
+
+    func testACueInTheFieldCanBeTakenBack() throws {
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 300, height: 100), styleMask: .titled, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        window.contentView = view
+        view.allowsUndo = true
+        view.string = "Ahoj. Uvidíme se."
+        view.setSelectedRange(NSRange(location: 5, length: 0))
+        let pause = try XCTUnwrap(Self.cues().first { $0.id == "pause" })
+        CueField(view: view).write(pause.edit(view.string, chosen: view.selectedRange()))
+        XCTAssertEqual(view.string, "Ahoj. [pause 0.5s] Uvidíme se.")
+        XCTAssertEqual(view.selectedRange(), NSRange(location: 18, length: 0), "the cursor stands behind it")
+        view.undoManager?.undo()
+        XCTAssertEqual(view.string, "Ahoj. Uvidíme se.")
+    }
+
+    func testACueWrittenIntoTheFieldOfTheWindowIsTheSentenceThatIsSpoken() async throws {
+        let (model, client, _) = try await opened()
+        let window = VoicesWindow.makeWindow(model: model, size: VoicesRequest([]).size)
+        window.orderInForSnapshot()
+        defer { window.orderOut(nil) }
+        model.go(.voice("alice-exact-1a2b3c4d"))
+        func fields(in view: NSView) -> [NSTextField] { view.subviews.flatMap { [$0 as? NSTextField].compactMap { $0 } + fields(in: $0) } }
+        let before = model.sentence
+        try await until("the field") { window.contentView.map { fields(in: $0).contains { $0.isEditable && $0.stringValue == before } } == true }
+        let field = try XCTUnwrap(window.contentView.flatMap { fields(in: $0).first { $0.isEditable && $0.stringValue == before } })
+        XCTAssertNil(CueField.current(with: before, in: window), "no cursor stands in it")
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let typed = try XCTUnwrap(CueField.current(with: before, in: window)), whisper = try XCTUnwrap(Self.cues().first { $0.id == "whisper" })
+        typed.view.setSelectedRange(NSRange(location: 0, length: 0))
+        typed.write(whisper.edit(before, chosen: typed.view.selectedRange()))
+        try await until("the sentence") { model.sentence == "[whisper] " + before }
+        let undo = try XCTUnwrap(typed.view.undoManager)
+        undo.undo()
+        try await until("the undo in the value, not only in the field") { model.sentence == before }
+        undo.redo()
+        try await until("the redo") { model.sentence == "[whisper] " + before }
+        let pause = try XCTUnwrap(Self.cues().first { $0.id == "pause" })
+        typed.write(pause.edit(typed.view.string, chosen: typed.view.selectedRange()))
+        try await until("the second cue") { model.sentence.contains("[pause 0.5s]") }
+        undo.undo()
+        try await until("one step back takes one cue") { model.sentence == "[whisper] " + before }
+        await model.listen()
+        XCTAssertEqual(client.calls.last?.hasSuffix("[whisper] " + before), true)
+    }
+
     func testTwoVoicesWithOneNameAreTypedByTheirIds() throws {
         var held = try state()
         XCTAssertEqual(held.typedName(of: held.voices[2]), "Bob")
-        held.voices.append(.init(id: "bob-2", name: "bob", way: "quick", learner: "ZONOS3-Mini", language: "Czech", languageCode: .cs, learnedAt: "", heldAt: nil, canListen: true, problem: nil))
+        held.voices.append(.init(id: "bob-2", name: "bob", way: "quick", learner: "ZONOS3-Mini", provider: "zonos3", model: "zonos3-mini", language: "Czech", languageCode: .cs, learnedAt: "", heldAt: nil, canListen: true, problem: nil))
         XCTAssertEqual(held.typedName(of: held.voices[2]), "bob-held-9c0d1e2f")
-        held.voices.append(.init(id: "c-3", name: "bob-2", way: "quick", learner: "ZONOS3-Mini", language: "Czech", languageCode: .cs, learnedAt: "", heldAt: nil, canListen: true, problem: nil))
+        held.voices.append(.init(id: "c-3", name: "bob-2", way: "quick", learner: "ZONOS3-Mini", provider: "zonos3", model: "zonos3-mini", language: "Czech", languageCode: .cs, learnedAt: "", heldAt: nil, canListen: true, problem: nil))
         XCTAssertEqual(held.typedName(of: held.voices[held.voices.count - 1]), "c-3", "its name is the id of another voice")
     }
 
     func testTheCommandOfAVoiceIsSafeInAShell() throws {
         var now = try state()
         now.voices = ["Al $(id) \"x\"", "O'Neil", "-Alice", "=cat"].enumerated().map { at, name in
-            .init(id: "v-\(at)", name: name, way: "quick", learner: "ZONOS3-Mini", language: "English", languageCode: .en, learnedAt: "", heldAt: nil, canListen: true, problem: nil)
+            .init(id: "v-\(at)", name: name, way: "quick", learner: "ZONOS3-Mini", provider: "zonos3", model: "zonos3-mini", language: "English", languageCode: .en, learnedAt: "", heldAt: nil, canListen: true, problem: nil)
         }
         let commands = now.voices.map { now.command(for: $0) }
         XCTAssertTrue(commands[0].hasPrefix("tools say --voice 'Al $(id) \"x\"' "), commands[0])
@@ -391,6 +527,32 @@ final class VoicesWindowTests: XCTestCase {
         XCTAssertEqual(client.calls, [load, "stop", load, load, "choose full-sound false", "remove full-sound"])
     }
 
+    /// A message at the foot of a page once made the content of the window as tall as the page. The list at the left was out of
+    /// sight then, and so was the message.
+    func testAMessageUnderALongPageLeavesTheWindowAsItIs() async throws {
+        func lists(in view: NSView) -> [NSScrollView] { view.subviews.flatMap { [$0 as? NSScrollView].compactMap { $0 } + lists(in: $0) } }
+        for place in [VoicesModel.Place.settings, .new] {
+            let (model, client, _) = try await opened()
+            let window = VoicesWindow.makeWindow(model: model, size: VoicesRequest([]).size)
+            window.orderInForSnapshot()
+            defer { window.orderOut(nil) }
+            model.go(place)
+            let content = try XCTUnwrap(window.contentView)
+            try await until("the list and the page") { lists(in: content).count >= 2 }
+            if place == .settings {
+                client.refusal = .init(message: "It is 2.2 GB, and only 1.0 GB are free on this disk.")
+                let owner = try XCTUnwrap(model.state?.models.first), part = try XCTUnwrap(owner.parts.first { $0.missing != nil })
+                await model.load(part, of: owner)
+                XCTAssertNotNil(model.voiceNote?.failure)
+            } else {
+                model.pretend(.failed)
+                XCTAssertNotNil(model.newNote?.failure)
+            }
+            try await Task.sleep(for: .milliseconds(600))
+            for list in lists(in: content) { XCTAssertLessThanOrEqual(list.frame.height, content.bounds.height, "\(place)") }
+        }
+    }
+
     func testAnAnswerFromBeforeALoadKeepsItsStopButton() async throws {
         let (model, client, _) = try await opened()
         let owner = try XCTUnwrap(model.state?.models.first)
@@ -434,6 +596,23 @@ final class VoicesWindowTests: XCTestCase {
         XCTAssertEqual(window.menu().items.compactMap(\.submenu?.title), ["GenesisTools", "File", "Edit", "Window"])
     }
 
+    func testASentenceOfAMacVoiceNamesItsWords() throws {
+        let names = [("Zuzana", "cs.zuzana"), ("Laura", "sk.laura"), ("Laurent", "fr.laurent")]
+        XCTAssertEqual(SpeakFileRequest.voice(named: "Zuzana", in: names), "cs.zuzana")
+        XCTAssertEqual(SpeakFileRequest.voice(named: "Laura (Slovak (Slovakia))", in: names), "sk.laura", "the name that `say` lists")
+        XCTAssertNil(SpeakFileRequest.voice(named: "Alice", in: names))
+        XCTAssertNotNil(SpeakFileRequest(["--voice", "Zuzana", "--text", "Ahoj", "--into", "/tmp/a.aiff"]))
+        XCTAssertNil(SpeakFileRequest(["--voice", "Zuzana", "--text", "Ahoj"]), "no file")
+        XCTAssertNil(SpeakFileRequest(["--voice", "Zuzana", "--text", "Ahoj", "--into", "/tmp/a.aiff", "--loud"]))
+
+        // Ten samples a second at 100: "Ahoj," speaks for 0.5 s, then a pause, then "ty" to the end.
+        let samples = [Float](repeating: 0.4, count: 50) + [Float](repeating: 0, count: 50) + [Float](repeating: -0.4, count: 30)
+        let words = SpokenSound.words("Ahoj, ty", starts: [(NSRange(location: 6, length: 2), 100), (NSRange(location: 0, length: 5), 0), (NSRange(location: 90, length: 5), 10)], samples: samples, rate: 100)
+        XCTAssertEqual(words.map(\.word), ["Ahoj,", "ty"])
+        XCTAssertEqual(words.map(\.start), [0, 1])
+        XCTAssertEqual(words.map(\.end), [0.55, 1.3], "a word ends with its voice and not with the pause")
+    }
+
     func testTheRequestReadsItsWords() {
         XCTAssertEqual(VoicesRequest(["--voices", "--place", "voice:alice"]).place, .voice("alice"))
         XCTAssertEqual(VoicesRequest(["--voices", "--place", "settings", "--no-activate"]).activates, false)
@@ -446,14 +625,15 @@ final class VoicesWindowTests: XCTestCase {
     func testPictures() async throws {
         guard let folder = ProcessInfo.processInfo.environment["VOICES_PICTURES"] else { throw XCTSkip("pictures, for VOICES_PICTURES=<folder>") }
         let all: [(String, VoicesModel.Place, VoicesRequest.Show?)] = [
-            ("voice", .voice("alice-exact-1a2b3c4d"), nil), ("voice-held", .voice("bob-held-9c0d1e2f"), nil), ("models", .settings, nil), ("models-all", .settings, nil),
+            ("voice", .voice("alice-exact-1a2b3c4d"), nil), ("voice-no-cues", .voice("alice-exact-1a2b3c4d"), nil), ("voice-held", .voice("bob-held-9c0d1e2f"), nil), ("models", .settings, nil), ("models-all", .settings, nil),
             ("models-loading", .settings, .loading), ("new", .new, nil), ("new-service-off", .new, nil),
             ("new-recording", .new, .recording), ("new-taken", .new, .taken), ("new-making", .new, .making), ("new-failed", .new, .failed),
         ]
         for (name, place, show) in all {
             for (look, size) in [("dark", VoicesRequest([]).size), ("light", VoicesWindow.minimumSize)] {
                 let isTall = name == "new-service-off" || name.hasPrefix("models-")
-                let (model, _, _) = try await opened { if name == "new-service-off" { Self.serviceOff(&$0) } else if name == "models-all" { Self.everythingHere(&$0) } }
+                let refusal = name == "voice-no-cues" ? AreaAnswer.Refusal(message: "The service did not answer.") : nil
+                let (model, _, _) = try await opened(cuesRefusal: refusal) { if name == "new-service-off" { Self.serviceOff(&$0) } else if name == "models-all" { Self.everythingHere(&$0) } }
                 let window = VoicesWindow.makeWindow(model: model, size: isTall ? NSSize(width: 860, height: 1180) : size)
                 window.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua)
                 window.orderInForSnapshot()

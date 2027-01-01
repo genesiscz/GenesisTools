@@ -5,7 +5,7 @@ import SwiftUI
 
 /// A font family that the renderer has.
 public struct LookFont: Identifiable, Equatable, Sendable {
-    public struct Face: Equatable, Sendable, Decodable {
+    public struct Face: Equatable, Sendable {
         public let weight: Int
         public let italic: Bool
         public let file: String
@@ -14,6 +14,8 @@ public struct LookFont: Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
     public let faces: [Face]
+    /// He added it, so he can remove it.
+    public let isOwn: Bool
 
     /// The Mac's own font has no files here, and both this page and the renderer draw it in semibold.
     public var weights: [Int] { faces.isEmpty ? [600] : Set(faces.map(\.weight)).sorted() }
@@ -21,45 +23,39 @@ public struct LookFont: Identifiable, Equatable, Sendable {
     var canLean: Bool { Set(faces.map(\.italic)).count == 2 }
 }
 
-/// The bundled fonts, so that a name can be written in its own letters. The list is the one that the renderer and the
-/// engine read (src/utils/recording-editor/text-fonts/fonts.json).
+/// The bundled fonts and his own, so that a name can be written in its own letters. The tables are the ones that the
+/// renderer and the engine read.
 @MainActor
 public final class LookFonts {
-    public nonisolated static let shared = LookFonts(folder: folder())
+    public nonisolated static let shared = LookFonts(tables: .shared)
 
-    /// In the order of the table, and last the Mac's own font.
-    public nonisolated let list: [LookFont]
-    private nonisolated let folder: URL?
+    private nonisolated let tables: FontTables
+    private nonisolated let lock = NSLock()
+    private nonisolated(unsafe) var known: (stamp: String, list: [LookFont])?
     private var loaded: [String: CGFont] = [:]
 
-    private struct Table: Decodable {
-        struct Row: Decodable { let family: String, title: String, weight: Int, italic: Bool, file: String }
-        let fonts: [Row]
-    }
+    nonisolated init(tables: FontTables) { self.tables = tables }
 
-    nonisolated init(folder: URL?) {
-        self.folder = folder
-        let rows = PerfSpans.measure("kit.looks.fonts") {
-            folder.flatMap { try? Data(contentsOf: $0.appendingPathComponent("fonts.json")) }.flatMap { try? JSONDecoder().decode(Table.self, from: $0) }?.fonts ?? []
-        }
+    /// In the order of the tables, and last the Mac's own font.
+    public nonisolated var list: [LookFont] {
+        let current = tables.current()
+        lock.lock()
+        defer { lock.unlock() }
+        if let known, known.stamp == current.stamp { return known.list }
         var families: [LookFont] = []
-        for row in rows {
-            let face = LookFont.Face(weight: row.weight, italic: row.italic, file: row.file)
-            if let at = families.firstIndex(where: { $0.id == row.family }) {
-                families[at] = LookFont(id: row.family, title: row.title, faces: families[at].faces + [face])
-            } else { families.append(LookFont(id: row.family, title: row.title, faces: [face])) }
+        PerfSpans.measure("kit.looks.fonts") {
+            for (place, table) in current.tables.enumerated() {
+                for row in table.fonts {
+                    let face = LookFont.Face(weight: row.weight, italic: row.italic, file: table.folder.appendingPathComponent(row.file).path)
+                    if let at = families.firstIndex(where: { $0.id == row.family }) {
+                        families[at] = LookFont(id: row.family, title: row.title, faces: families[at].faces + [face], isOwn: place > 0)
+                    } else { families.append(LookFont(id: row.family, title: row.title, faces: [face], isOwn: place > 0)) }
+                }
+            }
         }
-        list = families + [LookFont(id: "system", title: "System", faces: [])]
-    }
-
-    /// Contents/Resources/text-fonts of the app, else the checkout that this binary was built from.
-    private nonisolated static func folder() -> URL? {
-        var places = [Bundle.main.resourceURL?.appendingPathComponent("text-fonts")]
-        if let asked = ProcessInfo.processInfo.environment["GENESIS_TEXT_FONTS_DIR"] { places.insert(URL(fileURLWithPath: asked), at: 0) }
-        var up = URL(fileURLWithPath: #filePath)
-        while up.path.count > 1, up.lastPathComponent != "src" { up.deleteLastPathComponent() }
-        places.append(up.appendingPathComponent("utils/recording-editor/text-fonts"))
-        return places.compactMap { $0 }.first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("fonts.json").path) }
+        families.append(LookFont(id: "system", title: "System", faces: [], isOwn: false))
+        known = (current.stamp, families)
+        return families
     }
 
     public nonisolated subscript(id: String) -> LookFont? { list.first { $0.id == id } }
@@ -71,9 +67,10 @@ public final class LookFonts {
         return Font(CTFontCreateWithGraphicsFont(font, size, nil, nil))
     }
 
+    /// A file is named after its content, so one that was read stays right.
     private func load(_ file: String) -> CGFont? {
         if let known = loaded[file] { return known }
-        guard let url = folder?.appendingPathComponent(file), let data = CGDataProvider(url: url as CFURL), let font = CGFont(data) else { return nil }
+        guard let data = CGDataProvider(url: URL(fileURLWithPath: file) as CFURL), let font = CGFont(data) else { return nil }
         loaded[file] = font
         return font
     }
@@ -86,6 +83,7 @@ struct LookFontKey: View {
     /// The letters of a row can also be the ones of the whole text.
     var isOptional = false
     let width: CGFloat
+    var door: LookFontDoor? = nil
     let pick: (String?) -> Void
     @State private var isOpen = false
 
@@ -94,7 +92,7 @@ struct LookFontKey: View {
         let font = LookFonts.shared[chosen]
         Button { isOpen.toggle() } label: {
             HStack(spacing: 6) {
-                LookFittedName(text: font?.title ?? chosen, font: { LookFonts.shared.font(chosen, size: $0) }, sizes: [14, 12.5, 11, 9.5, 8]).frame(height: 28).clipped()
+                LookFittedName(text: font?.title ?? chosen, font: { LookFonts.shared.font(chosen, size: $0) }, sizes: [14, 12.5, 11, 9.5], lines: 2).frame(height: 28).clipped()
                 Spacer(minLength: 0)
                 LookChevron()
             }
@@ -102,15 +100,10 @@ struct LookFontKey: View {
         .buttonStyle(LookPillStyle())
         // It gives way in a small window, and takes its whole width before the gap beside it grows.
         .frame(minWidth: 58, idealWidth: width, maxWidth: width).layoutPriority(1)
-        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-            LookFontList(chosen: chosen, isOptional: isOptional) { id in
-                isOpen = false
-                pick(id)
-            }
-        }
+        .lookFontList(isOpen: $isOpen, door: door, chosen: chosen, isOptional: isOptional, pick: pick)
         .accessibilityLabel(title)
         .accessibilityValue(font?.title ?? chosen)
-        .instantTooltip(title)
+        .instantTooltip("\(title): \(font?.title ?? chosen)")
     }
 }
 
@@ -118,7 +111,11 @@ struct LookFontKey: View {
 struct LookFontList: View {
     let chosen: String
     let isOptional: Bool
+    var add: (() -> Void)? = nil
+    var remove: ((String) async -> Void)? = nil
     let pick: (String?) -> Void
+    /// A font that was removed takes its row away.
+    @State private var removals = 0
     @State private var find = ""
     @State private var pointed: String?
     @FocusState private var types: Bool
@@ -141,6 +138,7 @@ struct LookFontList: View {
 
     var body: some View {
         let _ = RenderProbe.hit("kit.lookFontList")
+        let _ = removals
         VStack(spacing: 0) {
             TextField("Find a font", text: $find)
                 .textFieldStyle(.plain).font(.system(size: 13)).focused($types).padding(.horizontal, 14).frame(height: 38)
@@ -165,6 +163,11 @@ struct LookFontList: View {
                 }
                 .onChange(of: pointed) { if let pointed { place.scrollTo(pointed) } }
             }
+            if let add {
+                Divider()
+                Button(action: add) { Label("Add a font…", systemImage: "plus").font(.system(size: 13, weight: .medium)).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).frame(height: 32).contentShape(Rectangle()) }
+                    .buttonStyle(.genHoverRow()).padding(6)
+            }
         }
         .frame(width: 264, height: 380)
         .onChange(of: find) { pointed = found.first?.id }
@@ -184,6 +187,16 @@ struct LookFontList: View {
         .buttonStyle(.genHoverRow())
         .accessibilityLabel(title)
         .accessibilityAddTraits(id == chosen ? .isSelected : [])
+        .contextMenu {
+            if let id, let remove, LookFonts.shared[id]?.isOwn == true {
+                Button("Remove this font", role: .destructive) {
+                    Task {
+                        await remove(id)
+                        removals += 1
+                    }
+                }
+            }
+        }
     }
 
     private func step(_ by: Int) {

@@ -1,5 +1,6 @@
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import {
     all,
     either,
@@ -262,7 +263,7 @@ export class PunchIn extends ClipEffect<typeof PARAMS> {
             leastSec: LEAST_SEC,
         };
         const zoom = zoomOn(shot, values, scene);
-        return "refused" in zoom ? zoom : zoomBuilt(zoom, `Zoom on the face at ${zoom.from.toFixed(1)} s`);
+        return "refused" in zoom ? zoom : zoomBuilt(zoom, `Zoom on the face at ${clockAt(zoom.from)}`);
     }
 }
 

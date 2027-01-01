@@ -119,6 +119,8 @@ public protocol StyleShelf: AnyObject {
     var keys: KeyHand? { get }
     var scopes: [LookScope] { get }
     var scope: String? { get set }
+    /// The way to his own fonts; nil: this editor cannot add one.
+    var fontDoor: LookFontDoor? { get }
 }
 
 public extension StyleShelf {
@@ -130,6 +132,7 @@ public extension StyleShelf {
     var keys: KeyHand? { nil }
     var scopes: [LookScope] { [] }
     var scope: String? { get { nil } set {} }
+    var fontDoor: LookFontDoor? { nil }
 
     /// The style that the look now is a copy of.
     var chosenStyle: LookStyle? {

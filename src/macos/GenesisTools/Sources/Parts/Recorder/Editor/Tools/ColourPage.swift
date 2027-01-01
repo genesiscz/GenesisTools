@@ -103,7 +103,7 @@ struct ColourNumbers: View {
             if let stretch {
                 StretchTimes(model: model, stretch: stretch)
                 ToolSection {
-                    Button(role: .destructive) { model.deleteSelection() } label: { Label("Take the stretch out", systemImage: "trash") }
+                    Button(role: .destructive) { model.delete(.colour(stretch.id)) } label: { Label("Take the stretch out", systemImage: "trash") }
                         .buttonStyle(EditorKeyStyle(height: 34, fills: true)).instantTooltip("It plays with the colour of the whole movie (⌫)")
                         .accessibilityIdentifier("recorder.colour.delete")
                         .padding(.bottom, 4)

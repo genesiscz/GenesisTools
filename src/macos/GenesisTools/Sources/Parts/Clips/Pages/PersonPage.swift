@@ -20,11 +20,17 @@ struct PersonPage: View {
         let width = size.width - ClipsMeasure.edge * 2
         return VStack(alignment: .leading, spacing: 0) {
             PersonBanner(shell: shell, page: page, width: width).padding(.top, 52)
-            HStack(spacing: 12) {
-                ChoiceBar(name: "What to show", choices: StreamerModel.Tab.allCases.map { .init($0, $0.rawValue) }, chosen: model.tab) { model.tab = $0 }
-                Spacer(minLength: 8)
-                // Without the method nobody knows what happens, so nothing is said.
-                if model.can(ClipsAPI.Watch.name) { WhenItEnds(shell: shell, model: model, row: page.row) }
+            // His settings stand beside the tabs, and under them where the window is too narrow for both.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    tabs
+                    Spacer(minLength: 8)
+                    settings(page)
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    tabs
+                    HStack(spacing: 12) { settings(page) }
+                }
             }
             .padding(.top, 20)
             // The lists of the site scroll by themselves and have their own bar at the foot.
@@ -36,6 +42,22 @@ struct PersonPage: View {
         }
         .padding(.horizontal, ClipsMeasure.edge)
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+
+    private var tabs: some View {
+        ChoiceBar(name: "What to show", choices: StreamerModel.Tab.allCases.map { .init($0, $0.rawValue) }, chosen: model.tab) { model.tab = $0 }
+    }
+
+    @ViewBuilder private func settings(_ page: ClipsStreamerPage) -> some View {
+        if shell.can("compilation.clippers"), let named = page.namesClippers {
+            Toggle(isOn: Binding(get: { named }, set: { shell.nameClippers(page.row.slug, $0) })) {
+                Text("Name who clipped it").font(ClipsFont.name(14)).foregroundStyle(skin(.text)).lineLimit(1)
+            }
+            .toggleStyle(.switch).controlSize(.small).fixedSize().accessibilityLabel("Name who clipped it")
+            .instantTooltip("A note of a clip or a video may name the viewer who clipped the moment")
+        }
+        // Without the method nobody knows what happens, so nothing is said.
+        if model.can(ClipsAPI.Watch.name) { WhenItEnds(shell: shell, model: model, row: page.row) }
     }
 
     private func stored(_ page: ClipsStreamerPage, _ width: CGFloat) -> some View {
@@ -124,8 +146,13 @@ private struct PersonBanner: View {
         var parts: [String] = []
         if page.row.live { parts.append("Live now") }
         if all, !page.sites.isEmpty { parts.append(page.sites.map(ClipsWords.site).formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))) }
-        if let last = page.last { parts.append("Last stream \(ClipsTime.ago(ClipsTime.date(last.at))), \(ClipsTime.length((last.durationSec / 60).rounded() * 60))") }
-        parts.append(Plural.count(page.recordings, "recording"))
+        // The app knows the streams that it read, and he may have streamed since.
+        if let last = page.last {
+            let newest = "from \(ClipsTime.date(last.at).map { ClipsTime.within(ClipsTime.night($0, lasting: last.durationSec)) } ?? "some time ago"), \(ClipsTime.length((last.durationSec / 60).rounded() * 60))"
+            parts.append(page.recordings == 1 ? "1 recording here, \(newest)" : "\(page.recordings) recordings here, the newest \(newest)")
+        } else {
+            parts.append(Plural.count(page.recordings, "recording"))
+        }
         return parts.joined(separator: ". ") + "."
     }
 

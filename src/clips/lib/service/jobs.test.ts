@@ -561,6 +561,7 @@ describe("the parts of a video", () => {
             openDoor: async () => door,
             loadPage,
             download: () => undefined,
+            search: async () => ({ pictures: [], leftOut: 0, failed: [] }),
         };
         const handlers = studioHandlers({ jobs: queue, changed: () => undefined, deps });
         return { queue, door, handlers };
@@ -729,6 +730,9 @@ test("a job that another program adds starts without a call, and each file tells
     expect(changeOfPath("clips/v-1/movie.mp4.levels.json")).toBeUndefined();
     expect(changeOfPath("vods/kick-1/near/1-2.json")).toBeUndefined();
     expect(changeOfPath("clips/v-1/posts/x.json")).toEqual({ what: "post", id: "v-1" });
+    expect(changeOfPath("studio/clouds/video.json")).toEqual({ what: "studio", id: "clouds" });
+    expect(changeOfPath("studio/clouds/parts/a.json")).toBeUndefined();
+    expect(changeOfPath("series/science/series.json")).toEqual({ what: "studio", id: null });
 }, 40_000);
 
 test("old clips get the hill of their sound behind the first list, once, and a clip that cannot be heard stops nobody", async () => {

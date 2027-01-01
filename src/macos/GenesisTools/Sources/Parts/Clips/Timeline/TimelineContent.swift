@@ -12,6 +12,8 @@ struct TimelineContent: Equatable {
         var row: Int
         /// The kind of an effect, for its sign.
         var tint = ClipsReason.game
+        /// The sign of the effect itself, when it has one.
+        var own: String?
         var lane = TimelineLane.effects
         /// The tool that owns it, for its colour.
         var tool = EditorToolID.effects
@@ -48,6 +50,8 @@ struct TimelineContent: Equatable {
     var room: ClipsTrim?
     /// Where the clip was cut inside.
     var joins: [ClipsJoin] { room?.joins ?? [] }
+    /// The place of each piece in what plays; empty while they play as the recording has them.
+    var order: [String: Int] { Dictionary(uniqueKeysWithValues: (room?.pieces ?? []).compactMap { piece in piece.plays.map { (piece.id, $0) } }) }
     /// Where the clip starts, ends and goes on after a cut.
     var edges: [Double] { joins.map(\.to) + [trim?.lowerBound, trim?.upperBound].compactMap { $0 } }
     /// The titles of the effects that took something out, by the id of the cut.
@@ -94,7 +98,7 @@ struct TimelineContent: Equatable {
             // Taken apart it is no block any more: each of its parts stands in its own lane.
             guard proposal.apart != true else { continue }
             place(Bar(id: proposal.id, title: isHook ? clip.hook?.text ?? titles[proposal.effect] ?? "Hook" : titles[proposal.effect] ?? ClipsWords.effect(proposal.effect),
-                      from: proposal.atSec, to: proposal.toSec, state: proposal.state, row: 0, tint: isHook ? .shout : tints[proposal.effect] ?? .other,
+                      from: proposal.atSec, to: proposal.toSec, state: proposal.state, row: 0, tint: isHook ? .shout : tints[proposal.effect] ?? .other, own: isHook ? nil : EffectPicture.sign(of: proposal.effect),
                       lane: isHook ? .text : .effects, tool: isHook ? .text : .effects,
                       moves: proposal.may?.move ?? false, stretches: proposal.may?.stretch ?? false,
                       copies: proposal.may?.move == true && clip.effects?.first { $0.effect == proposal.effect }?.notByHand == nil))
@@ -132,6 +136,11 @@ struct TimelineContent: Equatable {
 
 /// Words for the ids of the service.
 enum ClipsWords {
+    /// A title for more than one line: "100 000 Kč" stays one piece, so that no line ends inside a number or before its unit.
+    static func title(_ words: String) -> String {
+        words.replacingOccurrences(of: #"(?<=\d) (?=\d{3}(?!\d)|(?:Kč|Eur|EUR|€|%)(?!\w))"#, with: "\u{00A0}", options: .regularExpression)
+    }
+
     /// "head-center" as "Head center", for an effect whose title is not known yet.
     static func effect(_ id: String) -> String {
         let words = id.replacingOccurrences(of: "-", with: " ")

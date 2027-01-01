@@ -133,7 +133,7 @@ export function formFaults(scenes: readonly Scene[], language: string): string[]
             last = look;
         }
 
-        const left = unspoken(scene.sayAs ?? scene.say);
+        const left = unspoken(spokenForm(scene));
 
         if (left.length > 0) {
             faults.push(
@@ -141,8 +141,10 @@ export function formFaults(scenes: readonly Scene[], language: string): string[]
             );
         }
 
-        if (scene.sayAs !== null && numbersIn(scene.say, language).length === 0 && scene.sayAs !== scene.say) {
-            faults.push(`${scene.id}: sayAs differs from say although say has no number. Leave sayAs null.`);
+        if (scene.sayAs !== null && numbersIn(scene.say, language).length === 0 && spokenForm(scene) !== scene.say) {
+            faults.push(
+                `${scene.id}: sayAs has other words than say although say has no number. Only cues may differ, else leave sayAs null.`
+            );
         }
     }
 

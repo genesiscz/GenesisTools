@@ -1,5 +1,6 @@
 import { burnedCaptions } from "../burned-captions";
 import { type Built, ClipEffect } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { defineFact, type Moment } from "../conditions";
 import { defineParams, type ValuesOf } from "../params";
 
@@ -30,7 +31,7 @@ const lines = defineFact<number>({
                       peakSec: first.atSec,
                       score: 1,
                       sure: 1,
-                      say: `the picture has its own (${found.length} lines of text between ${first.atSec.toFixed(1)} and ${last.atSec.toFixed(1)} s)`,
+                      say: `the picture has its own (${found.length} lines of text between ${clockAt(first.atSec)} and ${clockAt(last.atSec)})`,
                       data: found.length,
                   },
               ]

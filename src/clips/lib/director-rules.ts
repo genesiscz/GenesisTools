@@ -1,6 +1,7 @@
 import { timeToUs } from "@genesiscz/utils/recording-editor/plan";
 import { fights } from "./claims";
 import type { ClipShape } from "./clip-shape";
+import { clockAt } from "./clock-text";
 import { EFFECTS } from "./effects";
 import { type ClipLook, OWNERS_LOOK } from "./look";
 import { BUDGET, DRAFT, inMode } from "./modes";
@@ -60,7 +61,7 @@ interface Rule {
 const effectOf = (id: string) => EFFECTS.find((effect) => effect.id === id);
 /** A proposal in the words of a person: its title and where it stands. */
 export const named = (proposal: Proposal) =>
-    `"${effectOf(proposal.effect)?.title ?? proposal.effect}" at ${proposal.atSec.toFixed(1)} s`;
+    `"${effectOf(proposal.effect)?.title ?? proposal.effect}" at ${clockAt(proposal.atSec)}`;
 
 /** An effect that takes the eye. The rules about calm are about these; captions and a counter do not count. */
 export const isStrong = ({ size }: Pick<Proposal, "size">) => size !== "small";

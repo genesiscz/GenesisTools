@@ -62,6 +62,7 @@ final class FixtureBackend: ClipsBackend {
 
     func run(_ method: String, _ params: [String: ClipsJSON]) async throws {
         calls.append(method)
+        asked[method] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(params)) as? [String: Any] ?? [:]
         if let failure = failures[method] { throw failure }
     }
 
@@ -97,6 +98,16 @@ final class FixtureBackend: ClipsBackend {
             drafts[index]["state"] = asked["state"]
             return ["draft": drafts[index]]
         case "prepare.status": return ["runs": data["runs"] ?? [Any]()]
+        case "publication.count", "publication.views":
+            var overview = data["overview"] as? [String: Any] ?? [:]
+            var rows = overview["publications"] as? [[String: Any]] ?? []
+            guard let index = rows.firstIndex(where: { $0["clipId"] as? String == clip && $0["platform"] as? String == asked["platform"] as? String }) else { return nil }
+            // The invented site gives a number to every link but one of TikTok or Instagram without one.
+            let count = asked["count"] as? Int ?? (rows[index]["views"] as? [[String: Any]])?.last?["count"] as? Int
+            if let count { rows[index]["views"] = (rows[index]["views"] as? [[String: Any]] ?? []) + [["at": ISO8601DateFormatter().string(from: Date()), "count": count]] }
+            overview["publications"] = rows
+            data["overview"] = overview
+            return method == "publication.count" ? ["publication": rows[index], "counted": count != nil] : ["publication": rows[index]]
         case "channel.add":
             let channel: [String: Any] = ["id": "channel-\(calls.count)", "name": asked["name"] ?? "", "scope": ["kind": "mixed"], "accounts": asked["accounts"] ?? [Any]()]
             var overview = data["overview"] as? [String: Any] ?? [:]

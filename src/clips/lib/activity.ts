@@ -5,10 +5,12 @@ import { TwitchApiError } from "@app/video/twitch/api";
 import { formatTimecode } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
 import { z } from "zod";
+import { linkAt } from "./archive";
 import type { Candidate, CandidatesFile } from "./candidates";
 import { CANDIDATE_STATES, hasOldPlaces, PLACES_VERSION, readCandidates } from "./candidates";
 import { isCandidatesOutdated, ratedWith } from "./chat-load";
 import { type ChatEvent, readChatEvents } from "./chat-signal";
+import { showsClippers } from "./clipper";
 import { isDiskFull } from "./disk-full";
 import { findCandidates, vodKey } from "./find";
 import { MIN_LOUD_Z, MIN_REACTING, MIN_REACTION_Z, SILENT_DB } from "./find-score";
@@ -64,6 +66,8 @@ const signalLaneSchema = laneSchema.extend({ id: z.string(), group: z.enum(SIGNA
 const spikeSchema = z.object({
     number: z.number(),
     id: z.string(),
+    /** The recording at this second at its site; only the page of the window gets it. */
+    link: z.string().optional(),
     fromSec: z.number(),
     toSec: z.number(),
     score: z.number(),
@@ -103,6 +107,20 @@ export const activitySchema = z.object({
     spikes: z.array(spikeSchema),
 });
 export type Activity = z.infer<typeof activitySchema>;
+
+/**
+ * What the page of a recording gets: each moment with the address of its second, and the names of the people who
+ * clipped only when the streamer allows them.
+ */
+export function forRecordingPage(activity: Activity): Activity {
+    const { streamer, url } = activity.vod;
+    const isNamed = streamer !== null && showsClippers(streamer);
+    return {
+        ...activity,
+        clips: isNamed ? activity.clips : activity.clips.map(({ by: _, ...clip }) => clip),
+        spikes: activity.spikes.map((spike) => ({ ...spike, link: linkAt(url, spike.fromSec) })),
+    };
+}
 
 export function activityPath(vodId: string): string {
     return join(clipsDir("vods", vodId), "activity.json");

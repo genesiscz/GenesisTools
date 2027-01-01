@@ -480,9 +480,17 @@ export function tsvLine(cells: ReadonlyArray<string | number | undefined | null>
 
 /**
  * Seconds as `H:MM:SS`, the form a video player and `ffmpeg -ss` both read (`5:21:35`). Fractions are cut.
- * `hours: "auto"` leaves out a zero hour (`21:35`), as a player's clock does.
+ * `hours: "auto"` leaves out a zero hour (`21:35`), as a player's clock does. `tenths` keeps the nearest tenth (`21:35.4`).
  */
-export function formatTimecode(totalSeconds: number, options: { hours?: "always" | "auto" } = {}): string {
+export function formatTimecode(
+    totalSeconds: number,
+    options: { hours?: "always" | "auto"; tenths?: boolean } = {}
+): string {
+    if (options.tenths) {
+        const tenths = Math.max(0, Math.round(totalSeconds * 10));
+        return `${formatTimecode(Math.floor(tenths / 10), { hours: options.hours })}.${tenths % 10}`;
+    }
+
     const whole = Math.max(0, Math.floor(totalSeconds));
     const hours = Math.floor(whole / 3600);
     const minutes = Math.floor((whole % 3600) / 60);

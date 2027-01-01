@@ -96,6 +96,8 @@ test.skipIf(!here)(
         ).toBe("present");
         const facts = readFacts(clip.movie);
         expect(facts && factsOf(facts, "word").every((word) => word.estimated)).toBe(true);
+        // Nobody is asked about a camera in a picture that the Studio drew.
+        expect(facts && factsOf(facts, "scene")).toMatchObject([{ camera: null, sure: 1 }]);
         expect(readProposals(clip.movie)?.proposals.find((item) => item.effect === "acting-captions")?.state).toBe(
             "accepted"
         );

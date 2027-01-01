@@ -26,6 +26,10 @@ export const autoSchema = z.object({
     /** The movie of a dropped clip goes after so many days, and the movie of one that is out after outDays. */
     dropDays: z.number().int().default(7),
     outDays: z.number().int().default(14),
+    /** Only with this does the app remove those movies. Off until the person switches it on, because it deletes. */
+    cleanMovies: z.boolean().default(false),
+    /** When it looked for old movies last. */
+    cleanedAt: z.string().nullable().default(null),
 });
 export type Auto = z.infer<typeof autoSchema>;
 

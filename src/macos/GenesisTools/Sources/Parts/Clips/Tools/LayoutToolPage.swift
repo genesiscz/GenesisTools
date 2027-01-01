@@ -370,8 +370,10 @@ private struct MomentTile: View {
 extension ClipsWindowModel {
     /// The size of the stream in pixels, for the numbers of a frame.
     var sourcePixels: CGSize {
+        // The player can show the finished clip, which has another shape than the stream.
         let size = player.pictureSize
-        guard size.width > size.height * 1.2 else { return CGSize(width: 1920, height: (1920 / sourceShape).rounded()) }
-        return size
+        if size.height > 0, abs(size.width / size.height - sourceShape) < 0.02 { return size }
+
+        return sourceShape < 1 ? CGSize(width: (1920 * sourceShape).rounded(), height: 1920) : CGSize(width: 1920, height: (1920 / sourceShape).rounded())
     }
 }

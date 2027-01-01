@@ -154,7 +154,7 @@ struct TodayHead: View {
         } else if let only = today.streams.first, today.streams.count == 1 {
             // Only what is known: a stream can come without its name, its start or its length.
             let long = only.durationSec > 0 ? "for \(ClipsTime.spoken(only.durationSec))" : nil
-            let night = ClipsTime.date(only.startedAt).map { ClipsTime.night($0, lasting: only.durationSec, now: now).lowercasedFirst(unlessDay: true) }
+            let night = ClipsTime.date(only.startedAt).map { ClipsTime.ago($0, lasting: only.durationSec, now: now) }
             words = [only.name.isEmpty ? "Somebody streamed" : "\(only.name) streamed", long, night].compactMap { $0 }.joined(separator: " ") + "."
         } else if names.count > 1 {
             words = "\(names.dropLast().joined(separator: ", ")) and \(names.last ?? "") streamed."
@@ -162,13 +162,6 @@ struct TodayHead: View {
             words = names.first.map { "\($0) streamed \(today.streams.count) times." } ?? "\(today.streams.count) streams came in."
         }
         return done == 0 ? words : words + " You did \(done), \(open) to go."
-    }
-}
-
-private extension String {
-    /// "last night" in the middle of a sentence; the name of a day keeps its large letter and gets its "on".
-    func lowercasedFirst(unlessDay: Bool) -> String {
-        ["Last night", "Yesterday", "Today"].contains(self) ? prefix(1).lowercased() + dropFirst() : "on \(self)"
     }
 }
 

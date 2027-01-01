@@ -257,6 +257,36 @@ describe("the supersede lane of a peer", () => {
         ]);
     });
 
+    test("a call beside the queue that is refused at once is only answered", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "rpc-ahead-"));
+        const refuse = async () => {
+            throw new RpcError(1042, "refused at once");
+        };
+        const server = new RpcSocketServer<object>({
+            socket: join(dir, "s"),
+            state: () => ({}),
+            // The refusal comes back through a second async function, which looks at it one turn later.
+            call: async () => refuse(),
+            ahead: () => true,
+            logScope: "rpc-test",
+            label: "fixture",
+        });
+
+        try {
+            const client = await RpcSocketClient.connect({
+                socket: join(dir, "s"),
+                logScope: "rpc-test",
+                label: "fixture",
+            });
+            await expect(client.call("stop")).rejects.toThrow("refused at once");
+            await expect(client.call("stop")).rejects.toThrow("refused at once");
+            client.close();
+        } finally {
+            server.endConnections();
+            server.stopListening();
+        }
+    });
+
     test("a newer call cancels the one that runs and the one that waits; the waiting one never starts", async () => {
         const started: number[] = [];
         const firstStarted = Promise.withResolvers<void>();

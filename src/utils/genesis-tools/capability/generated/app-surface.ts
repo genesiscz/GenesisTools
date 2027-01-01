@@ -44,6 +44,7 @@ export const APP_FACES = {
     "--clips": { part: "clips", window: true },
     "--clips-scan": { part: "clips", window: false },
     "--voices": { part: "voices", window: true },
+    "--speak-file": { part: "voices", window: false },
     "--window": { part: null, window: true },
     "--requests": { part: null, window: true },
 } as const satisfies Record<string, { part: AppPartId | null; window: boolean }>;

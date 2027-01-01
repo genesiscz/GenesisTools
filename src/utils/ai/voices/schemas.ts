@@ -110,6 +110,9 @@ export const learnedVoiceRowSchema = z.object({
     way: z.string(),
     /** The model or the service that learned it, by its name. */
     learner: z.string(),
+    /** Who speaks with it, for `voices.cues`. */
+    provider: z.enum(LEARNED_VOICE_PROVIDERS),
+    model: z.string(),
     language: z.string(),
     languageCode: z.enum(OWN_VOICE_LANGUAGES),
     learnedAt: z.string(),
@@ -121,6 +124,19 @@ export const learnedVoiceRowSchema = z.object({
     problem: z.string().nullable(),
 });
 export type LearnedVoiceRow = z.infer<typeof learnedVoiceRowSchema>;
+
+/** What a voice can be asked for in its text, one button each: see `ai/cues/guide.ts`. */
+export const cueShownSchema = z.object({
+    id: z.string(),
+    /** The title of its group. */
+    group: z.string(),
+    title: z.string(),
+    about: z.string(),
+    /** What goes to the cursor, or before the chosen words. */
+    before: z.string(),
+    /** What goes behind the chosen words. */
+    after: z.string(),
+});
 
 /** The voice that is being made now. */
 export const learningNowSchema = z.object({

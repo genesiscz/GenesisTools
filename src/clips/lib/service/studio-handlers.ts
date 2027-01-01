@@ -18,6 +18,8 @@ import { billOf, type Need, type OrderDoor, UNTIL, type Until } from "../studio/
 import { endGoneOrders, GONE, isWanted, placeOf } from "../studio/orders";
 import { needRow, studioDetail } from "../studio/overview";
 import { acceptExtras, giveVerdict, pickTake, type ScriptChange, setScript } from "../studio/script";
+import { searchPictures } from "../studio/search";
+import { type SeriesChange, setSeries } from "../studio/series";
 import { addFact, addSource, type LoadPage, loadPage } from "../studio/sources";
 import { stillOfShot } from "../studio/stills";
 import { listSeries, listVideos, newVideo, readVideo } from "../studio/store";
@@ -35,10 +37,12 @@ const { log } = logger.scoped("clips-service");
 export interface StudioDeps {
     openDoor(): Promise<OrderDoor>;
     loadPage: LoadPage;
+    /** The free archives of pictures. */
+    search: typeof searchPictures;
     /** The model of a voice that has to be on this Mac first. */
     download: typeof downloadOf;
 }
-export const LIVE_STUDIO: StudioDeps = { openDoor, loadPage, download: downloadOf };
+export const LIVE_STUDIO: StudioDeps = { openDoor, loadPage, search: searchPictures, download: downloadOf };
 
 async function answered<T>(work: () => Promise<T>): Promise<T> {
     try {
@@ -243,6 +247,7 @@ export function studioHandlers({
                 values: z.toJSONSchema(values, { io: "input" }),
             })),
         }),
+        "studio.series": (params: SeriesChange) => answered(() => setSeries(params)),
         "studio.new": ({
             series = "science",
             ...wanted
@@ -263,6 +268,10 @@ export function studioHandlers({
             ),
         "studio.fact": (params: { videoId: string; source: string; says: string; quote: string; id?: string }) =>
             answered(() => settled(addFact(params).then(({ video }) => video))),
+        "studio.search": (
+            { videoId, words }: { videoId: string; words: string },
+            { signal }: { signal: AbortSignal }
+        ) => answered(async () => deps.search({ words, licences: readVideo(videoId).series.rules.licences, signal })),
         "studio.find": (
             { licenceText, ...params }: Omit<Parameters<typeof addFound>[0], "licenceText"> & { licenceText?: string },
             { signal }: { signal: AbortSignal }
@@ -301,13 +310,16 @@ export function studioHandlers({
             {
                 videoId,
                 until = "draft",
+                only,
                 fingerprint,
-            }: { videoId: string; until?: Until; fingerprint: string; confirmed: true },
+            }: { videoId: string; until?: Until; only?: string[]; fingerprint: string; confirmed: true },
             { by }: HandlerContext
         ) =>
             answered(async () => {
                 const door = await deps.openDoor();
-                const needs = videoNeeds(readVideo(videoId), door, until);
+                const needs = videoNeeds(readVideo(videoId), door, until).filter(
+                    ({ scene }) => !only || only.includes(scene)
+                );
                 const { wishes } = billOf(needs);
                 await giveYes(wishes, fingerprint);
                 return {

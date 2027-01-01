@@ -105,7 +105,7 @@ struct TryKeys: View {
                 if let style = shell.looks.start.style { Button("Put it in") { shell.put(style: style, into: card.id) }.buttonStyle(.clipsKey(.main, .large, fills: true)).disabled(!shell.can(ClipsAPI.SetCaptions.name)) }
             } else if shell.looks.tab == .layouts {
                 Button("Change this one") { shell.open(clip: card.id) }.buttonStyle(.clipsKey(.main, .large, fills: true))
-            } else if let effect = shell.looks.effect { Button("Put it in") { shell.put(effect: effect.id, into: card.id) }.buttonStyle(.clipsKey(.main, .large, fills: true)).disabled(!shell.can("effect.add")) }
+            } else if let effect = shell.looks.effect { Button("Put it in") { shell.put(effect: effect.id, into: card.id) }.buttonStyle(.clipsKey(.main, .large, fills: true)).disabled(!shell.can("effect.add") || shell.looks.seen.refusal != nil) }
         }
     }
 }
@@ -135,10 +135,11 @@ struct PostKeys: View {
         HStack(spacing: 10) {
             if let row = shell.unsentLink(post) {
                 if let likely { Button(likely.title) { shell.posting.act(likely, on: post) }.buttonStyle(.clipsKey(.room, .large, fills: true)) }
+                if let submit = shell.submit(of: post.clipId) { SubmitKey(submit: submit, style: .clipsKey(.room, .large, fills: true)) }
                 Button("I sent the link") { shell.sentLink(of: row) }.buttonStyle(.clipsKey(.main, .large, fills: true)).instantTooltip("\(shell.program(of: post.clipId) ?? "The programme") pays only for clips whose link you hand in")
             } else {
                 ForEach(acts.dropFirst().filter { ![.time, .move, .change].contains($0) }.prefix(1), id: \.self) { act in
-                    Button(act.title) { shell.posting.act(act, on: post) }.buttonStyle(.clipsKey(.room, .large, fills: true)).frame(width: part)
+                    Button { shell.posting.act(act, on: post) } label: { Text(act.title).lineLimit(1).minimumScaleFactor(0.7) }.buttonStyle(.clipsKey(.room, .large, fills: true)).frame(width: part)
                 }
                 Button { shell.open(clip: post.clipId) } label: { KeyLabel(title: "Change", letter: "E") }.buttonStyle(.clipsKey(.room, .large, fills: true)).frame(width: part)
                 if let likely { Button(likely.title) { shell.posting.act(likely, on: post) }.buttonStyle(.clipsKey(.main, .large, fills: true)) }

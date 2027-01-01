@@ -212,12 +212,16 @@ final class VoicesWindow: NSObject, NSWindowDelegate, NSApplicationDelegate {
 
 // MARK: - Pictures
 
-/// Answers from a file. Nothing is learned, spoken or changed.
+/// Answers from a file, and from the `cues.json` beside it. Nothing is learned, spoken or changed.
 @MainActor
 struct FixtureVoicesClient: VoicesClient {
     let held: VoicesState
+    private let file: URL
 
-    init(file: URL) throws { held = try JSONDecoder().decode(VoicesState.self, from: Data(contentsOf: file)) }
+    init(file: URL) throws {
+        held = try JSONDecoder().decode(VoicesState.self, from: Data(contentsOf: file))
+        self.file = file
+    }
 
     private var refusal: AreaAnswer.Refusal { .init(message: "This is a picture of the window.") }
 
@@ -225,6 +229,9 @@ struct FixtureVoicesClient: VoicesClient {
     func learn(_ request: LearnRequest) async throws -> LearnedVoices { throw refusal }
     func stop() async throws { throw refusal }
     func sample(id: String, text: String?, language: VoicesState.Language) async throws -> VoiceSample { throw refusal }
+    func cues(of voice: VoicesState.Voice) async throws -> [SpeechCue] {
+        try JSONDecoder().decode(SpeechCue.Answer.self, from: Data(contentsOf: file.deletingLastPathComponent().appendingPathComponent("cues.json"))).cues
+    }
     func use(_ id: String?, for app: String) async throws { throw refusal }
     func forget(_ id: String) async throws { throw refusal }
     func load(_ part: VoicesState.Model.Part, of model: VoicesState.Model) async throws { throw refusal }

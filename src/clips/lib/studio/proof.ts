@@ -2,6 +2,7 @@ import { hashOf } from "@genesiscz/utils/ai/media/order";
 import { drawingNamed } from "./drawings";
 import type { Fault } from "./evidence";
 import { folded, spelled } from "./spelling";
+import { spokenForm } from "./spoken";
 import type { Fact, StudioScene } from "./types";
 
 /** What a yes to a sentence was given for, and whether it still stands. */
@@ -49,7 +50,7 @@ export interface Proof {
 export const proofKey = ({ scene, facts, passages = {}, files = [], beside = [] }: Proof): string =>
     hashOf([
         spelled(scene.say),
-        spelled(scene.sayAs ?? scene.say),
+        spelled(spokenForm(scene)),
         scene.claims,
         factsUsedBy(scene, facts).map((fact) => [fact, passages[fact.id] ?? null]),
         (scene.shots ?? []).map(toldBy),

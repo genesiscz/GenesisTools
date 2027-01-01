@@ -165,7 +165,7 @@ private struct EffectPanel: View {
         HStack(alignment: .top, spacing: 36) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(verbatim: effect.title).font(.system(size: 22, weight: .black, design: .rounded)).lineLimit(1).minimumScaleFactor(0.8)
-                Text(verbatim: effect.about).font(ClipsFont.read(13.5)).lineSpacing(3).lineLimit(2).padding(.top, 7)
+                Text(verbatim: effect.about).font(ClipsFont.read(13.5)).lineSpacing(3).lineLimit(2).minimumScaleFactor(0.8).padding(.top, 7)
                 Text(verbatim: model.seen.fit.map(EffectSeen.says) ?? " ").font(ClipsFont.name(12.5)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85).padding(.top, 6)
                 Spacer(minLength: 8)
                 PanelChoice(name: "When it comes", choices: effect.choices.map { ($0.rawValue, $0.title) }, chosen: effect.when.rawValue) { chosen in ClipsEffect.Comes(rawValue: chosen).map { model.effects.set(effect.id, comes: $0) } }.frame(maxWidth: effect.choices.count > 2 ? 330 : 260)
@@ -329,7 +329,7 @@ struct PanelChoice: View {
             ForEach(choices, id: \.id) { choice in
                 let isOn = choice.id == chosen
                 Button { choose(choice.id) } label: {
-                    Text(verbatim: choice.title).font(ClipsFont.name(13)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(isOn ? .white : skin(.ink)).padding(.horizontal, 6).frame(maxWidth: .infinity).frame(height: 28)
+                    Text(verbatim: choice.title).font(ClipsFont.name(13)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(isOn ? .white : skin(.ink)).padding(.horizontal, 3).frame(maxWidth: .infinity).frame(height: 28)
                         .background(isOn ? skin(.ink) : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous)).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

@@ -89,6 +89,7 @@ Troubleshooting for the paths that ignore it.
 | `tools say stats [--since <when>] [--json]` | Call statistics |
 | `tools say config` | The interactive profile manager. Needs a terminal |
 | `tools say voice …` | Voices that you learned from a recording. See "A voice of your own" below |
+| `tools say syntax` | The cues for pauses, pace, whisper and moods, and which voice performs them. See "Cues in the text" below |
 
 `tools say models` lists what the AI layer can download, with `tools ai models download <id>` as the next step.
 `tools say` itself speaks only through the providers above.
@@ -232,6 +233,26 @@ tools say voice service zyphra --on                  # the same for ZONOS3-Small
   of it runs here: the recording goes to zyphra.com in the same way, and each sentence is paid there. A voice that
   ZONOS3-Mini learned does not work with it, so the recording is learned once more.
 - The program that learns and speaks is built once on the Mac that uses it: `scripts/native/zonos3-build.sh`.
+
+### Cues in the text
+
+A text can say how it is spoken. A cue stands in square brackets where the delivery changes:
+
+```bash
+tools say syntax          # every cue, the rules, and which voice performs what (--json for a program)
+tools say syntax --voice "My voice"   # only what this voice performs
+tools say "[excited] It worked! [pause 0.8s] [whisper] Do not tell anybody. [normal] See you tomorrow." \
+    --voice "My voice" --output take.wav
+```
+
+- `[pause]` is half a second, `[pause 1.2s]` any length up to 10 s. `[tight]` cuts the long silences that a voice makes by
+  itself.
+- `[slow]`, `[whisper]`, `[sad]` and the others hold until another cue of the same kind, or until `[normal]`. "slightly"
+  and "very" change their strength, and a comma joins two: `[slow, very sad]`.
+- `*word*` stresses a word, for the services that can do that.
+- What a voice cannot do is left out, and the command says so when it writes a file. A word in brackets that is no cue is
+  read aloud.
+- A learned voice of this Mac needs one small file (205 KB) for the cues. It is loaded by itself at the first one.
 
 ### Text overrides
 

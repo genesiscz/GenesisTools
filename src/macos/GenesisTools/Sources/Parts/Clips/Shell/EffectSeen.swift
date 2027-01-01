@@ -31,6 +31,10 @@ final class EffectSeen {
     private let backend: ClipsBackend
     private(set) var picture = Picture.none
     private(set) var fit: ClipsAPI.EffectFit.Result?
+    /// Why the effect cannot stand in this clip, nil when it can.
+    var refusal: String? { if case .refused(let why) = picture { why } else { nil } }
+    /// The second that the picture over the stage shows.
+    var second: Double? { if case .shown(_, let second) = picture { second } else { nil } }
     private(set) var question: Question?
     /// Moves when the same picture was drawn again with other values, so that the file is read anew.
     private(set) var turn = 0
@@ -95,11 +99,11 @@ final class EffectSeen {
         }
     }
 
-    /// "It would fit 5 of your 8 clips. Nobody has looked at 2 more yet."
+    /// "Fits 5 of your 8 clips. 2 are not read yet." One line beside the controls holds no longer sentence.
     static func says(_ fit: ClipsAPI.EffectFit.Result) -> String {
-        let rest = fit.unknown == 0 ? "" : fit.unknown == 1 ? " One more was not looked at yet." : " \(fit.unknown) more were not looked at yet."
+        let rest = fit.unknown == 0 ? "" : fit.unknown == 1 ? " 1 is not read yet." : " \(fit.unknown) are not read yet."
         guard fit.of > 0 else { return fit.unknown == 0 ? "You have no clips yet." : "The app has not looked at your clips yet." }
-        if fit.of == 1 { return (fit.fits == 1 ? "It would fit your one clip." : "It would not fit your one clip.") + rest }
-        return "It would fit \(fit.fits == 0 ? "none" : fit.fits == fit.of ? "all" : "\(fit.fits)") of your \(fit.of) clips." + rest
+        if fit.of == 1 { return (fit.fits == 1 ? "Fits your one clip." : "Does not fit your one clip.") + rest }
+        return "Fits \(fit.fits == 0 ? "none" : fit.fits == fit.of ? "all" : "\(fit.fits)") of your \(fit.of) clips." + rest
     }
 }

@@ -1,4 +1,5 @@
 import type { Asker } from "@genesiscz/utils/ai/consent/types";
+import { appGateKey } from "@genesiscz/utils/security/keyring/app-gate";
 import { askerHere } from "../../ai-uses";
 import { type LoadPage, loadPage } from "../sources";
 import { readVideo } from "../store";
@@ -12,12 +13,15 @@ export interface WriterDeps {
     openModel: typeof openModelDoor;
     loadPage: LoadPage;
     drivers(withBrave: boolean): SearchDriver[];
+    /** A person pressed the key once more after his "no", so GenesisTools may open its window again. */
+    askAgain(): void;
 }
 
 export const LIVE_WRITER: WriterDeps = {
     openModel: openModelDoor,
     loadPage,
     drivers: (withBrave) => (withBrave ? [wikipedia, brave] : [wikipedia]),
+    askAgain: () => appGateKey.askAgain(),
 };
 
 export interface WriteOptions {

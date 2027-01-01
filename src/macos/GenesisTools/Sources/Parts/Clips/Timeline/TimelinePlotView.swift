@@ -272,7 +272,7 @@ final class TimelinePlotView: NSView {
         let frame = rows.offsetBy(dx: labels, dy: 0)
         if mediaView.frame != frame { mediaView.frame = frame }
         mediaView.show(media, scale: scale, picture: layoutNow.pictureFrame.offsetBy(dx: 0, dy: -rows.minY), sound: layoutNow.soundFrame.offsetBy(dx: 0, dy: -rows.minY),
-                       trim: trimNow ?? content.trim, tint: tint, cuts: cuts, hill: hill, joins: content.joins, taken: taken, hovered: hoveredJoin, pulled: pulled, playhead: playhead)
+                       trim: trimNow ?? content.trim, tint: tint, cuts: cuts, hill: hill, joins: content.joins, order: content.order, taken: taken, hovered: hoveredJoin, pulled: pulled, playhead: playhead)
     }
 
     private func placeLayers() {
@@ -416,7 +416,7 @@ final class TimelinePlotView: NSView {
             actions.hover(content.says(join) + (join.isOpen ? ". Drag to bring some back, double-click for all" : ". Drag to take some out, double-click to close it"))
         case .piece(let piece):
             NSCursor.pointingHand.set()
-            actions.hover("\(ClipsTime.fine(piece.fromSec)) to \(ClipsTime.fine(piece.toSec)). Click this piece, then ⌫ takes it out")
+            actions.hover("\(ClipsTime.fine(piece.fromSec)) to \(ClipsTime.fine(piece.toSec))\(piece.plays.map { ", plays as number \($0)" } ?? ""). Click this piece, then ⌫ takes it out")
         case .edge:
             NSCursor.resizeLeftRight.set()
             actions.hover(time)

@@ -2,6 +2,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { type Auto, readAuto } from "./auto";
 import { listClips } from "./clip";
 import { decisionOf } from "./clip-decision";
+import { removeOldMovies } from "./old-movies";
 import { clipsDir } from "./paths";
 import { migrateDaily } from "./prepare/daily";
 import { readPrepareFile } from "./prepare/state";
@@ -25,6 +26,8 @@ export interface TickDeps {
     start(): Promise<boolean>;
     arm(): Promise<void>;
     disarm(): Promise<void>;
+    /** Reads the views of the posts that are due. It never throws. */
+    views(signal: AbortSignal): Promise<void>;
 }
 
 /** One recording and what the clock does with it. */
@@ -46,6 +49,9 @@ export interface TickAnswer {
     /** Work on this Mac can go on now, so the service was started. */
     started: boolean;
 }
+
+/** The run of the clock ends after ten minutes, so the views take no more than half of them. */
+const VIEWS_MS = 5 * 60_000;
 
 export const isForbidden = (verdict: string | null) => verdict === "forbidden";
 
@@ -167,6 +173,14 @@ export async function tick({
                 deps.sites.recordChat(recording.url);
             }
         }
+    }
+
+    if (!dry && !held) {
+        await deps.views(AbortSignal.any([AbortSignal.timeout(VIEWS_MS), ...(signal ? [signal] : [])]));
+    }
+
+    if (!dry) {
+        await removeOldMovies().catch((error) => log.warn({ error }, "old movies were not removed"));
     }
 
     const jobs = store.list();

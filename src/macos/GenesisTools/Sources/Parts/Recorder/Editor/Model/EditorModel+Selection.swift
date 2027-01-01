@@ -128,9 +128,12 @@ extension EditorModel {
         if let out = TimelineMap.outputTime(ofSource: atUs, in: project) { seek(out) }
     }
 
-    func deleteSelection() {
+    func deleteSelection() { delete(selection) }
+
+    /// A page names what it shows: in the Clips window a thing that was chosen in a list is not the selection of this editor.
+    func delete(_ deleted: EditorSelection) {
         let op: EditOp
-        switch selection {
+        switch deleted {
         case let .clip(id): op = .deleteClip(EditOp.DeleteClip(clip: id))
         case let .join(id):
             // The join stays: what goes is its transition.
@@ -163,7 +166,6 @@ extension EditorModel {
             // The sound of the movie itself cannot go: it is turned off.
             op = row.voiceover.map { .unvoiceover(EditOp.Unvoiceover(id: $0.id)) } ?? (row.music == nil ? .audioLane(.init(id: id, muted: true)) : .music(EditOp.Music(enabled: false)))
         }
-        let deleted = selection
         edit([op]) { [weak self] _, _ in
             if self?.selection == deleted { self?.selection = .none }
         }

@@ -59,6 +59,10 @@ describe("what the field holds", () => {
         expect(typed.items.map((item) => item.kind)).toEqual(["clip", "stream"]);
         expect(typed.refused.map((row) => row.line)).toEqual(["something else", "https://kick.com/streamer-a"]);
         expect(readTyped("\n  \n")).toEqual({ kind: "empty" });
+        const inOneLine = readTyped(
+            "https://www.twitch.tv/videos/2700000001, https://www.twitch.tv/videos/2700000002?t=1h"
+        );
+        expect(inOneLine).toMatchObject({ items: [{ kind: "stream" }, { kind: "stream" }], refused: [] });
     });
 });
 

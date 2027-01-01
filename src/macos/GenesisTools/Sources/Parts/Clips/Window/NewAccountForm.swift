@@ -47,13 +47,13 @@ struct NewAccountForm: View {
                     Text("Each site has its own rules, and the check reads them.").font(ClipsFont.read()).foregroundStyle(skin(.second))
                 }
             }
-            HStack(spacing: 8) {
+            FlowRow {
                 ForEach(Self.known, id: \.self) { site in
                     let isOn = sites.contains(site)
                     Button { if isOn { sites.remove(site) } else { sites.insert(site) } } label: {
                         HStack(spacing: 7) {
                             SiteSign(platform: site, size: 20)
-                            Text(verbatim: SiteSign.name(site))
+                            Text(verbatim: SiteSign.name(site)).fixedSize()
                         }
                     }
                     .buttonStyle(.clipsKey(isOn ? .main : .quiet))

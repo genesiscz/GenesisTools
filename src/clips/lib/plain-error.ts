@@ -46,6 +46,7 @@ const KNOWN: ReadonlyArray<readonly [RegExp, string]> = [
         /No enabled account for provider "?local/iu,
         "No model on this Mac can write down what is said yet. Set one up first.",
     ],
+    [/the export stood still/iu, "macOS stopped in the middle of the drawing, two times. Try again."],
     [/exists already; the export never overwrites/iu, "An older try left a file behind. Try again."],
     [/install-app|installed app cannot|bun run app/iu, "The app on this Mac is too old for this. Update GenesisTools."],
     [/neither a file on disk nor a/u, "Give a video file, or the address of a clip from Twitch, Kick or YouTube."],
@@ -123,6 +124,9 @@ function plainStart(text: string): string | null {
     return start && isPlain(start) && isSentence(start) ? asSentence(start) : null;
 }
 
+/** How the editor of the recorder wraps its reason (recorder/lib/edit.ts); the log keeps the whole of it. */
+const REFUSED = /^(?:op \d+ \([\w-]+\)|[\w-]+) refused, nothing was saved: /u;
+
 /**
  * The one place that turns an error into words for the window. What a person can read stays as it is; the rest goes to
  * `details`, and `otherwise` says what did not work.
@@ -130,6 +134,12 @@ function plainStart(text: string): string | null {
 export function plainError(error: unknown, otherwise = "This did not work."): PlainError {
     const whole = errorText(error);
     const message = (error instanceof Error ? error.message : String(error)).trim();
+    const wrapper = REFUSED.exec(message);
+
+    if (wrapper) {
+        return plainError(message.slice(wrapper[0].length), otherwise);
+    }
+
     const text = withoutFirstPath(withoutIds(message && wordsForWindow(message)));
     const known = KNOWN.find(([is]) => is.test(whole))?.[1];
     const say = known ?? (text && isPlain(text) ? asSentence(text) : (plainStart(text) ?? otherwise));

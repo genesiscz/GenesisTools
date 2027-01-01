@@ -52,7 +52,7 @@ import { fakePosting } from "../publishers/test-posting";
 import { editChannel, setAccountAudience } from "../publishing";
 import { correctWords, replaceFix } from "../recorrect";
 import { ensureSounds, soundPath } from "../sounds";
-import { stageMovie } from "../stage-movie";
+import { noteStageMovie, stageMovie } from "../stage-movie";
 import type { StreamerMemory } from "../streamer-memory";
 import { readStreamerMemory } from "../streamer-memory";
 import { factsWith, HEAD, heads, SOURCE, speech, WEBCAM } from "../test-facts";
@@ -690,6 +690,15 @@ describe("where it goes", () => {
         const spans = [{ atSec: 0, fromSec: 2, toSec: 9, speed: 1 }];
         writeFileSync(join(exports, "old.json"), SafeJSON.stringify({ version: 1, key: "k", spans }));
         expect(stageMovie(clip())?.spans).toEqual(spans);
+
+        // The whole clip was drawn after that export, and then somebody changed the clip.
+        const whole = join(clipDir("streamer-a-moment-1"), "previews", "whole.mp4");
+        const shorter = [{ atSec: 0, fromSec: 3, toSec: 5, speed: 1 }];
+        mkdirSync(dirname(whole), { recursive: true });
+        writeFileSync(whole, "");
+        writeFileSync(whole.replace(".mp4", ".json"), SafeJSON.stringify({ version: 1, key: "w", spans: shorter }));
+        noteStageMovie(clip(), { movie: whole }, 1);
+        expect(stageMovie(clip())).toMatchObject({ path: whole, isNow: false, spans: shorter });
     });
 
     withMovie(

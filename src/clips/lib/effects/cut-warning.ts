@@ -1,4 +1,5 @@
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import type { FactOf } from "../facts";
 import { factsOf } from "../facts";
@@ -72,7 +73,7 @@ function badCuts(scene: Scene): BadCut[] {
         const last = words.filter((word) => word.toSec <= part.toSec + 0.05).at(-1);
         const found = (side: BadCut["side"], why: string): BadCut => {
             const atSec = side === "start" ? part.fromSec : part.toSec;
-            return { atSec, side, part, reason: `The cut at ${atSec.toFixed(1)} s ${why}` };
+            return { atSec, side, part, reason: `The cut at ${clockAt(atSec)} ${why}` };
         };
         const start = inLaugh(part.fromSec, "start")
             ? found("start", "starts inside a laugh. Start a little earlier.")
@@ -163,7 +164,7 @@ export class CutWarning extends ClipEffect<typeof PARAMS> {
         const options = {
             to: places.map(({ atSec, ends }) => ({
                 id: idOf(atSec),
-                title: `${atSec.toFixed(1)} s, ${ends ? "where a sentence ends" : "in a pause"}`,
+                title: `${clockAt(atSec)}, ${ends ? "where a sentence ends" : "in a pause"}`,
             })),
         };
 
@@ -182,7 +183,7 @@ export class CutWarning extends ClipEffect<typeof PARAMS> {
         return {
             ops: [{ op: "cut", ...range }],
             does: "",
-            reason: `${cut.reason} The clip now ${cut.side === "end" ? "ends" : "starts"} at ${place.atSec.toFixed(1)} s.`,
+            reason: `${cut.reason} The clip now ${cut.side === "end" ? "ends" : "starts"} at ${clockAt(place.atSec)}.`,
             values: { to: idOf(place.atSec) },
             options,
         };

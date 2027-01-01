@@ -403,6 +403,8 @@ describe("timecodes", () => {
         expect(parseTimecode("62:03")).toBe(3723);
         expect(formatTimecode(65, { hours: "auto" })).toBe("1:05");
         expect(formatTimecode(3725, { hours: "auto" })).toBe("1:02:05");
+        expect(formatTimecode(61.84, { hours: "auto", tenths: true })).toBe("1:01.8");
+        expect(formatTimecode(59.96, { hours: "auto", tenths: true })).toBe("1:00.0");
     });
 
     it("refuses minutes or seconds past 59 and text that is no timecode", () => {

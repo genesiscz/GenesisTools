@@ -17,7 +17,8 @@ extension ClipsShellTests {
         window.level = .init(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
         window.orderFrontRegardless()
         draw()
-        _ = RenderProbe.take()
+        // On a loaded Mac the first drawing comes later than that, and a test would count it as an answer to its press.
+        for _ in 0..<40 where !RenderProbe.take().isEmpty { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
         return window
     }
 

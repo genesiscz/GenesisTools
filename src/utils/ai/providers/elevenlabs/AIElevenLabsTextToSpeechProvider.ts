@@ -6,7 +6,9 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { z } from "zod";
+import type { CuePerformer } from "../../cues/types";
 import { shouldRetrySynthesize, speechRefused } from "../synthesize-retry";
+import { elevenLabsCues } from "./cues";
 import { ElevenLabsClient } from "./ElevenLabsClient";
 import { wordsOfCharacters } from "./word-times";
 
@@ -111,6 +113,7 @@ export class AIElevenLabsTextToSpeechProvider implements AITextToSpeechProvider 
      * on each, and set this to the mean_volume delta.
      */
     readonly loudnessOffsetDb = 0;
+    readonly cues: CuePerformer;
     private readonly client: ElevenLabsClient;
     private readonly modelId: string;
     private readonly voiceSettings?: ElevenLabsVoiceSettings;
@@ -124,6 +127,7 @@ export class AIElevenLabsTextToSpeechProvider implements AITextToSpeechProvider 
     constructor(options?: AIElevenLabsTextToSpeechProviderOptions) {
         this.client = new ElevenLabsClient(options?.apiKey);
         this.modelId = options?.modelId ?? ELEVENLABS_DEFAULT_MODEL_ID;
+        this.cues = elevenLabsCues(this.modelId);
         this.voiceSettings = options?.voiceSettings;
         this.forceFreshVoices = options?.forceFreshVoices ?? false;
     }

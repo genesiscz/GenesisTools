@@ -57,7 +57,8 @@ enum LinkRelay {
     /// running, so the chain ends there. A relay that never claims the lock (its folder is missing, it crashed)
     /// leaves this face to open its own window instead of starting copy after copy that each exit.
     static func ensure(_ arguments: [String]) {
-        guard !isRunning else { return }
+        // Outside an app bundle Launch Services would open the folder of the program, and macOS tells the person that it is damaged.
+        guard FaceLaunch.inBundle, !isRunning else { return }
         let bundleId = Bundle.main.bundleIdentifier ?? ""
         let own = ProcessInfo.processInfo.processIdentifier
         let registered = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)

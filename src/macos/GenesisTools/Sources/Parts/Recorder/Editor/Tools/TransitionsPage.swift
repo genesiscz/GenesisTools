@@ -148,7 +148,8 @@ struct TransitionTiles: View {
                         .transition(.genReveal)
                 }
             }
-            .clipped()
+            // The ring of a tile stands outside of it.
+            .padding(.horizontal, 7).clipped().padding(.horizontal, -7)
         }
     }
 

@@ -63,7 +63,7 @@ private struct BoardPage: View {
 
     var body: some View {
         let _ = RenderProbe.hit("clips.boardPage")
-        let width = size.width - ClipsMeasure.edge * 2, isSmall = size.width < 680, head: CGFloat = isSmall ? 76 : 116, foot: CGFloat = isSmall ? 62 + 12 : 62 + 28
+        let width = size.width - ClipsMeasure.edge * 2, isSmall = size.width < 680, head: CGFloat = isSmall ? 76 : 116, foot = WholeBar.height(width) + (isSmall ? 12 : 28)
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: isSmall ? 3 : 8) {

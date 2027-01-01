@@ -1,6 +1,7 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { all, itIsHim, type Moment, rule, type Scene } from "../conditions";
 import type { FactsFile } from "../facts";
 import { headNear, layoutAt, middleOf, onCanvas } from "../layout";
@@ -83,7 +84,7 @@ export class CutOut extends ClipEffect<typeof PARAMS> {
         const text = written && !("refused" in written) ? written : null;
         return {
             ops: [frame.op, personLayer(frame.from, frame.to, { name: "Cut out" }), ...(text ? [text.op] : [])],
-            does: `Stop the picture for ${own.hold} s at ${frame.from.toFixed(1)} s with the background grey and the person in colour`,
+            does: `Stop the picture for ${own.hold} s at ${clockAt(frame.from)} with the background grey and the person in colour`,
             fromSec: frame.from,
             toSec: frame.from + 0.4,
             quality: 0.85 + 0.15 * steady.score,

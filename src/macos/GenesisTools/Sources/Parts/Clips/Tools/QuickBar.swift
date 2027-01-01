@@ -15,6 +15,7 @@ struct QuickBar: View {
             ViewThatFits(in: .horizontal) {
                 QuickControls(model: model, room: .wide).fixedSize()
                 QuickControls(model: model, room: .middle).fixedSize()
+                QuickControls(model: model, room: .short).fixedSize()
                 QuickControls(model: model, room: .tight).fixedSize()
             }
             .frame(width: size.width + 12)
@@ -30,7 +31,8 @@ extension QuickBar {
     static func isOver(_ box: CGRect) -> Bool { box.minY - 52 > 8 }
 }
 
-enum QuickRoom: Int { case tight, middle, wide }
+/// `short`: the font has a long name, and its key shows its letters.
+enum QuickRoom: Int { case tight, short, middle, wide }
 
 private struct QuickControls: View {
     let model: ClipsWindowModel
@@ -182,7 +184,7 @@ private struct CaptionBar: View {
         let shelf = model.captionShelf, isLine = shelf.scope == CaptionsShelf.line
         QuickPlate {
             if room != .tight {
-                LookQuickFont(shelf, style: QuickKeyStyle(isHot: true))
+                LookQuickFont(shelf, style: QuickKeyStyle(isHot: true), isShort: room == .short)
                 QuickLine()
             }
             if case .number(let number)? = shelf.rows(.size).first?.control { QuickNumber(title: "Size", number: number, by: isLine ? 0.005 : 0.05) }
@@ -224,7 +226,7 @@ private struct TextBar: View {
         let isNote = model.element?.kind == ClipsKind.note, shelf = isNote ? model.noteShelf : model.textShelf
         QuickPlate {
             if room != .tight {
-                LookQuickFont(shelf, style: QuickKeyStyle(isHot: true))
+                LookQuickFont(shelf, style: QuickKeyStyle(isHot: true), isShort: room == .short)
                 QuickLine()
             }
             if case .number(let number)? = shelf.rows(.size).first?.control { QuickNumber(title: "Size", number: number, by: 0.005) }

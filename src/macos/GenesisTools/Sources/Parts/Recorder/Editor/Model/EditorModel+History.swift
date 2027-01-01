@@ -56,6 +56,10 @@ extension EditorModel {
         // A lane change pins items to their lanes too, so it touches several parts at once.
         if parts.contains("lanes") { return ("Lane Change", nil) }
         guard parts.count == 1, let part = EditParts.all.first(where: { $0.key == parts[0] }) else { return ("Changes", nil) }
+        if part.key == "grade" {
+            let more = (b.grade?.stretches?.count ?? 0) - (a.grade?.stretches?.count ?? 0)
+            if more != 0 { return (more > 0 ? "Add Colour Stretch" : "Take Out Colour Stretch", .colour) }
+        }
         guard let count = part.count else { return (part.name, part.tool) }
         let counts = (count(a), count(b))
         let named = (part.name, part.tool)
@@ -64,7 +68,7 @@ extension EditorModel {
         if part.key == "clips" {
             let longer = b.outputDurationUs - a.outputDurationUs
             if counts.1 > counts.0 { return (longer < 0 ? "Cut" : "Split", .cut) }
-            if counts.1 < counts.0 { return (longer > 0 ? "Put Back" : longer == 0 ? "Join" : "Delete Clip", .cut) }
+            if counts.1 < counts.0 { return (longer > 0 ? "Put Back" : longer == 0 ? "Join" : "Take Out Piece", .cut) }
             return ("Clip Change", .cut)
         }
         if counts.1 > counts.0 { return ("Add \(named.0)", named.1) }

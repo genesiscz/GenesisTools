@@ -37,7 +37,8 @@ export function studioWriterHandlers({
 }) {
     jobs.handle("studio.write", writeParams, async (params, { signal, progress, by }) => {
         const onStep = (message: string) => progress(null, message);
-        const answer = await writeVideo({ ...params, signal, asker: askerOf(by), onStep }, deps).catch((error) => {
+        const asked = { ...params, signal, asker: askerOf(by), askVault: by.kind === "person", onStep };
+        const answer = await writeVideo(asked, deps).catch((error) => {
             throw heldForLimit(error, by);
         });
         changed({ what: "studio", id: params.videoId });
@@ -45,11 +46,10 @@ export function studioWriterHandlers({
     });
     jobs.handle("studio.judge", judgeParams, async (params, { signal, progress, by }) => {
         const onSentence = (done: number, of: number) => progress(done / of, `Sentence ${done + 1} of ${of}`);
-        const answer = await judgeStudioVideo({ ...params, signal, asker: askerOf(by), onSentence }, deps).catch(
-            (error) => {
-                throw heldForLimit(error, by);
-            }
-        );
+        const asked = { ...params, signal, asker: askerOf(by), askVault: by.kind === "person", onSentence };
+        const answer = await judgeStudioVideo(asked, deps).catch((error) => {
+            throw heldForLimit(error, by);
+        });
         changed({ what: "studio", id: params.videoId });
         return kept(params.videoId, "judge-answer.json", answer);
     });
@@ -66,7 +66,13 @@ export function studioWriterHandlers({
             throw new RpcError(CLIPS_ERRORS.refused, error instanceof Error ? error.message : String(error));
         }
 
-        const job = jobs.add({ kind, label, target: { clipId: clipIdOf({ id: params.videoId }) }, params, by: by() });
+        const actor = by();
+
+        if (actor.kind === "person") {
+            deps.askAgain();
+        }
+
+        const job = jobs.add({ kind, label, target: { clipId: clipIdOf({ id: params.videoId }) }, params, by: actor });
         return { jobId: job.id };
     };
 

@@ -11,6 +11,7 @@ tools clips prepare <recording url> --count 3 --from 1:00:00 --to 2:00:00
 tools clips prepare <folder>                          # clips you downloaded, with their clips-manifest.json
 tools clips drafts                                    # what is there, and what became of it
 tools clips pick <clip...>                            # load the best picture of the ones you want to export
+tools clips export <clip> --to ~/Movies               # the finished movie in full size, and the text of its post
 tools clips prepare --words <source id> --transcribe  # only the words, for all clips at once
 tools clips watch <streamer> --after prepare --count 5  # clips of each new stream, made at night; off at first
 tools clips tick --dry                                # what would happen with each recording now, and why
@@ -24,7 +25,7 @@ tools clips prepare-load --max-load 80 --threads 4    # how hard scans and trans
   scanned, the layout and what the budget lets through are accepted, and a preview is drawn. Warnings become notes.
 - Every step is saved (`prepared/<source id>.json`, `clips/<clip>/draft.json`). Run it again after a stop or a failure:
   it goes on there and makes nothing twice. A clip that you changed is never changed again.
-- Drafts are 480p. `pick` and the export of the window load the best picture; the edit stays as it is. An export with
+- Drafts are 480p. `pick`, `export` and the export of the window load the best picture; the edit stays as it is. An export with
   `tools recorder export` does not load it, so `pick` first.
 - A recording without captions gives clips without words. Then there is one question for all of them, in a terminal, or
   the command outside of one.
@@ -261,6 +262,9 @@ tools clips archive source <folder>                                      # trans
 tools clips studio new "Why does a cloud not fall?" --language cs   # a question; "series" lists the kinds of videos
 tools clips studio source <video> <url>                             # keeps the words of the page
 tools clips studio fact <video> --help                              # a fact with its quote, word for word
+tools clips studio search <video> "coral reef"                     # free archives, only licences the series takes
+tools clips studio series new "Deep sea" --made-pictures never     # another kind of video, from science
+tools clips studio series set deep-sea --language cs --voice Zuzana # no video that exists changes
 tools clips studio set <video> --revision 3 --file script.json      # sentences, claims, shots, music
 tools clips studio check <video> --ask                              # you say yes to each sentence beside its quote
 tools clips studio make <video> && tools clips studio build <video> # the voice of this Mac, then a normal clip

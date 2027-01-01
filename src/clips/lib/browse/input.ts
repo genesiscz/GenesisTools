@@ -58,12 +58,19 @@ function item(line: string): TypedItem | { why: string } {
     return kind ? { kind: kind === "clip" ? "clip" : "stream", url, line } : { why: UNKNOWN };
 }
 
+/** Addresses that were pasted into one line are as many lines. */
+function partsOf(line: string): string[] {
+    const parts = line.split(/[\s,;]+/u).filter(Boolean);
+    return parts.length > 1 && parts.every((part) => asUrl(part) !== null) ? parts : [line];
+}
+
 /** What the one field of Browse holds: a name, the address of a channel, or addresses, one in a line. */
 export function readTyped(input: string): Typed {
     const lines = input
         .split(/\r?\n/u)
         .map((line) => line.trim())
-        .filter(Boolean);
+        .filter(Boolean)
+        .flatMap(partsOf);
 
     if (lines.length === 0) {
         return { kind: "empty" };

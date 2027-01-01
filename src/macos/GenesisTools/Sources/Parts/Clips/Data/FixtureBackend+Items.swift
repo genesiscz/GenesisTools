@@ -144,6 +144,8 @@ extension FixtureBackend {
         case "styles.forget":
             data["styles"] = styles.filter { $0["id"] as? String != asked["id"] as? String }
             return ["removed": true]
+        case "styles.font.add": return ["warnings": [String]()]
+        case "styles.font.remove": return ["removed": true]
         default: return nil
         }
     }

@@ -22,6 +22,9 @@ describe("an error in the window", () => {
         expect(say("/tmp/a/.x.part.mp4 exists already; the export never overwrites a file unless asked")).toBe(
             "An older try left a file behind. Try again."
         );
+        expect(say("the export stood still at 74 %, also the second time, so it was stopped; try it again")).toBe(
+            "macOS stopped in the middle of the drawing, two times. Try again."
+        );
         expect(say("It went out. When it is not there: tools clips post a")).toBe("It went out.");
         expect(say("/tmp/a/movie.mp4 was not scanned yet. Run: tools clips scan /tmp/a/movie.mp4")).toBe(
             "This movie was not scanned yet."
@@ -112,6 +115,16 @@ describe("an error in the window", () => {
         expect(plainRefusal(new RpcError(-32601, "unknown method clip.x"))).toMatchObject({
             code: -32601,
             data: { details: "unknown method clip.x" },
+        });
+    });
+
+    test("a person reads only the reason of a refused change of the editor", () => {
+        const told = (text: string) => plainRefusal(new Error(text));
+        expect(told("op 2 (zoom) refused, nothing was saved: the zoom would leave the picture")).toMatchObject({
+            message: "The zoom would leave the picture.",
+        });
+        expect(told("cut refused, nothing was saved: nothing is left of the clip")).toMatchObject({
+            message: "Nothing is left of the clip.",
         });
     });
 

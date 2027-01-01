@@ -29,6 +29,8 @@ protocol VoicesClient {
     /// Ends the voice that is being made, or the part that is being loaded.
     func stop() async throws
     func sample(id: String, text: String?, language: VoicesState.Language) async throws -> VoiceSample
+    /// What the voice can be asked for in its text.
+    func cues(of voice: VoicesState.Voice) async throws -> [SpeechCue]
     /// Nil gives the profile the voice back that it had before.
     func use(_ id: String?, for app: String) async throws
     func forget(_ id: String) async throws
@@ -79,6 +81,10 @@ struct LiveVoicesClient: VoicesClient {
 
     func sample(id: String, text: String?, language: VoicesState.Language) async throws -> VoiceSample {
         try AreaAnswer.value(await rpc.voices.sample(VoicesSampleParams(id: id, text: text, language: try wire(language.rawValue))))
+    }
+
+    func cues(of voice: VoicesState.Voice) async throws -> [SpeechCue] {
+        try await SpeechCue.performed(by: voice.provider, model: voice.model, rpc: rpc)
     }
 
     func use(_ id: String?, for app: String) async throws {

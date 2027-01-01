@@ -8,7 +8,7 @@ import {
     servedBy,
     type Wish,
 } from "@genesiscz/utils/ai/media/order";
-import { spokenForm, unspoken, voiceNeed } from "./spoken";
+import { spokenForm, unspoken, voiceNeed, voiceText } from "./spoken";
 import type { Maker, StudioScene, StudioVideo } from "./types";
 
 export const UNTIL = ["voice", "pictures", "draft", "final"] as const;
@@ -63,6 +63,8 @@ export interface Need {
     wish: Wish;
     /** The order that serves it, whatever its state. */
     order: MediaOrder | null;
+    /** The made answers to this very ask, when there is more than one to choose from. */
+    takes?: readonly MediaOrder[];
     state: NeedState;
     /** One sentence for the person when it does not simply go on. */
     why: string | null;
@@ -89,6 +91,8 @@ export function needsOf(input: {
 }): Need[] {
     const { video, door, until, mayPay } = input;
     const orders = door.orders();
+    /** By the scope of the part: where there is a choice. */
+    const choices = new Map<string, MediaOrder[]>();
     const { voice, makers, cast, look, language } = video.series;
     const need = (scene: StudioScene, part: string, maker: Maker | null, ask: MediaAsk): Need => {
         const full = { ...ask, ...(maker?.size ? { size: maker.size } : {}) };
@@ -124,6 +128,12 @@ export function needsOf(input: {
         const served = servedBy(orders, plain);
         const answers = orders.filter(({ recipe }) => recipe === served.recipe);
         const there = answers.filter((order) => !isLost(order));
+        const made = there.filter(({ state, file }) => state === "ready" && file !== null);
+
+        if (made.length > 1) {
+            choices.set(plain.scope, made);
+        }
+
         // A person's choice counts as long as it is an answer to this very ask.
         const chosen = there.find((order) => order.id === scene.picked[part]);
         const usual = servedBy(there, { ...plain, ...(chosen ? { take: chosen.take } : {}) });
@@ -187,11 +197,15 @@ export function needsOf(input: {
               };
     };
 
-    return video.scenes.flatMap((scene) => {
-        const words = spokenForm(scene);
+    const parts = video.scenes.flatMap((scene) => {
         const own = voiceNeed(scene);
-        const made = need(scene, "voice", voice, { kind: "speech", prompt: words, voice: voice.name, language });
-        const digits = unspoken(words);
+        const made = need(scene, "voice", voice, {
+            kind: "speech",
+            prompt: voiceText(scene),
+            voice: voice.name,
+            language,
+        });
+        const digits = unspoken(spokenForm(scene));
         const sound: Need =
             own.is === "own-is-old"
                 ? {
@@ -252,6 +266,11 @@ export function needsOf(input: {
             ];
         });
         return own.is === "own" ? shots : [sound, ...shots];
+    });
+
+    return parts.map((part) => {
+        const takes = choices.get(part.wish.scope);
+        return takes ? { ...part, takes } : part;
     });
 }
 

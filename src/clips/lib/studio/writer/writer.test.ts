@@ -20,7 +20,7 @@ import { drawingsForWriter, GUIDE } from "./guide";
 import { judgeSentence, judgeVideo } from "./judge";
 import { searchSchema } from "./prompts";
 import { readingsOf } from "./reading";
-import { withPlainPictures } from "./script-draft";
+import { draftOf, withPlainPictures } from "./script-draft";
 import { ranked, tierOf } from "./search";
 import { readWriterState } from "./state";
 import { writeScript } from "./write";
@@ -261,6 +261,21 @@ describe("writing from a question", () => {
         const answer = await writeScript({ videoId: "number", drivers: [driver], load, door });
         expect(answer.sentences.some(({ say }) => say.includes("999"))).toBe(false);
         expect(answer.unproved).toContain("Moře má 999 kilo soli v sobě.");
+    });
+
+    test("a cue in the captions is no word, so each picture begins at a word that is there", async () => {
+        await newVideo({ series: "science", question: "Why?", id: "cues" });
+        const shots = [0, 2].map((fromWord) => ({ fromWord, drawing: "drops", valuesJson: "{}" }));
+        const scenes = [{ say: "[sad] One cloud.", sayAs: null, shots, claims: [] }];
+        expect(draftOf({ scenes, unproved: [] }, readVideo("cues")).scenes).toMatchObject([
+            { say: "One cloud.", sayAs: "[sad] One cloud.", shots: [{ fromWord: 0 }, { fromWord: 1 }] },
+        ]);
+
+        // Its place in the other words is not known: the model is asked again, and the voice keeps the cue until then.
+        const placed = [{ ...scenes[0]!, say: "One [pause] cloud.", sayAs: "Just one cloud." }];
+        const draft = draftOf({ scenes: placed, unproved: [] }, readVideo("cues"));
+        expect(draft.scenes[0]).toMatchObject({ say: "One cloud.", sayAs: "One [pause] cloud." });
+        expect(draft.faults.some((fault) => fault.includes("Write the cue there"))).toBe(true);
     });
 });
 

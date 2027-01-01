@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { CUE_GROUP_TITLES, cuesFor } from "@genesiscz/utils/ai/cues/guide";
 import { zyphraLearner } from "@genesiscz/utils/ai/providers/zyphra/learner";
 import { testSpeech } from "@genesiscz/utils/audio/test-speech";
 import { pcm16, samplesOfWav, wavOfPcm16 } from "@genesiscz/utils/audio/wav";
@@ -485,6 +486,15 @@ describe("the Voices window", () => {
         );
         // A service that is off is not among the ways of a window.
         expect(state.ways.map(({ id }) => id)).toEqual(OWN_VOICE_WAYS.filter((id) => id !== "zyphra"));
+
+        const { provider, model } = state.voices[0] ?? {};
+        const shown = cuesFor(provider ?? "", model ?? null).map((cue) => ({
+            ...cue,
+            group: CUE_GROUP_TITLES[cue.group],
+        }));
+        expect(SafeJSON.parse(readFileSync(join(import.meta.dir, "__fixtures__/cues.json"), "utf8"))).toEqual({
+            cues: shown,
+        });
     });
 
     const quickWay = { id: "fingerprint", loadsBytes: 45_000_000, sendsTo: null } as const;

@@ -1,5 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { THIS_MAC } from "@genesiscz/utils/ai/media/make";
+import { sayVoiceOf } from "@genesiscz/utils/ai/voices/say-voice";
+import { typedVoiceProblem } from "@genesiscz/utils/ai/voices/typed-voice";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
@@ -103,7 +106,7 @@ export async function changeVideo(
     });
 }
 
-const slugOf = (text: string) =>
+export const slugOf = (text: string) =>
     text
         .normalize("NFD")
         .replace(/\p{Diacritic}/gu, "")
@@ -136,6 +139,34 @@ function withMakers(series: Series): Series {
     };
 }
 
+/** Who speaks a series in this language. A named voice wins; else the usual voice of the language. */
+export async function speakerOf(series: Series, spoken: string, voice?: string): Promise<Series["voice"]> {
+    const usual = spoken === series.language ? series.voice.name : voiceNameFor(series.voice, spoken);
+    const own = voice ? sayVoiceOf(voice) : null;
+    const isOfThisMac = series.voice.provider === "macos";
+    // A named voice of this Mac may speak any language; the voices of a model all speak the same ones.
+    const name = usual || isOfThisMac ? (voice ?? usual) : undefined;
+    const speaker = own
+        ? { accountId: own.account ?? THIS_MAC, provider: own.provider, model: own.model, name: own.voice }
+        : name && { ...series.voice, name };
+
+    if (!speaker) {
+        throw new Error(
+            isOfThisMac
+                ? `The series has no voice for ${spoken}. Name one with --voice`
+                : `The voice of this series does not speak ${spoken}. Take another series or another language`
+        );
+    }
+
+    const problem = voice && !own ? await typedVoiceProblem({ provider: series.voice.provider, name: voice }) : null;
+
+    if (problem) {
+        throw new Error(problem);
+    }
+
+    return speaker;
+}
+
 export async function newVideo({
     series: seriesId,
     question,
@@ -145,18 +176,7 @@ export async function newVideo({
 }: NewVideo): Promise<StudioVideo> {
     const series = readSeries(seriesId);
     const spoken = language ?? series.language;
-    const usual = spoken === series.language ? series.voice.name : voiceNameFor(series.voice, spoken);
-    const isOfThisMac = series.voice.provider === "macos";
-    // A named voice of this Mac may speak any language; the voices of a model all speak the same ones.
-    const name = usual || isOfThisMac ? (voice ?? usual) : undefined;
-
-    if (!name) {
-        throw new Error(
-            isOfThisMac
-                ? `The series has no voice for ${spoken}. Name one with --voice`
-                : `The voice of this series does not speak ${spoken}. Take another series or another language`
-        );
-    }
+    const speaker = await speakerOf(series, spoken, voice);
 
     return changeJsonFile(videoPath(id), studioVideoSchema, (saved) => {
         if (saved) {
@@ -168,7 +188,7 @@ export async function newVideo({
             id,
             revision: 1,
             question,
-            series: { ...withMakers(series), language: spoken, voice: { ...series.voice, name } },
+            series: { ...withMakers(series), language: spoken, voice: speaker },
             sources: [],
             facts: [],
             found: [],

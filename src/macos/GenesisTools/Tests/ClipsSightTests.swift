@@ -34,6 +34,8 @@ final class ClipsSightTests: XCTestCase {
 
     func testThePictureStaysWhileNobodyIsSeen() {
         XCTAssertEqual(seen(camera: corner), .nobody)
-        XCTAssertEqual(seen(CGRect(x: 0.2, y: 0.2, width: 0.05, height: 0.1), camera: corner), .nobody, "somebody in the game is not he")
+        let other = CGRect(x: 0.2, y: 0.2, width: 0.05, height: 0.1)
+        XCTAssertEqual(seen(other, camera: corner), .nobody, "somebody in the game is not he")
+        guard case .small = CameraSight.seen([other], camera: corner, isSure: false, aspect: 16.0 / 9) else { return XCTFail("nobody said that this corner is his camera") }
     }
 }

@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
@@ -9,7 +9,10 @@ import { listBatches } from "@genesiscz/utils/rm";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 import * as locks from "@genesiscz/utils/storage/under-lock";
 import { applyOp, type EditProject, editProjectSchema, wholeProject } from "../project";
+import { textFont } from "../text-fonts";
+import { layoutCard } from "../text-layout";
 import { textLookSchema } from "../text-look";
+import { addFont, listOwnFonts, removeFont } from "./fonts";
 import { styleHandlers } from "./methods";
 import { drawPictures, picturePathOf, type Render, stylePictures } from "./pictures";
 import {
@@ -23,6 +26,7 @@ import {
     lookForEdit,
     restoreStyle,
     saveStyle,
+    styleFontWarnings,
 } from "./store";
 
 const home = () => mkdtempSync(join(tmpdir(), "styles-"));
@@ -301,5 +305,69 @@ describe("style library", () => {
         } finally {
             other.mockRestore();
         }
+    });
+});
+
+/** A bundled font under another name stands for one that a person bought. */
+const fontFile = (name: string) => {
+    const path = join(home(), name);
+    copyFileSync(join(import.meta.dir, "../text-fonts/paytone-one/PaytoneOne-Regular.ttf"), path);
+    return path;
+};
+const widthIn = (font: string) =>
+    layoutCard({
+        text: "Hello there",
+        look: textLookSchema.parse({ type: { font } }),
+        px: 100,
+        wrapPx: 4000,
+    }).lines[0].width;
+
+describe("own fonts", () => {
+    it("sets a text with the letters of an added font, and says its name once it is gone", () => {
+        const added = addFont({ path: fontFile("Bought.ttf"), licence: "I bought it", title: "Alice Hand" });
+
+        expect(added.font.family).toBe("own-alice-hand");
+        expect(added.warnings).toEqual([]);
+        expect(widthIn("own-alice-hand")).toBe(widthIn("paytone-one"));
+        expect(widthIn("own-alice-hand")).not.toBe(widthIn("inter"));
+
+        const style = saveStyle({ kind: "text", title: "Mine", look: { type: { font: "own-alice-hand" } } });
+        expect(styleFontWarnings([style])).toEqual([]);
+        const path = join(home(), "mine.json");
+        exportStyle(style.id, path);
+        expect(readFileSync(path, "utf8")).not.toContain(added.font.file);
+
+        // Another Mac: no font, and the file names it.
+        env.testing.set("GENESIS_TOOLS_HOME", home());
+        const imported = importStyle(path);
+        expect(styleFontWarnings([imported])).toEqual([
+            'The font "Alice Hand" is not on this Mac. Inter takes its place.',
+        ]);
+        expect(widthIn("own-alice-hand")).toBe(widthIn("inter"));
+        expect(textFont({ font: "own-alice-hand", weight: 800, italic: false }).family).toBe("inter");
+    });
+
+    it("takes a removed family out of the list, through the trash", () => {
+        const { font } = addFont({ path: fontFile("a.ttf"), licence: "OFL", title: "Alice Hand" });
+
+        expect(removeFont(font.family)).toBe(true);
+        expect(removeFont(font.family)).toBe(false);
+        expect(listOwnFonts()).toEqual([]);
+        expect(existsSync(font.file)).toBe(false);
+        expect(listBatches().flatMap((batch) => batch.items.map((item) => item.rule))).toContain("own-fonts");
+        const style = saveStyle({ kind: "text", title: "Later", look: { type: { font: font.family } } });
+        expect(styleFontWarnings([style])).toEqual([
+            'The font "Alice Hand" is not on this Mac. Inter takes its place.',
+        ]);
+    });
+
+    it("refuses what it cannot measure and an empty licence, and leaves nothing behind", () => {
+        const text = join(home(), "note.ttf");
+        writeFileSync(text, "this is no font at all, only some words");
+
+        expect(() => addFont({ path: text, licence: "mine" })).toThrow("no TrueType or OpenType font file");
+        expect(() => addFont({ path: fontFile("b.ttf"), licence: "  " })).toThrow("which licence");
+        expect(listOwnFonts()).toEqual([]);
+        expect(existsSync(toolDataDir("styles", "fonts"))).toBe(false);
     });
 });

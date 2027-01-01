@@ -241,6 +241,22 @@ export const publishingArea: AgentArea = {
             effect: "reversible",
         }),
         defineMethod({
+            name: "count",
+            params: z
+                .object({
+                    clip,
+                    options: z
+                        .object({ platform: z.enum(CLIP_PLATFORMS), views: z.number().int().nonnegative() })
+                        .strict(),
+                })
+                .strict(),
+            positional: ["clip", "options"],
+            result: z.unknown(),
+            resultName: "{ clip, channel, platform, url, submitted, views, read }",
+            doc: "Writes a view count that the person read on the page of the post, for a site that gives none. Never a number that you guessed.",
+            effect: "reversible",
+        }),
+        defineMethod({
             name: "views",
             params: z
                 .object({
@@ -286,6 +302,8 @@ export const publishingArea: AgentArea = {
                 })
             );
         },
+        count: (name: string, { platform, views }: { platform: Publication["platform"]; views: number }) =>
+            viewsRow(addViews({ clipId: clipIdOf(name), platform }, views, new Date().toISOString())),
         views: async (name?: string, { ask = false }: { ask?: boolean } = {}) => viewsOf(name, ask, eyes),
     }),
 };

@@ -46,7 +46,7 @@ export function touchedIn(edit: EditProject, stretches: ReadonlyArray<readonly [
         ...(edit.layers?.media ?? []).map((item) => ({
             startUs: item.startUs ?? 0,
             endUs: item.endUs ?? edit.source.durationUs,
-            what: `the layer ${item.name ?? "at " + second(item.startUs ?? 0)}`,
+            what: `the layer ${item.name ?? `at ${second(item.startUs ?? 0)}`}`,
         })),
     ];
     return named

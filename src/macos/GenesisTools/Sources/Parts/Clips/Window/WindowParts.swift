@@ -18,7 +18,7 @@ struct PaneMessage: View {
             if let detail, !detail.isEmpty {
                 Text(verbatim: detail).font(ClipsFont.read(13.5)).lineSpacing(2).foregroundStyle(skin(.second)).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
             }
-            if let button { Button(button, action: action).buttonStyle(.clipsKey(.main)).padding(.top, 14) }
+            if let button { Button(action: action) { Text(verbatim: button).minimumScaleFactor(0.75) }.buttonStyle(.clipsKey(.main)).padding(.top, 14) }
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: 360)

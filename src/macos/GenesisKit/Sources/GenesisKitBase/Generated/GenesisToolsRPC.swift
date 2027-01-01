@@ -724,9 +724,10 @@ public enum WindowsOpenParamsWindow: String, Codable, Sendable {
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
-    case value13 = "--permission-dialog"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
+    case value14 = "--permission-dialog"
 }
 
 public enum WindowsOpenParamsFix: String, Codable, Sendable {
@@ -781,9 +782,10 @@ public enum WindowsOpenResultOption0ValueWindow: String, Codable, Sendable {
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
-    case value13 = "--permission-dialog"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
+    case value14 = "--permission-dialog"
 }
 
 public enum WindowsOpenResultOption0ValueOpened: Codable, Sendable {
@@ -1000,8 +1002,9 @@ public enum PersonAskParamsOpenWindow: String, Codable, Sendable {
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct PersonAskParamsOpen: Codable, Sendable {
@@ -1632,8 +1635,9 @@ public enum PersonConfirmParamsOpenWindow: String, Codable, Sendable {
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct PersonConfirmParamsOpen: Codable, Sendable {
@@ -2536,8 +2540,9 @@ public enum PersonWindowNoticeParamsOpenWindow: String, Codable, Sendable {
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct PersonWindowNoticeParamsOpen: Codable, Sendable {
@@ -3164,8 +3169,9 @@ public enum PersonShowWindowParamsOpenWindow: String, Codable, Sendable {
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct PersonShowWindowParamsOpen: Codable, Sendable {
@@ -3808,8 +3814,9 @@ public enum PersonNotifyThenAskParamsOpenWindow: String, Codable, Sendable {
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct PersonNotifyThenAskParamsOpen: Codable, Sendable {
@@ -4664,8 +4671,9 @@ public enum PersonAskNowParamsOpenWindow: String, Codable, Sendable {
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct PersonAskNowParamsOpen: Codable, Sendable {
@@ -5308,8 +5316,9 @@ public enum PersonAskElseNotifyParamsOpenWindow: String, Codable, Sendable {
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct PersonAskElseNotifyParamsOpen: Codable, Sendable {
@@ -5952,8 +5961,9 @@ public enum TerminalPromptParamsOpenWindow: String, Codable, Sendable {
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct TerminalPromptParamsOpen: Codable, Sendable {
@@ -44443,6 +44453,12 @@ public enum VoicesStateResultOption0Status: String, Codable, Sendable {
     case value0 = "ran"
 }
 
+public enum VoicesStateResultOption0ValueVoicesItemProvider: String, Codable, Sendable {
+    case value0 = "zonos3"
+    case value1 = "elevenlabs"
+    case value2 = "zyphra"
+}
+
 public enum VoicesStateResultOption0ValueVoicesItemLanguageCode: String, Codable, Sendable {
     case value0 = "cs"
     case value1 = "sk"
@@ -44454,17 +44470,21 @@ public struct VoicesStateResultOption0ValueVoicesItem: Codable, Sendable {
     public var `name`: String
     public var `way`: String
     public var `learner`: String
+    public var `provider`: VoicesStateResultOption0ValueVoicesItemProvider
+    public var `model`: String
     public var `language`: String
     public var `languageCode`: VoicesStateResultOption0ValueVoicesItemLanguageCode
     public var `learnedAt`: String
     public var `heldAt`: String?
     public var `canListen`: Bool
     public var `problem`: String?
-    public init(`id`: String, `name`: String, `way`: String, `learner`: String, `language`: String, `languageCode`: VoicesStateResultOption0ValueVoicesItemLanguageCode, `learnedAt`: String, `heldAt`: String? = nil, `canListen`: Bool, `problem`: String? = nil) {
+    public init(`id`: String, `name`: String, `way`: String, `learner`: String, `provider`: VoicesStateResultOption0ValueVoicesItemProvider, `model`: String, `language`: String, `languageCode`: VoicesStateResultOption0ValueVoicesItemLanguageCode, `learnedAt`: String, `heldAt`: String? = nil, `canListen`: Bool, `problem`: String? = nil) {
         self.`id` = `id`
         self.`name` = `name`
         self.`way` = `way`
         self.`learner` = `learner`
+        self.`provider` = `provider`
+        self.`model` = `model`
         self.`language` = `language`
         self.`languageCode` = `languageCode`
         self.`learnedAt` = `learnedAt`
@@ -44472,13 +44492,15 @@ public struct VoicesStateResultOption0ValueVoicesItem: Codable, Sendable {
         self.`canListen` = `canListen`
         self.`problem` = `problem`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `name`; case `way`; case `learner`; case `language`; case `languageCode`; case `learnedAt`; case `heldAt`; case `canListen`; case `problem` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `name`; case `way`; case `learner`; case `provider`; case `model`; case `language`; case `languageCode`; case `learnedAt`; case `heldAt`; case `canListen`; case `problem` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
         self.`name` = try box.decode(String.self, forKey: .`name`)
         self.`way` = try box.decode(String.self, forKey: .`way`)
         self.`learner` = try box.decode(String.self, forKey: .`learner`)
+        self.`provider` = try box.decode(VoicesStateResultOption0ValueVoicesItemProvider.self, forKey: .`provider`)
+        self.`model` = try box.decode(String.self, forKey: .`model`)
         self.`language` = try box.decode(String.self, forKey: .`language`)
         self.`languageCode` = try box.decode(VoicesStateResultOption0ValueVoicesItemLanguageCode.self, forKey: .`languageCode`)
         self.`learnedAt` = try box.decode(String.self, forKey: .`learnedAt`)
@@ -44492,6 +44514,8 @@ public struct VoicesStateResultOption0ValueVoicesItem: Codable, Sendable {
         try box.encode(`name`, forKey: .`name`)
         try box.encode(`way`, forKey: .`way`)
         try box.encode(`learner`, forKey: .`learner`)
+        try box.encode(`provider`, forKey: .`provider`)
+        try box.encode(`model`, forKey: .`model`)
         try box.encode(`language`, forKey: .`language`)
         try box.encode(`languageCode`, forKey: .`languageCode`)
         try box.encode(`learnedAt`, forKey: .`learnedAt`)
@@ -45863,6 +45887,250 @@ public enum VoicesSampleResult: Codable, Sendable {
         if let value = try? VoicesSampleResultOption0(from: decoder) { self = .option0(value); return }
         if let value = try? VoicesSampleResultOption1(from: decoder) { self = .option1(value); return }
         throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No VoicesSampleResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct VoicesCuesParams: Codable, Sendable {
+    public var `provider`: String
+    public var `model`: String?
+    public init(`provider`: String, `model`: String? = nil) {
+        self.`provider` = `provider`
+        self.`model` = `model`
+    }
+    private enum CodingKeys: String, CodingKey { case `provider`; case `model` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`provider` = try box.decode(String.self, forKey: .`provider`)
+        self.`model` = try box.decode(String?.self, forKey: .`model`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`provider`, forKey: .`provider`)
+        try box.encode(`model`, forKey: .`model`)
+    }
+}
+
+public enum VoicesCuesResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public struct VoicesCuesResultOption0ValueCuesItem: Codable, Sendable {
+    public var `id`: String
+    public var `group`: String
+    public var `title`: String
+    public var `about`: String
+    public var `before`: String
+    public var `after`: String
+    public init(`id`: String, `group`: String, `title`: String, `about`: String, `before`: String, `after`: String) {
+        self.`id` = `id`
+        self.`group` = `group`
+        self.`title` = `title`
+        self.`about` = `about`
+        self.`before` = `before`
+        self.`after` = `after`
+    }
+    private enum CodingKeys: String, CodingKey { case `id`; case `group`; case `title`; case `about`; case `before`; case `after` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+        self.`group` = try box.decode(String.self, forKey: .`group`)
+        self.`title` = try box.decode(String.self, forKey: .`title`)
+        self.`about` = try box.decode(String.self, forKey: .`about`)
+        self.`before` = try box.decode(String.self, forKey: .`before`)
+        self.`after` = try box.decode(String.self, forKey: .`after`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`group`, forKey: .`group`)
+        try box.encode(`title`, forKey: .`title`)
+        try box.encode(`about`, forKey: .`about`)
+        try box.encode(`before`, forKey: .`before`)
+        try box.encode(`after`, forKey: .`after`)
+    }
+}
+
+public struct VoicesCuesResultOption0Value: Codable, Sendable {
+    public var `cues`: [VoicesCuesResultOption0ValueCuesItem]
+    public init(`cues`: [VoicesCuesResultOption0ValueCuesItem]) {
+        self.`cues` = `cues`
+    }
+    private enum CodingKeys: String, CodingKey { case `cues` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`cues` = try box.decode([VoicesCuesResultOption0ValueCuesItem].self, forKey: .`cues`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`cues`, forKey: .`cues`)
+    }
+}
+
+public struct VoicesCuesResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct VoicesCuesResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: VoicesCuesResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: VoicesCuesResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(VoicesCuesResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct VoicesCuesResultOption0: Codable, Sendable {
+    public var `status`: VoicesCuesResultOption0Status
+    public var `via`: String
+    public var `value`: VoicesCuesResultOption0Value
+    public var `skipped`: [VoicesCuesResultOption0SkippedItem]
+    public init(`status`: VoicesCuesResultOption0Status, `via`: String, `value`: VoicesCuesResultOption0Value, `skipped`: [VoicesCuesResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(VoicesCuesResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(VoicesCuesResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([VoicesCuesResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum VoicesCuesResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct VoicesCuesResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct VoicesCuesResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: VoicesCuesResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: VoicesCuesResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(VoicesCuesResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct VoicesCuesResultOption1: Codable, Sendable {
+    public var `status`: VoicesCuesResultOption1Status
+    public var `skipped`: [VoicesCuesResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: VoicesCuesResultOption1Status, `skipped`: [VoicesCuesResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(VoicesCuesResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([VoicesCuesResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum VoicesCuesResult: Codable, Sendable {
+    case option0(VoicesCuesResultOption0)
+    case option1(VoicesCuesResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? VoicesCuesResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? VoicesCuesResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No VoicesCuesResult variant matched"))
     }
     public func encode(to encoder: Encoder) throws {
         switch self {
@@ -47727,8 +47995,9 @@ public enum RequestsPostParamsInputOpenWindow: String, Codable, Sendable {
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct RequestsPostParamsInputOpen: Codable, Sendable {
@@ -48127,8 +48396,9 @@ public enum RequestsPostResultRequestOpenWindow: String, Codable, Sendable {
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct RequestsPostResultRequestOpen: Codable, Sendable {
@@ -48535,8 +48805,9 @@ public enum RequestsPostResultEventsItemOption0RequestOpenWindow: String, Codabl
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct RequestsPostResultEventsItemOption0RequestOpen: Codable, Sendable {
@@ -49407,8 +49678,9 @@ public enum RequestsGetResultRequestOpenWindow: String, Codable, Sendable {
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct RequestsGetResultRequestOpen: Codable, Sendable {
@@ -49815,8 +50087,9 @@ public enum RequestsGetResultEventsItemOption0RequestOpenWindow: String, Codable
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct RequestsGetResultEventsItemOption0RequestOpen: Codable, Sendable {
@@ -50687,8 +50960,9 @@ public enum RequestsListResultItemRequestOpenWindow: String, Codable, Sendable {
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct RequestsListResultItemRequestOpen: Codable, Sendable {
@@ -51095,8 +51369,9 @@ public enum RequestsListResultItemEventsItemOption0RequestOpenWindow: String, Co
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct RequestsListResultItemEventsItemOption0RequestOpen: Codable, Sendable {
@@ -52558,8 +52833,9 @@ public enum RequestPresentParamsOpenWindow: String, Codable, Sendable {
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct RequestPresentParamsOpen: Codable, Sendable {
@@ -53193,8 +53469,9 @@ public enum RequestChangedEventRequestOpenWindow: String, Codable, Sendable {
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct RequestChangedEventRequestOpen: Codable, Sendable {
@@ -53601,8 +53878,9 @@ public enum RequestChangedEventEventsItemOption0RequestOpenWindow: String, Codab
     case value8 = "--clips"
     case value9 = "--clips-scan"
     case value10 = "--voices"
-    case value11 = "--window"
-    case value12 = "--requests"
+    case value11 = "--speak-file"
+    case value12 = "--window"
+    case value13 = "--requests"
 }
 
 public struct RequestChangedEventEventsItemOption0RequestOpen: Codable, Sendable {
@@ -55062,6 +55340,7 @@ public final class GenesisToolsRPC {
         public func learn(_ params: VoicesLearnParams) async throws -> VoicesLearnResult { try await owner.call("voices.learn", params, timeout: 21620) }
         public func stop(_ params: VoicesStopParams) async throws -> VoicesStopResult { try await owner.call("voices.stop", params, timeout: 140) }
         public func sample(_ params: VoicesSampleParams) async throws -> VoicesSampleResult { try await owner.call("voices.sample", params, timeout: 140) }
+        public func cues(_ params: VoicesCuesParams) async throws -> VoicesCuesResult { try await owner.call("voices.cues", params, timeout: 140) }
         public func useFor(_ params: VoicesUseForParams) async throws -> VoicesUseForResult { try await owner.call("voices.useFor", params, timeout: 140) }
         public func forget(_ params: VoicesForgetParams) async throws -> VoicesForgetResult { try await owner.call("voices.forget", params, timeout: 140) }
         public func loadPart(_ params: VoicesLoadPartParams) async throws -> VoicesLoadPartResult { try await owner.call("voices.loadPart", params, timeout: 21620) }
@@ -55281,6 +55560,7 @@ public final class GenesisToolsRPC {
         case "voices.learn": _ = try decoder.decode(VoicesLearnParams.self, from: params); _ = try decoder.decode(VoicesLearnResult.self, from: result)
         case "voices.stop": _ = try decoder.decode(VoicesStopParams.self, from: params); _ = try decoder.decode(VoicesStopResult.self, from: result)
         case "voices.sample": _ = try decoder.decode(VoicesSampleParams.self, from: params); _ = try decoder.decode(VoicesSampleResult.self, from: result)
+        case "voices.cues": _ = try decoder.decode(VoicesCuesParams.self, from: params); _ = try decoder.decode(VoicesCuesResult.self, from: result)
         case "voices.useFor": _ = try decoder.decode(VoicesUseForParams.self, from: params); _ = try decoder.decode(VoicesUseForResult.self, from: result)
         case "voices.forget": _ = try decoder.decode(VoicesForgetParams.self, from: params); _ = try decoder.decode(VoicesForgetResult.self, from: result)
         case "voices.loadPart": _ = try decoder.decode(VoicesLoadPartParams.self, from: params); _ = try decoder.decode(VoicesLoadPartResult.self, from: result)

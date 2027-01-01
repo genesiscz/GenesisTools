@@ -1561,8 +1561,9 @@ final class EditExporter {
                                    onProgress: @escaping @MainActor (Double) -> Void) async throws -> Result {
         do {
             return try await exportOnce(project: project, to: url, audioFacts: audioFacts, maxFps: maxFps, isCancelled: isCancelled, onProgress: onProgress)
-        } catch ExportError.stoodStill(at: 0) {
-            // Not one picture came, so the encoder never started. A new session gets a new one.
+        } catch let ExportError.stoodStill(at) {
+            // The media services went silent, before the first picture or in the middle. A new session gets new ones.
+            HubPerf.log("recorder: the export stood still at \(Int(at * 100)) %, so it starts once more")
             return try await exportOnce(project: project, to: url, audioFacts: audioFacts, maxFps: maxFps, isCancelled: isCancelled, onProgress: onProgress)
         }
     }
@@ -1629,7 +1630,7 @@ final class EditExporter {
 
         var errorDescription: String? {
             switch self {
-            case let .stoodStill(at): "the export stood still at \(Int(at * 100)) % for \(Int(ExportWatch.patience / 60)) minutes, so it was stopped; try it again"
+            case let .stoodStill(at): "the export stood still at \(Int(at * 100)) %, also the second time, so it was stopped; try it again"
             case let .overwritesInput(path): "the export would overwrite its input \(path); pick another file"
             case let .noSession(preset): "AVFoundation has no export session for preset \(preset)"
             case let .failed(message): "the export failed: \(message)"

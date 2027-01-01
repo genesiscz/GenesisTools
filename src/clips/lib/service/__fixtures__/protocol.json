@@ -268,6 +268,49 @@
                 }
             }
         },
+        "styles.font.add": {
+            "params": {
+                "path": "/Users/alice/AliceHand.ttf",
+                "licence": "I bought it",
+                "title": "Alice Hand"
+            },
+            "result": {
+                "font": {
+                    "family": "own-alice-hand",
+                    "title": "Alice Hand",
+                    "weight": 400,
+                    "italic": false,
+                    "file": "/Users/alice/.genesis-tools/styles/fonts/own-alice-hand-400-00000000.ttf",
+                    "licence": "I bought it",
+                    "addedAt": "2026-12-01T10:00:00.000Z"
+                },
+                "warnings": []
+            }
+        },
+        "styles.font.list": {
+            "params": {},
+            "result": {
+                "fonts": [
+                    {
+                        "family": "own-alice-hand",
+                        "title": "Alice Hand",
+                        "weight": 400,
+                        "italic": false,
+                        "file": "/Users/alice/.genesis-tools/styles/fonts/own-alice-hand-400-00000000.ttf",
+                        "licence": "I bought it",
+                        "addedAt": "2026-12-01T10:00:00.000Z"
+                    }
+                ]
+            }
+        },
+        "styles.font.remove": {
+            "params": {
+                "family": "own-alice-hand"
+            },
+            "result": {
+                "removed": true
+            }
+        },
         "styles.forget": {
             "params": {
                 "id": "my-alice-green"
@@ -980,6 +1023,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": false,
                             "stretch": false
@@ -1131,6 +1175,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": false,
                             "stretch": false
@@ -1247,6 +1292,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -1294,6 +1340,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -2012,6 +2059,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -2529,6 +2577,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -3208,6 +3257,33 @@
                             "count": 120
                         }
                     ]
+                }
+            }
+        },
+        "publication.count": {
+            "params": { "clipId": "streamer-a-moment-1", "platform": "tiktok" },
+            "result": {
+                "publication": {
+                    "clipId": "streamer-a-moment-1",
+                    "channelId": "mixed-one",
+                    "platform": "tiktok",
+                    "url": "https://www.tiktok.com/@mixed.one/video/1",
+                    "submittedAt": null,
+                    "views": [{ "at": "2026-01-02T10:00:00.000Z", "count": 120 }]
+                },
+                "counted": true
+            }
+        },
+        "publication.views": {
+            "params": { "clipId": "streamer-a-moment-1", "platform": "tiktok", "count": 130 },
+            "result": {
+                "publication": {
+                    "clipId": "streamer-a-moment-1",
+                    "channelId": "mixed-one",
+                    "platform": "tiktok",
+                    "url": "https://www.tiktok.com/@mixed.one/video/1",
+                    "submittedAt": null,
+                    "views": [{ "at": "2026-01-03T10:00:00.000Z", "count": 130 }]
                 }
             }
         },
@@ -4314,6 +4390,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -4831,6 +4908,7 @@
                             }
                         ],
                         "changed": true,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -5348,6 +5426,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -5997,6 +6076,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -6585,6 +6665,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -7100,6 +7181,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -7621,6 +7703,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -8340,6 +8423,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": false,
                             "stretch": false
@@ -8491,6 +8575,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": false,
                             "stretch": false
@@ -8607,6 +8692,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -8643,6 +8729,7 @@
                         "variant": "laughs",
                         "params": [],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": false,
                             "stretch": false
@@ -15524,6 +15611,7 @@
                             }
                         ],
                         "changed": true,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -16239,6 +16327,83 @@
                         "reason": null
                     }
                 }
+            }
+        },
+        "studio.series": {
+            "params": {
+                "from": "science",
+                "title": "Deep sea",
+                "language": "en",
+                "licences": [
+                    "public-domain",
+                    "cc0"
+                ],
+                "madePictures": "never"
+            },
+            "result": {
+                "version": 1,
+                "id": "deep-sea",
+                "title": "Deep sea",
+                "language": "en",
+                "about": "One question that a curious person has about something that everybody has seen. It starts with a fact that sounds wrong. Short sentences, plain words, one idea in each. It says how sure we are. It never says more than its sources do.",
+                "seconds": {
+                    "min": 25,
+                    "max": 50
+                },
+                "look": {
+                    "words": "Strong flat colors, real pictures cut out as stickers, simple figures with faces, movement with weight.",
+                    "pictures": [],
+                    "colors": [
+                        "#38a7f5",
+                        "#20184d",
+                        "#ffffff",
+                        "#ffc93c",
+                        "#ff7fb2"
+                    ],
+                    "captions": "clear"
+                },
+                "cast": [],
+                "voice": {
+                    "accountId": "this-mac",
+                    "provider": "macos",
+                    "model": "system",
+                    "name": "Daniel (English (UK))"
+                },
+                "makers": {
+                    "picture": null,
+                    "motionDraft": null,
+                    "motion": null,
+                    "writer": null,
+                    "judge": null
+                },
+                "rules": {
+                    "claims": "proved",
+                    "sourcesForHook": 2,
+                    "licences": [
+                        "public-domain",
+                        "cc0"
+                    ],
+                    "madePictures": "never"
+                }
+            }
+        },
+        "studio.search": {
+            "params": { "videoId": "cloud", "words": "cloud", "kind": "picture" },
+            "result": {
+                "pictures": [
+                    {
+                        "title": "A cloud",
+                        "author": "alice",
+                        "archive": "Openverse",
+                        "page": "https://example.com/photos/cloud",
+                        "from": "https://example.com/cloud.jpg",
+                        "thumbnail": "https://example.com/cloud-small.jpg",
+                        "licence": "cc-by",
+                        "licenceText": "CC BY 2.0"
+                    }
+                ],
+                "leftOut": 2,
+                "failed": ["NASA did not answer in time."]
             }
         },
         "studio.find": {

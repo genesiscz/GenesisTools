@@ -15,7 +15,7 @@ import { z } from "zod";
 import type { Clip } from "../clip";
 import { readJsonFile, writeJsonFile } from "../json-file";
 import { clipDir, clipsDir, transcriptPathFor } from "../paths";
-import { editKey, PREVIEW_LOOK, upright } from "../preview";
+import { editKey, inItsShape, previewLook } from "../preview";
 import { lengthOf, type PlayedRange } from "./clock";
 import { tell } from "./notices";
 import { joinSegments, patchPlan, type Segment } from "./patch";
@@ -146,7 +146,7 @@ async function render(project: EditProject, movie: string, lengthSec: number, si
             started = Date.now();
             const deadline = AbortSignal.timeout(mostMs);
             const answer = await runFaceProcess(
-                exportArgv(edit, fresh, PREVIEW_LOOK),
+                exportArgv(edit, fresh, previewLook(project)),
                 signal ? AbortSignal.any([signal, deadline]) : deadline
             );
             isLate = deadline.aborted;
@@ -273,7 +273,7 @@ export async function proofOf({
     part?: PlayedRange;
     signal?: AbortSignal;
 }): Promise<Proof> {
-    const project = await upright(edit);
+    const project = await inItsShape(edit);
     const dir = agentDir(clip.id);
     const files = filesOf(clip);
     // Two edits with one key show the same pictures.

@@ -1,4 +1,5 @@
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import type { FactsFile } from "../facts";
 import type { ValuesOf } from "../params";
@@ -63,7 +64,7 @@ const answers = defineFact<{ atSec: number; peakSec: number }>({
                       peakSec: found.atSec,
                       score: 1,
                       sure: 0.8,
-                      say: `the sentence there leads to the reaction at ${found.peakSec.toFixed(1)} s`,
+                      say: `the sentence there leads to the reaction at ${clockAt(found.peakSec)}`,
                       data: found,
                   },
               ]
@@ -109,7 +110,7 @@ export class UnfinishedEnd extends ClipEffect<typeof PARAMS> {
             ? written
             : {
                   ops: [written.op, { op: "cut", from: sec(during.toSec), to: sec(facts.durationSec) }],
-                  does: `End at ${during.toSec.toFixed(1)} s and write "${text}"`,
+                  does: `End at ${clockAt(during.toSec)} and write "${text}"`,
                   note: "You have to publish the second part.",
                   ...during,
                   values: { ...written.values, text, when: during },

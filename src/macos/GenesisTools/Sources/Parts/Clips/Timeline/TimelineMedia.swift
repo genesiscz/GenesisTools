@@ -53,6 +53,7 @@ final class TimelineMediaView: NSView {
     private var cuts: [StripCut] = []
     private var hill: [Double] = []
     private var joins: [ClipsJoin] = []
+    private var order: [String: Int] = [:]
     private var taken: TimelineState.Taken?
     private var hovered: String?
     private var pulled: Pull?
@@ -86,11 +87,11 @@ final class TimelineMediaView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func show(_ media: TimelineMedia?, scale: ClipWindow, picture: CGRect, sound: CGRect, trim: ClosedRange<Double>?, tint: ClipsReason, cuts: [StripCut], hill: [Double],
-              joins: [ClipsJoin] = [], taken: TimelineState.Taken? = nil, hovered: String? = nil, pulled: Pull? = nil, playhead: Double) {
+              joins: [ClipsJoin] = [], order: [String: Int] = [:], taken: TimelineState.Taken? = nil, hovered: String? = nil, pulled: Pull? = nil, playhead: Double) {
         isHidden = media == nil || picture.height <= 0
         mask.frame = CGRect(x: 0, y: 0, width: max(0, scale.x(playhead)), height: bounds.height)
         if tint != self.tint || cuts != self.cuts || hill != self.hill { (self.tint, self.cuts, self.hill, version) = (tint, cuts, hill, -1) }
-        if joins != self.joins || taken != self.taken || hovered != self.hovered || pulled != self.pulled { (self.joins, self.taken, self.hovered, self.pulled, version) = (joins, taken, hovered, pulled, -1) }
+        if joins != self.joins || order != self.order || taken != self.taken || hovered != self.hovered || pulled != self.pulled { (self.joins, self.order, self.taken, self.hovered, self.pulled, version) = (joins, order, taken, hovered, pulled, -1) }
         let next = media?.version ?? 0
         guard self.media !== media || version != next || self.scale != scale || self.picture != picture || self.sound != sound || self.trim != trim else { return }
         (self.media, version, self.scale, self.picture, self.sound, self.trim) = (media, next, scale, picture, sound, trim)
@@ -161,6 +162,18 @@ final class TimelineMediaView: NSView {
         }
         dim(context, [picture, sound].filter { $0.height > 0 })
         for join in joins { draw(join, context) }
+        for stretch in stretches(media.seconds) { if let place = stretch.piece.flatMap({ order[$0] }) { draw(place, in: stretch.frame, context) } }
+    }
+
+    /// The timeline has the pieces as the recording does. Where they play in another order, each one says its place.
+    private func draw(_ place: Int, in frame: CGRect, _ context: CGContext) {
+        let text = NSAttributedString(string: "\(place)", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold), .foregroundColor: TimelineSkin.color(.window)])
+        let size = text.size(), box = CGRect(x: frame.minX + 6, y: frame.minY + 6, width: max(18, size.width + 10), height: 18)
+        guard box.maxX < frame.maxX - 2 else { return }
+        context.addPath(CGPath(roundedRect: box, cornerWidth: 9, cornerHeight: 9, transform: nil))
+        context.setFillColor(TimelineSkin.color(.text).cgColor)
+        context.fillPath()
+        text.draw(at: CGPoint(x: box.midX - size.width / 2, y: box.midY - size.height / 2))
     }
 
     /// The grip between two pieces. While a hand pulls one side, the seconds that go are pale and the ones that come back

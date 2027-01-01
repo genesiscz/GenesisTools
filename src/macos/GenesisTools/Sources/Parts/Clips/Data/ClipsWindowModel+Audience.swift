@@ -173,7 +173,7 @@ extension ClipsWindowModel {
             if step.hides.contains(word.id) { shown.audience?.words[index].hidden = true } else if step.shows.contains(word.id) { shown.audience?.words[index].hidden = false }
         }
         clip = .loaded(shown)
-        change("For: \(step.title)") { [backend] clip in
+        change("Who May Watch: \(step.title)") { [backend] clip in
             try await backend.call(ClipsAPI.SetLook.self, .init(clipId: clip, look: ["audience": .text(id)]))
         }
     }
