@@ -301,6 +301,9 @@ describe("the clips service on its socket: the subjects that stand alone", () =>
             expect((await call("studio.voices", { language: "de" })).voices).toEqual([]);
             const found = await call("studio.search", { videoId, words: "cloud" });
             expect(found).toEqual({ pictures: [], leftOut: 5, failed: [] });
+            const kind = await call("studio.series", { from: "science", title: "Deep sea", madePictures: "never" });
+            expect([kind.id, kind.rules.madePictures]).toEqual(["deep-sea", "never"]);
+            expect((await call("studio.series", { id: "deep-sea", title: "Hlubiny" })).title).toBe("Hlubiny");
             const loading = { ...supertonic, confirmed: true };
             await expect(call("studio.loadVoice", supertonic)).rejects.toThrow("different versions");
             await expect(call("studio.loadVoice", { ...loading, model: "another" })).rejects.toThrow("No voice needs");

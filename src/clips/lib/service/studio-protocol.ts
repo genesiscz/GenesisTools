@@ -38,6 +38,31 @@ export const studioMethods = [
         effect: "read",
     }),
     defineMethod({
+        name: "studio.series",
+        params: z
+            .object({
+                id: id.optional(),
+                from: id.optional(),
+                title: z.string().min(1).optional(),
+                language: id.optional(),
+                voice: id.optional(),
+                look: z
+                    .object({
+                        words: z.string().optional(),
+                        colors: z.array(z.string()).min(2).max(5).optional(),
+                        captions: z.string().nullable().optional(),
+                    })
+                    .strict()
+                    .optional(),
+                licences: z.array(z.string()).min(1).optional(),
+                madePictures: z.enum(["allowed", "never"]).optional(),
+            })
+            .strict(),
+        result: seriesSchema,
+        doc: "Makes a kind of video from another one (from and title), or changes one (id): title, language, voice, look, the allowed licences and whether pictures may be made. No video changes: each holds its own copy.",
+        effect: "reversible",
+    }),
+    defineMethod({
         name: "studio.new",
         params: z
             .object({

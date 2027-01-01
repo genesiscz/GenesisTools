@@ -190,6 +190,7 @@ struct StudioSheetView: View {
             case .find(let finder): PictureSheet(model: model, finder: finder)
             case .make(let order): MakeSheet(model: model, order: order)
             case .takes(let scene): TakesSheet(model: model, scene: scene)
+            case .kind(let draft): KindSheet(model: model, draft: draft)
             }
         }
         .environment(\.clipsSkin, skin)

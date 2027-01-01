@@ -19,6 +19,7 @@ import { endGoneOrders, GONE, isWanted, placeOf } from "../studio/orders";
 import { needRow, studioDetail } from "../studio/overview";
 import { acceptExtras, giveVerdict, pickTake, type ScriptChange, setScript } from "../studio/script";
 import { searchPictures } from "../studio/search";
+import { type SeriesChange, setSeries } from "../studio/series";
 import { addFact, addSource, type LoadPage, loadPage } from "../studio/sources";
 import { stillOfShot } from "../studio/stills";
 import { listSeries, listVideos, newVideo, readVideo } from "../studio/store";
@@ -246,6 +247,7 @@ export function studioHandlers({
                 values: z.toJSONSchema(values, { io: "input" }),
             })),
         }),
+        "studio.series": (params: SeriesChange) => answered(() => setSeries(params)),
         "studio.new": ({
             series = "science",
             ...wanted

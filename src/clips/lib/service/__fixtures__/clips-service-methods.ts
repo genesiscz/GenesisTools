@@ -184,6 +184,7 @@ export const ONLY_STUDIO_METHODS = [
     "studio.new",
     "studio.pick",
     "studio.search",
+    "studio.series",
     "studio.set",
     "studio.source",
     "studio.still",

@@ -18,6 +18,9 @@ struct ClipsStudioList: Decodable, Equatable {
         let title: String
         let language: String
         let voice: ClipsStudio.Voice
+        struct Look: Decodable, Equatable { let words: String }
+        var look: Look? = nil
+        var rules: ClipsStudio.Series.Rules? = nil
     }
 
     let videos: [Row]
@@ -286,9 +289,26 @@ extension ClipsAPI {
         typealias Result = ClipsStudioList
     }
 
+    /// Makes a kind of video from another one, or changes one.
+    enum StudioSeries: ClipsMethod {
+        static let name = "studio.series"
+        struct Params: Encodable {
+            struct Look: Encodable { let words: String }
+            var id: String?
+            var from: String?
+            var title: String?
+            var language: String?
+            var voice: String?
+            var look: Look?
+            var licences: [String]?
+            var madePictures: String?
+        }
+        typealias Result = ClipsStudioList.Series
+    }
+
     enum StudioNew: ClipsMethod {
         static let name = "studio.new"
-        struct Params: Encodable { let question: String; var language: String?; var voice: String?; var id: String? }
+        struct Params: Encodable { let question: String; var series: String?; var language: String?; var voice: String?; var id: String? }
         typealias Result = ClipsStudio
     }
 

@@ -691,6 +691,24 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertNil((backend.scenes[0]["picked"] as? [String: Any])?["voice"])
     }
 
+    func testAKindOfVideoSendsOnlyWhatWasChanged() {
+        let base = ClipsStudioList.Series(id: "science", title: "Science", language: "en", voice: .init(accountId: "this-mac", provider: "macos", model: "system", name: "Daniel"))
+        let new = KindDraft(base: base, isNew: true)
+        XCTAssertEqual(new.problem, "Give it a name.")
+        new.title = "Deep sea"
+        new.madePictures = false
+        XCTAssertNil(new.problem)
+        XCTAssertEqual([new.params.from, new.params.title, new.params.madePictures], ["science", "Deep sea", "never"])
+        XCTAssertNil(new.params.id)
+        XCTAssertNil(new.params.language)
+        XCTAssertNil(new.params.voice)
+        let change = KindDraft(base: base, isNew: false)
+        XCTAssertEqual(change.params.id, "science")
+        XCTAssertNil(change.params.from)
+        change.licences = []
+        XCTAssertEqual(change.problem, "Take at least one licence.")
+    }
+
     // MARK: Making
 
     private func job(_ id: String, _ kind: String, _ state: String, _ message: String? = nil) throws -> ClipsJob {

@@ -9,12 +9,14 @@ extension StudioModel {
         case find(PictureFinder)
         case make(PictureOrder)
         case takes(scene: String)
+        case kind(KindDraft)
 
         var id: String {
             switch self {
             case .find(let finder): "find \(finder.scene)"
             case .make(let order): "make \(order.scene)"
             case .takes(let scene): "takes \(scene)"
+            case .kind(let draft): "kind \(draft.base.id) \(draft.isNew)"
             }
         }
     }

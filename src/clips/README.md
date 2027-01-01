@@ -262,6 +262,8 @@ tools clips studio new "Why does a cloud not fall?" --language cs   # a question
 tools clips studio source <video> <url>                             # keeps the words of the page
 tools clips studio fact <video> --help                              # a fact with its quote, word for word
 tools clips studio search <video> "coral reef"                     # free archives, only licences the series takes
+tools clips studio series new "Deep sea" --made-pictures never     # another kind of video, from science
+tools clips studio series set deep-sea --language cs --voice Zuzana # no video that exists changes
 tools clips studio set <video> --revision 3 --file script.json      # sentences, claims, shots, music
 tools clips studio check <video> --ask                              # you say yes to each sentence beside its quote
 tools clips studio make <video> && tools clips studio build <video> # the voice of this Mac, then a normal clip

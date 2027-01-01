@@ -41,6 +41,8 @@ const CONFIRMED_BY_PERSON: Partial<Record<ClipsMethod, (params: Record<string, u
     "studio.yes": () => true,
     // Some hundred megabytes on his disk and his network.
     "studio.loadVoice": (params) => params.confirmed === true,
+    // What a channel may show is a rule of the person.
+    "studio.series": (params) => params.licences !== undefined || params.madePictures !== undefined,
     "studio.verdict": () => true,
     "studio.accept": () => true,
     // Who does a kind of work when that costs something, and how much the app may spend.

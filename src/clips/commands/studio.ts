@@ -20,6 +20,7 @@ import { makeAgain, makeParts } from "../lib/studio/make";
 import { type Need, UNTIL, type Until } from "../lib/studio/needs";
 import { newRecordings, pickTake, type ScriptChange, setScript } from "../lib/studio/script";
 import { searchPictures } from "../lib/studio/search";
+import { type SeriesChange, setSeries } from "../lib/studio/series";
 import { addFact, addSource } from "../lib/studio/sources";
 import { stillOfShot } from "../lib/studio/stills";
 import { listSeries, listVideos, newVideo, readVideo } from "../lib/studio/store";
@@ -109,7 +110,7 @@ function registerScript(studio: Command): void {
             );
         });
 
-    studio
+    const kinds = studio
         .command("series")
         .description("the kinds of videos, and the drawings that a shot can name")
         .option("--json", "print as JSON")
@@ -128,6 +129,49 @@ function registerScript(studio: Command): void {
             ];
             show(flags, { series, drawings }, lines.join("\n"));
         });
+
+    const changes: Array<[string, string]> = [
+        ["--language <code>", "the language of its videos, as cs"],
+        ["--voice <name>", "a voice of the series' maker, or one that you learned"],
+        ["--look <words>", "how its made pictures look"],
+        ["--licences <list>", "the licences that it takes, with commas: public-domain,cc0,cc-by,own"],
+        ["--made-pictures <rule>", "allowed or never: may a service make pictures for it"],
+    ];
+    const saveKind = async (change: SeriesChange, command: Command) => {
+        const { json, look, licences, madePictures, ...flags } = command.optsWithGlobals();
+
+        if (madePictures !== undefined && madePictures !== "allowed" && madePictures !== "never") {
+            throw new Error("--made-pictures is allowed or never");
+        }
+
+        const series = await setSeries({
+            ...flags,
+            ...change,
+            ...(look ? { look: { words: look } } : {}),
+            ...(licences ? { licences: String(licences).split(",") } : {}),
+            ...(madePictures ? { madePictures } : {}),
+        });
+        show({ json }, series, `${series.id}  ${series.title} (${series.language}, voice ${series.voice.name})`);
+    };
+    const made = kinds
+        .command("new <title>")
+        .description("a new kind of video, made from another one")
+        .option("--from <id>", "the kind that it begins as", "science")
+        .option("--id <id>", "its name; else made from the title")
+        .action((title: string, _flags: unknown, command: Command) => saveKind({ title }, command));
+    const changed = kinds
+        .command("set <id>")
+        .description("change a kind of video; no video that exists changes")
+        .option("--title <title>", "its new title")
+        .action((id: string, _flags: unknown, command: Command) => saveKind({ id }, command));
+
+    for (const command of [made, changed]) {
+        for (const [flag, words] of changes) {
+            command.option(flag, words);
+        }
+
+        command.option("--json", "print as JSON");
+    }
 
     studio
         .command("new <question>")

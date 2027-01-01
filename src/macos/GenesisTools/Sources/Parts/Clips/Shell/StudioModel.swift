@@ -53,6 +53,8 @@ final class StudioModel {
     /// The question that is typed for a new video, and its language.
     var wish = ""
     var wishLanguage: String { didSet { defaults.set(wishLanguage, forKey: Self.languageKey) } }
+    /// The kind that a new video is made from (StudioModel+Kinds).
+    var wishSeries: String { didSet { defaults.set(wishSeries, forKey: Self.seriesKey) } }
     /// The picture of each video in the list.
     private(set) var covers: [String: String] = [:]
     /// Why a page or a quote was not taken, beside its fields.
@@ -114,6 +116,7 @@ final class StudioModel {
     @ObservationIgnored private var proven: Set<String> = []
     private static let changedKey = "clips.studio.changed"
     private static let languageKey = "clips.studio.language"
+    private static let seriesKey = "clips.studio.series"
 
     init(backend: ClipsBackend, player: ClipsPlayer, defaults: UserDefaults, voices: StudioVoices) {
         self.backend = backend
@@ -122,6 +125,7 @@ final class StudioModel {
         self.voices = voices
         preview = ClipPreview(backend: backend, player: player, defaults: defaults)
         wishLanguage = defaults.string(forKey: Self.languageKey) ?? "en"
+        wishSeries = defaults.string(forKey: Self.seriesKey) ?? "science"
         changed = defaults.dictionary(forKey: Self.changedKey) as? [String: String] ?? [:]
     }
 
@@ -248,7 +252,7 @@ final class StudioModel {
             do {
                 let span = HubPerf.begin("clips.studio.new", language, awaits: true)
                 defer { span.end() }
-                let made = try await backend.call(ClipsAPI.StudioNew.self, .init(question: words, language: language, voice: voice))
+                let made = try await backend.call(ClipsAPI.StudioNew.self, .init(question: words, series: wishedKind?.id, language: language, voice: voice))
                 close()
                 openId = made.video.id
                 chosenVideo = made.video.id

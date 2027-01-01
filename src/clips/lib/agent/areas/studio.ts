@@ -13,6 +13,7 @@ import { needRow, studioDetail } from "../../studio/overview";
 import { sceneGuide } from "../../studio/scenes/guide";
 import { pickTake, type ScriptChange, setScript } from "../../studio/script";
 import { searchPictures } from "../../studio/search";
+import { type SeriesChange, setSeries } from "../../studio/series";
 import { addFact, addSource } from "../../studio/sources";
 import { stillOfShot } from "../../studio/stills";
 import { listSeries, listVideos, newVideo, readVideo, studioDir } from "../../studio/store";
@@ -209,6 +210,15 @@ export const studioArea: AgentArea = {
             effect: "reversible",
         }),
         defineMethod({
+            name: "series",
+            params: z.object({ change: z.record(z.string(), z.unknown()) }).strict(),
+            positional: ["change"],
+            result: z.unknown(),
+            resultName: "{ id, title, language, voice }",
+            doc: 'Makes a kind of video from another one, series({ from: "science", title: "Deep sea" }), or changes one by its id: title, language, voice, look. Licences and the rule of made pictures are for a person.',
+            effect: "reversible",
+        }),
+        defineMethod({
             name: "set",
             params: z.object({ video, revision: z.number().int(), change: z.record(z.string(), z.unknown()) }).strict(),
             positional: ["video", "revision", "change"],
@@ -379,6 +389,7 @@ export const studioArea: AgentArea = {
         },
         search: (name: string, words: string) =>
             searchPictures({ words, licences: readVideo(name).series.rules.licences, signal: within(LOAD_MS) }),
+        series: (change: Omit<SeriesChange, "licences" | "madePictures">) => setSeries(change),
         set: async (name: string, revision: number, change: ScriptChange) =>
             stateOf(await setScript({ videoId: name, revision, change })),
         look: (name: string, options: Parameters<typeof lookAt>[1] = {}) => lookAt(name, options, eyes),

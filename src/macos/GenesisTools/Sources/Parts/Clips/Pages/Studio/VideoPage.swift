@@ -24,7 +24,6 @@ struct VideoPage: View {
         }
         .padding(.horizontal, ClipsMeasure.edge)
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .sheet(item: Binding(get: { model.sheet }, set: { if $0 == nil { model.closeSheet() } else { model.sheet = $0 } })) { StudioSheetView(model: model, sheet: $0) }
     }
 
     /// A long question has smaller letters, so that all of it stands there.
