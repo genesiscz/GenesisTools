@@ -39,7 +39,7 @@ struct TakesSheet: View {
                 HStack(spacing: 12) {
                     if isVoice {
                         Button { model.playTake(take.path) } label: { Image(systemName: "play.fill") }
-                            .buttonStyle(.clipsKey()).fixedSize().accessibilityLabel("Hear take \(take.take + 1)")
+                            .buttonStyle(.clipsKey()).fixedSize().instantTooltip("Hear take \(take.take + 1)").accessibilityLabel("Hear take \(take.take + 1)")
                     } else {
                         SmallPicture(address: take.path, isMoving: need.isMotion)
                             .frame(width: 60, height: 96).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
