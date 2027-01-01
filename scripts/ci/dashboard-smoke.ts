@@ -88,6 +88,7 @@ export const SMOKE_DASHBOARDS: SmokeDashboard[] = [
             "src/ms-teams/lib/",
             "src/question/",
             "src/scripts/lib/",
+            "src/telegram/lib/",
             "src/todo/",
         ],
     },

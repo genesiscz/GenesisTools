@@ -5,6 +5,7 @@ import { isOneToOneId, TeamsCache } from "@app/ms-teams/lib/store";
 import type { ConversationRow, MessageRow } from "@app/ms-teams/lib/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
+import { uniqueNames } from "../chats";
 
 /** A chat is offered by its name while somebody wrote in it so lately. */
 const OFFERED_DAYS = 60;
@@ -51,29 +52,16 @@ function mentions(json: string, mri: string | null): boolean {
     return mri !== null && parsed.success && parsed.data.some(({ id }) => id === mri);
 }
 
-/**
- * The name that Teams shows. Two chats with one name would let a yes for the one open the other, so both then carry the
- * end of their id, and a chat that was named without it is not read until the owner names it again.
- */
+/** The name that Teams shows, made unique, because the owner names a chat by it. */
 export function namedChats(rows: readonly ConversationRow[]): TeamsChat[] {
-    const shown = ({ topic, title }: ConversationRow) => (topic || title).replace(/\s+/g, " ").trim();
-    const times = new Map<string, number>();
-
-    for (const row of rows) {
-        times.set(shown(row), (times.get(shown(row)) ?? 0) + 1);
-    }
-
-    return rows.map((row) => {
-        const name = shown(row);
-        const tail = new Bun.CryptoHasher("sha256").update(row.id).digest("hex").slice(0, 6);
-        return {
-            id: row.id,
-            name: name !== "" && times.get(name) === 1 ? name : `${name || "A chat"} (${tail})`,
-            direct: isOneToOneId(row.id, row.title),
-            people: row.memberCount,
-            linkable: row.type === "chat" || row.type === "meeting",
-        };
-    });
+    const names = uniqueNames(rows, ({ topic, title }) => topic || title);
+    return rows.map((row, index) => ({
+        id: row.id,
+        name: names[index] ?? row.id,
+        direct: isOneToOneId(row.id, row.title),
+        people: row.memberCount,
+        linkable: row.type === "chat" || row.type === "meeting",
+    }));
 }
 
 /** null: there is no copy yet. */

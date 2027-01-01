@@ -1,0 +1,231 @@
+/**
+ * What the chat integrations share: who speaks to whom, the lines before and after, the question to the model and the
+ * page of one read. Each one brings a reader of its own copy on this Mac. A message has no field for a task, so each line
+ * of a named chat is a "maybe" for the model.
+ */
+import type { Finding, ReadContext, ReadPage, Thing } from "@genesiscz/utils/work/integrations/types";
+
+/** A pasted log is no ask, and its first words say what it is. */
+const TEXT_MAX = 1_500;
+/** So many messages stand beside the first and the last line of a chat in a page. */
+const BESIDE = 3;
+
+export const CHAT_TASK = `Each row is a chat message, and "place" is its chat.
+mine is true when somebody asks the owner to do a thing, or the owner promises to do a thing, and it is still to do.
+mine is false for thanks, news, small talk, a wish, a question that needs only an answer in the chat, a thing that only made sense at that moment ("call me now"), a task of another person, a request to a group that does not name the owner, and a thing that a later message shows as done or as not needed. When in doubt, mine is false.`;
+
+export interface ChatPlace {
+    id: string;
+    /** Unique among the chats of this Mac: the owner names a chat by it. */
+    name: string;
+    /** One other person and nobody else. */
+    direct: boolean;
+    /** null: the copy does not say how many are in it. */
+    people: number | null;
+}
+
+export interface ChatLine<C extends ChatPlace = ChatPlace> {
+    row: number;
+    id: string;
+    chat: C;
+    /** null: the copy kept no name. */
+    who: string | null;
+    mine: boolean;
+    mentionsMe: boolean;
+    /** null: the text was not opened, because no model reads it. */
+    text: string | null;
+    at: string;
+}
+
+export interface ChatReader<C extends ChatPlace = ChatPlace> {
+    /** The name of the owner. */
+    me: string | null;
+    lastRow: number;
+    /**
+     * What stands at a row. A copy that was made again or restored can give a row to another message, and then the saved
+     * row is no position. Absent: the rows of this copy are never given twice.
+     */
+    markAt?(row: number): string | null;
+    /** The chats somebody wrote in lately. A copy that is synced per chat keeps the ones in `keep` too. No message is opened. */
+    chats(keep?: ReadonlySet<string>): C[];
+    /** In the order of the rows. `opens` false: the text stays closed and each line has null. */
+    lines(ask: { chats: readonly C[]; row: number; from: Date; limit: number; opens: boolean }): ChatLine<C>[];
+    beside(line: ChatLine<C>, side: "before" | "after", limit: number): ChatLine<C>[];
+    close(): void;
+}
+
+export interface ChatCursor {
+    row: number;
+    mark?: string;
+}
+
+export type ChatRaw<C extends ChatPlace = ChatPlace> = ChatLine<C> & {
+    me: string | null;
+    before?: string;
+    after?: string;
+};
+
+/**
+ * Two chats with one name would let a yes for the one open the other, so both then carry the end of their id, and a chat
+ * that was named without it is not read until the owner names it again.
+ */
+export function uniqueNames<T extends { id: string }>(chats: readonly T[], shown: (chat: T) => string): string[] {
+    const names = chats.map((chat) => shown(chat).replace(/\s+/g, " ").trim());
+    const times = new Map<string, number>();
+
+    for (const name of names) {
+        times.set(name, (times.get(name) ?? 0) + 1);
+    }
+
+    return chats.map(({ id }, index) => {
+        const name = names[index] ?? "";
+
+        if (name !== "" && times.get(name) === 1) {
+            return name;
+        }
+
+        const tail = new Bun.CryptoHasher("sha256").update(id).digest("hex").slice(0, 6);
+        return `${name || "A chat"} (${tail})`;
+    });
+}
+
+const clip = (text: string) => (text.length <= TEXT_MAX ? text : `${text.slice(0, TEXT_MAX - 1)}…`);
+
+/** "Petr to the owner: …", so the model knows whom "you" means. */
+export function spoken({ who, mine, mentionsMe, chat, text }: ChatLine, me: string | null): string {
+    const owner = me === null ? "the owner" : `the owner ${me}`;
+    const from = mine ? owner : (who ?? "somebody");
+    const group = chat.people === null ? "a group" : `a group of ${chat.people}`;
+    const to = chat.direct
+        ? mine
+            ? chat.name
+            : owner
+        : mine
+          ? group
+          : `${group} with ${owner}${mentionsMe ? " (it mentions the owner)" : ""}`;
+    return clip(`${from} to ${to}: ${text ?? ""}`);
+}
+
+export function chatFindings<C extends ChatPlace>(
+    raw: ChatRaw<C> | null,
+    rules: {
+        /** In a group, only the lines that mention the owner go to the model. */
+        toMeOnly?: boolean;
+        /** False for a personal chat: no words of it stand in an item. */
+        quotes: boolean;
+        link(line: ChatLine<C>): string | null;
+        /** The source's own id of the message. Default: chat and message. */
+        idOf?(line: ChatLine<C>): string;
+    }
+): Finding<never>[] {
+    // An empty text is a picture or a file with no words; null is a line that nobody opened.
+    if (raw === null || raw.text === "") {
+        return [];
+    }
+
+    const { chat, who, mine, mentionsMe, text, at, me, before, after } = raw;
+    const id = rules.idOf?.(raw) ?? `${chat.id}/${raw.id}`;
+
+    if (rules.toMeOnly && !chat.direct && !mentionsMe) {
+        return [{ kind: "withheld", id, why: "another-person" }];
+    }
+
+    const name = who ?? (mine ? me : null);
+    return [
+        {
+            kind: "maybe",
+            id,
+            text: text === null ? "" : spoken(raw, me),
+            ...(rules.quotes ? {} : { title: `Message in ${chat.name}` }),
+            ...(before !== undefined ? { before } : {}),
+            ...(after !== undefined ? { after } : {}),
+            said: {
+                who: name === null ? null : { name, self: mine },
+                place: chat.name,
+                quote: rules.quotes ? text : null,
+                link: rules.link(raw),
+                remote: null,
+                at,
+            },
+        },
+    ];
+}
+
+/** The first line of a chat gets what stood before it, and the last one what came after it. */
+function withContext<C extends ChatPlace>(chats: ChatReader<C>, lines: readonly ChatLine<C>[]): ChatRaw<C>[] {
+    const byChat = Map.groupBy(lines, ({ chat }) => chat.id);
+    const words = (line: ChatLine<C> | undefined, side: "before" | "after") => {
+        const beside = line === undefined || line.text === null ? [] : chats.beside(line, side, BESIDE);
+        return beside.map((one) => spoken(one, chats.me)).join("\n");
+    };
+    const context = new Map<ChatLine<C>, Pick<ChatRaw<C>, "before" | "after">>();
+
+    for (const ofChat of byChat.values()) {
+        const sorted = ofChat.toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
+        const [first, last] = [sorted[0], sorted.at(-1)];
+        const [before, after] = [words(first, "before"), words(last, "after")];
+
+        if (first !== undefined && before !== "") {
+            context.set(first, { before });
+        }
+
+        if (last !== undefined && after !== "") {
+            context.set(last, { ...context.get(last), after });
+        }
+    }
+
+    return lines.map((line) => ({ ...line, me: chats.me, ...context.get(line) }));
+}
+
+/**
+ * One read. Each chat that nobody named is one thing with its name only, so the owner can pick it. With no model
+ * (`model` "none") a personal source opens no text and keeps its position, so the lines wait for a reader.
+ */
+export function chatPage<C extends ChatPlace>(
+    chats: ChatReader<C>,
+    ask: {
+        cursor: ChatCursor | null;
+        from: Date;
+        named: ReadonlySet<string>;
+        limit: number;
+        personal: boolean;
+        model: ReadContext<unknown, unknown>["model"];
+    }
+): ReadPage<ChatCursor, ChatRaw<C> | null> {
+    const { cursor, from, named, limit, personal, model } = ask;
+    const markAt = (row: number) => chats.markAt?.(row) ?? null;
+    const position = (row: number): ChatCursor => {
+        const mark = markAt(row);
+        return mark === null ? { row } : { row, mark };
+    };
+    // A copy that was made anew counts its rows from the start again. A row that now holds another message says the same.
+    const other = (saved: ChatCursor) => {
+        const now = markAt(saved.row);
+        return saved.mark !== undefined && now !== null && now !== saved.mark;
+    };
+    const row = cursor !== null && cursor.row <= chats.lastRow && !other(cursor) ? cursor.row : 0;
+    const all = chats.chats(named);
+    const offered: Thing<ChatCursor, null>[] = all
+        .filter(({ name }) => !named.has(name))
+        .map(({ id, name }) => ({ id, after: position(row), scope: name, at: from.toISOString(), raw: null }));
+    const opens = !personal || model === "reads";
+    const lines = chats.lines({ chats: all.filter(({ name }) => named.has(name)), row, from, limit, opens });
+    const read = withContext(chats, lines).map((raw) => ({
+        id: `${raw.chat.id}/${raw.id}`,
+        after: position(raw.row),
+        scope: raw.chat.name,
+        at: raw.at,
+        raw,
+    }));
+    const waits = personal && model === "none";
+    const more = !waits && lines.length === limit;
+    const last = lines.at(-1)?.row ?? row;
+
+    return {
+        kind: "page",
+        things: [...offered, ...read],
+        unreadable: [],
+        end: waits ? null : position(more ? last : Math.max(last, chats.lastRow)),
+        more,
+    };
+}
