@@ -48,6 +48,8 @@ export const replyResultSchema = z.object({
     dryRun: z.boolean(),
     /** What goes out, word for word. */
     text: z.string(),
+    /** Where it goes. */
+    place: z.string(),
     /** null: a dry run. */
     out: outboxRowSchema.nullable(),
 });

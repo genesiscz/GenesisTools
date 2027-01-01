@@ -1,6 +1,7 @@
 /** The integrations of this Mac, as the store reaches them: the table, the owner's file and the daemon task. */
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { isTaskRegistered, registerTask, unregisterTask } from "@genesiscz/utils/daemon/register";
+import { hostEffectRefusal } from "@genesiscz/utils/test-process";
 import type { IntegrationPort } from "@genesiscz/utils/work/integrations/doors";
 import { INTAKE_TICK_MINUTES } from "@genesiscz/utils/work/integrations/run";
 import { integrationsDocument } from "@genesiscz/utils/work/integrations/settings";
@@ -22,7 +23,8 @@ const TASK: TriggerTask = {
 export function integrationPort(): IntegrationPort {
     return {
         table: () => Object.values(INTEGRATIONS),
-        person: () => outboxPerson(),
+        // Without a person nothing goes out. A test that took the sandbox home away must not reach a real page.
+        person: () => (hostEffectRefusal("A text to an outside page", "") === null ? outboxPerson() : null),
         document: () => integrationsDocument(),
         isLocal(project) {
             const loaded = loadStores();

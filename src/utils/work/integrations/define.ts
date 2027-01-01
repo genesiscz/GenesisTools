@@ -63,8 +63,14 @@ export function defineIntegration<
                 id,
                 {
                     ...action,
-                    run: (approved, { settings, signal }) =>
-                        action.run(approved, { settings: spec.settings.parse(settings), signal }),
+                    async run(approved, { settings, signal }) {
+                        const parsed = spec.settings.safeParse(settings);
+
+                        // Nothing has left this Mac yet, so this is a known "not sent" and the text can be sent again.
+                        return parsed.success
+                            ? action.run(approved, { settings: parsed.data, signal })
+                            : { ok: false, error: `The settings do not parse: ${z.prettifyError(parsed.error)}` };
+                    },
                 } satisfies AnyOutsideAction,
             ])
         ),

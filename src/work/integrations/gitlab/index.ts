@@ -2,7 +2,7 @@
 import { type GitLabApi, hostnameOf, projectBase, restWrite } from "@genesiscz/utils/gitlab/client";
 import { HttpError } from "@genesiscz/utils/gitlab/http";
 import { assignedCursor, assignedPage, findAssigned, noAnswer } from "@genesiscz/utils/work/integrations/assigned";
-import { commentAction, NotSent, type OutsideComment } from "@genesiscz/utils/work/integrations/comment";
+import { beforeSend, commentAction, NotSent, type OutsideComment } from "@genesiscz/utils/work/integrations/comment";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
@@ -39,10 +39,11 @@ async function postComment({ page, text }: OutsideComment, connect: typeof ownAp
     }
 
     const [, host, project, kind, iid] = at;
-    const api = await connect(host).catch((error: unknown) => {
-        throw new NotSent(error instanceof Error ? error.message.split("\n")[0] : String(error));
+    const { api, path } = await beforeSend(async () => {
+        const api = await connect(host);
+        const base = projectBase({ ...api, project: decodeURIComponent(project) });
+        return { api, path: `${base}/${kind.toLowerCase()}/${iid}/notes` };
     });
-    const path = `${projectBase({ ...api, project: decodeURIComponent(project) })}/${kind.toLowerCase()}/${iid}/notes`;
     const note = await restWrite<{ id: number }>(api, { method: "POST", path, body: { body: text } });
     return `${page.replace(/[?#].*$/, "")}#note_${note.id}`;
 }

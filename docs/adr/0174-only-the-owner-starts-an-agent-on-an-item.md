@@ -20,7 +20,8 @@ session costs budget of a paid account, and an item can hold words that somebody
 4. **The accounts and their order come from the hub's launcher**, which the phone uses too. It reads the saved usage and
    fetches nothing.
 5. **A second start needs a word.** Within ten minutes, or while somebody works on the item, the call is refused until it
-   says `--again`. The row of a start is written before the agent runs, so two clicks start one.
+   says `--again`. The look and the row of a start are one write, before the agent runs, so two clicks start one. A start
+   whose launcher ran and ended with an error counts, because its session may run.
 6. **The starts are run state, not journal.** A sync carries the journal of an item to a team's tracker, and which paid
    account worked on it stays on this Mac.
 

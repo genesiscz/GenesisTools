@@ -1,16 +1,20 @@
 /** The comment that goes out to GitHub, GitLab and Azure DevOps, each over a fake server, and the owner's yes before it. */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { AzAuthError } from "@app/azure-devops/cli.utils";
+import { env } from "@genesiscz/utils/env";
 import { createRequestJournal } from "@genesiscz/utils/genesis-tools/areas/person/journal";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import type { Integration } from "@genesiscz/utils/work/integrations/types";
 import { Octokit } from "octokit";
+import { agentPort } from "../agents/port";
 import { azureDevopsIntegration } from "./azure-devops";
 import { githubIntegration } from "./github";
 import { gitlabIntegration } from "./gitlab";
 import { outboxPerson } from "./person";
+import { integrationPort } from "./port";
 
 const text = "Hotovo.\n\n`npm test` passes.";
 const send = ({ actions }: Integration, page: string, settings: Record<string, unknown> = {}) =>
@@ -133,6 +137,55 @@ describe("azure devops", () => {
         });
         await expect(send(azure(new Error("lost")), page, settings)).rejects.toThrow("lost");
         expect(sent).toHaveLength(1);
+    });
+
+    test.each([
+        ["a config file that does not parse", "{ not json"],
+        ["a config file with no organization", "{}"],
+    ])("%s sends nothing, and says so", async (_name, content) => {
+        const broken = join(makeTempDir("ado-broken"), "config.json");
+        await Bun.write(broken, content);
+        expect(await send(azure(), page, { config: broken })).toMatchObject({ ok: false });
+    });
+});
+
+describe("a step before the request", () => {
+    test("a sign-in that fails, and a link that does not decode, send nothing", async () => {
+        const github = githubIntegration(undefined, undefined, () => Promise.reject(new Error("no gh sign-in")));
+        expect(await send(github, "https://github.com/acme/web/pull/12")).toEqual({
+            ok: false,
+            error: "no gh sign-in",
+        });
+        const gitlab = gitlabIntegration(async () => ({ host: server.url.origin, token: "made-up" }));
+        expect(await send(gitlab, "https://git.example.com/shop/%E0%A4/-/issues/3")).toMatchObject({ ok: false });
+        expect(calls).toEqual([]);
+    });
+});
+
+describe("a test process that took its sandbox home away", () => {
+    test("starts no agent and reaches nobody outside", async () => {
+        let starts = 0;
+        const agents = agentPort({
+            load: async () => ({
+                launchOptions: () => Promise.reject(new Error("not used")),
+                async startAgent() {
+                    starts++;
+                    return { started: true, name: "a", workspace: null, cwd: null, error: null };
+                },
+            }),
+        });
+
+        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: undefined }, async () => {
+            const ask = { agent: "codex", account: "work", folder: "App", name: "n", prompt: "p" };
+            expect(await agents.start(ask)).toMatchObject({ launched: false });
+            expect(integrationPort().person()).toBeNull();
+        });
+        expect(starts).toBe(0);
+    });
+
+    test("the checkout of a project is looked for in the home of the test", async () => {
+        mkdirSync(join(env.paths.getHome(), "Tresors", "Projects", "acme-comments", ".git"), { recursive: true });
+        expect(await agentPort().folder({ project: "acme-comments", madeIn: null })).toBe("acme-comments");
     });
 });
 

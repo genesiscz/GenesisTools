@@ -19031,6 +19031,7 @@
         "data": {
           "dryRun": true,
           "text": "fixture",
+          "place": "fixture",
           "out": {
             "id": "fixture",
             "integration": "fixture",
@@ -19077,6 +19078,7 @@
         "data": {
           "dryRun": true,
           "text": "fixture",
+          "place": "fixture",
           "out": {
             "id": "fixture",
             "integration": "fixture",
@@ -19152,6 +19154,7 @@
         "data": {
           "dryRun": true,
           "text": "fixture",
+          "place": "fixture",
           "out": null
         },
         "diagnostics": [],

@@ -8,7 +8,7 @@ import { Textarea } from "@ui/arc/textarea/textarea";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { Bot } from "lucide-react";
 import { useState } from "react";
-import { useKeptText } from "./drafts";
+import { stillSent, useKeptText } from "./drafts";
 
 const nameOf = (id: string) => `${id.charAt(0).toUpperCase()}${id.slice(1)}`;
 
@@ -28,22 +28,27 @@ export function AgentStart({ item }: { item: Item }) {
         agent?.accounts.find(({ name }) => name === picked?.account) ??
         agent?.accounts.find(({ ready }) => ready) ??
         agent?.accounts[0];
-    const last = read.data?.starts.find(({ error }) => error === null);
+    // A start that ended with an error may have made a session too.
+    const last = read.data?.starts[0];
     // The server refuses a second start on an item that somebody works on; the page says it before the click.
     const busy = item.state === "active" || last !== undefined;
     const start = useMutation({
-        mutationFn: () =>
+        mutationFn: (sent: string) =>
             writeWork(client, "startAgent", {
                 params: {
                     ref: item.id,
                     agent: agent?.id,
                     account: account?.name,
-                    ...(note.trim() === "" ? {} : { note }),
+                    ...(sent.trim() === "" ? {} : { note: sent }),
                     ...(busy ? { again: true } : {}),
                 },
                 call: { project: item.project },
             }),
-        onSuccess: clearNote,
+        onSuccess(_reply, sent) {
+            if (stillSent(item.id, "agent-note", sent)) {
+                clearNote();
+            }
+        },
         onSettled: () => client.invalidateQueries({ queryKey: choices.queryKey }),
     });
 
@@ -74,7 +79,7 @@ export function AgentStart({ item }: { item: Item }) {
                 submitted.preventDefault();
 
                 if (ready && !start.isPending) {
-                    start.mutate();
+                    start.mutate(note);
                 }
             }}
         >
@@ -132,8 +137,17 @@ export function AgentStart({ item }: { item: Item }) {
             />
             {last !== undefined && (
                 <p className="text-xs text-muted-foreground" data-agent-started="">
-                    {nameOf(last.agent)} started on it
-                    {last.name === null ? "" : ` as ${last.name}`}, {new Date(last.ts).toLocaleString()}.
+                    {last.error === null ? (
+                        <>
+                            {nameOf(last.agent)} started on it
+                            {last.name === null ? "" : ` as ${last.name}`}, {new Date(last.ts).toLocaleString()}.
+                        </>
+                    ) : (
+                        <>
+                            A start of {nameOf(last.agent)} at {new Date(last.ts).toLocaleString()} ended with an error,
+                            and its session may run: {last.error}
+                        </>
+                    )}
                 </p>
             )}
             <InlineError error={start.error} verb="started" typed={false} />

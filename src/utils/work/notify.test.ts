@@ -199,6 +199,35 @@ describe("the notifier (P8 decision 3)", () => {
         expect(lines).toEqual([]);
     });
 
+    test("a held banner that the inbox did not take is told by a later pass, also after a process that died", async () => {
+        const lines: NotifyLine[] = [];
+        const inbox = { fails: true };
+        const deps: NotifyDeps = {
+            db,
+            loadRules,
+            async inbox(line) {
+                if (inbox.fails) {
+                    throw new Error("the log is full");
+                }
+
+                lines.push(line);
+            },
+            inCall: async () => false,
+        };
+        const later = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+        const made = await write(ctx("s1"), { verb: "spot", title: "kept", type: "bug", fields: {} });
+        holdBanner(db, { id: made.ok ? made.data.items[0].id : asItemId("") }, new Date(0));
+        await expect(tellHeld(deps, later(2))).rejects.toThrow("the log is full");
+
+        // A claim of a process that died holds the rows for a few minutes only.
+        db.run("UPDATE held_banners SET claimed_ts = ?", [later(3).toISOString()]);
+        inbox.fails = false;
+        expect(await tellHeld(deps, later(4))).toBe(0);
+        expect(await tellHeld(deps, later(12))).toBe(1);
+        expect(lines).toMatchObject([{ action: "held", text: "kept" }]);
+        expect(await tellHeld(deps, later(14))).toBe(0);
+    });
+
     test("one held item keeps the button that opens its source, and a quiet line never asks for a call", async () => {
         const lines: NotifyLine[] = [];
         const deps: NotifyDeps = {

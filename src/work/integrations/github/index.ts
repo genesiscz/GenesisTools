@@ -1,7 +1,7 @@
 /** GitHub: a pull request that waits for the owner's review, and an issue or pull request that is assigned to him. */
 import type { GitHubReads } from "@app/github/lib/my-work";
 import { assignedCursor, assignedPage, findAssigned } from "@genesiscz/utils/work/integrations/assigned";
-import { commentAction, NotSent, type OutsideComment } from "@genesiscz/utils/work/integrations/comment";
+import { beforeSend, commentAction, NotSent, type OutsideComment } from "@genesiscz/utils/work/integrations/comment";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
@@ -40,7 +40,7 @@ async function postComment(
     }
 
     const [, owner, repo, number] = at;
-    const octokit = await client();
+    const octokit = await beforeSend(client);
     const { data } = await octokit.rest.issues.createComment({
         owner,
         repo,

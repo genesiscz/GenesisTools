@@ -1055,9 +1055,12 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
             text: ({ integration, file }) => [...integrationText(integration), `  saved in ${file}`],
         }),
         reply: defineFormatter<ReplyResult>({
-            text: ({ text, out, dryRun }) =>
+            text: ({ text, place, out, dryRun }) =>
                 dryRun || out === null
-                    ? ["would go out:", ...text.split("\n").map((line) => `> ${escapeTerminalControls(line)}`)]
+                    ? [
+                          `would go out to ${escapeTerminalControls(place)}:`,
+                          ...text.split("\n").map((line) => `> ${escapeTerminalControls(line)}`),
+                      ]
                     : [outLine(out)],
         }),
         outbox: defineFormatter<OutboxResult>({

@@ -14,7 +14,8 @@ export interface AgentPort {
     choices(): Promise<AgentChoice[]>;
     /** The checkout of a project on this Mac: by its name, or the main checkout of a path that an item was made in. */
     folder(ask: { project: string; madeIn: string | null }): Promise<string | null>;
-    start(ask: AgentAsk): Promise<{ name: string | null; error: string | null }>;
+    /** `launched: false` says that the launcher was never called, so no session can exist. */
+    start(ask: AgentAsk): Promise<{ name: string | null; error: string | null; launched?: false }>;
 }
 
 export interface AgentAsk {
@@ -61,6 +62,28 @@ function startsOf(db: Database, item: string): AgentStart[] {
             "SELECT item, agent, account, folder, name, error, ts FROM agent_starts WHERE item = ? ORDER BY id DESC LIMIT 5"
         )
         .all(item);
+}
+
+/** The newest start that may have made a session: a launcher that ended with an error can leave one behind. */
+function lastLaunch(db: Database, item: string): AgentStart | null {
+    return db
+        .query<AgentStart, [string]>(
+            "SELECT item, agent, account, folder, name, error, ts FROM agent_starts WHERE item = ? AND launched = 1 ORDER BY id DESC LIMIT 1"
+        )
+        .get(item);
+}
+
+/** Why one more start needs the owner's word; null when it does not. */
+function startedAlready(db: Database, { id, state }: Item, now: string): string | null {
+    const last = lastLaunch(db, id);
+
+    if (last !== null && Date.parse(now) - Date.parse(last.ts) < AGAIN_MS) {
+        return last.error === null
+            ? `${last.agent} started on it at ${last.ts}`
+            : `the start of ${last.agent} at ${last.ts} ended with an error, and its session may run`;
+    }
+
+    return state === "active" ? "somebody works on it" : null;
 }
 
 export async function agents({ ref }: { ref: string }, { ctx }: Ask): Promise<Reply<AgentsResult>> {
@@ -116,12 +139,12 @@ export async function startAgent(p: StartAsk, { ctx, dryRun }: Ask): Promise<Rep
         return refuse("NOT_OPEN", `${item.id} is ${item.state}. ${hint}`, "ref");
     }
 
-    const last = startsOf(ctx.db, item.id).find(({ error }) => error === null);
-    const running = last !== undefined && Date.parse(now) - Date.parse(last.ts) < AGAIN_MS;
+    const refuseAgain = (why: string) =>
+        refuse("ALREADY_STARTED", `${item.id}: ${why}. Start one more with --again.`, "ref");
+    const before = p.again ? null : startedAlready(ctx.db, item, now);
 
-    if (!p.again && (running || item.state === "active")) {
-        const why = running ? `${last.agent} started on it at ${last.ts}` : "somebody works on it";
-        return refuse("ALREADY_STARTED", `${item.id}: ${why}. Start one more with --again.`, "ref");
+    if (before !== null) {
+        return refuseAgain(before);
     }
 
     const choices = await port.choices();
@@ -173,14 +196,28 @@ export async function startAgent(p: StartAsk, { ctx, dryRun }: Ask): Promise<Rep
         return okReply(verb, { dryRun, brief, start }, { dryRun });
     }
 
-    // The row comes first, so a second call while the first one starts finds it.
-    const row = ctx.db.run("INSERT INTO agent_starts (item, agent, account, folder, ts) VALUES (?, ?, ?, ?, ?)", [
-        item.id,
-        choice.id,
-        account.name,
-        folder,
-        now,
-    ]).lastInsertRowid;
+    // Another call can have passed the look above while this one waited, so the look and the row are one write. The row
+    // comes before the launch, so the next call finds it.
+    const claim = ctx.db
+        .transaction((): { why: string } | { row: number | bigint } => {
+            const why = p.again ? null : startedAlready(ctx.db, item, now);
+
+            if (why !== null) {
+                return { why };
+            }
+
+            const { lastInsertRowid } = ctx.db.run(
+                "INSERT INTO agent_starts (item, agent, account, folder, ts) VALUES (?, ?, ?, ?, ?)",
+                [item.id, choice.id, account.name, folder, now]
+            );
+            return { row: lastInsertRowid };
+        })
+        .immediate();
+
+    if ("why" in claim) {
+        return refuseAgain(claim.why);
+    }
+
     const answer = await port
         .start({
             agent: choice.id,
@@ -191,9 +228,18 @@ export async function startAgent(p: StartAsk, { ctx, dryRun }: Ask): Promise<Rep
             prompt: brief,
             ...(p.model !== undefined ? { model: p.model } : {}),
         })
-        .catch((error: unknown) => ({ name: null, error: error instanceof Error ? error.message : String(error) }));
-    ctx.db.run("UPDATE agent_starts SET name = ?, error = ? WHERE id = ?", [answer.name, answer.error, row]);
+        .catch((error: unknown) => ({
+            name: null,
+            error: error instanceof Error ? error.message : String(error),
+            launched: undefined,
+        }));
+    ctx.db.run("UPDATE agent_starts SET name = ?, error = ?, launched = ? WHERE id = ?", [
+        answer.name,
+        answer.error,
+        answer.launched === false ? 0 : 1,
+        claim.row,
+    ]);
     return answer.error === null
-        ? okReply(verb, { dryRun, brief, start: { ...start, ...answer } })
+        ? okReply(verb, { dryRun, brief, start: { ...start, name: answer.name } })
         : refuse("NOT_STARTED", `${choice.id} did not start: ${answer.error}`);
 }

@@ -34933,23 +34933,27 @@ public struct WorkReplyResultOption0ValueDataOut: Codable, Sendable {
 public struct WorkReplyResultOption0ValueData: Codable, Sendable {
     public var `dryRun`: Bool
     public var `text`: String
+    public var `place`: String
     public var `out`: WorkReplyResultOption0ValueDataOut?
-    public init(`dryRun`: Bool, `text`: String, `out`: WorkReplyResultOption0ValueDataOut? = nil) {
+    public init(`dryRun`: Bool, `text`: String, `place`: String, `out`: WorkReplyResultOption0ValueDataOut? = nil) {
         self.`dryRun` = `dryRun`
         self.`text` = `text`
+        self.`place` = `place`
         self.`out` = `out`
     }
-    private enum CodingKeys: String, CodingKey { case `dryRun`; case `text`; case `out` }
+    private enum CodingKeys: String, CodingKey { case `dryRun`; case `text`; case `place`; case `out` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`dryRun` = try box.decode(Bool.self, forKey: .`dryRun`)
         self.`text` = try box.decode(String.self, forKey: .`text`)
+        self.`place` = try box.decode(String.self, forKey: .`place`)
         self.`out` = try box.decode(WorkReplyResultOption0ValueDataOut?.self, forKey: .`out`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`dryRun`, forKey: .`dryRun`)
         try box.encode(`text`, forKey: .`text`)
+        try box.encode(`place`, forKey: .`place`)
         try box.encode(`out`, forKey: .`out`)
     }
 }

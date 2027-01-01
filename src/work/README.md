@@ -483,7 +483,8 @@ tools work start-agent w_ab12cd34 --agent codex --account work --note "only the 
 The same is the button "Do it with an agent" on an accepted item in the page. The agent runs in a workspace of its own in
 the background (`tools cmux agents new`). Its first prompt names the item, says how to take it and how to finish it with a
 proof, and holds no words from outside. Only the owner starts one: an agent passes his words with `--owner-said`. A second
-start within ten minutes, or on an item that somebody works on, needs `--again` (ADR 0174).
+start within ten minutes, or on an item that somebody works on, needs `--again` (ADR 0174). A start that ended with an
+error counts too, because its session may run.
 
 ## One method table, four doors
 

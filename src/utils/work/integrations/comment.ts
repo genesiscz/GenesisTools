@@ -1,4 +1,5 @@
 /** The one outside action that every tracker and code host has: a comment on the page that an item came from. */
+import { errorMessage } from "@genesiscz/utils/error-message";
 import { z } from "zod";
 import type { OutsideAction } from "./types";
 
@@ -17,6 +18,15 @@ export type OutsideComment = z.output<typeof commentSchema>;
 
 /** Nothing arrived, and it is known: the page is not one of this tool, or this Mac is not signed in. */
 export class NotSent extends Error {}
+
+/** A step before the request, such as a config file or a sign-in: whatever it throws, nothing arrived. */
+export async function beforeSend<T>(step: () => T | Promise<T>): Promise<T> {
+    try {
+        return await step();
+    } catch (error) {
+        throw error instanceof NotSent ? error : new NotSent(errorMessage(error).split("\n")[0]);
+    }
+}
 
 /** The server took nothing: a 4xx. After a 408 or a 5xx nobody knows, so that error goes on as it is. */
 function refused(error: unknown): error is Error {

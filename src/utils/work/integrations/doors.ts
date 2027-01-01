@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { errorMessage } from "@genesiscz/utils/error-message";
 import { workIntakeInstallCommand, workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
+import { logger } from "@genesiscz/utils/logger";
 import {
     type Diagnostic,
     errorDiagnostic,
@@ -353,7 +354,7 @@ export async function intakeRun(
     }
 
     if (!dryRun) {
-        await runOutbox(outboxDeps(port, ctx, read.file));
+        await runOutbox(outboxDeps(port, ctx));
     }
 
     const failed = reports.filter(({ outcome }) => outcome === "failed");
@@ -411,7 +412,7 @@ export async function intakeUninstall({
     }
 }
 
-function outboxDeps(port: IntegrationPort, ctx: WorkContext, file: IntegrationsFile): OutboxDeps {
+function outboxDeps(port: IntegrationPort, ctx: WorkContext): OutboxDeps {
     const actions = new Map(port.table().map(({ id, actions }) => [id, actions]));
     return {
         db: ctx.db,
@@ -419,10 +420,22 @@ function outboxDeps(port: IntegrationPort, ctx: WorkContext, file: IntegrationsF
             const known = actions.get(integration);
             return known !== undefined && Object.hasOwn(known, action) ? known[action] : undefined;
         },
-        config: (integration) => configOf(file, integration).config,
+        // Read at each look, not once for the run: an intake pass takes long, and what the owner turned off meanwhile
+        // sends nothing. A file that does not read reads as off, so the text waits.
+        config(integration) {
+            try {
+                return configOf(port.document().read(), integration).config;
+            } catch (error) {
+                logger.warn({ error }, "work outbox: the integrations file does not read, so nothing is sent");
+                return null;
+            }
+        },
         person: port.person(),
         now: () => new Date(ctx.now?.() ?? Date.now()),
-        signal: AbortSignal.timeout(SEND_LIMIT_MS),
+        // One limit for each send: one slow page must not abort the sends after it.
+        get signal() {
+            return AbortSignal.timeout(SEND_LIMIT_MS);
+        },
     };
 }
 
@@ -497,7 +510,7 @@ export async function replyOutside(
     }
 
     const integration = origin.key.slice(0, origin.key.indexOf(":"));
-    const deps = outboxDeps(port, ctx, read.file);
+    const deps = outboxDeps(port, ctx);
     const call: OutboxCall = {
         integration,
         action: COMMENT,
@@ -513,7 +526,7 @@ export async function replyOutside(
     }
 
     if (dryRun) {
-        return okReply(verb, { dryRun, text: checked.text, out: null }, { dryRun });
+        return okReply(verb, { dryRun, text, place: origin.place, out: null }, { dryRun });
     }
 
     const answer = await sendOut(deps, call);
@@ -525,7 +538,7 @@ export async function replyOutside(
     const note = outNote(answer.row);
     return note.severity === "error"
         ? failReply(verb, [note])
-        : okReply(verb, { dryRun, text: checked.text, out: answer.row }, { diagnostics: [note] });
+        : okReply(verb, { dryRun, text, place: origin.place, out: answer.row }, { diagnostics: [note] });
 }
 
 export async function outbox({ ref }: { ref?: string }, { ctx }: Ask): Promise<Reply<OutboxResult>> {
@@ -554,11 +567,11 @@ export async function outboxRun({ ctx, dryRun }: Ask): Promise<Reply<OutboxResul
     }
 
     if (dryRun) {
-        const rows = outboxRows(ctx.db).filter(({ state }) => state === "asked");
+        const rows = outboxRows(ctx.db, { state: "asked", limit: -1 });
         return okReply(verb, { rows }, { dryRun });
     }
 
-    return okReply(verb, { rows: await runOutbox(outboxDeps(port, ctx, read.file)) });
+    return okReply(verb, { rows: await runOutbox(outboxDeps(port, ctx)) });
 }
 
 const notWritten = (error: unknown) =>

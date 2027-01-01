@@ -6,7 +6,7 @@ import { azureConfigInput, readAzureConfigFile } from "@genesiscz/utils/azure-de
 import { workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { expandTilde } from "@genesiscz/utils/paths";
 import { assignedCursor, assignedPage, findAssigned, noAnswer } from "@genesiscz/utils/work/integrations/assigned";
-import { commentAction, NotSent, type OutsideComment } from "@genesiscz/utils/work/integrations/comment";
+import { beforeSend, commentAction, NotSent, type OutsideComment } from "@genesiscz/utils/work/integrations/comment";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Blocked, Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
@@ -47,25 +47,27 @@ async function postComment(
     { page, text }: OutsideComment,
     { settings, connect }: { settings: Settings; connect: typeof ownApi }
 ): Promise<string> {
-    const target = parseAdoTarget(page);
-    const config = configOf(settings);
+    const { target, api, AzAuthError } = await beforeSend(async () => {
+        const target = parseAdoTarget(page);
+        const config = configOf(settings);
 
-    if (target === null || config === null) {
-        throw new NotSent(target === null ? `${page} is no work item.` : "There is no Azure DevOps config file.");
-    }
+        if (target === null || config === null) {
+            throw new NotSent(target === null ? `${page} is no work item.` : "There is no Azure DevOps config file.");
+        }
 
-    const own = parseAdoTarget(
-        `${config.org.replace(/\/+$/, "")}/${encodeURIComponent(target.project)}/_workitems/edit/1`
-    );
+        const own = parseAdoTarget(
+            `${config.org.replace(/\/+$/, "")}/${encodeURIComponent(target.project)}/_workitems/edit/1`
+        );
 
-    if (own?.org.toLowerCase() !== target.org.toLowerCase()) {
-        throw new NotSent(`${page} is not in ${config.org}, the organization of the config file.`);
-    }
+        if (own?.org.toLowerCase() !== target.org.toLowerCase()) {
+            throw new NotSent(`${page} is not in ${config.org}, the organization of the config file.`);
+        }
 
-    const { AzAuthError } = await import("@app/azure-devops/cli.utils");
+        const { AzAuthError } = await import("@app/azure-devops/cli.utils");
+        return { target, api: await connect({ ...config, project: target.project }), AzAuthError };
+    });
 
     try {
-        const api = await connect({ ...config, project: target.project });
         const comment = await api.addComment({ workItemId: target.id, text, format: "markdown" });
         return `${page.replace(/[?#].*$/, "")}#${comment.id}`;
     } catch (error) {

@@ -10,7 +10,14 @@ import { InlineError } from "@app/work/ui/components/Failure";
 import { usePickerPeople, useSessions } from "@app/work/ui/components/pickers/data";
 import { WorkerFaceView } from "@app/work/ui/components/WorkerName";
 import { personRows, type WorkerFace } from "@app/work/ui/components/worker-face";
-import { clearDraft, type Draft, type DraftField, readDraft, writeDraft } from "@app/work/ui/features/detail/drafts";
+import {
+    clearDraft,
+    type Draft,
+    type DraftField,
+    readDraft,
+    stillSent,
+    writeDraft,
+} from "@app/work/ui/features/detail/drafts";
 import { workQuery } from "@app/work/ui/lib/hooks";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -343,7 +350,7 @@ export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposer
             setNote(null);
             setRestored(undefined);
 
-            if (keep !== undefined) {
+            if (keep !== undefined && stillSent(keep.itemRef, keep.field, text)) {
                 clearDraft(keep.itemRef, keep.field);
             }
 

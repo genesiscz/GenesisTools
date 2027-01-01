@@ -69,6 +69,7 @@ const LEVELS = { allow: "Agents send at once", ask: "Agents ask me first", off: 
 function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: readonly string[] }) {
     const client = useQueryClient();
     const change = useMutation({
+        scope: { id: `integration:${row.id}` },
         mutationFn: async (params: Change) => {
             await writeWork(client, "integrationUse", { params: { integration: row.id, ...params } });
             await client.refetchQueries({ queryKey: READ.queryKey });

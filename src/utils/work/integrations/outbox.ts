@@ -4,6 +4,7 @@
  */
 import type { Database } from "bun:sqlite";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import type { ItemId } from "../model/item";
 import { OUTBOX_REQUEST } from "./outbox-request";
 import type { IntegrationConfig, OutboxRow, OutboxState } from "./shapes";
@@ -175,21 +176,26 @@ export async function sendOut(deps: OutboxDeps, call: OutboxCall): Promise<{ row
 }
 
 /** The intake pass calls it, and the window right after a yes: each text with an answer is sent or closed, once. */
-export async function runOutbox(deps: OutboxDeps, limit = 20): Promise<OutboxRow[]> {
+export async function runOutbox(deps: OutboxDeps): Promise<OutboxRow[]> {
     if (deps.person === null) {
         return [];
     }
 
+    // Every one: a row that still waits stays where it is, so a limit would hide the ones behind it for good.
     const asked = deps.db
-        .query<{ id: string }, [number]>("SELECT id FROM outbox WHERE state = 'asked' ORDER BY ts LIMIT ?")
-        .all(limit);
+        .query<{ id: string }, []>("SELECT id FROM outbox WHERE state = 'asked' ORDER BY ts, id")
+        .all();
     const moved: OutboxRow[] = [];
 
     for (const { id } of asked) {
-        const row = await settle(deps, id, false);
+        try {
+            const row = await settle(deps, id, false);
 
-        if (row.state !== "asked") {
-            moved.push(row);
+            if (row.state !== "asked") {
+                moved.push(row);
+            }
+        } catch (error) {
+            logger.warn({ error, id }, "work outbox: a row could not be looked at; the ones after it go on");
         }
     }
 
@@ -270,11 +276,14 @@ async function settle(deps: OutboxDeps, id: string, byOwner: boolean): Promise<O
 }
 
 /** The newest first. */
-export function outboxRows(db: Database, { item, limit = 50 }: { item?: ItemId; limit?: number } = {}): OutboxRow[] {
+export function outboxRows(
+    db: Database,
+    { item, state, limit = 50 }: { item?: ItemId; state?: OutboxState; limit?: number } = {}
+): OutboxRow[] {
     return db
-        .query<Row, [string | null, number]>(
-            "SELECT * FROM outbox WHERE ?1 IS NULL OR item = ?1 ORDER BY ts DESC, id LIMIT ?2"
+        .query<Row, [string | null, string | null, number]>(
+            "SELECT * FROM outbox WHERE (?1 IS NULL OR item = ?1) AND (?2 IS NULL OR state = ?2) ORDER BY ts DESC, id LIMIT ?3"
         )
-        .all(item ?? null, limit)
+        .all(item ?? null, state ?? null, limit)
         .map(shown);
 }
