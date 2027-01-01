@@ -75,6 +75,12 @@ export function WaitsPage({ who, itemRef }: { who?: string; itemRef?: string }) 
                         person={person}
                         open={open?.toLowerCase() === person.who.toLowerCase()}
                         only={itemRef}
+                        // A named item that nobody here holds: with one person in the address, that person does not.
+                        gone={
+                            itemRef !== undefined &&
+                            !holds(person, itemRef) &&
+                            (who !== undefined || !waits.data.some((other) => holds(other, itemRef)))
+                        }
                         onToggle={() =>
                             setOpen((current) =>
                                 current?.toLowerCase() === person.who.toLowerCase() ? null : person.who
@@ -87,19 +93,23 @@ export function WaitsPage({ who, itemRef }: { who?: string; itemRef?: string }) 
     );
 }
 
+const holds = (person: PersonWaits, ref: string) => person.items.some((item) => item.ref === ref);
+
 function PersonRow({
     person,
     open,
     only,
+    gone,
     onToggle,
 }: {
     person: PersonWaits;
     open: boolean;
     only?: string;
+    gone: boolean;
     onToggle: () => void;
 }) {
     const mark = useMarkReminded();
-    const refs = only === undefined || !person.items.some((item) => item.ref === only) ? undefined : [only];
+    const refs = only === undefined || !holds(person, only) ? undefined : [only];
     const chat = person.open !== undefined && HTTP.test(person.open) ? person.open : undefined;
 
     return (
@@ -114,10 +124,12 @@ function PersonRow({
                     {person.remindedAt !== null && `, reminded ${formatDate(person.remindedAt, "dayTime")}`}
                 </span>
                 <span className="ml-auto flex flex-wrap items-center gap-2">
-                    <Button size="sm" aria-expanded={open} onClick={onToggle}>
-                        <BellRing className="size-3.5" aria-hidden="true" />
-                        {open ? "Close the reminder" : "Write a reminder"}
-                    </Button>
+                    {!gone && (
+                        <Button size="sm" aria-expanded={open} onClick={onToggle}>
+                            <BellRing className="size-3.5" aria-hidden="true" />
+                            {open ? "Close the reminder" : "Write a reminder"}
+                        </Button>
+                    )}
                     {chat !== undefined && (
                         <a
                             href={chat}
@@ -130,7 +142,7 @@ function PersonRow({
                         </a>
                     )}
                     {/* The open reminder has its own button below the text. */}
-                    {!open && (
+                    {!open && !gone && (
                         <Button
                             size="sm"
                             variant="ghost"
@@ -143,6 +155,14 @@ function PersonRow({
                     )}
                 </span>
             </div>
+            {gone && (
+                <p role="status" className="mt-1 text-[0.8125rem]">
+                    The item {only} no longer waits for {person.who}.{" "}
+                    <Link to="/waits" search={{ who: person.who }} className="work-link">
+                        Show all waits of {person.who}
+                    </Link>
+                </p>
+            )}
             <ul className="mt-1.5 flex flex-col">
                 {person.items.map((item) => (
                     <li key={item.ref} className="flex min-w-0 items-baseline gap-2 text-[0.8125rem]">
@@ -167,7 +187,7 @@ function PersonRow({
                     Not marked: {mark.error}
                 </p>
             )}
-            {open && <ReminderPanel person={person} refs={refs} />}
+            {open && !gone && <ReminderPanel person={person} refs={refs} />}
         </section>
     );
 }

@@ -63,9 +63,24 @@ const READ_WORDS: Readonly<Record<string, string>> = {
     found: "what the integrations found and is still open",
     "done-today": "what was done today",
     "last-time": "what is still open from the last meeting of that name",
-    untouched: "what the integrations found and nobody touched",
+    untouched: "what the integrations found and you have not touched",
     week: "the days of this week with their items",
 };
+
+const UNTOUCHED = /^untouched(?::(\d+))?$/;
+
+/** The reads that wait some days before they name a find, each with its number of days. */
+export function untouchedReads(reads: readonly string[]): { read: string; days: number }[] {
+    return reads.flatMap((read) => {
+        const match = UNTOUCHED.exec(read);
+        return match === null ? [] : [{ read, days: Number(match[1] ?? 7) }];
+    });
+}
+
+/** The reads after one of them got another number of days; two with the same number become one. */
+export function withUntouched(reads: readonly string[], changed: string, days: number): string[] {
+    return [...new Set(reads.map((read) => (read === changed ? `untouched:${days}` : read)))];
+}
 
 export function routineWords({ reads, problem, outcome }: Pick<RoutineRow, "reads" | "problem" | "outcome">): string {
     const says = reads.map((read) => {

@@ -10,16 +10,17 @@ import { useOpenItem, WithDetail } from "@app/work/ui/features/views/parts";
 import {
     daysFor,
     dayTitle,
+    dayToShow,
     LEFT_OUT,
     type Moves,
     type PlacedRow,
     placedRows,
     roomOf,
     shiftWeek,
+    showDay,
 } from "@app/work/ui/features/week/week-model";
-import { callWork, unwrapWork } from "@app/work/ui/lib/api";
-import { workQuery, writeWork } from "@app/work/ui/lib/hooks";
-import { pushUndo } from "@app/work/ui/lib/undo";
+import { type AcceptRow, acceptWeek } from "@app/work/ui/features/week/week-writes";
+import { workQuery } from "@app/work/ui/lib/hooks";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -28,13 +29,13 @@ import {
     DropdownMenuTrigger,
 } from "@genesiscz/utils/ui/components/dropdown-menu";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
-import type { WeekAcceptResult, WeekResult } from "@genesiscz/utils/work/week/shapes";
-import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { WeekResult } from "@genesiscz/utils/work/week/shapes";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Button } from "@ui/arc/button/button";
 import { Checkbox } from "@ui/arc/checkbox/checkbox";
 import { ChevronLeft, ChevronRight, MoreHorizontal } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 const DRAG_TYPE = "application/x-work-week";
 
@@ -46,39 +47,8 @@ export interface WeekSearch {
     nocal?: boolean;
 }
 
-interface AcceptRow {
-    ref: string;
-    start: string;
-    due: string;
-}
-
-const title = (count: number) => (count === 1 ? "1 item" : `${count} items`);
-
 /** Rows of "Not planned" before a click shows the rest: a full list can have hundreds. */
 const LEFT_SHOWN = 8;
-
-/** Puts back the days from before, but keeps a day that somebody changed after the accept. */
-async function putBack(client: QueryClient, items: WeekAcceptResult["items"]) {
-    const calls = [];
-    const kept: string[] = [];
-
-    for (const item of items) {
-        const { fields } = unwrapWork("show", await callWork("show", { ref: item.ref })).item;
-
-        if ((fields.start ?? null) !== item.start || (fields.due ?? null) !== item.due) {
-            kept.push(`the days of ${item.ref}`);
-            continue;
-        }
-
-        calls.push({ method: "edit", params: { ref: item.ref, start: item.before.start, due: item.before.due } });
-    }
-
-    if (calls.length > 0) {
-        await writeWork(client, "batch", { params: { calls } });
-    }
-
-    return kept.length > 0 ? { kept } : undefined;
-}
 
 export function WeekPage({ search, onSearch }: { search: WeekSearch; onSearch: (next: WeekSearch) => void }) {
     const setItem = (item: string | undefined) => onSearch({ ...search, item });
@@ -133,21 +103,17 @@ function WeekBoard({
     const [moves, setMoves] = useState<Moves>({});
     const [allLeft, setAllLeft] = useState(false);
     const rows = placedRows(week, moves);
-    const accept = useMutation({
-        mutationFn: async (items: AcceptRow[]) => {
-            const reply = await writeWork(client, "weekAccept", { params: { items } });
-            const written = reply.data.items;
-            pushUndo({
-                label: `Planned ${title(written.length)}`,
-                undo: () => putBack(client, written),
-                redo: async () => {
-                    await writeWork(client, "weekAccept", {
-                        params: { items: written.map(({ ref, start, due }) => ({ ref, start, due })) },
-                    });
-                },
-            });
-        },
-    });
+    const accept = useMutation({ mutationFn: (items: AcceptRow[]) => acceptWeek(client, items) });
+    const days = useRef<HTMLDivElement>(null);
+    // Read once for each week (the board has the Monday as its key), so a new read does not move a scrolled row.
+    const [first] = useState(() => dayToShow(week));
+    useLayoutEffect(() => {
+        const row = days.current;
+
+        if (row !== null && first !== undefined && row.scrollWidth > row.clientWidth) {
+            showDay(row, first);
+        }
+    }, [first]);
     const take = (chosen: readonly PlacedRow[]) => {
         if (!accept.isPending && chosen.length > 0) {
             accept.mutate(chosen.map(({ proposal, start, due }) => ({ ref: proposal.ref, start, due })));
@@ -159,7 +125,7 @@ function WeekBoard({
 
     return (
         <>
-            <header className="flex flex-wrap items-center gap-3">
+            <header className="flex flex-wrap items-center gap-3 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] pb-3">
                 <h1 className="text-base font-medium">Plan your week</h1>
                 <span className="flex items-center gap-1">
                     <Button
@@ -215,17 +181,22 @@ function WeekBoard({
                 </div>
             )}
             {calendar.state === "without" && (
-                <p className="text-xs text-muted-foreground">Planned without the calendar: meetings are not counted.</p>
+                <p className="px-[var(--work-pad-x)] text-xs text-muted-foreground">
+                    Planned without the calendar: meetings are not counted.
+                </p>
             )}
             {week.proposals.length === 0 && calendar.state !== "blocked" && (
-                <p className="text-sm text-muted-foreground" data-week-empty="">
+                <p className="px-[var(--work-pad-x)] text-sm text-muted-foreground" data-week-empty="">
                     Nothing new to plan this week. Only open items of yours with a severity or a due day are planned.{" "}
                     <Link to="/all" className="work-link">
                         Open every project
                     </Link>
                 </p>
             )}
-            <div className="grid min-w-0 auto-cols-[minmax(12rem,1fr)] grid-flow-col gap-2 overflow-x-auto pb-1">
+            <div
+                ref={days}
+                className="grid min-w-0 auto-cols-[minmax(12rem,1fr)] grid-flow-col gap-2 overflow-x-auto pb-1"
+            >
                 {week.days.map((day) => (
                     <DayColumn
                         key={day.day}
@@ -240,7 +211,7 @@ function WeekBoard({
                 ))}
             </div>
             {out.length > 0 && (
-                <section aria-label="Left out" className="text-sm">
+                <section aria-label="Left out" className="px-[var(--work-pad-x)] text-sm">
                     <h2 className="text-xs text-muted-foreground">Left out by you</h2>
                     <ul>
                         {out.map((proposal) => (
@@ -261,7 +232,7 @@ function WeekBoard({
                 </section>
             )}
             {week.left.length > 0 && (
-                <section aria-label="Not planned" className="text-sm">
+                <section aria-label="Not planned" className="px-[var(--work-pad-x)] text-sm">
                     <h2 className="text-xs text-muted-foreground">Not planned ({week.left.length})</h2>
                     <ul>
                         {(allLeft ? week.left : week.left.slice(0, LEFT_SHOWN)).map((row) => (
@@ -290,7 +261,7 @@ function WeekBoard({
                 </section>
             )}
             {week.unranked > 0 && (
-                <p className="text-xs text-muted-foreground">
+                <p className="px-[var(--work-pad-x)] text-xs text-muted-foreground">
                     {week.unranked} open {week.unranked === 1 ? "item has" : "items have"} no severity and no due day,
                     so the plan leaves {week.unranked === 1 ? "it" : "them"} alone.
                 </p>
@@ -386,7 +357,7 @@ function DayColumn({
                     itemRef={row.ref}
                     onOpen={onOpen}
                     className="truncate rounded border border-dashed border-[var(--work-hairline)] px-1.5 py-0.5 text-xs text-muted-foreground"
-                    title={`${row.title} · stands here already, ${row.hours} h`}
+                    title={`${row.title} · ${row.hours === 0 ? "goes on from an earlier week" : `stands here already, ${row.hours} h`}`}
                 >
                     {row.title}
                 </ItemLink>

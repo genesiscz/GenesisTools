@@ -46,13 +46,14 @@ function shown(subjects: readonly SubjectName[], project?: string): Shown {
     return project === undefined ? { subjects } : { subjects, project };
 }
 
-/** A list that filters or sorts by the update time, or by a mention, changes with every write that moves them. */
+/** A list that shows, filters or sorts by the update time, or filters by a mention, changes with every such write. */
 function byUpdate(params: Params): boolean {
     return (
         params.since !== undefined ||
         params.until !== undefined ||
         params.about !== undefined ||
-        params.order === "updated"
+        params.order === "updated" ||
+        (Array.isArray(params.fields) && params.fields.includes("updated"))
     );
 }
 
@@ -73,7 +74,8 @@ const SHOWN: Record<WorkReadName, (params: Params) => Shown> = {
     triage: (params) => shown(ALL, held(params)),
     week: (params) => shown(["items", "tree", "order", "settings"], held(params, ["projects"])),
     context: () => shown(["items", "tree", "log"]),
-    sessions: (params) => shown(["items"], held(params)),
+    // A session was last active when an item that names it changed last, and these changes move that time.
+    sessions: (params) => shown(["items", "tree", "comments", "log", "pointers", "pairings"], held(params)),
     sprints: (params) => shown(["items", "tree", "log", "sprints"], held(params, ["projects"])),
     tags: () => shown(["items", "tags"]),
     projects: () => shown(["items"]),
@@ -85,7 +87,9 @@ const SHOWN: Record<WorkReadName, (params: Params) => Shown> = {
     routines: () => shown(["items", "settings"]),
     agents: () => shown(["items"]),
     outbox: () => shown(["items", "log", "comments"]),
-    connectorShow: (params) => shown(["pairings"], held(params)),
+    // The count of what waits to be sent grows with any change of a paired item, but for a new place in the order.
+    connectorShow: (params) =>
+        shown(["items", "tree", "comments", "log", "pointers", "pairings", "watches", "settings"], held(params)),
     outside: () => shown(["pairings"]),
     config: () => shown(["settings"]),
     // None of these reads the journal: machine facts and people, which their own writes refresh.

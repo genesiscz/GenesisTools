@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { LastRead } from "@genesiscz/utils/work/integrations/shapes";
-import { guessProject, namesToChoose, routineWords, withScope } from "./outside-model";
+import { guessProject, namesToChoose, routineWords, untouchedReads, withScope, withUntouched } from "./outside-model";
 
 const lastRead = (unnamed: string[]): LastRead => ({ at: "", read: 0, made: 0, known: 0, counts: {}, unnamed });
 const scopes = {
@@ -39,4 +39,18 @@ test("a routine says what it tells, and why the last time was silent", () => {
     expect(words).toContain("what was done today, then what meetings found and is still open");
     expect(words).toContain("there was nothing to tell");
     expect(routineWords({ reads: ["today"], problem: "phone: off", outcome: "told" })).toContain("phone: off");
+});
+
+test("each untouched read has its own days, and two that get the same number become one", () => {
+    const reads = ["today", "untouched:7", "untouched:30"];
+
+    expect(untouchedReads(reads)).toEqual([
+        { read: "untouched:7", days: 7 },
+        { read: "untouched:30", days: 30 },
+    ]);
+    expect(withUntouched(reads, "untouched:7", 14)).toEqual(["today", "untouched:14", "untouched:30"]);
+    expect(withUntouched(reads, "untouched:7", 30)).toEqual(["today", "untouched:30"]);
+    expect(routineWords({ reads: ["untouched:14"], problem: null, outcome: "told" })).toContain(
+        "you have not touched for 14 days"
+    );
 });

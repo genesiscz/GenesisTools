@@ -2,7 +2,7 @@
 import { InlineError, ReadError } from "@app/work/ui/components/Failure";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { DaemonTask, type DaemonTaskText } from "@app/work/ui/features/settings/DaemonTask";
-import { DAYS, routineWords } from "@app/work/ui/features/settings/outside-model";
+import { DAYS, routineWords, untouchedReads, withUntouched } from "@app/work/ui/features/settings/outside-model";
 import { CONTROL_CLASS, NumberField, Setting } from "@app/work/ui/features/settings/parts";
 import { workQuery, writeWork } from "@app/work/ui/lib/hooks";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -68,14 +68,6 @@ interface Change {
     deliver?: RoutineTarget[];
 }
 
-const UNTOUCHED = /^untouched(?::(\d+))?$/;
-
-/** How long a find waits before this routine names it; null for a routine that lists none. */
-function untouchedDays(reads: readonly string[]): number | null {
-    const found = reads.map((read) => UNTOUCHED.exec(read)).find((match) => match !== null);
-    return found ? Number(found[1] ?? 7) : null;
-}
-
 function RoutineSetting({ row }: { row: RoutineRow }) {
     const client = useQueryClient();
     // The writes and the runs of one row go in the order they were made, so the last choice is the one that stays.
@@ -110,7 +102,7 @@ function RoutineSetting({ row }: { row: RoutineRow }) {
         }
     };
     const shown = run.variables?.made === made ? run.data : undefined;
-    const days = untouchedDays(chosen.reads);
+    const untouched = untouchedReads(chosen.reads);
 
     return (
         <Setting name="routines" label={row.label} detail={routineWords(row)} keywords={row.id} wide>
@@ -139,22 +131,17 @@ function RoutineSetting({ row }: { row: RoutineRow }) {
                             onCommit={(minutesBefore) => change.mutate({ minutesBefore })}
                         />
                     )}
-                    {days !== null && (
+                    {untouched.map(({ read, days }, index) => (
                         <NumberField
-                            label={`Days without a touch before ${row.label} names a find`}
+                            key={read}
+                            label={`Days without a touch before ${row.label} names a find${untouched.length > 1 ? `, list ${index + 1}` : ""}`}
                             value={days}
                             min={1}
                             max={999}
                             unit="days untouched"
-                            onCommit={(count) =>
-                                change.mutate({
-                                    reads: chosen.reads.map((read) =>
-                                        UNTOUCHED.test(read) ? `untouched:${count}` : read
-                                    ),
-                                })
-                            }
+                            onCommit={(count) => change.mutate({ reads: withUntouched(chosen.reads, read, count) })}
                         />
-                    )}
+                    ))}
                     <Button
                         variant="ghost"
                         size="sm"
