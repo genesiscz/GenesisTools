@@ -82,13 +82,23 @@ const approve = <A>(payload: A): Approved<A> => payload as Approved<A>;
 const shown = ({ payload: _payload, asks: _asks, ...row }: Row): OutboxRow => row;
 const rowOf = (db: Database, id: string) => db.query<Row, [string]>("SELECT * FROM outbox WHERE id = ?").get(id);
 
-/** From one state to the next, in one statement: of two runs at the same moment, one gets true. The text goes with the send. */
-function move(deps: OutboxDeps, id: string, from: OutboxState, to: OutboxState, note: string | null): boolean {
+/**
+ * From one state to the next, in one statement: of two runs at the same moment, one gets true. The text goes with the
+ * send. `asks` names the question that the caller looked at: a row that was asked again since then does not move.
+ */
+function move(
+    deps: OutboxDeps,
+    id: string,
+    from: OutboxState,
+    to: OutboxState,
+    note: string | null,
+    asks: number | null = null
+): boolean {
     return (
         deps.db.run(
             `UPDATE outbox SET state = ?1, note = ?2, ts = ?3, payload = CASE WHEN ?1 = 'asked' THEN payload END
-             WHERE id = ?4 AND state = ?5`,
-            [to, note, deps.now().toISOString(), id, from]
+             WHERE id = ?4 AND state = ?5 AND (?6 IS NULL OR asks = ?6)`,
+            [to, note, deps.now().toISOString(), id, from, asks]
         ).changes > 0
     );
 }
@@ -221,10 +231,13 @@ async function settle(deps: OutboxDeps, id: string, byOwner: boolean): Promise<O
         return shown(row);
     }
 
+    // A late answer belongs to the question that was read here, not to a later one about the same text.
+    const leaveAsked = (to: OutboxState, note: string | null) => move(deps, id, "asked", to, note, row.asks);
+
     const saved = payloadOf(row, action);
 
     if (!saved.success) {
-        move(deps, id, "asked", "lapsed", "an older version saved this text, and this one cannot read it");
+        leaveAsked("lapsed", "an older version saved this text, and this one cannot read it");
         return shown(now());
     }
 
@@ -232,21 +245,23 @@ async function settle(deps: OutboxDeps, id: string, byOwner: boolean): Promise<O
     const request = askOf(row, action, payload);
 
     if (deps.now().getTime() - new Date(row.ts).getTime() > ASK_DAYS * 86_400_000) {
-        move(deps, id, "asked", "lapsed", `no answer in ${ASK_DAYS} days`);
+        leaveAsked("lapsed", `no answer in ${ASK_DAYS} days`);
         await deps.person?.takeBack(request.id);
         return shown(now());
     }
 
-    // Read here again: what was turned off after the yes sends nothing.
-    const config = deps.config(row.integration);
-    const level = levelOf(config, row.action);
+    // Nobody is looked up for an answer while it cannot go out anyway.
+    const before = levelOf(deps.config(row.integration), row.action);
 
-    if (config === null || level === "off" || level === "action-off") {
+    if (before === "off" || before === "action-off") {
         return shown(row);
     }
 
     // His answer to this text comes before the level: "allow", set later, is no yes to a text that he refused.
     const said = byOwner ? "yes" : ((await deps.person?.answer(request)) ?? "waits");
+    // Read after the wait: what was turned off or narrowed meanwhile sends nothing.
+    const config = deps.config(row.integration);
+    const level = levelOf(config, row.action);
     const answer = said === "waits" && level === "allow" ? "yes" : said;
 
     if (answer === "waits") {
@@ -258,12 +273,23 @@ async function settle(deps: OutboxDeps, id: string, byOwner: boolean): Promise<O
             answer === "no"
                 ? (["declined", null] as const)
                 : (["lapsed", "the question was closed without a yes"] as const);
-        move(deps, id, "asked", to, note);
+        leaveAsked(to, note);
+        return shown(now());
+    }
+
+    if (config === null || level === "off" || level === "action-off") {
+        const why = level === "action-off" ? "this action is turned off" : "the integration is off";
+        // The time of the question stays, so its age limit still counts from when he was asked.
+        db.run("UPDATE outbox SET note = ? WHERE id = ? AND state = 'asked' AND asks = ?", [
+            `not sent: ${why}`,
+            id,
+            row.asks,
+        ]);
         return shown(now());
     }
 
     // From here on nobody may send it again: a crash or a lost answer leaves it in "sending", for a person to look at.
-    if (!move(deps, id, "asked", "sending", null)) {
+    if (!leaveAsked("sending", null)) {
         return shown(now());
     }
 

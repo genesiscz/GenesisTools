@@ -1,5 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { workFormatters } from "../formatters";
+import { callWork, type WorkSession } from "../handlers";
 import { type Actor, asItemId, type Item } from "../model/item";
 import { type Origin, OUTSIDE_TEXT } from "../model/origin";
 import type { WorkContext } from "../service";
@@ -164,6 +166,67 @@ describe("an agent on an item", () => {
         const codes = (await Promise.all(both)).map((reply) => (reply.ok ? "ok" : reply.diagnostics[0]?.code));
         expect(codes.sort()).toEqual(["ALREADY_STARTED", "ok"]);
         expect(started).toHaveLength(1);
+    });
+
+    test.each([
+        ["closed", "NOT_OPEN"],
+        ["taken", "ALREADY_STARTED"],
+    ])("an item that gets %s while the accounts are read starts nothing", async (what, code) => {
+        const ref = await item("add");
+        const slow: AgentPort = {
+            ...port,
+            async choices() {
+                const made =
+                    what === "closed"
+                        ? await write(ctx("owner"), { verb: "drop", refs: [ref], why: "not needed" })
+                        : await write(ctx("agent"), { verb: "claim", ref });
+                expect(made.ok).toBe(true);
+                return port.choices();
+            },
+        };
+        const by = ctx("owner");
+        expect(await codeOf(start({ ref }, { ...by, ports: { ...by.ports, agents: slow } }))).toBe(code);
+        expect(started).toEqual([]);
+    });
+
+    test("a repeat of one request starts no second agent, and a refused start is not kept as its answer", async () => {
+        const ref = await item("add");
+        const session = (request: string): WorkSession => ({
+            ctx: ctx("owner"),
+            call: { request },
+            alive: async () => null,
+            context: async () => {
+                throw new Error("no session context in this test");
+            },
+        });
+        const first = await callWork("startAgent", { ref, again: true }, session("r1"));
+
+        if (!first.ok) {
+            throw new Error("the first start was refused");
+        }
+
+        const repeat = await callWork("startAgent", { ref, again: true }, session("r1"));
+        expect(repeat).toMatchObject({ ok: true, data: first.data, receipt: { replayed: true } });
+        expect(started).toHaveLength(1);
+
+        const failing = { ref, again: true, note: "no launcher" };
+        await callWork("startAgent", failing, session("r2"));
+        await callWork("startAgent", failing, session("r2"));
+        expect(started).toHaveLength(3);
+    });
+
+    test("a dry run prints a brief with terminal control bytes as text", async () => {
+        const ref = await item("add");
+        const reply = await start({ ref, note: "see \u001b]52;c;aGk=\u0007 here" }, ctx("owner"), true);
+
+        if (!reply.ok) {
+            throw new Error("the dry run was refused");
+        }
+
+        const printed = workFormatters().startAgent.text(reply.data, { tty: false, width: 120 }).join("\n");
+        expect(printed).toContain("here");
+        expect(printed).not.toContain("\u001b");
+        expect(printed).not.toContain("\u0007");
     });
 
     test("an agent needs the owner's words, and a dry run starts nothing", async () => {
