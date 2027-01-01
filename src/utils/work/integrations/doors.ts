@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { errorMessage } from "@genesiscz/utils/error-message";
 import { workIntakeInstallCommand, workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
+import { logger } from "@genesiscz/utils/logger";
 import {
     type Diagnostic,
     errorDiagnostic,
@@ -38,6 +39,24 @@ export interface IntegrationPort {
     scheduled(): Promise<boolean | null>;
     install(options: { dryRun: boolean }): Promise<TriggerTask>;
     uninstall(options: { dryRun: boolean }): Promise<TriggerTaskRemoval>;
+}
+
+/**
+ * Which integrations the owner turned off, for a triggers run. A door without integrations knows none. A file that does
+ * not read counts as all off, because it may be the owner's "off" that does not read.
+ */
+export function integrationOff(port: IntegrationPort | undefined): (id: string) => boolean {
+    if (port === undefined) {
+        return () => false;
+    }
+
+    try {
+        const file = port.document().read();
+        return (id) => configOf(file, id).config?.enabled !== true;
+    } catch (error) {
+        logger.warn({ error }, "work triggers: the integrations file does not read");
+        return () => true;
+    }
 }
 
 /** One run stops after this many pages, and the next one goes on from there. */
@@ -188,6 +207,11 @@ export async function integrationUse(
         if (changed === null) {
             const command = workIntegrationUseCommand(id, "--project <project>");
             return refuse("PROJECT_REQUIRED", `Name the project that takes its items: ${command}`, "project");
+        }
+
+        // To turn it off is always possible: what stops a read from working must not keep it on.
+        if (turnsOff && config !== null) {
+            return { changed };
         }
 
         if (!port.isLocal(changed.project)) {

@@ -1,7 +1,13 @@
 /** GitLab: a merge request that waits for the owner's review, and an issue or merge request that is assigned to him. */
 import { type GitLabApi, hostnameOf } from "@genesiscz/utils/gitlab/client";
 import { HttpError } from "@genesiscz/utils/gitlab/http";
-import { assignedCursor, assignedPage, findAssigned, noAnswer } from "@genesiscz/utils/work/integrations/assigned";
+import {
+    assignedCursor,
+    assignedPage,
+    findAssigned,
+    movedPlaces,
+    noAnswer,
+} from "@genesiscz/utils/work/integrations/assigned";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
@@ -39,7 +45,7 @@ export function gitlabIntegration(connect: (host?: string) => Promise<GitLabApi>
             everyMinutes: 10,
             scopes: "named",
             cursor: assignedCursor,
-            async read({ settings, cursor, from, named, limit, signal }) {
+            async read({ settings, cursor, from, named, looking, limit, signal }) {
                 let api: GitLabApi;
 
                 try {
@@ -50,10 +56,22 @@ export function gitlabIntegration(connect: (host?: string) => Promise<GitLabApi>
                 }
 
                 try {
-                    const { gitLabWork } = await import("@app/gitlab/lib/my-work");
+                    const { gitLabProjectName, gitLabWork } = await import("@app/gitlab/lib/my-work");
                     const since = cursor === null ? from : new Date(cursor.at);
-                    const lists = await gitLabWork({ api, since, named, signal });
-                    return await assignedPage({ lists, cursor, limit });
+                    const moved = looking
+                        ? null
+                        : await movedPlaces({
+                              integration: "gitlab",
+                              named,
+                              nameNow: (name) => gitLabProjectName(api, name),
+                          });
+
+                    if (moved !== null) {
+                        return moved;
+                    }
+
+                    const lists = await gitLabWork({ api, since, named, looking, signal });
+                    return await assignedPage({ lists, cursor, limit, named });
                 } catch (error) {
                     if (error instanceof HttpError && error.status === 401) {
                         return noLogin(`${api.host} refused the token of this Mac.`, hostnameOf(api.host));

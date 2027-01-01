@@ -1,5 +1,5 @@
 /** The github-issue trigger kind: an issue is closed. */
-import { getOctokit } from "@genesiscz/utils/github/octokit";
+import { getSingleRequestOctokit } from "@genesiscz/utils/github/octokit";
 import type { TriggerKind } from "@genesiscz/utils/work/triggers/types";
 import { issueKind } from "../read";
 
@@ -15,11 +15,11 @@ export type GitHubIssueReader = (target: IssueTarget) => Promise<{ state: string
 const URL_SHAPE = /^https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)(?:[/?#].*)?$/i;
 
 const read: GitHubIssueReader = async ({ owner, repo, number }) => {
-    const { data } = await getOctokit().request("GET /repos/{owner}/{repo}/issues/{issue_number}", {
-        owner,
-        repo,
-        issue_number: number,
-    });
+    // The same login that found the issue (src/github/lib/my-work.ts). A transferred issue answers with a redirect.
+    const { data } = await getSingleRequestOctokit("prefer-gh-cli").request(
+        "GET /repos/{owner}/{repo}/issues/{issue_number}",
+        { owner, repo, issue_number: number, request: { redirect: "follow" } }
+    );
     return data;
 };
 

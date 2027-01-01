@@ -49,7 +49,7 @@ async function answer(
 /** For a reply whose text form warns of outside text. */
 function outsideNote(text: string): string | null {
     return text.toLowerCase().includes(OUTSIDE_TEXT)
-        ? `Somebody outside wrote each origin, and the title of a spotted item that has one: ${OUTSIDE_TEXT}.`
+        ? `Somebody outside wrote each origin, and the title of an item with one that nobody accepted yet: ${OUTSIDE_TEXT}.`
         : null;
 }
 

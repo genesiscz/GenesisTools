@@ -17,8 +17,10 @@ export interface SearchAnswer {
     }[];
 }
 
-/** The two reads this file makes; a test passes fakes. */
+/** The reads this file makes; a test passes fakes. */
 export interface GitHubReads {
+    /** The repository's "owner/name" as it is now; null when there is none for this token. */
+    repository(name: string, signal: AbortSignal): Promise<string | null>;
     login(signal: AbortSignal): Promise<string>;
     search(ask: { q: string; page: number; signal: AbortSignal }): Promise<SearchAnswer>;
 }
@@ -29,14 +31,36 @@ const SEARCH_MAX = 1000;
 /** The search index follows a change with a delay, so what changed just now is left for the next read. */
 const SETTLE_MS = 120_000;
 
-/** null: this Mac has no GitHub token. */
+/**
+ * null: this Mac has no GitHub token. The gh login comes before the environment: what waits for him is a question about
+ * the person, and a token of the environment is often scoped to some owners only, so it sees less and says nothing.
+ */
 export function gitHubReads(): GitHubReads | null {
-    if (getGitHubToken() === undefined) {
+    if (getGitHubToken("prefer-gh-cli") === undefined) {
         return null;
     }
 
-    const octokit = getSingleRequestOctokit();
+    const octokit = getSingleRequestOctokit("prefer-gh-cli");
     return {
+        async repository(name, signal) {
+            const [owner = "", repo = ""] = name.split("/");
+
+            try {
+                const { data } = await octokit.request("GET /repos/{owner}/{repo}", {
+                    owner,
+                    repo,
+                    // A renamed repository answers with a redirect, and its answer names it as it is now.
+                    request: { signal, redirect: "follow" },
+                });
+                return data.full_name;
+            } catch (error) {
+                if (error instanceof Error && "status" in error && error.status === 404) {
+                    return null;
+                }
+
+                throw error;
+            }
+        },
         login: async (signal) => (await octokit.request("GET /user", { request: { signal } })).data.login,
         async search({ q, page, signal }) {
             const { data } = await octokit.request("GET /search/issues", {
@@ -54,29 +78,44 @@ export function gitHubReads(): GitHubReads | null {
 
 const seconds = (date: Date) => `${date.toISOString().slice(0, 19)}Z`;
 
-/** What changed at `since` or later. teams: also the reviews that a team of his is asked for. */
+/**
+ * What changed at `since` or later. teams: also the reviews that a team of his is asked for. repos: the only
+ * repositories to search; null searches all of them, for a look.
+ */
 export async function gitHubWork(ask: {
     reads: GitHubReads;
     since: Date;
     now: Date;
     teams: boolean;
+    repos: readonly string[] | null;
     signal: AbortSignal;
 }): Promise<AssignedList[]> {
-    const { reads, signal } = ask;
+    const { reads, repos, signal } = ask;
     const range = { from: seconds(ask.since), to: seconds(new Date(ask.now.getTime() - SETTLE_MS)) };
 
-    if (range.from > range.to) {
+    // No repo: qualifier would search every repository.
+    if (range.from > range.to || repos?.length === 0) {
         return [];
     }
 
     const me = await reads.login(signal);
-    const queries: { role: AssignedRole; kind: "request" | "issue"; q: string }[] = [
-        { role: "review", kind: "request", q: `is:pr ${ask.teams ? "review-requested" : "user-review-requested"}:@me` },
+    // The reviews that name him come first, so such a row wins over the same one of the team list.
+    const queries: { role: AssignedRole; kind: "request" | "issue"; q: string; byTeam?: true }[] = [
+        { role: "review", kind: "request", q: "is:pr user-review-requested:@me" },
+        ...(ask.teams
+            ? [{ role: "review", kind: "request", q: "is:pr review-requested:@me", byTeam: true } as const]
+            : []),
         { role: "assigned", kind: "issue", q: "is:issue assignee:@me" },
         { role: "assigned", kind: "request", q: "is:pr assignee:@me -author:@me" },
     ];
-    return queries.map(({ role, kind, q }) => async (page) => {
-        const answer = await reads.search({ q: `is:open ${q} updated:${range.from}..${range.to}`, page, signal });
+    // Several repo: qualifiers mean any of them.
+    const within = (repos ?? []).map((repo) => ` repo:${repo}`).join("");
+    return queries.map(({ role, kind, q, byTeam }) => async (page) => {
+        const answer = await reads.search({
+            q: `is:open ${q}${within} updated:${range.from}..${range.to}`,
+            page,
+            signal,
+        });
 
         // To go on would move the cursor past matches that nobody saw.
         if (answer.incomplete_results) {
@@ -97,8 +136,10 @@ export async function gitHubWork(ask: {
                 author,
                 kind,
                 me,
+                ...(byTeam ? { byTeam } : {}),
             };
         });
-        return { rows, last: page * PER_PAGE >= Math.min(answer.total_count, SEARCH_MAX) };
+        const capped = page * PER_PAGE >= SEARCH_MAX && answer.total_count > SEARCH_MAX;
+        return { rows, last: page * PER_PAGE >= answer.total_count, capped };
     });
 }

@@ -150,7 +150,7 @@ export async function runIntake(
         for (let count = 0; count < pages; count++) {
             signal.throwIfAborted();
             const page = await reads.page(
-                { config: opens, cursor, since, limit: options.limit, signal, tally },
+                { config: opens, cursor, since, limit: options.limit, looking: looks, signal, tally },
                 deps.isLocal
             );
 

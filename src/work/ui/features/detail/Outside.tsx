@@ -175,7 +175,10 @@ export function ProofBlock({ data }: { data: ShowResult }) {
                         title="Nobody said that it is done: the event outside ended it. This opens the item again."
                         reason={reopen.isPending ? "Saving…" : undefined}
                         onClick={() =>
-                            reopen.mutate({ params: { ref: data.item.id, why: "Undo: it is not done yet." } })
+                            reopen.mutate({
+                                // The revision that the page shows: a later finish by hand is not undone.
+                                params: { ref: data.item.id, why: "Undo: it is not done yet.", ifRev: data.item.rev },
+                            })
                         }
                         data-e2e="work-event-undo"
                     >

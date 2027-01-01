@@ -2,6 +2,7 @@
  * Work that stands open under the owner's login in an outside tracker: a review that waits for him, an issue that is
  * assigned to him. A reader gives lists, oldest change first; this file makes them one feed, and each row one item.
  */
+import { workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { isTransportError } from "@genesiscz/utils/net/transport-codes";
 import { z } from "zod";
 import type { Blocked, Finding, ReadPage, Watch } from "./types";
@@ -28,13 +29,20 @@ export interface AssignedWork {
     me: string;
     /** He is a reviewer, and his review is in: nothing waits for him. */
     reviewed?: true;
+    /** The review was found through a team of his, which does not prove that it names him. */
+    byTeam?: true;
 }
 
 export const assignedCursor = z.strictObject({ at: z.string(), id: z.string() });
 export type AssignedCursor = z.infer<typeof assignedCursor>;
 
-/** One list, oldest change first. Pages count from 1. */
-export type AssignedList = (page: number) => Promise<{ rows: readonly AssignedWork[]; last: boolean }>;
+/**
+ * One list, oldest change first. Pages count from 1. capped: the tracker gives no more of this query, and more matches
+ * than these exist.
+ */
+export type AssignedList = (
+    page: number
+) => Promise<{ rows: readonly AssignedWork[]; last: boolean; capped?: boolean }>;
 
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const compare = (a: AssignedCursor, b: AssignedCursor) => order(a.at, b.at) || order(a.id, b.id);
@@ -42,11 +50,13 @@ const compare = (a: AssignedCursor, b: AssignedCursor) => order(a.at, b.at) || o
 /** One list from the cursor on. open: when the list goes on after it, the first moment that is not complete. */
 async function readList(list: AssignedList, after: AssignedCursor | null) {
     const found: AssignedWork[] = [];
+    let start: string | undefined;
 
     for (let page = 1; ; page++) {
-        const { rows, last } = await list(page);
+        const { rows, last, capped } = await list(page);
         found.push(...(after === null ? rows : rows.filter((row) => compare(row, after) > 0)));
         const end = rows.at(-1)?.at;
+        start ??= rows[0]?.at;
 
         if (last || end === undefined) {
             return { found, open: null };
@@ -56,6 +66,18 @@ async function readList(list: AssignedList, after: AssignedCursor | null) {
         if (found.length > 0 && found[0].at < end) {
             return { found, open: end };
         }
+
+        if (capped) {
+            // The window began earlier, so a query that starts at its last moment gets further.
+            if (start !== undefined && start < end) {
+                return { found, open: end };
+            }
+
+            // One moment fills the whole window: the cursor could never pass it.
+            throw new Error(
+                `More matches changed at ${end} than the tracker gives for one query, so the rest cannot be read. Name fewer places, or start after that moment with --since.`
+            );
+        }
     }
 }
 
@@ -64,23 +86,70 @@ export async function assignedPage(ask: {
     lists: readonly AssignedList[];
     cursor: AssignedCursor | null;
     limit: number;
+    /** The names as the owner wrote them: a tracker's names have no case, and the engine compares the text. */
+    named?: Iterable<string>;
 }): Promise<ReadPage<AssignedCursor, AssignedWork>> {
     const read = await Promise.all(ask.lists.map((list) => readList(list, ask.cursor)));
     const open = read.flatMap((list) => list.open ?? []).sort(order)[0];
     const work = read
         .flatMap(({ found }) => found)
         .filter(({ at }) => open === undefined || at < open)
-        .sort(compare);
+        .sort(compare)
+        // Two lists can hold one row; the sort is stable, so the row of the earlier list stays.
+        .filter((row, index, all) => index === 0 || compare(row, all[index - 1]) !== 0);
+    const spelled = new Map([...(ask.named ?? [])].map((name) => [name.toLowerCase(), name]));
     const things = work.slice(0, ask.limit).map((raw) => {
-        const { id, at, scope } = raw;
+        const { id, at } = raw;
+        const scope = spelled.get(raw.scope.toLowerCase()) ?? raw.scope;
         return { id, after: { at, id }, scope, at, raw };
     });
     return {
         kind: "page",
         things,
         unreadable: [],
-        end: things.at(-1)?.after ?? null,
+        // With nothing to give and a later moment still open, every list is read up to that moment, so the next query
+        // starts there.
+        end:
+            things.at(-1)?.after ?? (open !== undefined && (ask.cursor?.at ?? "") < open ? { at: open, id: "" } : null),
         more: open !== undefined || work.length > ask.limit,
+    };
+}
+
+/**
+ * Asks the tracker for each named place under its name. A query that names a place which is gone or renamed can answer
+ * nothing without an error, and that must not read as "nothing new".
+ */
+export async function movedPlaces(ask: {
+    integration: string;
+    named: Iterable<string>;
+    /** The place's name as the tracker writes it now; null when there is no such place for this login. */
+    nameNow: (name: string) => Promise<string | null>;
+}): Promise<Blocked | null> {
+    const moved = await Promise.all(
+        [...ask.named].map(async (name) => {
+            const now = await ask.nameNow(name);
+
+            if (now === null) {
+                return `${name} is not there, or this login cannot see it`;
+            }
+
+            return now.toLowerCase() === name.toLowerCase() ? null : `${name} is now ${now}`;
+        })
+    );
+    const problems = moved.filter((problem) => problem !== null);
+
+    if (problems.length === 0) {
+        return null;
+    }
+
+    return {
+        kind: "blocked",
+        code: "bad-settings",
+        reason: `${problems.join("; ")}. Nothing was read until --scopes names each place as it is called now.`,
+        fix: {
+            command: workIntegrationUseCommand(ask.integration, `--scopes '{"<name>": "<project>"}'`),
+            sentence: "Name the places again.",
+        },
     };
 }
 

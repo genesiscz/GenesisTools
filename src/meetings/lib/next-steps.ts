@@ -51,9 +51,13 @@ export interface NextStepsReader {
     meeting(record: string): RecordedMeeting | null;
 }
 
-/** The later change of the record and of its copied meeting: a summary can arrive after the record was last written. */
+/**
+ * The later change of the record, of its copied meeting and of its copied evidence: a summary can arrive after the
+ * record was last written, and so can the name of the account that made the recording.
+ */
 function changedMs(store: MeetingStore, id: string): number {
-    const files = [store.path(id), join(store.folder(id), SOURCE_COPY_FOLDER, "meeting.json")];
+    const copies = ["meeting.json", "evidence.json"].map((name) => join(store.folder(id), SOURCE_COPY_FOLDER, name));
+    const files = [store.path(id), ...copies];
     // The ctime, which no tool can set back.
     return Math.max(...files.filter((path) => existsSync(path)).map((path) => statSync(path).ctimeMs));
 }

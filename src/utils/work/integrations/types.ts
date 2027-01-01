@@ -29,6 +29,11 @@ export interface ReadContext<S, C> {
     from: Date;
     /** The scopes that the owner named. A source opens the content of a thing only when its scope is one of them. */
     named: ReadonlySet<string>;
+    /**
+     * A look: a dry run, or a run while nobody named a scope. It reads the list of everything, so the owner can pick
+     * names from it. A real run limits its query to the scopes that he named.
+     */
+    looking: boolean;
     limit: number;
     signal: AbortSignal;
 }
@@ -178,6 +183,7 @@ export interface PageInput {
     /** intakeRun --since: this day in place of the first day of every scope. */
     since: string | null;
     limit: number;
+    looking: boolean;
     signal: AbortSignal;
     tally: RunTally;
 }
