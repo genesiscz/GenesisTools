@@ -148,6 +148,8 @@ public final class ApprovalDialogModel: ObservableObject {
     @Published public private(set) var answered = false
     @Published public var disposal: String
     @Published public var selected: Set<String>
+    /// The chosen option of each check with a menu, by check id; the first option until the person picks another.
+    @Published public var choices: [String: String]
     /// The person's words on a deny ("keep it, my notes"), read by the host in `onDeny`.
     @Published public var denyNote = ""
     /// "Deny…" was pressed: the note field is open.
@@ -203,6 +205,8 @@ public final class ApprovalDialogModel: ObservableObject {
         self.selectable = selectable
         self.disposal = disposals.first?.id ?? ""
         self.selected = Set(items.map(\.id) + checks.map(\.id))
+        self.choices = Dictionary(checks.compactMap { check in check.choices.first.map { (check.id, $0.id) } },
+                                  uniquingKeysWith: { first, _ in first })
         verifier?.onVerified = { [weak self] method in self?.verified(method: method) }
         // An agent opened the window itself: the sensor stays off until the person clicks "Approve with Touch ID…".
         if touchIDWaitsForClick {
@@ -389,7 +393,8 @@ public struct ApprovalDialogView: View {
             }
 
             if !model.checks.isEmpty {
-                ApprovalCheckList(checks: model.checks, identifier: model.identifier, selection: checkBinding)
+                ApprovalCheckList(checks: model.checks, identifier: model.identifier, selection: checkBinding,
+                                  choices: $model.choices)
                     .padding(.leading, 66)
                     .disabled(model.answered)
             }
