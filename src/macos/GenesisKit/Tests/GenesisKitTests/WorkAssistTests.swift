@@ -10,7 +10,9 @@ private final class AssistSource: WorkSource {
     var undone: [(ref: String, rev: Int?, project: String?)] = []
     var undoFails = false
     var marks: [String?] = []
+    var expected: [String?] = []
     var markedFrom: String?
+    var notedSince = false
     var draftsRead: [(tone: WorkReminderTone, language: WorkReminderLanguage?)] = []
     var choices: WorkAgentChoices?
     var agentReads = 0
@@ -43,9 +45,12 @@ private final class AssistSource: WorkSource {
         undone.append((ref, rev, project))
         ended.removeAll { $0.ref == ref }
     }
-    func reminded(who: String, refs: [String], at: String?, project: String?) async throws -> [WorkReminderMark] {
+    func reminded(who: String, refs: [String], at: String?, expect: String?,
+                  project: String?) async throws -> WorkReminderMarks {
         marks.append(at)
-        return refs.map { WorkReminderMark(ref: $0, from: markedFrom) }
+        expected.append(expect)
+        if expect != nil, notedSince { return WorkReminderMarks(marks: [], kept: refs) }
+        return WorkReminderMarks(marks: refs.map { .init(ref: $0, from: markedFrom, to: "2027-01-01T09:00:00Z") })
     }
     func reminderDraft(who: String, refs: [String], tone: WorkReminderTone, language: WorkReminderLanguage?,
                        project: String?) async throws -> WorkReminderText {
@@ -130,7 +135,19 @@ final class WorkAssistTests: XCTestCase {
             notice.actions.first { $0.label == "Undo" }?.perform(notice.id)
             for _ in 0..<50 where source.marks.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
             XCTAssertEqual(source.marks, [nil, back])
+            XCTAssertEqual(source.expected, [nil, "2027-01-01T09:00:00Z"], "a newer note is not written over")
         }
+    }
+
+    func testUndoOfAReminderSaysThatANewerNoteStays() async throws {
+        let source = AssistSource()
+        let screen = WorkScreenModel(source: source)
+        await screen.markReminded(who: "Ada", ref: "w_one", project: "Pier")
+        source.notedSince = true
+        await screen.unmarkReminded(who: "Ada", marks: [.init(ref: "w_one", to: "2027-01-01T09:00:00Z")],
+                                    project: "Pier")
+        let notice = try XCTUnwrap(screen.noticeStack.notices.last)
+        XCTAssertTrue(notice.text.contains("newer reminder"), notice.text)
     }
 
     func testTheEndedListShowsWhereAnItemCameFrom() async throws {

@@ -188,7 +188,7 @@ extension WorkScreenModel {
     @discardableResult
     func markReminded(who: String, ref: String, project: String?) async -> Bool {
         do {
-            let marks = try await source.reminded(who: who, refs: [ref], at: nil, project: project)
+            let marks = try await source.reminded(who: who, refs: [ref], at: nil, expect: nil, project: project).marks
             reload()
             noticeStack.push(.init(text: "Noted that you reminded \(who)", actions: [
                 .undo { [weak self] _ in
@@ -206,11 +206,15 @@ extension WorkScreenModel {
 
     func unmarkReminded(who: String, marks: [WorkReminderMark], project: String?) async {
         do {
+            var kept = false
             for mark in marks {
-                _ = try await source.reminded(who: who, refs: [mark.ref], at: mark.from ?? "none", project: project)
+                let reply = try await source.reminded(who: who, refs: [mark.ref], at: mark.from ?? "none",
+                                                      expect: mark.to ?? "none", project: project)
+                kept = kept || reply.kept?.isEmpty == false
             }
             reload()
-            noticeStack.push(.init(text: "Put the reminder note back"))
+            noticeStack.push(.init(text: kept ? "You noted a newer reminder since, so that note stays"
+                                              : "Put the reminder note back"))
         } catch {
             let report = FailureReport.unexpected(error.localizedDescription, outcome: "The note was not put back",
                                                   action: "Undo a reminder", area: "work")
