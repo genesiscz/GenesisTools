@@ -2,6 +2,7 @@ import AVFoundation
 @testable import GenesisToolsHost
 @testable import GenesisToolsVoices
 import GenesisKit
+import SwiftUI
 import XCTest
 
 /// The Voices window without a microphone, a sound or a service: the source of the recording and the client are fakes.
@@ -104,7 +105,94 @@ final class VoicesWindowTests: XCTestCase {
             with(&held.models[0].parts[at])
         }
         func set(_ service: VoicesState.Service, on: Bool) async throws { calls.append("\(service.provider) \(on)") }
+        var playRefusal: AreaAnswer.Refusal?
+        func gpuCopyPlan(_ id: String) async throws -> GpuCopyPlan {
+            calls.append("plan \(id)")
+            if let refusal { throw refusal }
+            return VoicesWindowTests.plan
+        }
+        func copyToGpu(_ id: String, name: String, sendsTo: String) async throws -> LearnedVoices.Made {
+            calls.append("copy \(id) \(name) \(sendsTo)")
+            return .init(id: id, name: name)
+        }
+        func playRented(_ id: String, wake: Bool, text: String?, language: VoicesState.Language) async throws -> RentedPlay {
+            calls.append("play \(id) \(wake)")
+            if let playRefusal { throw playRefusal }
+            return RentedPlay(path: "/nowhere/sample.wav", note: nil, line: wake ? nil : "The rented GPU sleeps, so Alice (exact) speaks on this Mac.")
+        }
+        func stopRented() async throws { calls.append("stop rented") }
         func listen(_ hears: VoicesNews) async {}
+    }
+
+    static let plan = GpuCopyPlan(
+        question: "The copy sends the codes of the voice \"Alice (exact)\" to modal.com with each sentence that is spoken there. Codes can be turned back into sound. Make the copy?",
+        site: "modal.com", company: "Modal", name: "modal-alice", wake: .init(sec: 65, usd: 0.19), usedUsd: 3.14, limitUsd: 30)
+
+    private static let asleepWords = "Asleep. Wakes in about 65 s, about $0.19. $3.14 of $30.00 used this month."
+
+    /// The newest voice of the fixture as a copy on a rented GPU.
+    private static func makeRented(_ state: inout VoicesState, _ now: String = "asleep", words: String = asleepWords) {
+        state.voices[0].rented = .init(company: "Modal", state: now, words: words, wake: now == "not-set-up" ? nil : .init(sec: 65, usd: 0.19),
+                                       awakeUntil: nil, standIn: "Alice (exact)")
+        state.voices[0].canListen = false
+    }
+
+    func testACopyIsAskedFirstAndMadeOnlyByThePress() async throws {
+        let (model, client, _) = try await opened { $0.voices[0].canCopy = true }
+        let voice = try XCTUnwrap(model.voice)
+        await model.askCopy(voice)
+        XCTAssertEqual(model.copySheet?.name, "modal-alice")
+        XCTAssertEqual(model.copySheet?.plan?.money, "A start takes about 65 s, about $0.19. $3.14 of $30.00 used this month.")
+        XCTAssertEqual(client.calls, ["plan \(voice.id)"], "nothing is made before the press")
+        model.copySheet?.name = "  "
+        await model.makeCopy()
+        XCTAssertEqual(client.calls.count, 1, "a copy needs a name")
+        model.copySheet?.name = "modal-alice"
+        await model.makeCopy()
+        XCTAssertEqual(client.calls.last, "copy \(voice.id) modal-alice modal.com")
+        XCTAssertNil(model.copySheet)
+
+        client.refusal = .init(message: "Its recording holds lines of work meetings.")
+        await model.askCopy(voice)
+        XCTAssertNotNil(model.copySheet?.note?.failure)
+        XCTAssertNil(model.copySheet?.plan)
+    }
+
+    func testPlayNeverWakesAndAWakeIsItsOwnPress() async throws {
+        let (model, client, _) = try await opened { Self.makeRented(&$0) }
+        let voice = try XCTUnwrap(model.voice)
+        XCTAssertEqual(client.calls, [], "opening and drawing a copy asks nothing")
+        XCTAssertNil(client.speakers.first, "a copy has no cues to read")
+        await model.read()
+        XCTAssertEqual(client.calls, [])
+        await model.playRented(voice, wake: false)
+        XCTAssertEqual(model.voiceNote?.words, "The rented GPU sleeps, so Alice (exact) speaks on this Mac.")
+        await model.playRented(voice, wake: true)
+        XCTAssertEqual(client.calls, ["play \(voice.id) false", "play \(voice.id) true"])
+        client.playRefusal = .init(message: "The rented GPU did not start: Modal answered 500.")
+        await model.playRented(voice, wake: true)
+        XCTAssertNotNil(model.voiceNote?.failure)
+        XCTAssertNil(model.playingRented)
+        await model.stopRented()
+        XCTAssertEqual(client.calls.last, "stop rented")
+    }
+
+    func testTheWordsOfACopy() throws {
+        var held = try state()
+        for (now, short, canWake, words) in [
+            ("asleep", "asleep", true, "The GPU sleeps, so Play speaks now with Alice (exact) on this Mac."),
+            ("starts", "starts", false, "Play speaks with Alice (exact) on this Mac until the GPU is awake."),
+            ("awake", "awake", false, "Play speaks with the rented GPU."),
+            ("limit", "at its limit", false, "Play speaks with Alice (exact) on this Mac. Change the limit in Settings, AI accounts."),
+            ("not-set-up", "not set up", false, "Play speaks with Alice (exact) on this Mac. Set up the rented GPU in Settings, AI accounts."),
+        ] {
+            Self.makeRented(&held, now)
+            let rented = try XCTUnwrap(held.voices[0].rented)
+            XCTAssertEqual(rented.shortWords, short)
+            XCTAssertEqual(rented.canWake, canWake, now)
+            XCTAssertEqual(RentedListen.playWords(rented), words)
+        }
+        XCTAssertEqual(VoicesState.Rented.Wake(sec: 65, usd: 0.19).words, "about 65 s, about $0.19")
     }
 
     /// A microphone that gives a tone as fast as the test asks for it.
@@ -690,6 +778,43 @@ final class VoicesWindowTests: XCTestCase {
             ("models-loading", .settings, .loading), ("new", .new, nil), ("new-service-off", .new, nil), ("recordings", .recordings, nil),
             ("new-recording", .new, .recording), ("new-taken", .new, .taken), ("new-making", .new, .making), ("new-failed", .new, .failed),
         ]
+        let rented: [(String, String, String)] = [
+            ("copy-asleep", "asleep", Self.asleepWords), ("copy-starts", "starts", "The GPU starts: 20 s of about 65 s"),
+            ("copy-awake", "awake", "Awake until 22:41. $3.33 of $30.00 used this month."),
+            ("copy-limit", "limit", "At its limit. $29.90 of $30.00 used this month."), ("copy-not-set-up", "not-set-up", "Not set up."),
+        ]
+        for (name, now, words) in rented {
+            for look in ["dark", "light"] {
+                let (model, _, _) = try await opened { Self.makeRented(&$0, now, words: words) }
+                let window = VoicesWindow.makeWindow(model: model, size: VoicesRequest([]).size)
+                window.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua)
+                window.orderInForSnapshot()
+                if now == "starts" { model.pretend(waking: .init(name: "alice-exact-1a2b3c4d", words: words, share: 0.3)) }
+                try await Task.sleep(for: .milliseconds(700))
+                try await save(window, "\(name)-\(look)", in: folder)
+            }
+        }
+        for look in ["dark", "light"] {
+            let (model, _, _) = try await opened { $0.voices[0].canCopy = true }
+            let window = VoicesWindow.makeWindow(model: model, size: NSSize(width: 860, height: 900))
+            window.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua)
+            window.orderInForSnapshot()
+            try await Task.sleep(for: .milliseconds(700))
+            try await save(window, "voice-can-copy-\(look)", in: folder)
+
+            await model.askCopy(try XCTUnwrap(model.voice))
+            let sheet = try XCTUnwrap(model.copySheet)
+            model.copySheet = nil
+            let host = NSHostingView(rootView: GpuCopySheet(model: model, sheet: sheet).background(Color(nsColor: .windowBackgroundColor)))
+            host.frame = CGRect(origin: .zero, size: host.fittingSize)
+            let alone = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            alone.isReleasedWhenClosed = false
+            alone.appearance = window.appearance
+            alone.contentView = host
+            alone.orderInForSnapshot()
+            try await Task.sleep(for: .milliseconds(500))
+            try await save(alone, "copy-sheet-\(look)", in: folder)
+        }
         for (name, place, show) in all {
             for (look, size) in [("dark", VoicesRequest([]).size), ("light", VoicesWindow.minimumSize)] {
                 let isTall = name == "new-service-off" || name.hasPrefix("models-")
@@ -702,11 +827,15 @@ final class VoicesWindowTests: XCTestCase {
                 model.go(place)
                 model.pretend(show)
                 try await Task.sleep(for: .milliseconds(700))
-                let captured = await WindowSnapshot.capture(window)
-                let capture = try XCTUnwrap(captured)
-                try XCTUnwrap(capture.image.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name)-\(look).png"))
-                window.orderOut(nil)
+                try await save(window, "\(name)-\(look)", in: folder)
             }
         }
+    }
+
+    private func save(_ window: NSWindow, _ name: String, in folder: String) async throws {
+        let captured = await WindowSnapshot.capture(window)
+        let capture = try XCTUnwrap(captured)
+        try XCTUnwrap(capture.image.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))
+        window.orderOut(nil)
     }
 }

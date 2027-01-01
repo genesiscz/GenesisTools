@@ -263,19 +263,21 @@ final class AiAccountsStore: ObservableObject {
 
 @MainActor
 enum AiAccountsSettingsPage {
-    static func page(store: AiAccountsStore? = nil) -> NativeSettingsPage {
+    static func page(store: AiAccountsStore? = nil, gpu: RentedGpuStore? = nil) -> NativeSettingsPage {
         let store = store ?? .shared
         return NativeSettingsPage(
             id: UsageSettingsPages.accountsPageID, title: "AI accounts", symbol: "person.badge.key", tint: .mint,
             subtitle: "Which tool may use which AI account, for how long, and when a use is told."
         ) {
-            AiAccountsSettingsView(store: store)
+            AiAccountsSettingsView(store: store, gpu: gpu)
         }
     }
 }
 
 struct AiAccountsSettingsView: View {
     @ObservedObject var store: AiAccountsStore
+    /// The card "Rented GPU". Nil in a test or a picture of the rest of the page.
+    var gpu: RentedGpuStore? = nil
 
     static let nothingAsked = "No tool has asked for an AI account yet. A tool asks the first time it needs one."
 
@@ -304,6 +306,7 @@ struct AiAccountsSettingsView: View {
                     }
                 }
             }
+            if let gpu { RentedGpuCard(store: gpu) }
         }
         .onAppear { store.load() }
     }

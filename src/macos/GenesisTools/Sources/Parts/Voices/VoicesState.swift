@@ -28,8 +28,46 @@ struct VoicesState: Decodable, Equatable {
         let languageCode: Language
         let learnedAt: String
         let heldAt: String?
-        let canListen: Bool
+        var canListen: Bool
         let problem: String?
+        /// Whether a copy of it can be made for a rented GPU.
+        var canCopy: Bool
+        /// Set when it is such a copy.
+        var rented: Rented?
+    }
+
+    /// A copy that speaks on a rented GPU, as this Mac knows it. No part of it asks the GPU.
+    struct Rented: Decodable, Equatable {
+        struct Wake: Decodable, Equatable {
+            let sec: Double
+            let usd: Double
+
+            /// "about 65 s, about $0.19"
+            var words: String { "about \(Int(sec.rounded())) s, about $\(String(format: "%.2f", usd))" }
+        }
+
+        let company: String
+        /// "not-set-up", "asleep", "starts", "awake" or "limit".
+        var state: String
+        var words: String
+        var wake: Wake?
+        var awakeUntil: String?
+        /// The voice of this Mac that speaks while the GPU sleeps. Nil: macOS speaks.
+        let standIn: String?
+
+        /// The state in one or two words, for a list.
+        var shortWords: String {
+            switch state {
+            case "asleep": "asleep"
+            case "starts": "starts"
+            case "awake": "awake"
+            case "limit": "at its limit"
+            default: "not set up"
+            }
+        }
+
+        /// Only a sleeping GPU under its limit can be woken.
+        var canWake: Bool { state == "asleep" && wake != nil }
     }
 
     struct Size: Decodable, Equatable {
@@ -176,6 +214,8 @@ struct VoicesState: Decodable, Equatable {
     var speech: Speech
     var learning: Learning?
     var loading: Loading?
+    /// The rented GPU that starts now; `name` is the id of the copy.
+    var waking: Learning?
 
     func reading(in language: Language) -> Reading? { reading.first { $0.language == language } }
 
@@ -236,4 +276,33 @@ struct CollectedRecording: Decodable, Equatable {
 struct VoiceSample: Decodable, Equatable {
     let path: String
     let note: String?
+}
+
+/// What a copy for a rented GPU would send and cost.
+struct GpuCopyPlan: Decodable, Equatable {
+    /// What the person is asked, in these words.
+    let question: String
+    /// Where the codes go, which the yes has to name.
+    let site: String
+    let company: String
+    let name: String
+    let wake: VoicesState.Rented.Wake?
+    let usedUsd: Double?
+    let limitUsd: Double?
+
+    /// "A start costs about $0.19 and takes about 65 s. $0.00 of $30.00 used this month."
+    var money: String {
+        var parts: [String] = []
+        if let wake { parts.append("A start takes \(wake.words).") }
+        if let usedUsd, let limitUsd { parts.append(String(format: "$%.2f of $%.2f used this month.", usedUsd, limitUsd)) }
+        return parts.joined(separator: " ")
+    }
+}
+
+/// One sentence of a copy in a file.
+struct RentedPlay: Decodable, Equatable {
+    let path: String
+    let note: String?
+    /// Set when another voice spoke.
+    let line: String?
 }

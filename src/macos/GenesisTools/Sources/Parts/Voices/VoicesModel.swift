@@ -64,6 +64,24 @@ final class VoicesModel {
     /// This window waits for the load, so its process has to stay until it ends.
     private(set) var isLoading = false
 
+    // A copy for a rented GPU.
+    /// The sheet that asks for the copy.
+    struct CopySheet: Identifiable, Equatable {
+        /// The voice that is copied.
+        let id: String
+        var plan: GpuCopyPlan?
+        var name = ""
+        var isMaking = false
+        var note: Note?
+    }
+
+    var copySheet: CopySheet?
+    /// The rented GPU that starts now; `name` is the id of the copy.
+    private(set) var waking: VoicesState.Learning?
+    /// The copy that this window plays or wakes, so its button says so.
+    private(set) var playingRented: String?
+    @ObservationIgnored private var sleepWatch: Task<Void, Never>?
+
     // The microphone.
     /// The UID of the one that he chose. Nil: the one of the Mac.
     var microphone: String? { didSet { defaults.set(microphone, forKey: Self.deviceKey) } }
@@ -109,7 +127,7 @@ final class VoicesModel {
         Task { await read() }
         Task {
             while !Task.isCancelled {
-                await client.listen(.init(changed: { [weak self] in await self?.read() }, learning: { [weak self] in self?.show($0) }, loading: { [weak self] in self?.show($0) }))
+                await client.listen(.init(changed: { [weak self] in await self?.read() }, learning: { [weak self] in self?.show($0) }, loading: { [weak self] in self?.show($0) }, waking: { [weak self] in self?.waking = $0 }))
                 // The connection ended. The next one can start the service, so it waits until somebody can see the window.
                 try? await Task.sleep(for: .seconds(5))
                 while !isSeen { try? await Task.sleep(for: .seconds(1)) }
@@ -156,6 +174,8 @@ final class VoicesModel {
         // An answer from before the work of this window began knows nothing of it.
         show(answer.learning ?? (isMaking ? learning : nil))
         show(answer.loading ?? (isLoading ? loading : nil))
+        waking = answer.waking ?? (playingRented == nil ? nil : waking)
+        watchSleep(answer.voices)
         // A way that sends the recording away is chosen by a person only.
         if !chosenWays, let first = answer.ways.first(where: { $0.why == nil && $0.sendsTo == nil }) { ways = [first.id] }
         ways.formIntersection(answer.ways.filter { $0.why == nil }.map(\.id))
@@ -534,7 +554,80 @@ final class VoicesModel {
         .unexpected(error.localizedDescription, outcome: outcome, action: action, area: "voices")
     }
 
+    // MARK: - A copy for a rented GPU
+
+    func askCopy(_ voice: VoicesState.Voice) async {
+        copySheet = CopySheet(id: voice.id)
+        do {
+            let plan = try await client.gpuCopyPlan(voice.id)
+            guard copySheet?.id == voice.id else { return }
+            copySheet?.plan = plan
+            copySheet?.name = plan.name
+        } catch {
+            guard copySheet?.id == voice.id else { return }
+            copySheet?.note = failed(error, "The voice cannot be copied", "Copy a voice to a rented GPU")
+        }
+    }
+
+    /// The press of a person: the service refuses an agent.
+    func makeCopy() async {
+        guard let sheet = copySheet, let plan = sheet.plan, !sheet.isMaking else { return }
+        let name = sheet.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        copySheet?.isMaking = true
+        copySheet?.note = nil
+        do {
+            let made = try await client.copyToGpu(sheet.id, name: name, sendsTo: plan.site)
+            copySheet = nil
+            await read()
+            go(.voice(made.id))
+        } catch {
+            copySheet?.isMaking = false
+            copySheet?.note = failed(error, "The copy was not made", "Copy a voice to a rented GPU")
+        }
+    }
+
+    /// Without `wake` nothing starts: a sleeping GPU leaves the voice of this Mac to speak.
+    func playRented(_ voice: VoicesState.Voice, wake: Bool) async {
+        guard playingRented == nil else { return }
+        guard wake || player.playing != voice.id else { return player.stop() }
+        player.stop()
+        (playingRented, voiceNote) = (voice.id, nil)
+        defer { (playingRented, waking) = (nil, nil) }
+        do {
+            let text = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
+            let played = try await client.playRented(voice.id, wake: wake, text: text.isEmpty ? nil : text, language: spokenLanguage)
+            await read()
+            guard self.voice?.id == voice.id else { return }
+            let words = [played.line, played.note].compactMap(\.self).joined(separator: " ")
+            if !words.isEmpty { voiceNote = Note(words: words) }
+            player.play(URL(fileURLWithPath: played.path), as: voice.id)
+        } catch {
+            if self.voice?.id == voice.id { voiceNote = failed(error, wake ? "The rented GPU did not speak" : "The voice did not speak", "Play a copy on a rented GPU") }
+            await read()
+        }
+    }
+
+    func stopRented() async {
+        do { try await client.stopRented() } catch { voiceNote = failed(error, "It was not stopped", "Stop a rented GPU") }
+    }
+
+    /// An awake GPU falls asleep by itself and the service says nothing then, so the window reads again at that time.
+    private func watchSleep(_ voices: [VoicesState.Voice]) {
+        sleepWatch?.cancel()
+        let format = ISO8601DateFormatter()
+        format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let next = voices.compactMap({ $0.rented?.awakeUntil.flatMap(format.date(from:)) }).min() else { return }
+        let seconds = max(next.timeIntervalSinceNow, 0) + 1
+        sleepWatch = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled { await self?.read() }
+        }
+    }
+
     // MARK: - Pictures
+
+    func pretend(waking now: VoicesState.Learning) { (waking, playingRented) = (now, now.name) }
 
     func pretend(take: Take?, making: VoicesState.Learning? = nil, note: Note? = nil) {
         (self.take, newNote) = (take, note)

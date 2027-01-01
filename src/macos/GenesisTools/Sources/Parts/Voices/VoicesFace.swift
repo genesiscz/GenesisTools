@@ -241,6 +241,10 @@ struct FixtureVoicesClient: VoicesClient {
     func remove(_ part: VoicesState.Model.Part, of model: VoicesState.Model) async throws { throw refusal }
     func choose(_ part: VoicesState.Model.Part, of model: VoicesState.Model, on: Bool) async throws { throw refusal }
     func set(_ service: VoicesState.Service, on: Bool) async throws { throw refusal }
+    func gpuCopyPlan(_ id: String) async throws -> GpuCopyPlan { throw refusal }
+    func copyToGpu(_ id: String, name: String, sendsTo: String) async throws -> LearnedVoices.Made { throw refusal }
+    func playRented(_ id: String, wake: Bool, text: String?, language: VoicesState.Language) async throws -> RentedPlay { throw refusal }
+    func stopRented() async throws { throw refusal }
     func listen(_ hears: VoicesNews) async {}
 }
 

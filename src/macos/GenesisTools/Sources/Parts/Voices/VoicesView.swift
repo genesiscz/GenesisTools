@@ -46,7 +46,8 @@ private struct VoicesSidebar: View {
                     ForEach(voices) { voice in
                         VStack(alignment: .leading, spacing: 1) {
                             Text(verbatim: voice.name).lineLimit(1)
-                            Text(verbatim: "\(voice.language), \(voice.way)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Text(verbatim: voice.rented.map { "\(voice.language), rented GPU: \($0.shortWords)" } ?? "\(voice.language), \(voice.way)")
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         .padding(.vertical, 2)
                         .tag(VoicesModel.Place.voice(voice.id))
@@ -105,14 +106,25 @@ private struct VoicePage: View {
     var body: some View {
         let _ = RenderProbe.hit("voices.voice")
         Form {
-            Section { listen } header: { Text("Listen") }
+            Section {
+                if let rented = voice.rented { RentedListen(model: model, state: state, voice: voice, rented: rented) } else { listen }
+            } header: { Text("Listen") }
+            if voice.canCopy {
+                Section {
+                    Button("Make a copy for a rented GPU…") { Task { await model.askCopy(voice) } }
+                        .accessibilityIdentifier("voices.copyToGpu")
+                } footer: {
+                    Text("The copy speaks on a fast graphics card that a company rents by the second. You see what leaves this Mac before it is made.")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
             Section {
                 ForEach(state.profiles) { profile in ProfileRow(model: model, voice: voice, profile: profile) }
             } header: {
                 Text("Speaks for")
             } footer: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("These are the profiles of tools say. To use it once in a terminal:")
+                    Text(voice.rented == nil ? "These are the profiles of tools say. To use it once in a terminal:" : "These are the profiles of tools say. A message never starts the GPU by itself. To use it once in a terminal, with --wake to start the GPU:")
                     HStack(spacing: 4) {
                         Text(verbatim: command).monospaced().lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                         IconButton(systemName: "doc.on.doc", tooltip: "Copy the command") { Clipboard.copy(command, what: "command") }
@@ -122,7 +134,8 @@ private struct VoicePage: View {
             }
             Section {
                 HStack {
-                    Text(verbatim: "Learned by \(voice.learner). \(voice.heldAt.map { "It is held at \($0)." } ?? "It is only on this Mac.")").foregroundStyle(.secondary)
+                    Text(verbatim: voice.rented.map { "A copy for the rented GPU at \($0.company). Its codes stay on this Mac and go there with each sentence." }
+                        ?? "Learned by \(voice.learner). \(voice.heldAt.map { "It is held at \($0)." } ?? "It is only on this Mac.")").foregroundStyle(.secondary)
                     Spacer()
                     Button("Forget this voice…") { asksToForget = true }.buttonStyle(.kit(.tinted, hue: .danger)).disabled(model.isBusy)
                 }
@@ -131,10 +144,11 @@ private struct VoicePage: View {
         .formStyle(.grouped)
         .navigationTitle(voice.name)
         .navigationSubtitle("\(voice.language), \(voice.way)")
+        .sheet(item: $model.copySheet) { sheet in GpuCopySheet(model: model, sheet: sheet) }
         .confirmationDialog("Forget \(voice.name)?", isPresented: $asksToForget) {
             Button("Forget it", role: .destructive) { Task { await model.forget(voice) } }
         } message: {
-            Text(verbatim: "\(voice.heldAt.map { "It is deleted at \($0) too, and that cannot be undone." } ?? "It goes to the trash, so it can be undone for a while.") Each profile that speaks with it gets its earlier voice back. Sounds that were made with it stay. Its recording stays under Recordings, where you can remove it.")
+            Text(verbatim: "\(voice.rented != nil ? "Only the copy on this Mac goes, to the trash. Nothing of it is kept at the company." : voice.heldAt.map { "It is deleted at \($0) too, and that cannot be undone." } ?? "It goes to the trash, so it can be undone for a while.") Each profile that speaks with it gets its earlier voice back. Sounds that were made with it stay. Its recording stays under Recordings, where you can remove it.")
         }
     }
 

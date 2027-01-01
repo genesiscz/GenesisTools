@@ -49,6 +49,12 @@ protocol VoicesClient {
     /// Speaks with a part that is a choice, or without it.
     func choose(_ part: VoicesState.Model.Part, of model: VoicesState.Model, on: Bool) async throws
     func set(_ service: VoicesState.Service, on: Bool) async throws
+    func gpuCopyPlan(_ id: String) async throws -> GpuCopyPlan
+    /// A person pressed it after he read where the voice goes.
+    func copyToGpu(_ id: String, name: String, sendsTo: String) async throws -> LearnedVoices.Made
+    /// Without `wake` a sleeping GPU is not asked anything.
+    func playRented(_ id: String, wake: Bool, text: String?, language: VoicesState.Language) async throws -> RentedPlay
+    func stopRented() async throws
     /// Runs until the connection ends.
     func listen(_ hears: VoicesNews) async
 }
@@ -62,6 +68,8 @@ struct VoicesNews {
     var learning: (VoicesState.Learning) -> Void
     /// How far the part is that is loaded now.
     var loading: (VoicesState.Loading) -> Void
+    /// How far the rented GPU is that starts now.
+    var waking: (VoicesState.Learning) -> Void
 }
 
 @MainActor
@@ -130,11 +138,34 @@ struct LiveVoicesClient: VoicesClient {
         let _: Nothing = try AreaAnswer.value(await rpc.voices.setService(VoicesSetServiceParams(provider: try wire(service.provider), on: on)))
     }
 
+    func gpuCopyPlan(_ id: String) async throws -> GpuCopyPlan {
+        try AreaAnswer.value(await rpc.voices.gpuCopyPlan(VoicesGpuCopyPlanParams(id: id)))
+    }
+
+    func copyToGpu(_ id: String, name: String, sendsTo: String) async throws -> LearnedVoices.Made {
+        try AreaAnswer.value(await rpc.voices.copyToGpu(VoicesCopyToGpuParams(id: id, name: name, sendsTo: sendsTo)))
+    }
+
+    func playRented(_ id: String, wake: Bool, text: String?, language: VoicesState.Language) async throws -> RentedPlay {
+        try AreaAnswer.value(await rpc.voices.playRented(VoicesPlayRentedParams(id: id, wake: wake, text: text, language: try wire(language.rawValue))))
+    }
+
+    func stopRented() async throws { let _: Nothing = try AreaAnswer.value(await rpc.voices.stopRented(VoicesStopRentedParams())) }
+
     func listen(_ hears: VoicesNews) async {
         async let changes: Void = hearChanges(hears.changed)
         async let steps: Void = hearProgress(hears.learning)
         async let loads: Void = hearLoading(hears.loading)
-        _ = await (changes, steps, loads)
+        async let wakes: Void = hearWaking(hears.waking)
+        _ = await (changes, steps, loads, wakes)
+    }
+
+    private func hearWaking(_ waking: @MainActor (VoicesState.Learning) -> Void) async {
+        do {
+            for try await event in rpc.events.voicesWaking {
+                waking(.init(name: event.payload.name, words: event.payload.words, share: event.payload.share))
+            }
+        } catch { HubPerf.log("voices.waking ended: \(error.localizedDescription)") }
     }
 
     private func hearLoading(_ loading: @MainActor (VoicesState.Loading) -> Void) async {
