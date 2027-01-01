@@ -53,6 +53,7 @@ final class ClipsEditTests: ClipsWindowCase {
         XCTAssertEqual(model.look?.zooms.value, "none", "the choice shows in the same frame")
         await model.changing?.value
         XCTAssertEqual(model.undoTitle, "Undo Zooms: None")
+        XCTAssertEqual(ClipsWindowModel.title("Undo", "wrote “Hello”"), "Undo: wrote “Hello”", "what an agent did is a sentence")
         model.undo()
         XCTAssertEqual(model.redoTitle, "Redo Zooms: None")
         await model.changing?.value

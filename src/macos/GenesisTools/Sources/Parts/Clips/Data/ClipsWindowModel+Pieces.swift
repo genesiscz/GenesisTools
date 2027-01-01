@@ -62,7 +62,7 @@ extension ClipsWindowModel {
     /// The time line and the player leave out what was taken out.
     func followCuts() {
         let gaps = clip.value?.trim?.gaps ?? []
-        if timeline.scale.gaps != gaps { timeline.scale = timeline.scale.with(gaps: gaps) }
+        timeline.follow(gaps: gaps, played: playedRange)
         player.gaps = gaps
         if timeline.taken != nil, takenPiece == nil, takenJoin == nil { timeline.taken = nil }
     }
