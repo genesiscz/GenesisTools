@@ -131,7 +131,7 @@ private struct MeetingsSection: View {
                 if let problem = meetings.problem { Text(verbatim: problem).foregroundStyle(.secondary) }
                 ForEach(meetings.people) { person in
                     LabeledContent {
-                        Text(verbatim: "\(person.samples) samples, \(RecordingClock.text(person.seconds))").monospacedDigit()
+                        Text(verbatim: "\(Plural.count(person.samples, "sample")), \(RecordingClock.text(person.seconds))").monospacedDigit()
                     } label: {
                         Text(verbatim: person.owner ? "\(person.name) (you)" : person.name)
                         if let closed = person.closed { Text(verbatim: closed) }

@@ -23,6 +23,8 @@ const CLIPPED_AT = 0.999;
 const CLIPPED_SHARE = 0.001;
 const QUIETEST_RMS = 0.015;
 const LOUDEST_RMS = 0.5;
+/** Slow speech has about two. With less, the line misses words that are in its sound, and a voice learns from both. */
+const WORDS_A_SECOND_AT_LEAST = 1.2;
 
 /** A confirmed sample as meetings reads it. `audio` decodes it: mono at the rate of a recording. */
 export interface MeetingSample {
@@ -115,6 +117,13 @@ export interface Piece {
     samples: Float32Array;
 }
 
+/** Long enough to learn from, short enough for one breath, and its text says what its sound says. */
+function fits({ fromSec, toSec, words }: Pick<Piece, "fromSec" | "toSec" | "words">): boolean {
+    const seconds = toSec - fromSec;
+    const spoken = words.split(/\s+/).filter((word) => /\p{L}|\d/u.test(word)).length;
+    return seconds >= PIECE_AT_LEAST_SEC && seconds <= PIECE_AT_MOST_SEC && spoken / seconds >= WORDS_A_SECOND_AT_LEAST;
+}
+
 const clippedShare = (samples: Float32Array) =>
     samples.reduce((count, value) => count + (Math.abs(value) >= CLIPPED_AT ? 1 : 0), 0) / Math.max(1, samples.length);
 
@@ -129,17 +138,9 @@ function scoreOf({ samples, fromSec, toSec }: Piece): number {
  * from the side of the call.
  */
 export function pickPieces(pieces: readonly Piece[], atMostSec = TOGETHER_AT_MOST_SEC): Piece[] {
-    const clean = pieces.filter(({ fromSec, toSec, words, samples }) => {
-        const seconds = toSec - fromSec;
-        const rms = rmsOf(samples);
-        return (
-            seconds >= PIECE_AT_LEAST_SEC &&
-            seconds <= PIECE_AT_MOST_SEC &&
-            words.trim() !== "" &&
-            rms >= QUIETEST_RMS &&
-            rms <= LOUDEST_RMS &&
-            clippedShare(samples) < CLIPPED_SHARE
-        );
+    const clean = pieces.filter((piece) => {
+        const rms = rmsOf(piece.samples);
+        return fits(piece) && rms >= QUIETEST_RMS && rms <= LOUDEST_RMS && clippedShare(piece.samples) < CLIPPED_SHARE;
     });
     const withMic = new Set(clean.filter(({ seat }) => seat === "mic").map(({ meeting }) => meeting));
     const meetings = Map.groupBy(
@@ -184,10 +185,7 @@ export async function ownerPieces({
         throw new Error("Meetings does not know yet which person you are.");
     }
 
-    const usable = (await reader.samples(selves)).filter(({ fromSec, toSec, words, doubtful }) => {
-        const seconds = toSec - fromSec;
-        return !doubtful && words.trim() !== "" && seconds >= PIECE_AT_LEAST_SEC && seconds <= PIECE_AT_MOST_SEC;
-    });
+    const usable = (await reader.samples(selves)).filter((sample) => !sample.doubtful && fits(sample));
     // One of each meeting first, so the limit of what is decoded does not take all of one meeting.
     const byMeeting = [...Map.groupBy(usable, ({ meeting }) => meeting).values()];
     const inTurns: MeetingSample[] = [];

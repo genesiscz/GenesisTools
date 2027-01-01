@@ -182,7 +182,7 @@ const piece = (meeting: string, fromSec: number, seconds: number, extra: Partial
     fromSec,
     toSec: fromSec + seconds,
     seat: "mic",
-    words: "Seven yellow kites fly.",
+    words: "kites fly ".repeat(seconds).trim(),
     spokenAt: "2026-05-02T10:00:00.000Z",
     samples: tone(seconds, 0.6, fromSec + 1),
     ...extra,
@@ -244,6 +244,7 @@ describe("the voice samples of meetings", () => {
             piece("c", 20, 4, { samples: new Float32Array(4 * RECORDING_RATE).fill(1) }),
             piece("c", 30, 4, { samples: tone(4, 0.001) }),
             piece("c", 40, 4, { words: " " }),
+            piece("c", 50, 7, { words: "Yes." }),
         ]);
 
         expect(picked.map(({ meeting, fromSec }) => `${meeting}${fromSec}`).sort()).toEqual(["a0", "a10", "b0"]);
