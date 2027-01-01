@@ -28,6 +28,7 @@ import {
 } from "./project";
 import { missingFontWarnings } from "./text-fonts";
 import { cardBox } from "./text-layout";
+import { withoutUnusedLooks } from "./text-look-ops";
 import { layoutText } from "./text-metrics";
 import { musicDucking } from "./voiceovers";
 
@@ -102,7 +103,7 @@ export function checkProject(project: EditProject, facts: EditFacts): EditIssue[
     const issues: EditIssue[] = cutIssues(project, facts.recordedMarkers);
     issues.push(...layerAndLaneIssues(project, facts.audioFacts));
 
-    for (const message of missingFontWarnings(Object.values(project.looks ?? {}))) {
+    for (const message of missingFontWarnings(Object.values(withoutUnusedLooks(project).looks ?? {}))) {
         issues.push({ severity: "fix", kind: "font-missing", item: "fonts", message });
     }
     const seconds = (us: number) => Math.round(us / 100_000) / 10;
