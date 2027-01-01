@@ -53,6 +53,7 @@ struct ClipCell: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
         .accessibilityAddTraits(isChosen ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { shell.choose(card.id) }
         .accessibilityAction(named: "Keep") { shell.decide(card.id, .kept) }
         .accessibilityAction(named: "Drop") { shell.decide(card.id, .dropped) }
         .accessibilityAction(named: "Change") { shell.open(clip: card.id) }

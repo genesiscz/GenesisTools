@@ -2,6 +2,7 @@ import SwiftUI
 
 /// The place "Browse": one field for a name or addresses, then the channel, its wall and what is chosen of it.
 struct BrowsePage: View {
+    let shell: ShellModel
     @Bindable var model: BrowseModel
     let size: CGSize
     @Environment(\.clipsSkin) private var skin
@@ -33,7 +34,7 @@ struct BrowsePage: View {
 
     @ViewBuilder private var content: some View {
         switch model.face {
-        case .start: BrowseStart(model: model)
+        case .start: BrowseStart(shell: shell, model: model)
         case .found:
             if model.isFinding { PageWaits(title: "Looking on Twitch and Kick") } else { BrowseFoundList(model: model) }
         case .channel: BrowseChannel(model: model, width: size.width)

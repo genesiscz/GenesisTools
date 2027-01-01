@@ -225,23 +225,28 @@ struct RecordingPanel: View {
                 .frame(width: 152)
             }
             Spacer(minLength: 8)
-            HStack(spacing: 8) {
-                Button { shell.go(toSecond: model.isInFront ? model.player.second : shell.onStage?.atSec ?? 0) } label: { KeyLabel(title: "Cut another part by hand", symbol: "scissors", letter: "I O") }
-                    .buttonStyle(.clipsKey(.plain)).instantTooltip("Drag over the landscape, or press I at the start and O at the end")
-                ViewerClipsKeys(shell: shell, activity: activity, spike: spikeInFront)
-                if activity.lane("chat") == nil {
-                    Button { model.find() } label: { KeyLabel(title: model.lookJob == nil ? "Read the chat" : "Reading the chat", symbol: "bubble.left") }.buttonStyle(.clipsKey(.plain)).disabled(model.lookJob != nil)
-                        .instantTooltip(activity.lanes.first { $0.id == "chat" }?.missing ?? "The chat was not read yet")
-                }
-                if (activity.signals ?? []).isEmpty, shell.can(ClipsAPI.Measure.name) {
-                    Button { model.measure.isOpen = true } label: { KeyLabel(title: model.lookJob == nil ? "Look for laughs" : "Looking", symbol: "face.smiling") }.buttonStyle(.clipsKey(.plain)).disabled(model.lookJob != nil)
-                        .instantTooltip("In the whole recording. It says first how long that takes.")
-                }
-            }
+            ViewThatFits(in: .horizontal) { keys(isShort: false); keys(isShort: true) }
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(skin(.field), in: RoundedRectangle(cornerRadius: ClipsMeasure.panelCorner, style: .continuous))
+    }
+
+    /// Other ways from here. With the clips of viewers among them the first one is shorter.
+    private func keys(isShort: Bool) -> some View {
+        HStack(spacing: 8) {
+            Button { shell.go(toSecond: model.isInFront ? model.player.second : shell.onStage?.atSec ?? 0) } label: { KeyLabel(title: isShort ? "Cut by hand" : "Cut another part by hand", symbol: "scissors", letter: "I O") }
+                .buttonStyle(.clipsKey(.plain)).instantTooltip("Drag over the landscape, or press I at the start and O at the end")
+            ViewerClipsKeys(shell: shell, activity: activity, spike: spikeInFront)
+            if activity.lane("chat") == nil {
+                Button { model.find() } label: { KeyLabel(title: model.lookJob == nil ? "Read the chat" : "Reading the chat", symbol: "bubble.left") }.buttonStyle(.clipsKey(.plain)).disabled(model.lookJob != nil)
+                    .instantTooltip(activity.lanes.first { $0.id == "chat" }?.missing ?? "The chat was not read yet")
+            }
+            if (activity.signals ?? []).isEmpty, shell.can(ClipsAPI.Measure.name) {
+                Button { model.measure.isOpen = true } label: { KeyLabel(title: model.lookJob == nil ? "Look for laughs" : "Looking", symbol: "face.smiling") }.buttonStyle(.clipsKey(.plain)).disabled(model.lookJob != nil)
+                    .instantTooltip("In the whole recording. It says first how long that takes.")
+            }
+        }
     }
 
     /// The moment in front, also when the stage shows the clip that was cut of it.

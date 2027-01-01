@@ -123,7 +123,9 @@ export async function finishClip(clip: Clip, options: ExportOptions = {}) {
     const taken = target && !replace ? [target, captionPathOf(target)].find((path) => existsSync(path)) : undefined;
 
     if (taken) {
-        throw new Error(`${taken} is there already. Give another name, or replace: true`);
+        throw new Error(
+            `${taken} is there already. Give another name, or replace it (--replace, in the REPL replace: true)`
+        );
     }
 
     requireRecorderPart("export a clip");

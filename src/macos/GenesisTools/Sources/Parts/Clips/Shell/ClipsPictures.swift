@@ -3,15 +3,20 @@ import SwiftUI
 
 /// The pictures of the pages in memory. The kit's cache reads and decodes them away from the main thread; this keeps the ones
 /// on screen at hand, so that a card that comes back never shows an empty field first.
-@MainActor
+@MainActor @Observable
 final class ClipsPictures {
     static let shared = ClipsPictures()
-    private let ready = NSCache<NSString, CGImage>()
-    private var crowns: [String: CGFloat] = [:]
+    /// Counts the jobs that ended. A job can draw a file again under its old name, so the pictures on screen look again.
+    private(set) var turn = 0
+    @ObservationIgnored private let ready = NSCache<NSString, CGImage>()
+    @ObservationIgnored private var crowns: [String: CGFloat] = [:]
 
     private init() { ready.totalCostLimit = 160 << 20 }
 
     private static func key(_ path: String, _ pixels: CGFloat) -> NSString { "\(MediaThumbnailCache.bucket(forPixels: pixels)) \(path)" as NSString }
+
+    /// The memory asks the file for its date, so a picture that is the same is not read again.
+    func lookAgain() { turn += 1 }
 
     func now(_ path: String, _ pixels: CGFloat) -> CGImage? { ready.object(forKey: Self.key(path, pixels)) }
 
@@ -52,6 +57,11 @@ struct ClipsPicture<Shown: View>: View {
     @ViewBuilder let shown: (CGImage) -> Shown
     @State private var loaded: (path: String, image: CGImage)?
 
+    private struct Look: Equatable {
+        let path: String?
+        let turn: Int
+    }
+
     var body: some View {
         let _ = RenderProbe.hit("clips.clipsPicture")
         ZStack {
@@ -59,7 +69,7 @@ struct ClipsPicture<Shown: View>: View {
         }
         // What is cut off still took clicks, so a picture takes none. The card or the row around it does.
         .allowsHitTesting(false)
-        .task(id: path) {
+        .task(id: Look(path: path, turn: ClipsPictures.shared.turn)) {
             guard let path, let image = await ClipsPictures.shared.load(path, pixels), !Task.isCancelled else { return }
             if ClipsPictures.shared.now(path, pixels) !== loaded?.image || loaded?.path != path { loaded = (path, image) }
         }

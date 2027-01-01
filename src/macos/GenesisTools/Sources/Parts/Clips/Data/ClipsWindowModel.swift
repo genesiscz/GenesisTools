@@ -287,6 +287,7 @@ final class ClipsWindowModel {
     }
 
     func heard(_ job: ClipsJob) {
+        if !job.isOpen { ClipsPictures.shared.lookAgain() }
         // The picture itself shows how its preview goes.
         if job.kind == ClipPreview.jobKind { return preview.heard(job) }
         // Nobody waits for it, but how far the ends of the clip can go is known from now on.

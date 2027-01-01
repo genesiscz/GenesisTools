@@ -2,6 +2,7 @@ import SwiftUI
 
 /// What stands there from the beginning: the channels of the streamers who are known.
 struct BrowseStart: View {
+    let shell: ShellModel
     let model: BrowseModel
     @Environment(\.clipsSkin) private var skin
 
@@ -25,7 +26,12 @@ struct BrowseStart: View {
 
     private func card(_ streamer: BrowseKnownStreamer) -> some View {
         HStack(spacing: 12) {
-            BrowsePicture(address: streamer.picture, symbol: "person.fill").frame(width: 46, height: 46).clipShape(Circle())
+            // The same face as in the list at the side. Somebody who is not in it has the picture of his channel.
+            if let row = shell.streamers.first(where: { $0.slug == streamer.slug }) {
+                StreamerFace(row: row, size: 46, cover: shell.cover(of: row.slug)).padding(2)
+            } else {
+                BrowsePicture(address: streamer.picture, symbol: "person.fill").frame(width: 46, height: 46).clipShape(Circle())
+            }
             VStack(alignment: .leading, spacing: 6) {
                 Text(verbatim: streamer.name).font(ClipsFont.name(14)).foregroundStyle(skin(.text)).lineLimit(1)
                 HStack(spacing: 6) {
@@ -128,5 +134,6 @@ struct BrowseAddresses: View {
         .contentShape(Rectangle())
         .onTapGesture { model.click(address.url, shift: NSEvent.modifierFlags.contains(.shift), command: NSEvent.modifierFlags.contains(.command)) }
         .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityAction { model.click(address.url, shift: false, command: true) }
     }
 }

@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { dirname } from "node:path";
-import { projectPathFor, readProject, textNoteSchema, writeProject } from "@genesiscz/utils/recording-editor/project";
+import {
+    type EditProject,
+    projectPathFor,
+    readProject,
+    textNoteSchema,
+    wholeProject,
+    writeProject,
+} from "@genesiscz/utils/recording-editor/project";
 import { UPRIGHT_ONLY } from "../clip-format";
 import { EFFECTS } from "../director";
 import { punchIn } from "../effects/punch-in";
@@ -10,6 +17,7 @@ import type { Box, Fact } from "../facts";
 import { OWNERS_LOOK } from "../look";
 import { factsPathFor } from "../paths";
 import { looksOf, textBox } from "../place-text";
+import { inItsShape, previewLook } from "../preview";
 import { readProposals } from "../proposals";
 import { partsOf } from "../scenes/arrange";
 import { changeScenes } from "../scenes/change";
@@ -318,6 +326,25 @@ describe("a clip in a wide video", () => {
         expect(closer?.id).toStartWith("here-layer-");
         expect(closer?.width).toBeLessThan(0.6);
         expect(directed?.left).toEqual([]);
+    });
+
+    test("the preview has the shape of the export: a wide video stays wide, and a clip without a shape is upright", async () => {
+        const { frame: _frame, ...bare } = wholeProject({ video: "movie.mp4", durationUs: 30e6, ...SOURCE });
+        const shaped = (aspect: "16:9" | "1:1"): EditProject => ({
+            ...bare,
+            frame: {
+                aspect,
+                fit: "cover",
+                background: { kind: "none", colors: [] },
+                padding: 0,
+                cornerRadius: 0,
+                shadow: false,
+            },
+        });
+        const drawn = async (edit: EditProject) => previewLook(await inItsShape(edit));
+        expect(await drawn(shaped("16:9"))).toEqual({ width: 640, height: 360, fps: 30 });
+        expect(await drawn(shaped("1:1"))).toEqual({ width: 480, height: 480, fps: 30 });
+        expect(await drawn(bare)).toEqual({ width: 360, height: 640, fps: 30 });
     });
 
     test("every layout says for which shape it is made, and the effect that draws it says the same", () => {
