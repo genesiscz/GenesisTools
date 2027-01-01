@@ -1265,12 +1265,13 @@ public final class LiveWorkSource: WorkSource {
         guard let path = WorkMachineSetParamsPath(rawValue: setting.rawValue) else {
             throw WorkSourceError("The work service does not know the setting \(setting.rawValue)")
         }
-        let sent: WorkMachineSetParamsValue
+        // nil travels as null, which removes the setting.
+        let sent: WorkMachineSetParamsValue?
         switch value {
         case let .flag(on): sent = .option0(on)
         case let .number(number): sent = .option1(Double(number))
         case let .choice(choice): sent = .option2(choice)
-        case .reset: sent = .option3(GenesisToolsNull())
+        case .reset: sent = nil
         }
         return WorkMachineSetParams(path: path, value: sent, call: .init())
     }
