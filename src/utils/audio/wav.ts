@@ -89,6 +89,18 @@ export function readWav(file: Uint8Array): { samples: Float32Array; rate: number
     return null;
 }
 
+/** Several WAV files of one rate after each other, as one file of one channel. Null when one of them cannot be read. */
+export function joinWavs(files: readonly Uint8Array[]): Buffer | null {
+    const sounds = files.map(readWav).filter((sound) => sound !== null);
+    const rate = sounds[0]?.rate;
+
+    if (rate === undefined || sounds.length !== files.length || sounds.some((sound) => sound.rate !== rate)) {
+        return null;
+    }
+
+    return wavOfPcm16(Buffer.concat(sounds.map((sound) => pcm16([sound.samples]))), rate);
+}
+
 /** Float samples as 16-bit PCM, several channels interleaved. Every channel has the length of the first one. */
 export function pcm16(channels: readonly Float32Array[]): Buffer {
     const frames = channels[0]?.length ?? 0;
