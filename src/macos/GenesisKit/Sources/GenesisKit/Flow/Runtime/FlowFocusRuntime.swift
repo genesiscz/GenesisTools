@@ -387,7 +387,10 @@ public final class FlowFocusRuntime: ObservableObject {
         focus.ownsRuntime = true
         focus.start(appConfig: configuration.app, databasePath: dataRoot.appendingPathComponent("activity.db").path,
                     liveServices: liveServices, presentsWindows: presentsWindows)
-        if liveServices { flow.start() }
+        if liveServices {
+            flow.start()
+            flow.attachWake()
+        }
         let mailbox = try FlowFocusMailbox(directory: directory, owner: lease.owner) { [weak self] command in
             guard let self, self.role.isOwner else {
                 throw FlowFocusMailbox.Failure.unavailable("This process no longer owns Flow and Focus.")
@@ -625,6 +628,7 @@ public final class FlowFocusRuntime: ObservableObject {
             flow.beginTurn(target: target, captureCurrentTarget: false)
         case "flow.end": flow.endTurn()
         case "flow.cancel": flow.cancelTurn()
+        case "flow.wake.reload": flow.reloadWake(try decode(WakeSettings.self))
         case "flow.permissions": flow.requestDictationPermissions()
         case "flow.accessibility": flow.requestAccessibility()
         case "flow.lab": flow.setLabEnabled(try decode(Bool.self))

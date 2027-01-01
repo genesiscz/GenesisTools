@@ -238,6 +238,12 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | --- | --- | --- | --- |
 | 0138 | [A shell rule is off for a model that does not need it](0138-hooks-shell-rules-per-model.md) | Accepted | 2026-12-28 |
 
+## Dictation
+
+| Number | Decision | Status | Date |
+| --- | --- | --- | --- |
+| 0182 | [The wake word is heard on this Mac only, behind a sound gate, and is off](0182-the-wake-word-is-heard-on-this-mac-only.md) | Accepted | 2027-01-01 |
+
 ## Reading X
 
 | Number | Decision | Status | Date |

@@ -24,6 +24,8 @@ package final class ClickyPlugin: FeatureSettingsPlugin {
             return
         }
         let clicky = ClickyHost.shared
+        // The wake word is heard by the owner of dictation; this page only reaches it. A preview has no owner to reach.
+        if host.mode != .snapshot, !NativePreview.enabled { clicky.model.wakeSession = FlowFocusRuntime.shared.flow }
         host.register(section: ClickySettingsPages.section(model: clicky.model))
         host.addAboutInfo(ClickySettingsPages.aboutInfo)
         clicky.openSettings = { [weak host] pageID in host?.showSettings(pageID: pageID) }

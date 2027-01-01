@@ -41,7 +41,11 @@ const SAMPLE_UTTERANCES = [
  * the wake-word spec and not shipped here.
  */
 export function registerWake(program: Command): void {
-    const wake = program.command("wake").description("Wake-word gate for listen; off by default, never opens a mic");
+    const wake = program
+        .command("wake")
+        .description(
+            "Wake-word gate for listen; off by default, never opens a mic. The app's own listener is in the Clicky settings"
+        );
     wake.command("status")
         .description("Read the wake-word marker without starting the microphone")
         .action(() => {

@@ -674,6 +674,16 @@ Sparkline(values: card.growth, tint: ChartPalette.color(7), fill: true, showsExt
 
 Clicky plays a short keyboard sound for each key press, from seven built-in synthesized switches or from imported sound packs, and keeps local typing statistics. `ClickyModel` is the entry point: it holds the preferences and statistics, listens for key events through an input monitor, plays the sounds, and the host turns it on with `activate()`. `ClickyWindowController` shows the Settings window, `ClickySettingsView` embeds the same pages in a host view, and `ClickySettingsPages` gives the raw sections for a host that merges them into its own settings window. `ClickyPopoverView` is the small menu bar popover with the on/off switch, the volume and the switch list. The Stats and Performance pages are `ClickyAnalyticsView` and `ClickyPerformanceView`, and both read from the model's `ClickyAnalyticsStore`. `ClickyPreferences` and `ClickyStatistics` are the saved data types, and sound pack libraries (folders with a `registry.json`) are managed on the Sound page without a public API of their own.
 
+#### Wake word
+
+The Sound page has a "Wake word" switch, off by default. While it is on, the process that owns dictation keeps the
+microphone open and listens for the phrase ("hey genesis" by default), then starts the turn the dictation key starts.
+Silence ends that turn. Recognition runs on this Mac only, a sound gate keeps it idle in silence, and only a ring of a
+few seconds is held. It closes the microphone while another app uses it, while the screen is locked or asleep, during a
+dictation turn, and on battery (a setting). It needs the Microphone and Speech Recognition grants, and dictation must be
+running (the widget or its settings window). The code is in `Flow/Wake/`; `tools jev wake` is a different gate, for
+`tools jev listen`.
+
 #### `ClickyModel`
 
 The main-actor observable model for the whole feature. It saves `preferences` and `statistics` into the given defaults, keeps the pause state (system sleep, quiet hours, a muted frontmost app, a snooze), and publishes the values the UI shows. Key events are read through a listen-only event tap, only key positions are used, and typed text is never read or stored. Starting a session needs the Input Monitoring permission. When it is missing, `activate()` sets `status` and `error` and shows the permission dialog.
