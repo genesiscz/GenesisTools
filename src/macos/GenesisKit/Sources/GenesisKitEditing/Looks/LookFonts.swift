@@ -44,12 +44,12 @@ public final class LookFonts {
         if let known, known.stamp == current.stamp { return known.list }
         var families: [LookFont] = []
         PerfSpans.measure("kit.looks.fonts") {
-            for (place, table) in current.tables.enumerated() {
+            for table in current.tables {
                 for row in table.fonts {
                     let face = LookFont.Face(weight: row.weight, italic: row.italic, file: table.folder.appendingPathComponent(row.file).path)
                     if let at = families.firstIndex(where: { $0.id == row.family }) {
-                        families[at] = LookFont(id: row.family, title: row.title, faces: families[at].faces + [face], isOwn: place > 0)
-                    } else { families.append(LookFont(id: row.family, title: row.title, faces: [face], isOwn: place > 0)) }
+                        families[at] = LookFont(id: row.family, title: row.title, faces: families[at].faces + [face], isOwn: table.isOwn)
+                    } else { families.append(LookFont(id: row.family, title: row.title, faces: [face], isOwn: table.isOwn)) }
                 }
             }
         }
@@ -193,6 +193,8 @@ struct LookFontList: View {
                     Task {
                         await remove(id)
                         removals += 1
+                        // Return must not take a font that is gone.
+                        if pointed == id, LookFonts.shared[id] == nil { pointed = found.first?.id }
                     }
                 }
             }
