@@ -283,10 +283,16 @@ export function register(program: Command): void {
 
     font.command("remove <family>")
         .description("Take your own font away; looks that name it are drawn in Inter")
-        .action((family: string) =>
+        .option("--json", "print the answer as JSON")
+        .action((family: string, flags: { json?: boolean }) =>
             said(() => {
                 if (!removeFont(family)) {
                     throw new Error(`You have no own font "${family}".`);
+                }
+
+                if (asJson(flags)) {
+                    out.result({ removed: true });
+                    return;
                 }
 
                 out.println(`Removed ${family}`);

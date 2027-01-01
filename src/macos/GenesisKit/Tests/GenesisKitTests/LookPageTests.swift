@@ -507,7 +507,7 @@ final class LookPageTests: XCTestCase {
     }
 
     func testTheFontsAreTheOnesOfTheRenderer() {
-        XCTAssertEqual(LookFonts.shared.list.count, 23, "22 families and the Mac's own")
+        XCTAssertEqual(LookFonts.shared.list.filter { !$0.isOwn }.count, 23, "22 families and the Mac's own")
         XCTAssertEqual(LookFonts.shared.list.last?.id, "system")
         XCTAssertEqual(LookFonts.shared["system"]?.weights, [600], "the weight that the renderer draws it in")
         XCTAssertEqual(LookNumber.read("1:05.2"), 65.2)

@@ -10,6 +10,8 @@ extension ClipsAPI {
     enum CopyStyle: ClipsMethod { static let name = "styles.copy"; typealias Params = LookValue; typealias Result = LookValue }
     enum ForgetLook: ClipsMethod { static let name = "styles.forget"; typealias Params = LookValue; typealias Result = LookValue }
     enum RestoreStyle: ClipsMethod { static let name = "styles.restore"; typealias Params = LookValue; typealias Result = LookValue }
+    enum AddFont: ClipsMethod { static let name = "styles.font.add"; typealias Params = LookValue; typealias Result = LookValue }
+    enum RemoveFont: ClipsMethod { static let name = "styles.font.remove"; typealias Params = LookValue; typealias Result = LookValue }
 }
 
 extension ClipsWindowModel {
@@ -23,6 +25,8 @@ extension ClipsWindowModel {
             case ClipsAPI.CopyStyle.name: try await backend.call(ClipsAPI.CopyStyle.self, params)
             case ClipsAPI.ForgetLook.name: try await backend.call(ClipsAPI.ForgetLook.self, params)
             case ClipsAPI.RestoreStyle.name: try await backend.call(ClipsAPI.RestoreStyle.self, params)
+            case ClipsAPI.AddFont.name: try await backend.call(ClipsAPI.AddFont.self, params)
+            case ClipsAPI.RemoveFont.name: try await backend.call(ClipsAPI.RemoveFont.self, params)
             default: throw ClipsFailure(sentence: "The window does not know \(method).")
             }
         }

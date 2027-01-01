@@ -117,6 +117,19 @@ public final class LookLibrary {
 
     public func restore(_ style: LookStyle, revision: Int) async -> LookStyle? { await one("styles.restore", ["id": .text(style.id), "revision": .number(Double(revision))]) }
 
+    /// Adds a font file to this Mac: what the service warns of, or nil when it refused (`problem`).
+    public func addFont(path: String, licence: String, title: String) async -> [String]? {
+        var params: LookValue = ["path": .text(path), "licence": .text(licence)]
+        if !title.trimmingCharacters(in: .whitespaces).isEmpty { params = params.setting("title", to: .text(title)) }
+        var warnings: [String]?
+        await run { warnings = try await self.ask("styles.font.add", params)["warnings"]?.list?.compactMap(\.text) ?? [] }
+        return warnings
+    }
+
+    public func removeFont(_ family: String) async {
+        await run { _ = try await self.ask("styles.font.remove", ["family": .text(family)]) }
+    }
+
     public func forget(_ style: LookStyle) async {
         await run {
             _ = try await self.ask("styles.forget", ["id": .text(style.id)])

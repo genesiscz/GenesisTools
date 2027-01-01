@@ -1,5 +1,7 @@
 import CoreImage
+import SwiftUI
 import XCTest
+@testable import GenesisKitEditing
 @testable import GenesisToolsRecorder
 
 /// A text with a look: the layout is the one that text-layout.ts works out, every letter has its room, a word lights up
@@ -85,6 +87,69 @@ final class RecorderTextLookTests: XCTestCase {
                 var character = letter
                 var glyph: CGGlyph = 0
                 XCTAssertTrue(CTFontGetGlyphsForCharacters(drawn, &character, &glyph, 1), "\(look.type.font) has no \(letter)")
+            }
+        }
+    }
+
+    /// A view as a png, drawn by a hosting view that is in no window.
+    @MainActor private static func png(_ view: some View, size: CGSize, to url: URL) throws {
+        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
+        host.frame = CGRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: url)
+    }
+
+    /// A font that he added (the engine's own table, here a bundled file under another name) is set and drawn with its own
+    /// letters, also when it was added after the first layout. TEXT_SHOTS names a folder for a picture of it.
+    func testAnOwnFontIsSetAndDrawnWithItsOwnLetters() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("own-fonts-\(UUID().uuidString)")
+        defer { try? FileManager.default.trashItem(at: folder, resultingItemURL: nil) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let bundled = try XCTUnwrap(FontTables.bundledFolder())
+        let fonts = TextFonts(tables: FontTables(bundled: bundled, own: folder))
+        var look = TextLook()
+        look.type.font = "own-alice-hand"
+        let inter = TextCardLayout(text: "Hello there", look: look, px: 100, wrapPx: 4000, fonts: fonts).box
+
+        var table = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: bundled.appendingPathComponent("fonts.json"))) as? [String: Any])
+        var row = try XCTUnwrap((table["fonts"] as? [[String: Any]])?.first { $0["family"] as? String == "paytone-one" })
+        try FileManager.default.copyItem(at: bundled.appendingPathComponent(try XCTUnwrap(row["file"] as? String)), to: folder.appendingPathComponent("hand.ttf"))
+        (row["family"], row["title"], row["file"]) = ("own-alice-hand", "Alice Hand", "hand.ttf")
+        table["fonts"] = [row]
+        try JSONSerialization.data(withJSONObject: table).write(to: folder.appendingPathComponent("fonts.json"))
+
+        let own = TextCardLayout(text: "Hello there", look: look, px: 100, wrapPx: 4000, fonts: fonts).box
+        var paytone = look
+        paytone.type.font = "paytone-one"
+        let same = TextCardLayout(text: "Hello there", look: paytone, px: 100, wrapPx: 4000, fonts: fonts).box
+        XCTAssertEqual(own.right - own.left, same.right - same.left, accuracy: 0.01)
+        XCTAssertNotEqual(own.right - own.left, inter.right - inter.left, accuracy: 1)
+
+        let font = fonts.font(look.type)
+        XCTAssertEqual(font.family, "own-alice-hand")
+        var character: UniChar = 72
+        var glyph: CGGlyph = 0
+        let drawn = fonts.drawn(font, px: 100, slant: 0)
+        XCTAssertTrue(CTFontGetGlyphsForCharacters(drawn, &character, &glyph, 1))
+        XCTAssertEqual(CTFontGetAdvancesForGlyphs(drawn, .horizontal, &glyph, nil, 1), fonts.width(of: "H", in: font, px: 100), accuracy: 0.6)
+
+        if let shots = ProcessInfo.processInfo.environment["TEXT_SHOTS"] {
+            let card = TextCard(layout: TextCardLayout(text: "Příliš žluťoučký kůň", look: look, px: 90, wrapPx: 900, fonts: fonts), look: look)
+            let picture = try XCTUnwrap(card.picture(.rest(words: 3), ink: TextCardInk(fonts: fonts)))
+            let ground = CIImage(color: CIColor(red: 0.16, green: 0.2, blue: 0.32)).cropped(to: picture.extent.insetBy(dx: -40, dy: -40))
+            try CIContext().writePNGRepresentation(of: picture.composited(over: ground), to: URL(fileURLWithPath: shots).appendingPathComponent("own-font-text.png"), format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+            try MainActor.assumeIsolated {
+                let door = LookFontDoor(LookLibrary(.caption) { _, _ in .group([:]) }, sentence: \.localizedDescription)
+                let sheet = LookAddFontSheet(door: door, file: folder.appendingPathComponent("hand.ttf"), licence: "I bought it") {}
+                for (scheme, name) in [(ColorScheme.dark, "font-add"), (.light, "font-add-light")] {
+                    try Self.png(sheet.background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, scheme), size: CGSize(width: 360, height: 350),
+                                         to: URL(fileURLWithPath: shots).appendingPathComponent("\(name).png"))
+                }
+                let list = LookFontList(chosen: "kanit", isOptional: false, add: {}) { _ in }
+                try Self.png(list.background(Color(nsColor: .windowBackgroundColor)), size: CGSize(width: 264, height: 380), to: URL(fileURLWithPath: shots).appendingPathComponent("font-list.png"))
             }
         }
     }
