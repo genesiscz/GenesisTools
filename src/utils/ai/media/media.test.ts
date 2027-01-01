@@ -468,7 +468,9 @@ describe("driving an order", () => {
             words: null,
         });
         expect(readRef({ path: done?.file?.path ?? "", sha: done?.file?.sha ?? "" })).toHaveLength(2);
-        expect(usage()).toMatchObject([{ costUsd: 0.5, costSource: "catalog", meta: { orderId: placed.id } }]);
+        const about = { orderId: placed.id, use: "movie", run: placed.id, about: 'It makes a movie: "a".' };
+        expect(usage()).toMatchObject([{ costUsd: 0.5, costSource: "catalog", meta: about }]);
+        expect(usage()[0]?.meta?.ms).toBeNumber();
     });
 
     test("an order that may have been sent is not held for less when the price fell since", async () => {
@@ -515,7 +517,9 @@ describe("driving an order", () => {
         const by = maker([failure("refused", { text: "It refused the content.", chargedUsd: 0.05 })]);
         const done = await driveOrder(placed.id, deps(by));
         expect(done).toMatchObject({ state: "failed", why: { text: "It refused the content." }, cost: { usd: 0.05 } });
-        expect(usage()).toMatchObject([{ costUsd: 0.05, costSource: "supplied" }]);
+        expect(usage()).toMatchObject([
+            { costUsd: 0.05, costSource: "supplied", meta: { failed: "It refused the content." } },
+        ]);
         expect(await driveOrder(placed.id, deps(by))).toMatchObject({ state: "failed" });
         expect(by.sent.length).toBe(1);
     });

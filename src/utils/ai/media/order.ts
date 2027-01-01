@@ -44,6 +44,8 @@ export const mediaOrderSchema = z.looseObject({
      */
     uploads: z.record(z.string(), z.string()).default({}),
     cost: z.object({ usd: z.number(), source: z.enum(["supplied", "catalog"]) }).nullable(),
+    /** What the service counted for it in its own unit, when it says so. */
+    usedCredits: z.number().optional(),
     why: z.object({ code: z.string(), text: z.string() }).nullable(),
     file: z
         .object({
