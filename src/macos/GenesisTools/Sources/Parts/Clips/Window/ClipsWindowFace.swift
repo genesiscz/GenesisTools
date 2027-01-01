@@ -301,6 +301,11 @@ private func runClipsSnapshot(_ request: ClipsRequest, to path: String) -> Never
                     if let name = request.face { shell.studio.show(face: name) }
                     await wait(20) { shell.studio.rows.allSatisfy { shell.studio.stills[$0.id] != nil } && shell.studio.chosen.map { shell.studio.large[$0] != nil } ?? true }
                 }
+                // The first page of the Studio, with no video open.
+                if shell.place == .studio, request.video == nil, let name = request.face {
+                    await wait(20) { !shell.studio.kinds.isEmpty }
+                    shell.studio.show(face: name)
+                }
                 if shell.place == .looks {
                     shell.looks.chooseFirst()
                     // The pictures of the styles and of the layouts are drawn by jobs of the service.
