@@ -21,6 +21,7 @@ import { exportsOf, hasFreshExport } from "../clip-exports";
 import { portraitFrame } from "../effects/portrait";
 import { saveFacts } from "../facts";
 import { clipDir, clipsDir } from "../paths";
+import { planPreview } from "../preview";
 import { compilationHandlers } from "../service/areas/compilation/handlers";
 import { compilationMethods } from "../service/areas/compilation/protocol";
 import { itemHandlers } from "../service/item-handlers";
@@ -332,6 +333,19 @@ describe.skipIf(!here)("the build of a compilation", () => {
         await changeCompilation(id, { op: "intro", intro: { title: "Hello", seconds: 2, look } });
         expect((await still()).path).not.toBe(path);
         expect(rendered).toHaveLength(0);
+    });
+
+    test("another colour of the intro makes another preview of the whole video", async () => {
+        const { id } = newCompilation({ title: "Coloured", format: "1x1", clipIds: ids });
+        const intro = { title: "Hello", seconds: 2 };
+        await changeCompilation(id, { op: "intro", intro });
+        const { clipId } = await build(id);
+        const key = async () => (await planPreview(readClip(clipId))).key;
+        const first = await key();
+        expect(await key()).toBe(first);
+        await changeCompilation(id, { op: "intro", intro: { ...intro, look: { color: "#FFC93C" } } });
+        await build(id);
+        expect(await key()).not.toBe(first);
     });
 
     test("a note shows at once and a card renders only itself, and the editor's own Undo takes that back", async () => {

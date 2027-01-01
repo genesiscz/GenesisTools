@@ -26,6 +26,7 @@ import { drawnBy } from "./drawn-by";
 import { portraitFrame } from "./effects/portrait";
 import { readJsonFile, writeJsonFile } from "./json-file";
 import { holesStamp, movieHoles } from "./movie-holes";
+import { movieMark } from "./movie-mark";
 import { clipDir } from "./paths";
 import { type Proposal, readProposals } from "./proposals";
 import { choose, parseChoice } from "./variants";
@@ -147,6 +148,13 @@ function proposalOf(clip: Clip, name: string): Proposal {
 }
 
 /** What the preview shows: the edit as it is, or with one open proposal in it. The edit on disk never changes. */
+/**
+ * A video of clips is joined again under the same edit: another colour of its intro changes no second and no note. So its
+ * pictures belong to that one movie. The movie of a clip stays as it was loaded.
+ */
+export const joinedMark = ({ origin, movie }: Clip): string | undefined =>
+    origin?.kind === "compilation" ? (movieMark(movie)?.replaceAll(/\D+/g, "-") ?? undefined) : undefined;
+
 export async function planPreview(clip: Clip, proposalId?: string): Promise<PreviewPlan> {
     const opened = await openProject(clip.movie);
     const proposal = proposalId ? proposalOf(clip, proposalId) : null;
@@ -160,7 +168,7 @@ export async function planPreview(clip: Clip, proposalId?: string): Promise<Prev
     await movieHoles(clip.movie);
     await renewVoice(shown);
     // A movie that lost parts, and the same one loaded again, are not the same picture and sound.
-    const key = [editKey(shown), holesStamp(clip.movie)].filter(Boolean).join("-");
+    const key = [editKey(shown), holesStamp(clip.movie), joinedMark(clip)].filter(Boolean).join("-");
     const own = isPart ? proposal.id.replaceAll(/[^\w-]/g, "-") : proposal ? "whole-try" : "whole";
     // Accepting an effect makes the whole edit what its try already shows.
     const slot = [own, "whole", "whole-try"].find((name) => savedKey(join(dir, `${name}.json`)) === key) ?? own;

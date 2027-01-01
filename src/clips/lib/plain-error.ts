@@ -46,6 +46,7 @@ const KNOWN: ReadonlyArray<readonly [RegExp, string]> = [
         /No enabled account for provider "?local/iu,
         "No model on this Mac can write down what is said yet. Set one up first.",
     ],
+    [/the export stood still/iu, "macOS stopped in the middle of the drawing, two times. Try again."],
     [/exists already; the export never overwrites/iu, "An older try left a file behind. Try again."],
     [/install-app|installed app cannot|bun run app/iu, "The app on this Mac is too old for this. Update GenesisTools."],
     [/neither a file on disk nor a/u, "Give a video file, or the address of a clip from Twitch, Kick or YouTube."],

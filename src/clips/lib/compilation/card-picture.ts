@@ -75,10 +75,10 @@ function drawHeads(context: SKRSContext2D, heads: readonly Picture[], at: number
             width: wide,
             ...{ edge: Math.round(13 * unit), shadow: Math.round(14 * unit) },
         });
-        // They are half there in the first picture already, because that one is often seen alone.
-        const rest = 1 - spring(at + 0.16 - index * 0.07, { hz: 1.7, damp: 0.55 });
+        // Their faces are there in the first picture already, because that one is often seen alone.
+        const rest = 1 - spring(at + 0.16 - index * 0.05, { hz: 1.7, damp: 0.55 });
         // Never so high that the straight lower end of the picture is seen.
-        const under = Math.max(-margin * 0.5, rest * canvas.height * 0.6);
+        const under = Math.max(-margin * 0.5, rest * canvas.height * 0.4);
         context.save();
         const middle = Math.min(width - wide / 2, Math.max(wide / 2, width * (place?.middles[index] ?? 0.5)));
         context.translate(middle, height + 2 * margin + 8 * unit + under);

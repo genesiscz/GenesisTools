@@ -88,6 +88,10 @@ final class CompilationModel {
     @ObservationIgnored private var mustRead = false
     /// What the player has now, so that nothing loads twice.
     @ObservationIgnored var onStage: String?
+    /// That movie is from before the last change.
+    @ObservationIgnored var stageIsOld = false
+    /// The small movie of the whole video is drawn again when it is older than the video.
+    @ObservationIgnored var drawWhole: (ClipCard) -> Void = { _ in }
     /// The movie of a clip in the shape of its video, by entry. It is drawn when the clip is chosen the first time.
     var shapes: [String: String] = [:]
     /// The entry and the reading of the video for which the shape movie was asked last.

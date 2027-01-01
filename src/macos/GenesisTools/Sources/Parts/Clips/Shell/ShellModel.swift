@@ -143,6 +143,7 @@ final class ShellModel {
         compilations.nameOf = { [weak work] in work?.streamerName($0) ?? $0 }
         compilations.isInFront = { [weak self] in self.map { $0.place == .compilations && $0.inner == nil } ?? false }
         compilations.movieOf = { [weak work] id in work?.overview.value?.clips.first { $0.id == id }?.movie }
+        compilations.drawWhole = { [weak self] in self?.drawing.look(at: $0, isHeld: self?.activity.paused ?? false) }
         compilations.cards = { [weak self] in self?.clips.value ?? self?.today.value?.clips ?? [] }
         looks.tell = { [weak work] in work?.notice = .init($0) }
         posting.tell = { [weak work] in work?.notice = .init($0) }

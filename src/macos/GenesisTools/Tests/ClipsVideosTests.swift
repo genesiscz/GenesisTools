@@ -746,6 +746,24 @@ final class ClipsVideosTests: ClipsWindowCase {
         XCTAssertNotNil(model.onStage)
     }
 
+    func testTheMovieOfAVideoIsDrawnAgainAfterAChangeAndComesInByItself() async throws {
+        let (model, _) = try await openVideo { $0.video["state"] = "ready" }
+        var card = ClipCard(draftless: "compilation-best-of-the-week"), drawn = 0
+        card.movie = "/dev/null/whole.mp4"
+        card.previewIsNow = false
+        model.cards = { [card] }
+        model.drawWhole = { _ in drawn += 1 }
+        model.choose(nil)
+        model.followStage()
+        XCTAssertGreaterThan(drawn, 0)
+        XCTAssertTrue(model.stageIsOld)
+        let asked = drawn
+        card.previewIsNow = true
+        model.followStage()
+        XCTAssertFalse(model.stageIsOld, "the newer movie has the same path, and the player loaded it")
+        XCTAssertEqual(drawn, asked)
+    }
+
     func testTheBoardKeepsItsLayoutAtEachSize() async throws {
         let (shell, window) = try await openWindow(NSSize(width: 1100, height: 720)), model = shell.compilations
         defer { window.close() }

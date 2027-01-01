@@ -58,10 +58,15 @@ extension CompilationModel {
         }
         let start = entry?.played.fromSec ?? 0, own = "\(shot.path) \(chosen ?? "")"
         if !shot.isWhole { strip.load(shot.path, seconds: shot.seconds) }
-        guard onStage != own else { return }
+        let whole = shot.isWhole ? face == .list ? card(shownVideo?.clipId) : card(open?.clipId) : nil, isOld = whole?.previewIsNow == false
+        // While a part is still to be drawn, the movie would show the parts of before.
+        if let whole, isOld, face == .list ? shownVideo?.state == .ready : open?.state == .ready && !isWorking { drawWhole(whole) }
+        // The newer movie of the same video comes in by itself, but never while somebody watches the one before.
+        let isRenewed = onStage == own && stageIsOld && !isOld && !player.isPlaying
+        guard onStage != own || isRenewed else { return stageIsOld = stageIsOld || isOld }
         // The same clip in another picture stays at its second.
-        let stays = chosen != nil && onStage?.hasSuffix(" \(chosen ?? "")") == true && player.status == .ready
-        onStage = own
+        let stays = isRenewed || chosen != nil && onStage?.hasSuffix(" \(chosen ?? "")") == true && player.status == .ready
+        (onStage, stageIsOld) = (own, isOld)
         player.load(URL(fileURLWithPath: shot.path), page: nil, start: wished ?? (stays ? player.second : shot.isWhole ? 0 : start))
     }
 

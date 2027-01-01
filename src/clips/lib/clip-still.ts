@@ -12,7 +12,7 @@ import { isLayout } from "./director-rules";
 import { portraitFrame } from "./effects/portrait";
 import { readJsonFile, writeJsonFile } from "./json-file";
 import { clipDir } from "./paths";
-import { editKey, hasShape } from "./preview";
+import { editKey, hasShape, joinedMark } from "./preview";
 import { ensureSounds } from "./sounds";
 import { StillLine } from "./still-line";
 
@@ -109,7 +109,11 @@ export async function renderStillOf({
 } & Pick<StillRequest, "isSmall" | "isOld">): Promise<{ path: string; width: number; height: number; atSec: number }> {
     const dir = join(clipDir(clip.id), "stills");
     mkdirSync(dir, { recursive: true });
-    const turn = keep ? `${editKey(project)}-${Math.round(atSec * 100)}-${width}` : nextTurn(`${clip.id}/${slot}`);
+    const turn = keep
+        ? [editKey(project), joinedMark(clip), Math.round(atSec * 100), width]
+              .filter((part) => part !== undefined)
+              .join("-")
+        : nextTurn(`${clip.id}/${slot}`);
     const edit = join(dir, `${slot}-${turn}.edit.json`);
     const path = join(dir, `${slot}-${turn}.jpg`);
     const part = join(dir, `.${slot}-${turn}.part.jpg`);

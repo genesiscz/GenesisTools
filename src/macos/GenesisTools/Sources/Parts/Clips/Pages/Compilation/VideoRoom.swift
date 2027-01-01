@@ -325,7 +325,7 @@ struct VideoRoom: View {
         // A square or upright picture leaves room for the chapters: with its usual height only one of them was seen.
         let forPicture = CGSize(width: size.width, height: size.height * (ratio >= 1.2 ? 1 : 0.72))
         VStack(alignment: .leading, spacing: 0) {
-            RoomHead(title: ClipsTime.clock(video.durationSec), fact: Self.fact(of: video, hasMovie: model.movie(of: video) != nil, isWide: isWide))
+            RoomHead(title: ClipsTime.clock(video.durationSec), fact: Self.fact(of: video, hasMovie: model.movie(of: video) != nil, isOld: model.card(video.clipId)?.previewIsNow == false, isWide: isWide))
             RoomPicture(model: model, ratio: ratio, size: forPicture, still: first.map(model.face), words: video.entries.isEmpty ? "Put a clip on the board." : model.isWorking ? "It plays here as soon as it is drawn." : "Draw it once, and it plays here.").padding(.top, 10)
             VideoBar(model: model, parts: VideoBar.parts(video) { model.card($0)?.reason }, seconds: video.durationSec).padding(.top, 20)
             RoomTransport(model: model, seconds: video.durationSec).padding(.top, 14)
@@ -341,11 +341,11 @@ struct VideoRoom: View {
     }
 
     /// What stands behind the player, beside its length.
-    static func fact(of video: ClipsCompilation, hasMovie: Bool, isWide: Bool) -> String {
+    static func fact(of video: ClipsCompilation, hasMovie: Bool, isOld: Bool = false, isWide: Bool) -> String {
         if video.made?.kind == .finished, video.state != .working { return "Finished" }
         if !hasMovie { return "Not drawn yet" }
         // While the finished file is made, the draft is still the one of this board.
-        let isNow = video.state == .ready || video.state == .working && video.entries.allSatisfy { $0.part.draft == .have }
+        let isNow = video.state == .ready && !isOld || video.state == .working && video.entries.allSatisfy { $0.part.draft == .have }
         return isNow ? isWide ? "Draft, the finished one is sharper" : "Draft" : isWide ? "The draft is older than the board" : "Older draft"
     }
 

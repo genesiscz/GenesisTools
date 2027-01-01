@@ -24,7 +24,7 @@ export const END_ID = idOf("end");
 /** The colours that the two have on the page of the app. */
 const COLORS: Record<CardKind, string> = { intro: "#66DDD0", end: "#FF86BB" };
 /** Raise it when a card is drawn in another way. */
-const CARD_RENDERER = 3;
+const CARD_RENDERER = 4;
 
 /** Everything that is drawn on a card. */
 export interface Card {
