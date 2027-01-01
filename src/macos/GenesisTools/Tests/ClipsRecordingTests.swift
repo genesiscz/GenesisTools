@@ -111,6 +111,35 @@ final class ClipsRecordingTests: ClipsWindowCase {
         XCTAssertNil(recording.chosen?.level)
     }
 
+    func testTheListShowsWhatIsChosenInItsOrderAndKeepsTheChoice() async throws {
+        let candidates = ["candidates": [Self.candidate("m-1", "mid", by: "finder", state: "new"), Self.candidate("m-2", "top"), Self.candidate("m-3", "good", by: "finder", state: "new")]]
+        let spikes = [Self.spike(1, 600, score: 9), Self.spike(2, 4000, score: 5), Self.spike(3, 8000, score: 7)]
+        let (shell, recording, _) = try await openRecording([], spikes, at: 600, more: ["recording.candidates": candidates])
+        XCTAssertEqual(shell.walked.map(\.id), ["m-1", "m-2", "m-3"])
+        recording.choice.order = .best
+        XCTAssertEqual(shell.walked.map(\.id), ["m-2", "m-3", "m-1"])
+        recording.choice.show = .topGood
+        XCTAssertEqual(shell.items.map(\.id), ["m-1", "m-2", "m-3"], "the moment in front stays")
+        recording.letGo()
+        XCTAssertEqual(shell.items.map(\.id), ["m-2", "m-3"])
+        XCTAssertEqual(MomentChoice.read(defaults, recording: "rec-1"), MomentChoice(show: .topGood, order: .best))
+        XCTAssertEqual(MomentChoice.read(defaults, recording: "another"), MomentChoice(show: .topGood, order: .best), "the last choice holds for a new one")
+    }
+
+    func testEverythingButLowLeavesOutTheSkippedMarks() async throws {
+        let candidates = ["candidates": [Self.candidate("m-2", "low", state: "dropped")]]
+        let (shell, recording, _) = try await openRecording([], [Self.spike(1, 600, score: 9), Self.spike(2, 4000, score: 5, state: "dropped")], more: ["recording.candidates": candidates])
+        XCTAssertEqual(shell.skipped.map(\.id), ["m-2"])
+        recording.choice.show = .butLow
+        XCTAssertTrue(shell.skipped.isEmpty)
+    }
+
+    func testPicturesOfTheList() async throws {
+        let candidates = ["candidates": [Self.candidate("m-1", "mid", by: "finder", state: "new"), Self.candidate("m-2", "top")]]
+        let (shell, _, _) = try await openRecording([], [Self.spike(1, 600, score: 9), Self.spike(2, 4000, score: 5)], more: ["clips.momentLevel": Self.levels("m-1"), "recording.candidates": candidates])
+        try await draw(shell, as: "list")
+    }
+
     func testTheDigitsAreReadByTheirPlace() {
         XCTAssertEqual([18, 19, 20, 21, 23].map { ClipsLevelName.of(keyCode: $0) }, [.top, .good, .mid, .low, nil])
     }
