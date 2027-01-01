@@ -170,7 +170,8 @@ struct Ideas: View {
 
     var body: some View {
         let _ = RenderProbe.hit("clips.ideas")
-        let open = model.blocks.filter { !model.isIn($0) }
+        let all = model.blocks.filter { !model.isIn($0) }
+        let open = all.filter { $0.suggestion != true }, suggested = all.filter { $0.suggestion == true }
         ToolSection("Ideas of the director") {
             if let job = model.jobs.first(where: { $0.target.clipId == model.clipID && ["clip.scan", "clip.propose"].contains($0.kind) }) {
                 HStack(spacing: 10) {
@@ -191,6 +192,12 @@ struct Ideas: View {
             } else {
                 // lint-rules-ignore: short list (the ideas of one clip, at most a handful)
                 ForEach(open) { IdeaRow(model: model, idea: $0) }
+            }
+        }
+        if !suggested.isEmpty {
+            ToolSection("Suggestions") {
+                // lint-rules-ignore: short list (the suggestions of one clip, at most a handful)
+                ForEach(suggested) { IdeaRow(model: model, idea: $0) }
             }
         }
     }

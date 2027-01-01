@@ -187,6 +187,8 @@ struct ClipsProposal: Decodable, Equatable, Identifiable {
     let reason: String
     let score: Double
     var state: State
+    /// Only a suggestion: it is never on by itself. A service without this says nothing, which means false.
+    var suggestion: Bool?
     /// Versions to choose from, and the one the proposal holds now.
     let variants: [Variant]?
     let variant: String?

@@ -71,6 +71,24 @@ final class ClipsPagesTests: ClipsWindowCase {
         XCTAssertEqual(SoundWave.bars(peaks, spans: [ClipsSpan(atSec: 0, fromSec: 2, toSec: 4, speed: 1)], from: 2, to: 4, count: 2), [0.2, 0.2])
     }
 
+    // MARK: Suggestions
+
+    func testAMissingSuggestionFieldIsAnIdeaAndOnlyASuggestionIsUnderItsOwnHeading() async throws {
+        let backend = try fixture()
+        var detail = try XCTUnwrap(backend.entry("clips", "the-bridge") as? [String: Any])
+        var proposals = try XCTUnwrap(detail["proposals"] as? [[String: Any]])
+        proposals = proposals.map { row in
+            guard row["id"] as? String == "p3" else { return row }
+            return row.merging(["suggestion": true]) { _, new in new }
+        }
+        detail["proposals"] = proposals
+        backend.put(whole: detail, clip: "the-bridge")
+        let model = try await openWindow(backend, clip: "the-bridge")
+        XCTAssertEqual(model.blocks.filter { $0.suggestion == true }.map(\.id), ["p3"])
+        XCTAssertNil(model.blocks.first { $0.id == "p2" }?.suggestion)
+        XCTAssertEqual(model.blocks.first { $0.id == "p3" }.map { model.isIn($0) }, false, "a suggestion is never on by itself")
+    }
+
     // MARK: The webcam
 
     func testANewWebcamWindowShowsOnTheSourceAndYesSavesIt() async throws {
