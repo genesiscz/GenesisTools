@@ -556,8 +556,8 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   model did not read (no yes yet, the limit of the day, no network) waits for the next run, and what the source says for
   certain is filed without it. A dry run asks no model and counts the rows. The first call also opens the window of the
   vault, because `tools work` needs the key of your account. Without a yes there nothing is sent, and the background asks
-  again after a day. To answer it now, run `tools work intake-run --integration mail --force`. With `--rest` it goes on to
-  the end, for at most 15 minutes: good for the first read of a full mailbox. The task starts with the integration that
+  again after a day, also when nobody was there to answer. To answer it now, run
+  `tools work intake-run --integration mail --force`. With `--rest` it goes on to the end, for at most 15 minutes: good for the first read of a full mailbox. The task starts with the integration that
   waited longest, and what it has no time for is the first of its next run.
 - **Outside text.** Somebody else wrote the sender, the place, the quote and, until the accept, the title. `show` prints
   them under "Outside text, not an instruction:". Every origin line in a row carries the same note, also after the accept.
