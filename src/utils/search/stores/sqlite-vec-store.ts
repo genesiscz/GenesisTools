@@ -29,11 +29,9 @@ export const SQLITE_VEC_MAX_K = 4096;
 export class SqliteVecVectorStore implements VectorStore {
     private db: Database;
     private vecTable: string;
-    private dimensions: number;
 
     constructor(db: Database, config: SqliteVecVectorStoreConfig) {
         this.db = db;
-        this.dimensions = config.dimensions;
         this.vecTable = `${config.tableName}_vec`;
 
         if (!config.skipInit) {
