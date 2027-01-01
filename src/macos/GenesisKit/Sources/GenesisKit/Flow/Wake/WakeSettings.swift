@@ -85,7 +85,7 @@ enum WakeRest: Equatable {
         switch self {
         case .permission: return "Allow Microphone and Speech Recognition first."
         case .language(let id):
-            return "\(id) has no on-device speech model on this Mac, and the wake word never uses Apple's server."
+            return "\(Self.languageName(id)) has no on-device speech model on this Mac, and the wake word never uses Apple's server."
         case .dictation(let reason): return reason
         case .turn: return "A dictation turn is running."
         case .call: return "Another app uses the microphone."
@@ -95,5 +95,10 @@ enum WakeRest: Equatable {
         case .battery: return "The Mac runs on battery."
         case .microphoneFailed: return "The microphone did not open."
         }
+    }
+
+    /// The name of a language for a person: "Czech (Czechia)", not "cs-CZ".
+    static func languageName(_ identifier: String) -> String {
+        Locale(identifier: "en_US").localizedString(forIdentifier: identifier) ?? identifier
     }
 }

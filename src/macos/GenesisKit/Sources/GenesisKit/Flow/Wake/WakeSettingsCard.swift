@@ -37,9 +37,9 @@ struct WakeSettingsCard: View {
             }
             NativeSettingsRow("Language", detail: languageDetail) {
                 Picker("Language", selection: $settings.localeIdentifier) {
-                    ForEach(choices, id: \.self) { Text(Self.name($0)).tag($0) }
+                    ForEach(choices, id: \.self) { Text(WakeRest.languageName($0)).tag($0) }
                 }
-                .labelsHidden().frame(width: 220)
+                .labelsHidden().frame(width: 220, alignment: .trailing)
                 .accessibilityIdentifier("clicky.wake.language")
             }
             NativeSettingsToggle("Rest on battery", detail: "The microphone stays closed while the Mac is unplugged.",
@@ -74,15 +74,11 @@ struct WakeSettingsCard: View {
 
     private var languageDetail: String {
         guard let languages else { return "Looking for languages with an on-device model…" }
-        let why = "Only languages with an on-device model can be picked: the wake word never uses Apple's server."
+        let why = "The wake word never uses Apple's server."
         if !languages.contains(settings.localeIdentifier) {
-            return "\(Self.name(settings.localeIdentifier)) has no on-device model on this Mac. \(why)"
+            return "\(WakeRest.languageName(settings.localeIdentifier)) has no on-device model on this Mac. \(why)"
         }
-        return "\(languages.count) of \(listed) listed here. \(why)"
-    }
-
-    static func name(_ identifier: String) -> String {
-        Locale(identifier: "en_US").localizedString(forIdentifier: identifier) ?? identifier
+        return "\(languages.count) of \(listed) languages have an on-device model on this Mac. \(why)"
     }
 
     private func commitPhrase() {

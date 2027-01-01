@@ -260,6 +260,7 @@ final class WakeListenerTests: XCTestCase {
     func testALanguageWithoutAnOnDeviceModelNeverOpensTheMicrophone() {
         let listener = listener { $0.localeIdentifier = "cs-CZ" }
         XCTAssertEqual(listener.status.reason, WakeRest.language("cs-CZ").sentence)
+        XCTAssertTrue(listener.status.reason?.hasPrefix("Czech (Czechia) has no") == true)
         XCTAssertEqual(source.starts, 0)
         XCTAssertEqual(recognizer.sessions.count, 0)
     }
