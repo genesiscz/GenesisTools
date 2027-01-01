@@ -6,6 +6,7 @@ import { speechEngineFor } from "@genesiscz/utils/ai/providers/speech-engines";
 import { logger } from "@genesiscz/utils/logger";
 import { personConsent } from "./consent";
 import { meetingPeople, meetingSampleReader, ownerPieces, recordingFromPieces } from "./from-meetings";
+import { canCopyToGpu, rentedRows } from "./gpu-rows";
 import { voiceLearner } from "./learners";
 import { loadModelPart, type ModelPart, partTitle, removeModelPart, voiceModels } from "./models";
 import {
@@ -39,11 +40,13 @@ import {
     OWN_VOICE_LANGUAGES,
     type OwnVoiceLanguage,
     type RecordingRow,
+    type RentedRow,
     type VoicesState,
 } from "./schemas";
 import { voiceServices } from "./services";
 import { getLearnedVoice, listLearnedVoices, spokenName, voiceDir } from "./store";
 import type { LearnedVoice } from "./types";
+import { wakingNow } from "./waking";
 
 /** What the Voices window does. It runs in the service of the app, one for all windows of this Mac. */
 
@@ -66,7 +69,7 @@ function assertNothingRuns(): void {
 const languageOf = ({ language }: { language: string }): OwnVoiceLanguage =>
     OWN_VOICE_LANGUAGES.find((code) => code === language) ?? "en";
 
-function rowOf(voice: LearnedVoice, blocked: ReadonlySet<string>): LearnedVoiceRow {
+function rowOf(voice: LearnedVoice, blocked: ReadonlySet<string>, gpu: Map<string, RentedRow>): LearnedVoiceRow {
     const { id, name, learnedAt, held, rented, provider, model } = voice;
     const languageCode = languageOf(voice);
     const problem = learnedVoiceProblem({ provider, name: spokenName(voice) }, blocked);
@@ -83,6 +86,8 @@ function rowOf(voice: LearnedVoice, blocked: ReadonlySet<string>): LearnedVoiceR
         heldAt: held || rented ? voiceLearner(provider).title : null,
         canListen: !held && !rented && problem === null,
         problem,
+        canCopy: canCopyToGpu(voice),
+        rented: gpu.get(id) ?? null,
     };
 }
 
@@ -137,11 +142,15 @@ export async function voicesState(
         voiceServices(),
         sayProfiles(),
     ]);
+    const learned = listLearnedVoices();
+    const waking = wakingNow();
+    const gpu = await rentedRows({
+        voices: learned,
+        starting: waking ? { id: waking.name, words: waking.words } : null,
+    });
     return {
         // The newest one stands first: it is the one that he just made.
-        voices: listLearnedVoices()
-            .reverse()
-            .map((voice) => rowOf(voice, blocked)),
+        voices: learned.reverse().map((voice) => rowOf(voice, blocked, gpu)),
         recordings: recordingRows(),
         meetings: meetings ? meetingsState() : null,
         ways,
@@ -157,6 +166,7 @@ export async function voicesState(
         speech: { atLeast: SPEECH_AT_LEAST_SEC, enough: LONG_ENOUGH_SEC, atMost: AT_MOST_SEC },
         learning,
         loading,
+        waking,
     };
 }
 
@@ -297,7 +307,25 @@ export async function collectFromMeetingsAtDesk({
     return { id: recording.id, pieces: pieces.length, seconds: recording.seconds };
 }
 
-const SAMPLE = /^sample-[0-9a-f]{8}\.wav$/;
+const SAMPLE = /^sample-[0-9a-f]{8}\.(wav|aiff)$/;
+
+/** Puts one spoken sound into the folder of the voice, in place of the last one, so the file ends with the voice. */
+export function writeSample(id: string, audio: Uint8Array, extension: "wav" | "aiff" = "wav"): string {
+    // The voice can be forgotten while it speaks, and then nothing of it is written again.
+    const folder = voiceDir(getLearnedVoice(id).id);
+    const file = join(folder, `sample-${randomBytes(4).toString("hex")}.${extension}`);
+    const staged = `${file}.new`;
+    writeFileSync(staged, audio, { mode: 0o600 });
+    renameSync(staged, file);
+
+    for (const old of readdirSync(folder)) {
+        if (SAMPLE.test(old) && join(folder, old) !== file) {
+            rmSync(join(folder, old), { force: true });
+        }
+    }
+
+    return file;
+}
 
 /** Speaks one sentence into a file in the folder of the voice, so the file ends with the voice. Nothing is played. */
 export async function sampleVoice({
@@ -329,17 +357,7 @@ export async function sampleVoice({
         language: spoken,
     });
     // The voice can be forgotten while it speaks, and then nothing of it is written again.
-    const folder = voiceDir(getLearnedVoice(id).id);
-    const file = join(folder, `sample-${randomBytes(4).toString("hex")}.wav`);
-    const staged = `${file}.new`;
-    writeFileSync(staged, audio, { mode: 0o600 });
-    renameSync(staged, file);
-
-    for (const old of readdirSync(folder)) {
-        if (SAMPLE.test(old) && join(folder, old) !== file) {
-            rmSync(join(folder, old), { force: true });
-        }
-    }
+    const file = writeSample(id, audio);
 
     // A person can drag it into a movie, and what a post has to say about the voice goes with its sound.
     const made = { path: file, provider: voice.provider, model: voice.model, name: spokenName(voice), scope: null };

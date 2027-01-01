@@ -6,11 +6,13 @@ import { AgentInstructionsError } from "@genesiscz/utils/ai/agent-instructions";
 import { wavOfPcm16 } from "@genesiscz/utils/audio/wav";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { type DeploymentFile, saveDeployment } from "../gpu/deployments";
+import { type DeploymentFile, forgetDeployment, saveDeployment } from "../gpu/deployments";
 import type { GpuDoor } from "../gpu/open";
 import type { GpuCompany } from "../gpu/types";
 import { assertPersonConsent, personConsent } from "./consent";
 import { copyToGpu, gpuCopyQuestion, planGpuCopy } from "./copy";
+import { copyAtDesk, gpuCopyPlanAtDesk, playRentedAtDesk, stopRentedAtDesk } from "./gpu-desk";
+import { rentedRows } from "./gpu-rows";
 import { forgetVoice } from "./learn";
 import { voiceLearners } from "./learners";
 import { recordingDir } from "./recordings";
@@ -18,6 +20,7 @@ import { rentedNotice, speakRented } from "./rented";
 import { sayVoiceOf } from "./say-voice";
 import { saveVoice, voiceDir } from "./store";
 import type { LearnedVoice } from "./types";
+import { wakingNow } from "./waking";
 
 const NOW = Date.parse("2027-01-15T12:00:00Z");
 const home = process.env.GENESIS_TOOLS_HOME;
@@ -188,6 +191,87 @@ describe("a copy of a voice for a rented GPU", () => {
         const copy = copyToGpu({ plan, name: "modal-alice", consent: agree() });
         await forgetVoice(copy.id);
         expect(sayVoiceOf("modal-alice")).toBeNull();
+    });
+});
+
+describe("the window and a rented GPU", () => {
+    const companyOf = async () => company;
+
+    async function made() {
+        const { plan, voice } = await copyOf();
+        const copy = copyToGpu({ plan, name: "modal-alice", consent: agree() });
+        return { voice, copy };
+    }
+
+    const standInSample = async () => ({ path: "/stand-in.wav", note: null });
+
+    test("asks with the words of the copy and the price of a wake", async () => {
+        const { voice } = await copyOf();
+        const shown = await gpuCopyPlanAtDesk(voice.id, { companyOf });
+        expect(shown.question).toContain("to modal.com");
+        expect([shown.site, shown.name, shown.limitUsd]).toEqual(["modal.com", "modal-alice", 30]);
+        expect(shown.wake).toEqual({ sec: 65, usd: 0.14 });
+        await expect(copyAtDesk({ id: voice.id, name: "x", sendsTo: "elsewhere.com", companyOf })).rejects.toThrow(
+            "another place"
+        );
+    });
+
+    test("draws each state from the files of this Mac only", async () => {
+        const { copy } = await made();
+        const row = async (starting: { id: string; words: string } | null = null) =>
+            (await rentedRows({ voices: [copy], starting, companyOf, now: new Date(NOW) })).get(copy.id);
+
+        expect(await row()).toMatchObject({ state: "asleep", standIn: "Alice (exact)" });
+        expect(await row({ id: copy.id, words: "The GPU starts" })).toMatchObject({ state: "starts" });
+
+        const at = new Date(NOW).toISOString();
+        saveDeployment(deployment({ awake: { since: at, lastUse: at } }));
+        expect(await row()).toMatchObject({
+            state: "awake",
+            awakeUntil: new Date(NOW + 60_000).toISOString(),
+        });
+
+        saveDeployment(deployment({ month: { id: "2027-01", usd: 29.9 } }));
+        expect((await row())?.words).toBe("At its limit. $29.90 of $30.00 used this month.");
+
+        forgetDeployment("zonos3-small");
+        expect(await row()).toMatchObject({ state: "not-set-up", wake: null });
+    });
+
+    test("play while it sleeps asks nothing of the GPU and says who spoke", async () => {
+        const { copy } = await made();
+        const { made: through, asked } = door();
+        const said = await playRentedAtDesk({ id: copy.id, wake: false, door: through, standInSample });
+        expect(said).toEqual({
+            path: "/stand-in.wav",
+            note: null,
+            line: "The rented GPU sleeps, so Alice (exact) speaks on this Mac.",
+        });
+        expect(asked).toEqual([]);
+    });
+
+    test("wake and play starts it, speaks with the copy and leaves no start behind", async () => {
+        const { copy } = await made();
+        const { made: through, asked } = door();
+        const said = await playRentedAtDesk({ id: copy.id, wake: true, door: through, standInSample });
+        expect(asked).toEqual(["/health", "/v1/audio/speech"]);
+        expect([existsSync(said.path), said.line, wakingNow()]).toEqual([true, null, null]);
+    });
+
+    test("a start is ended by the stop button", async () => {
+        const { copy } = await made();
+        const { made: through } = door();
+        const starting: GpuDoor = {
+            ...through,
+            fetch: async () => new Response(null, { status: 503 }),
+            sleep: async () => {
+                stopRentedAtDesk();
+            },
+        };
+        await expect(playRentedAtDesk({ id: copy.id, wake: true, door: starting, standInSample })).rejects.toThrow(
+            "You stopped it."
+        );
+        expect(wakingNow()).toBeNull();
     });
 });
 

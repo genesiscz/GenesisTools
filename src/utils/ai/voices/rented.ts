@@ -89,7 +89,17 @@ export async function speakRented({
         }
 
         const codes = rentedCodes(voice.id);
-        const site = await openGpu({ model, whenAsleep: wake ? "wake" : "refuse", app, signal, progress }, door);
+        const opened = await openGpu({ model, whenAsleep: wake ? "wake" : "refuse", app, signal, progress }, door);
+        // A stop ends a sentence that is on its way too, not only a start.
+        const site = signal
+            ? {
+                  fetch: (path: string, init: RequestInit = {}) =>
+                      opened.fetch(path, {
+                          ...init,
+                          signal: init.signal ? AbortSignal.any([init.signal, signal]) : signal,
+                      }),
+              }
+            : opened;
         const engine = withCues(new Zonos3SmallSpeech(site, rentedDialect({ codes }), { modelId: model }));
         const spoken = language && language !== "auto" ? language : getLearnedVoice(voice.id).language;
         const result = await engine.synthesize(text, { language: spoken, onRequest });

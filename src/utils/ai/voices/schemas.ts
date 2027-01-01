@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { GPU_LOCAL_STATES } from "../gpu/local-states";
 import { CONSENT_KINDS, LEARNED_VOICE_PROVIDERS } from "./types";
 
 /** The shapes of the learned voices that a window reads. This file loads no driver, because each tool reads it at its start. */
@@ -103,6 +104,40 @@ export const sayProfileSchema = z.object({
 });
 export type SayProfile = z.infer<typeof sayProfileSchema>;
 
+/** A copy that speaks on a rented GPU, as this Mac knows it. */
+export const rentedRowSchema = z.object({
+    company: z.string(),
+    state: z.enum(GPU_LOCAL_STATES),
+    words: z.string(),
+    /** What a start takes and costs. Null: not set up. */
+    wake: z.object({ sec: z.number(), usd: z.number() }).nullable(),
+    awakeUntil: z.string().nullable(),
+    /** The name of the voice of this Mac that speaks while the GPU sleeps. Null: macOS speaks. */
+    standIn: z.string().nullable(),
+});
+export type RentedRow = z.infer<typeof rentedRowSchema>;
+
+export const gpuCopyPlanSchema = z.object({
+    /** What the person is asked, in these words. */
+    question: z.string(),
+    /** Where the codes go, which the yes has to name. */
+    site: z.string(),
+    company: z.string(),
+    name: z.string(),
+    wake: z.object({ sec: z.number(), usd: z.number() }).nullable(),
+    usedUsd: z.number().nullable(),
+    limitUsd: z.number().nullable(),
+});
+export type GpuCopyPlanShown = z.infer<typeof gpuCopyPlanSchema>;
+
+export const rentedPlaySchema = z.object({
+    path: z.string(),
+    note: z.string().nullable(),
+    /** One sentence when another voice spoke. */
+    line: z.string().nullable(),
+});
+export type RentedPlay = z.infer<typeof rentedPlaySchema>;
+
 export const learnedVoiceRowSchema = z.object({
     id: z.string(),
     name: z.string(),
@@ -122,6 +157,10 @@ export const learnedVoiceRowSchema = z.object({
     canListen: z.boolean(),
     /** One sentence when it cannot speak here. */
     problem: z.string().nullable(),
+    /** Whether a copy of it can be made for a rented GPU. */
+    canCopy: z.boolean(),
+    /** Set when it is such a copy. */
+    rented: rentedRowSchema.nullable(),
 });
 export type LearnedVoiceRow = z.infer<typeof learnedVoiceRowSchema>;
 
@@ -216,6 +255,8 @@ export const voicesStateSchema = z.object({
     speech: z.object({ atLeast: z.number(), enough: z.number(), atMost: z.number() }),
     learning: learningNowSchema.nullable(),
     loading: loadingNowSchema.nullable(),
+    /** The rented GPU that starts now, for the copy `name` is its id. */
+    waking: learningNowSchema.nullable(),
 });
 export type VoicesState = z.infer<typeof voicesStateSchema>;
 

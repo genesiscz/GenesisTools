@@ -727,6 +727,8 @@ describe("the Voices window", () => {
             ["voices.loadPart", { model: "zonos3-mini", part: "full-sound", loadsBytes: 1 }],
             ["voices.removePart", { model: "zonos3-mini", part: "codes" }],
             ["voices.setService", { provider: "elevenlabs", on: true }],
+            ["voices.copyToGpu", { id, name: "modal-alice", sendsTo: "modal.com" }],
+            ["voices.playRented", { id, wake: true }],
         ];
 
         for (const [action, params] of personOnly) {
@@ -736,6 +738,17 @@ describe("the Voices window", () => {
                 "unreachable",
                 "Only a person does this, in the Voices window or in a terminal of their own.",
             ]);
+        }
+
+        // The card of the settings spends and removes, so it is for a person too.
+        for (const [action, params] of [
+            ["gpu.setUp", { account: "work", monthLimitUsd: 30 }],
+            ["gpu.setLimit", { usd: 100 }],
+            ["gpu.remove", {}],
+            ["gpu.stop", {}],
+        ] satisfies [string, unknown][]) {
+            const outcome = await run(true, action, params);
+            expect([action, outcome.status]).toEqual([action, "unreachable"]);
         }
 
         expect((await run(true, "voices.useFor", { app: "claude", id })).status).toBe("ran");

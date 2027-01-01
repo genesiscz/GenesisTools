@@ -12,7 +12,9 @@
             "learnedAt": "2026-12-30T16:20:00.000Z",
             "heldAt": null,
             "canListen": true,
-            "problem": null
+            "problem": null,
+            "canCopy": false,
+            "rented": null
         },
         {
             "id": "alice-quick-5e6f7a8b",
@@ -26,7 +28,9 @@
             "learnedAt": "2026-12-30T16:19:00.000Z",
             "heldAt": null,
             "canListen": true,
-            "problem": null
+            "problem": null,
+            "canCopy": false,
+            "rented": null
         },
         {
             "id": "bob-held-9c0d1e2f",
@@ -40,7 +44,9 @@
             "learnedAt": "2026-12-29T09:00:00.000Z",
             "heldAt": "ElevenLabs",
             "canListen": false,
-            "problem": null
+            "problem": null,
+            "canCopy": false,
+            "rented": null
         }
     ],
     "recordings": [
@@ -80,7 +86,9 @@
             { "name": "Alice Reed", "samples": 41, "seconds": 212, "owner": true, "closed": null },
             { "name": "Bob Stone", "samples": 12, "seconds": 64, "owner": false, "closed": "Nobody asked this person." }
         ],
-        "problem": null
+        "problem": null,
+            "canCopy": false,
+            "rented": null
     },
     "ways": [
         {
@@ -192,6 +200,7 @@
         }
     ],
     "loading": null,
+    "waking": null,
     "services": [
         {
             "provider": "elevenlabs",

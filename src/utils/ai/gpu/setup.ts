@@ -4,7 +4,7 @@ import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
 import { logger } from "@genesiscz/utils/logger";
 import { gpuAccount } from "./account";
 import { GPU_COMPANIES, isGpuCompanyId } from "./companies";
-import { forgetDeployment, monthId, readDeployment, saveDeployment } from "./deployments";
+import { forgetDeployment, monthId, readDeployment, saveDeployment, updateDeployment } from "./deployments";
 import { GPU_MODELS, type GpuModelId } from "./models";
 import type { GpuCompany } from "./types";
 
@@ -87,6 +87,14 @@ export async function setupGpu({
     });
 
     return { url: made.url, company };
+}
+
+export async function setGpuLimit(model: GpuModelId, monthLimitUsd: number): Promise<void> {
+    const saved = await updateDeployment(model, (file) => ({ ...file, monthLimitUsd }));
+
+    if (!saved) {
+        throw new Error("The rented GPU is not set up on this Mac, so it has no limit.");
+    }
 }
 
 /** Ends everything at the company with the name of this model. The account and its key stay. */

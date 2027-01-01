@@ -7,6 +7,7 @@ import {
     collectedSchema,
     collectFromMeetingsArgs,
     cueShownSchema,
+    gpuCopyPlanSchema,
     learnedWaysSchema,
     learningNowSchema,
     learnVoiceArgs,
@@ -14,6 +15,7 @@ import {
     loadPartArgs,
     modelPartArgs,
     OWN_VOICE_LANGUAGES,
+    rentedPlaySchema,
     voicesStateSchema,
 } from "@genesiscz/utils/ai/voices/schemas";
 import { LEARNED_VOICE_PROVIDERS } from "@genesiscz/utils/ai/voices/types";
@@ -27,9 +29,12 @@ const PERSON_ONLY = "Only a person does this, in the Voices window or in a termi
 /** A slow line needs hours for the 5.6 GB of the exact way. */
 const LEARN_TIMEOUT_MS = 6 * 3_600_000;
 const COLLECT_TIMEOUT_MS = 15 * 60_000;
+/** Past the desk's own deadline, so the desk always answers first. */
+const PLAY_TIMEOUT_MS = 21 * 60_000;
 
 /** What works with a voice loads the drivers, and the list of the areas is read at the start of every tool. */
 const desk = () => import("@genesiscz/utils/ai/voices/desk");
+const gpuDesk = () => import("@genesiscz/utils/ai/voices/gpu-desk");
 
 /** In the service the caller is somebody else. In this process it is whoever started it. */
 const isAgent = ({ facts, service }: Pick<ActionContext<unknown, unknown>, "facts" | "service">) =>
@@ -38,7 +43,12 @@ const isAgent = ({ facts, service }: Pick<ActionContext<unknown, unknown>, "fact
 export const voices = defineArea({
     area: "voices",
     summary: "The voices that were learned from a recording of a person",
-    events: { changed: z.object({}), progress: learningNowSchema, loading: loadingNowSchema },
+    events: {
+        changed: z.object({}),
+        progress: learningNowSchema,
+        loading: loadingNowSchema,
+        waking: learningNowSchema,
+    },
     actions: {
         state: defineAction({
             summary: "The learned voices, the ways to learn one, and who speaks for each profile of spoken messages",
@@ -155,6 +165,67 @@ export const voices = defineArea({
 
                 await (await desk()).forgetAtDesk(ctx.args.id);
                 ctx.emit("changed", {});
+                return { ok: true };
+            },
+        }),
+        gpuCopyPlan: defineAction({
+            summary: "What a copy of an exact voice for a rented GPU would send and cost; nothing is sent",
+            args: z.object({ id }),
+            result: gpuCopyPlanSchema,
+            native: async ({ args }) => (await gpuDesk()).gpuCopyPlanAtDesk(args.id),
+        }),
+        copyToGpu: defineAction({
+            summary: "Make a copy of an exact voice that speaks on a rented GPU (a person only)",
+            args: z.object({ id, name: z.string().trim().min(1).max(60), sendsTo: z.string().min(1) }),
+            result: z.object({ id: z.string(), name: z.string() }),
+            native: async (ctx) => {
+                if (isAgent(ctx)) {
+                    return ctx.pass(PERSON_ONLY);
+                }
+
+                const copy = await (await gpuDesk()).copyAtDesk(ctx.args);
+                ctx.emit("changed", {});
+                return copy;
+            },
+        }),
+        playRented: defineAction({
+            summary:
+                "Speak a sentence with a copy on a rented GPU into a file; a sleeping GPU is not woken without wake, which costs money (a person only)",
+            args: z.object({
+                id,
+                wake: z.boolean(),
+                text: z.string().max(2_000).optional(),
+                language: z.enum(OWN_VOICE_LANGUAGES).optional(),
+            }),
+            result: rentedPlaySchema,
+            timeoutMs: PLAY_TIMEOUT_MS,
+            native: async (ctx) => {
+                if (ctx.args.wake && isAgent(ctx)) {
+                    return ctx.pass(PERSON_ONLY);
+                }
+
+                const { playRentedAtDesk } = await gpuDesk();
+
+                try {
+                    return await playRentedAtDesk({
+                        ...ctx.args,
+                        signal: ctx.signal,
+                        told: (now) => {
+                            ctx.emit("waking", now);
+                        },
+                    });
+                } finally {
+                    // The state of the copy changed: awake now, or asleep again after a start that failed.
+                    ctx.emit("changed", {});
+                }
+            },
+        }),
+        stopRented: defineAction({
+            summary: "Stop the start of a rented GPU or the sentence that it speaks",
+            args: z.object({}),
+            result: okSchema,
+            native: async () => {
+                (await gpuDesk()).stopRentedAtDesk();
                 return { ok: true };
             },
         }),
