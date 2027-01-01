@@ -12,7 +12,13 @@ import type { ItemState, ItemType, Severity, TriageGroup } from "./model/vocab";
 import { isOpenState } from "./model/vocab";
 import { type ItemRepository, repositoryOf } from "./repository";
 import { type ItemRow, slotOrder, toRow, workerLabel } from "./row";
-import { rowToItem, type ItemRow as StoredItemRow, selectItem, selectLatestFinish } from "./store/rows";
+import {
+    foundUnaccepted,
+    rowToItem,
+    type ItemRow as StoredItemRow,
+    selectItem,
+    selectLatestFinish,
+} from "./store/rows";
 import {
     countItems,
     type ListFilter,
@@ -220,6 +226,8 @@ function intersect(current: string[] | undefined, next: string[]): string[] {
 
 export interface ShowResult {
     item: Item;
+    /** An integration filed it and nobody accepted it: somebody outside wrote the title. */
+    titleOutside?: true;
     refs: { out: Reference[]; in: Reference[] };
     pointers: Pointer[];
     log: Change[];
@@ -364,6 +372,11 @@ export function showItem(db: Database, ref: string, watcher?: string): ShowResul
         children,
         watching: watcher !== undefined && isWatching(db, item.id, watcher),
     };
+
+    if (foundUnaccepted(db, item.id, item.fields.origin !== undefined)) {
+        result.titleOutside = true;
+    }
+
     const rollup = rollupOf(db, [item.id]).get(item.id);
 
     if (rollup !== undefined && rollup.total > 0) {

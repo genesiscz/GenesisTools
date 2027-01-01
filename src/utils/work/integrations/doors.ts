@@ -6,6 +6,7 @@ import {
     workIntegrationUseCommand,
     workTriggersInstallCommand,
 } from "@genesiscz/utils/genesis-tools/tools/work";
+import { logger } from "@genesiscz/utils/logger";
 import {
     type Diagnostic,
     errorDiagnostic,
@@ -44,10 +45,32 @@ export interface IntegrationPort {
     uninstall(options: { dryRun: boolean }): Promise<TriggerTaskRemoval>;
 }
 
+/**
+ * Which integrations the owner turned off, for a triggers run. A door without integrations knows none. A file that does
+ * not read counts as all off, because it may be the owner's "off" that does not read.
+ */
+export function integrationOff(port: IntegrationPort | undefined): (id: string) => boolean {
+    if (port === undefined) {
+        return () => false;
+    }
+
+    try {
+        const file = port.document().read();
+        return (id) => configOf(file, id).config?.enabled !== true;
+    } catch (error) {
+        logger.warn({ error }, "work triggers: the integrations file does not read");
+        return () => true;
+    }
+}
+
 /** One run stops after this many pages, and the next one goes on from there. */
 const PAGES = 40;
 const PAGE_SIZE = 25;
-const RUN_LIMIT_MS = 90_000;
+/**
+ * One run over all integrations: a new one starts every five minutes, and the daemon ends it after two. Nothing starts in
+ * the second half, so a slow source does not leave the one behind it a few seconds to fail in.
+ */
+const RUN_LIMIT_MS = 100_000;
 
 interface Ask {
     ctx: WorkContext;
@@ -221,6 +244,11 @@ export async function integrationUse(
             return refuse("PROJECT_REQUIRED", `Name the project that takes its items: ${command}`, "project");
         }
 
+        // To turn it off is always possible: what stops a read from working must not keep it on.
+        if (turnsOff && config !== null) {
+            return { changed };
+        }
+
         if (!port.isLocal(changed.project)) {
             return refuse(
                 "PROJECT_NOT_HERE",
@@ -283,7 +311,7 @@ function reportOf({ preview, fix, ...report }: IntakeReport): IntakeRunResult["r
 
 export async function intakeRun(
     ask: { integration?: string; since?: string; force?: boolean },
-    { ctx, dryRun }: Ask
+    { ctx, dryRun, limitMs = RUN_LIMIT_MS }: Ask & { limitMs?: number }
 ): Promise<Reply<IntakeRunResult>> {
     const verb = "intakeRun";
     const port = ctx.ports.integrations;
@@ -316,10 +344,19 @@ export async function intakeRun(
 
     const view = sqlView(ctx.db);
     const store = intakeStore(ctx.db);
-    const signal = AbortSignal.timeout(RUN_LIMIT_MS);
+    const signal = AbortSignal.timeout(limitMs);
+    const began = performance.now();
     const reports: IntakeRunResult["reports"] = [];
+    const left: string[] = [];
+    // The one that waits the longest goes first, so what this run leaves is the first of the next one.
+    const lastRun = ({ id }: Integration) => store.peek(id).lastRun?.getTime() ?? 0;
 
-    for (const integration of chosen) {
+    for (const integration of chosen.toSorted((a, b) => lastRun(a) - lastRun(b))) {
+        if (performance.now() - began > limitMs / 2) {
+            left.push(integration.label);
+            continue;
+        }
+
         const { config, problem } = configOf(read.file, integration.id);
         const writer: WorkContext = { ...ctx, actor: intakeActor(integration.id) };
         const report = await runIntake(
@@ -371,7 +408,15 @@ export async function intakeRun(
         );
     }
 
-    return okReply(verb, { dryRun, reports }, dryRun ? { dryRun } : {});
+    const late = infoDiagnostic(
+        "INTAKE_LATER",
+        `The time of this run is used. The next one reads: ${left.join(", ")}.`
+    );
+    return okReply(
+        verb,
+        { dryRun, reports },
+        { ...(dryRun ? { dryRun } : {}), ...(left.length > 0 ? { diagnostics: [late] } : {}) }
+    );
 }
 
 export async function intakeInstall({ ctx, dryRun }: Ask): Promise<Reply<TriggerTask & { installed: boolean }>> {

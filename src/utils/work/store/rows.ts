@@ -161,6 +161,14 @@ export function selectAccepted(db: Database, item: string): boolean {
     return last !== null && last.state !== "spotted";
 }
 
+/**
+ * An integration filed it and nobody accepted it, whatever its state is now: its title is still what somebody outside
+ * wrote, and it stays on this Mac. The sender, the place and the quote are outside text also after the accept.
+ */
+export function foundUnaccepted(db: Database, id: string, found: boolean): boolean {
+    return found && !selectAccepted(db, id);
+}
+
 /** The item with this origin key, through the unique index; else the one that names it among its other keys. */
 export function selectItemOfOrigin(db: Database, key: string): ItemId | null {
     const row =

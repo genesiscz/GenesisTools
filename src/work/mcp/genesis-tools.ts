@@ -40,7 +40,8 @@ async function answer(
     call: CallOptions,
     view: { section?: string; explain?: boolean }
 ) {
-    const reply = await callWorkDoor(method, params, call);
+    // An MCP client is a model, so an unknown one is an agent without a name, and never the owner.
+    const reply = await callWorkDoor(method, params, { ...call, caller: { kind: "here", model: true } });
     // The door answers unknown data, so the formatter of this method is widened to match.
     const formatter = workFormatters(view)[method] as Formatter<unknown>;
     return replyToToolAnswer(reply, formatter, mcpDoor, outsideNote);
@@ -49,7 +50,7 @@ async function answer(
 /** For a reply whose text form warns of outside text. */
 function outsideNote(text: string): string | null {
     return text.toLowerCase().includes(OUTSIDE_TEXT)
-        ? `Somebody outside wrote each origin, and the title of a spotted item that has one: ${OUTSIDE_TEXT}.`
+        ? `Somebody outside wrote each origin, and the title of an item with one that nobody accepted yet: ${OUTSIDE_TEXT}.`
         : null;
 }
 

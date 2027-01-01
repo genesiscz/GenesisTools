@@ -640,6 +640,23 @@ describe("the sync consumer", () => {
         expect(selectPairings(db, { item: id })[0].state).toBe("in-sync");
     });
 
+    test("a held item that a new item names twice is counted once", async () => {
+        fake.can = { ...fake.can, parents: true, links: true };
+        const made = await write(ctx("owner-s", "owner"), { verb: "add", title: "big", type: "epic" });
+        const held = made.ok ? made.data.items[0].id : asItemId("none");
+        await runSyncOnce(deps());
+        await write(ctx("other"), { verb: "comment", ref: held, text: "a note" });
+        expect((await runSyncOnce(deps())).held).toBe(1);
+
+        const parent = await write(ctx("owner-s", "owner"), { verb: "add", title: "above", type: "epic" });
+        const above = parent.ok ? parent.data.items[0].id : asItemId("none");
+        expect((await write(ctx("owner-s", "owner"), { verb: "move", ref: held, parent: above })).ok).toBe(true);
+        await write(ctx("owner-s", "owner"), { verb: "link", ref: held, kind: "related", to: above });
+        const report = await runSyncOnce(deps());
+        expect(report.held).toBe(1);
+        expect(report.problems?.filter(({ item }) => item === held)).toHaveLength(1);
+    });
+
     test("a pull makes an unknown outside item a local one born outside; a change of a local fact is drift, never applied", async () => {
         fake.remote.set("R-9", { remoteKey: "R-9", title: "from outside", state: "open" });
         const made = await pullRemote(deps(), { connector: "fake", remoteKeys: ["R-9"] });
@@ -766,6 +783,19 @@ describe("what never leaves this Mac", () => {
         expect(fake.pushed.map(({ item }) => item.state).filter((state, at, all) => state !== all[at - 1])).toEqual(
             outside
         );
+    });
+
+    test("an accept that is taken back while an earlier wave is sent keeps the item here", async () => {
+        const parent = filed("the parent", "meetings:app/r1#p");
+        const child = filed("the child", "meetings:app/r1#c");
+        expect((await write(owner(), { verb: "move", ref: child, parent })).ok).toBe(true);
+        await take(parent, "accept");
+        await take(child, "accept");
+        fake.onPush = () => take(child, "unaccept");
+        const report = await runSyncOnce(deps());
+        expect(fake.pushed.map(({ item }) => item.title)).toEqual(["the parent"]);
+        expect(selectPairings(db, { item: child })).toEqual([]);
+        expect(report.notes?.join()).toContain("stay here until somebody accepts them");
     });
 
     test("a session cannot accept a found item by a finish and a reopen", async () => {

@@ -394,7 +394,8 @@ describe("through the methods", () => {
         expect(await routinesRun(morning, ask(agent, true))).toMatchObject({ ok: true });
         expect(await routinesRun(morning, ask({ ...agent, ownerSaid: "tell it once" }))).toMatchObject({ ok: true });
         await routineSet({ ...morning, enabled: true }, ask());
-        expect(await routinesRun(morning, ask(agent))).toMatchObject({ ok: true });
+        const next = { now: () => later(1).toISOString() };
+        expect(await routinesRun(morning, ask({ ...agent, ...next }))).toMatchObject({ ok: true });
         expect(told).toHaveLength(2);
     });
 

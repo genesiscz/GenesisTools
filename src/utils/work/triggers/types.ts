@@ -132,7 +132,10 @@ export interface TriggersResult {
     reminders: ReminderSettings;
 }
 
-export const TRIGGER_SKIP_REASONS = ["battery", "not-due", "closed-item", "deadline"] as const;
+/** The id of the trigger that the intake arms: the revision of a new item, which no later trigger can get. */
+export const INTAKE_TRIGGER_ID = "r1";
+
+export const TRIGGER_SKIP_REASONS = ["battery", "not-due", "closed-item", "deadline", "integration-off"] as const;
 export type TriggerSkipReason = (typeof TRIGGER_SKIP_REASONS)[number];
 
 export interface TriggerRunReport {

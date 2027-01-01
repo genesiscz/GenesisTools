@@ -165,11 +165,11 @@ export function getOctokit(): Octokit {
     return _octokit;
 }
 
-/** For requests with a strict quota: use normal read credentials, without retries or a second-token fallback. */
-export function getSingleRequestOctokit(): Octokit {
+/** For requests with a strict quota: one token, without retries or a second-token fallback. */
+export function getSingleRequestOctokit(mode: OctokitAuthMode = "default"): Octokit {
     return profiled(
         new Octokit({
-            auth: getGitHubToken(),
+            auth: getGitHubToken(mode),
             retry: { enabled: false },
             throttle: { enabled: false },
             request: { redirect: "error" },
@@ -266,14 +266,17 @@ export function getGitHubToken(mode: OctokitAuthMode = "default"): string | unde
 }
 
 /**
- * Get the token from the gh CLI (classic OAuth token).
+ * Get the token of the gh CLI's stored login (classic OAuth token). `gh auth token` answers GH_TOKEN or
+ * GITHUB_TOKEN when one of them is set, so both are taken out of its environment.
  * This token typically has the classic `repo` scope, allowing repository
  * mutations (including pull request updates) that some fine-grained PATs
  * may not be authorized to perform.
  */
 export function getGhCliToken(): string | undefined {
     try {
+        const { GH_TOKEN: _gh, GITHUB_TOKEN: _github, ...stored } = env.getProcessEnv();
         const result = Bun.spawnSync(["gh", "auth", "token"], {
+            env: stored,
             stdout: "pipe",
             stderr: "pipe",
         });

@@ -44,7 +44,14 @@ import {
 import { originFor, type Pairing } from "./connectors/types";
 import { type ContextReport, stampOf } from "./context";
 import { type About, aboutOf, type HostFacts, MAC_HOST_FACTS, refusalOf } from "./hosting/needs";
-import { intakeInstall, intakeRun, intakeUninstall, integrations, integrationUse } from "./integrations/doors";
+import {
+    intakeInstall,
+    intakeRun,
+    intakeUninstall,
+    integrationOff,
+    integrations,
+    integrationUse,
+} from "./integrations/doors";
 import type { IntakeRunResult, IntegrationsResult, IntegrationUseResult } from "./integrations/shapes";
 import { legacySessionTodoItem, SESSION_TODO_POINTER, type SessionTodoRow } from "./legacy/session-todos";
 import { identityOf } from "./model/identity";
@@ -114,7 +121,7 @@ import {
 } from "./sprints";
 import type { CloseCheckPatch, ReviewTarget, WaitPatch, WorkCommand } from "./store/decide";
 import { newItemId } from "./store/decide";
-import { selectPairings } from "./store/rows";
+import { foundUnaccepted, selectPairings } from "./store/rows";
 import { replayOf, storeReply } from "./store/transact";
 import {
     type AssigneeMatch,
@@ -760,8 +767,11 @@ function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly st
                 : {}),
         };
         const picked = Object.fromEntries(fields.map((field) => [field, all[field]]));
-        // The whole row says it in its origin line. A picked title must not lose the warning.
-        const outside = row.origin !== undefined && row.state === "spotted" && fields.includes("title");
+        // The whole row says it in its origin line. A picked title or origin must not lose the warning.
+        const outside =
+            fields.includes("origin") && row.origin !== undefined
+                ? true
+                : fields.includes("title") && foundUnaccepted(db, row.ref, row.origin !== undefined);
         return outside ? { ...picked, outside: OUTSIDE_TEXT } : picked;
     });
 }
@@ -2537,6 +2547,7 @@ export const workHandlers: WorkHandlers = {
             force: p.force === true,
             ...(item !== undefined ? { item } : {}),
             deadlineMs: TRIGGERS_RUN_DEADLINE_MS,
+            integrationOff: integrationOff(session.ctx.ports.integrations),
             fire: async (f) => {
                 const reply = await write(
                     firing,
@@ -2551,7 +2562,10 @@ export const workHandlers: WorkHandlers = {
                 );
                 // A refused write is no firing: the run keeps the trigger's snapshot and tries again later.
                 if (!reply.ok) {
-                    return "failed";
+                    const held = reply.diagnostics.some(
+                        ({ code }) => code === "LEGACY_OWNED" || code === "LEGACY_REFUSED"
+                    );
+                    return held ? "held" : "failed";
                 }
 
                 return reply.data.noop !== true ? "fired" : "gone";

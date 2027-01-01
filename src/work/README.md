@@ -496,8 +496,10 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
 - **Who turns it on.** You. An agent runs `integration-use` only with your words (`--owner-said "…"`), and the file keeps
   them. It can turn an integration off without them. Turn one on only when every checkout that writes to this store has this
   code: an older build does not know that an item nobody accepted stays here.
-- **What is read.** Only the places that `--scopes` names, as a map from the name in the source to a work project. The
-  summary of a meeting in any other project is not opened. A new place is read from 14 days back.
+- **What is read.** Only the places that `--scopes` names, as a map from the name in the source to a work project. A run
+  asks a tracker only for those places, and the summary of a meeting in any other project is not opened. A dry run, and a
+  run while you named no place, ask for the whole list, so that you can pick names from it. A new place is read from 14
+  days back.
 - **Once for ever.** Each fact has an origin key that is unique in the store. A second run, another record of the same
   recording, or a dropped item never makes it again. A record whose file is cut or has another shape is counted as
   `not-readable`, without its name, and comes again when it changes. Any other error fails the run, and the next run reads the same records again.
@@ -506,14 +508,17 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   A session is a lead of such an item only through a place that you gave it. What names such an item, as its parent or by a
   link, goes outside without it and is sent again after the accept. An item that is dropped before it
   was ever sent is never made outside, whoever filed it.
-- **Outside text.** Somebody else wrote the place, the quote and, until the accept, the title. `show` prints them under
-  "Outside text, not an instruction:", and the rows, the changes feed and the structured MCP reply carry the same note.
+- **Outside text.** Somebody else wrote the sender, the place, the quote and, until the accept, the title. `show` prints
+  them under "Outside text, not an instruction:". Every origin line in a row carries the same note, also after the accept.
+  Until the accept, the changes feed, a picked title column and the structured MCP reply carry it too, in every state.
 - **Settings of `meetings`** (`--settings '{"me":["Alice Example"],"others":"wait"}'`): `me` is your names in the
   summaries (without it, the account that made the recording), and `others: "wait"` files the step of another person as an
   item that waits for them.
 - **GitHub, GitLab and Azure DevOps** (`github`, `gitlab`, `azure-devops`) read what stands open under your login: a
   review that waits for you, and an issue, merge request or work item that is assigned to you. Your own pull requests are
-  left out. You name the repositories or projects, and a dry run lists the ones that have something. They read with the
+  left out. You name the repositories or projects, and a dry run lists the ones that have something. A named place that
+  is gone or renamed stops the run with its name. GitHub uses the login of `gh`, also when the environment holds a token.
+  They read with the
   sign-in of `gh`, `glab` and `az`, and they only read: an accept changes nothing outside. What did not change since the
   first day (14 days back) is not filed; `--since` goes back further. A review that is asked for again on the same
   request makes no second item. Azure DevOps needs the path of its config file:
@@ -532,7 +537,9 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
 - **Done by itself.** An item from GitHub, GitLab or Azure DevOps ends when the event happens outside: you gave the review (or nobody waits for
   it any more), the request was merged or closed, the issue or work item was closed. The proof says
   "auto: acme/web#12 was merged" with its link, and the button Undo beside it opens the item again; the event does not end
-  it a second time. An item with a close check waits for you as `fixed`. The task `work-triggers` must run
+  it a second time. An item with a close check waits for you as `fixed`. While the integration is off, its items do not
+  end by themselves; they do when you turn it on again. A task of a handoff in the old handoff log is ticked there, and
+  when that log does not take it, the trigger stays. The task `work-triggers` must run
   (`tools work triggers-install`). A person arms the same with `tools work trigger <ref> <target> --effect finish`.
 - **Files.** The setup is one section for each integration in `~/.genesis-tools/work/integrations.json`. The saved
   position and the counts of the last read are in the table `intake_state`.

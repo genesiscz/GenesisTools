@@ -1,19 +1,24 @@
 /** The sources whose open work comes into triage: GitHub, GitLab, Azure DevOps and Mail, each over fake reads. */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AdoHttpError } from "@app/azure-devops/cli.utils";
 import type { AdoReads } from "@app/azure-devops/lib/my-work";
-import type { GitHubReads, SearchAnswer } from "@app/github/lib/my-work";
+import { type GitHubReads, gitHubReads, type SearchAnswer } from "@app/github/lib/my-work";
+import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MacDatabaseError } from "@genesiscz/utils/macos/MacDatabase";
 import type { WaitingMail } from "@genesiscz/utils/macos/mail/waiting";
 import type { IntegrationConfig } from "@genesiscz/utils/work/integrations/shapes";
 import type { Integration, Page, RunTally } from "@genesiscz/utils/work/integrations/types";
+import { ghRunner } from "../triggers/github-pr";
 import { azureDevopsIntegration } from "./azure-devops";
 import { githubIntegration } from "./github";
 import { gitlabIntegration } from "./gitlab";
 import { mailIntegration } from "./mail";
+
+type GhSpawn = { env?: Record<string, string | undefined> };
 
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 31, 8, minute)).toISOString();
 
@@ -24,13 +29,13 @@ function configOf(scopes: string[], settings: Record<string, unknown> = {}): Int
 }
 
 /** Reads to the end, as the engine does, each time from the cursor of the page before. */
-async function read({ reads }: Integration, config: IntegrationConfig, limit = 25) {
+async function read({ reads }: Integration, config: IntegrationConfig, limit = 25, looking = false) {
     const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
     const entries: Page["entries"][number][] = [];
     let cursor: unknown = null;
 
     for (let n = 0; n < 100; n++) {
-        const input = { config, cursor, since: null, limit, signal: AbortSignal.timeout(2000), tally };
+        const input = { config, cursor, since: null, limit, looking, signal: AbortSignal.timeout(2000), tally };
         const page = await reads?.page(input, () => true);
 
         if (page?.kind !== "page") {
@@ -74,6 +79,7 @@ describe("github", () => {
         const asked: string[] = [];
         const reads: GitHubReads = {
             login: async () => "alice",
+            repository: async (name) => name,
             async search({ q, page }) {
                 asked.push(q);
                 const [from, to] = /updated:(\S+)\.\.(\S+)/.exec(q)?.slice(1) ?? [];
@@ -132,10 +138,11 @@ describe("github", () => {
         ]);
     });
 
-    test("names a repository that nobody named, and files nothing of it", async () => {
+    test("a look names a repository that nobody named, and files nothing of it", async () => {
         const other = { repository_url: "https://api.github.com/repos/other/tool" };
-        const { reads } = fake({ review: [row(1, second(1), other), row(2, second(2))] });
-        const { entries, tally } = await read(github(reads), config);
+        const { asked, reads } = fake({ review: [row(1, second(1), other), row(2, second(2))] });
+        const { entries, tally } = await read(github(reads), config, 25, true);
+        expect(asked.filter((q) => q.includes("repo:"))).toEqual([]);
         expect(entries.map(({ title }) => title)).toEqual(["Review: change 2"]);
         expect([...tally.unnamed]).toEqual(["other/tool"]);
     });
@@ -157,15 +164,101 @@ describe("github", () => {
         expect(asked[0]).toContain("..2026-12-31T11:58:00Z");
     });
 
+    test("reads with the gh login, also when the environment holds a token", async () => {
+        const sent: (string | null)[] = [];
+        env.testing.set("GITHUB_TOKEN", "env-token");
+        // Like the real `gh auth token`: a token of its environment comes before the stored login.
+        let stored: string | null = "gh-token";
+        const gh = spyOn(Bun, "spawnSync").mockImplementation(((_cmd: string[], options: GhSpawn) => {
+            const token = (options.env ?? env.getProcessEnv()).GITHUB_TOKEN ?? stored;
+            return { exitCode: token === null ? 1 : 0, stdout: Buffer.from(`${token ?? ""}\n`) };
+        }) as typeof Bun.spawnSync);
+        let runner = "";
+        const web = spyOn(globalThis, "fetch").mockImplementation((async (_url, init) => {
+            sent.push(new Headers(init?.headers).get("authorization"));
+            return Response.json({ login: "alice" });
+        }) as typeof fetch);
+
+        try {
+            await gitHubReads()?.login(AbortSignal.timeout(2000));
+            const echo = ["/bin/sh", "-c", 'printf %s "$GH_TOKEN"'];
+            runner = (await ghRunner()(echo, { cwd: tmpdir(), timeoutMs: 2000 })).stdout;
+            stored = null;
+            await gitHubReads()?.login(AbortSignal.timeout(2000));
+        } finally {
+            gh.mockRestore();
+            web.mockRestore();
+            env.testing.unset("GITHUB_TOKEN");
+        }
+
+        expect(sent).toEqual(["token gh-token", "token env-token"]);
+        expect(runner).toBe("gh-token");
+    });
+
+    test("a real run searches the named repositories only, and a name has no case", async () => {
+        const { asked, reads } = fake({ review: [row(1, second(1))] });
+        const found = await read(github(reads), configOf(["Acme/Web", "acme/shop"]));
+        expect(asked).toHaveLength(3);
+        expect(asked.every((q) => q.includes(" repo:Acme/Web repo:acme/shop updated:"))).toBe(true);
+        expect(found.entries.map(({ project }) => project)).toEqual(["Shop"]);
+    });
+
+    test("a named repository that is gone or renamed is blocked by its name, and nothing is searched", async () => {
+        const { asked, reads } = fake({ review: [row(1, second(1))] });
+        const names: Record<string, string | null> = { "acme/web": "acme/site", "acme/gone": null };
+        const moved = { ...reads, repository: async (name: string) => names[name] ?? null };
+        const { blocked } = await read(github(moved), configOf(["acme/web", "acme/gone"]));
+        expect(blocked).toMatchObject({ kind: "blocked", code: "bad-settings" });
+        expect(blocked?.kind === "blocked" && blocked.reason).toContain(
+            "acme/web is now acme/site; acme/gone is not there"
+        );
+        expect(asked).toEqual([]);
+    });
+
+    test("a capped search goes on from its last moment, and one moment over the cap is an error", async () => {
+        const spread = Array.from({ length: 1200 }, (_, n) => row(n + 1, second(n < 700 ? 1 : 2)));
+        const capped = (rows: Row[]): GitHubReads => {
+            const { reads } = fake({ review: rows });
+            return {
+                ...reads,
+                async search(ask) {
+                    if (ask.page > 10) {
+                        throw new Error("GitHub answers no page past the cap");
+                    }
+
+                    return reads.search(ask);
+                },
+            };
+        };
+        const { entries } = await read(github(capped(spread)), config, 200);
+        expect(new Set(entries.map(({ origin }) => origin.key)).size).toBe(1200);
+        const one = Array.from({ length: 1200 }, (_, n) => row(n + 1, second(1)));
+        await expect(read(github(capped(one)), config)).rejects.toThrow("More matches changed at");
+    });
+
     test("asks for the reviews of his teams only when he wants them", async () => {
         const alone = fake({});
         await read(github(alone.reads), config);
         expect(alone.asked[0]).toContain("is:open is:pr user-review-requested:@me");
-        const teams = fake({ review: [row(1, second(1))] });
-        const found = await read(github(teams.reads), configOf(["acme/web"], { teams: true }));
-        // The request may name a team of his and not him, so the item ends when nobody is asked any more.
-        expect(ends(found)).toEqual([["github-pr", "review-done", undefined, "finish"]]);
-        expect(teams.asked[0]).toContain("is:open is:pr review-requested:@me");
+        const teams = fake({});
+        const search: GitHubReads["search"] = async (ask) => {
+            teams.asked.push(ask.q);
+            const mine = [row(1, second(1))];
+            // GitHub's team search holds the requests that name him too.
+            const items = ask.q.includes("user-review-requested")
+                ? mine
+                : ask.q.includes("review-requested")
+                  ? [...mine, row(2, second(2))]
+                  : [];
+            return { total_count: items.length, incomplete_results: false, items };
+        };
+        const found = await read(github({ ...teams.reads, search }), configOf(["acme/web"], { teams: true }));
+        // The one that names him ends with his own review. The one of a team ends when nobody is asked any more.
+        expect(ends(found)).toEqual([
+            ["github-pr", "review-done", "alice", "finish"],
+            ["github-pr", "review-done", undefined, "finish"],
+        ]);
+        expect(teams.asked[1]).toContain("is:open is:pr review-requested:@me");
     });
 
     test("no token and a refused token are blocked with the way to sign in, and never nothing new", async () => {
@@ -205,6 +298,15 @@ describe("gitlab", () => {
 
                 if (url.pathname === "/api/v4/user") {
                     return Response.json({ username: "alice" });
+                }
+
+                const project = /^\/api\/v4\/projects\/([^/]+)$/.exec(url.pathname)?.[1];
+
+                if (project !== undefined) {
+                    const name = decodeURIComponent(project);
+                    return name === "acme/gone"
+                        ? new Response("no", { status: 404 })
+                        : Response.json({ path_with_namespace: name === "acme/old" ? "acme/new" : name });
                 }
 
                 if (url.pathname.endsWith("/reviewers")) {
@@ -254,6 +356,25 @@ describe("gitlab", () => {
         expect(mine?.searchParams.get("sort")).toBe("asc");
     });
 
+    test("a real run asks each named project for its own lists, and a look asks the whole host", async () => {
+        answers.clear();
+        asked.length = 0;
+        await read(gitlab(), configOf(["acme/web"]));
+        const lists = () => asked.map(({ pathname }) => pathname).filter((path) => /(requests|issues)$/.test(path));
+        expect(lists().sort()).toEqual([
+            "/api/v4/projects/acme%2Fweb/issues",
+            "/api/v4/projects/acme%2Fweb/merge_requests",
+            "/api/v4/projects/acme%2Fweb/merge_requests",
+        ]);
+        asked.length = 0;
+        await read(gitlab(), configOf(["acme/web"]), 25, true);
+        expect(lists().sort()).toEqual(["/api/v4/issues", "/api/v4/merge_requests", "/api/v4/merge_requests"]);
+        const { blocked } = await read(gitlab(), configOf(["acme/gone", "acme/old"]));
+        expect(blocked?.kind === "blocked" && blocked.reason).toContain(
+            "acme/gone is not there, or this login cannot see it; acme/old is now acme/new"
+        );
+    });
+
     test("a review that he gave already is counted, not filed", async () => {
         answers.clear();
         answers.set("review", [row(8, at(1), "!"), row(9, at(2), "!")]);
@@ -269,8 +390,13 @@ describe("gitlab", () => {
         const refused = await read(gitlab(), configOf(["acme/web"]));
         status = 200;
         expect(refused.blocked).toMatchObject({ code: "grant-missing", kind: "blocked" });
+        // The project's name stands in the URL of the error, and it must not read as a dead connection.
+        status = 403;
+        await expect(read(gitlab(), configOf(["acme/websocket-ui"]))).rejects.toThrow("403");
+        status = 200;
         const closed = Object.assign(new Error("Unable to connect"), { code: "ConnectionRefused" });
         const away = azureDevopsIntegration({
+            getProjectId: async () => "p1",
             runWiql: () => Promise.reject(closed),
             getWorkItems: () => Promise.reject(closed),
         });
@@ -290,6 +416,7 @@ describe("azure devops", () => {
     function fake(count: number) {
         const asked: string[] = [];
         const reads: AdoReads = {
+            getProjectId: async () => "p1",
             async runWiql(wiql) {
                 asked.push(wiql);
                 const from = /ChangedDate\] >= '([^']+)'/.exec(wiql)?.[1] ?? "";
@@ -318,14 +445,14 @@ describe("azure devops", () => {
         expect(seen(await read(azureDevopsIntegration(reads), adoConfig()))).toEqual([
             {
                 title: "item 1",
-                key: "azure-devops:1/assigned",
+                key: "azure-devops:dev.azure.com/acme/1/assigned",
                 who: { name: "Alice A", self: true },
                 place: "Portal 1",
                 link: "https://dev.azure.com/acme/Portal/_workitems/edit/1",
             },
             {
                 title: "item 2",
-                key: "azure-devops:2/assigned",
+                key: "azure-devops:dev.azure.com/acme/2/assigned",
                 who: { name: "Bob B", self: false },
                 place: "Portal 2",
                 link: "https://dev.azure.com/acme/Portal/_workitems/edit/2",
@@ -336,10 +463,48 @@ describe("azure devops", () => {
         expect(asked[0]).toContain("[System.State] NOT IN ('Closed', 'Done', 'Completed', 'Removed')");
     });
 
+    test("the same number in another organization is another item, and the query names the projects", async () => {
+        const other = join(mkdtempSync(join(tmpdir(), "work-ado-")), "config.json");
+        writeFileSync(other, SafeJSON.stringify({ org: "https://dev.azure.com/Globex/", project: "Other" }));
+        const { asked, reads } = fake(1);
+        const found = await read(azureDevopsIntegration(reads), configOf(["Portal", "Bob's"], { config: other }));
+        expect(found.entries.map(({ origin }) => origin.key)).toEqual(["azure-devops:dev.azure.com/globex/1/assigned"]);
+        expect(asked[0]).toContain("AND [System.TeamProject] IN ('Portal', 'Bob''s')");
+        const look = fake(1);
+        await read(azureDevopsIntegration(look.reads), adoConfig(), 25, true);
+        expect(look.asked[0]).not.toContain("TeamProject] IN");
+    });
+
+    test("a named project that the organization has not is blocked by its name", async () => {
+        const { asked, reads } = fake(1);
+        const missing = () => Promise.reject(new AdoHttpError({ method: "GET", url: "u", status: 404, body: "" }));
+        const { blocked } = await read(azureDevopsIntegration({ ...reads, getProjectId: missing }), adoConfig());
+        expect(blocked?.kind === "blocked" && blocked.reason).toContain("Portal is not there");
+        expect(asked).toEqual([]);
+    });
+
     test("reads each of 450 items once", async () => {
         const { entries } = await read(azureDevopsIntegration(fake(450).reads), adoConfig(), 60);
         expect(new Set(entries.map(({ origin }) => origin.key)).size).toBe(450);
         expect(entries).toHaveLength(450);
+    });
+
+    test("a file that is no config of the tool, does not parse or is not there is blocked with a sentence", async () => {
+        const folder = mkdtempSync(join(tmpdir(), "work-ado-"));
+        const answer = async (name: string, text?: string) => {
+            const config = join(folder, name);
+
+            if (text !== undefined) {
+                writeFileSync(config, text);
+            }
+
+            const { blocked } = await read(azureDevopsIntegration(fake(1).reads), configOf(["Portal"], { config }));
+            expect(blocked).toMatchObject({ code: "bad-settings", fix: { command: expect.any(String) } });
+            return blocked?.kind === "blocked" ? blocked.reason : "";
+        };
+        expect(await answer("tsconfig.json", '{"compilerOptions":{}}')).toContain('has no "org" and "project"');
+        expect(await answer("cut.json", '{"org":')).toContain("cannot be parsed");
+        expect(await answer("missing.json")).toContain("missing.json");
     });
 
     test("without a config file and without a login it is blocked and names the fix", async () => {
@@ -351,7 +516,7 @@ describe("azure devops", () => {
         );
         expect(missing.blocked).toMatchObject({ code: "bad-settings" });
         const expired = () => Promise.reject(new Error("Please run 'az login' to setup account."));
-        const out = azureDevopsIntegration({ runWiql: expired, getWorkItems: expired });
+        const out = azureDevopsIntegration({ getProjectId: async () => "p1", runWiql: expired, getWorkItems: expired });
         expect((await read(out, adoConfig())).blocked).toMatchObject({ fix: { command: "az login" } });
     });
 });

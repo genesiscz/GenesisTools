@@ -6,7 +6,7 @@ import type { Database } from "bun:sqlite";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import type { Change } from "./model/change";
 import { identityOf } from "./model/identity";
-import { journalHead, rowToChange } from "./store/rows";
+import { foundUnaccepted, journalHead, rowToChange } from "./store/rows";
 import type { PairingFace } from "./wire";
 
 export interface ChangeRow {
@@ -24,7 +24,7 @@ export interface ChangeRow {
     data?: unknown;
     /** The title of the item the change is on, so a feed line names it without a read per item. */
     title?: string;
-    /** An integration found that item and nobody accepted it: somebody outside wrote the title. */
+    /** An integration found that item, or the one it points to, and nobody accepted it: outside text in its title. */
     outside?: boolean;
     /** The title of the item the change points to: the parent it was put under, the other end of a link. */
     toTitle?: string;
@@ -141,7 +141,9 @@ export function actorLabel(actor: Change["actor"]): string {
 type StoredChange = Parameters<typeof rowToChange>[0] & {
     project: string | null;
     item_title: string | null;
-    outside: number | null;
+    found: number | null;
+    to_id: string | null;
+    to_found: number | null;
     to_title: string | null;
 };
 
@@ -206,7 +208,8 @@ export function changesFeed(db: Database, query: ChangesQuery = {}): ChangesResu
     const rows = db
         .query<StoredChange, (string | number)[]>(
             `SELECT c.*, i.project AS project, i.title AS item_title, t.title AS to_title,
-             i.state = 'spotted' AND json_extract(i.fields, '$.origin') IS NOT NULL AS outside
+             json_extract(i.fields, '$.origin') IS NOT NULL AS found,
+             t.id AS to_id, json_extract(t.fields, '$.origin') IS NOT NULL AS to_found
              FROM changes c
              LEFT JOIN items i ON i.id = c.item
              LEFT JOIN items t ON t.id = COALESCE(json_extract(c.payload, '$.to'), json_extract(c.payload, '$.set.parent'))${where}
@@ -217,6 +220,17 @@ export function changesFeed(db: Database, query: ChangesQuery = {}): ChangesResu
     if (forward) {
         rows.reverse();
     }
+
+    const asked = new Map<string, boolean>();
+    const outside = (id: string | null, found: number | null): boolean => {
+        if (id === null || found !== 1) {
+            return false;
+        }
+
+        const known = asked.get(id) ?? foundUnaccepted(db, id, true);
+        asked.set(id, known);
+        return known;
+    };
 
     return {
         changes: rows.map((row) => {
@@ -236,7 +250,8 @@ export function changesFeed(db: Database, query: ChangesQuery = {}): ChangesResu
                 summary: `${change.kind}${changeSummary(change)}`,
                 ...(change.payload !== undefined && change.payload !== null ? { data: change.payload } : {}),
                 ...(row.item_title !== null ? { title: row.item_title } : {}),
-                ...(row.outside === 1 ? { outside: true } : {}),
+                // One mark covers both titles of the row.
+                ...(outside(change.item, row.found) || outside(row.to_id, row.to_found) ? { outside: true } : {}),
                 ...(row.to_title !== null ? { toTitle: row.to_title } : {}),
             };
         }),

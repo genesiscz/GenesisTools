@@ -32392,6 +32392,7 @@ public enum WorkTriggersRunResultOption0ValueDataSkippedItemReason: String, Coda
     case value1 = "not-due"
     case value2 = "closed-item"
     case value3 = "deadline"
+    case value4 = "integration-off"
 }
 
 public struct WorkTriggersRunResultOption0ValueDataSkippedItem: Codable, Sendable {

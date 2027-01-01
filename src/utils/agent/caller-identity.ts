@@ -1,5 +1,6 @@
 import {
     type AgentIdentity,
+    agentBehindProcess,
     type CallerInput,
     type WhoIsCallingOptions,
     whoIsCalling,
@@ -7,6 +8,7 @@ import {
 import { CALLER_RECORD_FACETS, type CallerRecord, callerRecordOf } from "@genesiscz/utils/agent/identity/caller-record";
 import { currentCaller } from "@genesiscz/utils/agent/runtime";
 import { env as appEnv } from "@genesiscz/utils/env";
+import { isTestProcess } from "@genesiscz/utils/test-process";
 
 /** The facets a posted record's stamp needs: the live folder, its git facts and the session's title. */
 export const STAMP_FACETS = ["cwd", "git", "title"] as const;
@@ -28,6 +30,21 @@ export function whoIsCallingHere({ env, ...options }: CallerHereOptions = {}): A
         : { origin: "local", env: env ?? appEnv.getProcessEnv() };
 
     return whoIsCalling(input, options);
+}
+
+/**
+ * Whether a model works behind this call, for a rule that only a person may pass. A caller in a request scope is a
+ * client of the MCP gateway, so it is a model also when nobody knows its name. A local one can be the child of an agent
+ * that cleared its environment, so the parents are asked too. In a test they say who started the test run, not who calls.
+ */
+export function modelCallsHere({
+    env,
+    behind = isTestProcess() ? () => null : agentBehindProcess,
+}: {
+    env?: NodeJS.ProcessEnv;
+    behind?: (pid: number) => object | null;
+} = {}): boolean {
+    return currentCaller() !== undefined || whoIsCallingHere({ env }).isInAgent || behind(process.pid) !== null;
 }
 
 let localRecord: { record: CallerRecord; at: number } | undefined;

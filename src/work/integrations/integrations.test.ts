@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { type NextStepsReader, nextStepsReader, type RecordedSummary } from "@app/meetings/lib/next-steps";
 import { saveSourceCopy } from "@app/meetings/lib/source-copy";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { MeetingStore } from "@genesiscz/utils/meetings/record";
+import { MeetingStore, SOURCE_COPY_FOLDER } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import type { WorkMethodName } from "@genesiscz/utils/work/api";
@@ -57,7 +58,15 @@ test("a Mac with no meeting records says so, and not that nothing is new", async
         approvals: {},
     };
     const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
-    const input = { config, cursor: null, since: null, limit: 10, signal: AbortSignal.timeout(1000), tally };
+    const input = {
+        config,
+        cursor: null,
+        since: null,
+        limit: 10,
+        looking: false,
+        signal: AbortSignal.timeout(1000),
+        tally,
+    };
     const found = await meetingsIntegration(async () => reader).reads?.page(input, () => true);
     expect(found).toMatchObject({ kind: "blocked", code: "nothing-to-read" });
 });
@@ -216,6 +225,17 @@ describe("meetings through the door", () => {
         });
     });
 
+    test("the evidence copy alone makes the meeting come again, because it names the account", async () => {
+        const id = await meeting("r10", { project: "Shop-calls", summary: "## Next steps\n- (Alice Example) Oil it" });
+        const store = new MeetingStore();
+        const reader = await nextStepsReader(store);
+        const mark = reader.changed(null, 10).records.find((one) => one.id === id) ?? null;
+        expect(reader.changed(mark, 10).records).toEqual([]);
+        await Bun.sleep(20);
+        await Bun.write(join(store.folder(id), SOURCE_COPY_FOLDER, "evidence.json"), "{}");
+        expect(reader.changed(mark, 10).records.map((one) => one.id)).toEqual([id]);
+    });
+
     test("a project whose items are on a server cannot take them", async () => {
         await updateStores((file) => {
             file.stores.team = {
@@ -266,7 +286,15 @@ describe("whose step it is", () => {
             approvals: {},
         };
         const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
-        const input = { config, cursor: null, since: null, limit: 10, signal: AbortSignal.timeout(1000), tally };
+        const input = {
+            config,
+            cursor: null,
+            since: null,
+            limit: 10,
+            looking: false,
+            signal: AbortSignal.timeout(1000),
+            tally,
+        };
         const found = await meetingsIntegration(async () => reader).reads?.page(input, () => true);
 
         if (found?.kind !== "page") {
@@ -324,7 +352,10 @@ describe("whose step it is", () => {
             const scopes = { "Shop-calls": { project: "Shop", from: "2020-01-01" } };
             const config = { enabled: true, project: "Home", from: "2020-01-01", scopes, settings: {}, approvals: {} };
             const signal = AbortSignal.timeout(1000);
-            await source.reads?.page({ config, cursor: null, since: null, limit: 10, signal, tally }, () => true);
+            await source.reads?.page(
+                { config, cursor: null, since: null, limit: 10, looking: false, signal, tally },
+                () => true
+            );
             return tally.counts;
         };
         for (const text of ['{"title":"Harbor sy', '{"title":', ""]) {

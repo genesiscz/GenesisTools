@@ -7,7 +7,7 @@
 import type { Database } from "bun:sqlite";
 import type { Item, ItemId } from "../model/item";
 import { LINK_KINDS, type LinkKind } from "../model/vocab";
-import { selectAccepted, selectRefsFrom, selectRefsTo } from "../store/rows";
+import { foundUnaccepted, selectRefsFrom, selectRefsTo } from "../store/rows";
 import type { StoreView } from "../store/view";
 import type { PushIntent } from "./types";
 
@@ -62,7 +62,7 @@ export function staysHere(
     item: Pick<Item, "id" | "state" | "fields">,
     paired: boolean
 ): StaysHere | null {
-    if (item.fields.origin !== undefined && !selectAccepted(db, item.id)) {
+    if (foundUnaccepted(db, item.id, item.fields.origin !== undefined)) {
         return "not-accepted";
     }
 

@@ -13,23 +13,27 @@ export function missingCliError(cli: string): string {
  * because a driver failure must degrade to "no corroboration", not abort
  * the caller.
  */
-export const spawnRunner: CommandRunner = async (cmd, { cwd, timeoutMs }) => {
-    const [cli] = cmd;
+export const spawnRunnerWith =
+    (env: Record<string, string | undefined>): CommandRunner =>
+    async (cmd, { cwd, timeoutMs }) => {
+        const [cli] = cmd;
 
-    // Bun answers a binary that is not on PATH with exit 127 and no stderr, which the hub showed as
-    // "gh exited 127" on a Mac that never had gh (2026-10-19). Name the cause before spawning.
-    if (cli && !cli.includes("/") && Bun.which(cli) === null) {
-        return { code: 127, stdout: "", stderr: missingCliError(cli) };
-    }
+        // Bun answers a binary that is not on PATH with exit 127 and no stderr, which the hub showed as
+        // "gh exited 127" on a Mac that never had gh (2026-10-19). Name the cause before spawning.
+        if (cli && !cli.includes("/") && Bun.which(cli) === null) {
+            return { code: 127, stdout: "", stderr: missingCliError(cli) };
+        }
 
-    try {
-        // The output is parsed, so a colour forced by the parent's env must not reach the host CLI.
-        const res = await new Executor({ cwd, env: PLAIN_OUTPUT_ENV }).exec(cmd, { timeout: timeoutMs });
-        return { code: res.exitCode, stdout: res.stdout, stderr: res.stderr };
-    } catch (err) {
-        logger.debug({ err, cmd }, "origins: command failed to run");
-        return { code: 127, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
-    }
-};
+        try {
+            // The output is parsed, so a colour forced by the parent's env must not reach the host CLI.
+            const res = await new Executor({ cwd, env }).exec(cmd, { timeout: timeoutMs });
+            return { code: res.exitCode, stdout: res.stdout, stderr: res.stderr };
+        } catch (err) {
+            logger.debug({ err, cmd }, "origins: command failed to run");
+            return { code: 127, stdout: "", stderr: err instanceof Error ? err.message : String(err) };
+        }
+    };
+
+export const spawnRunner: CommandRunner = spawnRunnerWith(PLAIN_OUTPUT_ENV);
 
 export const DRIVER_TIMEOUT_MS = 15_000;
