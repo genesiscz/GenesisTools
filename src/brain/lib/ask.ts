@@ -2,6 +2,7 @@
  * One question to every source at once. Fixed rules find and order the passages, and no model takes part: a source gives
  * what holds the words of the question, and the passages with the most of them come first.
  */
+import { PASSAGES } from "@genesiscz/utils/brain/api";
 import { logger } from "@genesiscz/utils/logger";
 import {
     heldTerms,
@@ -21,9 +22,10 @@ import {
     type SourceId,
 } from "./types";
 
+export { PASSAGES };
+
 const { log } = logger.scoped("brain");
 
-export const PASSAGES = { default: 12, max: 50 };
 /** A source that needs longer is told as late, and the others answer without it. */
 const PATIENCE_MS = 20_000;
 /** With more sources, one of them takes at most this part of the answer. */

@@ -8,6 +8,7 @@ import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
 import pc from "picocolors";
 import { registerCliAppBuilder } from "../lib/app-builder";
+import { registerCliBrainDoor } from "../lib/brain-door";
 import { registerCliWorkDoor } from "../lib/work-door";
 
 function parseArgs(json: string | boolean | undefined): unknown {
@@ -123,6 +124,7 @@ export function registerActionCommand(program: Command): void {
                 if (!remote.called) {
                     registerCliAppBuilder();
                     registerCliWorkDoor();
+                    registerCliBrainDoor();
                 }
 
                 const outcome = remote.called

@@ -247,10 +247,10 @@ private struct WidgetGeneralSettings: View {
             NativeSettingsCard("Appearance") {
                 NativeSettingsSegmented(
                     "Panel background",
-                    detail: "Dark is a solid near-black panel. Glass shows the desktop through it. Same as the app follows the theme in General, which other windows can change.",
+                    detail: "Dark is a solid near-black panel. Glass shows the desktop through it. Same as the app follows the theme in General, which other windows can change. Ember is warm near-black with cream text.",
                     identifier: "widget.panelBackground",
                     options: [NativeSettingsOption("dark", "Dark"), NativeSettingsOption("glass", "Glass"),
-                              NativeSettingsOption("theme", "Same as the app")],
+                              NativeSettingsOption("theme", "Same as the app"), NativeSettingsOption("ember", "Ember")],
                     selection: field(\.panelBackground))
                 Divider()
                 NativeSettingsToggle(

@@ -1,0 +1,212 @@
+import GenesisKitBase
+import SwiftUI
+
+/// "Write a reminder" under a wait: the fixed text in three tones and three languages, an editable field, Copy, Open,
+/// a model that writes it on a click, and "Mark as reminded". Nothing is sent: the owner copies the text and sends it.
+struct WorkReminderSection: View {
+    let model: WorkScreenModel
+    @ObservedObject var drafts: WorkItemInspectorDrafts
+    let item: WorkItemDetail.Item
+    let wait: WorkWait
+    let externalLink: (String, URL) -> AnyView
+
+    @State private var open = false
+
+    var body: some View {
+        if open {
+            WorkReminderPanel(model: model, drafts: drafts, item: item, who: wait.who, externalLink: externalLink) {
+                open = false
+            }
+        } else {
+            HStack(spacing: 8) {
+                KitButton("Write a reminder", symbol: "envelope", kind: .ghost, size: .small,
+                          tooltip: "Draft a message to \(wait.who). Nothing is sent.",
+                          identifier: "work.detail.reminder.open") { open = true }
+                if let reminded = wait.remindedAt {
+                    Text(verbatim: "Reminded \(WorkWaitWords.day(reminded))")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("work.detail.reminder.last")
+                }
+            }
+        }
+    }
+}
+
+private struct WorkReminderPanel: View {
+    let model: WorkScreenModel
+    @ObservedObject var drafts: WorkItemInspectorDrafts
+    let item: WorkItemDetail.Item
+    let who: String
+    let externalLink: (String, URL) -> AnyView
+    let close: () -> Void
+
+    @AppStorage("work.reminder.tone") private var toneRaw = WorkReminderTone.neutral.rawValue
+    /// nil: the language of the titles.
+    @State private var language: WorkReminderLanguage?
+    @State private var draft: WorkReminderText?
+    @State private var failure: String?
+    @State private var writing = false
+    @State private var writeFailure: String?
+    @State private var marking = false
+    /// Only the newest read publishes.
+    @State private var generation = 0
+
+    private var tone: WorkReminderTone { WorkReminderTone(rawValue: toneRaw) ?? .neutral }
+
+    private struct Asked: Hashable { var tone: String; var language: String? }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let failure {
+                FailureInline(.unexpected(failure, outcome: "Could not write the reminder", action: "Read the draft",
+                                          area: "work"),
+                              form: .compact, identifier: "work.detail.reminder.failure") {
+                    Task { await read() }
+                }
+                closeButton
+            } else if let draft {
+                editor(draft)
+            } else {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text("Writing the fixed text").foregroundStyle(.secondary)
+                }
+                .font(.system(size: 11)).accessibilityIdentifier("work.detail.reminder.loading")
+            }
+        }
+        .task(id: Asked(tone: toneRaw, language: language?.rawValue)) { await read() }
+    }
+
+    private func key(_ draft: WorkReminderText) -> WorkItemInspectorDrafts.Key {
+        .init(ref: item.id, purpose: "reminder:\(tone.rawValue):\(draft.language)")
+    }
+
+    private func editor(_ draft: WorkReminderText) -> some View {
+        let key = key(draft)
+        let edited = drafts.typed(key)
+        let text = Binding(get: { drafts.typed(key) ?? draft.text }, set: { drafts.binding(key).wrappedValue = $0 })
+        return VStack(alignment: .leading, spacing: 8) {
+            GenSegmentedTabs("Tone", items: WorkReminderTone.allCases.map { .init($0, $0.title) },
+                             selection: Binding(get: { tone }, set: { toneRaw = $0.rawValue }),
+                             identifier: "work.detail.reminder.tone")
+            GenSegmentedTabs("Language", items: WorkReminderLanguage.allCases.map { .init($0, $0.title) },
+                             selection: Binding(get: { WorkReminderLanguage(rawValue: draft.language) ?? .en },
+                                                set: { language = $0 }),
+                             identifier: "work.detail.reminder.language")
+            if draft.outside != nil {
+                WorkHint("A title in this text came from outside. Read it before you send it.")
+            }
+            TextEditor(text: text)
+                .font(.system(size: 12)).scrollContentBackground(.hidden)
+                .padding(6).frame(minHeight: 130, maxHeight: 260)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.12)))
+                .accessibilityLabel("Reminder for \(who)")
+                .accessibilityIdentifier("work.detail.reminder.text")
+            WrapLayout(spacing: 8, lineSpacing: 6) {
+                KitButton("Copy", symbol: "doc.on.doc", size: .small, tooltip: "Copy the text. Nothing is sent.",
+                          identifier: "work.detail.reminder.copy") {
+                    Clipboard.copy(text.wrappedValue, what: "reminder")
+                }
+                if let link = draft.open, let url = WorkWaitWords.webAddress(link) {
+                    externalLink("Open", url).accessibilityIdentifier("work.detail.reminder.open-link")
+                }
+                KitButton(writing ? "Writing" : "Write with a model", symbol: "sparkles", kind: .ghost, size: .small,
+                          tooltip: "A subscription model writes it from the titles, the days and the tone. It costs budget.",
+                          identifier: "work.detail.reminder.write") {
+                    Task { await write(into: key) }
+                }
+                .disabled(writing)
+                if edited != nil {
+                    KitButton("Back to the fixed text", kind: .ghost, size: .small,
+                              identifier: "work.detail.reminder.reset") { drafts.forget(key) }
+                }
+                KitButton("Mark as reminded", symbol: "checkmark", kind: .ghost, size: .small,
+                          tooltip: "Note that you sent it. \(who) leaves the waiting list for a while.",
+                          identifier: "work.detail.reminder.mark") {
+                    Task { await mark() }
+                }
+                .disabled(marking)
+                closeButton
+            }
+            if let writeFailure {
+                Text(verbatim: writeFailure).font(.system(size: 11)).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .accessibilityIdentifier("work.detail.reminder.write-error")
+            }
+        }
+    }
+
+    private var closeButton: some View {
+        KitButton("Close", kind: .ghost, size: .small, identifier: "work.detail.reminder.close", action: close)
+    }
+
+    private func read() async {
+        generation += 1
+        let mine = generation
+        do {
+            let read = try await model.source.reminderDraft(who: who, refs: [item.id], tone: tone, language: language,
+                                                            project: item.project)
+            guard mine == generation else { return }
+            draft = read
+            failure = nil
+        } catch {
+            guard mine == generation, !Task.isCancelled else { return }
+            failure = error.localizedDescription
+        }
+    }
+
+    private func write(into key: WorkItemInspectorDrafts.Key) async {
+        guard !writing else { return }
+        writing = true
+        defer { writing = false }
+        writeFailure = nil
+        do {
+            let written = try await model.source.reminderWrite(
+                who: who, refs: [item.id], tone: tone,
+                language: draft.flatMap { WorkReminderLanguage(rawValue: $0.language) }, project: item.project)
+            drafts.binding(key).wrappedValue = written.text
+        } catch {
+            writeFailure = error.localizedDescription
+        }
+    }
+
+    private func mark() async {
+        guard !marking else { return }
+        marking = true
+        defer { marking = false }
+        await model.markReminded(who: who, ref: item.id, project: item.project)
+    }
+}
+
+extension WorkScreenModel {
+    /// "Mark as reminded": the wait keeps the time, and the notice's Undo puts the time before back.
+    func markReminded(who: String, ref: String, project: String?) async {
+        do {
+            let marks = try await source.reminded(who: who, refs: [ref], at: nil, project: project)
+            reload()
+            noticeStack.push(.init(text: "Noted that you reminded \(who)", actions: [
+                .undo { [weak self] _ in
+                    Task { await self?.unmarkReminded(who: who, marks: marks, project: project) }
+                }
+            ]))
+        } catch {
+            let report = FailureReport.unexpected(error.localizedDescription, outcome: "The reminder was not noted",
+                                                  action: "Mark as reminded", area: "work")
+            noticeStack.push(.init(text: "The reminder was not noted", tone: .error, actions: [.details(report)]))
+        }
+    }
+
+    func unmarkReminded(who: String, marks: [WorkReminderMark], project: String?) async {
+        do {
+            for mark in marks {
+                _ = try await source.reminded(who: who, refs: [mark.ref], at: mark.from ?? "none", project: project)
+            }
+            reload()
+            noticeStack.push(.init(text: "Put the reminder note back"))
+        } catch {
+            let report = FailureReport.unexpected(error.localizedDescription, outcome: "The note was not put back",
+                                                  action: "Undo a reminder", area: "work")
+            noticeStack.push(.init(text: "The note was not put back", tone: .error, actions: [.details(report)]))
+        }
+    }
+}

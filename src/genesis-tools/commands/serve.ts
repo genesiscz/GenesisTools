@@ -5,6 +5,7 @@ import { out } from "@genesiscz/utils/logger";
 import { passStartGate, releaseStartGate } from "@genesiscz/utils/process/start-gate";
 import { type Command, Option } from "commander";
 import { registerCliAppBuilder } from "../lib/app-builder";
+import { registerCliBrainDoor } from "../lib/brain-door";
 import { registerCliWorkDoor } from "../lib/work-door";
 
 export function registerServeCommand(program: Command): void {
@@ -30,6 +31,7 @@ export function registerServeCommand(program: Command): void {
                     async (signal) => {
                         registerCliAppBuilder();
                         registerCliWorkDoor();
+                        registerCliBrainDoor();
                         const start = await startGenesisToolsService({ sourceRoot: genesisToolsSourceRoot() });
                         if (start.status === "running") {
                             out.printlnErr("A GenesisTools service is already running.");

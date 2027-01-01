@@ -133,6 +133,7 @@ export const listRowSchema = itemRowSchema
         due: z.string().optional(),
         tags: z.array(z.string()).optional(),
         updated: z.string().optional(),
+        rev: z.number().int().optional(),
         pairings: z.array(pairingRowSchema).optional(),
         waiting: waitingRowSchema.optional(),
     })

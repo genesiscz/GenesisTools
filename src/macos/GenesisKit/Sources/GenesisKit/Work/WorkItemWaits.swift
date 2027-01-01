@@ -15,9 +15,13 @@ public struct WorkWait: Equatable, Sendable, Decodable {
     public var since: String
     /// The day a snooze ends (local `YYYY-MM-DD` or `YYYY-MM-DDTHH:mm`): a wait with one is a snooze, never a real wait.
     public var until: String?
+    /// When the owner last noted that he reminded this person.
+    public var remindedAt: String?
 
-    public init(who: String, what: String, note: String? = nil, link: String? = nil, since: String, until: String? = nil) {
+    public init(who: String, what: String, note: String? = nil, link: String? = nil, since: String, until: String? = nil,
+                remindedAt: String? = nil) {
         self.who = who; self.what = what; self.note = note; self.link = link; self.since = since; self.until = until
+        self.remindedAt = remindedAt
     }
 
     public var isSnooze: Bool { until != nil }
@@ -418,6 +422,8 @@ struct WorkItemWaits: View {
     var showsEmpty = true
     /// A half-typed edit keeps its section on screen.
     var drafts: WorkItemInspectorDrafts?
+    /// "Write a reminder" under a wait for a person.
+    var reminder: ((WorkWait) -> AnyView)?
     /// The add forms open from the "Add" of their section's heading row.
     @State private var addingBlocker = false
     @State private var addingTrigger = false
@@ -492,6 +498,10 @@ struct WorkItemWaits: View {
     private var waitSection: some View {
         WorkInspectorSection(item.wait?.isSnooze == true ? "Snoozed" : "Waiting for", identifier: "work.detail.wait") {
             WorkWaitBlock(item: item, pending: pending, write: write, externalLink: externalLink)
+            // A wait on the owner is nobody to remind, and a snooze is such a wait.
+            if let wait = item.wait, !wait.isSnooze, wait.who.caseInsensitiveCompare("me") != .orderedSame {
+                reminder?(wait)
+            }
         } accessory: {
             WorkWaitActions(item: item, pending: pending, write: write)
         }

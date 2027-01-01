@@ -85,10 +85,12 @@ import { type ConnectorCheck, type ConnectorShown, type OutsideFacts, type Peopl
 import {
     countListItems,
     type ItemRow,
+    itemEndedByEventAt,
     type ListQuery,
     type Liveness,
     listItems,
     membersByContainer,
+    READ_CAP,
     type ShowResult,
     showItem,
     type TriageRow,
@@ -630,7 +632,7 @@ function strip<T extends Record<string, unknown>>(value: T): T {
 
 /** The columns of `list --fields` that a plain row does not carry; each kind is read only when a caller asks for it. */
 const FAMILY_COLUMNS = ["parent", "children"];
-const ITEM_COLUMNS = ["rank", "due", "tags", "updated", "created", "waiting"];
+const ITEM_COLUMNS = ["rank", "due", "tags", "updated", "created", "waiting", "rev"];
 /** The row of `list --order updated` without `--fields`: the plain row and when the item changed last. */
 const UPDATED_LIST_COLUMNS = [
     "ref",
@@ -791,6 +793,7 @@ function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly st
                       updated: item.updatedTs,
                       created: item.createdTs,
                       waiting: waitingRowOf(item.fields.waitingFor),
+                      rev: item.rev,
                   }
                 : {}),
         };
@@ -1350,7 +1353,8 @@ export const workHandlers: WorkHandlers = {
         const query = {
             ...listQueryOf(p, session),
             ...strip({
-                limit: p.limit,
+                // The journal says which items an event ended, so the limit counts after that look.
+                limit: p.byEvent === true ? READ_CAP : p.limit,
                 after: p.after,
                 order: p.order === undefined ? undefined : LIST_ORDER[p.order],
             }),
@@ -1359,6 +1363,15 @@ export const workHandlers: WorkHandlers = {
 
         if (!result.ok) {
             return failReply("list", [errorDiagnostic("NOT_FOUND", `No item ${result.missing}.`)]);
+        }
+
+        if (p.byEvent === true) {
+            result.rows = result.rows
+                .filter((row) => {
+                    const ended = row.state === "done" ? itemEndedByEventAt(session.ctx.db, row.ref) : null;
+                    return ended !== null && (p.since === undefined || Date.parse(ended) >= Date.parse(p.since));
+                })
+                .slice(0, p.limit ?? READ_CAP);
         }
 
         const fields = p.fields ?? (p.order === "updated" ? UPDATED_LIST_COLUMNS : undefined);

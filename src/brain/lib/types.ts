@@ -1,7 +1,6 @@
 import type { QuestionTerm } from "@genesiscz/utils/text/question-terms";
 
-export const SOURCE_IDS = ["notes", "work", "sessions", "meetings", "mail", "teams"] as const;
-export type SourceId = (typeof SOURCE_IDS)[number];
+export { SOURCE_IDS, type SourceId } from "@genesiscz/utils/brain/api";
 
 /** Who reads the answer. An agent is a model: what it reads goes to the provider of that model. */
 export type Reader = "owner" | "model";

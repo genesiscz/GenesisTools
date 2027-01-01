@@ -13,6 +13,11 @@ public final class WorkItemInspectorDrafts: ObservableObject {
 
     public init() {}
 
+    /// What was typed under a key; nil when nothing waits there.
+    func typed(_ key: Key) -> String? { values[key]?.text }
+
+    func forget(_ key: Key) { values[key] = nil }
+
     func binding(_ key: Key) -> Binding<String> {
         Binding(get: { self.values[key]?.text ?? "" }, set: {
             self.values[key] = Draft(text: $0, revision: UUID())
@@ -193,6 +198,8 @@ public struct WorkItemInspector: View {
                               form: .compact, identifier: "work.detail.refresh-failure") { model.reload() }
             }
             actions(detail, ref: ref)
+            WorkEventEndRow(model: model, detail: detail)
+            WorkAgentStartSection(model: model, drafts: drafts, item: detail.item)
             let pairings = model.pairings(for: ref)
             if !pairings.isEmpty {
                 section("Connections") {
@@ -233,7 +240,11 @@ public struct WorkItemInspector: View {
             WorkItemWaits(item: detail.item, pending: model.pending.contains(ref),
                           write: { await model.write($0, undo: $1) },
                           readTriggers: { try await model.triggers(for: ref) },
-                          externalLink: externalLink, showsEmpty: preferences.showsEmptySections, drafts: drafts)
+                          externalLink: externalLink, showsEmpty: preferences.showsEmptySections, drafts: drafts,
+                          reminder: { wait in
+                              AnyView(WorkReminderSection(model: model, drafts: drafts, item: detail.item, wait: wait,
+                                                          externalLink: externalLink).id(wait.who))
+                          })
             // An epic's plan children show under Children; only a handoff holds tasks of its own.
             if detail.item.type == "handoff", let members = detail.members, !members.isEmpty {
                 section("Tasks", count: members.count) {

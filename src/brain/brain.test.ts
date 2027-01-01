@@ -8,11 +8,21 @@ import { createDashboardAnswer } from "@app/work/lib/server/dashboard/answer";
 import * as agentSessions from "@genesiscz/utils/agent-sessions";
 import { HISTORY_METADATA_LIMITS } from "@genesiscz/utils/agent-sessions/metadata";
 import type { AgentSearchFilters } from "@genesiscz/utils/agent-sessions/types";
+import { brainMethods } from "@genesiscz/utils/brain/api";
+import { registerBrainDoor } from "@genesiscz/utils/brain/door";
+import { createConfigStore } from "@genesiscz/utils/genesis-tools/actions/config";
+import { createAreaEventBus } from "@genesiscz/utils/genesis-tools/actions/events";
+import type { EngineDeps } from "@genesiscz/utils/genesis-tools/actions/registry";
+import { runAreaAction } from "@genesiscz/utils/genesis-tools/actions/run";
+import { memoryStateStore } from "@genesiscz/utils/genesis-tools/actions/state";
+import { AREAS } from "@genesiscz/utils/genesis-tools/areas";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { questionTerms } from "@genesiscz/utils/text/question-terms";
+import { z } from "zod";
 import { type AnswerModel, type ModelAnswer, promptOf } from "./lib/answer";
 import type { BrainSources } from "./lib/ask";
+import { callBrain } from "./lib/door";
 import { createBrainHttpHandler } from "./lib/http";
 import { partsOf, readNotes, STARTERS } from "./lib/notes";
 import { brainText } from "./lib/render";
@@ -23,6 +33,26 @@ import { sessionsSource } from "./lib/sources/sessions";
 import { workSource } from "./lib/sources/work";
 import type { BrainSource, Passage, Reader } from "./lib/types";
 import { toolGroup } from "./mcp/genesis-tools";
+
+function engine(agent: boolean): EngineDeps {
+    return {
+        config: createConfigStore({ registry: AREAS, file: join(root, `actions-${count++}.json`) }),
+        state: memoryStateStore(),
+        facts: {
+            platform: () => "darwin",
+            isAgent: () => agent,
+            isTest: () => true,
+            appBundle: () => ({ installed: false, launcher: false, routingOff: false, path: "/Applications/None.app" }),
+            appManifest: () => null,
+            hasDisplay: async () => false,
+            hasTerminal: () => false,
+        },
+        app: { rpc: async () => ({ ok: false, error: { code: "refused_in_test", message: "test" } }) },
+        builder: null,
+        events: createAreaEventBus(),
+        now: () => NOW,
+    };
+}
 
 const realAdapter = agentSessions.createNativeHistoryAdapter;
 const root = mkdtempSync(join(tmpdir(), "brain-test-"));
@@ -441,6 +471,36 @@ test("the session source reads all the index keeps of a session, and drops a mat
         customTitleBytes + summaryBytes + firstPromptBytes + allUserTextBytes
     );
     expect([asked[0]?.accepts?.("an observer"), asked[0]?.accepts?.("the servers")]).toEqual([false, true]);
+});
+
+test("the hub's door reads as whoever asks: an agent gets no closed source, and a refusal is a reply", async () => {
+    const closed = source("Meetings", false, [passage("Weekly", "The price of hosting.")]);
+    const made = brain("owner", { meetings: closed });
+    const deps = { document: made.document, sources: () => made.sources, now: NOW };
+    registerBrainDoor({ call: (method, params, reader) => callBrain(method, params, reader, deps) });
+
+    try {
+        const asked = async (agent: boolean) => {
+            const outcome = await runAreaAction(AREAS, "brain.ask", { question: "price of hosting" }, engine(agent));
+            const value = outcome.status === "ran" ? outcome.value : null;
+            return z
+                .object({ data: brainMethods.ask.result })
+                .parse(value)
+                .data.passages.map(({ source: id }) => id);
+        };
+
+        expect(await asked(true)).toEqual([]);
+        expect(closed.asked).toBe(0);
+        expect(await asked(false)).toEqual(["meetings"]);
+
+        const refused = await runAreaAction(AREAS, "brain.use", { source: "meetings", models: true }, engine(true));
+        expect(refused).toMatchObject({
+            status: "ran",
+            value: { ok: false, error: expect.stringContaining("Only the owner") },
+        });
+    } finally {
+        registerBrainDoor(null);
+    }
 });
 
 test("the page's door asks who may call, and says why a call did nothing", async () => {

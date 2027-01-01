@@ -5,9 +5,10 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { z } from "zod";
 import type { Connector } from "../connectors/types";
+import { callWork } from "../handlers";
 import { runNotifyOnce } from "../notify";
 import type { LegacyHandoffs } from "../ports";
-import { triage } from "../read";
+import { itemEndedByEventAt, showItem, triage } from "../read";
 import { loadWorkRules } from "../rules/load";
 import { type WorkContext, write } from "../service";
 import { applyChange } from "../store/apply";
@@ -520,13 +521,43 @@ describe("the event outside that ends an item", () => {
         expect((await fire(item.id)).ok).toBe(true);
         expect(now(item.id)?.state).toBe("done");
         expect(proofs(item.id)).toEqual([`auto: [doc 7 was signed](${page})`]);
+        expect(showItem(db, item.id)?.eventEnded).toBe(NOW.toISOString());
+        expect(itemEndedByEventAt(db, item.id)).toBe(NOW.toISOString());
+        const ended = async (since: Date, page: { order?: "updated"; limit?: number } = {}) => {
+            return callWork(
+                "list",
+                { state: ["done"], byEvent: true, since: since.toISOString(), fields: ["ref"], ...page },
+                {
+                    ctx: ctx({ actor: TRIGGER_ACTOR }),
+                    call: {},
+                    alive: async () => null,
+                    context: async () => {
+                        throw new Error("a list needs no context report");
+                    },
+                }
+            );
+        };
+        expect(await ended(NOW)).toMatchObject({ ok: true, data: [{ ref: item.id }] });
+        expect(await ended(new Date(NOW.getTime() + 1000))).toMatchObject({ ok: true, data: [] });
+
+        // A newer item that a person finished takes no place of the page.
+        const own = await write(owner(), { verb: "add", type: "task", project: "Home", title: "Done by hand" });
+        const hand = own.ok ? own.data.items[0].id : "";
+        expect((await write(owner(), { verb: "finish", ref: hand, proof: "done" })).ok).toBe(true);
+        expect(await ended(NOW, { order: "updated", limit: 1 })).toMatchObject({ ok: true, data: [{ ref: item.id }] });
         expect(now(item.id)?.fields.triggers).toBeUndefined();
         expect(await fire(item.id)).toMatchObject({ ok: true, data: { noop: true } });
 
         // The undo: the owner opens it again, and no trigger is left that could close it once more.
         expect((await write(owner(), { verb: "reopen", ref: item.id, why: "not yet" })).ok).toBe(true);
         expect(now(item.id)?.state).toBe("reopened");
+        expect(showItem(db, item.id)?.eventEnded).toBeUndefined();
+        expect(itemEndedByEventAt(db, item.id)).not.toBeNull();
         expect(armedItems(db)).toEqual([]);
+
+        // Finished again by hand: done, and no event ended it.
+        expect((await write(owner(), { verb: "finish", ref: item.id, proof: "signed by hand" })).ok).toBe(true);
+        expect(await ended(NOW)).toMatchObject({ ok: true, data: [] });
     });
 
     test("an item that nobody accepted ends here too, and still counts as not accepted", async () => {

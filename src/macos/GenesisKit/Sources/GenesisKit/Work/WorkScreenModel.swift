@@ -301,7 +301,7 @@ public final class WorkScreenModel: ObservableObject {
     private var stackedNotices: [UUID: StackedNotice.ID] = [:]
     private var notifyGeneration = UUID()
 
-    private let source: WorkSource
+    let source: WorkSource
     private var openingCandidates: [String]?
     /// The shortest time between two reloads that a change of the store starts.
     let reloadInterval: TimeInterval

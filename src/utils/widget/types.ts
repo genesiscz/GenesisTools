@@ -74,8 +74,8 @@ export const widgetPreferencesSchema = z.object({
     topPosition: z.number().min(0).max(1).default(0.5),
     hoverPreviews: z.boolean().default(true),
     glassEffect: z.boolean().default(true),
-    /** The widget panel's own background: "dark" (solid near-black), "glass", or "theme" (the app-wide theme). */
-    panelBackground: z.enum(["dark", "glass", "theme"]).default("dark"),
+    /** The widget panel's own background: "dark" (solid near-black), "glass", "theme" (the app-wide theme) or "ember" (warm near-black). */
+    panelBackground: z.enum(["dark", "glass", "theme", "ember"]).default("dark"),
     /** The hover list's rows show their waiting question under the session. */
     previewQuestion: z.boolean().default(true),
     display: z.string().default(""),

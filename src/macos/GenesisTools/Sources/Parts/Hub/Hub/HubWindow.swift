@@ -599,12 +599,13 @@ struct HubNotice: Equatable {
 /// What the left column lists: agent sessions, the worktrees (branches) they worked in, PRs, the
 /// sessions waiting for an answer (Hub/HubInbox.swift), or today's activity (Hub/HubTimeline.swift).
 enum HubMode: String, CaseIterable {
-    case sessions, worktrees, prs, inbox, timeline, agents, usage, work
+    case sessions, worktrees, prs, inbox, timeline, agents, usage, work, ask
 
     var title: String {
         switch self {
         case .usage: return "Usage"
         case .work: return "Work"
+        case .ask: return "Ask"
         case .sessions: return "Sessions"
         case .worktrees: return "Worktrees"
         case .prs: return "PRs"
@@ -625,6 +626,7 @@ enum HubMode: String, CaseIterable {
         case .agents: return "Agents: every session's sub-agents, teammates and codex or grok workers, live, each with its whole transcript"
         case .usage: return "Usage: every AI account's limits, burn and forecast, spend over time, who ate the bar, plans and workers"
         case .work: return "Work: each project's handoffs and their tasks, the spotted items, the reopened ones and who hears about them"
+        case .ask: return "Ask: one question over your notes, work items, sessions, meetings, mail and Teams"
         }
     }
 
@@ -639,6 +641,7 @@ enum HubMode: String, CaseIterable {
         case .agents: return "person.2"
         case .usage: return "chart.bar.xaxis"
         case .work: return "checklist"
+        case .ask: return "questionmark.bubble"
         }
     }
 }
@@ -919,6 +922,8 @@ final class HubModel {
     let usage: HubUsageModel
     /// Work mode state (the `work` area of the actions service), Work/HubWork.swift.
     let work: HubWorkModel
+    /// Ask mode state (the `brain` area of the actions service), Hub/HubAsk.swift.
+    let ask: HubAskModel
 
     init(wantedSession: String?, tab: HubTab, workSource: WorkSource? = nil) {
         prs = MainActor.assumeIsolated { PRsModel() }
@@ -926,6 +931,7 @@ final class HubModel {
         timeline = MainActor.assumeIsolated { HubTimelineModel() }
         agents = MainActor.assumeIsolated { HubAgentsModel() }
         work = MainActor.assumeIsolated { HubWorkModel(source: workSource) }
+        ask = MainActor.assumeIsolated { HubAskModel() }
         // A scripted run reads and writes its scratch copy of the settings, and tells no other process.
         usage = MainActor.assumeIsolated {
             HubUsageModel(preferences: HubDefaults.isolated
@@ -1126,7 +1132,7 @@ final class HubModel {
             if let shown = shownCommit, shown.repo == place.selection {
                 return HubNavTarget(place: place, commit: shown.commit, repo: shown.repo)
             }
-        case .sessions, .inbox, .timeline, .agents, .usage, .work:
+        case .sessions, .inbox, .timeline, .agents, .usage, .work, .ask:
             break
         }
         return HubNavTarget(place: place)
@@ -1306,6 +1312,8 @@ final class HubModel {
             }
         case .work:
             if id != Self.wholeList { work.openProject(id) }
+        case .ask:
+            break
         case .agents:
             if id == Self.wholeList {
                 agents.selectedID = nil
@@ -1433,6 +1441,8 @@ final class HubModel {
                 usage.activate()
             case .work:
                 work.activate(sessions: sessions)
+            case .ask:
+                break
             case .inbox:
                 inbox.loadIfStale()
             case .timeline:
@@ -2021,7 +2031,7 @@ final class HubModel {
             if let path = selectedWorktree, path != WorktreeCleanup.selectionID { return path }
         case .prs:
             if let path = prs.selected?.localWorktree ?? prs.selected?.repoRoot { return path }
-        case .sessions, .inbox, .timeline, .agents, .usage, .work:
+        case .sessions, .inbox, .timeline, .agents, .usage, .work, .ask:
             break
         }
         return selected.map { $0.cwd.isEmpty ? nil : projectRoot(of: $0.cwd) } ?? nil
@@ -2522,7 +2532,7 @@ struct HubRootView: View {
                 parts.append(String(session.displayTitle.prefix(40)))
             }
             showsPanes = true
-        case .worktrees, .prs, .inbox, .timeline, .usage, .work:
+        case .worktrees, .prs, .inbox, .timeline, .usage, .work, .ask:
             showsPanes = false
         }
         if showsPanes {
@@ -2547,7 +2557,7 @@ struct HubRootView: View {
         case .agents:
             // An agent's transcript is the full session screen, as a session's transcript alone is.
             return model.agents.selected != nil || model.agents.selectedMain != nil ? 761 : 520
-        case .worktrees, .inbox, .timeline, .usage, .work:
+        case .worktrees, .inbox, .timeline, .usage, .work, .ask:
             return 520
         case .sessions:
             break
@@ -2601,6 +2611,9 @@ struct HubRootView: View {
                     .flexiblePane(neighbourOf: "hub.sidebar")
             case .work:
                 HubWorkContent(model: model, screen: model.work.screen)
+                    .flexiblePane(neighbourOf: "hub.sidebar")
+            case .ask:
+                AskMain(ask: model.ask)
                     .flexiblePane(neighbourOf: "hub.sidebar")
             case .agents:
                 // Held like Sessions: the transcript keeps its layout while the sidebar drags.
@@ -2701,7 +2714,7 @@ extension HubModel {
         switch mode {
         case .prs: return prs.review
         case .sessions, .worktrees, .agents: return review
-        case .inbox, .timeline, .usage, .work: return nil
+        case .inbox, .timeline, .usage, .work, .ask: return nil
         }
     }
 
@@ -2712,7 +2725,7 @@ extension HubModel {
     var visibleReview: ReviewModel? {
         switch mode {
         case .sessions, .agents: return panes.contains(.changes) ? mainReview : nil
-        case .prs, .worktrees, .inbox, .timeline, .usage, .work: return mainReview
+        case .prs, .worktrees, .inbox, .timeline, .usage, .work, .ask: return mainReview
         }
     }
 
@@ -2724,7 +2737,7 @@ extension HubModel {
     var snapshotShowsDiff: Bool {
         switch mode {
         case .prs: return true
-        case .inbox, .timeline, .usage, .work: return false
+        case .inbox, .timeline, .usage, .work, .ask: return false
         case .worktrees: return selectedWorktree != WorktreeCleanup.selectionID && review != nil
         case .agents: return (agents.selectedMain != nil || agents.selected?.parent != nil) && panes.contains(.changes) && review != nil
         case .sessions: return selected != nil && selectedID != AgentProcs.selectionID && panes.contains(.changes) && review != nil
@@ -2940,6 +2953,7 @@ private struct SessionListView: View {
         case .agents: return "Filter agents, sessions, models, accounts…"
         case .usage: return "Filter accounts…"
         case .work: return "Filter projects…"
+        case .ask: return "Filter notes and sources…"
         case .worktrees: return "Filter repos, branches…"
         // The field searches PRs (`PRQuery`): title, repo, branch, author, number.
         case .prs: return "Filter PRs: title, #123, @author…"
@@ -3128,6 +3142,8 @@ private struct SessionListView: View {
             case .work:
                 WorkProjectsList(screen: model.work.screen, filter: model.filter, openProject: model.work.openProject,
                                  clearFilter: { model.filter = "" })
+            case .ask:
+                BrainSidebarView(model: model.ask.page, filter: model.filter)
             case .agents:
                 AgentsListView(model: model, agents: model.agents)
             case .sessions:

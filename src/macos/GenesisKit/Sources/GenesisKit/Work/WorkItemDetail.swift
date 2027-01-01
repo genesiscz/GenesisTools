@@ -318,6 +318,16 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
     public var refs: [Ref]
     public var pointers: [Pointer]
     public var log: [Event]
+    /// When an outside event ended it and nobody said so since (ISO); nil when a person or an agent did.
+    public var eventEnded: String?
+
+    /// How long "done by its event" offers its Undo; after that "Reopen" stays in the actions.
+    public static let eventUndoWindow: TimeInterval = 24 * 60 * 60
+
+    public func offersEventUndo(now: Date = Date()) -> Bool {
+        guard item.state == "done", let eventEnded, let moment = WorkMoment(eventEnded, calendar: .work) else { return false }
+        return now.timeIntervalSince(moment.date) < Self.eventUndoWindow
+    }
 
     /// The item right above this one in the plan tree: its outgoing `parent` link. A handoff it is only a task of
     /// is among the ancestors but is no parent.
@@ -355,12 +365,13 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
     }
 
     public init(item: Item, members: [WorkRowValue]? = nil, refs: [Ref] = [], pointers: [Pointer] = [], log: [Event] = [],
-                ancestors: [WorkRowValue] = [], children: [WorkRowValue] = [], rollup: WorkRollupValue? = nil) {
+                ancestors: [WorkRowValue] = [], children: [WorkRowValue] = [], rollup: WorkRollupValue? = nil,
+                eventEnded: String? = nil) {
         self.item = item; self.members = members; self.refs = refs; self.pointers = pointers; self.log = log
-        self.ancestors = ancestors; self.children = children; self.rollup = rollup
+        self.ancestors = ancestors; self.children = children; self.rollup = rollup; self.eventEnded = eventEnded
     }
 
-    private enum CodingKeys: String, CodingKey { case item, members, ancestors, children, rollup, refs, pointers, log }
+    private enum CodingKeys: String, CodingKey { case item, members, ancestors, children, rollup, refs, pointers, log, eventEnded }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         item = try box.decode(Item.self, forKey: .item)
@@ -373,6 +384,7 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             + (relationships?.incoming ?? []).map { Ref(kind: $0.kind, other: $0.from, outgoing: false, byActor: $0.by) }
         pointers = try box.decodeIfPresent([Pointer].self, forKey: .pointers) ?? []
         log = try box.decodeIfPresent([Event].self, forKey: .log) ?? []
+        eventEnded = try box.decodeIfPresent(String.self, forKey: .eventEnded)
     }
 
     private struct References: Decodable {

@@ -21,7 +21,7 @@ import {
     type RefKind,
 } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
-import { EVENT_PROOF } from "@genesiscz/utils/work/triggers/types";
+import { isEventProof } from "@genesiscz/utils/work/triggers/types";
 import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
 
 export { allowedVerbs, VERB_ORDER } from "@app/work/ui/lib/verbs";
@@ -935,7 +935,7 @@ export function proofOf(log: readonly Change[]): ProofView | null {
             const commits = Array.isArray(proof.commits)
                 ? proof.commits.filter((sha): sha is string => typeof sha === "string")
                 : [];
-            const byEvent = change.actor.kind === "connector" && said.startsWith(EVENT_PROOF);
+            const byEvent = isEventProof(change.actor.kind, said);
             return { text: said, commits, ts: change.ts, actor: actorLabel(change.actor), state: to, byEvent };
         }
     }

@@ -282,6 +282,8 @@ final class WidgetPolishShotsTests: XCTestCase {
         XCTAssertEqual(try model(panelBackground: nil).panelTheme, .graphite, "an older snapshot reads as dark")
         XCTAssertEqual(try model(panelBackground: "dark").panelTheme, .graphite)
         XCTAssertEqual(try model(panelBackground: "glass").panelTheme, .glass)
+        XCTAssertEqual(try model(panelBackground: "ember").panelTheme, .ember)
+        XCTAssertFalse(NativeSettingsTheme.allCases.contains(.ember), "Ember is the widget's own choice")
         let themed = try model(panelBackground: "theme")
         XCTAssertEqual(themed.panelTheme, themed.appearance.theme)
         defer { themed.stop() }
