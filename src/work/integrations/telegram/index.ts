@@ -10,7 +10,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Blocked, Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
-import { type ChatReader, chatFindings, chatPage, PRIVATE_CHAT_TASK } from "../chats";
+import { type ChatReader, chatFindings, chatPage, PRIVATE_CHAT_TASK, scopedChats } from "../chats";
 
 const SIGN_IN = toolCommand("telegram", "login");
 /** A run reads several pages, and one sync of a chat serves them all. */
@@ -20,7 +20,8 @@ export interface TelegramDeps {
     /** False: the tool has no saved session. */
     signedIn(): Promise<boolean>;
     open(): Promise<ChatReader | "none" | "old">;
-    sync(chatIds: readonly string[]): Promise<"synced" | "signed-out">;
+    /** Downloads what is missing of these chats from the day on. */
+    sync(chatIds: readonly string[], from: Date): Promise<"synced" | "signed-out">;
 }
 
 /** The Telegram library loads on the first read only: every `tools work` command imports this file. */
@@ -37,7 +38,7 @@ const live: TelegramDeps = {
         const me = (await new TelegramToolConfig().load())?.me;
         return openTelegram(me ? { me } : {});
     },
-    sync: async (chatIds) => (await import("./reader")).syncTelegram(chatIds),
+    sync: async (chatIds, from) => (await import("./reader")).syncTelegram(chatIds, from),
 };
 
 const signedOut: Blocked = {
@@ -52,11 +53,13 @@ export function telegramIntegration(deps: Partial<TelegramDeps> = {}): Integrati
     const synced = new Map<string, number>();
 
     /** Syncs the named chats that the history holds; what stops the read, or null. */
-    const refresh = async (chats: ChatReader, named: ReadonlySet<string>): Promise<Blocked | null> => {
+    const refresh = async (
+        chats: ChatReader,
+        { named, bound, from }: { named: ReadonlySet<string>; bound: ReadonlyMap<string, string>; from: Date }
+    ): Promise<Blocked | null> => {
         const now = Date.now();
-        const ids = chats
-            .chats(named)
-            .filter(({ id, name }) => named.has(name) && now - (synced.get(id) ?? 0) >= SYNC_KEPT_MS)
+        const ids = scopedChats(chats, named, bound)
+            .answers.filter(({ id }) => now - (synced.get(id) ?? 0) >= SYNC_KEPT_MS)
             .map(({ id }) => id);
 
         if (ids.length === 0) {
@@ -64,7 +67,7 @@ export function telegramIntegration(deps: Partial<TelegramDeps> = {}): Integrati
         }
 
         try {
-            if ((await sync(ids)) === "signed-out") {
+            if ((await sync(ids, from)) === "signed-out") {
                 return signedOut;
             }
         } catch (error) {
@@ -100,7 +103,7 @@ export function telegramIntegration(deps: Partial<TelegramDeps> = {}): Integrati
                 does: "reads the chats that you named, writes a title for each task in words of its own",
                 task: PRIVATE_CHAT_TASK,
             },
-            async read({ cursor, from, named, limit, model }) {
+            async read({ cursor, from, named, bound, limit, model }) {
                 if (!(await signedIn())) {
                     return signedOut;
                 }
@@ -125,7 +128,7 @@ export function telegramIntegration(deps: Partial<TelegramDeps> = {}): Integrati
                 try {
                     // A run that only looks, and one with no model, must not go to Telegram.
                     if (model === "reads") {
-                        const blocked = await refresh(chats, named);
+                        const blocked = await refresh(chats, { named, bound, from });
 
                         if (blocked !== null) {
                             return blocked;
@@ -142,7 +145,7 @@ export function telegramIntegration(deps: Partial<TelegramDeps> = {}): Integrati
                         chats = again;
                     }
 
-                    return chatPage(chats, { cursor, from, named, limit, personal: true, model });
+                    return chatPage(chats, { cursor, from, named, bound, limit, personal: true, model });
                 } finally {
                     chats.close();
                 }

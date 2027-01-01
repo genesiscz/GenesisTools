@@ -40,6 +40,15 @@ export interface ChatLine<C extends ChatPlace = ChatPlace> {
     at: string;
 }
 
+/** The chats a reader lists also when they are silent: by the name the owner gave, or by the id that has it. */
+export interface ChatKeep {
+    names: ReadonlySet<string>;
+    ids: ReadonlySet<string>;
+}
+
+export const isKept = (keep: ChatKeep | undefined, { id, name }: Pick<ChatPlace, "id" | "name">) =>
+    keep !== undefined && (keep.ids.has(id) || keep.names.has(name));
+
 export interface ChatReader<C extends ChatPlace = ChatPlace> {
     /** The name of the owner. */
     me: string | null;
@@ -49,8 +58,8 @@ export interface ChatReader<C extends ChatPlace = ChatPlace> {
      * row is no position. Absent: the rows of this copy are never given twice.
      */
     markAt?(row: number): string | null;
-    /** The chats somebody wrote in lately. A copy that is synced per chat keeps the ones in `keep` too. No message is opened. */
-    chats(keep?: ReadonlySet<string>): C[];
+    /** The chats somebody wrote in lately, and the ones in `keep` also when they are silent. No message is opened. */
+    chats(keep?: ChatKeep): C[];
     /** In the order of the rows. `opens` false: the text stays closed and each line has null. */
     lines(ask: { chats: readonly C[]; row: number; from: Date; limit: number; opens: boolean }): ChatLine<C>[];
     beside(line: ChatLine<C>, side: "before" | "after", limit: number): ChatLine<C>[];
@@ -68,13 +77,15 @@ export type ChatRaw<C extends ChatPlace = ChatPlace> = ChatLine<C> & {
     after?: string;
 };
 
+const hashOf = (id: string) => new Bun.CryptoHasher("sha256").update(id).digest("hex");
+const marked = (name: string, hash: string, length: number) => `${name || "A chat"} (${hash.slice(0, length)})`;
+
 /**
- * Two chats with one name would let a yes for the one open the other, so both then carry a mark of their id, and a chat
- * that was named without it is not read until the owner names it again. No two of these are equal, also when a chat is
- * called what another one got with its mark.
+ * Two chats with one name would let a yes for the one open the other, so both then carry a mark of their id. No two of
+ * these are equal, also when a chat is called what another one got with its mark.
  */
 export function uniqueNames<T extends { id: string }>(chats: readonly T[], shown: (chat: T) => string): string[] {
-    const hashes = chats.map(({ id }) => new Bun.CryptoHasher("sha256").update(id).digest("hex"));
+    const hashes = chats.map(({ id }) => hashOf(id));
     let names = chats.map((chat) => shown(chat).replace(/\s+/g, " ").trim());
 
     // The mark grows in each further round, so also two ids that share its start come apart.
@@ -90,9 +101,62 @@ export function uniqueNames<T extends { id: string }>(chats: readonly T[], shown
         }
 
         names = names.map((name, index) =>
-            name !== "" && times.get(name) === 1 ? name : `${name || "A chat"} (${hashes[index]?.slice(0, length)})`
+            name !== "" && times.get(name) === 1 ? name : marked(name, hashes[index] ?? "", length)
         );
     }
+}
+
+/**
+ * The chats of a reader under the names the owner gave. A name belongs to the chat that had it at the first read after he
+ * gave it (`bound`, by name): that chat answers to it whatever it is called now, and another chat of that name never
+ * does, also when the first one is gone.
+ */
+export function scopedChats<C extends ChatPlace>(
+    chats: ChatReader<C>,
+    named: ReadonlySet<string>,
+    bound: ReadonlyMap<string, string>
+): {
+    all: C[];
+    /** The chats that a name of `named` opens. */
+    answers: C[];
+    /** The names that got their chat in this read, with its id. */
+    learnt: Map<string, string>;
+    /** The names whose chat is not there any more. */
+    gone: string[];
+} {
+    const held = [...bound].filter(([name]) => named.has(name));
+    const saved = new Map(held.map(([name, id]) => [id, name]));
+    const listed = chats.chats({ names: named, ids: new Set(saved.keys()) });
+    const taken = new Set([...bound.keys(), ...listed.map(({ name }) => name)]);
+    const all = listed.map((chat) => {
+        const own = saved.get(chat.id);
+
+        if (own !== undefined) {
+            return { ...chat, name: own };
+        }
+
+        if (!bound.has(chat.name)) {
+            return chat;
+        }
+
+        const hash = hashOf(chat.id);
+        let length = 6;
+
+        while (length < hash.length && taken.has(marked(chat.name, hash, length))) {
+            length += 6;
+        }
+
+        return { ...chat, name: marked(chat.name, hash, length) };
+    });
+    const answers = all.filter(({ name }) => named.has(name));
+    const there = new Set(listed.map(({ id }) => id));
+
+    return {
+        all,
+        answers,
+        learnt: new Map(answers.filter(({ name }) => !bound.has(name)).map(({ name, id }) => [name, id])),
+        gone: held.filter(([, id]) => !there.has(id)).map(([name]) => name),
+    };
 }
 
 const clip = (text: string) => (text.length <= TEXT_MAX ? text : `${text.slice(0, TEXT_MAX - 1)}…`);
@@ -203,6 +267,8 @@ export function chatPage<C extends ChatPlace>(
         cursor: ChatCursor | null;
         from: Date;
         named: ReadonlySet<string>;
+        /** As `scopedChats` has it. */
+        bound: ReadonlyMap<string, string>;
         limit: number;
         personal: boolean;
         model: ReadContext<unknown, unknown>["model"];
@@ -210,24 +276,22 @@ export function chatPage<C extends ChatPlace>(
         toMeOnly?: boolean;
     }
 ): ReadPage<ChatCursor, ChatRaw<C> | null> {
-    const { cursor, from, named, limit, personal, model, toMeOnly = false } = ask;
+    const { cursor, from, named, bound, limit, personal, model, toMeOnly = false } = ask;
     const markAt = (row: number) => chats.markAt?.(row) ?? null;
     const position = (row: number): ChatCursor => {
         const mark = markAt(row);
         return mark === null ? { row } : { row, mark };
     };
-    // A copy that was made anew counts its rows from the start again. A row that now holds another message says the same.
-    const other = (saved: ChatCursor) => {
-        const now = markAt(saved.row);
-        return saved.mark !== undefined && now !== null && now !== saved.mark;
-    };
+    // A copy that was made anew counts its rows from the start again. A row that holds another message, or none, says
+    // so. A deleted message says it too, and then what is filed already makes nothing.
+    const other = (saved: ChatCursor) => saved.mark !== undefined && markAt(saved.row) !== saved.mark;
     const row = cursor !== null && cursor.row <= chats.lastRow && !other(cursor) ? cursor.row : 0;
-    const all = chats.chats(named);
+    const { all, answers, learnt, gone } = scopedChats(chats, named, bound);
     const offered: Thing<ChatCursor, null>[] = all
         .filter(({ name }) => !named.has(name))
         .map(({ id, name }) => ({ id, after: position(row), scope: name, at: from.toISOString(), raw: null }));
     const opens = !personal || model === "reads";
-    const lines = chats.lines({ chats: all.filter(({ name }) => named.has(name)), row, from, limit, opens });
+    const lines = chats.lines({ chats: answers, row, from, limit, opens });
     const read = withContext(chats, lines, toMeOnly).map((raw) => ({
         id: `${raw.chat.id}/${raw.id}`,
         after: position(raw.row),
@@ -245,5 +309,7 @@ export function chatPage<C extends ChatPlace>(
         unreadable: [],
         end: waits ? null : position(more ? last : Math.max(last, chats.lastRow)),
         more,
+        bound: learnt,
+        gone,
     };
 }

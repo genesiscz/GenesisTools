@@ -33,6 +33,11 @@ export interface ReadContext<S, C> {
     from: Date;
     /** The scopes that the owner named. A source opens the content of a thing only when its scope is one of them. */
     named: ReadonlySet<string>;
+    /**
+     * For a source whose names are no identities (a chat): the id that each named scope had at its first read, by name.
+     * Empty for a source that names its places by a path.
+     */
+    bound: ReadonlyMap<string, string>;
     /** not-asked: one would read, but this run only looks. A personal source opens the text of a thing for "reads" alone. */
     model: "reads" | "not-asked" | "none";
     /** What became of the items of earlier things, by the thing's own id: the newest `OUTCOMES_KEPT` of them. */
@@ -72,6 +77,10 @@ export interface ReadPage<C, Raw> {
     /** After everything the source looked at, also what it left out. null when there was nothing. */
     end: C | null;
     more: boolean;
+    /** The named scopes that got their id in this read, as `ReadContext.bound` has them. */
+    bound?: ReadonlyMap<string, string>;
+    /** The named scopes whose place is not there any more. */
+    gone?: readonly string[];
 }
 export type ReadResult<C, Raw> = ReadPage<C, Raw> | Blocked;
 
@@ -233,6 +242,8 @@ export interface Page {
     stopped: JudgeStopped | null;
     /** What the model said to this page: an answer that reads, one that does not, or none (not asked, or no answer). */
     answer: "read" | "unreadable" | null;
+    /** As `ReadPage.bound` has it: the engine keeps them. */
+    bound?: ReadonlyMap<string, string>;
 }
 
 /** What one run has seen, over all its pages: each thing, and each reason for a fact, counts once. */
@@ -254,6 +265,8 @@ export interface PageInput {
     signal: AbortSignal;
     tally: RunTally;
     outcomes: ReadonlyMap<string, Outcome>;
+    /** As `ReadContext.bound` has it; absent for none. */
+    bound?: ReadonlyMap<string, string>;
     /** Absent: no model reads this integration. not-asked: one would, but a look spends nothing, so its lines are counted. */
     judge?: JudgeLines | "not-asked";
     /** These lines got no readable answer in several runs, so this run counts them and goes on. */

@@ -207,6 +207,14 @@ export async function runIntake(
     const looks = dryRun || onlyNames;
     const previewed = new Set<string>();
     const keysOf = ({ origin, formerly }: IntakeEntry) => [origin.key, ...formerly];
+    // A name that left the settings is forgotten, also by a run that reads nothing.
+    const bound = new Map(Object.entries(row.bound).filter(([name]) => Object.hasOwn(config.scopes, name)));
+    const keepBound = () => store.bind(id, { owner, now: now() }, bound);
+
+    if (!dryRun && bound.size < Object.keys(row.bound).length) {
+        keepBound();
+    }
+
     const most = reader.by === "off" || looks || options.rest ? options.pages : Math.min(options.pages, JUDGED_PAGES);
     const pages = onlyNames && !dryRun && !options.force ? 0 : most;
     const tally: RunTally = { read: 0, counts: report.counts, unnamed: new Set(), seen: new Set() };
@@ -256,6 +264,7 @@ export async function runIntake(
                     tally,
                     // Asked for each page: the page before could have filed the same thing.
                     outcomes: store.outcomes(id),
+                    bound,
                     giveUp: unreadable >= GIVE_UP_AFTER,
                     ...(judge ? { judge } : {}),
                 },
@@ -273,6 +282,15 @@ export async function runIntake(
                 answered = true;
                 // Lines that were passed over end the count, so the next lines get as many tries.
                 unreadable = page.answer === "read" || page.stopped === null ? 0 : unreadable + 1;
+            }
+
+            for (const [name, placeId] of page.bound ?? []) {
+                bound.set(name, placeId);
+            }
+
+            // Kept before the items: a page that fails to file was read under these ids all the same.
+            if (!looks && page.bound?.size) {
+                keepBound();
             }
 
             if (looks) {

@@ -1,12 +1,16 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { ConversationSyncService } from "@app/telegram/lib/ConversationSyncService";
 import { TelegramHistoryStore } from "@app/telegram/lib/TelegramHistoryStore";
+import { TGClient } from "@app/telegram/lib/TGClient";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import type { JudgeLine, JudgeLines } from "@genesiscz/utils/work/integrations/judge";
 import { aiSchema, type IntegrationConfig } from "@genesiscz/utils/work/integrations/shapes";
 import type { RunTally } from "@genesiscz/utils/work/integrations/types";
+import bigInt from "big-integer";
+import { Api } from "telegram";
 import { type TelegramDeps, telegramIntegration } from "./index";
-import { openTelegram } from "./reader";
+import { openTelegram, syncChats } from "./reader";
 
 const NOW = new Date("2026-12-31T12:00:00.000Z");
 const EVA = "1001";
@@ -18,6 +22,7 @@ const day = (n: number, minute = 0) => Date.UTC(2026, 11, n, 9, minute) / 1000;
 let path: string;
 let asked: JudgeLine[][];
 let syncs: string[][];
+let syncedFrom: Date[];
 let history: TelegramHistoryStore;
 let nextId = 0;
 
@@ -70,7 +75,8 @@ const config = (scopes: string[]): IntegrationConfig => {
 const deps = (): TelegramDeps => ({
     signedIn: async () => true,
     open: async () => openTelegram({ now: NOW, path, me: { firstName: "Jan", username: "jan_invented" } }),
-    sync: async (ids) => {
+    sync: async (ids, from) => {
+        syncedFrom.push(from);
         syncs.push([...ids]);
         return "synced";
     },
@@ -82,6 +88,7 @@ async function read(
         with: own = {} as Partial<TelegramDeps>,
         cursor = null as unknown,
         model = judge as JudgeLines | "not-asked" | null,
+        bound = new Map<string, string>(),
     } = {}
 ) {
     const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
@@ -96,6 +103,7 @@ async function read(
             signal: AbortSignal.timeout(5000),
             tally,
             outcomes: new Map(),
+            bound,
             ...(model ? { judge: model } : {}),
         },
         () => true
@@ -117,6 +125,7 @@ beforeEach(() => {
     path = join(makeTempDir("telegram-source"), "history.db");
     asked = [];
     syncs = [];
+    syncedFrom = [];
     nextId = 0;
     history = new TelegramHistoryStore();
     history.open(path);
@@ -138,6 +147,8 @@ describe("a named chat", () => {
         const { entries, tally } = await page(config(["Eva Invented", "Invented club"]));
 
         expect(syncs).toEqual([[CLUB, EVA]]);
+        // From the first day of the scopes, as the read itself.
+        expect(syncedFrom).toEqual([new Date(2026, 11, 17)]);
         expect(asked.flat().map(({ text }) => text)).toEqual([
             "Eva Invented to the owner Jan: bring the keys, please",
             "the owner Jan to Eva Invented: yes, please remind me",
@@ -159,6 +170,20 @@ describe("a named chat", () => {
 
         expect(syncs).toEqual([[quiet]]);
         expect([...tally.unnamed]).not.toContain("Ota Invented");
+
+        // Renamed since: the id keeps it in the list.
+        history.upsertChat({ chat_id: quiet, chat_type: "user", title: "Ota Renamed", username: null });
+        await page(config(["Ota Invented"]), { bound: new Map([["Ota Invented", quiet]]) });
+        expect(syncs).toEqual([[quiet], [quiet]]);
+    });
+
+    test("a chat keeps the name it had, when another one takes the same name", async () => {
+        history.upsertChat({ chat_id: TWIN, chat_type: "user", title: "Eva Invented", username: null });
+        const { entries, tally } = await page(config(["Eva Invented"]), { bound: new Map([["Eva Invented", EVA]]) });
+
+        expect(syncs).toEqual([[EVA]]);
+        expect(entries).toHaveLength(2);
+        expect([...tally.unnamed].filter((name) => name.startsWith("Eva Invented ("))).toHaveLength(1);
     });
 
     test("two chats with one name need the name with its end", async () => {
@@ -201,6 +226,56 @@ describe("a named chat", () => {
         expect(first.entries).toHaveLength(2);
         expect(again.entries).toHaveLength(2);
     });
+});
+
+/** Yields invented messages as Telegram does: the newest first, below `offsetDate` and `maxId`. */
+class ScriptedClient extends TGClient {
+    yielded = 0;
+
+    constructor(private readonly messages: Api.Message[]) {
+        super(1, "0".repeat(32));
+    }
+
+    override async *getMessages(
+        _chat: string,
+        { offsetDate, maxId, limit }: { offsetDate?: number; maxId?: number; limit?: number } = {}
+    ): AsyncGenerator<Api.Message> {
+        const found = this.messages
+            .filter((one) => (!offsetDate || one.date < offsetDate) && (!maxId || one.id < maxId))
+            .slice(0, limit);
+
+        for (const message of found) {
+            this.yielded++;
+            yield message;
+        }
+    }
+}
+
+test("a sync downloads so many messages in one run, and the next ones go on where it stopped", async () => {
+    const chat = "1005";
+    const message = (id: number, date: number) =>
+        new Api.Message({ id, peerId: new Api.PeerUser({ userId: bigInt(chat) }), date, message: `invented ${id}` });
+    // The first one is from before the first day.
+    const dates = [day(10), day(18, 1), day(18, 2), day(18, 3), day(18, 4), day(18, 5)];
+    const client = new ScriptedClient(dates.map((date, n) => message(n + 1, date)).reverse());
+    const service = new ConversationSyncService(client, history);
+    const run = async () => {
+        client.yielded = 0;
+        await syncChats({
+            service,
+            store: history,
+            chatIds: [chat],
+            from: new Date(day(17) * 1000),
+            until: NOW,
+            limit: 2,
+        });
+        return history.queryMessages(chat, {}).map(({ id }) => id);
+    };
+
+    expect(await run()).toHaveLength(2);
+    expect(client.yielded).toBe(2);
+    expect(await run()).toHaveLength(4);
+    expect((await run()).toSorted()).toEqual([2, 3, 4, 5, 6]);
 });
 
 test("no session and no history are said, each with the command that repairs it", async () => {

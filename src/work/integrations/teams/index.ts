@@ -4,6 +4,7 @@
  * this Mac; nothing is sent to Teams, and a reply in the chat ends no item, because "I will look" is a reply too.
  */
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { refuseHostEffectInTest } from "@genesiscz/utils/test-process";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
@@ -29,6 +30,7 @@ const openHere = async () => (await import("./reader")).openTeams();
 
 /** Only a copy that somebody made once is kept up to date: the first sync installs a Python package. */
 async function syncHere(): Promise<void> {
+    refuseHostEffectInTest("the Teams app of this Mac", "Give teamsIntegration a refresh of your own in tests.");
     const { existsSync } = await import("node:fs");
     const { cacheDbPath } = await import("@app/ms-teams/lib/paths");
 
@@ -54,7 +56,7 @@ export function teamsIntegration(
             cursor: z.strictObject({ row: z.number().int().nonnegative() }),
             ai: { by: "account", does: "finds your tasks in the chats that you named", task: CHAT_TASK },
             refresh,
-            async read({ settings, cursor, from, named, limit, model }) {
+            async read({ settings, cursor, from, named, bound, limit, model }) {
                 const teams = await open();
 
                 if (teams === null) {
@@ -68,7 +70,7 @@ export function teamsIntegration(
 
                 try {
                     const toMeOnly = settings.lines === "to-me";
-                    return chatPage(teams, { cursor, from, named, limit, personal: false, model, toMeOnly });
+                    return chatPage(teams, { cursor, from, named, bound, limit, personal: false, model, toMeOnly });
                 } finally {
                     teams.close();
                 }

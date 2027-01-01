@@ -5,7 +5,7 @@ import { isOneToOneId, TeamsCache } from "@app/ms-teams/lib/store";
 import type { ConversationRow, MessageRow } from "@app/ms-teams/lib/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
-import { uniqueNames } from "../chats";
+import { type ChatKeep, isKept, uniqueNames } from "../chats";
 
 /** A chat is offered by its name while somebody wrote in it so lately. */
 const OFFERED_DAYS = 60;
@@ -38,8 +38,8 @@ export interface TeamsReader {
     /** The name of the owner in Teams. */
     me: string | null;
     lastRow: number;
-    /** The chats somebody wrote in lately. No message of them is opened. */
-    chats(): TeamsChat[];
+    /** The chats somebody wrote in lately, and the ones in `keep`. No message of them is opened. */
+    chats(keep?: ChatKeep): TeamsChat[];
     lines(ask: { chats: readonly TeamsChat[]; row: number; from: Date; limit: number }): TeamsLine[];
     beside(line: TeamsLine, side: "before" | "after", limit: number): TeamsLine[];
     close(): void;
@@ -91,7 +91,7 @@ export async function openTeams(now = new Date(), path = cacheDbPath()): Promise
     return {
         me: cache.listPeople().find((person) => person.mri === mri)?.displayName ?? null,
         lastRow: cache.lastRow(),
-        chats: () => known.filter(({ id }) => lately.has(id)),
+        chats: (keep) => known.filter((chat) => lately.has(chat.id) || isKept(keep, chat)),
         lines({ chats, row, from, limit }) {
             const byId = new Map(chats.map((chat) => [chat.id, chat]));
             return cache.messagesAfter({ conversationIds: [...byId.keys()], row, from, limit }).flatMap((found) => {
@@ -99,9 +99,9 @@ export async function openTeams(now = new Date(), path = cacheDbPath()): Promise
                 return chat === undefined ? [] : [lineOf(chat, found.message, found.row)];
             });
         },
-        beside: ({ chat, at }, side, limit) =>
+        beside: ({ chat, id }, side, limit) =>
             cache
-                .messagesBeside({ conversationId: chat.id, time: Date.parse(at), side, limit })
+                .messagesBeside({ conversationId: chat.id, id, side, limit })
                 .map((message) => lineOf(chat, message, 0)),
         close: () => cache.close(),
     };

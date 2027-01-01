@@ -34,7 +34,7 @@ export function imessageIntegration(open: () => Promise<ChatReader> = openHere):
                 does: "reads the chats that you named, writes a title for each task in words of its own",
                 task: PRIVATE_CHAT_TASK,
             },
-            async read({ cursor, from, named, limit, model }) {
+            async read({ cursor, from, named, bound, limit, model }) {
                 let messages: ChatReader;
 
                 try {
@@ -57,7 +57,7 @@ export function imessageIntegration(open: () => Promise<ChatReader> = openHere):
                 }
 
                 try {
-                    return chatPage(messages, { cursor, from, named, limit, personal: true, model });
+                    return chatPage(messages, { cursor, from, named, bound, limit, personal: true, model });
                 } finally {
                     messages.close();
                 }

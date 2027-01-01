@@ -168,6 +168,7 @@ export const triggersUninstallFormatter = defineFormatter<{ task: string; instal
 /** What an integration left out, in words. A reason with no words here prints as its code. */
 const LEFT_OUT: Readonly<Record<string, string>> = {
     "scope-not-named": "in a place that nobody named",
+    "named-gone": "for a name that you gave whose chat is not there any more",
     "before-first-day": "from before the first day",
     "another-person": "for another person",
     "unknown-person": "with no named person",

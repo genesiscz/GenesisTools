@@ -4,8 +4,10 @@
  */
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
+import type { ConversationSyncService } from "@app/telegram/lib/ConversationSyncService";
+import type { TelegramHistoryStore } from "@app/telegram/lib/TelegramHistoryStore";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
-import { type ChatLine, type ChatPlace, type ChatReader, uniqueNames } from "../chats";
+import { type ChatKeep, type ChatLine, type ChatPlace, type ChatReader, isKept, uniqueNames } from "../chats";
 
 const OFFERED_DAYS = 60;
 const DAY_MS = 86_400_000;
@@ -60,7 +62,7 @@ export function openTelegram(
     const peerName = db.query<{ name: string }, [string]>("SELECT display_name AS name FROM peers WHERE peer_key = ?");
 
     // Names are made unique over every chat, so a name does not change when a namesake falls silent.
-    const chats = (keep?: ReadonlySet<string>): ChatPlace[] => {
+    const chats = (keep?: ChatKeep): ChatPlace[] => {
         const since = Math.floor((now.getTime() - OFFERED_DAYS * DAY_MS) / 1000);
         const found = db
             .query<ChatRow, []>(
@@ -78,8 +80,9 @@ export function openTelegram(
             const name = names[index] ?? id;
             // The id of a group and of a channel is negative.
             const direct = type === null ? !id.startsWith("-") : type === "user";
+            const chat = { id, name, direct, people: null };
             // A named chat stays also when it is silent here, because only a sync of it can say otherwise.
-            return last >= since || keep?.has(name) ? [{ id, name, direct, people: null }] : [];
+            return last >= since || isKept(keep, chat) ? [chat] : [];
         });
     };
 
@@ -149,20 +152,42 @@ export function openTelegram(
 
 /** How long one sync may take; the local history still reads after it. */
 const SYNC_DEADLINE_MS = 90_000;
+/** So many messages of one chat one run downloads at most. */
+const SYNC_MESSAGES = 500;
+
+/**
+ * Downloads what is missing of each chat from the day on, the newest first. What the limit or the deadline leaves out
+ * stays a gap in the history, and the next run goes on there.
+ */
+export async function syncChats(ask: {
+    service: ConversationSyncService;
+    store: TelegramHistoryStore;
+    chatIds: readonly string[];
+    from: Date;
+    until?: Date;
+    limit?: number;
+}): Promise<void> {
+    const { service, store, chatIds, from, until = new Date(), limit = SYNC_MESSAGES } = ask;
+    const { inputPeerFromRow } = await import("@app/telegram/lib/peers");
+
+    for (const id of chatIds) {
+        const row = store.getPeerByKey(id);
+        const peer = row ? inputPeerFromRow(row) : null;
+        await service.syncRange(id, from, until, { limit, ...(peer ? { peer } : {}) });
+    }
+}
 
 /** Brings these chats up to date with the sync of `tools telegram`. "signed-out": the saved session no longer works. */
-export async function syncTelegram(chatIds: readonly string[]): Promise<"synced" | "signed-out"> {
+export async function syncTelegram(chatIds: readonly string[], from: Date): Promise<"synced" | "signed-out"> {
     const [{ openClient, disconnectWithDeadline, TelegramSessionError }, { TelegramToolConfig }] = await Promise.all([
         import("@app/telegram/lib/session"),
         import("@app/telegram/lib/TelegramToolConfig"),
     ]);
-    const [{ ConversationSyncService }, { TelegramHistoryStore }, { inputPeerFromRow }, { withTimeout }] =
-        await Promise.all([
-            import("@app/telegram/lib/ConversationSyncService"),
-            import("@app/telegram/lib/TelegramHistoryStore"),
-            import("@app/telegram/lib/peers"),
-            import("@genesiscz/utils/async"),
-        ]);
+    const [{ ConversationSyncService }, { TelegramHistoryStore }, { withTimeout }] = await Promise.all([
+        import("@app/telegram/lib/ConversationSyncService"),
+        import("@app/telegram/lib/TelegramHistoryStore"),
+        import("@genesiscz/utils/async"),
+    ]);
     const config = new TelegramToolConfig();
     await config.load();
     let client: Awaited<ReturnType<typeof openClient>>;
@@ -182,14 +207,11 @@ export async function syncTelegram(chatIds: readonly string[]): Promise<"synced"
     try {
         store.open();
         const service = new ConversationSyncService(client, store);
-        const all = async () => {
-            for (const id of chatIds) {
-                const row = store.getPeerByKey(id);
-                const peer = row ? inputPeerFromRow(row) : null;
-                await service.syncLatest(id, peer ? { peer } : {});
-            }
-        };
-        await withTimeout(all(), SYNC_DEADLINE_MS, new Error(`no answer within ${SYNC_DEADLINE_MS / 1000} s`));
+        await withTimeout(
+            syncChats({ service, store, chatIds, from }),
+            SYNC_DEADLINE_MS,
+            new Error(`no answer within ${SYNC_DEADLINE_MS / 1000} s`)
+        );
         return "synced";
     } finally {
         await disconnectWithDeadline(client);

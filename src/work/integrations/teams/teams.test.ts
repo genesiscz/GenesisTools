@@ -103,7 +103,12 @@ const judge: JudgeLines = async (lines) => {
     };
 };
 
-async function page(setup: IntegrationConfig, cursor: unknown = null, limit = 25) {
+async function page(
+    setup: IntegrationConfig,
+    cursor: unknown = null,
+    limit = 25,
+    bound: ReadonlyMap<string, string> = new Map()
+) {
     const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
     const { reads } = teamsIntegration(() => openTeams(NOW, path));
     const signal = AbortSignal.timeout(5000);
@@ -117,6 +122,7 @@ async function page(setup: IntegrationConfig, cursor: unknown = null, limit = 25
         tally,
         judge,
         outcomes: new Map(),
+        bound,
     };
     const got = await reads?.page(input, () => true);
 
@@ -339,6 +345,30 @@ describe("a named chat", () => {
         expect((await page(setup, { row: 9_999 })).entries).toHaveLength(2);
     });
 
+    test("messages of one millisecond stand beside each other", async () => {
+        const said = (id: string) => ({ id, chat: PETRA, from: "8:orgid:petra", text: id, time: day(19) });
+        store([], [said("20"), said("21"), said("22")]);
+        const teams = await openTeams(NOW, path);
+        const chats = teams?.chats() ?? [];
+        const lines = teams?.lines({ chats, row: 0, from: new Date(day(19)), limit: 9 }) ?? [];
+        const anchor = lines.find(({ id }) => id === "21");
+
+        expect(anchor).toBeDefined();
+
+        if (teams && anchor) {
+            expect(teams.beside(anchor, "before", 1).map(({ id }) => id)).toEqual(["20"]);
+            expect(teams.beside(anchor, "after", 1).map(({ id }) => id)).toEqual(["22"]);
+        }
+
+        teams?.close();
+    });
+
+    test("a named chat that is silent for months is not gone", async () => {
+        const { tally } = await page(config(["Old times"]), null, 25, new Map([["Old times", "19:old@thread.v2"]]));
+
+        expect(tally.counts["named-gone"]).toBeUndefined();
+    });
+
     test("a message in a channel has no link, because the copy does not hold the ids for one", async () => {
         store(
             [chat(CHANNEL, "Topic", "General", 9, day(20))],
@@ -347,6 +377,12 @@ describe("a named chat", () => {
         const { entries } = await page(config(["General"]));
         expect(entries.map(({ origin }) => origin.link)).toEqual([null]);
     });
+});
+
+test("the sync of the Teams app of this Mac is refused in a test", async () => {
+    const refresh = teamsIntegration().reads?.refresh?.(AbortSignal.timeout(1000), {});
+
+    await expect(refresh).rejects.toThrow("refused in a test process");
 });
 
 test("no copy on this Mac is said, with the command that makes one", async () => {

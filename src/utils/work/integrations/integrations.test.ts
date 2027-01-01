@@ -779,6 +779,26 @@ describe("through the methods", () => {
         });
     });
 
+    test("a name that leaves the settings loses the id that was kept for it", async () => {
+        const { ask } = agent({ ownerSaid: "read the web notes" });
+        const store = intakeStore(db);
+        const lease = { owner: "run-1", now: NOW };
+        await integrationUse({ ...wish, scopes: { web: "Shop", app: "App" } }, ask);
+        store.take("notes", { ...lease, since: null });
+        store.bind(
+            "notes",
+            lease,
+            new Map([
+                ["web", "1"],
+                ["app", "2"],
+            ])
+        );
+
+        await integrationUse(wish, ask);
+
+        expect(store.peek("notes").bound).toEqual({ web: "1" });
+    });
+
     test("the owner chooses who reads; one that costs money is refused without the word, and null goes back", async () => {
         const { ask, path } = agent({ ownerSaid: "let the small model read them" });
         const letter = { integration: "letters", project: "Home" };

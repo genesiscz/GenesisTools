@@ -380,6 +380,10 @@ export async function integrationUse(
             return failReply(verb, [outcome.refused]);
         }
 
+        if (!dryRun) {
+            intakeStore(ctx.db).unbind(id, Object.keys(outcome.changed.scopes));
+        }
+
         const row = rowOf(integration, { config: outcome.changed, problem: null }, ctx);
         const notes = [
             ...taskNote(row.enabled, await port.scheduled()),
