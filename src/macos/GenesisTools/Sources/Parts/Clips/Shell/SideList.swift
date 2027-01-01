@@ -44,6 +44,9 @@ struct SideList: View {
                 } act: { shell.work.asksForAddress = true }
             }
             Spacer(minLength: 12)
+            SideRow(isOn: false, isNarrow: isNarrow, title: VoicesKey.title, tooltip: VoicesKey.tooltip) {
+                Image(systemName: VoicesKey.symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(skin(.second)).frame(width: 21, height: 21)
+            } act: { shell.studio.openVoices() }
             if shell.showsWorkLine { WorkLine(shell: shell, isNarrow: isNarrow) }
         }
         .padding(.horizontal, isNarrow ? 8 : 10)
@@ -96,6 +99,8 @@ private struct SideRow<Sign: View>: View {
     var count: Int?
     var isDim = false
     var isLive = false
+    /// Says more than the name; without it only a narrow list has one, which is the name.
+    var tooltip: String?
     @ViewBuilder let sign: Sign
     let act: () -> Void
 
@@ -124,7 +129,7 @@ private struct SideRow<Sign: View>: View {
         }
         .buttonStyle(.plain)
         .onHover { isPointed = $0 }
-        .modifier(TooltipWhen(text: isNarrow ? title : nil))
+        .modifier(TooltipWhen(text: tooltip ?? (isNarrow ? title : nil)))
         .accessibilityLabel([title, count.map { "\($0)" }, isLive ? "live now" : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }

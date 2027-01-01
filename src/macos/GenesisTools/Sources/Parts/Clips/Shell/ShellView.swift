@@ -57,7 +57,11 @@ struct ShellView: View {
             .padding(.top, layout.head)
             .overlay(alignment: .topLeading) {
                 if shell.isListHidden {
-                    IconButton(systemName: "sidebar.left", tooltip: "Show the list (⌃⌘S)") { shell.isListHidden = false }.foregroundStyle(shell.choices.skin(.second)).padding(.leading, 92).padding(.top, 13)
+                    HStack(spacing: 6) {
+                        IconButton(systemName: "sidebar.left", tooltip: "Show the list (⌃⌘S)") { shell.isListHidden = false }
+                        IconButton(systemName: VoicesKey.symbol, tooltip: VoicesKey.tooltip) { shell.studio.openVoices() }
+                    }
+                    .foregroundStyle(shell.choices.skin(.second)).padding(.leading, 92).padding(.top, 13)
                 }
             }
             if let recording = shell.recording, recording.isInFront {

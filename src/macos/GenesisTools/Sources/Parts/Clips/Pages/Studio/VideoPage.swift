@@ -60,7 +60,6 @@ struct VideoPage: View {
         if let id { withAnimation(moves.animation(ClipsMotion.release)) { reader.scrollTo(id) } }
     }
 
-    private var isNarrow: Bool { size.width < 700 }
 
     /// Beside the check of the sentences: what is still to be read, and the two things that Claude can do with them.
     private var claude: some View {
@@ -98,12 +97,13 @@ struct VideoPage: View {
                         Button { model.listen() } label: { Image(systemName: "speaker.wave.2.fill").font(.system(size: 12, weight: .bold)) }
                             .buttonStyle(.clipsKey()).disabled(!model.canListen)
                             .instantTooltip(model.canListen ? "Hear the chosen sentence" : model.rows.isEmpty ? "Write a sentence first" : "Hear it after \"Make the video\"").accessibilityLabel("Hear the chosen sentence")
+                        VoicesKey(model: model)
                     }
                     .fixedSize()
                     Spacer(minLength: 0)
-                    if !model.rows.isEmpty, !isNarrow { money.multilineTextAlignment(.trailing).frame(maxWidth: 290, alignment: .trailing) }
                 }
-                if !model.rows.isEmpty, isNarrow { money }
+                // Under the keys at every width: beside them it was squeezed into a narrow column of five lines.
+                if !model.rows.isEmpty { money }
                 if let line = model.voiceLine { VoiceLinePart(model: model, line: line) }
                 if let extras = studio.extras, !extras.yes { ExtrasPart(model: model, extras: extras) }
                 if !model.rows.isEmpty, model.writing == nil { claude }
