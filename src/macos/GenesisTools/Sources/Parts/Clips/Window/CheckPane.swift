@@ -92,7 +92,6 @@ struct SubmitKey: View {
 struct PublishedDesk: View {
     let model: ClipsWindowModel
     @State private var platform = ""
-    @State private var address = ""
     @Environment(\.clipsSkin) private var skin
 
     private var channels: [ClipsChannel] { model.overview.value?.channels ?? [] }
@@ -133,16 +132,8 @@ struct PublishedDesk: View {
                 }
             }
             .onChange(of: platforms, initial: true) { _, known in if !known.contains(platform) { platform = known[0] } }
-            HStack(spacing: 8) {
-                WrappingField(title: "Link of the post", prompt: "https://…", text: $address)
-                Button("Save", action: save).buttonStyle(.clipsKey()).disabled(platform.isEmpty || URL(string: address)?.host == nil)
-            }
+            PostLinkField(isOff: platform.isEmpty) { model.publish(platform: platform, address: $0) }
         }
-    }
-
-    private func save() {
-        model.publish(platform: platform, address: address.isEmpty ? nil : address)
-        address = ""
     }
 
     private func channelName(_ id: String) -> String { channels.first { $0.id == id }?.name ?? id }

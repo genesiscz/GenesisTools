@@ -93,7 +93,7 @@ func registerLinkedParts() {
     AppParts.register(part: "clips", faces: ["--clips": runClipsWindow, "--clips-scan": runClipsScan])
     #endif
     #if GENESIS_PART_VOICES
-    AppParts.register(part: "voices", faces: ["--voices": runVoicesWindow])
+    AppParts.register(part: "voices", faces: ["--voices": runVoicesWindow, "--speak-file": runSpeakFile])
     #endif
     registerSettingsPlugins()
 }

@@ -140,7 +140,11 @@ const PARTS = [
     },
     {
         id: "voices",
-        faces: [{ flag: "--voices", window: true, reopen: "voices", quit: { name: "Voices", order: 75 } }],
+        // `--speak-file` writes one sentence of a macOS voice with the times of its words, and ends.
+        faces: [
+            { flag: "--voices", window: true, reopen: "voices", quit: { name: "Voices", order: 75 } },
+            { flag: "--speak-file", window: false },
+        ],
         bundleSteps: [],
         staging: true,
         afterPartsList: true,

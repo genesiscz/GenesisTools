@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { cueExample, cueRules, cuesFor } from "@genesiscz/utils/ai/cues/guide";
 import { readCues } from "@genesiscz/utils/ai/cues/read";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
-import { voicesInList } from "@genesiscz/utils/macos/tts";
+import { renderWithWords, voicesInList } from "@genesiscz/utils/macos/tts";
 import { Command } from "commander";
 import { hasNothingToSay, registerSyntaxCommand, tellAboutCues } from "./syntax";
 
@@ -57,6 +58,34 @@ describe("the voices of this Mac", () => {
             "Bad News: en",
             "Majed: ar",
         ]);
+    });
+});
+
+describe("a sentence of a macOS voice with the times of its words", () => {
+    // Stands in for the app: it writes the file it is asked for and prints what the test gives it.
+    const face = (answer: string, code = 0) => [
+        process.execPath,
+        "-e",
+        `await Bun.write(process.argv[process.argv.indexOf("--into") + 1], "sound"); console.log(${SafeJSON.stringify(answer)}); process.exit(${code})`,
+        "--",
+    ];
+    const words = [{ word: "Ahoj,", start: 0, end: 0.55 }];
+
+    it("takes the sound and the words that the app names", async () => {
+        const spoken = await renderWithWords("Ahoj,", {
+            voice: "Zuzana",
+            face: face(SafeJSON.stringify({ seconds: 1, words })),
+        });
+        expect({ words: spoken?.words, audio: spoken?.audio.toString() }).toEqual({ words, audio: "sound" });
+    });
+
+    it("leaves the sentence to say when the app cannot, or when the text holds speech commands", async () => {
+        const good = SafeJSON.stringify({ seconds: 1, words });
+        const ask = (text: string, by: string[] | null) => renderWithWords(text, { voice: "Zuzana", face: by });
+        expect(await ask("Ahoj", face(SafeJSON.stringify({ error: "no voice" }), 1))).toBeNull();
+        expect(await ask("Ahoj", face("not json"))).toBeNull();
+        expect(await ask("Ahoj", null)).toBeNull();
+        expect(await ask("Ahoj [[slnc 300]] ty", face(good))).toBeNull();
     });
 });
 

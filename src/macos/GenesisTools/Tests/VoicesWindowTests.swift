@@ -592,6 +592,23 @@ final class VoicesWindowTests: XCTestCase {
         XCTAssertEqual(window.menu().items.compactMap(\.submenu?.title), ["GenesisTools", "File", "Edit", "Window"])
     }
 
+    func testASentenceOfAMacVoiceNamesItsWords() throws {
+        let names = [("Zuzana", "cs.zuzana"), ("Laura", "sk.laura"), ("Laurent", "fr.laurent")]
+        XCTAssertEqual(SpeakFileRequest.voice(named: "Zuzana", in: names), "cs.zuzana")
+        XCTAssertEqual(SpeakFileRequest.voice(named: "Laura (Slovak (Slovakia))", in: names), "sk.laura", "the name that `say` lists")
+        XCTAssertNil(SpeakFileRequest.voice(named: "Alice", in: names))
+        XCTAssertNotNil(SpeakFileRequest(["--voice", "Zuzana", "--text", "Ahoj", "--into", "/tmp/a.aiff"]))
+        XCTAssertNil(SpeakFileRequest(["--voice", "Zuzana", "--text", "Ahoj"]), "no file")
+        XCTAssertNil(SpeakFileRequest(["--voice", "Zuzana", "--text", "Ahoj", "--into", "/tmp/a.aiff", "--loud"]))
+
+        // Ten samples a second at 100: "Ahoj," speaks for 0.5 s, then a pause, then "ty" to the end.
+        let samples = [Float](repeating: 0.4, count: 50) + [Float](repeating: 0, count: 50) + [Float](repeating: -0.4, count: 30)
+        let words = SpokenSound.words("Ahoj, ty", starts: [(NSRange(location: 6, length: 2), 100), (NSRange(location: 0, length: 5), 0), (NSRange(location: 90, length: 5), 10)], samples: samples, rate: 100)
+        XCTAssertEqual(words.map(\.word), ["Ahoj,", "ty"])
+        XCTAssertEqual(words.map(\.start), [0, 1])
+        XCTAssertEqual(words.map(\.end), [0.55, 1.3], "a word ends with its voice and not with the pause")
+    }
+
     func testTheRequestReadsItsWords() {
         XCTAssertEqual(VoicesRequest(["--voices", "--place", "voice:alice"]).place, .voice("alice"))
         XCTAssertEqual(VoicesRequest(["--voices", "--place", "settings", "--no-activate"]).activates, false)

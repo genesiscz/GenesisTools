@@ -29,6 +29,7 @@ struct PostingPage: View {
             }
             .frame(height: 30)
             .padding(.top, 3)
+            if let row = model.linkless.first { PostLinkBand(model: model, row: row).padding(.top, 18) }
             switch model.face {
             case .accounts: AccountsList(shell: shell).padding(.top, 24)
             case .week:

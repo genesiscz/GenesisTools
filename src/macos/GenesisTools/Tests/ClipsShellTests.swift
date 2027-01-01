@@ -226,6 +226,34 @@ final class ClipsShellTests: ClipsWindowCase {
         XCTAssertNil(shell.work.notice)
     }
 
+    func testAPostThatIsOutIsAskedForItsLinkOnce() async throws {
+        for (text, address) in [(" https://www.tiktok.com/@alice/video/1\n", "https://www.tiktok.com/@alice/video/1"), ("youtu.be/abc", "https://youtu.be/abc"),
+                                ("https://www.tiktok.com/", nil), ("no link", nil), ("file:///tmp/a", nil), ("", nil)] as [(String, String?)] {
+            XCTAssertEqual(PostLink.address(text), address, text)
+        }
+        let backend = LinkBackend(), model = PostingModel(backend: backend)
+        var row: [String: Any] = ["clipId": "a", "channelId": "c", "platform": "tiktok", "state": "needs-person", "group": "you", "title": "", "ai": false, "stopped": false, "acts": ["done"]]
+        row["at"] = "2026-12-28T18:00:00.000Z"
+        let card = try JSONDecoder().decode(ClipsPlan.Card.self, from: JSONSerialization.data(withJSONObject: ["clipId": "a", "at": "2026-12-28T18:00:00.000Z", "group": "you", "usd": 0, "rows": [row]]))
+        model.act(.done, on: card)
+        try await wait { model.linkless.map(\.id) == ["a/tiktok"] }
+        model.act(.done, on: card)
+        try await wait { backend.links.count == 2 }
+        XCTAssertEqual(model.linkless.count, 1, "one post is asked about once")
+        model.give(link: "https://www.tiktok.com/@alice/video/1", to: card.rows[0])
+        try await wait { model.linkless.isEmpty }
+        XCTAssertEqual(backend.links, [nil, nil, "https://www.tiktok.com/@alice/video/1"])
+        model.act(.done, on: card)
+        try await wait { model.linkless.count == 1 }
+        model.give(link: nil, to: card.rows[0])
+        XCTAssertTrue(model.linkless.isEmpty, "not now")
+    }
+
+    private func wait(_ what: String = "the answer", until isTrue: () -> Bool) async throws {
+        for _ in 0..<200 where !isTrue() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(isTrue(), what)
+    }
+
     func testPaperFliesOnlyWhenASiteMadeItPublicWhileWeLooked() throws {
         func plan(_ state: String, _ group: String, clip: String = "a") throws -> ClipsPlan {
             var row: [String: Any] = ["clipId": clip, "channelId": "c", "platform": "tiktok", "state": state, "group": group, "title": "", "ai": false, "stopped": false, "acts": [String]()]
@@ -560,5 +588,21 @@ extension ClipsWindowCase {
         shell.start()
         try await until("Today") { shell.today.value != nil || shell.today.failure != nil }
         return (shell, backend)
+    }
+}
+
+/// A service that knows one thing: which link each finished post got.
+@MainActor
+private final class LinkBackend: ClipsBackend {
+    var onSignal: ((ClipsSignal) -> Void)?
+    var methods: Set<String> = []
+    private(set) var links: [String?] = []
+    func start() {}
+    func run(_ method: String, _ params: [String: ClipsJSON]) async throws {}
+    func call<M: ClipsMethod>(_ method: M.Type, _ params: M.Params) async throws -> M.Result {
+        guard let asked = params as? ClipsAPI.FinishPost.Params else { throw ClipsFailure(sentence: "No service.") }
+        links.append(asked.url)
+        let post: [String: Any] = ["clipId": asked.clipId, "channelId": "c", "platform": asked.platform, "state": "published", "url": asked.url ?? NSNull(), "afterwards": [String]()]
+        return try JSONDecoder().decode(M.Result.self, from: JSONSerialization.data(withJSONObject: ["post": post]))
     }
 }
