@@ -1,8 +1,8 @@
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import type { Scene } from "../conditions";
-import type { Box } from "../facts";
+import type { Box, FactsFile } from "../facts";
 import { clamp, cropOf, type HeadFact, headsIn, type LayoutSpan, middleOf } from "../layout";
-import { movesBetween } from "../motion";
+import { median, movesBetween } from "../motion";
 import { captionsTaken } from "./acting-captions";
 import { cameraBand } from "./band-zoom";
 
@@ -11,6 +11,34 @@ type LayerKey = NonNullable<Extract<EditOp, { op: "layerAdd" }>["track"]>[number
 export interface Region {
     y: number;
     height: number;
+}
+
+/** With the face in less of a stretch than this, a picture that goes close to it shows an empty chair. */
+export const LEAST_SEEN = 0.7;
+
+const FEW_PICTURES = 5;
+
+/** The share of the sampled pictures of a stretch that have a face. */
+export function seenShare(facts: FactsFile, fromSec: number, toSec: number): number {
+    const times = [...new Set(headsIn(facts, 0, facts.durationSec).map(({ atSec }) => atSec))];
+    const step = Math.max(
+        0.1,
+        median(
+            times
+                .slice(1)
+                .map((time, index) => time - times[index])
+                .concat(Infinity)
+        )
+    );
+
+    // A face seen in a handful of pictures of the whole clip says nothing about when it is away.
+    if (times.length < FEW_PICTURES) {
+        return 1;
+    }
+
+    const expected = Math.max(1, Math.round((toSec - fromSec) / step));
+    const seen = times.filter((time) => time >= fromSec - 0.001 && time < toSec - 0.001).length;
+    return Math.min(1, seen / expected);
 }
 
 /** A menu, a page or a game on pause: 0 to 1 of 255 points change. */
@@ -39,8 +67,19 @@ export function regionFor(span: LayoutSpan | undefined, isWaiting: boolean, face
         return { y: 0, height: 1 };
     }
 
+    if (!isWaiting) {
+        return canvas;
+    }
+
+    // The close picture covers the camera's whole place: a strip of the camera below it would show his face twice.
     const height = Math.max(HALF, canvas.height);
-    return isWaiting ? { y: canvas.y < 0.3 ? 0 : 1 - height, height } : canvas;
+
+    if (canvas.y < 0.3) {
+        return { y: 0, height: Math.max(height, canvas.y + canvas.height) };
+    }
+
+    const y = Math.min(1 - height, canvas.y);
+    return { y, height: 1 - y };
 }
 
 /** Of two people in one camera the readings of the one whose face it is: a close picture never goes to and fro. */
