@@ -1,3 +1,4 @@
+import GenesisKit
 import SwiftUI
 
 /// A new kind of video, or a change of one. Videos that are there hold their own copy and stay as they are.
@@ -52,8 +53,14 @@ struct KindSheet: View {
             }
             .toggleStyle(.checkbox).font(ClipsFont.read(13.5)).padding(.top, 8)
             Toggle("A service may make pictures for it", isOn: $draft.madePictures).toggleStyle(.checkbox).font(ClipsFont.read(13.5)).padding(.top, 10)
-            Text(verbatim: line).font(ClipsFont.read(13)).foregroundStyle(skin(draft.failure == nil ? .second : .warning)).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading).padding(.top, 12)
+            Group {
+                if let failure = draft.failure {
+                    FailureInline(failure.report("Save the kind of video"), form: .compact, identifier: "clips-kind-failure") { model.save(draft) }
+                } else {
+                    Text(verbatim: draft.problem ?? "").font(ClipsFont.read(13)).foregroundStyle(skin(.second)).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading).padding(.top, 12)
             HStack(spacing: 10) {
                 Spacer(minLength: 0)
                 Button("Not now") { model.sheet = nil }.buttonStyle(.clipsKey(.plain, .panel)).keyboardShortcut(.cancelAction)
@@ -67,10 +74,5 @@ struct KindSheet: View {
         .background(skin(.window))
         .foregroundStyle(skin(.text))
         .onAppear { isTyping = draft.isNew }
-    }
-
-    private var line: String {
-        if let failure = draft.failure { return "\(failure.sentence) \(failure.detail)" }
-        return draft.problem ?? ""
     }
 }

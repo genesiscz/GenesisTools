@@ -98,10 +98,11 @@ extension StudioModel {
             let told = PlainWords.failed(job)
             writerFailure = ClipsFailure(sentence: told.sentence, detail: told.detail ?? "")
         }
-        // Also after a stop: the pages and the facts that it found are kept.
+        // Also after a stop: the pages and the facts that it found are kept, and so are sentences that it saved before the stop.
+        let id = openId
         Task {
             await readVideo()
-            if job.state == .done, kind == .write { wrote(after: now.before) }
+            if kind == .write, openId == id { wrote(after: now.before) }
         }
     }
 }

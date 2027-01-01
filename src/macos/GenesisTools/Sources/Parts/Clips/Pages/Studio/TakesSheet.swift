@@ -1,3 +1,4 @@
+import GenesisKit
 import SwiftUI
 
 /// The made takes of one sentence: the voice to hear, the pictures to see, and the one that the video shows.
@@ -14,7 +15,7 @@ struct TakesSheet: View {
             if let say = model.studio?.video.scenes.first(where: { $0.id == scene })?.say {
                 Text(verbatim: say).font(ClipsFont.read(14)).foregroundStyle(skin(.second)).lineLimit(2)
             }
-            ScrollView(.vertical) {
+            FittedScroll(maxHeight: 400) {
                 VStack(alignment: .leading, spacing: 18) {
                     ForEach(parts, id: \.part) { need in part(need) }
                 }
@@ -26,7 +27,7 @@ struct TakesSheet: View {
             }
         }
         .padding(26)
-        .frame(width: 520, height: 520)
+        .frame(width: 520)
         .background(skin(.window))
         .foregroundStyle(skin(.text))
     }

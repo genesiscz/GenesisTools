@@ -575,6 +575,19 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertNil(model.undoTitle)
     }
 
+    func testAStopAfterTheSentencesWereSavedStillHasItsUndo() async throws {
+        let (model, backend) = try await openStudio()
+        let old = model.rows.map(\.say)
+        model.writeAnew()
+        try await until("the job") { model.writing?.jobId == "job-write" }
+        claudeWrote(backend)
+        model.hear(try job("job-write", "studio.write", "cancelled"))
+        try await until("its step") { model.undoTitle == "Undo What Claude Wrote" }
+        model.undo()
+        await model.settled()
+        XCTAssertEqual(model.rows.map(\.say), old)
+    }
+
     // MARK: Pictures
 
     private func shots(_ backend: StudioFake, _ scene: Int) -> [[String: Any]] { backend.scenes[scene]["shots"] as? [[String: Any]] ?? [] }
@@ -670,6 +683,21 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertEqual(backend.names("studio.yes").first?["fingerprint"] as? String, "f-1")
         XCTAssertEqual(backend.names("studio.yes").first?["only"] as? [String], ["s1"])
         XCTAssertNil(model.sheet)
+    }
+
+    func testAPriceThatComesForOldWordsIsNotOffered() async throws {
+        let (model, backend) = try await openStudio { self.services($0) }
+        backend.made = bill(0.04)
+        model.orderPicture("s1")
+        guard case .make(let order) = model.sheet else { return XCTFail("the sheet is up") }
+        try await until("the services") { order.picture != nil }
+        order.words = "a cloud over a town"
+        backend.beforeAnswer["studio.make"] = { order.words = "a darker cloud over a town" }
+        model.askPrice(of: order)
+        try await until("the answer") { !backend.names("studio.make").isEmpty }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(order.state, .typing, "the sheet shows other words than the price was asked for")
+        XCTAssertTrue(backend.names("studio.yes").isEmpty)
     }
 
     func testAnotherServiceForOnePictureSaysWhatItMeansForTheOthers() async throws {

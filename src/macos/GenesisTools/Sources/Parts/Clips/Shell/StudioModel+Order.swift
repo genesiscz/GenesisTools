@@ -27,18 +27,22 @@ extension StudioModel {
 
     /// Every step that asking for a price made, also when the words were changed and asked for again.
     private func takeBack(_ order: PictureOrder) {
-        guard !order.isOrdered else { return }
-        if let first = order.firstStep {
+        guard !order.isOrdered, let id = order.videoId else { return }
+        if openId == id, let first = order.firstStep {
             order.firstStep = nil
-            while stepCount > first, undoTitle == "Undo \(Self.orderStep)" { undo() }
+            // Undo does nothing while Claude writes, so the loop must not wait for it.
+            while writing?.kind != .write, stepCount > first, undoTitle == "Undo \(Self.orderStep)" { undo() }
         }
-        guard let makers = order.makersBefore, let id = openId else { return }
+        guard let makers = order.makersBefore else { return }
         order.makersBefore = nil
         Task {
             await settled()
-            guard let now = studio, openId == id else { return }
             do {
-                take(try await backend.call(ClipsAPI.StudioSet.self, .init(videoId: id, revision: now.video.revision, change: .init(makers: makers))))
+                // The video of this order can be closed by now, and another one open. Only its own services go back.
+                var revision = openId == id ? studio?.video.revision : nil
+                if revision == nil { revision = try await backend.call(ClipsAPI.StudioGet.self, .init(videoId: id)).video.revision }
+                guard let revision else { return }
+                take(try await backend.call(ClipsAPI.StudioSet.self, .init(videoId: id, revision: revision, change: .init(makers: makers))))
             } catch {
                 tell(.init(ClipsService.failure(error, of: ClipsAPI.StudioSet.name)))
             }
@@ -50,7 +54,10 @@ extension StudioModel {
     /// Puts the words into the shot and asks what it costs. Nothing that costs is sent.
     func askPrice(of order: PictureOrder) {
         guard let id = openId, order.canAsk, !order.isAsking else { return }
+        order.videoId = id
         order.begin()
+        // What the price is asked for. An answer for words, a service or a picture that were changed since is dropped.
+        let asked = order.generation, see = order.see, shot = order.shot
         HubMainBusy.measure("clips.studio.price")
         Task {
             do {
@@ -63,28 +70,32 @@ extension StudioModel {
                     if order.makersBefore == nil { order.makersBefore = order.ownMakers }
                     take(answer)
                 }
-                let see = order.see
+                // Another video opened, or the sheet was closed, while the service was changed.
+                guard openId == id, case .make(let still) = sheet, still === order else { return takeBack(order) }
+                guard order.generation == asked else { return }
                 let count = stepCount
-                change(Self.orderStep) { scenes in scenes.map { $0.id == order.scene ? $0.showing(see, shot: order.shot) : $0 } }
+                change(Self.orderStep) { scenes in scenes.map { $0.id == order.scene ? $0.showing(see, shot: shot) : $0 } }
                 if stepCount > count, order.firstStep == nil { order.firstStep = count }
                 await settled()
                 // The sheet was closed while the words were on their way.
                 guard case .make(let open) = sheet, open === order else { return takeBack(order) }
                 let made = try await backend.call(ClipsAPI.StudioMake.self, .init(videoId: id, only: [order.scene]))
                 wait(for: made.jobs)
-                guard openId == id else { return }
+                guard openId == id else { return takeBack(order) }
                 if let bill = made.bill {
+                    guard order.generation == asked else { return }
                     order.answer(bill)
                 } else {
                     await readVideo()
-                    let part = "\(order.shot)/\(order.isMoving ? "motion" : "picture")"
-                    let needs = studio?.needs.filter { $0.scene == order.scene && $0.part.hasPrefix("\(order.shot)/") } ?? []
+                    guard order.generation == asked else { return }
+                    let part = "\(shot)/\(order.isMoving ? "motion" : "picture")"
+                    let needs = studio?.needs.filter { $0.scene == order.scene && $0.part.hasPrefix("\(shot)/") } ?? []
                     let need = needs.first { $0.part == part } ?? needs.first
                     order.isOrdered = need?.state == "have" || need?.state == "working" || need?.state == "to-make"
                     order.answer(order.isOrdered ? "It costs nothing. It is being made or is there already." : need?.why ?? "The service cannot be asked for this.")
                 }
             } catch {
-                order.answer(ClipsService.failure(error, of: ClipsAPI.StudioMake.name))
+                if order.generation == asked { order.answer(ClipsService.failure(error, of: ClipsAPI.StudioMake.name)) }
             }
         }
     }
@@ -113,7 +124,7 @@ final class PictureOrder {
     let scene: String
     let say: String
     let shots: [String]
-    var shot: String
+    var shot: String { didSet { if oldValue != shot { changed() } } }
     /// The length of a movement: as long as its sentence.
     let seconds: Int
     /// This kind of video takes made pictures.
@@ -122,11 +133,15 @@ final class PictureOrder {
     private let own: ClipsStudio.Series.Makers?
     /// Other sentences with a made picture. Another service makes them again.
     let others: Int
-    var isMoving = false { didSet { if oldValue != isMoving { state = .typing } } }
-    var words = "" { didSet { if oldValue != words { state = .typing } } }
-    var action = "" { didSet { if oldValue != action { state = .typing } } }
-    var pictureChoice: String? { didSet { if oldValue != pictureChoice { state = .typing } } }
-    var motionChoice: String? { didSet { if oldValue != motionChoice { state = .typing } } }
+    var isMoving = false { didSet { if oldValue != isMoving { changed() } } }
+    var words = "" { didSet { if oldValue != words { changed() } } }
+    var action = "" { didSet { if oldValue != action { changed() } } }
+    var pictureChoice: String? { didSet { if oldValue != pictureChoice { changed() } } }
+    var motionChoice: String? { didSet { if oldValue != motionChoice { changed() } } }
+    /// Counts every change of what a price is asked for.
+    @ObservationIgnored private(set) var generation = 0
+    /// The video that the price was asked for; another one can be open by the time it has to be taken back.
+    @ObservationIgnored var videoId: String?
     private(set) var pictures: ClipsWho.Row?
     private(set) var motions: ClipsWho.Row?
     private(set) var servicesFailure: ClipsFailure?
@@ -199,6 +214,11 @@ final class PictureOrder {
     var canAsk: Bool {
         !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (!isMoving || !action.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             && picture != nil && (!isMoving || motion != nil) && mayMake
+    }
+
+    private func changed() {
+        generation += 1
+        state = .typing
     }
 
     var isAsking: Bool { state == .asking }

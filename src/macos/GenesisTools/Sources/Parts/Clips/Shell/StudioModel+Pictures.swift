@@ -60,6 +60,8 @@ extension StudioModel {
         guard let id = openId, !finder.isTaking else { return }
         finder.isTaking = true
         finder.failure = nil
+        // The one that stood at the press: the menu stays live while the picture is on its way.
+        let shot = finder.shot
         HubMainBusy.measure("clips.studio.takePicture")
         Task {
             defer { finder.isTaking = false }
@@ -71,7 +73,6 @@ extension StudioModel {
                 let answer = try await backend.call(ClipsAPI.StudioFind.self, .init(videoId: id, id: name, picture: picture))
                 guard openId == id else { return }
                 take(answer)
-                let shot = finder.shot
                 change("Put a Picture In") { scenes in
                     scenes.map { scene in
                         scene.id == finder.scene ? scene.showing(.fields(["from": .text("found"), "picture": .text(name), "move": .text("in")]), shot: shot) : scene
