@@ -12,7 +12,7 @@ import { type WorkContext, write } from "../service";
 import { openWorkDb } from "../store/db";
 import { type RoutinePort, routineSet, routines, routinesRun } from "./doors";
 import type { NextMeeting } from "./reads";
-import { clockKey, type MeetingsRead, type RoutineDeps, runRoutines, type Told } from "./run";
+import { clockKey, lastRunOf, type MeetingsRead, type RoutineDeps, runRoutines, type Told } from "./run";
 import type { Routine } from "./shapes";
 
 /** A Thursday, 08:35 on the clock of this machine. */
@@ -335,6 +335,13 @@ describe("before a meeting", () => {
             { routine: "prep", outcome: "blocked", problem: "no access", fix: "grant it" },
             { routine: "morning", outcome: "nothing-to-tell" },
         ]);
+        // The settings page shows the last run, so a closed calendar is not "never told".
+        expect(lastRunOf(db, "prep")).toMatchObject({ outcome: "blocked", problem: "no access (grant it)" });
+        calendar = { ok: true, meetings: [] };
+        await pass({ prep: PREP, morning: MORNING }, { only: "morning" });
+        expect(lastRunOf(db, "prep")?.outcome).toBe("blocked");
+        await pass({ prep: PREP }, { at: later(1) });
+        expect(lastRunOf(db, "prep")).toBeNull();
         calendar = { ok: true, meetings: [design(later(10))] };
         expect(await pass({ prep: PREP }, { at: later(1) })).toMatchObject([{ outcome: "told" }]);
     });
@@ -375,6 +382,20 @@ describe("through the methods", () => {
             morning: { ownerSaid: { words: "yes, each morning" } },
         });
         expect(await routineSet({ routine: "morning", enabled: false }, ask(agent))).toMatchObject({ ok: true });
+    });
+
+    test("an agent does not tell a routine that is off, and may look at it", async () => {
+        const { ask } = door();
+        await add("send the offer", { fields: { due: "2026-12-31" } });
+        const morning = { routine: "morning" };
+        const refused = { ok: false, diagnostics: [{ code: "OWNER_REQUIRED" }] };
+        expect(await routinesRun(morning, ask(agent))).toMatchObject(refused);
+        expect(told).toEqual([]);
+        expect(await routinesRun(morning, ask(agent, true))).toMatchObject({ ok: true });
+        expect(await routinesRun(morning, ask({ ...agent, ownerSaid: "tell it once" }))).toMatchObject({ ok: true });
+        await routineSet({ ...morning, enabled: true }, ask());
+        expect(await routinesRun(morning, ask(agent))).toMatchObject({ ok: true });
+        expect(told).toHaveLength(2);
     });
 
     test("a change keeps the rest of the row, and a wrong one is refused in words", async () => {
