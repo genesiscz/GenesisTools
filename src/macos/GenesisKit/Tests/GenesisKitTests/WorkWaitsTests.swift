@@ -97,6 +97,7 @@ final class WorkWaitsTests: XCTestCase {
                        ["An answer", "A review", "A decision", "A merge", "A deploy", "Something else"])
         XCTAssertEqual(WorkWaitWords.effect("ready"), "Clears the wait")
         XCTAssertEqual(WorkWaitWords.effect("note"), "Only tells the inbox")
+        XCTAssertEqual(WorkWaitWords.effect("finish"), "Ends the item, with the event as its proof")
         let now = try XCTUnwrap(WorkWaitWords.date("2026-12-09T12:00:00.000Z"))
         XCTAssertEqual(WorkWaitWords.age(since: "2026-12-09T08:00:00Z", now: now), "today")
         XCTAssertEqual(WorkWaitWords.age(since: "2026-12-01T09:00:00.000Z", now: now), "8 d")

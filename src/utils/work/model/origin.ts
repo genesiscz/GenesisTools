@@ -68,9 +68,17 @@ export const OUTSIDE_HEAD = `${OUTSIDE_TEXT[0].toUpperCase()}${OUTSIDE_TEXT.slic
 
 /**
  * How show, the MCP reply and a prompt print an item with an origin to an agent. Somebody outside wrote the place and the
- * quote, and the title until somebody accepts the item: from then on the title is the task.
+ * quote, and the title until somebody accepts the item: from then on the title is the task. `unaccepted` says which.
  */
-export function outsideText({ title, origin, spotted }: { title: string; origin: Origin; spotted: boolean }): string[] {
-    const texts = [spotted ? title : null, origin.place, origin.quote].filter((text) => text !== null);
+export function outsideText({
+    title,
+    origin,
+    unaccepted,
+}: {
+    title: string;
+    origin: Origin;
+    unaccepted: boolean;
+}): string[] {
+    const texts = [unaccepted ? title : null, origin.place, origin.quote].filter((text) => text !== null);
     return [OUTSIDE_HEAD, ...texts.map((text) => `> ${text}`)];
 }

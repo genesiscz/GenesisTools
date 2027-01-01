@@ -37,5 +37,10 @@ export function isTransportError(error: Error): boolean {
         return true;
     }
 
+    // A status means the server answered. The text of such an error holds the URL, which can say "socket".
+    if (typeof (error as { status?: unknown }).status === "number") {
+        return false;
+    }
+
     return /fetch failed|network error|socket|connection (closed|refused|reset)|timed? ?out/i.test(error.message);
 }

@@ -1,6 +1,10 @@
 /** The github-pr trigger kind: a pull request merges, is approved, gets a new commit, is closed, or its checks end. */
 import { homedir } from "node:os";
+import { PLAIN_OUTPUT_ENV } from "@genesiscz/utils/cli";
 import { type CiStatus, ghCheckStatus, rollupCi } from "@genesiscz/utils/git/origins/prs";
+import { spawnRunnerWith } from "@genesiscz/utils/git/origins/runner";
+import type { CommandRunner } from "@genesiscz/utils/git/origins/types";
+import { getGitHubToken } from "@genesiscz/utils/github/octokit";
 import { readPrFields } from "@genesiscz/utils/github/pr-fields";
 import type { TriggerKind } from "@genesiscz/utils/work/triggers/types";
 import { observePr, PR_EVENTS, readOnce, untilAborted } from "../read";
@@ -107,6 +111,12 @@ function ciOf(value: unknown): CiStatus | null {
     );
 }
 
+/** `gh` puts a token of the environment before its own login; a trigger reads with the login that found the request. */
+export function ghRunner(): CommandRunner {
+    const token = getGitHubToken("prefer-gh-cli");
+    return spawnRunnerWith({ ...PLAIN_OUTPUT_ENV, ...(token === undefined ? {} : { GH_TOKEN: token }) });
+}
+
 export const GITHUB_READERS: GitHubPrReaders = {
     async pr(target) {
         const repo =
@@ -119,6 +129,7 @@ export const GITHUB_READERS: GitHubPrReaders = {
             cwd: homedir(),
             repo,
             maxCacheAgeSeconds: 60,
+            run: ghRunner(),
         });
 
         if (value.pr === null) {

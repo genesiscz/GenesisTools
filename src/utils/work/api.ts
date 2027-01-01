@@ -313,7 +313,7 @@ export const workMethods = {
         name: "show",
         params: z.object({ ref, section: z.enum(["all", "body", "log", "refs", "context"]).optional() }),
         result: z.unknown(),
-        resultName: `${reply}, data: { item, refs: { out, in }, pointers, log, members?, ancestors, children, rollup? }`,
+        resultName: `${reply}, data: { item, titleOutside?, refs: { out, in }, pointers, log, members?, ancestors, children, rollup? }`,
         effect: "read",
         doc: "One item with its references, pointers and work log.",
     }),

@@ -255,7 +255,11 @@ public enum WorkWaitWords {
 
     /// What a firing does to the item.
     public static func effect(_ value: String) -> String {
-        value == "note" ? "Only tells the inbox" : "Clears the wait"
+        switch value {
+        case "note": "Only tells the inbox"
+        case "finish": "Ends the item, with the event as its proof"
+        default: "Clears the wait"
+        }
     }
 
     /// How long a wait runs, as the grid counts a state's age: "today", "3 d".
