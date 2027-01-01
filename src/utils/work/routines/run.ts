@@ -2,8 +2,10 @@
 import type { Database } from "bun:sqlite";
 import { formatLocalDate, formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { errorMessage } from "@genesiscz/utils/error-message";
+import { workWeekCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { logger } from "@genesiscz/utils/logger";
 import { escapeMarkdown } from "@genesiscz/utils/markdown/escape";
+import { DEFAULT_WEEK_SETTINGS } from "../week/shapes";
 import { type NextMeeting, type RoutineList, readLists } from "./reads";
 import type { Routine, RoutinesRunResult, RoutineTarget } from "./shapes";
 
@@ -40,8 +42,10 @@ export interface RoutineDeps {
     meetings(from: Date, to: Date): Promise<MeetingsRead>;
     /** The page of an item, or null where no page can open. */
     link(ref: string): string | null;
-    /** A page of the work web, or null where there is none. */
-    page?(name: "week"): string | null;
+    /** A page of the work web, or null while it cannot open. */
+    page?(name: "week"): Promise<string | null>;
+    /** The working days of `machine.week`; the default ones when absent. */
+    weekDays?: readonly number[];
 }
 
 type Report = RoutinesRunResult["reports"][number];
@@ -74,12 +78,18 @@ export function clockKey(id: string, when: Routine["when"], now: Date): string |
 
 const minutesUntil = (meeting: NextMeeting, now: Date) => (meeting.start.getTime() - now.getTime()) / 60_000;
 
+/** Asked only for a telling that names the week, so no other one waits for the web. */
+async function weekPage(lists: readonly RoutineList[], deps: RoutineDeps): Promise<string | null> {
+    const named = lists.some(({ page, lines }) => page === "week" && lines.length > 0);
+    return named ? ((await deps.page?.("week")) ?? null) : null;
+}
+
 export function textOf(
     label: string,
     lists: readonly RoutineList[],
     meeting: NextMeeting | null,
     link: RoutineDeps["link"],
-    page: RoutineDeps["page"]
+    weekPage: string | null
 ): Told {
     const full = lists.filter(({ lines }) => lines.length > 0);
     const at = meeting === null ? null : formatLocalDateTimeStamp(meeting.start, { seconds: false }).slice(-5);
@@ -110,14 +120,16 @@ export function textOf(
         ].join("\n")
     );
     const join = meeting?.link ?? null;
-    const planner = full.some((list) => list.page === "week") ? (page?.("week") ?? null) : null;
+    // A link to a page that cannot open leads nowhere, so the command stands there instead.
+    const planner = weekPage === null ? `Plan the week: \`${workWeekCommand()}\`` : `[Open the week plan](${weekPage})`;
+    const planned = full.some((list) => list.page === "week");
 
     return {
         title,
         markdown: [
             ...(join === null ? [] : [`[Join the meeting](${join})`]),
             ...markdown,
-            ...(planner === null ? [] : [`[Open the week plan](${planner})`]),
+            ...(planned ? [planner] : []),
         ].join("\n\n"),
         plain: plain.join("\n\n"),
     };
@@ -195,7 +207,12 @@ async function tell(deps: RoutineDeps, { id, routine, key, meeting }: Due, dryRu
         }
     }
 
-    const lists = readLists(routine.reads, { db, now, meeting });
+    const lists = readLists(routine.reads, {
+        db,
+        now,
+        meeting,
+        weekDays: deps.weekDays ?? DEFAULT_WEEK_SETTINGS.days,
+    });
     const blank = { routine: id, to: [], problem: null, fix: null, text: null };
 
     if (lists.every(({ lines }) => lines.length === 0)) {
@@ -206,7 +223,7 @@ async function tell(deps: RoutineDeps, { id, routine, key, meeting }: Due, dryRu
         return { ...blank, outcome: "nothing-to-tell" };
     }
 
-    const told = textOf(routine.label, lists, meeting, deps.link, deps.page);
+    const told = textOf(routine.label, lists, meeting, deps.link, await weekPage(lists, deps));
     const text = `${told.title}\n\n${told.plain}`;
 
     if (dryRun) {

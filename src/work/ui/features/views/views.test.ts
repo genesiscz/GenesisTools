@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { pathSteps } from "@app/work/ui/components/item-path";
-import { daysFor, LEFT_OUT, placedRow, roomOf, shiftWeek } from "@app/work/ui/features/week/week-model";
+import {
+    daysFor,
+    dayToShow,
+    LEFT_OUT,
+    placedRow,
+    roomOf,
+    shiftWeek,
+    showDay,
+} from "@app/work/ui/features/week/week-model";
 import { WorkCallError } from "@app/work/ui/lib/api";
 import {
     CALENDAR_DAY_KINDS,
@@ -1093,6 +1101,45 @@ describe("the moves of the week page", () => {
         expect(daysFor(dated, week)).toEqual(["2027-01-05", "2027-01-06"]);
         expect(placedRow(dated, { w_a: "2027-01-06" }, week)).toMatchObject({ due: "2027-01-06" });
         expect(daysFor({ ...dated, ownDue: "2026-12-29" }, week)).toHaveLength(3);
+    });
+
+    const long: WeekProposal = {
+        ...proposal,
+        hours: 10,
+        days: [
+            { day: "2027-01-05", hours: 6 },
+            { day: "2027-01-06", hours: 4 },
+        ],
+    };
+
+    test("a day is offered only when no part of the row then stands after the due day", () => {
+        const dated = { ...long, ownDue: "2027-01-06" };
+
+        expect(daysFor(dated, week)).toEqual(["2027-01-05"]);
+        expect(placedRow(dated, { w_a: "2027-01-06" }, week)).toMatchObject({ start: "2027-01-05", moved: false });
+    });
+
+    test("parts that fall on one day are added up, so the item stands there once", () => {
+        expect(placedRow(long, { w_a: "2027-01-07" }, week)?.parts).toEqual([{ day: "2027-01-07", hours: 10 }]);
+    });
+
+    test("a week opens at today, or else at the first day with a proposal, and only sideways", () => {
+        const other = { ...week, today: "2026-12-29", proposals: [{ ...proposal, start: "2027-01-06" }] };
+        const at = (left: number) => () => ({ left }) as DOMRect;
+        const asked: string[] = [];
+        const row = {
+            scrollLeft: 40,
+            getBoundingClientRect: at(10),
+            querySelector: (selector: string) => {
+                asked.push(selector);
+                return { getBoundingClientRect: at(400) } as Element;
+            },
+        };
+
+        expect(dayToShow(week)).toBe("2027-01-05");
+        expect(dayToShow(other)).toBe("2027-01-06");
+        showDay(row, "2027-01-06");
+        expect([asked, row.scrollLeft]).toEqual([['[data-week-day="2027-01-06"]'], 430]);
     });
 
     test("the week before and after are its Mondays", () => {

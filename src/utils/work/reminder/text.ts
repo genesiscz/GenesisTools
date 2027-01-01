@@ -100,8 +100,17 @@ const LANGUAGES: Record<ReminderLanguage, Words> = {
 const CZECH_OR_SLOVAK_LETTERS = /[áäčďéěíĺľňóôŕřšťúůýž]/u;
 
 // Words, letters and verb endings that one of the two has and the other has not, with the accents as written.
-const SLOVAK_SIGN = /^(?:sa|som|ste|sme|ako|keď|čo|nie|alebo|ktor\p{L}+|ďakujem)$|[ľĺŕôä]|\p{L}{2}ť$/u;
-const CZECH_SIGN = /^(?:se|jsem|jste|jsme|jak|když|co|není|nebo|kter\p{L}+|děkuji)$|[ěřů]|\p{L}[aáeěiíouy]t$/u;
+const SLOVAK_SIGN = /^(?:sa|som|ste|sme|ako|keď|čo|nie|alebo|ktor\p{L}+|ďakujem)$|[ľĺŕôä]/u;
+const CZECH_SIGN = /^(?:se|jsem|jste|jsme|jak|když|co|není|nebo|kter\p{L}+|děkuji)$|[ěřů]/u;
+
+// Every Slovak verb ends in "ť", and few words of both languages do. A noun can end as a Czech verb does ("audit").
+const SLOVAK_VERB = /\p{L}{2}ť$/u;
+const CZECH_VERB = /\p{L}[aáeěiíouy]t$/u;
+const NO_VERB = new Set(
+    "síť chuť trať huť pouť pleť labuť audit limit kredit účet rozpočet počet formát certifikát internet život".split(
+        " "
+    )
+);
 
 /** A Czech or Slovak title without accents has no letter to show it, so its small words do. */
 function readsAsEnglish(text: string): boolean {
@@ -113,15 +122,26 @@ function readsAsEnglish(text: string): boolean {
 
 /** The language of the titles. Between Czech and Slovak the side with more signs wins, and a tie is Czech. */
 export function reminderLanguage(titles: readonly string[]): ReminderLanguage {
-    const text = titles.join(" ").normalize("NFC").toLowerCase();
+    const texts = titles.map((title) => title.normalize("NFC").toLowerCase());
+    const text = texts.join(" ");
 
     if (!CZECH_OR_SLOVAK_LETTERS.test(text) && readsAsEnglish(text)) {
         return "en";
     }
 
-    const words = text.split(/[^\p{L}]+/u);
-    const slovak = words.filter((word) => SLOVAK_SIGN.test(word)).length;
-    return slovak > words.filter((word) => CZECH_SIGN.test(word)).length ? "sk" : "cs";
+    const signs = texts.map(signsOf);
+    const sum = (side: "sk" | "cs") => signs.reduce((total, one) => total + one[side], 0);
+    return sum("sk") > sum("cs") ? "sk" : "cs";
+}
+
+function signsOf(title: string): Record<"sk" | "cs", number> {
+    const words = title.split(/[^\p{L}]+/u);
+    const count = (sign: RegExp) => words.filter((word) => sign.test(word)).length;
+    const verbs = (ending: RegExp) => words.filter((word) => ending.test(word) && !NO_VERB.has(word)).length;
+    const slovak = verbs(SLOVAK_VERB);
+
+    // Beside a Slovak verb, a word in "t" is a noun.
+    return { sk: count(SLOVAK_SIGN) + slovak, cs: count(CZECH_SIGN) + (slovak > 0 ? 0 : verbs(CZECH_VERB)) };
 }
 
 function listed(entries: readonly ReminderEntry[], language: ReminderLanguage, now: Date): string {
@@ -155,6 +175,26 @@ const TONE_WORDS: Record<ReminderTone, string> = {
     neutral: "plain and matter of fact",
     firm: "clear and firm, still polite, and ask for a date",
 };
+
+/**
+ * The part of the note on people whose heading names exactly this person, without case and accents. A bracket may
+ * follow the name ("Alice (Acme)"); "Alice Smith" is another person than "Alice".
+ */
+export function personPart(parts: readonly { title: string; text: string }[], who: string): string | null {
+    const wanted = foldAccents(who.trim());
+    const names = ({ title }: { title: string }) => {
+        const heading = /^People: (.+)$/.exec(title)?.[1];
+
+        if (heading === undefined) {
+            return false;
+        }
+
+        const folded = foldAccents(heading).trim();
+        return folded === wanted || folded.replace(/\s*\([^()]*\)$/, "") === wanted;
+    };
+
+    return parts.find(names)?.text ?? null;
+}
 
 /** What the model gets: the titles, the days, the tone and the notes that the owner opened to models. */
 export function reminderPrompt(ask: {

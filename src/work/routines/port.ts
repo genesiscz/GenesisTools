@@ -4,6 +4,7 @@ import { appendToVault } from "@app/hub/lib/vault/index";
 import { sendInboxMessage } from "@app/question/lib/message";
 import { routerLink } from "@genesiscz/utils/browser-router/router-link";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { isHttpBrokenStatus, isHttpServingStatus } from "@genesiscz/utils/DashboardApp/readiness";
 import { isTaskRegistered, registerTask, unregisterTask } from "@genesiscz/utils/daemon/register";
 import { env } from "@genesiscz/utils/env";
 import { logger } from "@genesiscz/utils/logger";
@@ -87,15 +88,18 @@ async function calendarEntries(range: { from: Date; to: Date }): Promise<Calenda
     return {
         ok: true,
         from: "apple-calendar",
-        entries: parsed.map((event, index) => ({
-            from: "apple-calendar",
-            entryId: `fixture-${index}`,
-            calendar: event.calendar,
-            title: event.title,
-            start: new Date(event.start).toISOString(),
-            end: new Date(event.end).toISOString(),
-            people: [],
-        })),
+        entries: parsed
+            .map((event, index) => ({
+                from: "apple-calendar" as const,
+                entryId: `fixture-${index}`,
+                calendar: event.calendar,
+                title: event.title,
+                start: new Date(event.start).toISOString(),
+                end: new Date(event.end).toISOString(),
+                people: [],
+            }))
+            // As the calendar of the Mac answers: what overlaps the range, also what began before it.
+            .filter((event) => new Date(event.start) < range.to && new Date(event.end) > range.from),
     };
 }
 
@@ -110,9 +114,21 @@ async function busy(from: Date, to: Date): ReturnType<BusyReader> {
         : { ok: false, reason: read.reason, fix: read.fix ?? null };
 }
 
-/** The work web of this Mac; it answers while its dashboard runs. */
-function page(name: "week"): string {
-    return `http://127.0.0.1:${resolveDashboardPort(env.work.getUiPort(), DASHBOARDS.work.port)}/${name}`;
+/** The longest wait for the work web to answer; a dashboard that is off refuses at once. */
+const PAGE_PROBE_MS = 1500;
+
+/** A page of the work web of this Mac, or null while its dashboard does not serve. */
+async function page(name: "week"): Promise<string | null> {
+    const url = `http://127.0.0.1:${resolveDashboardPort(env.work.getUiPort(), DASHBOARDS.work.port)}/${name}`;
+
+    try {
+        const response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(PAGE_PROBE_MS) });
+        await response.body?.cancel();
+        return isHttpServingStatus(response.status) && !isHttpBrokenStatus(response.status) ? url : null;
+    } catch (error) {
+        logger.debug({ error, url }, "the work web does not answer");
+        return null;
+    }
 }
 
 async function meetings(from: Date, to: Date): Promise<MeetingsRead> {

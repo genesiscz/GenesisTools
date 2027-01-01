@@ -38,7 +38,7 @@ import { roleAskOf, rolesOf } from "../rules/roles";
 import { SNOOZE_WHO } from "../snooze";
 import { retagged } from "../tags";
 import { EVENT_PROOF, INTAKE_TRIGGER_ID, type ReminderId, type TriggerDef } from "../triggers/types";
-import type { ReminderMark } from "../wire";
+import type { ReminderChange, ReminderMark } from "../wire";
 import { claimKeyOf, type Membership, type Resolved, type StoreView } from "./view";
 
 /** What an integration may file. It never judges a severity, so an entry has none. */
@@ -192,7 +192,7 @@ export type WorkCommand =
       }
     | { verb: "unsnooze"; ref: string; ifRev?: number }
     /** The time of the last reminder on each wait, one write for all; `to: null` takes the note back. */
-    | { verb: "reminded"; marks: ReminderMark[] }
+    | { verb: "reminded"; marks: ReminderChange[]; gone?: string[] }
     // Outside blockers (w_v164gb6b): the handler's kind read the target and chose the events that clear it.
     | {
           verb: "block";
@@ -265,8 +265,16 @@ export type Decision =
           diagnostics: Diagnostic[];
           next: NextAction[];
           noop?: boolean;
+          /** What a `reminded` write found, read and kept inside its transaction. */
+          reminded?: RemindedOutcome;
       }
     | { ok: false; diagnostics: Diagnostic[]; next: NextAction[] };
+
+export interface RemindedOutcome {
+    marks: ReminderMark[];
+    /** Left alone: the note changed after the write that is taken back. */
+    kept?: string[];
+}
 
 /** The transitions of the verbs (spec: "States"). */
 const TRANSITIONS: Record<
@@ -3527,8 +3535,10 @@ function decideUnblock(cmd: Extract<WorkCommand, { verb: "unblock" }>, view: Sto
 function decideReminded(cmd: Extract<WorkCommand, { verb: "reminded" }>, view: StoreView, env: WriteEnv): Decision {
     const changes: NewChange[] = [];
     const items: ItemId[] = [];
+    const marks: ReminderMark[] = [];
+    const kept: string[] = [...(cmd.gone ?? [])];
 
-    for (const { ref, to } of cmd.marks) {
+    for (const { ref, to, expect } of cmd.marks) {
         const item = view.resolve(ref)?.item;
 
         if (item === undefined) {
@@ -3538,7 +3548,17 @@ function decideReminded(cmd: Extract<WorkCommand, { verb: "reminded" }>, view: S
         const wait = item.fields.waitingFor;
         items.push(item.id);
 
-        if (wait === undefined || (wait.remindedAt ?? null) === to) {
+        const held = wait?.remindedAt ?? null;
+
+        // A newer reminder stays: an undo takes back only what its own write left.
+        if (expect !== undefined && held !== to && (wait === undefined || held !== expect)) {
+            kept.push(item.id);
+            continue;
+        }
+
+        marks.push({ ref: item.id, from: held, to });
+
+        if (wait === undefined || held === to) {
             continue;
         }
 
@@ -3547,7 +3567,8 @@ function decideReminded(cmd: Extract<WorkCommand, { verb: "reminded" }>, view: S
         changes.push({ ...base(env, item.id), kind: "edited", payload: { set: { fields: { waitingFor } } } });
     }
 
-    return { ok: true, changes, legacy: [], items, diagnostics: [], next: [] };
+    const reminded = { marks, ...(kept.length > 0 ? { kept } : {}) };
+    return { ok: true, changes, legacy: [], items, diagnostics: [], next: [], reminded };
 }
 
 /**

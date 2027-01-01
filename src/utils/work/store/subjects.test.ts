@@ -55,6 +55,53 @@ describe("subjects of the journal", () => {
         expect(subjectsOfChanges(db, [{ item: "w_gone", kind: "commented" }])).toEqual(["comments"]);
     });
 
+    test("a change names the projects of every item above it, also through a handoff and a loop", () => {
+        const { db, change, make } = store();
+        make("w_top", "X");
+        make("w_mid", "Y");
+        make("w_leaf", "Y");
+        make("w_handoff", "Z");
+        change("w_mid", "linked", { kind: "parent", to: "w_top" });
+        change("w_leaf", "linked", { kind: "parent", to: "w_mid" });
+        change("w_handoff", "linked", { kind: "member", to: "w_leaf", slot: "T1" });
+
+        expect(subjectsOfChanges(db, [{ item: "w_leaf", kind: "edited" }]).sort()).toEqual([
+            "items:X",
+            "items:Y",
+            "items:Z",
+        ]);
+        change("w_top", "linked", { kind: "parent", to: "w_leaf" });
+        expect(subjectsOfChanges(db, [{ item: "w_leaf", kind: "edited" }])).toContain("items:X");
+        db.close();
+    });
+
+    test("a walk up that does not end within its limit touches every project", () => {
+        const { db, change, make } = store();
+        make("w_0", "Harbor");
+
+        for (let n = 1; n <= 200; n++) {
+            make(`w_${n}`, "Harbor");
+            change(`w_${n}`, "linked", { kind: "parent", to: `w_${n - 1}` });
+        }
+
+        expect(subjectsOfChanges(db, [{ item: "w_199", kind: "edited" }])).toEqual(["items:Harbor"]);
+        expect(subjectsOfChanges(db, [{ item: "w_200", kind: "edited" }])).toEqual(["items"]);
+        db.close();
+    });
+
+    test("the count of changes outside the journal grows while nobody listens, and not for a journal write", () => {
+        const { path, db, make } = store();
+        make("w_harbor", "Harbor");
+        const feed = createWorkFeed({ path });
+        const before = feed.outside();
+
+        make("w_other", "Harbor");
+        expect(feed.outside()).toBe(before);
+        setWatch(db, { item: "w_harbor", who: "owner", on: true, now: "2026-12-20T09:00:00.000Z" });
+        expect(feed.outside()).toBe(before + 1);
+        db.close();
+    });
+
     test("the feed names what a batch touched: linked projects too, and no project after a move between them", () => {
         const { path, db, change, make } = store();
         make("w_harbor", "Harbor");

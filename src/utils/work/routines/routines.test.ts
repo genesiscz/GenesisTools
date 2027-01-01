@@ -115,7 +115,12 @@ function foundIn(id: string, key: string, place: string): void {
 
 function pass(
     routineTable: Record<string, Routine>,
-    { at = NOW, only = null, dryRun = false }: { at?: Date; only?: string | null; dryRun?: boolean } = {}
+    {
+        at = NOW,
+        only = null,
+        dryRun = false,
+        page,
+    }: { at?: Date; only?: string | null; dryRun?: boolean; page?: RoutineDeps["page"] } = {}
 ) {
     const deps: RoutineDeps = {
         db,
@@ -124,6 +129,7 @@ function pass(
         deliver,
         meetings: async () => calendar,
         link: (ref) => `https://example.com/${ref}`,
+        page,
     };
     return runRoutines(deps, { only, dryRun });
 }
@@ -270,6 +276,33 @@ describe("what it says", () => {
 
         expect(report?.text).toContain("Friday 2027-01-01 (1):");
         expect(report?.text).toContain("No day yet (1):");
+    });
+
+    test("an item stands under each working day of its days, and one of a weekend under its first day", async () => {
+        await add("Long job", { fields: { start: "2026-12-30", due: "2027-01-02" } });
+        await add("Weekend job", { fields: { start: "2027-01-02", due: "2027-01-03" } });
+
+        const [report] = await pass({ x: { ...MORNING, reads: ["week"] } }, { only: "x", dryRun: true });
+        const headings = report?.text?.split("\n").filter((line) => line.includes("day "));
+
+        expect(headings).toEqual([
+            "Wednesday 2026-12-30 (1):",
+            "Thursday 2026-12-31 (1):",
+            "Friday 2027-01-01 (1):",
+            "Saturday 2027-01-02 (1):",
+        ]);
+    });
+
+    test("the week links its page while it can open, and names the command while it cannot", async () => {
+        await add("Send the offer", { fields: { due: "2027-01-01" } });
+        const week = { x: { ...MORNING, reads: ["week"] } };
+
+        await pass(week, { only: "x", page: async () => "http://127.0.0.1:1/week" });
+        await pass(week, { only: "x", page: async () => null, at: later(1440) });
+
+        expect(told[0].message.markdown).toContain("[Open the week plan](http://127.0.0.1:1/week)");
+        expect(told[1].message.markdown).toContain("Plan the week: `tools work week`");
+        expect(told[1].message.markdown).not.toContain("Open the week plan");
     });
 
     test("a title from outside stays text in the markdown, and a long list ends with the rest as a number", async () => {

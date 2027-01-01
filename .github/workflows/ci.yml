@@ -73,13 +73,18 @@ jobs:
           # tree on two runners. 15m is set from the SLOW end plus margin, and still catches a
           # real stall, because a hang does not finish at any budget. Do not re-derive this
           # from one green run.
-          inc='{"os":"ubuntu-latest","testTimeout":5}'
+          # ubuntu, measured again on 2026-12-29: 15 of 16 runs of #974 were killed at 5m, and a full run was
+          # killed at 7m too (run 52621982887: 1553 s of work in 2161 files, the four workers busy to the end).
+          # The suite has outgrown one runner, so two of them share its files (`--shard`, scripts/test-args.ts):
+          # about 200 s each, and the few files of the serial phase run on the first one. When a part comes near
+          # its 7m, add a part and not a minute.
+          inc='{"os":"ubuntu-latest","testTimeout":7,"shard":1,"shards":2}, {"os":"ubuntu-latest","testTimeout":7,"shard":2,"shards":2}'
           win=false
           # A boolean input arrives as the string "true"/"false"; anything else is not a yes.
           if [ "$EVENT" = "workflow_dispatch" ] && [ "$DISPATCH_WINDOWS" = "true" ]; then win=true; fi
           labels_lc=$(printf '%s' "$PR_LABELS" | tr '[:upper:]' '[:lower:]')
           case "$labels_lc" in *'"windows"'*) win=true ;; esac
-          if [ "$win" = "true" ]; then inc="$inc, {\"os\":\"windows-latest\",\"testTimeout\":15}"; fi
+          if [ "$win" = "true" ]; then inc="$inc, {\"os\":\"windows-latest\",\"testTimeout\":15,\"shard\":1,\"shards\":1}"; fi
           echo "matrix={\"include\":[$inc]}" >> "$GITHUB_OUTPUT"
           echo "Selected matrix include: [$inc] (windows opted-in: $win)"
 
@@ -92,7 +97,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
-    # Backstop only — must exceed the per-OS testTimeout (5m/15m) + cold install
+    # Backstop only — must exceed the per-OS testTimeout (7m/15m) + cold install
     # (windows measured 204s cache + 53s install on run 35000784853) so the step
     # tripwires and Upload logs fire first and name the real cause. Windows worst
     # case is ~15m + ~5m of setup; 25m has margin. Lint and tsc are no longer in
@@ -188,6 +193,7 @@ jobs:
           # vs 34371404874/34371445859; reverting the toon bump changed nothing).
           # A CI VM is discarded after the job, so there is no orphan to guard against.
           TEST_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TEST_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
           GENESIS_TOOLS_TEST_ALLOW_ORPHAN_WORKERS: "1"
           # DevDashboard ships its own runners (bun for the mobile units, WDIO for
           # the Appium specs, vitest for the cloud). bun's discovery swallows all
@@ -272,7 +278,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: discovery-logs-${{ runner.os }}
+          name: discovery-logs-${{ runner.os }}-${{ matrix.shard }}
           path: |
             install-${{ runner.os }}.log
             test-${{ runner.os }}.log
@@ -332,8 +338,8 @@ jobs:
           grep "$marker" "$log" | tail -n 1
 
       # A per-file runtime ceiling, so one slow test cannot eat the step budget unnoticed
-      # again. The budget has now been raised twice (4m, then 5m) because the suite grew
-      # into it, and a budget kill arrives disguised as the hang guard above. Linux only:
+      # again. The budget has now been raised three times (4m, 5m, then 7m) because the suite grew
+      # into it, the last time without one file to blame (see `setup`), and a budget kill arrives disguised as the hang guard above. Linux only:
       # the windows job runs the same files (on its own, larger budget, see the matrix
       # comment in `setup`) and would only duplicate the finding.
       #

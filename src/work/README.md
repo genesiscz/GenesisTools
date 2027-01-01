@@ -337,7 +337,8 @@ store adds and removes it with the state, and leaves out a typed copy), shows in
 days ago (`--days 0` shows all). `tools work reminder-draft <who>` writes the reminder in Czech, Slovak or English with
 fixed words (`--tone friendly|neutral|firm`), `reminder-write` lets a subscription model write it, and
 `tools work reminded <who>` notes that you sent it (`--at none` takes the note back). Only you know that it went out,
-so an agent needs your words (`--owner-said`). Nothing is sent. The web page is `/waits`.
+so an agent needs your words (`--owner-said`). Nothing is sent. Undo on the web page takes back only the note that it
+made: a newer one stays, and the note says so. The web page is `/waits`.
 
 An item can wait for somebody: a person, a role such as UX, or a team. The wait has a who, a what (`answer`,
 `review`, `decision`, `merge`, `deploy` or `other`), an optional note and link, and the time it started. A
@@ -596,7 +597,8 @@ store at that moment and calls no model. Seven are offered, and all are off: `mo
 what waits for you), `shutdown` (17:30: done today and what is left), `promises` (13:00: the open next steps from your
 meetings), `waiting` (Tuesday and Thursday: whom you wait for longer than 3 days), `meeting-prep` (15 minutes
 before a meeting: what is still open from the last one of that name), `plan-week` (Monday 08:00: the days of the week
-with their items and a link to the week page) and `forgotten` (Friday 15:00: finds that nobody touched).
+with their items, each item under every working day that it takes, and a link to the week page; while the work web is
+off, the command `tools work week` stands there instead) and `forgotten` (Friday 15:00: finds that nobody touched).
 
 ```bash
 tools work routines                                        # what is on, when, and the last telling
@@ -625,7 +627,8 @@ tools work routines-install                                # the daemon task wor
 time of a work day is your working hours less the meetings of your calendar. An all-day event counts as nothing, and a
 share of each day (20%) stays free. Items go by due day, then severity, then rank, each with its estimate or one hour.
 A due day that an item has never moves later, and `week-accept` refuses a later one. An item with no severity and no
-due day is not planned. When the calendar cannot be read, the free hours, the room and the meetings of each day are
+due day is not planned. An item whose days overlap the week stands in it already: the reply names it with its hours on
+each day, and it gets no new day. When the calendar cannot be read, the free hours, the room and the meetings of each day are
 not known (`null` in the reply).
 
 ```bash

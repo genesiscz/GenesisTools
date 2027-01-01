@@ -6,6 +6,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import * as security from "@genesiscz/utils/security";
 import type { WorkDoorCall } from "@genesiscz/utils/work/door";
+import { actorHere } from "../adapters/actor";
 import { cliDoorFor } from "../commands/emit";
 import { runMethod } from "../commands/register";
 import { joinStore, leaveStore, listFormatter, listStores, useStore } from "../commands/store";
@@ -88,6 +89,12 @@ afterEach(() => {
 afterAll(() => {
     security._resetMasterKeyProviders();
     security._resetSecretsForTest();
+});
+
+test("a caller that says nothing about itself is an agent when one stands behind its process", () => {
+    const kind = (behind: object | null) => actorHere({ model: false, behind: () => behind }).actor.kind;
+
+    expect([kind({ agent: "claude" }), kind(null)]).toEqual(["agent", "owner"]);
 });
 
 describe("routeOf", () => {

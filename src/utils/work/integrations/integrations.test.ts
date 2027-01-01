@@ -8,7 +8,7 @@ import type { Connector } from "../connectors/types";
 import { callWork } from "../handlers";
 import { runNotifyOnce } from "../notify";
 import type { LegacyHandoffs } from "../ports";
-import { itemEndedByEventAt, showItem, triage } from "../read";
+import { itemEndedByEventAt, showItem, triage, workerOf } from "../read";
 import { loadWorkRules } from "../rules/load";
 import { type WorkContext, write } from "../service";
 import { applyChange } from "../store/apply";
@@ -545,6 +545,8 @@ describe("the event outside that ends an item", () => {
         const hand = own.ok ? own.data.items[0].id : "";
         expect((await write(owner(), { verb: "finish", ref: hand, proof: "done" })).ok).toBe(true);
         expect(await ended(NOW, { order: "updated", limit: 1 })).toMatchObject({ ok: true, data: [{ ref: item.id }] });
+        // The event did no work, so the item names no worker and a reopen sends it no message.
+        expect([now(item.id)?.worker, workerOf(db, item.id)]).toEqual([undefined, null]);
         expect(now(item.id)?.fields.triggers).toBeUndefined();
         expect(await fire(item.id)).toMatchObject({ ok: true, data: { noop: true } });
 

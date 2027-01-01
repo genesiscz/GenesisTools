@@ -136,10 +136,18 @@ export async function startAgent(p: StartAsk, { ctx, dryRun }: Ask): Promise<Rep
         );
     }
 
-    if (item.state === "spotted" || !isOpenState(item.state)) {
-        const hint =
-            item.state === "spotted" ? `Accept it first: ${workItemCommand("accept", item.id)}` : "Reopen it first.";
-        return refuse("NOT_OPEN", `${item.id} is ${item.state}. ${hint}`, "ref");
+    const notOpen = ({ id, state }: Item) => {
+        if (state !== "spotted" && isOpenState(state)) {
+            return null;
+        }
+
+        const hint = state === "spotted" ? `Accept it first: ${workItemCommand("accept", id)}` : "Reopen it first.";
+        return refuse("NOT_OPEN", `${id} is ${state}. ${hint}`, "ref");
+    };
+    const closed = notOpen(item);
+
+    if (closed !== null) {
+        return closed;
     }
 
     const refuseAgain = (why: string) =>
@@ -199,14 +207,26 @@ export async function startAgent(p: StartAsk, { ctx, dryRun }: Ask): Promise<Rep
         return okReply(verb, { dryRun, brief, start }, { dryRun });
     }
 
-    // Another call can have passed the look above while this one waited, so the look and the row are one write. The row
+    // The item and its starts can have changed while this call waited, so the looks and the row are one write. The row
     // comes before the launch, so the next call finds it.
     const claim = ctx.db
-        .transaction((): { why: string } | { row: number | bigint } => {
-            const why = p.again ? null : startedAlready(ctx.db, item, now);
+        .transaction((): { refused: Reply<never> } | { row: number | bigint } => {
+            const fresh = asked(verb, p.ref, ctx);
+
+            if ("refused" in fresh) {
+                return fresh;
+            }
+
+            const closedNow = notOpen(fresh.item);
+
+            if (closedNow !== null) {
+                return { refused: closedNow };
+            }
+
+            const why = p.again ? null : startedAlready(ctx.db, fresh.item, now);
 
             if (why !== null) {
-                return { why };
+                return { refused: refuseAgain(why) };
             }
 
             const { lastInsertRowid } = ctx.db.run(
@@ -217,8 +237,8 @@ export async function startAgent(p: StartAsk, { ctx, dryRun }: Ask): Promise<Rep
         })
         .immediate();
 
-    if ("why" in claim) {
-        return refuseAgain(claim.why);
+    if ("refused" in claim) {
+        return claim.refused;
     }
 
     const answer = await port

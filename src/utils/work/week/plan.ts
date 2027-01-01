@@ -21,6 +21,8 @@ export interface Standing {
     /** The days of the item that fall into this week. */
     from: string;
     to: string;
+    /** It began before this week. */
+    goesOn: boolean;
 }
 
 /** The owner's own work: nobody is named, or he is. */
@@ -28,7 +30,7 @@ const isHis = ({ fields }: Item) => fields.assignee === undefined || waitsForOwn
 
 /**
  * `candidates` need a day: open work of his that waits for nobody, is not blocked, has a severity or a due day and
- * stands in no day of this week. `standing` holds hours of the week already.
+ * has no day in this week. `standing` holds hours of the week already: every item whose days overlap it.
  */
 export function sortWeek({
     items,
@@ -43,8 +45,6 @@ export function sortWeek({
     const candidates: Item[] = [];
     const standing: Standing[] = [];
     let unranked = 0;
-    const within = (day: string | undefined) => day !== undefined && day >= week.first && day <= week.last;
-
     for (const item of items) {
         if (!PLANNABLE.has(item.state) || !isHis(item)) {
             continue;
@@ -52,11 +52,21 @@ export function sortWeek({
 
         const { start, due } = item.fields;
 
-        if (within(start?.slice(0, 10)) || within(due?.slice(0, 10))) {
-            const from = (start ?? due ?? "").slice(0, 10);
-            const to = (due ?? start ?? "").slice(0, 10);
-            standing.push({ item, from, to: to < from ? from : to });
-            continue;
+        const first = (start ?? due)?.slice(0, 10);
+
+        if (first !== undefined) {
+            const end = (due ?? start)?.slice(0, 10) ?? first;
+            const last = end < first ? first : end;
+
+            if (first <= week.last && last >= week.first) {
+                standing.push({
+                    item,
+                    from: first < week.first ? week.first : first,
+                    to: last > week.last ? week.last : last,
+                    goesOn: first < week.first,
+                });
+                continue;
+            }
         }
 
         if (item.fields.waitingFor !== undefined || (item.fields.blockers?.length ?? 0) > 0 || blocked.has(item.id)) {
