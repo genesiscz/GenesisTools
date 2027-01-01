@@ -20,3 +20,22 @@ extension AppFaces {
         AppFace(flag: "--requests", aliases: [], part: nil, window: true, quit: .init(name: "Requests", order: 101)),
     ]
 }
+
+extension AppMenuRow {
+    /// The rows of the menu bar menu, top to bottom.
+    package static let declared: [AppMenuRow] = [
+        AppMenuRow(title: "Open Hub", part: "hub", opens: .launch(["--hub"])),
+        AppMenuRow(title: "Settings…", part: "features", opens: .launch(["--features", "--page", "general"])),
+        AppMenuRow(title: "Permissions…", part: nil, opens: .launch(["--window"])),
+        AppMenuRow(title: "Meetings", part: "meetings", opens: .launch(["--meetings"])),
+        AppMenuRow(title: "Clips", part: "clips", opens: .launch(["--clips"])),
+        AppMenuRow(title: "Voices", part: "voices", opens: .launch(["--voices"])),
+        AppMenuRow(title: "Work", part: "hub", opens: .launch(["--hub", "--mode", "work"])),
+        AppMenuRow(title: "Ask", part: "hub", opens: .launch(["--hub", "--mode", "ask"])),
+        AppMenuRow(title: "AI runs", part: "hub", opens: .launch(["--hub", "--usage-section", "calls"])),
+        AppMenuRow(title: "Recorder", part: "recorder", opens: .recorder),
+        AppMenuRow(title: "Clicky", part: "clicky", opens: .launch(["--features", "--page", "clicky.sound"])),
+        AppMenuRow(title: "Markdown", part: "markdown", opens: .launch(["--markdown"])),
+        AppMenuRow(title: "Features", part: "features", opens: .launch(["--features"])),
+    ]
+}

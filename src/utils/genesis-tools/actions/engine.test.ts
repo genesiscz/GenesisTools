@@ -967,7 +967,12 @@ describe("the app surface generator", () => {
     test("a face alias gets the row of its face", () => {
         const rendered = renderAppSurface({
             rpcMethods: ["rpc.hello"],
-            parts: [{ id: "features", faces: [{ flag: "--features", aliases: ["--clicky"], window: true }] }],
+            parts: [
+                {
+                    id: "features",
+                    faces: [{ flag: "--features", aliases: ["--clicky"], window: true, menu: { hidden: "a fixture" } }],
+                },
+            ],
             hostFace: { flag: "--window", window: true },
         });
         expect(rendered).toContain('    "--features": { part: "features", window: true },\n');

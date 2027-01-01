@@ -28,6 +28,22 @@ struct AppFace: Equatable, Sendable {
     var flags: [String] { [flag] + aliases }
 }
 
+/// One row of the app's menu bar menu, from the same declarations (`menuRows` in parts.ts, generated into
+/// AppFaces+Declared.swift). AppMenuBar builds the menu from `declared`.
+package struct AppMenuRow: Equatable, Sendable {
+    package enum Opens: Equatable, Sendable {
+        /// Starts the app with these arguments.
+        case launch([String])
+        /// The recorder part's own submenu.
+        case recorder
+    }
+
+    package let title: String
+    /// The row stands only when this part is linked; nil for the host.
+    package let part: String?
+    package let opens: Opens
+}
+
 enum AppFaces {
     /// The host's own window: a bare launch (Finder, `open -a`) and macOS's `-psn_…` argument start it too.
     static let hostWindow = "--window"

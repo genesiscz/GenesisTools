@@ -7,7 +7,7 @@
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { APP_FACES, type DeclaredFace } from "./parts";
+import { APP_FACES, type DeclaredFace, MENU_PAGES, type MenuPage, type MenuRow, menuRows } from "./parts";
 
 export const SWIFT_FACE_TABLE_PATH = resolve(
     import.meta.dirname,
@@ -27,8 +27,20 @@ function swiftFace(face: DeclaredFace): string {
     return `        AppFace(flag: ${swiftString(face.flag)}, aliases: ${aliases}, part: ${part}, window: ${face.window}, quit: ${quit}),`;
 }
 
-/** The Swift file for `faces`, byte for byte. */
-export function renderSwiftFaceTable(faces: readonly DeclaredFace[] = APP_FACES): string {
+function swiftMenuRow(row: MenuRow): string {
+    const part = row.part === undefined ? "nil" : swiftString(row.part);
+    const opens =
+        "submenu" in row.opens
+            ? `.${row.opens.submenu}`
+            : `.launch([${row.opens.arguments.map(swiftString).join(", ")}])`;
+    return `        AppMenuRow(title: ${swiftString(row.title)}, part: ${part}, opens: ${opens}),`;
+}
+
+/** The Swift file for `faces` and the menu rows, byte for byte. */
+export function renderSwiftFaceTable(
+    faces: readonly DeclaredFace[] = APP_FACES,
+    pages: readonly MenuPage[] = MENU_PAGES
+): string {
     return [
         "// Generated from the face declarations in src/macos/lib/permissions/parts.ts by",
         `// \`${SWIFT_FACE_TABLE_WRITE_COMMAND}\` (a build writes it too). Do not edit it: change parts.ts.`,
@@ -38,6 +50,13 @@ export function renderSwiftFaceTable(faces: readonly DeclaredFace[] = APP_FACES)
         "    /// Every face: each part's faces in the order of APP_PARTS, then the host's own window.",
         "    static let declared: [AppFace] = [",
         ...faces.map(swiftFace),
+        "    ]",
+        "}",
+        "",
+        "extension AppMenuRow {",
+        "    /// The rows of the menu bar menu, top to bottom.",
+        "    package static let declared: [AppMenuRow] = [",
+        ...menuRows(faces, pages).map(swiftMenuRow),
         "    ]",
         "}",
         "",

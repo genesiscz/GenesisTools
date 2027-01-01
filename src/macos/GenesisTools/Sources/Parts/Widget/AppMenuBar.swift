@@ -42,21 +42,16 @@ package final class AppMenuBar {
     static func makeMenu(installed: Set<String>, recorderMenu: (() -> NSMenu)?,
                          launch: @escaping ([String]) -> Void) -> NSMenu {
         var rows: [MenuButtonItem] = []
-        func add(_ title: String, _ arguments: [String], part: String? = nil) {
-            if let part, !installed.contains(part) { return }
-            rows.append(.action(title, run: { launch(arguments) }))
+        var recorderIndex: Int?
+        for row in AppMenuRow.declared {
+            if let part = row.part, !installed.contains(part) { continue }
+            switch row.opens {
+            case .launch(let arguments): rows.append(.action(row.title, run: { launch(arguments) }))
+            case .recorder: recorderIndex = rows.count
+            }
         }
-        add("Open Hub", ["--hub"], part: "hub")
-        add("Settings…", ["--features", "--page", "general"], part: "features")
-        add("Permissions…", ["--window"])
-        add("Meetings", ["--meetings"], part: "meetings")
-        add("Work", ["--hub", "--mode", "work"], part: "hub")
-        let recorderIndex = rows.count
-        add("Clicky", ["--features", "--page", "clicky.sound"], part: "clicky")
-        add("Markdown", ["--markdown"], part: "markdown")
-        add("Features", ["--features"], part: "features")
         let menu = MenuButtonPresenter.menu(rows)
-        if installed.contains("recorder"), let recorderMenu {
+        if let recorderIndex, let recorderMenu {
             let row = NSMenuItem(title: "Recorder", action: nil, keyEquivalent: "")
             row.submenu = recorderMenu()
             menu.insertItem(row, at: recorderIndex)
