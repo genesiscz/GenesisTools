@@ -1,5 +1,5 @@
 import { basename, dirname } from "node:path";
-import { whoIsCallingHere } from "@genesiscz/utils/agent/caller-identity";
+import { modelCallsHere, whoIsCallingHere } from "@genesiscz/utils/agent/caller-identity";
 import { gitCommonRoot } from "@genesiscz/utils/agent/identity";
 import type { IdentityFacet } from "@genesiscz/utils/agent/identity/types";
 import type { Caller } from "@genesiscz/utils/work/door";
@@ -41,11 +41,11 @@ export function actorOf(
         return { ...ownerAtSurface(caller.project, caller.surface), access: null };
     }
 
-    return { ...actorHere(options), access: null };
+    return { ...actorHere({ ...options, ...(caller.model ? { byModel: true } : {}) }), access: null };
 }
 
-/** The calling session as an actor, and its project: the folder name of the main checkout. */
-export function actorHere(options: { model?: boolean } = {}): { actor: Actor; project: string } {
+/** The calling session as an actor, and its project: the folder name of the main checkout. Only a person is the owner. */
+export function actorHere(options: { model?: boolean; byModel?: true } = {}): { actor: Actor; project: string } {
     // The model facet reads the transcript (about 400 ms); a read that does not record the actor skips it.
     const facets: IdentityFacet[] =
         options.model === false ? ["cwd", "git", "title", "host"] : ["cwd", "git", "title", "model", "host"];
@@ -58,7 +58,7 @@ export function actorHere(options: { model?: boolean } = {}): { actor: Actor; pr
             ? basename(dirname(common))
             : basename(identity.repoRoot ?? common ?? cwd);
     const actor: Actor = {
-        kind: identity.isInAgent ? "agent" : "owner",
+        kind: identity.isInAgent || options.byModel || modelCallsHere() ? "agent" : "owner",
         harness: identity.agent,
         sessionId: identity.sessionId,
         sessionTitle: identity.sessionTitle ?? null,

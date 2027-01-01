@@ -8,6 +8,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { batteryPower } from "@genesiscz/utils/compress/transparent-run";
 import { isTaskRegistered, registerTask, unregisterTask } from "@genesiscz/utils/daemon/register";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
+import { logger } from "@genesiscz/utils/logger";
 import { shellCommandLine } from "@genesiscz/utils/shell/quote";
 import type {
     PowerSource,
@@ -104,7 +105,8 @@ export function triggerPort(kinds: readonly TriggerKind[] = Object.values(TRIGGE
         scheduled: async () => {
             try {
                 return await isTaskRegistered(TRIGGER_TASK_NAME);
-            } catch {
+            } catch (error) {
+                logger.warn({ error, task: TRIGGER_TASK_NAME }, "the daemon config could not be read");
                 return null;
             }
         },

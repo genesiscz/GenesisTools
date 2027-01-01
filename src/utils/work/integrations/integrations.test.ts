@@ -5,6 +5,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { z } from "zod";
 import type { Connector } from "../connectors/types";
+import type { LegacyHandoffs } from "../ports";
 import { triage } from "../read";
 import { type WorkContext, write } from "../service";
 import { applyChange } from "../store/apply";
@@ -13,10 +14,10 @@ import { type IntakeEntry, itemOfEntry } from "../store/decide";
 import { selectItem } from "../store/rows";
 import { ORIGIN_ALSO_SQL, ORIGIN_KEY_SQL } from "../store/schema";
 import { sqlView } from "../store/view";
-import { armedItems, TRIGGER_ACTOR } from "../triggers/run";
-import type { TriggerKind } from "../triggers/types";
+import { armedItems, runTriggersOnce, TRIGGER_ACTOR, triggerStates } from "../triggers/run";
+import { DEFAULT_TRIGGER_SETTINGS, type TriggerKind, type TriggerPort } from "../triggers/types";
 import { defineIntegration, defineIntegrations } from "./define";
-import { intakeRun, integrationUse } from "./doors";
+import { intakeRun, integrationOff, integrations, integrationUse } from "./doors";
 import { type IntakeDeps, type IntakeOptions, intakeActor, runIntake } from "./run";
 import { configOf, integrationsDocument, withChange } from "./settings";
 import type { IntegrationConfig } from "./shapes";
@@ -549,6 +550,81 @@ describe("the event outside that ends an item", () => {
         expect(now(item.id)?.fields.triggers).toBeUndefined();
     });
 
+    const triggers = (integrationOff: (id: string) => boolean, outcome: "fired" | "held" = "fired") => {
+        const signed: TriggerKind = {
+            ...doc,
+            observe: async () => ({ ok: true, snapshot: "s", fired: { event: "signed", text: "signed" } }),
+        };
+        const port: TriggerPort = {
+            kinds: () => [signed],
+            power: async () => "ac",
+            scheduled: async () => true,
+            install: () => Promise.reject(new Error("not used")),
+            uninstall: () => Promise.reject(new Error("not used")),
+        };
+        return runTriggersOnce({
+            db,
+            port,
+            settings: DEFAULT_TRIGGER_SETTINGS,
+            now: NOW,
+            dryRun: false,
+            force: true,
+            deadlineMs: 60_000,
+            integrationOff,
+            fire: async () => outcome,
+        });
+    };
+
+    test("the armed trigger waits while its integration is off, and a person's own trigger does not", async () => {
+        const { item } = await filed();
+        const off = await triggers((id) => id === "notes");
+        expect(off).toMatchObject({ checked: 0, skipped: [{ reason: "integration-off", count: 1 }] });
+
+        const own = { verb: "trigger", ref: item.id, def: { kind: "doc", target: `${page}8`, on: "signed" } } as const;
+        expect((await write(owner(), { ...own, def: { ...own.def, effect: "finish" } })).ok).toBe(true);
+        expect((await triggers(() => true)).fired).toHaveLength(1);
+        expect((await triggers(() => false)).skipped).toEqual([]);
+    });
+
+    test("a firing that the old handoff log does not take keeps the trigger and waits an hour", async () => {
+        const { item } = await filed();
+        const report = await triggers(() => false, "held");
+        expect(report.failed).toMatchObject([{ item: item.id, trigger: "r1" }]);
+        expect(triggerStates(db).get(`${item.id} r1`)?.next_check_ts).toBe(minutes(60).toISOString());
+        expect(now(item.id)?.fields.triggers).toHaveLength(1);
+    });
+
+    test("a task of a handoff in the old log is ticked there, or the trigger stays", async () => {
+        const { item } = await filed();
+        expect((await write(owner(), { verb: "accept", refs: [item.id] })).ok).toBe(true);
+        expect((await write(owner(), { verb: "handoff", title: "follow-up", from: [item.id] })).ok).toBe(true);
+        const written: string[] = [];
+        let takes = false;
+        const legacy: LegacyHandoffs = {
+            write: async (action) => {
+                written.push(action.action);
+                return { ok: true };
+            },
+            check: async (actions) => actions.map(() => (takes ? { ok: true } : { ok: false, error: "no claim" })),
+        };
+        const firing = () =>
+            write(ctx({ actor: TRIGGER_ACTOR, ports: { delivery: DELIVERY, legacy } }), {
+                verb: "trigger-fired",
+                ref: item.id,
+                trigger: "r1",
+                event: "signed",
+                text: "doc 7 was signed",
+            });
+
+        expect(await firing()).toMatchObject({ ok: false, diagnostics: [{ code: "LEGACY_REFUSED" }] });
+        expect(now(item.id)?.fields.triggers).toHaveLength(1);
+
+        takes = true;
+        expect((await firing()).ok).toBe(true);
+        expect(written).toEqual(["check_task"]);
+        expect(now(item.id)?.fields.triggers).toBeUndefined();
+    });
+
     test("a watch that its kind cannot read is counted, and the item is filed without it", async () => {
         const { report, item } = await filed({ target: "page seven" });
         expect(report).toMatchObject({ made: 1, counts: { "bad-watch": 1 } });
@@ -616,10 +692,10 @@ test("only the intake reaches take-in", async () => {
 });
 
 describe("through the methods", () => {
-    const agent = (extra: Partial<WorkContext> = {}) => {
+    const agent = (extra: Partial<WorkContext> = {}, table: Integration[] = [source]) => {
         const path = join(makeTempDir("work-integrations"), "integrations.json");
         const integrationsPort = {
-            table: () => [source],
+            table: () => table,
             document: () => integrationsDocument(path),
             person: () => null,
             isLocal: () => true,
@@ -655,6 +731,51 @@ describe("through the methods", () => {
         });
     });
 
+    test("an integration whose items end by themselves says when no task runs the triggers", async () => {
+        const answer: TriggerKind = {
+            id: "answer",
+            label: "Answer",
+            events: [{ id: "answered", label: "is answered" }],
+            network: false,
+            accepts: () => true,
+            normalize: async (input) => ({ ok: true, target: input, label: input }),
+            observe: async () => ({ ok: true, snapshot: "", fired: null }),
+        };
+        const watching = { ...source, evidence: { answer } };
+        const unused = () => Promise.reject(new Error("not used"));
+        const triggers: TriggerPort = {
+            kinds: () => [answer],
+            power: async () => "ac",
+            scheduled: async () => false,
+            install: unused,
+            uninstall: unused,
+        };
+        const codes = async (table: Integration[]) => {
+            const { ask } = agent({ ownerSaid: "read the web notes" }, table);
+            const ctx = { ...ask.ctx, ports: { ...ask.ctx.ports, triggers } };
+            const used = await integrationUse(wish, { ...ask, ctx });
+            const listed = await integrations({ ...ask, ctx });
+            return [used, listed].map((reply) => reply.diagnostics.map(({ code }) => code));
+        };
+        expect(await codes([watching])).toEqual([["TRIGGERS_NOT_SCHEDULED"], ["TRIGGERS_NOT_SCHEDULED"]]);
+        expect(await codes([source])).toEqual([[], []]);
+    });
+
+    test("it turns off also when its project moved to a server", async () => {
+        const { ask } = agent({ ownerSaid: "read the web notes" });
+        await integrationUse(wish, ask);
+        const port = ask.ctx.ports.integrations;
+        const moved = {
+            ...ask.ctx,
+            ports: { ...ask.ctx.ports, integrations: port && { ...port, isLocal: () => false } },
+        };
+        const off = await integrationUse({ integration: "notes", enabled: false }, { ...ask, ctx: moved });
+        expect(off).toMatchObject({ ok: true, data: { integration: { enabled: false } } });
+        const on = await integrationUse({ integration: "notes", enabled: true }, { ...ask, ctx: moved });
+        expect(on).toMatchObject({ ok: false, diagnostics: [{ code: "PROJECT_NOT_HERE" }] });
+        expect(port && integrationOff(port)("notes")).toBe(true);
+    });
+
     test("a run that failed is a failed reply, so a script and the daemon see it", async () => {
         const { ask } = agent({ ownerSaid: "read the web notes" });
         await integrationUse(wish, ask);
@@ -664,6 +785,42 @@ describe("through the methods", () => {
         expect(failed).toMatchObject({ ok: false, diagnostics: [{ code: "INTAKE_FAILED" }] });
         db.run("DROP TRIGGER full");
         expect(await intakeRun({ force: true }, ask)).toMatchObject({ ok: true, data: { reports: [{ made: 1 }] } });
+    });
+
+    test("a slow source leaves the others for the next run, which reads them first", async () => {
+        const { ask } = agent({ ownerSaid: "read the web notes" });
+        await integrationUse(wish, ask);
+        const port = ask.ctx.ports.integrations;
+
+        if (port === undefined) {
+            throw new Error("the fixture has no integrations");
+        }
+
+        let first = true;
+        const slow = (one: Integration): Integration => ({
+            ...one,
+            reads: one.reads && {
+                ...one.reads,
+                async page(input, isLocal) {
+                    // Only the first run is slow. 60 of its 100 ms are gone then.
+                    await Bun.sleep(first ? 60 : 0);
+                    return one.reads?.page(input, isLocal) ?? Promise.reject(new Error("it reads nothing"));
+                },
+            },
+        });
+        const other = { ...source, id: "other", label: "Other" } as Integration;
+        const two = { ...port, table: () => [slow(source), other] };
+        const ctx = { ...ask.ctx, ports: { ...ask.ctx.ports, integrations: two } };
+        const named = async () => {
+            const reply = await intakeRun({ force: true }, { ctx, dryRun: false, limitMs: 100 });
+            return {
+                read: reply.ok && reply.data.reports.map(({ integration }) => integration),
+                says: reply.diagnostics,
+            };
+        };
+        expect(await named()).toMatchObject({ read: ["notes"], says: [{ code: "INTAKE_LATER" }] });
+        first = false;
+        expect(await named()).toMatchObject({ read: ["other", "notes"], says: [] });
     });
 });
 

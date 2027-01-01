@@ -32416,6 +32416,7 @@ public enum WorkTriggersRunResultOption0ValueDataSkippedItemReason: String, Coda
     case value1 = "not-due"
     case value2 = "closed-item"
     case value3 = "deadline"
+    case value4 = "integration-off"
 }
 
 public struct WorkTriggersRunResultOption0ValueDataSkippedItem: Codable, Sendable {
@@ -33808,6 +33809,7 @@ public struct WorkIntegrationsResultOption0ValueDataIntegrationsItem: Codable, S
     public var `project`: String?
     public var `from`: String?
     public var `scopes`: [String: WorkIntegrationsResultOption0ValueDataIntegrationsItemScopesValue]?
+    public var `watches`: Bool
     public var `settings`: [String: GenesisToolsJSON]
     public var `actions`: [WorkIntegrationsResultOption0ValueDataIntegrationsItemActionsItem]
     public var `lastRun`: String?
@@ -33816,7 +33818,7 @@ public struct WorkIntegrationsResultOption0ValueDataIntegrationsItem: Codable, S
     public var `failures`: Double
     public var `since`: String?
     public var `lastRead`: WorkIntegrationsResultOption0ValueDataIntegrationsItemLastRead?
-    public init(`id`: String, `label`: String, `privacy`: WorkIntegrationsResultOption0ValueDataIntegrationsItemPrivacy, `enabled`: Bool, `project`: String? = nil, `from`: String? = nil, `scopes`: [String: WorkIntegrationsResultOption0ValueDataIntegrationsItemScopesValue]? = nil, `settings`: [String: GenesisToolsJSON], `actions`: [WorkIntegrationsResultOption0ValueDataIntegrationsItemActionsItem], `lastRun`: String? = nil, `outcome`: String? = nil, `problem`: String? = nil, `failures`: Double, `since`: String? = nil, `lastRead`: WorkIntegrationsResultOption0ValueDataIntegrationsItemLastRead? = nil) {
+    public init(`id`: String, `label`: String, `privacy`: WorkIntegrationsResultOption0ValueDataIntegrationsItemPrivacy, `enabled`: Bool, `project`: String? = nil, `from`: String? = nil, `scopes`: [String: WorkIntegrationsResultOption0ValueDataIntegrationsItemScopesValue]? = nil, `watches`: Bool, `settings`: [String: GenesisToolsJSON], `actions`: [WorkIntegrationsResultOption0ValueDataIntegrationsItemActionsItem], `lastRun`: String? = nil, `outcome`: String? = nil, `problem`: String? = nil, `failures`: Double, `since`: String? = nil, `lastRead`: WorkIntegrationsResultOption0ValueDataIntegrationsItemLastRead? = nil) {
         self.`id` = `id`
         self.`label` = `label`
         self.`privacy` = `privacy`
@@ -33824,6 +33826,7 @@ public struct WorkIntegrationsResultOption0ValueDataIntegrationsItem: Codable, S
         self.`project` = `project`
         self.`from` = `from`
         self.`scopes` = `scopes`
+        self.`watches` = `watches`
         self.`settings` = `settings`
         self.`actions` = `actions`
         self.`lastRun` = `lastRun`
@@ -33833,7 +33836,7 @@ public struct WorkIntegrationsResultOption0ValueDataIntegrationsItem: Codable, S
         self.`since` = `since`
         self.`lastRead` = `lastRead`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `label`; case `privacy`; case `enabled`; case `project`; case `from`; case `scopes`; case `settings`; case `actions`; case `lastRun`; case `outcome`; case `problem`; case `failures`; case `since`; case `lastRead` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `label`; case `privacy`; case `enabled`; case `project`; case `from`; case `scopes`; case `watches`; case `settings`; case `actions`; case `lastRun`; case `outcome`; case `problem`; case `failures`; case `since`; case `lastRead` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -33843,6 +33846,7 @@ public struct WorkIntegrationsResultOption0ValueDataIntegrationsItem: Codable, S
         self.`project` = try box.decode(String?.self, forKey: .`project`)
         self.`from` = try box.decode(String?.self, forKey: .`from`)
         self.`scopes` = try box.decodeIfPresent([String: WorkIntegrationsResultOption0ValueDataIntegrationsItemScopesValue].self, forKey: .`scopes`)
+        self.`watches` = try box.decode(Bool.self, forKey: .`watches`)
         self.`settings` = try box.decode([String: GenesisToolsJSON].self, forKey: .`settings`)
         self.`actions` = try box.decode([WorkIntegrationsResultOption0ValueDataIntegrationsItemActionsItem].self, forKey: .`actions`)
         self.`lastRun` = try box.decode(String?.self, forKey: .`lastRun`)
@@ -33861,6 +33865,7 @@ public struct WorkIntegrationsResultOption0ValueDataIntegrationsItem: Codable, S
         try box.encode(`project`, forKey: .`project`)
         try box.encode(`from`, forKey: .`from`)
         try box.encodeIfPresent(`scopes`, forKey: .`scopes`)
+        try box.encode(`watches`, forKey: .`watches`)
         try box.encode(`settings`, forKey: .`settings`)
         try box.encode(`actions`, forKey: .`actions`)
         try box.encode(`lastRun`, forKey: .`lastRun`)
@@ -34403,6 +34408,7 @@ public struct WorkIntegrationUseResultOption0ValueDataIntegration: Codable, Send
     public var `project`: String?
     public var `from`: String?
     public var `scopes`: [String: WorkIntegrationUseResultOption0ValueDataIntegrationScopesValue]?
+    public var `watches`: Bool
     public var `settings`: [String: GenesisToolsJSON]
     public var `actions`: [WorkIntegrationUseResultOption0ValueDataIntegrationActionsItem]
     public var `lastRun`: String?
@@ -34411,7 +34417,7 @@ public struct WorkIntegrationUseResultOption0ValueDataIntegration: Codable, Send
     public var `failures`: Double
     public var `since`: String?
     public var `lastRead`: WorkIntegrationUseResultOption0ValueDataIntegrationLastRead?
-    public init(`id`: String, `label`: String, `privacy`: WorkIntegrationUseResultOption0ValueDataIntegrationPrivacy, `enabled`: Bool, `project`: String? = nil, `from`: String? = nil, `scopes`: [String: WorkIntegrationUseResultOption0ValueDataIntegrationScopesValue]? = nil, `settings`: [String: GenesisToolsJSON], `actions`: [WorkIntegrationUseResultOption0ValueDataIntegrationActionsItem], `lastRun`: String? = nil, `outcome`: String? = nil, `problem`: String? = nil, `failures`: Double, `since`: String? = nil, `lastRead`: WorkIntegrationUseResultOption0ValueDataIntegrationLastRead? = nil) {
+    public init(`id`: String, `label`: String, `privacy`: WorkIntegrationUseResultOption0ValueDataIntegrationPrivacy, `enabled`: Bool, `project`: String? = nil, `from`: String? = nil, `scopes`: [String: WorkIntegrationUseResultOption0ValueDataIntegrationScopesValue]? = nil, `watches`: Bool, `settings`: [String: GenesisToolsJSON], `actions`: [WorkIntegrationUseResultOption0ValueDataIntegrationActionsItem], `lastRun`: String? = nil, `outcome`: String? = nil, `problem`: String? = nil, `failures`: Double, `since`: String? = nil, `lastRead`: WorkIntegrationUseResultOption0ValueDataIntegrationLastRead? = nil) {
         self.`id` = `id`
         self.`label` = `label`
         self.`privacy` = `privacy`
@@ -34419,6 +34425,7 @@ public struct WorkIntegrationUseResultOption0ValueDataIntegration: Codable, Send
         self.`project` = `project`
         self.`from` = `from`
         self.`scopes` = `scopes`
+        self.`watches` = `watches`
         self.`settings` = `settings`
         self.`actions` = `actions`
         self.`lastRun` = `lastRun`
@@ -34428,7 +34435,7 @@ public struct WorkIntegrationUseResultOption0ValueDataIntegration: Codable, Send
         self.`since` = `since`
         self.`lastRead` = `lastRead`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `label`; case `privacy`; case `enabled`; case `project`; case `from`; case `scopes`; case `settings`; case `actions`; case `lastRun`; case `outcome`; case `problem`; case `failures`; case `since`; case `lastRead` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `label`; case `privacy`; case `enabled`; case `project`; case `from`; case `scopes`; case `watches`; case `settings`; case `actions`; case `lastRun`; case `outcome`; case `problem`; case `failures`; case `since`; case `lastRead` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -34438,6 +34445,7 @@ public struct WorkIntegrationUseResultOption0ValueDataIntegration: Codable, Send
         self.`project` = try box.decode(String?.self, forKey: .`project`)
         self.`from` = try box.decode(String?.self, forKey: .`from`)
         self.`scopes` = try box.decodeIfPresent([String: WorkIntegrationUseResultOption0ValueDataIntegrationScopesValue].self, forKey: .`scopes`)
+        self.`watches` = try box.decode(Bool.self, forKey: .`watches`)
         self.`settings` = try box.decode([String: GenesisToolsJSON].self, forKey: .`settings`)
         self.`actions` = try box.decode([WorkIntegrationUseResultOption0ValueDataIntegrationActionsItem].self, forKey: .`actions`)
         self.`lastRun` = try box.decode(String?.self, forKey: .`lastRun`)
@@ -34456,6 +34464,7 @@ public struct WorkIntegrationUseResultOption0ValueDataIntegration: Codable, Send
         try box.encode(`project`, forKey: .`project`)
         try box.encode(`from`, forKey: .`from`)
         try box.encodeIfPresent(`scopes`, forKey: .`scopes`)
+        try box.encode(`watches`, forKey: .`watches`)
         try box.encode(`settings`, forKey: .`settings`)
         try box.encode(`actions`, forKey: .`actions`)
         try box.encode(`lastRun`, forKey: .`lastRun`)

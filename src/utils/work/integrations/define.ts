@@ -142,7 +142,7 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
     isLocal: (project: string) => boolean;
 }): Promise<Page | Blocked> {
     const { spec, reads, isLocal } = ask;
-    const { config, since, limit, signal, tally } = ask.input;
+    const { config, since, limit, looking, signal, tally } = ask.input;
 
     if (!isLocal(config.project)) {
         return notHere(spec.id, config.project);
@@ -185,6 +185,7 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
         from: dayStart(since ?? days.sort()[0] ?? config.from),
         named: new Set(Object.keys(config.scopes)),
         limit,
+        looking,
         signal,
     });
 

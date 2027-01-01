@@ -1,7 +1,11 @@
 /** The methods of the integrations and of the outbox: what each door calls, and what it answers. */
 import { randomUUID } from "node:crypto";
 import { errorMessage } from "@genesiscz/utils/error-message";
-import { workIntakeInstallCommand, workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
+import {
+    workIntakeInstallCommand,
+    workIntegrationUseCommand,
+    workTriggersInstallCommand,
+} from "@genesiscz/utils/genesis-tools/tools/work";
 import { logger } from "@genesiscz/utils/logger";
 import {
     type Diagnostic,
@@ -58,10 +62,32 @@ export interface IntegrationPort {
     uninstall(options: { dryRun: boolean }): Promise<TriggerTaskRemoval>;
 }
 
+/**
+ * Which integrations the owner turned off, for a triggers run. A door without integrations knows none. A file that does
+ * not read counts as all off, because it may be the owner's "off" that does not read.
+ */
+export function integrationOff(port: IntegrationPort | undefined): (id: string) => boolean {
+    if (port === undefined) {
+        return () => false;
+    }
+
+    try {
+        const file = port.document().read();
+        return (id) => configOf(file, id).config?.enabled !== true;
+    } catch (error) {
+        logger.warn({ error }, "work triggers: the integrations file does not read");
+        return () => true;
+    }
+}
+
 /** One run stops after this many pages, and the next one goes on from there. */
 const PAGES = 40;
 const PAGE_SIZE = 25;
-const RUN_LIMIT_MS = 90_000;
+/**
+ * One run over all integrations: a new one starts every five minutes, and the daemon ends it after two. Nothing starts in
+ * the second half, so a slow source does not leave the one behind it a few seconds to fail in.
+ */
+const RUN_LIMIT_MS = 100_000;
 const SEND_LIMIT_MS = 30_000;
 
 interface Ask {
@@ -111,6 +137,7 @@ function rowOf(
         project: config?.project ?? null,
         from: config?.from ?? null,
         scopes: config?.scopes ?? {},
+        watches: Object.keys(integration.evidence).length > 0,
         settings: config?.settings ?? {},
         actions: Object.entries(integration.actions).map(([id, { title }]) => ({
             id,
@@ -129,20 +156,44 @@ function rowOf(
 /** An integration that is on with no task looks like one that finds nothing, so every answer says it. */
 function taskNote(on: boolean, scheduled: boolean | null) {
     return on && scheduled === false
-        ? {
-              diagnostics: [
-                  warningDiagnostic(
+        ? [
+              {
+                  diagnostic: warningDiagnostic(
                       "INTAKE_NOT_SCHEDULED",
                       "It is on, but no daemon task is installed, so nothing reads by itself."
                   ),
-              ],
-              next: [
-                  {
+                  next: {
                       do: `install the task (${workIntakeInstallCommand()})`,
                       call: { method: "intakeInstall", params: {} },
                   },
-              ],
-          }
+              },
+          ]
+        : [];
+}
+
+/** An integration arms a trigger that ends its item, and only the task of the triggers looks at it. */
+async function triggerNote(watching: boolean, { ports }: Pick<WorkContext, "ports">) {
+    if (!watching || (await ports.triggers?.scheduled()) !== false) {
+        return [];
+    }
+
+    return [
+        {
+            diagnostic: warningDiagnostic(
+                "TRIGGERS_NOT_SCHEDULED",
+                "No daemon task runs the triggers, so what you answer or close outside does not end its item by itself."
+            ),
+            next: {
+                do: `install the task (${workTriggersInstallCommand()})`,
+                call: { method: "triggersInstall", params: {} },
+            },
+        },
+    ];
+}
+
+function withNotes(notes: ReturnType<typeof taskNote>) {
+    return notes.length > 0
+        ? { diagnostics: notes.map(({ diagnostic }) => diagnostic), next: notes.map(({ next }) => next) }
         : {};
 }
 
@@ -162,7 +213,9 @@ export async function integrations({ ctx }: Ask): Promise<Reply<IntegrationsResu
     const rows = port.table().map((one) => rowOf(one, configOf(read.file, one.id), ctx));
     const scheduled = await port.scheduled();
     const on = rows.some(({ enabled }) => enabled);
-    return okReply("integrations", { scheduled, integrations: rows }, taskNote(on, scheduled));
+    const watching = rows.some(({ enabled, watches }) => enabled && watches);
+    const notes = [...taskNote(on, scheduled), ...(await triggerNote(watching, ctx))];
+    return okReply("integrations", { scheduled, integrations: rows }, withNotes(notes));
 }
 
 export async function integrationUse(
@@ -214,6 +267,11 @@ export async function integrationUse(
             return refuse("PROJECT_REQUIRED", `Name the project that takes its items: ${command}`, "project");
         }
 
+        // To turn it off is always possible: what stops a read from working must not keep it on.
+        if (turnsOff && config !== null) {
+            return { changed };
+        }
+
         if (!port.isLocal(changed.project)) {
             return refuse(
                 "PROJECT_NOT_HERE",
@@ -258,8 +316,15 @@ export async function integrationUse(
         }
 
         const row = rowOf(integration, { config: outcome.changed, problem: null }, ctx);
-        const note = taskNote(outcome.changed.enabled, await port.scheduled());
-        return okReply(verb, { integration: row, file: document.path }, { ...note, ...(dryRun ? { dryRun } : {}) });
+        const notes = [
+            ...taskNote(row.enabled, await port.scheduled()),
+            ...(await triggerNote(row.enabled && row.watches, ctx)),
+        ];
+        return okReply(
+            verb,
+            { integration: row, file: document.path },
+            { ...withNotes(notes), ...(dryRun ? { dryRun } : {}) }
+        );
     } catch (error) {
         const message = `${document.path} could not be changed: ${errorMessage(error)}`;
         return failReply(verb, [errorDiagnostic("INTEGRATIONS_UNREADABLE", message)]);
@@ -282,7 +347,7 @@ function reportOf({ preview, fix, ...report }: IntakeReport): IntakeRunResult["r
 
 export async function intakeRun(
     ask: { integration?: string; since?: string; force?: boolean },
-    { ctx, dryRun }: Ask
+    { ctx, dryRun, limitMs = RUN_LIMIT_MS }: Ask & { limitMs?: number }
 ): Promise<Reply<IntakeRunResult>> {
     const verb = "intakeRun";
     const port = ctx.ports.integrations;
@@ -315,10 +380,19 @@ export async function intakeRun(
 
     const view = sqlView(ctx.db);
     const store = intakeStore(ctx.db);
-    const signal = AbortSignal.timeout(RUN_LIMIT_MS);
+    const signal = AbortSignal.timeout(limitMs);
+    const began = performance.now();
     const reports: IntakeRunResult["reports"] = [];
+    const left: string[] = [];
+    // The one that waits the longest goes first, so what this run leaves is the first of the next one.
+    const lastRun = ({ id }: Integration) => store.peek(id).lastRun?.getTime() ?? 0;
 
-    for (const integration of chosen) {
+    for (const integration of chosen.toSorted((a, b) => lastRun(a) - lastRun(b))) {
+        if (performance.now() - began > limitMs / 2) {
+            left.push(integration.label);
+            continue;
+        }
+
         const { config, problem } = configOf(read.file, integration.id);
         const writer: WorkContext = { ...ctx, actor: intakeActor(integration.id) };
         const report = await runIntake(
@@ -374,7 +448,15 @@ export async function intakeRun(
         );
     }
 
-    return okReply(verb, { dryRun, reports }, dryRun ? { dryRun } : {});
+    const late = infoDiagnostic(
+        "INTAKE_LATER",
+        `The time of this run is used. The next one reads: ${left.join(", ")}.`
+    );
+    return okReply(
+        verb,
+        { dryRun, reports },
+        { ...(dryRun ? { dryRun } : {}), ...(left.length > 0 ? { diagnostics: [late] } : {}) }
+    );
 }
 
 export async function intakeInstall({ ctx, dryRun }: Ask): Promise<Reply<TriggerTask & { installed: boolean }>> {

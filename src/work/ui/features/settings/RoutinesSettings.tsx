@@ -6,11 +6,12 @@ import { DAYS, routineWords } from "@app/work/ui/features/settings/outside-model
 import { CONTROL_CLASS, NumberField, Setting } from "@app/work/ui/features/settings/parts";
 import { workQuery, writeWork } from "@app/work/ui/lib/hooks";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { ChipGroup } from "@genesiscz/utils/ui/arc/chip-group/chip-group";
 import { Switch } from "@genesiscz/utils/ui/components/switch";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
 import { ROUTINE_TARGETS, type RoutineRow, type RoutineTarget } from "@genesiscz/utils/work/routines/shapes";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 const TASK: DaemonTaskText = {
@@ -68,24 +69,38 @@ interface Change {
 
 function RoutineSetting({ row }: { row: RoutineRow }) {
     const client = useQueryClient();
+    // The writes and the runs of one row go in the order they were made, so the last choice is the one that stays.
+    const scope = { id: `routine:${row.id}` };
+    const writes = ["routineSet", row.id];
     const change = useMutation({
+        mutationKey: writes,
+        scope,
         mutationFn: async (params: Change) => {
             await writeWork(client, "routineSet", { params: { routine: row.id, ...params } });
             await client.refetchQueries({ queryKey: READ.queryKey });
         },
     });
+    // What is chosen and not saved yet: the controls show it, so the next choice starts from it.
+    const pending = useMutationState({
+        filters: { mutationKey: writes, status: "pending" },
+        select: (mutation) => mutation.state.variables as Change,
+    });
+    const chosen: RoutineRow = Object.assign({}, row, ...pending);
+    // A text says what a run did with the settings it was made with, so a later change takes it away.
+    const made = SafeJSON.stringify([chosen.at, chosen.days, chosen.minutesBefore, chosen.reads, chosen.deliver]);
     const run = useMutation({
-        mutationFn: async ({ dryRun }: { dryRun: boolean }) => {
+        scope,
+        mutationFn: async ({ dryRun }: { dryRun: boolean; made: string }) => {
             const reply = await writeWork(client, "routinesRun", { params: { routine: row.id }, call: { dryRun } });
             return { dryRun, report: reply.data.reports[0] };
         },
     });
     const start = (dryRun: boolean) => {
         if (!run.isPending) {
-            run.mutate({ dryRun });
+            run.mutate({ dryRun, made });
         }
     };
-    const shown = run.data;
+    const shown = run.variables?.made === made ? run.data : undefined;
 
     return (
         <Setting name="routines" label={row.label} detail={routineWords(row)} keywords={row.id} wide>
@@ -93,21 +108,21 @@ function RoutineSetting({ row }: { row: RoutineRow }) {
                 <div className="flex flex-wrap items-center gap-3">
                     <Switch
                         aria-label={`Tell ${row.label}`}
-                        checked={row.enabled}
+                        checked={chosen.enabled}
                         disabled={change.isPending}
                         onCheckedChange={(enabled) => change.mutate({ enabled })}
                     />
-                    {row.at !== null && (
+                    {chosen.at !== null && (
                         <ClockField
                             label={`Time of ${row.label}`}
-                            value={row.at}
+                            value={chosen.at}
                             onCommit={(at) => change.mutate({ at })}
                         />
                     )}
-                    {row.minutesBefore !== null && (
+                    {chosen.minutesBefore !== null && (
                         <NumberField
                             label={`Minutes before a meeting for ${row.label}`}
-                            value={row.minutesBefore}
+                            value={chosen.minutesBefore}
                             min={5}
                             max={120}
                             unit="minutes before"
@@ -133,11 +148,11 @@ function RoutineSetting({ row }: { row: RoutineRow }) {
                         Tell me now
                     </Button>
                 </div>
-                {row.at !== null && (
+                {chosen.at !== null && (
                     <ChipGroup
                         label={`Days of ${row.label}`}
                         options={DAYS}
-                        value={(row.days ?? DAYS.map(({ value }) => Number(value))).map(String)}
+                        value={(chosen.days ?? DAYS.map(({ value }) => Number(value))).map(String)}
                         onValueChange={(picked) => {
                             // A routine with no day would be off without saying so: the switch does that.
                             if (picked.length > 0) {
@@ -149,7 +164,7 @@ function RoutineSetting({ row }: { row: RoutineRow }) {
                 <ChipGroup
                     label={`Where ${row.label} is told`}
                     options={ROUTINE_TARGETS.map((value) => ({ value, label: TARGET_LABEL[value] }))}
-                    value={row.deliver}
+                    value={chosen.deliver}
                     onValueChange={(picked) => {
                         const deliver = ROUTINE_TARGETS.filter((target) => picked.includes(target));
 

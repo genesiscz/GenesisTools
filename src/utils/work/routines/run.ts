@@ -57,9 +57,17 @@ export function clockKey(id: string, when: Routine["when"], now: Date): string |
     }
 
     const [hours = 0, minutes = 0] = when.at.split(":").map(Number);
-    const late = now.getHours() * 60 + now.getMinutes() - (hours * 60 + minutes);
-    const today = when.days?.includes(now.getDay() || 7) ?? true;
-    return today && late >= 0 && late < GRACE_MINUTES ? `${id}:${formatLocalDate(now)}` : null;
+    const planned = new Date(now);
+    planned.setHours(hours, minutes, 0, 0);
+
+    // The last planned moment: a time late in the day is still due just after midnight, on the day it was planned.
+    if (planned > now) {
+        planned.setDate(planned.getDate() - 1);
+    }
+
+    const late = (now.getTime() - planned.getTime()) / 60_000;
+    const onDay = when.days?.includes(planned.getDay() || 7) ?? true;
+    return onDay && late < GRACE_MINUTES ? `${id}:${formatLocalDate(planned)}` : null;
 }
 
 const minutesUntil = (meeting: NextMeeting, now: Date) => (meeting.start.getTime() - now.getTime()) / 60_000;
@@ -106,7 +114,10 @@ export function textOf(
 }
 
 /** What this pass tells, and what it cannot tell because the calendar does not answer. */
-async function due(deps: RoutineDeps, only: string | null): Promise<{ due: Due[]; blocked: Report[] }> {
+async function due(
+    deps: RoutineDeps,
+    only: string | null
+): Promise<{ due: Due[]; blocked: Report[]; calendarAnswered: boolean }> {
     const { now } = deps;
     const chosen = Object.entries(deps.routines).filter(([id, { enabled }]) => (only === null ? enabled : id === only));
     const reach = Math.max(
@@ -150,7 +161,7 @@ async function due(deps: RoutineDeps, only: string | null): Promise<{ due: Due[]
         }
     }
 
-    return { due: found, blocked };
+    return { due: found, blocked, calendarAnswered: reach > 0 && read.ok };
 }
 
 async function tell(deps: RoutineDeps, { id, routine, key, meeting }: Due, dryRun: boolean): Promise<Report | null> {
@@ -205,6 +216,16 @@ async function tell(deps: RoutineDeps, { id, routine, key, meeting }: Due, dryRu
     return { routine: id, outcome, to, problem, fix: null, text };
 }
 
+/** One row for each routine that cannot tell, so its last run says why. */
+function keepBlocked({ db, now }: RoutineDeps, blocked: readonly Report[]): void {
+    for (const { routine, problem, fix } of blocked) {
+        db.run(
+            "INSERT OR REPLACE INTO routine_runs (key, routine, ts, outcome, problem) VALUES (?, ?, ?, 'blocked', ?)",
+            [`${routine}:blocked`, routine, now.toISOString(), fix === null ? problem : `${problem} (${fix})`]
+        );
+    }
+}
+
 /** `only` tells one routine now, by hand, also when it is off or was told today. */
 export async function runRoutines(
     deps: RoutineDeps,
@@ -212,6 +233,14 @@ export async function runRoutines(
 ): Promise<Report[]> {
     const found = await due(deps, only);
     const reports = [...found.blocked];
+
+    if (!dryRun) {
+        if (found.calendarAnswered) {
+            deps.db.run("DELETE FROM routine_runs WHERE outcome = 'blocked'");
+        }
+
+        keepBlocked(deps, found.blocked);
+    }
 
     for (const one of found.due) {
         const report = await tell(deps, one, dryRun);

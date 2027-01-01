@@ -10,6 +10,7 @@ import { logger } from "@genesiscz/utils/logger";
 import type { Actor, ItemFields } from "../model/item";
 import {
     DEFAULT_TRIGGER_SETTINGS,
+    INTAKE_TRIGGER_ID,
     type PowerSource,
     TRIGGER_MINUTES,
     type TriggerCheckState,
@@ -110,7 +111,10 @@ interface StateRow {
 export const CLOSED_STATES = new Set(["done", "dropped"]);
 
 /** The items that hold at least one trigger; one of them when `item` names it. */
-export function armedItems(db: Database, item?: string): (ArmedItem & { defs: TriggerDef[] })[] {
+export function armedItems(
+    db: Database,
+    item?: string
+): (ArmedItem & { defs: TriggerDef[]; integration: string | null })[] {
     const rows = db
         .query<ArmedItem, string[]>(
             `SELECT id, project, title, state, fields FROM items
@@ -120,7 +124,9 @@ export function armedItems(db: Database, item?: string): (ArmedItem & { defs: Tr
         .all(...(item !== undefined ? [item] : []));
     return rows.map((row) => {
         const fields = SafeJSON.parse(row.fields, { strict: true }) as ItemFields;
-        return { ...row, defs: fields.triggers ?? [] };
+        // An origin key is "<integration>:<the source's id>", and only the intake writes an origin.
+        const integration = fields.origin?.key.split(":")[0] ?? null;
+        return { ...row, defs: fields.triggers ?? [], integration };
     });
 }
 
@@ -175,13 +181,15 @@ export async function runTriggersOnce(input: {
     force: boolean;
     item?: string;
     deadlineMs: number;
+    /** An integration that is off does not end its items by itself. Without it every integration counts as on. */
+    integrationOff?: (integration: string) => boolean;
     fire: (f: {
         item: string;
         trigger: string;
         event: string;
         text: string;
         url?: string;
-    }) => Promise<"fired" | "gone" | "failed">;
+    }) => Promise<"fired" | "gone" | "failed" | "held">;
 }): Promise<TriggerRunReport> {
     const { db, port, settings, now, dryRun, force } = input;
     const started = Date.now();
@@ -210,6 +218,17 @@ export async function runTriggersOnce(input: {
 
             if (CLOSED_STATES.has(item.state)) {
                 skip("closed-item");
+                continue;
+            }
+
+            // Only the trigger that the intake armed: one that a person made stays theirs.
+            if (
+                def.effect === "finish" &&
+                def.id === INTAKE_TRIGGER_ID &&
+                item.integration !== null &&
+                input.integrationOff?.(item.integration) === true
+            ) {
+                skip("integration-off");
                 continue;
             }
 
@@ -303,6 +322,22 @@ export async function runTriggersOnce(input: {
                         log.debug({ err, item: item.id, trigger: def.id }, "work triggers: the firing threw");
                         return "failed" as const;
                     });
+
+                if (outcome === "held") {
+                    // The old handoff log does not take this finish. A retry soon changes nothing, and the trigger stays.
+                    const error = "the event happened, and the old handoff log does not take this finish";
+                    report.failed.push({ item: item.id, trigger: def.id, error });
+                    saveState(db, {
+                        item: item.id,
+                        trigger: def.id,
+                        snapshot: state?.snapshot ?? null,
+                        last_check_ts: now.toISOString(),
+                        next_check_ts: new Date(now.getTime() + MAX_BACKOFF_MINUTES * 60_000).toISOString(),
+                        failures: (state?.failures ?? 0) + 1,
+                        last_error: error,
+                    });
+                    continue;
+                }
 
                 if (outcome === "failed") {
                     // The firing was not written: keep the snapshot it fired against, so the next run sees the

@@ -16,6 +16,7 @@ import {
     type MailAnswer,
     mailAnswer,
     readWaitingMails,
+    sentFrom,
     type WaitingAsk,
     type WaitingPage,
 } from "@genesiscz/utils/macos/mail/waiting";
@@ -200,6 +201,11 @@ export class MailDatabase extends MacDatabase {
      */
     async selectStaleChunkIds(indexDb: Database, tableName: string): Promise<string[]> {
         return selectStaleMailChunkIds(indexDb, this.getDb(), tableName);
+    }
+
+    /** The addresses he sends as, by his sent mailboxes (mail/waiting.ts). */
+    sentFrom(): string[] {
+        return sentFrom(this.getDb());
     }
 
     /** Mails of people that wait for the owner's answer (mail/waiting.ts). */

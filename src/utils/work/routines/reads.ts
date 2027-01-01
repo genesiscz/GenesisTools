@@ -4,7 +4,7 @@ import { formatLocalDate } from "@genesiscz/utils/date";
 import type { Item } from "../model/item";
 import { SEVERITIES } from "../model/vocab";
 import { waitsForOwner } from "../model/wait";
-import { selectItems } from "../store/view";
+import { selectAllItems } from "../store/view";
 import type { RoutineListName } from "./shapes";
 
 /** A wait for somebody else is worth a line after this many days. */
@@ -100,10 +100,9 @@ const LISTS: Readonly<Record<RoutineListName, ReadList>> = {
         };
     },
     "done-today"(_open, { db, now }) {
-        const today = formatLocalDate(now);
-        const done = selectItems(db, { states: ["done"], order: "updated", limit: 500 }).filter(
-            ({ closedTs }) => closedTs !== undefined && formatLocalDate(new Date(closedTs)) === today
-        );
+        const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+        const done = selectAllItems(db, { states: ["done"], closedSince: midnight });
+        done.sort((a, b) => b.updatedTs.localeCompare(a.updatedTs));
         return { heading: "Done today", lines: done.map((item) => line(item, null)) };
     },
     "last-time"(open, { meeting }) {
@@ -126,7 +125,7 @@ function isListName(name: string): name is RoutineListName {
 }
 
 export function readLists(reads: readonly string[], ctx: ReadsContext): RoutineList[] {
-    const open = selectItems(ctx.db, { states: OPEN, snoozed: "hide", limit: 10_000 });
+    const open = selectAllItems(ctx.db, { states: OPEN, snoozed: "hide" });
     return reads.flatMap((read) => {
         const [name = "", only = null] = read.split(":");
         return isListName(name) ? [LISTS[name](open, ctx, only)] : [];

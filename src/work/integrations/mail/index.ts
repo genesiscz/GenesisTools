@@ -9,16 +9,15 @@ import type { WaitingMail } from "@genesiscz/utils/macos/mail/waiting";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Blocked, Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
-import { mailKind, messageAddress } from "../../triggers/mail";
-import { type MailReader, openMail } from "../../triggers/mail/reader";
+import { aliasesSchema, mailKind, messageAddress } from "../../triggers/mail";
+import { type MailReader, openMail, ownerAddresses } from "../../triggers/mail/reader";
 
 const DAY = 86_400;
 
 const settingsSchema = z.strictObject({
     /** So many days without an answer make an item. */
     days: z.number().int().min(1).max(30).default(1),
-    /** Addresses of his that no account of Mail has (an alias): a mail from them is his. */
-    me: z.array(z.email()).max(20).default([]),
+    me: aliasesSchema,
     /** Off: the item names the person and the account, and not the subject. */
     subjects: z.boolean().default(true),
 });
@@ -40,6 +39,8 @@ function blockedBy(error: unknown): Blocked | null {
     }
 
     // macOS answers "there is no such file" to a process without the grant too, so both name the grant.
+    const setUp =
+        error.code === "no-access" ? "" : " If Mail was never set up, add an account in Mail and let it download.";
     return {
         kind: "blocked",
         code: "grant-missing",
@@ -47,7 +48,7 @@ function blockedBy(error: unknown): Blocked | null {
             error.code === "no-access"
                 ? "macOS does not let this process read Mail."
                 : "Mail has no message index on this Mac, or this process may not see it.",
-        fix: { command: macosPermissionsCommand(), sentence: "Give GenesisTools Full Disk Access." },
+        fix: { command: macosPermissionsCommand(), sentence: `Give GenesisTools Full Disk Access.${setUp}` },
     };
 }
 
@@ -78,7 +79,7 @@ export function mailIntegration(
                 try {
                     mail = await open();
                     const accounts = await mail.accounts();
-                    const own = [...new Set([...accounts.values(), ...me.map((address) => address.toLowerCase())])];
+                    const own = await ownerAddresses(mail, me);
                     const ask = { own, after: cursor?.row ?? null, from, waitSeconds: days * DAY, limit };
                     const { mails, end, more } = mail.waiting(ask);
                     const things = mails.map((found) => {

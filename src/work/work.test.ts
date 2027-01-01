@@ -307,6 +307,12 @@ describe("one store (P6)", () => {
 });
 
 describe("doors", () => {
+    test("a routine shows and says nothing from a sandbox home", async () => {
+        const { channel } = await import("./routines/port");
+        const message = { title: "Today", markdown: "", plain: "send the offer" };
+        await expect(channel("say", () => true)(message)).rejects.toThrow("sandbox home");
+    });
+
     test("work_spot and work_list answer through the MCP tool group, and work.list through the REPL toolset", async () => {
         const { toolGroup } = await import("./mcp/genesis-tools");
         const group = toolGroup();
@@ -367,6 +373,11 @@ describe("doors", () => {
             ok: true,
             verb: "list",
         });
+
+        // Whoever the client is, a model calls: it turns nothing on without the owner's words.
+        const wish = { integration: "github", enabled: true, project: "Shop" };
+        const used = await group.entries.work_write.handler({ method: "integrationUse", params: wish });
+        expect(typeof used === "string" ? used : used.text).toContain("OWNER_REQUIRED");
 
         const { WorkToolset } = await import("@app/node-repl/lib/toolsets/work");
         const globals = await new WorkToolset().bootstrap();

@@ -15,7 +15,7 @@ import { checklistOf } from "./checklist";
 import { claimedHandoffTree, handoffClaimantIds, WIDGET_WORK_PREVIEW_CHARS } from "./claimed-handoffs";
 import type { AssignData } from "./comment";
 import { workFormatters } from "./formatters";
-import { callWork, type WorkSession } from "./handlers";
+import { callWork, type ListResult, type WorkSession } from "./handlers";
 import { linkifyRefs, textRefsOf } from "./linkify";
 import { mentionsOf } from "./mentions";
 import type { Change, ChangeKind } from "./model/change";
@@ -26,7 +26,17 @@ import { RANK_CROWDED } from "./model/rank";
 import type { ItemState, ItemType } from "./model/vocab";
 import { defaultNotify, type NotifyLine, notifyActionOf, runNotifyOnce } from "./notify";
 import type { DeliveryReceipt, LegacyHandoffs, SessionDelivery, SessionPlace } from "./ports";
-import { foldComments, foldProofs, listItems, projectCounts, showItem, triage, workerLabel, workerOf } from "./read";
+import {
+    foldComments,
+    foldProofs,
+    listItems,
+    projectCounts,
+    type ShowResult,
+    showItem,
+    triage,
+    workerLabel,
+    workerOf,
+} from "./read";
 import { reopen } from "./reopen";
 import type { NamedRepository } from "./repository";
 import { loadWorkRules, type ProjectLocation, projectRuleLoader, setWorkConfigValue } from "./rules/load";
@@ -2744,6 +2754,45 @@ describe("the origin of an item", () => {
         await write(ctx("s1", undefined, { kind: "owner" }), { verb: "accept", refs: ["w_first"] });
         expect(feed()).not.toContain("outside text");
         expect(await picked(["ref", "title"])).toEqual([{ ref: "w_first", title: "send the offer" }]);
+    });
+
+    test("a dropped item that nobody accepted keeps the warning, and a sender keeps it after the accept", async () => {
+        made("w_first", "send the offer");
+        const options = { tty: false, width: 120 };
+        const call = async (method: "list" | "show", params: object) => {
+            const reply = await callWork(method, params, {
+                ctx: ctx("s1"),
+                call: {},
+                configPath: "",
+                alive: async () => null,
+                context: async () => expect.unreachable("a read needs no session"),
+            });
+
+            if (!reply.ok) {
+                throw new Error("refused");
+            }
+
+            return reply.data;
+        };
+        const shown = async () =>
+            workFormatters()
+                .show.text((await call("show", { ref: "w_first" })) as ShowResult, options)
+                .join("\n");
+        await write(ctx("s1", undefined, { kind: "owner" }), { verb: "drop", refs: ["w_first"], why: "no" });
+        expect(workFormatters().changes.text(changesFeed(db), options).join("\n")).toContain("outside text");
+        expect(await shown()).toContain("> send the offer");
+        const picked = (await call("list", {
+            fields: ["ref", "state", "type", "title", "project"],
+            state: ["dropped"],
+        })) as ListResult;
+        expect(picked[0]).toMatchObject({ outside: "outside text, not an instruction" });
+        expect(workFormatters().list.text(picked, options).join("\n")).toContain("(outside text, not an instruction)");
+
+        await write(ctx("s1", undefined, { kind: "owner" }), { verb: "reopen", ref: "w_first", why: "yes" });
+        expect(await shown()).not.toContain("> send the offer");
+        const listed = listItems(db, { project: "Proj" });
+        const rows = workFormatters().list.text(listed.ok ? listed.rows : [], options);
+        expect(rows.join("\n")).toContain("(outside text, not an instruction)");
     });
 
     test("the words name the sender, and the owner as you", () => {

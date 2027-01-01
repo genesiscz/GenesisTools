@@ -5,9 +5,11 @@ import { sendInboxMessage } from "@app/question/lib/message";
 import { routerLink } from "@genesiscz/utils/browser-router/router-link";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { isTaskRegistered, registerTask, unregisterTask } from "@genesiscz/utils/daemon/register";
+import { logger } from "@genesiscz/utils/logger";
 import { appleCalendarEntries } from "@genesiscz/utils/meetings/calendar";
 import { dispatchNotificationReport } from "@genesiscz/utils/notifications/dispatch";
 import type { ChannelName } from "@genesiscz/utils/notifications/types";
+import { sandboxInstalled } from "@genesiscz/utils/storage/real-home-guard";
 import { integrationsDocument } from "@genesiscz/utils/work/integrations/settings";
 import type { RoutinePort } from "@genesiscz/utils/work/routines/doors";
 import type { DeliveryTable, MeetingsRead, Told } from "@genesiscz/utils/work/routines/run";
@@ -25,9 +27,14 @@ const TASK: TriggerTask = {
 };
 
 /** A channel that is off or refuses did not tell anybody, so it is an error here. */
-const channel =
-    (name: ChannelName) =>
+export const channel =
+    (name: ChannelName, sandboxed = sandboxInstalled) =>
     async ({ title, plain }: Told): Promise<void> => {
+        // The home is a copy, and the screen and the speaker are the person's own.
+        if (sandboxed()) {
+            throw new Error("this is a sandbox home, so nothing is shown or said on this Mac");
+        }
+
         const { sent } = await dispatchNotificationReport({ app: APP, title, message: plain, only: [name] });
 
         if (!sent.includes(name)) {
@@ -84,7 +91,8 @@ export function routinePort(): RoutinePort {
         async scheduled() {
             try {
                 return await isTaskRegistered(ROUTINES_TASK_NAME);
-            } catch {
+            } catch (error) {
+                logger.warn({ error, task: ROUTINES_TASK_NAME }, "the daemon config could not be read");
                 return null;
             }
         },

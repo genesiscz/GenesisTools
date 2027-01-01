@@ -25,8 +25,8 @@ is described, what makes a fact the same fact, and what may leave the Mac.
    keys too, so a part that is read later makes no second item, and a second sighting gives a known item the names that
    nobody holds yet. No caller can write an origin.
 4. **An item keeps the words of its origin** (label, picture, person, place, time). A row needs no table of integrations, and
-   it keeps its line after an integration is gone. Until the owner accepts the item its title is outside text, and every
-   text that an agent reads says so.
+   it keeps its line after an integration is gone. Until the owner accepts the item its title is outside text, in every
+   state. The sender, the place and the quote stay outside text after the accept. Every text that an agent reads says so.
 5. **An item that an integration filed never goes outside before somebody accepted it**, in any state, and an item that was
    dropped before it was ever sent stays here, whoever filed it. The push plan asks the journal, not the state, and a state that
    a connector wrote is nobody's accept. Such an item is not paired before the accept. To claim or reopen it is the accept.
@@ -34,7 +34,8 @@ is described, what makes a fact the same fact, and what may leave the Mac.
    would else be enough. What names an item that stays here, as its parent or by a link, goes out without it, and is sent
    again when that item goes out.
 6. **Privacy is in the type.** A `personal` source reads only the scopes that the owner named, and it cannot hand a fact to a
-   model: such a definition does not compile. Meetings are personal.
+   model: such a definition does not compile. Meetings are personal. A tracker is asked only for the named places too: the
+   query itself is limited, and only a look (a dry run, or a run with no named place) asks for the whole list.
 7. **"Cannot read" is never "nothing new".** A source without its grant answers `blocked` with the reason and the fix. What is
    read and not filed is counted by its reason, also a thing that does not parse. Any other error fails the run, the position
    stays, and the next run reads the same thing again.
@@ -46,6 +47,7 @@ is described, what makes a fact the same fact, and what may leave the Mac.
    polls. Its effect `finish` ends the item with "auto: <the event>" as the proof. It asks the same role rule and the same
    close check as a finish by a session: where a person must judge, the item waits as `fixed`. The trigger is gone when it
    fired, so the undo is one `reopen` and nothing closes the item again. Evidence is no accept: the item stays on this Mac.
+   The trigger that the intake armed waits while its integration is off.
 
 Main disadvantage: the words of a meeting step are its identity, so a step that the recording app words again becomes a
 second item (4 of 336 in the records of one Mac).
