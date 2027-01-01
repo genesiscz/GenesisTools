@@ -43,7 +43,7 @@ enum BrowseWords {
     }
 
     static func day(_ text: String) -> String {
-        date(text)?.formatted(english.weekday(.abbreviated).day().month(.abbreviated).hour(.twoDigits(amPM: .omitted)).minute()) ?? text
+        date(text)?.formatted(english.weekday(.abbreviated).day().month(.abbreviated).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)) ?? text
     }
 
     /// "1:02:03", "12:30" or "95" as seconds.
