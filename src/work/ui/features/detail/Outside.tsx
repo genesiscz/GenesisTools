@@ -27,7 +27,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popo
 import { Check, Copy, Pencil, Undo2 } from "lucide-react";
 import { useState } from "react";
 import { clearDraft, useDraft } from "./drafts";
-import { outsideCopyQuery, pointerView, proofOf, SHA_CHARS, shortSha } from "./model";
+import { eventUndoOf, outsideCopyQuery, pointerView, proofOf, SHA_CHARS, shortSha } from "./model";
 import { DETAIL_LIST, DETAIL_ROW, MARKDOWN_CLASS, When } from "./parts";
 
 /** A copy button that says it copied: the icon turns into a tick for a moment. */
@@ -180,8 +180,7 @@ export function ProofBlock({ data }: { data: ShowResult }) {
                         reason={reopen.isPending ? "Saving…" : undefined}
                         onClick={() =>
                             reopen.mutate({
-                                // The revision that the page shows: a later finish by hand is not undone.
-                                params: { ref: data.item.id, why: "Undo: it is not done yet.", ifRev: data.item.rev },
+                                params: eventUndoOf(data.item),
                             })
                         }
                         data-e2e="work-event-undo"

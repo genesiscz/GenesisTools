@@ -922,6 +922,13 @@ export interface ProofView {
     byEvent: boolean;
 }
 
+/** The Undo of an end by an event names the revision that the page shows, so a later finish by hand is not undone. */
+export const eventUndoOf = ({ id, rev }: { id: string; rev: number }) => ({
+    ref: id,
+    why: "Undo: it is not done yet.",
+    ifRev: rev,
+});
+
 export function proofOf(log: readonly Change[]): ProofView | null {
     const moves = [...log].sort((a, b) => b.seq - a.seq).filter((change) => change.kind === "moved");
 

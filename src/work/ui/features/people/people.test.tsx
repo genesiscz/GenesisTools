@@ -286,7 +286,7 @@ describe("the answer on the ask page", () => {
             Response.json({ data: found(both) }),
             Response.json({
                 data: {
-                    found: found(both),
+                    found: found([...both, passage(3, "work", "Found with the answer")]),
                     answer: { text: null, enough: false, by: null, note, closed: "No model may read 3 sources." },
                 },
             }),
@@ -307,7 +307,8 @@ describe("the answer on the ask page", () => {
             });
             expect(app().textContent).toContain(note);
             expect(app().textContent).toContain("No model may read 3 sources.");
-            expect(app().querySelectorAll("[data-passage]")).toHaveLength(2);
+            // The numbers of an answer name the passages of its own read, not of the first one.
+            expect(app().querySelectorAll("[data-passage]")).toHaveLength(3);
         } finally {
             spy.mockRestore();
         }
@@ -463,6 +464,25 @@ describe("the waits page", () => {
 
         await press("Back to my text");
         expect(textarea().value).toBe("My own words");
+    });
+
+    test("no typed text is lost over several texts of a model", async () => {
+        await panel();
+        await write("My own words");
+        await press("Write with a model");
+        await write("Model text, changed");
+        await press("Write with a model");
+        expect(textarea().value).toBe("Model text");
+
+        await press("Back to my text");
+        expect(textarea().value).toBe("Model text, changed");
+        await press("Back to my text");
+        expect(textarea().value).toBe("My own words");
+
+        await write("One more");
+        await press("Back to the fixed text");
+        await press("Back to my text");
+        expect(textarea().value).toBe("One more");
     });
 
     test("the text cannot be typed into while a model writes, and the field says why", async () => {
