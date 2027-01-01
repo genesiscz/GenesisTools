@@ -16,6 +16,7 @@ import { pausedNow } from "../auto";
 import { listClips } from "../clip";
 import type { Actor } from "../decision";
 import { clearHalfExports } from "../export-clip";
+import { removeOldMovies } from "../old-movies";
 import { clipsDir } from "../paths";
 import { countDueViews } from "../publishers/view-counts";
 import { readyMark } from "../stop-mark";
@@ -177,6 +178,15 @@ export async function startClipsService(options: ClipsServiceOptions = {}): Prom
                     counted: ({ channelId }) => changed({ what: "channels", id: channelId }),
                 }).catch((error) => log.warn({ error }, "the views were not counted"));
             }
+
+            // Once a day, and only when the person switched it on.
+            await removeOldMovies()
+                .then((gone) => {
+                    for (const id of gone) {
+                        changed({ what: "clip", id });
+                    }
+                })
+                .catch((error) => log.warn({ error }, "old movies were not removed"));
 
             if (!viewsEnd.signal.aborted) {
                 viewsLater(options.viewsEveryMs ?? VIEWS_EVERY_MS);

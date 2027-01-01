@@ -189,10 +189,12 @@ struct WhoSettings: View {
     }
 }
 
-/// What the clips take on the disk, by streamer. Nothing is deleted from here: each row opens its folders in the Finder.
+/// What the clips take on the disk, by streamer, and the switch for old movies. Each row opens its folders in the Finder.
 struct DiskSettings: View {
     let shell: ShellModel
     @State private var disk: ClipsLoad<ClipsDisk> = .idle
+    /// Why the switch did not move.
+    @State private var refusal: String?
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
@@ -219,14 +221,38 @@ struct DiskSettings: View {
                 .frame(minHeight: 82)
                 .background(skin(.field), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .padding(.top, 22)
+                if let old = disk.oldMovies, shell.can(ClipsAPI.DiskClean.name) { oldCard(old) }
             }
         }
         .task { await read() }
     }
 
+    private func oldCard(_ old: ClipsDisk.OldMovies) -> some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Remove old movies").font(ClipsFont.name(15)).foregroundStyle(skin(.text))
+                Text(verbatim: refusal ?? old.says).font(ClipsFont.read(12.5)).monospacedDigit().foregroundStyle(skin(refusal == nil ? .second : .warning)).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Toggle("Remove old movies", isOn: Binding(get: { old.on }, set: { on in Task { await clean(on) } })).toggleStyle(ClipsSwitch()).labelsHidden()
+        }
+        .padding(.horizontal, 20).padding(.vertical, 16)
+        .frame(minHeight: 82)
+        .background(skin(.field), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(.top, 12)
+    }
+
+    private func clean(_ on: Bool) async {
+        do {
+            let answer = try await shell.backend.call(ClipsAPI.DiskClean.self, .init(on: on))
+            refusal = nil
+            if var now = disk.value { now.oldMovies = answer; disk = .loaded(now) }
+        } catch { refusal = ClipsService.failure(error, of: ClipsAPI.DiskClean.name).sentence }
+    }
+
     private var lead: String {
         switch disk {
-        case .loaded(let disk): "\(ClipsDisk.size(disk.freeBytes)) are free on this Mac. The app deletes nothing by itself."
+        case .loaded(let disk): "\(ClipsDisk.size(disk.freeBytes)) are free on this Mac. \(disk.oldMovies?.on == true ? "The app removes old movies once a day." : "The app deletes nothing by itself.")"
         case .failed(let failure): failure.sentence
         case .idle, .loading: "Counting the files"
         }

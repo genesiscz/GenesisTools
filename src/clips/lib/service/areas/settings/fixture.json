@@ -526,8 +526,13 @@
                 },
                 "bytes": 4640000000,
                 "freeBytes": 212000000000,
-                "folder": "/invented/clips"
+                "folder": "/invented/clips",
+                "oldMovies": { "on": false, "count": 12, "bytes": 1840000000, "dropDays": 7, "outDays": 14 }
             }
+        },
+        "disk.clean": {
+            "params": { "on": true },
+            "result": { "on": true, "count": 12, "bytes": 1840000000, "dropDays": 7, "outDays": 14 }
         }
     }
 }

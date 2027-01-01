@@ -68,6 +68,22 @@ function whyNotLoad(clip: Clip): string | null {
     return recording?.access === "subscribers" ? "Only subscribers may watch its recording." : null;
 }
 
+/** "Load it again" would work now: the app knows the page, and the site has not removed the recording yet. */
+export function canLoadLater(clip: Clip, now: Date): boolean {
+    if (whyNotLoad(clip) !== null) {
+        return false;
+    }
+
+    const { url } = clip.source;
+
+    if (!url || viewersClipOf(url) || isShort(url)) {
+        return true;
+    }
+
+    const goesAt = readRecording(vodKey(vodSourceOf(url)))?.goesAt?.at;
+    return !goesAt || Date.parse(goesAt) > now.getTime();
+}
+
 /** What the window says and offers about a clip whose movie is not where it was; null when it is there. */
 export function movieMissing(clip: Clip): MovieMissing | null {
     if (!movieGone(clip)) {

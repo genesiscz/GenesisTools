@@ -2,6 +2,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { type Auto, readAuto } from "./auto";
 import { listClips } from "./clip";
 import { decisionOf } from "./clip-decision";
+import { removeOldMovies } from "./old-movies";
 import { clipsDir } from "./paths";
 import { migrateDaily } from "./prepare/daily";
 import { readPrepareFile } from "./prepare/state";
@@ -176,6 +177,10 @@ export async function tick({
 
     if (!dry && !held) {
         await deps.views(AbortSignal.any([AbortSignal.timeout(VIEWS_MS), ...(signal ? [signal] : [])]));
+    }
+
+    if (!dry) {
+        await removeOldMovies().catch((error) => log.warn({ error }, "old movies were not removed"));
     }
 
     const jobs = store.list();
