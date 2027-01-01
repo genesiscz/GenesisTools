@@ -5,7 +5,7 @@
 import { workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { isTransportError } from "@genesiscz/utils/net/transport-codes";
 import { z } from "zod";
-import type { Blocked, Finding, ReadPage, Watch } from "./types";
+import type { Blocked, Finding, ReaderWork, ReadPage, Watch } from "./types";
 
 /** review: he is asked for a review. assigned: it is assigned to him, and it is not his own pull request. */
 export type AssignedRole = "review" | "assigned";
@@ -21,6 +21,8 @@ export interface AssignedWork {
     /** "acme/web#12" */
     place: string;
     title: string;
+    /** What the page says, for a model that the owner chose. It is stored nowhere. */
+    body?: string | null;
     url: string;
     author: { name: string; self: boolean } | null;
     /** request: a pull or merge request. */
@@ -32,6 +34,14 @@ export interface AssignedWork {
     /** The review was found through a team of his, which does not prove that it names him. */
     byTeam?: true;
 }
+
+/** The tracker says that it is his, so a model only says how urgent it is and by which day. */
+export const ASSIGNED_READER: ReaderWork = {
+    by: "off",
+    does: "says how urgent each item is and by which day",
+    task: `Each row is an issue or a request for a review in a tracker of the owner's work, and "place" is its number.`,
+};
+const BODY_MAX = 1_500;
 
 export const assignedCursor = z.strictObject({ at: z.string(), id: z.string() });
 export type AssignedCursor = z.infer<typeof assignedCursor>;
@@ -168,8 +178,8 @@ export function noAnswer(error: unknown, host: string): Blocked | null {
 }
 
 /** watch: the event that ends the item. */
-export function findAssigned<W extends string>(work: AssignedWork, watch: Watch<W>): Finding<W, "work">[] {
-    const { id, role, title, author, place, url, at } = work;
+export function findAssigned<W extends string>(work: AssignedWork, watch: Watch<W>): Finding<W>[] {
+    const { id, role, title, author, place, url, at, body } = work;
 
     if (work.reviewed) {
         return [{ kind: "withheld", id, why: "reviewed-already" }];
@@ -181,6 +191,7 @@ export function findAssigned<W extends string>(work: AssignedWork, watch: Watch<
             id,
             title: role === "review" ? `Review: ${title}` : title,
             type: "task",
+            text: `${title}\n${body ?? ""}`.trim().slice(0, BODY_MAX),
             said: { who: author, place, quote: null, link: url, remote: null, at },
             watch,
         },

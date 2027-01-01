@@ -462,4 +462,12 @@ export const WORK_MIGRATIONS: Migration[] = [
             db.run("ALTER TABLE agent_starts ADD COLUMN launched INTEGER NOT NULL DEFAULT 1");
         },
     },
+    {
+        id: "2027-01-work-judge",
+        description: "intake: how often a model read for an integration on a day",
+        apply(db) {
+            db.run("ALTER TABLE intake_state ADD COLUMN judge_day TEXT");
+            db.run("ALTER TABLE intake_state ADD COLUMN judge_calls INTEGER NOT NULL DEFAULT 0");
+        },
+    },
 ];

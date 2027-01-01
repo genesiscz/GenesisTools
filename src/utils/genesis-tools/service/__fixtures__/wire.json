@@ -19265,6 +19265,17 @@
               "watches": true,
               "settings": {},
               "actions": [],
+              "ai": {
+                "reader": {
+                  "by": "off"
+                },
+                "chosen": true,
+                "does": "fixture",
+                "callsPerDay": 1,
+                "today": 1,
+                "about": "fixture",
+                "notes": true
+              },
               "lastRun": "fixture",
               "outcome": "fixture",
               "problem": "fixture",
@@ -19276,7 +19287,11 @@
                 "made": 1,
                 "known": 1,
                 "counts": {},
-                "unnamed": []
+                "unnamed": [],
+                "behind": true,
+                "asked": "fixture",
+                "askedAt": "fixture",
+                "unreadable": 1
               }
             }
           ]
@@ -19360,6 +19375,20 @@
                   "level": "allow"
                 }
               ],
+              "ai": {
+                "reader": {
+                  "by": "account",
+                  "account": "fixture",
+                  "model": "fixture",
+                  "paid": true
+                },
+                "chosen": true,
+                "does": "fixture",
+                "callsPerDay": 1,
+                "today": 1,
+                "about": "fixture",
+                "notes": true
+              },
               "lastRun": null,
               "outcome": null,
               "problem": null,
@@ -19373,7 +19402,11 @@
                 "counts": {},
                 "unnamed": [
                   "fixture"
-                ]
+                ],
+                "behind": true,
+                "asked": "fixture",
+                "askedAt": "fixture",
+                "unreadable": 1
               }
             }
           ]
@@ -19429,12 +19462,166 @@
               "watches": true,
               "settings": {},
               "actions": [],
+              "ai": {
+                "reader": {
+                  "by": "proxy",
+                  "model": "fixture",
+                  "paid": true
+                },
+                "chosen": true,
+                "does": "fixture",
+                "callsPerDay": 1,
+                "today": 1,
+                "about": "fixture",
+                "notes": true
+              },
               "lastRun": "fixture",
               "outcome": "fixture",
               "problem": "fixture",
               "failures": 1,
               "since": "fixture",
               "lastRead": null
+            }
+          ]
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.integrations",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "scheduled": true,
+          "integrations": [
+            {
+              "id": "fixture",
+              "label": "fixture",
+              "privacy": "work",
+              "enabled": true,
+              "project": "fixture",
+              "from": "fixture",
+              "scopes": {},
+              "watches": true,
+              "settings": {},
+              "actions": [],
+              "ai": {
+                "reader": {
+                  "by": "jev",
+                  "paid": true
+                },
+                "chosen": true,
+                "does": "fixture",
+                "callsPerDay": 1,
+                "today": 1,
+                "about": "fixture",
+                "notes": true
+              },
+              "lastRun": "fixture",
+              "outcome": "fixture",
+              "problem": "fixture",
+              "failures": 1,
+              "since": "fixture",
+              "lastRead": {
+                "at": "fixture",
+                "read": 1,
+                "made": 1,
+                "known": 1,
+                "counts": {},
+                "unnamed": [],
+                "behind": true,
+                "asked": "fixture",
+                "askedAt": "fixture",
+                "unreadable": 1
+              }
+            }
+          ]
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.integrations",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "scheduled": true,
+          "integrations": [
+            {
+              "id": "fixture",
+              "label": "fixture",
+              "privacy": "work",
+              "enabled": true,
+              "project": "fixture",
+              "from": "fixture",
+              "scopes": {},
+              "watches": true,
+              "settings": {},
+              "actions": [],
+              "ai": null,
+              "lastRun": "fixture",
+              "outcome": "fixture",
+              "problem": "fixture",
+              "failures": 1,
+              "since": "fixture",
+              "lastRead": {
+                "at": "fixture",
+                "read": 1,
+                "made": 1,
+                "known": 1,
+                "counts": {},
+                "unnamed": [],
+                "behind": true,
+                "asked": "fixture",
+                "askedAt": "fixture",
+                "unreadable": 1
+              }
             }
           ]
         },
@@ -19519,6 +19706,317 @@
     }
   },
   {
+    "method": "work.readers",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "readers": []
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.readers",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "readers": [
+            {
+              "reader": {
+                "by": "off"
+              },
+              "title": "fixture",
+              "costs": "nothing",
+              "note": "fixture"
+            }
+          ]
+        },
+        "diagnostics": [
+          {
+            "code": "fixture",
+            "severity": "error",
+            "message": "fixture",
+            "field": "fixture",
+            "data": null
+          }
+        ],
+        "next": [
+          {
+            "do": "fixture",
+            "call": {
+              "method": "fixture",
+              "params": {}
+            },
+            "ask": "fixture"
+          }
+        ],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [
+            1
+          ],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.readers",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "readers": [
+            {
+              "reader": {
+                "by": "account",
+                "account": "fixture",
+                "model": "fixture",
+                "paid": true
+              },
+              "title": "fixture",
+              "costs": "nothing",
+              "note": null
+            }
+          ]
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.readers",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "readers": [
+            {
+              "reader": {
+                "by": "proxy",
+                "model": "fixture",
+                "paid": true
+              },
+              "title": "fixture",
+              "costs": "nothing",
+              "note": "fixture"
+            }
+          ]
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.readers",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "readers": [
+            {
+              "reader": {
+                "by": "jev",
+                "paid": true
+              },
+              "title": "fixture",
+              "costs": "nothing",
+              "note": "fixture"
+            }
+          ]
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.readers",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.readers",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "work.readers",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
     "method": "work.integrationUse",
     "params": {
       "integration": "fixture",
@@ -19526,6 +20024,14 @@
       "project": "fixture",
       "scopes": {},
       "settings": {},
+      "ai": {
+        "reader": {
+          "by": "off"
+        },
+        "callsPerDay": 1,
+        "about": "fixture",
+        "notes": true
+      },
       "approvals": {},
       "call": {
         "request": "fixture",
@@ -19554,6 +20060,17 @@
             "watches": true,
             "settings": {},
             "actions": [],
+            "ai": {
+              "reader": {
+                "by": "off"
+              },
+              "chosen": true,
+              "does": "fixture",
+              "callsPerDay": 1,
+              "today": 1,
+              "about": "fixture",
+              "notes": true
+            },
             "lastRun": "fixture",
             "outcome": "fixture",
             "problem": "fixture",
@@ -19565,7 +20082,11 @@
               "made": 1,
               "known": 1,
               "counts": {},
-              "unnamed": []
+              "unnamed": [],
+              "behind": true,
+              "asked": "fixture",
+              "askedAt": "fixture",
+              "unreadable": 1
             }
           },
           "file": "fixture"
@@ -19590,6 +20111,17 @@
       "project": "fixture",
       "scopes": {},
       "settings": {},
+      "ai": {
+        "reader": {
+          "by": "account",
+          "account": "fixture",
+          "model": "fixture",
+          "paid": true
+        },
+        "callsPerDay": 1,
+        "about": "fixture",
+        "notes": true
+      },
       "approvals": {},
       "call": {
         "request": "fixture",
@@ -19624,6 +20156,20 @@
                 "level": "allow"
               }
             ],
+            "ai": {
+              "reader": {
+                "by": "account",
+                "account": "fixture",
+                "model": "fixture",
+                "paid": true
+              },
+              "chosen": true,
+              "does": "fixture",
+              "callsPerDay": 1,
+              "today": 1,
+              "about": "fixture",
+              "notes": true
+            },
             "lastRun": null,
             "outcome": null,
             "problem": null,
@@ -19637,7 +20183,11 @@
               "counts": {},
               "unnamed": [
                 "fixture"
-              ]
+              ],
+              "behind": true,
+              "asked": "fixture",
+              "askedAt": "fixture",
+              "unreadable": 1
             }
           },
           "file": "fixture"
@@ -19691,6 +20241,16 @@
       "project": "fixture",
       "scopes": {},
       "settings": {},
+      "ai": {
+        "reader": {
+          "by": "proxy",
+          "model": "fixture",
+          "paid": true
+        },
+        "callsPerDay": 1,
+        "about": "fixture",
+        "notes": true
+      },
       "approvals": {},
       "call": {
         "request": "fixture",
@@ -19719,6 +20279,19 @@
             "watches": true,
             "settings": {},
             "actions": [],
+            "ai": {
+              "reader": {
+                "by": "proxy",
+                "model": "fixture",
+                "paid": true
+              },
+              "chosen": true,
+              "does": "fixture",
+              "callsPerDay": 1,
+              "today": 1,
+              "about": "fixture",
+              "notes": true
+            },
             "lastRun": "fixture",
             "outcome": "fixture",
             "problem": "fixture",
@@ -19755,6 +20328,178 @@
       "project": "fixture",
       "scopes": {},
       "settings": {},
+      "ai": {
+        "reader": {
+          "by": "jev",
+          "paid": true
+        },
+        "callsPerDay": 1,
+        "about": "fixture",
+        "notes": true
+      },
+      "approvals": {},
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "integration": {
+            "id": "fixture",
+            "label": "fixture",
+            "privacy": "work",
+            "enabled": true,
+            "project": "fixture",
+            "from": "fixture",
+            "scopes": {},
+            "watches": true,
+            "settings": {},
+            "actions": [],
+            "ai": {
+              "reader": {
+                "by": "jev",
+                "paid": true
+              },
+              "chosen": true,
+              "does": "fixture",
+              "callsPerDay": 1,
+              "today": 1,
+              "about": "fixture",
+              "notes": true
+            },
+            "lastRun": "fixture",
+            "outcome": "fixture",
+            "problem": "fixture",
+            "failures": 1,
+            "since": "fixture",
+            "lastRead": {
+              "at": "fixture",
+              "read": 1,
+              "made": 1,
+              "known": 1,
+              "counts": {},
+              "unnamed": [],
+              "behind": true,
+              "asked": "fixture",
+              "askedAt": "fixture",
+              "unreadable": 1
+            }
+          },
+          "file": "fixture"
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.integrationUse",
+    "params": {
+      "integration": "fixture",
+      "enabled": true,
+      "project": "fixture",
+      "scopes": {},
+      "settings": {},
+      "ai": {
+        "reader": null,
+        "callsPerDay": 1,
+        "about": "fixture",
+        "notes": true
+      },
+      "approvals": {},
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "integration": {
+            "id": "fixture",
+            "label": "fixture",
+            "privacy": "work",
+            "enabled": true,
+            "project": "fixture",
+            "from": "fixture",
+            "scopes": {},
+            "watches": true,
+            "settings": {},
+            "actions": [],
+            "ai": null,
+            "lastRun": "fixture",
+            "outcome": "fixture",
+            "problem": "fixture",
+            "failures": 1,
+            "since": "fixture",
+            "lastRead": {
+              "at": "fixture",
+              "read": 1,
+              "made": 1,
+              "known": 1,
+              "counts": {},
+              "unnamed": [],
+              "behind": true,
+              "asked": "fixture",
+              "askedAt": "fixture",
+              "unreadable": 1
+            }
+          },
+          "file": "fixture"
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.integrationUse",
+    "params": {
+      "integration": "fixture",
+      "enabled": true,
+      "project": "fixture",
+      "scopes": {},
+      "settings": {},
+      "ai": {
+        "reader": {
+          "by": "off"
+        },
+        "callsPerDay": 1,
+        "about": "fixture",
+        "notes": true
+      },
       "approvals": {},
       "call": {
         "request": "fixture",
@@ -19778,6 +20523,14 @@
       "project": "fixture",
       "scopes": {},
       "settings": {},
+      "ai": {
+        "reader": {
+          "by": "off"
+        },
+        "callsPerDay": 1,
+        "about": "fixture",
+        "notes": true
+      },
       "approvals": {},
       "call": {
         "request": "fixture",
@@ -19811,6 +20564,14 @@
       "project": "fixture",
       "scopes": {},
       "settings": {},
+      "ai": {
+        "reader": {
+          "by": "off"
+        },
+        "callsPerDay": 1,
+        "about": "fixture",
+        "notes": true
+      },
       "approvals": {},
       "call": {
         "request": "fixture",
@@ -21069,6 +21830,7 @@
       "integration": "fixture",
       "since": "2026-12-01",
       "force": true,
+      "rest": true,
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -21106,6 +21868,7 @@
       "integration": "fixture",
       "since": "2026-12-01",
       "force": true,
+      "rest": true,
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -21188,6 +21951,7 @@
       "integration": "fixture",
       "since": "2026-12-01",
       "force": true,
+      "rest": true,
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -21255,6 +22019,7 @@
       "integration": "fixture",
       "since": "2026-12-01",
       "force": true,
+      "rest": true,
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -21275,6 +22040,7 @@
       "integration": "fixture",
       "since": "2026-12-01",
       "force": true,
+      "rest": true,
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -21305,6 +22071,7 @@
       "integration": "fixture",
       "since": "2026-12-01",
       "force": true,
+      "rest": true,
       "call": {
         "request": "fixture",
         "dryRun": true,

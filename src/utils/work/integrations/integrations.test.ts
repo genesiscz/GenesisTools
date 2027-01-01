@@ -19,10 +19,10 @@ import { sqlView } from "../store/view";
 import { armedItems, runTriggersOnce, TRIGGER_ACTOR, triggerStates } from "../triggers/run";
 import { DEFAULT_TRIGGER_SETTINGS, type TriggerKind, type TriggerPort } from "../triggers/types";
 import { defineIntegration, defineIntegrations } from "./define";
-import { intakeRun, integrationOff, integrations, integrationUse } from "./doors";
+import { intakeRun, integrationOff, integrations, integrationUse, readers } from "./doors";
 import { type IntakeDeps, type IntakeOptions, intakeActor, runIntake } from "./run";
 import { configOf, integrationsDocument, withChange } from "./settings";
-import type { IntegrationConfig } from "./shapes";
+import type { IntegrationConfig, Reader, ReaderOption } from "./shapes";
 import { intakeStore } from "./state";
 import type { Finding, Integration, Watch } from "./types";
 
@@ -30,7 +30,7 @@ interface Note {
     n: number;
     scope: string | null;
     at: string;
-    findings: Finding<never, "work">[];
+    findings: Finding<never>[];
 }
 
 const DELIVERY: WorkContext["ports"]["delivery"] = {
@@ -73,10 +73,24 @@ const source: Integration<"notes"> = defineIntegration({
     },
 });
 
-function item(
-    id: string,
-    extra: Partial<Extract<Finding<never, "work">, { kind: "item" }>> = {}
-): Finding<never, "work"> {
+/** One that a model could read for. */
+const letters = defineIntegration({
+    id: "letters",
+    label: "Letters",
+    glyph: "mail",
+    privacy: "personal",
+    settings: z.object({}),
+    reads: {
+        everyMinutes: 5,
+        scopes: "named",
+        cursor: z.object({}),
+        ai: { by: "account", does: "finds the letters that need you", task: "Each row is a letter." },
+        read: async () => ({ kind: "page", things: [], unreadable: [], end: null, more: false }),
+        find: () => [],
+    },
+});
+
+function item(id: string, extra: Partial<Extract<Finding<never>, { kind: "item" }>> = {}): Finding<never> {
     return {
         kind: "item",
         id,
@@ -87,7 +101,7 @@ function item(
     };
 }
 
-function note(findings: Finding<never, "work">[], extra: Partial<Note> = {}): void {
+function note(findings: Finding<never>[], extra: Partial<Note> = {}): void {
     notes.push({ n: notes.length + 1, scope: "web", at: "2026-12-30T09:00:00.000Z", findings, ...extra });
 }
 
@@ -97,6 +111,7 @@ const CONFIG: IntegrationConfig = {
     from: "2026-12-17",
     scopes: { web: { project: "Shop", from: "2026-12-17" } },
     settings: {},
+    ai: { callsPerDay: 40, about: "", notes: true },
     approvals: {},
 };
 
@@ -130,6 +145,8 @@ function deps(extra: Partial<IntakeDeps> = {}): IntakeDeps {
             const made = intakeStore(db).made(reply.data.changes);
             return { made, known: command.entries.length - made };
         },
+        judge: null,
+        notes: async () => "",
         owner: "run-1",
         now: () => NOW,
         ...extra,
@@ -143,6 +160,7 @@ const run = (extra: Partial<IntakeDeps> = {}, options: Partial<IntakeOptions> = 
         dryRun: false,
         signal: AbortSignal.timeout(5000),
         pages: 10,
+        rest: false,
         limit: 10,
         ...options,
     });
@@ -268,7 +286,7 @@ describe("one pass", () => {
         note([
             { kind: "withheld", id: "4#a", why: "unknown-person" },
             { kind: "withheld", id: "4#a", why: "unknown-person" },
-            { ...item("4#b"), kind: "maybe", text: "maybe" } as Finding<never, "work">,
+            { ...item("4#b"), kind: "maybe", text: "maybe" } as Finding<never>,
             item("4#c", {
                 said: { who: null, place: "", quote: null, link: null, remote: null, at: "2026-12-30T09:00:00.000Z" },
             }),
@@ -281,7 +299,7 @@ describe("one pass", () => {
                 "scope-not-named": 2,
                 "before-first-day": 1,
                 "unknown-person": 1,
-                "no-judge": 1,
+                "no-reader": 1,
                 "bad-place": 1,
             },
         });
@@ -488,6 +506,7 @@ describe("the event outside that ends an item", () => {
             dryRun: false,
             signal: AbortSignal.timeout(5000),
             pages: 1,
+            rest: false,
             limit: 5,
         };
         const report = await runIntake(signs, deps(), options);
@@ -710,12 +729,21 @@ test("only the intake reaches take-in", async () => {
 });
 
 describe("through the methods", () => {
-    const agent = (extra: Partial<WorkContext> = {}, table: Integration[] = [source]) => {
+    const agent = (extra: Partial<WorkContext> = {}, table: Integration[] = [source, letters]) => {
         const path = join(makeTempDir("work-integrations"), "integrations.json");
+        const port = {
+            call: () => Promise.reject(new Error("not used")),
+            problem: async (reader: Reader) => ("paid" in reader || reader.by !== "proxy" ? null : "It costs money."),
+            options: async (): Promise<ReaderOption[]> => [
+                { reader: { by: "off" }, title: "No model", costs: "nothing", note: null },
+            ],
+            notes: async () => "",
+        };
         const integrationsPort = {
             table: () => table,
             document: () => integrationsDocument(path),
             person: () => null,
+            readers: () => port,
             isLocal: () => true,
             scheduled: async () => true,
             install: () => Promise.reject(new Error("not used")),
@@ -747,6 +775,48 @@ describe("through the methods", () => {
         expect(await Bun.file(path).json()).toMatchObject({
             integrations: { notes: { enabled: false, ownerSaid: words } },
         });
+    });
+
+    test("the owner chooses who reads; one that costs money is refused without the word, and null goes back", async () => {
+        const { ask, path } = agent({ ownerSaid: "let the small model read them" });
+        const letter = { integration: "letters", project: "Home" };
+        const saved = async () => (await Bun.file(path).json()).integrations.letters.ai;
+        // Nothing chosen is not "off": the integration says it itself.
+        expect(await integrationUse({ ...letter, ai: { about: "bills", callsPerDay: 7 } }, ask)).toMatchObject({
+            ok: true,
+            data: { integration: { ai: { reader: { by: "account" }, chosen: false, callsPerDay: 7, about: "bills" } } },
+        });
+
+        const costly = { by: "proxy", model: "metered/small" } as const;
+        expect(await integrationUse({ ...letter, ai: { reader: costly } }, ask)).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "READER_REFUSED", message: "It costs money." }],
+        });
+        expect(await saved()).toEqual({ about: "bills", callsPerDay: 7, notes: true });
+
+        await integrationUse({ ...letter, ai: { reader: { ...costly, paid: true } } }, ask);
+        expect(await saved()).toEqual({
+            about: "bills",
+            callsPerDay: 7,
+            notes: true,
+            reader: { ...costly, paid: true },
+        });
+        expect(await integrationUse({ ...letter, ai: { reader: null } }, ask)).toMatchObject({
+            data: { integration: { ai: { reader: { by: "account" }, chosen: false } } },
+        });
+        expect(await saved()).toEqual({ about: "bills", callsPerDay: 7, notes: true });
+    });
+
+    test("an integration with no work for a model takes none, an agent asks first, and the choices are a read", async () => {
+        const { ask } = agent({ ownerSaid: "yes" });
+        const off = { ai: { reader: { by: "off" as const } } };
+        expect(await integrationUse({ integration: "notes", project: "Home", ...off }, ask)).toMatchObject({
+            diagnostics: [{ code: "NO_READER" }],
+        });
+        expect(await integrationUse({ integration: "letters", project: "Home", ...off }, agent().ask)).toMatchObject({
+            diagnostics: [{ code: "OWNER_REQUIRED" }],
+        });
+        expect(await readers(agent().ask)).toMatchObject({ ok: true, data: { readers: [{ title: "No model" }] } });
     });
 
     test("an integration whose items end by themselves says when no task runs the triggers", async () => {
@@ -799,10 +869,49 @@ describe("through the methods", () => {
         await integrationUse(wish, ask);
         note([item("1#a")]);
         db.run("CREATE TRIGGER full BEFORE INSERT ON items BEGIN SELECT RAISE(ABORT, 'disk full'); END");
-        const failed = await intakeRun({ force: true }, ask);
+        const failed = await intakeRun({ integration: "notes", force: true }, ask);
         expect(failed).toMatchObject({ ok: false, diagnostics: [{ code: "INTAKE_FAILED" }] });
         db.run("DROP TRIGGER full");
-        expect(await intakeRun({ force: true }, ask)).toMatchObject({ ok: true, data: { reports: [{ made: 1 }] } });
+        expect(await intakeRun({ integration: "notes", force: true }, ask)).toMatchObject({
+            ok: true,
+            data: { reports: [{ made: 1 }] },
+        });
+    });
+
+    test("a slow source leaves the others for the next run, which reads them first", async () => {
+        const { ask } = agent({ ownerSaid: "read the web notes" });
+        await integrationUse(wish, ask);
+        const port = ask.ctx.ports.integrations;
+
+        if (port === undefined) {
+            throw new Error("the fixture has no integrations");
+        }
+
+        let first = true;
+        const slow = (one: Integration): Integration => ({
+            ...one,
+            reads: one.reads && {
+                ...one.reads,
+                async page(input, isLocal) {
+                    // Only the first run is slow. 60 of its 100 ms are gone then.
+                    await Bun.sleep(first ? 60 : 0);
+                    return one.reads?.page(input, isLocal) ?? Promise.reject(new Error("it reads nothing"));
+                },
+            },
+        });
+        const other = { ...source, id: "other", label: "Other" } as Integration;
+        const two = { ...port, table: () => [slow(source), other] };
+        const ctx = { ...ask.ctx, ports: { ...ask.ctx.ports, integrations: two } };
+        const named = async () => {
+            const reply = await intakeRun({ force: true }, { ctx, dryRun: false, limitMs: 100 });
+            return {
+                read: reply.ok && reply.data.reports.map(({ integration }) => integration),
+                says: reply.diagnostics,
+            };
+        };
+        expect(await named()).toMatchObject({ read: ["notes"], says: [{ code: "INTAKE_LATER" }] });
+        first = false;
+        expect(await named()).toMatchObject({ read: ["other", "notes"], says: [] });
     });
 
     test("a slow source leaves the others for the next run, which reads them first", async () => {
@@ -899,8 +1008,6 @@ test("a definition that breaks a rule of the contract does not compile", () => {
     const chat = defineIntegration({ ...base, id: "chat", privacy: "personal" });
 
     const other = { id: "d" } as Connector<unknown> & { readonly id: "d" };
-    const said = { who: null, place: "x", quote: null, link: null, remote: null, at: "x" };
-    const maybe = { kind: "maybe", id: "1", text: "x", said } as const;
 
     // @ts-expect-error: the key of a row is the id of its integration.
     defineIntegrations({ mail: chat });
@@ -910,19 +1017,6 @@ test("a definition that breaks a rule of the contract does not compile", () => {
     const either = "personal" as "personal" | "work";
     // @ts-expect-error: a source that may be personal is held to the same.
     expect(() => defineIntegration({ ...base, id: "a", privacy: either, reads: any })).toThrow("named scopes");
-    defineIntegration({
-        ...base,
-        id: "b",
-        privacy: "personal",
-        reads: {
-            everyMinutes: 5,
-            scopes: "named",
-            cursor: z.string(),
-            read: page,
-            // @ts-expect-error: a personal source has no finding that a model must judge.
-            find: () => [maybe],
-        },
-    });
     // @ts-expect-error: the connector of an integration has its id.
     expect(() => defineIntegration({ ...base, id: "c", privacy: "work", connector: other })).toThrow('the id "d"');
     expect(() => defineIntegration({ ...base, id: "Bad Id", privacy: "work" })).toThrow("lower-case");

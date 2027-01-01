@@ -1,12 +1,113 @@
 /** The words and the choices of the integrations and the routines in the settings. */
-import type { IntegrationRow } from "@genesiscz/utils/work/integrations/shapes";
+import type { IntakeRunResult, IntegrationRow, Reader, ReaderOption } from "@genesiscz/utils/work/integrations/shapes";
 import type { RoutineRow } from "@genesiscz/utils/work/routines/shapes";
+
+type IntakeReport = IntakeRunResult["reports"][number];
 
 /** The names a person can choose from: the ones that have a project first, then what a look or the last read met. */
 export function namesToChoose(row: Pick<IntegrationRow, "scopes" | "lastRead">, looked: readonly string[]): string[] {
     const named = Object.keys(row.scopes).sort((a, b) => a.localeCompare(b));
     const met = [...new Set([...looked, ...(row.lastRead?.unnamed ?? [])])].filter((name) => !named.includes(name));
     return [...named, ...met.sort((a, b) => a.localeCompare(b))];
+}
+
+/** The names with these letters, whatever their case and accents. */
+export function namesWith(names: readonly string[], letters: string): string[] {
+    const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+    return names.filter((name) => plain(name).includes(plain(letters)));
+}
+
+/** One value for a choice list. The order of the keys is fixed, so the same reader has the same value. */
+export function readerKey(reader: Reader): string {
+    const paid = "paid" in reader && reader.paid === true ? "paid" : "";
+    const which =
+        reader.by === "account"
+            ? `${reader.account ?? ""} ${reader.model ?? ""}`
+            : reader.by === "proxy"
+              ? reader.model
+              : "";
+    return [reader.by, which.trim(), paid].join("|");
+}
+
+const COSTS = [
+    { costs: "nothing", title: "Costs nothing" },
+    { costs: "plan", title: "In a subscription that you have" },
+    { costs: "money", title: "Costs money for each call" },
+] as const;
+
+/** The choices by what they cost, the free ones first. The present one stays in the list when it is not offered now. */
+export function readerGroups(
+    options: readonly ReaderOption[],
+    now: Reader
+): { title: string; options: ReaderOption[] }[] {
+    const offered = options.some(({ reader }) => readerKey(reader) === readerKey(now));
+    const held: ReaderOption = {
+        reader: now,
+        title:
+            now.by === "off"
+                ? "No model"
+                : now.by === "account" && now.account === undefined
+                  ? "Ask me which subscription"
+                  : readerName(now),
+        costs: "paid" in now && now.paid === true ? "money" : now.by === "off" ? "nothing" : "plan",
+        note: null,
+    };
+    const all = offered ? options : [held, ...options];
+    return COSTS.map(({ costs, title }) => ({ title, options: all.filter((one) => one.costs === costs) })).filter(
+        (group) => group.options.length > 0
+    );
+}
+
+function readerName(reader: Reader): string {
+    switch (reader.by) {
+        case "off":
+            return "No model";
+        case "account":
+            return [reader.account, reader.model].filter(Boolean).join(", ");
+        case "proxy":
+            return reader.model;
+        case "jev":
+            return "Jev";
+    }
+}
+
+/** What a model does here and what it gets, before the owner chooses one or names a place. */
+export function readerWords({ reader, does, callsPerDay, today }: NonNullable<IntegrationRow["ai"]>): string {
+    if (reader.by === "off") {
+        return `No model reads anything. One that you choose ${does}.`;
+    }
+
+    const asks = reader.by === "account" && reader.account === undefined;
+    return [
+        `A cloud model ${does}. It reads only the names that you choose here, also what other people wrote there.`,
+        ...("paid" in reader && reader.paid ? ["Each call costs money."] : []),
+        ...(asks ? ["Before the first read, a window asks which of your subscriptions it may use."] : []),
+        `At most ${callsPerDay} calls a day, ${today} today.`,
+    ].join(" ");
+}
+
+/** The projects of the store, and the one that this name has already: it can be one without an item yet. */
+export function projectsToOffer(projects: readonly string[], held: string | undefined): readonly string[] {
+    return held === undefined || projects.includes(held) ? projects : [held, ...projects];
+}
+
+/** What a look found. It asks no model, so for the lines that one would read it says only how many there are. */
+export function lookWords({ preview, counts }: Pick<IntakeReport, "preview" | "counts">): string {
+    const unread = counts["no-judge"] ?? 0;
+    const only = counts["no-reader"] ?? 0;
+    const files = preview.length === 0 ? null : `A read now would file ${preview.length}`;
+
+    if (only > 0) {
+        const lines = `Only a model can judge ${only} ${only === 1 ? "line" : "lines"}, and you chose none.`;
+        return files === null ? lines : `${lines} ${files} without one:`;
+    }
+
+    if (unread > 0) {
+        const lines = `A model would read ${unread} ${unread === 1 ? "line" : "lines"}. A look asks no model, so it does not know what they would file.`;
+        return files === null ? lines : `${lines} ${files} without it:`;
+    }
+
+    return files === null ? "A read now would file nothing from the names that have a project." : `${files}:`;
 }
 
 /** The whole map after one choice; an empty project takes the name out. */
@@ -43,7 +144,7 @@ export function integrationWords(row: IntegrationRow): string {
     const last = row.lastRead;
     return last === null
         ? `${reads}. No read yet.`
-        : `${reads}. The last read filed ${last.made} and knew ${last.known}.`;
+        : `${reads}. The last read filed ${last.made} and knew ${last.known}.${last.behind ? " It is still at the older ones." : ""}`;
 }
 
 export const DAYS = [

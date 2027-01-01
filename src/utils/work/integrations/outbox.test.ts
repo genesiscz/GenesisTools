@@ -60,6 +60,7 @@ const port = (extra: Partial<IntegrationPort> = {}): IntegrationPort => ({
     table: () => [desk],
     document: () => integrationsDocument(path),
     person: () => person,
+    readers: () => null,
     isLocal: () => true,
     scheduled: async () => true,
     install: () => Promise.reject(new Error("not used")),

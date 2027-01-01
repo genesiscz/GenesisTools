@@ -1,6 +1,12 @@
 /** GitHub: a pull request that waits for the owner's review, and an issue or pull request that is assigned to him. */
 import type { GitHubReads } from "@app/github/lib/my-work";
-import { assignedCursor, assignedPage, findAssigned, movedPlaces } from "@genesiscz/utils/work/integrations/assigned";
+import {
+    ASSIGNED_READER,
+    assignedCursor,
+    assignedPage,
+    findAssigned,
+    movedPlaces,
+} from "@genesiscz/utils/work/integrations/assigned";
 import { beforeSend, commentAction, NotSent, type OutsideComment } from "@genesiscz/utils/work/integrations/comment";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Integration } from "@genesiscz/utils/work/integrations/types";
@@ -70,6 +76,7 @@ export function githubIntegration(
             // Named, although it is his work: else each open-source project that asks him becomes an item.
             scopes: "named",
             cursor: assignedCursor,
+            ai: ASSIGNED_READER,
             async read({ settings: { teams }, cursor, from, named, looking, limit, signal }) {
                 const reads = await connect();
 

@@ -8,6 +8,7 @@ interface RawWork {
     id: number;
     iid: number;
     title: string;
+    description?: string | null;
     web_url: string;
     updated_at: string;
     author: { username: string } | null;
@@ -56,7 +57,7 @@ export async function gitLabWork(ask: {
     const range = `state=opened&order_by=updated_at&sort=asc&updated_after=${encodeURIComponent(ask.since.toISOString())}`;
 
     async function workOf(raw: RawWork, role: AssignedRole): Promise<AssignedWork> {
-        const { id, iid, title, web_url, updated_at, author, references } = raw;
+        const { id, iid, title, description, web_url, updated_at, author, references } = raw;
         const kind = references.full.includes("!") ? "request" : "issue";
         const scope = references.full.replace(/[!#]\d+$/, "");
         // The list also gives the requests that he reviewed already, and only this read tells them apart.
@@ -72,6 +73,7 @@ export async function gitLabWork(ask: {
             scope,
             place: references.full,
             title,
+            body: description,
             url: web_url,
             author: author === null ? null : { name: author.username, self: author.username === me },
             kind,

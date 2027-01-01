@@ -3,7 +3,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { isTaskRegistered, registerTask, unregisterTask } from "@genesiscz/utils/daemon/register";
 import { logger } from "@genesiscz/utils/logger";
 import { hostEffectRefusal } from "@genesiscz/utils/test-process";
-import type { IntegrationPort } from "@genesiscz/utils/work/integrations/doors";
+import type { IntegrationPort, ReaderPort } from "@genesiscz/utils/work/integrations/doors";
 import { INTAKE_TICK_MINUTES } from "@genesiscz/utils/work/integrations/run";
 import { integrationsDocument } from "@genesiscz/utils/work/integrations/settings";
 import type { TriggerTask } from "@genesiscz/utils/work/triggers/types";
@@ -21,11 +21,28 @@ const TASK: TriggerTask = {
     command: toolCommand("work intake-run", "--store", LOCAL_STORE),
 };
 
+/** The account layer and the model client load for a real question only: every `tools work` command imports this file. */
+const readersOnCall: ReaderPort = {
+    call: async (ask) => (await import("./readers")).readersOf().call(ask),
+    problem: async (reader) => (await import("./readers")).readersOf().problem(reader),
+    options: async () => (await import("./readers")).readersOf().options(),
+    async notes() {
+        try {
+            return (await import("@app/brain/lib/service")).notesForReader();
+        } catch (error) {
+            // The notes only help a reader. Without them it reads as it did before there were any.
+            logger.warn({ error }, "the owner's notes could not be read for a reader of an integration");
+            return "";
+        }
+    },
+};
+
 export function integrationPort(): IntegrationPort {
     return {
         table: () => Object.values(INTEGRATIONS),
         // Without a person nothing goes out. A test that took the sandbox home away must not reach a real page.
         person: () => (hostEffectRefusal("A text to an outside page", "") === null ? outboxPerson() : null),
+        readers: () => readersOnCall,
         document: () => integrationsDocument(),
         isLocal(project) {
             const loaded = loadStores();

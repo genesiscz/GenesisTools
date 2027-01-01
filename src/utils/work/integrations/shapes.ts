@@ -4,6 +4,40 @@ import { z } from "zod";
 /** allow: it goes out at once. ask: the owner answers for each text. */
 export const APPROVAL_LEVELS = ["allow", "ask", "off"] as const;
 
+/**
+ * Where the words go that a model reads. Each one bills in another way, so a reader that costs money for each call says
+ * `paid` in the choice itself. Without it, a metered account is refused before anything is sent.
+ */
+export const readerSchema = z.discriminatedUnion("by", [
+    z.strictObject({ by: z.literal("off") }),
+    /** An AI account of the owner. With no account named, a window asks once which subscription may read. */
+    z.strictObject({
+        by: z.literal("account"),
+        account: z.string().min(1).optional(),
+        model: z.string().min(1).optional(),
+        paid: z.literal(true).optional(),
+    }),
+    /** The ai-proxy of this Mac, with a model id as `tools ai-proxy models` prints it. */
+    z.strictObject({ by: z.literal("proxy"), model: z.string().min(1), paid: z.literal(true).optional() }),
+    /** Jev says yes or no and writes no title. Each call costs money. */
+    z.strictObject({ by: z.literal("jev"), paid: z.literal(true) }),
+]);
+export type Reader = z.output<typeof readerSchema>;
+
+export const ABOUT_MAX = 1_000;
+/** The same for every integration. */
+export const aiSchema = z.strictObject({
+    /** Absent: what the integration says itself. */
+    reader: readerSchema.optional(),
+    /** One call reads up to 25 lines. */
+    callsPerDay: z.number().int().min(1).max(500).default(40),
+    /** What matters to the owner, in his words. The model reads it with every call. */
+    about: z.string().max(ABOUT_MAX).default(""),
+    /** The model also reads his notes about himself (`tools brain notes`), when they are open to models. */
+    notes: z.boolean().default(true),
+});
+export type AiConfig = z.output<typeof aiSchema>;
+
 /** One section. Off until a person turns it on and names a project. */
 export const integrationConfigSchema = z.strictObject({
     enabled: z.boolean().default(false),
@@ -14,6 +48,7 @@ export const integrationConfigSchema = z.strictObject({
     /** Scope of the source to work project: `{ "shop-web": { "project": "Shop", "from": "2027-01-02" } }`. */
     scopes: z.record(z.string(), z.strictObject({ project: z.string().min(1), from: z.iso.date() })).default({}),
     settings: z.record(z.string(), z.unknown()).default({}),
+    ai: aiSchema.prefault({}),
     /** One level for each outside action. An action with no key asks. */
     approvals: z.record(z.string(), z.enum(APPROVAL_LEVELS)).default({}),
     /** The owner's words that an agent acted on when it last changed this section. */
@@ -69,6 +104,13 @@ export const lastReadSchema = z.object({
     counts: z.record(z.string(), z.number()),
     /** The scopes that were there and that nobody named. */
     unnamed: z.array(z.string()),
+    /** The run ended at its page limit with more to read, so the next one is due at once. */
+    behind: z.boolean().optional(),
+    /** The reader that waits for a yes in a window, as JSON, and when it asked. Another reader is asked at once. */
+    asked: z.string().optional(),
+    askedAt: z.string().optional(),
+    /** So many runs in a row got an answer that does not read. */
+    unreadable: z.number().optional(),
 });
 export type LastRead = z.output<typeof lastReadSchema>;
 
@@ -86,6 +128,20 @@ export const integrationRowSchema = z.object({
     settings: z.record(z.string(), z.unknown()),
     /** What it can send outside, each with its level. */
     actions: z.array(z.object({ id: z.string(), title: z.string(), level: z.enum(APPROVAL_LEVELS) })),
+    /** The model that reads for it, with the calls of today. chosen: the owner picked it. null: it has no work for one. */
+    ai: z
+        .object({
+            reader: readerSchema,
+            chosen: z.boolean(),
+            /** What a model does here, for the person who chooses one. */
+            does: z.string(),
+            callsPerDay: z.number(),
+            today: z.number(),
+            about: z.string(),
+            /** It also reads what the owner wrote about himself. */
+            notes: z.boolean(),
+        })
+        .nullable(),
     /** The start of the last run, and how it ended. */
     lastRun: z.string().nullable(),
     outcome: z.string().nullable(),
@@ -107,6 +163,18 @@ export type IntegrationsResult = z.output<typeof integrationsResultSchema>;
 
 export const integrationUseResultSchema = z.object({ integration: integrationRowSchema, file: z.string() });
 export type IntegrationUseResult = z.output<typeof integrationUseResultSchema>;
+
+/** A reader that this Mac can use now. */
+export const readerOptionSchema = z.object({
+    reader: readerSchema,
+    title: z.string(),
+    /** plan: a subscription that is paid anyway. money: each call costs. */
+    costs: z.enum(["nothing", "plan", "money"]),
+    note: z.string().nullable(),
+});
+export type ReaderOption = z.output<typeof readerOptionSchema>;
+export const readersResultSchema = z.object({ readers: z.array(readerOptionSchema) });
+export type ReadersResult = z.output<typeof readersResultSchema>;
 
 export const intakeRunResultSchema = z.object({
     dryRun: z.boolean(),

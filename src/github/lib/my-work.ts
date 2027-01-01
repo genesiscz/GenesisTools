@@ -10,6 +10,7 @@ export interface SearchAnswer {
         id: number;
         number: number;
         title: string;
+        body?: string | null;
         html_url: string;
         repository_url: string;
         updated_at: string;
@@ -122,7 +123,7 @@ export async function gitHubWork(ask: {
             throw new Error("GitHub's search ran out of time and left matches out. The next run asks again.");
         }
 
-        const rows = answer.items.map(({ id, number, title, html_url, repository_url, updated_at, user }) => {
+        const rows = answer.items.map(({ id, number, title, body, html_url, repository_url, updated_at, user }) => {
             const scope = repository_url.split("/").slice(-2).join("/");
             const author = user === null ? null : { name: user.login, self: user.login === me };
             return {
@@ -132,6 +133,7 @@ export async function gitHubWork(ask: {
                 scope,
                 place: `${scope}#${number}`,
                 title,
+                body,
                 url: html_url,
                 author,
                 kind,

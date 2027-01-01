@@ -55,6 +55,7 @@ test("a Mac with no meeting records says so, and not that nothing is new", async
         from: "2020-01-01",
         scopes: { "Shop-calls": { project: "Shop", from: "2020-01-01" } },
         settings: {},
+        ai: { callsPerDay: 40, about: "", notes: true },
         approvals: {},
     };
     const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
@@ -66,6 +67,7 @@ test("a Mac with no meeting records says so, and not that nothing is new", async
         looking: false,
         signal: AbortSignal.timeout(1000),
         tally,
+        outcomes: new Map(),
     };
     const found = await meetingsIntegration(async () => reader).reads?.page(input, () => true);
     expect(found).toMatchObject({ kind: "blocked", code: "nothing-to-read" });
@@ -150,7 +152,8 @@ describe("meetings through the door", () => {
         );
         expect(used).toMatchObject({ ok: true, diagnostics: [{ code: "INTAKE_NOT_SCHEDULED" }] });
 
-        const dry = await call("intakeRun", {}, { dryRun: true });
+        // Named: a dry run of all looks at the mail and the chats of the Mac that runs the test.
+        const dry = await call("intakeRun", { integration: "meetings" }, { dryRun: true });
         expect(dry.reports[0]).toMatchObject({
             made: 0,
             preview: [{ title: "Send the offer", project: "Shop", place: "Harbor sync" }],
@@ -283,6 +286,7 @@ describe("whose step it is", () => {
             from: "2020-01-01",
             scopes: { "Shop-calls": { project: "Shop", from: "2020-01-01" } },
             settings,
+            ai: { callsPerDay: 40, about: "", notes: true },
             approvals: {},
         };
         const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
@@ -294,6 +298,7 @@ describe("whose step it is", () => {
             looking: false,
             signal: AbortSignal.timeout(1000),
             tally,
+            outcomes: new Map(),
         };
         const found = await meetingsIntegration(async () => reader).reads?.page(input, () => true);
 
@@ -350,12 +355,12 @@ describe("whose step it is", () => {
             const source = meetingsIntegration(async () => reader);
             const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
             const scopes = { "Shop-calls": { project: "Shop", from: "2020-01-01" } };
-            const config = { enabled: true, project: "Home", from: "2020-01-01", scopes, settings: {}, approvals: {} };
+            const ai = { callsPerDay: 40, about: "", notes: true };
+            const from = "2020-01-01";
+            const config = { enabled: true, project: "Home", from, scopes, settings: {}, ai, approvals: {} };
             const signal = AbortSignal.timeout(1000);
-            await source.reads?.page(
-                { config, cursor: null, since: null, limit: 10, looking: false, signal, tally },
-                () => true
-            );
+            const page = { config, cursor: null, since: null, limit: 10, looking: false, signal, tally };
+            await source.reads?.page({ ...page, outcomes: new Map() }, () => true);
             return tally.counts;
         };
         for (const text of ['{"title":"Harbor sy', '{"title":', ""]) {

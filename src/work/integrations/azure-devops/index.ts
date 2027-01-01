@@ -6,6 +6,7 @@ import { azureConfigInput, readAzureConfigFile } from "@genesiscz/utils/azure-de
 import { workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { expandTilde } from "@genesiscz/utils/paths";
 import {
+    ASSIGNED_READER,
     assignedCursor,
     assignedPage,
     findAssigned,
@@ -99,6 +100,7 @@ export function azureDevopsIntegration(reads?: AdoReads, connect = ownApi): Inte
             everyMinutes: 10,
             scopes: "named",
             cursor: assignedCursor,
+            ai: ASSIGNED_READER,
             async read({ settings, cursor, from, named, looking, limit, signal }) {
                 if (settings.config === undefined) {
                     return noConfig("Nobody named the Azure DevOps config file.");

@@ -9,16 +9,19 @@ import { z } from "zod";
 import { ORIGIN_QUOTE_MAX, originSchema } from "../model/origin";
 import type { IntakeEntry } from "../store/decide";
 import type { TriggerKind } from "../triggers/types";
+import type { JudgeLine, JudgeStopped, JudgeVerdict } from "./judge";
 import type {
     AnyOutsideAction,
     Blocked,
     Integration,
     IntegrationSpec,
+    Maybe,
     Page,
     PageInput,
     PrivacyKind,
     ReadsSpec,
     RunTally,
+    Sure,
     Watch,
 } from "./types";
 
@@ -78,6 +81,18 @@ export function defineIntegration<
             ? {
                   everyMinutes: reads.everyMinutes,
                   needsScope: reads.scopes === "named",
+                  refresh:
+                      reads.refresh === undefined
+                          ? null
+                          : async (signal, settings) => {
+                                const parsed = spec.settings.safeParse(settings);
+
+                                // Settings that do not parse read nothing, and the page says so.
+                                if (parsed.success) {
+                                    await reads.refresh?.(signal, parsed.data);
+                                }
+                            },
+                  ai: reads.ai ?? null,
                   page: (input, isLocal) => readPage({ spec, reads, input, isLocal }),
               }
             : null,
@@ -142,7 +157,7 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
     isLocal: (project: string) => boolean;
 }): Promise<Page | Blocked> {
     const { spec, reads, isLocal } = ask;
-    const { config, since, limit, looking, signal, tally } = ask.input;
+    const { config, since, limit, looking, signal, tally, judge } = ask.input;
 
     if (!isLocal(config.project)) {
         return notHere(spec.id, config.project);
@@ -184,6 +199,8 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
         cursor: cursor?.data ?? null,
         from: dayStart(since ?? days.sort()[0] ?? config.from),
         named: new Set(Object.keys(config.scopes)),
+        model: judge === undefined ? "none" : judge === "not-asked" ? judge : "reads",
+        outcomes: ask.input.outcomes,
         limit,
         looking,
         signal,
@@ -193,7 +210,6 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
         return page;
     }
 
-    const entries: IntakeEntry[] = [];
     const look = (id: string) => {
         if (!tally.seen.has(`thing ${id}`)) {
             tally.seen.add(`thing ${id}`);
@@ -206,7 +222,14 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
         count(tally, "not-readable", id);
     }
 
-    for (const { id, scope, at, raw } of page.things) {
+    for (const [reason, more] of Object.entries(page.skipped ?? {})) {
+        tally.read += more;
+        tally.counts[reason] = (tally.counts[reason] ?? 0) + more;
+    }
+
+    const found: Found<Sure<W> | Maybe<W>>[] = [];
+
+    for (const [index, { id, scope, at, raw }] of page.things.entries()) {
         look(id);
 
         const mapped = scope !== null && Object.hasOwn(config.scopes, scope) ? config.scopes[scope] : undefined;
@@ -232,61 +255,180 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
         for (const finding of reads.find(raw, settings.data)) {
             if (finding.kind === "withheld") {
                 count(tally, finding.why, finding.id);
-                continue;
+            } else {
+                found.push({ index, project, finding });
             }
-
-            if (finding.kind === "maybe") {
-                count(tally, "no-judge", finding.id);
-                continue;
-            }
-
-            const { said, formerly = [], type, due, waitsFor } = finding;
-            const title = oneLine(finding.title);
-
-            if (title === "") {
-                count(tally, "no-title", finding.id);
-                continue;
-            }
-
-            const keyOf = (own: string) => `${spec.id}:${own}`;
-            const origin = originSchema.safeParse({
-                ...said,
-                place: clip(oneLine(said.place), PLACE_MAX),
-                quote: said.quote === null ? null : clip(said.quote, ORIGIN_QUOTE_MAX),
-                key: keyOf(finding.id),
-                label: spec.label,
-                glyph: spec.glyph,
-            });
-
-            if (!origin.success) {
-                count(tally, `bad-${origin.error.issues[0]?.path.join(".") ?? "origin"}`, finding.id);
-                continue;
-            }
-
-            const day = due === undefined ? undefined : z.iso.date().safeParse(due);
-
-            if (day?.success === false) {
-                count(tally, "bad-due", finding.id);
-            }
-
-            const watch = finding.watch === undefined ? undefined : await armed(spec.evidence, finding.watch);
-
-            if (watch === null) {
-                count(tally, "bad-watch", finding.id);
-            }
-
-            entries.push({
-                title: clip(title, TITLE_MAX),
-                type,
-                project,
-                origin: origin.data,
-                formerly: formerly.map(keyOf),
-                ...(day?.success ? { due: day.data } : {}),
-                ...(waitsFor !== undefined ? { waitsFor } : {}),
-                ...(watch ? { watch } : {}),
-            });
         }
     }
 
-    return { kind: "page", entries, cursor: page.end, more: page.more };
+    const { items, stopped } = await judged(found, ask.input);
+    const entries: IntakeEntry[] = [];
+
+    for (const { project, finding } of items) {
+        const entry = await entryOf(spec, { project, finding, tally });
+
+        if (entry !== null) {
+            entries.push(entry);
+        }
+    }
+
+    if (stopped === null) {
+        return { kind: "page", entries, cursor: page.end, more: page.more, stopped };
+    }
+
+    // The next run goes on at the first line that no model read. Nothing before it means: stay where this page began.
+    const read = stopped.at === null ? page.end : (page.things[stopped.at - 1]?.after ?? null);
+    return { kind: "page", entries, cursor: read, more: false, stopped: stopped.why };
+}
+
+/** A finding with the place of its thing in the page. */
+interface Found<F> {
+    index: number;
+    project: string;
+    finding: F;
+}
+
+/** What an item gets from its verdict. The rules of a source never say it. */
+type Filed<W extends string> = Sure<W> & { urgent?: boolean };
+
+/** An answer ends an item only when an answer is all that it needs; to "I will pay it" the bill is still open. */
+function byVerdict<W extends string>(maybe: Maybe<W>, { title, due, urgent, reply }: JudgeVerdict): Filed<W> {
+    const { id, formerly, said, watch } = maybe;
+    return {
+        kind: "item",
+        id,
+        said,
+        type: "task",
+        title: title ?? maybe.title ?? said.quote ?? maybe.text,
+        urgent,
+        ...(formerly !== undefined ? { formerly } : {}),
+        ...(due !== null ? { due } : {}),
+        ...(watch !== undefined ? { watch: reply ? watch : { ...watch, effect: "note" } } : {}),
+    };
+}
+
+const lineOf = <W extends string>({ said: { place, at }, text = "", ...finding }: Sure<W> | Maybe<W>): JudgeLine => ({
+    place,
+    at,
+    text,
+    ...(finding.kind === "item" ? { sure: true } : {}),
+    ...("before" in finding && finding.before !== undefined ? { before: finding.before } : {}),
+    ...("after" in finding && finding.after !== undefined ? { after: finding.after } : {}),
+});
+
+/**
+ * Asks the model about a page, all at once. It decides the `maybe` findings; to a sure one it only adds the day and the
+ * urgency, so a sure one is filed whatever happens to the model. What it did not read is not lost and not guessed.
+ */
+async function judged<W extends string>(
+    found: readonly Found<Sure<W> | Maybe<W>>[],
+    { judge, giveUp = false, signal, tally }: PageInput
+): Promise<{ items: Found<Filed<W>>[]; stopped: { at: number | null; why: JudgeStopped } | null }> {
+    const items: Found<Filed<W>>[] = [];
+    const asked: Found<Sure<W> | Maybe<W>>[] = [];
+
+    for (const { finding, ...one } of found) {
+        if (finding.kind === "item" && (finding.text === undefined || typeof judge !== "function")) {
+            items.push({ ...one, finding });
+        } else if (finding.kind === "item" || typeof judge === "function") {
+            asked.push({ ...one, finding });
+        } else if (judge === "not-asked") {
+            count(tally, "no-judge", finding.id);
+        } else {
+            count(tally, finding.otherwise ?? "no-reader", finding.id);
+        }
+    }
+
+    const inOrder = () => items.sort((a, b) => a.index - b.index);
+
+    if (asked.length === 0 || typeof judge !== "function") {
+        return { items: inOrder(), stopped: null };
+    }
+
+    // One chat after the other, each in the order of its time: the copy on this Mac can hold them in another order.
+    const lines = asked.toSorted(
+        ({ finding: { said: a } }, { finding: { said: b } }) =>
+            a.place.localeCompare(b.place) || Date.parse(a.at) - Date.parse(b.at)
+    );
+    const answer = await judge(
+        lines.map(({ finding }) => lineOf(finding)),
+        signal
+    );
+    const givenUp = !answer.ok && answer.stop === "unreadable" && giveUp;
+    let at: number | null = null;
+
+    for (const [nth, { finding, ...one }] of lines.entries()) {
+        const verdict = answer.ok ? answer.verdicts[nth] : undefined;
+
+        if (finding.kind === "item") {
+            const { due, urgent } = verdict ?? {};
+            items.push({ ...one, finding: { ...finding, urgent, due: finding.due ?? due ?? undefined } });
+        } else if (!answer.ok && !givenUp) {
+            at = Math.min(at ?? one.index, one.index);
+        } else if (verdict?.mine) {
+            items.push({ ...one, finding: byVerdict(finding, verdict) });
+        } else {
+            count(tally, verdict === undefined || verdict === null ? "not-judged" : "no-task", finding.id);
+        }
+    }
+
+    // A sure item behind a line that waits is filed too. That line is read again, and the key of each item stops a double.
+    return { items: inOrder(), stopped: answer.ok || givenUp ? null : { at, why: answer } };
+}
+
+/** What the store files for a finding; null when it has no words or its place does not fit, which is counted. */
+async function entryOf<W extends string>(
+    spec: Pick<
+        IntegrationSpec<string, unknown, unknown, unknown, W, PrivacyKind>,
+        "id" | "label" | "glyph" | "evidence"
+    >,
+    { project, finding, tally }: { project: string; finding: Filed<W>; tally: RunTally }
+): Promise<IntakeEntry | null> {
+    const { said, formerly = [], type, due, waitsFor } = finding;
+    const title = oneLine(finding.title);
+
+    if (title === "") {
+        count(tally, "no-title", finding.id);
+        return null;
+    }
+
+    const keyOf = (own: string) => `${spec.id}:${own}`;
+    const origin = originSchema.safeParse({
+        ...said,
+        place: clip(oneLine(said.place), PLACE_MAX),
+        quote: said.quote === null ? null : clip(said.quote, ORIGIN_QUOTE_MAX),
+        key: keyOf(finding.id),
+        label: spec.label,
+        glyph: spec.glyph,
+    });
+
+    if (!origin.success) {
+        count(tally, `bad-${origin.error.issues[0]?.path.join(".") ?? "origin"}`, finding.id);
+        return null;
+    }
+
+    const day = due === undefined ? undefined : z.iso.date().safeParse(due);
+
+    if (day?.success === false) {
+        count(tally, "bad-due", finding.id);
+    }
+
+    const watch = finding.watch === undefined ? undefined : await armed(spec.evidence, finding.watch);
+
+    if (watch === null) {
+        count(tally, "bad-watch", finding.id);
+    }
+
+    return {
+        title: clip(title, TITLE_MAX),
+        type,
+        project,
+        origin: origin.data,
+        formerly: formerly.map(keyOf),
+        ...(day?.success ? { due: day.data } : {}),
+        ...(waitsFor !== undefined ? { waitsFor } : {}),
+        ...(watch ? { watch } : {}),
+        // Only a person calls an item critical, because that rings.
+        ...(finding.urgent ? { severity: "high" } : {}),
+    };
 }
