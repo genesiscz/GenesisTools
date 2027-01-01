@@ -86,7 +86,7 @@ export const brainMethods = {
             }),
         }),
         effect: "reversible",
-        reaches: ["paid"],
+        reaches: ["user", "paid"],
         doc: "The same search, and then a model writes a short answer that names the passage behind each fact. It gets the passages of the sources that a model may read.",
         mcp: { openWorld: true },
     }),
