@@ -25,7 +25,7 @@ import { partPoster, placeParts, readPart } from "./part-files";
 import { type PartPlan, planParts, planWhole } from "./parts";
 import type { ByHand } from "./plan-top";
 import { partState } from "./render-part";
-import { compilationRows, stepNames } from "./store";
+import { compilationRows, isNamed, stepNames } from "./store";
 import { ITEMS } from "./top-items";
 import type { PlacedPart } from "./top-write";
 import { type Built, type Compilation, noteOf, planSchema, type Quality, transitionOf } from "./types";
@@ -163,6 +163,7 @@ export async function compilationDetail(id: string, work: WorkNow = NO_WORK): Pr
     const { version, createdAt, updatedAt } = compilation;
     return {
         compilation: { ...planSchema.parse(compilation), version, id, createdAt, updatedAt },
+        named: isNamed(compilation.title),
         state: stateOf(whole, work),
         made: madeOf(compilation, plans),
         clipId: knownClip(clipIdOf(id)) ? clipIdOf(id) : null,

@@ -70,7 +70,12 @@ export const newEntry = (clipId: string): Entry => ({
     captions: null,
 });
 
-const FIRST_TITLE = "New compilation";
+const FIRST_TITLE = "New video";
+/** Titles that nobody wrote. The second one was the first title until 2027. */
+const UNNAMED = [FIRST_TITLE, "New compilation", ""];
+
+/** Whether a person or an agent gave the video its title. */
+export const isNamed = (title: string): boolean => !UNNAMED.includes(title.trim());
 
 function freeId(title: string): string {
     const name = slugOf(title).slice(0, 48).replace(/-+$/u, "") || "compilation";

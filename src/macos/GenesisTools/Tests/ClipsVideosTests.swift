@@ -348,6 +348,12 @@ final class ClipsVideosTests: ClipsWindowCase {
         XCTAssertEqual(model.chosenCard, .init(kind: .intro, words: "Best of the week", seconds: 4), "a new one has the name of the video")
     }
 
+    func testTheIntroOfAVideoWithoutATitleSaysItsFirstClip() async throws {
+        let (model, _) = try await openVideo { $0.video["named"] = false }
+        model.add(.intro)
+        XCTAssertEqual(model.chosenCard?.words, model.open?.entries.first?.clip.title)
+    }
+
     func testANoteNeedsNoNewMovieAndAClipDoes() async throws {
         let (model, _) = try await openVideo { $0.video["state"] = "ready" }
         let video = try XCTUnwrap(model.open)

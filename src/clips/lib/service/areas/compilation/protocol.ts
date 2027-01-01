@@ -138,6 +138,8 @@ const toRenderSchema = z.object({
 export const compilationDetailSchema = z.object({
     /** The plan as it is saved, without what was built. */
     compilation: compilationSchema.omit({ built: true, writing: true }),
+    /** False while the title is still the one that every new video has. */
+    named: z.boolean().default(true),
     state: z.enum(COMPILATION_STATES),
     made: madeSchema,
     clipId: id.nullable(),

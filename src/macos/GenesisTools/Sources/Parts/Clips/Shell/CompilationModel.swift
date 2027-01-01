@@ -410,7 +410,9 @@ final class CompilationModel {
     /// A new card has words at once, and its page opens.
     func add(_ kind: VideoCard.Kind) {
         guard let open else { return }
-        change(.card(kind, .first(kind, title: open.compilation.title)))
+        // "New video" in large letters is no intro: until it has a title, the first clip gives the words.
+        let title = open.named == false ? open.entries.first?.clip.title ?? open.compilation.title : open.compilation.title
+        change(.card(kind, .first(kind, title: title)))
         choose(kind.entry, byHand: false)
     }
 
