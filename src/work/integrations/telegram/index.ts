@@ -10,7 +10,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Blocked, Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
-import { type ChatReader, chatFindings, chatPage, PRIVATE_CHAT_TASK, scopedChats } from "../chats";
+import { type ChatReader, chatFindings, chatIds, chatPage, PRIVATE_CHAT_TASK, scopedChats } from "../chats";
 
 const SIGN_IN = toolCommand("telegram", "login");
 /** A run reads several pages, and one sync of a chat serves them all. */
@@ -51,6 +51,28 @@ const signedOut: Blocked = {
 export function telegramIntegration(deps: Partial<TelegramDeps> = {}): Integration<"telegram"> {
     const { signedIn, open, sync } = { ...live, ...deps };
     const synced = new Map<string, number>();
+
+    const opened = async (): Promise<ChatReader | Blocked> => {
+        if (!(await signedIn())) {
+            return signedOut;
+        }
+
+        const chats = await open();
+        return typeof chats === "string"
+            ? {
+                  kind: "blocked",
+                  code: "nothing-to-read",
+                  reason:
+                      chats === "none"
+                          ? "This Mac holds no Telegram history."
+                          : "The Telegram history was made by an older build.",
+                  fix: {
+                      command: toolCommand("telegram", "history", "download"),
+                      sentence: "Download the chats that you want read.",
+                  },
+              }
+            : chats;
+    };
 
     /** Syncs the named chats that the history holds; what stops the read, or null. */
     const refresh = async (
@@ -103,32 +125,20 @@ export function telegramIntegration(deps: Partial<TelegramDeps> = {}): Integrati
                 does: "reads the chats that you named, writes a title for each task in words of its own",
                 task: PRIVATE_CHAT_TASK,
             },
-            async read({ cursor, from, named, bound, bind, limit, model }) {
-                if (!(await signedIn())) {
-                    return signedOut;
+            idsOf: async (ask) => chatIds(await opened(), ask),
+            async read({ cursor, from, named, bound, limit, model }) {
+                const first = await opened();
+
+                if ("kind" in first) {
+                    return first;
                 }
 
-                let chats = await open();
-
-                if (typeof chats === "string") {
-                    return {
-                        kind: "blocked",
-                        code: "nothing-to-read",
-                        reason:
-                            chats === "none"
-                                ? "This Mac holds no Telegram history."
-                                : "The Telegram history was made by an older build.",
-                        fix: {
-                            command: toolCommand("telegram", "history", "download"),
-                            sentence: "Download the chats that you want read.",
-                        },
-                    };
-                }
+                let chats = first;
 
                 try {
                     // A run that only looks, and one with no model, must not go to Telegram.
                     if (model === "reads") {
-                        const blocked = await refresh(chats, { named, bound, bind, from });
+                        const blocked = await refresh(chats, { named, bound, from });
 
                         if (blocked !== null) {
                             return blocked;
@@ -145,7 +155,7 @@ export function telegramIntegration(deps: Partial<TelegramDeps> = {}): Integrati
                         chats = again;
                     }
 
-                    return chatPage(chats, { cursor, from, named, bound, bind, limit, personal: true, model });
+                    return chatPage(chats, { cursor, from, named, bound, limit, personal: true, model });
                 } finally {
                     chats.close();
                 }

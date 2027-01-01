@@ -582,8 +582,9 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   message is not taken, and the name of the chat stands there. The title still says what the message is about. Nothing is written to a chat, and an item has no
   link, because it takes a web address only. `tools work intake-run --integration imessage --dry-run` names the chats of the
   last 60 days; a second chat with the same name gets a different end. A name that you gave belongs to the chat that
-  had it at the first run after that: the same holds for Teams. Another chat that takes the name later is not read under
-  it and gets a different end, so you can name it too. When the chat of a name is gone, the run says how many of your
+  had it when you gave it: the same holds for Teams. Another chat that takes the name later is not read under it and gets
+  a different end, so you can name it too. A name that no chat has is refused, and a name that came into the file by hand
+  is not read until you give it with `tools work integration-use` or in the web settings. When the chat of a name is gone, the run says how many of your
   names are without their chat. Take the name out and the chat is forgotten.
   - `imessage` reads the Messages database of this Mac, read-only, and needs Full Disk Access for GenesisTools.app. A chat
     has the name of the contact when Contacts may be read, else the number. A chat that you named keeps that name also

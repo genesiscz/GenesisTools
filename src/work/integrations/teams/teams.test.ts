@@ -6,6 +6,7 @@ import { makeTempDir } from "@genesiscz/utils/paths";
 import type { JudgeLine, JudgeLines } from "@genesiscz/utils/work/integrations/judge";
 import type { IntegrationConfig } from "@genesiscz/utils/work/integrations/shapes";
 import type { RunTally } from "@genesiscz/utils/work/integrations/types";
+import { namedIds } from "../chats.testing";
 import { teamsIntegration } from "./index";
 import { openTeams } from "./reader";
 
@@ -107,14 +108,9 @@ const judge: JudgeLines = async (lines) => {
     };
 };
 
-async function page(
-    setup: IntegrationConfig,
-    cursor: unknown = null,
-    limit = 25,
-    bound: ReadonlyMap<string, string> = new Map()
-) {
+async function page(setup: IntegrationConfig, cursor: unknown = null, limit = 25, bound?: ReadonlyMap<string, string>) {
     const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
-    const { reads } = teamsIntegration(() => openTeams(NOW, path));
+    const teams = teamsIntegration(() => openTeams(NOW, path));
     const signal = AbortSignal.timeout(5000);
     const input = {
         config: setup,
@@ -126,9 +122,9 @@ async function page(
         tally,
         judge,
         outcomes: new Map(),
-        bound,
+        bound: bound ?? (await namedIds(teams, setup.scopes)),
     };
-    const got = await reads?.page(input, () => true);
+    const got = await teams.reads?.page(input, () => true);
 
     if (got?.kind !== "page") {
         throw new Error(`blocked: ${got?.reason}`);
@@ -224,11 +220,12 @@ test("the reader is asked for the text of the named chats only, and for no text 
     });
 
     for (const names of [["Petra Malá"], []]) {
+        const setup = config(names);
         const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
         const signal = AbortSignal.timeout(5000);
         await spied.reads?.page(
             {
-                config: config(names),
+                config: setup,
                 cursor: null,
                 since: null,
                 limit: 25,
@@ -237,6 +234,7 @@ test("the reader is asked for the text of the named chats only, and for no text 
                 tally,
                 judge,
                 outcomes: new Map(),
+                bound: await namedIds(spied, setup.scopes),
             },
             () => true
         );

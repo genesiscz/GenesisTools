@@ -34,15 +34,10 @@ export interface ReadContext<S, C> {
     /** The scopes that the owner named. A source opens the content of a thing only when its scope is one of them. */
     named: ReadonlySet<string>;
     /**
-     * For a source whose names are no identities (a chat): the id that each named scope had at its first read, by name.
-     * Empty for a source that names its places by a path.
+     * For a source whose names are no identities (a chat): the id that each named scope had when the owner named it, by
+     * name (`idsOf`). Empty for a source that names its places by a path.
      */
     bound: ReadonlyMap<string, string>;
-    /**
-     * Keeps the ids of names that got their place in this read. It is called before the content of a place is opened or
-     * downloaded, and it throws when they cannot be kept, so no content is read under a name that could move.
-     */
-    bind(learnt: ReadonlyMap<string, string>): void;
     /** not-asked: one would read, but this run only looks. A personal source opens the text of a thing for "reads" alone. */
     model: "reads" | "not-asked" | "none";
     /** What became of the items of earlier things, by the thing's own id: the newest `OUTCOMES_KEPT` of them. */
@@ -165,6 +160,12 @@ export type Finding<W extends string> =
     /** It is not filed, and why. The thing comes again when it changes. */
     | { kind: "withheld"; id: string; why: WithheldReason };
 
+export interface NamesAsk {
+    names: ReadonlySet<string>;
+    /** As in `ReadContext`. */
+    bound: ReadonlyMap<string, string>;
+}
+
 export interface ReadsSpec<S, C, Raw, W extends string, P extends PrivacyKind> {
     everyMinutes: number;
     /** named: only the scopes that the owner named are read. any: all of it is the owner's work (assigned to him). */
@@ -172,6 +173,12 @@ export interface ReadsSpec<S, C, Raw, W extends string, P extends PrivacyKind> {
     /** The cursor comes back from disk as unknown, and this schema parses it. */
     cursor: z.ZodType<C>;
     read(ctx: ReadContext<S, C>): Promise<ReadResult<C, Raw>>;
+    /**
+     * Only for a source whose names can move to another place (a chat): the ids behind these names now, under the names
+     * that a look shows. It is asked when the owner names a scope, and a name without an id is not read. A name that no
+     * place has is left out. No content is opened.
+     */
+    idsOf?(ask: NamesAsk): Promise<ReadonlyMap<string, string> | Blocked>;
     /** Pure rules over one thing. No model, no store, no clock. */
     find(raw: Raw, settings: S): readonly Finding<W>[];
     /** Brings the copy on this Mac up to date before a real run. A dry run never calls it. */
@@ -266,9 +273,8 @@ export interface PageInput {
     signal: AbortSignal;
     tally: RunTally;
     outcomes: ReadonlyMap<string, Outcome>;
-    /** As `ReadContext` has both; absent for none. */
+    /** As `ReadContext` has it; absent for none. */
     bound?: ReadonlyMap<string, string>;
-    bind?: ReadContext<unknown, unknown>["bind"];
     /** Absent: no model reads this integration. not-asked: one would, but a look spends nothing, so its lines are counted. */
     judge?: JudgeLines | "not-asked";
     /** These lines got no readable answer in several runs, so this run counts them and goes on. */
@@ -292,6 +298,8 @@ export interface Integration<Id extends string = string> {
         /** Nothing is read until the owner named a scope. */
         needsScope: boolean;
         refresh: ((signal: AbortSignal, settings: unknown) => Promise<void>) | null;
+        /** null: its names are paths, so each one stays with its place. */
+        idsOf: ((ask: NamesAsk) => Promise<ReadonlyMap<string, string> | Blocked>) | null;
         /** null: it has no work for a model. */
         ai: ReaderWork | null;
         page(input: PageInput, isLocal: (project: string) => boolean): Promise<Page | Blocked>;

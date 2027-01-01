@@ -6,9 +6,9 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { refuseHostEffectInTest } from "@genesiscz/utils/test-process";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
-import type { Integration } from "@genesiscz/utils/work/integrations/types";
+import type { Blocked, Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
-import { CHAT_TASK, type ChatLine, chatFindings, chatPage } from "../chats";
+import { CHAT_TASK, type ChatLine, chatFindings, chatIds, chatPage } from "../chats";
 import type { TeamsChat, TeamsReader } from "./reader";
 
 const settingsSchema = z.strictObject({
@@ -44,6 +44,14 @@ export function teamsIntegration(
     open: () => Promise<TeamsReader | null> = openHere,
     refresh: () => Promise<void> = syncHere
 ): Integration<"teams"> {
+    const opened = async (): Promise<TeamsReader | Blocked> =>
+        (await open()) ?? {
+            kind: "blocked",
+            code: "nothing-to-read",
+            reason: "This Mac holds no copy of the Teams chats.",
+            fix: { command: SYNC, sentence: "Copy them from the Teams app on this Mac." },
+        };
+
     return defineIntegration({
         id: "teams",
         label: "Teams",
@@ -60,16 +68,12 @@ export function teamsIntegration(
             }),
             ai: { by: "account", does: "finds your tasks in the chats that you named", task: CHAT_TASK },
             refresh,
-            async read({ settings, cursor, from, named, bound, bind, limit, model }) {
-                const teams = await open();
+            idsOf: async (ask) => chatIds(await opened(), ask),
+            async read({ settings, cursor, from, named, bound, limit, model }) {
+                const teams = await opened();
 
-                if (teams === null) {
-                    return {
-                        kind: "blocked",
-                        code: "nothing-to-read",
-                        reason: "This Mac holds no copy of the Teams chats.",
-                        fix: { command: SYNC, sentence: "Copy them from the Teams app on this Mac." },
-                    };
+                if ("kind" in teams) {
+                    return teams;
                 }
 
                 try {
@@ -79,7 +83,6 @@ export function teamsIntegration(
                         from,
                         named,
                         bound,
-                        bind,
                         limit,
                         personal: false,
                         model,

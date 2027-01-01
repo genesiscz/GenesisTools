@@ -782,12 +782,10 @@ describe("through the methods", () => {
     test("a name that leaves the settings loses the id that was kept for it", async () => {
         const { ask } = agent({ ownerSaid: "read the web notes" });
         const store = intakeStore(db);
-        const lease = { owner: "run-1", now: NOW };
         await integrationUse({ ...wish, scopes: { web: "Shop", app: "App" } }, ask);
-        store.take("notes", { ...lease, since: null });
         store.bind(
             "notes",
-            lease,
+            ["web", "app"],
             new Map([
                 ["web", "1"],
                 ["app", "2"],
@@ -797,6 +795,75 @@ describe("through the methods", () => {
         await integrationUse(wish, ask);
 
         expect(store.peek("notes").bound).toEqual({ web: "1" });
+    });
+
+    describe("a source whose names can move to another place", () => {
+        let rooms: Map<string, string>;
+        let opened: string[];
+        const wishes = (scopes: Record<string, string>) => ({ ...wish, integration: "rooms", scopes });
+        const source = defineIntegration({
+            id: "rooms",
+            label: "Rooms",
+            glyph: "chat",
+            privacy: "work",
+            settings: z.object({}),
+            reads: {
+                everyMinutes: 5,
+                scopes: "named",
+                cursor: z.object({ n: z.number() }),
+                idsOf: async ({ names }) =>
+                    rooms.size > 0
+                        ? new Map([...rooms].filter(([, name]) => names.has(name)).map(([id, name]) => [name, id]))
+                        : { kind: "blocked", code: "nothing-to-read", reason: "There are no rooms.", fix: null },
+                async read({ cursor, named, bound }) {
+                    const ids = cursor === null ? [...bound].filter(([name]) => named.has(name)) : [];
+                    opened.push(...ids.map(([, id]) => id));
+                    return { kind: "page", things: [], unreadable: [], end: { n: 1 }, more: false };
+                },
+                find: () => [],
+            },
+        });
+        const door = () => agent({ ownerSaid: "read the design room" }, [source]);
+
+        beforeEach(() => {
+            rooms = new Map([
+                ["1", "Design"],
+                ["2", "Sales"],
+            ]);
+            opened = [];
+        });
+
+        test("keeps the place that had the name when he gave it, also when the name moves before the first read", async () => {
+            const { ask } = door();
+            expect((await integrationUse(wishes({ Design: "Shop" }), ask)).ok).toBe(true);
+            rooms = new Map([
+                ["1", "Old design"],
+                ["2", "Design"],
+            ]);
+            await intakeRun({ integration: "rooms", force: true }, ask);
+            expect(opened).toEqual(["1"]);
+
+            // Out and in again: the name is the place that has it now, and that one is read from its first day.
+            await integrationUse(wishes({ "Old design": "Shop" }), ask);
+            await integrationUse(wishes({ Design: "Shop" }), ask);
+            await intakeRun({ integration: "rooms", force: true }, ask);
+            expect(opened).toEqual(["1", "2"]);
+        });
+
+        test("refuses a name that no place has, and one that it cannot look up, and writes nothing", async () => {
+            const { ask, path } = door();
+            expect(await integrationUse(wishes({ Design: "Shop", Desing: "Shop" }), ask)).toMatchObject({
+                ok: false,
+                diagnostics: [{ code: "NO_SUCH_PLACE", message: expect.stringContaining('"Desing"') }],
+            });
+            rooms = new Map();
+            expect(await integrationUse(wishes({ Design: "Shop" }), ask)).toMatchObject({
+                ok: false,
+                diagnostics: [{ code: "PLACES_UNREADABLE", message: expect.stringContaining("no rooms") }],
+            });
+            expect(await Bun.file(path).exists()).toBe(false);
+            expect(intakeStore(db).peek("rooms").bound).toEqual({});
+        });
     });
 
     test("the owner chooses who reads; one that costs money is refused without the word, and null goes back", async () => {
