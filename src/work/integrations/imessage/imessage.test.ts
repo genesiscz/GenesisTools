@@ -153,10 +153,13 @@ async function page(
 }
 
 /** The whole engine over an in-memory work store, with a model that calls each "please" a task. */
-function engine() {
+function engine(during: { opens?: (db: Database) => void; asks?: (db: Database) => void } = {}) {
     const db = openWorkDb(":memory:");
     const store = intakeStore(db);
-    const integration = imessageIntegration(open);
+    const integration = imessageIntegration(async () => {
+        during.opens?.(db);
+        return open();
+    });
     const ctx = {
         db,
         actor: intakeActor("imessage"),
@@ -171,6 +174,7 @@ function engine() {
     };
     const call: JudgeCall = async ({ lines }) => {
         asked.push([...lines]);
+        during.asks?.(db);
         const verdicts = lines.map(({ text }, index) => ({
             ref: `m${index}`,
             mine: text.includes("please"),
@@ -380,6 +384,29 @@ describe("a named chat", () => {
         expect(await run(["Eva Invented", marked ?? ""])).toMatchObject({ made: 2 });
         await run([marked ?? ""]);
         expect(bound()).toEqual({ [marked ?? ""]: SECOND_EVA });
+        db.close();
+    });
+
+    test("a name is kept before a model reads a line of its chat", async () => {
+        const kept: unknown[] = [];
+        const { db, run } = engine({
+            asks: (held) =>
+                kept.push(held.query("SELECT bound FROM intake_state WHERE integration = 'imessage'").get()),
+        });
+        await run(["Eva Invented"]);
+
+        expect(kept).toEqual([{ bound: `{"Eva Invented":"${EVA}"}` }]);
+        db.close();
+    });
+
+    test("a run that cannot keep the name of a chat reads no line of it", async () => {
+        const { db, run, bound } = engine({
+            opens: (held) => held.run("UPDATE intake_state SET lease_owner = 'run-2'"),
+        });
+
+        expect(await run(["Eva Invented"])).toMatchObject({ outcome: "failed", made: 0 });
+        expect(asked).toEqual([]);
+        expect(bound()).toEqual({});
         db.close();
     });
 

@@ -202,6 +202,7 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
         from: dayStart(since ?? days.sort()[0] ?? config.from),
         named: new Set(Object.keys(config.scopes)),
         bound: ask.input.bound ?? new Map(),
+        bind: ask.input.bind ?? (() => {}),
         model: judge === undefined ? "none" : judge === "not-asked" ? judge : "reads",
         outcomes: ask.input.outcomes,
         limit,
@@ -281,12 +282,12 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
     }
 
     if (stopped === null) {
-        return { kind: "page", entries, cursor: page.end, more: page.more, stopped, answer, bound: page.bound };
+        return { kind: "page", entries, cursor: page.end, more: page.more, stopped, answer };
     }
 
     // The next run goes on at the first line that no model read. Nothing before it means: stay where this page began.
     const read = stopped.at === null ? page.end : (page.things[stopped.at - 1]?.after ?? null);
-    return { kind: "page", entries, cursor: read, more: false, stopped: stopped.why, answer, bound: page.bound };
+    return { kind: "page", entries, cursor: read, more: false, stopped: stopped.why, answer };
 }
 
 /** A finding with the place of its thing in the page. */

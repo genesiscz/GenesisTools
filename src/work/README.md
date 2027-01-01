@@ -412,7 +412,8 @@ tools work list --waiting-for any --waiting-days 7               # the waits old
 `urgent`, with the default level `banner`. The banner has a button that opens the source, when the item came from
 outside, and one that snoozes the item until 09:00 the next day. A banner of any action that comes while a call runs on
 this Mac waits: its line is in the inbox at once without a sound, and one banner names what waited, at the first pass
-after the call (the daemon task runs one every 5 minutes). A look that cannot see whether a call runs holds nothing.
+after the call (the daemon task runs one every 5 minutes; without a scheduled task, the next write of any item does it).
+A look that cannot see whether a call runs holds nothing.
 
 ```bash
 tools work config set machine.reminders.calls.hold false          # banners come during a call too (default true)

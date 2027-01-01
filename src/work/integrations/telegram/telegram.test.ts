@@ -6,7 +6,7 @@ import { TGClient } from "@app/telegram/lib/TGClient";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import type { JudgeLine, JudgeLines } from "@genesiscz/utils/work/integrations/judge";
 import { aiSchema, type IntegrationConfig } from "@genesiscz/utils/work/integrations/shapes";
-import type { RunTally } from "@genesiscz/utils/work/integrations/types";
+import type { PageInput, RunTally } from "@genesiscz/utils/work/integrations/types";
 import bigInt from "big-integer";
 import { Api } from "telegram";
 import { type TelegramDeps, telegramIntegration } from "./index";
@@ -89,6 +89,7 @@ async function read(
         cursor = null as unknown,
         model = judge as JudgeLines | "not-asked" | null,
         bound = new Map<string, string>(),
+        bind = (() => {}) as PageInput["bind"],
     } = {}
 ) {
     const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
@@ -104,6 +105,7 @@ async function read(
             tally,
             outcomes: new Map(),
             bound,
+            bind,
             ...(model ? { judge: model } : {}),
         },
         () => true
@@ -184,6 +186,24 @@ describe("a named chat", () => {
         expect(syncs).toEqual([[EVA]]);
         expect(entries).toHaveLength(2);
         expect([...tally.unnamed].filter((name) => name.startsWith("Eva Invented ("))).toHaveLength(1);
+    });
+
+    test("the id of a name is kept before its chat is downloaded, and nothing is downloaded without it", async () => {
+        const order: unknown[] = [];
+        const sync: TelegramDeps["sync"] = async (ids) => {
+            order.push(ids);
+            return "synced";
+        };
+        await page(config(["Eva Invented"]), { with: { sync }, bind: (learnt) => order.push([...learnt]) });
+        expect(order.slice(0, 2)).toEqual([[["Eva Invented", EVA]], [EVA]]);
+
+        const refused = read(config(["Eva Invented"]), {
+            bind: () => {
+                throw new Error("not kept");
+            },
+        });
+        await expect(refused).rejects.toThrow("not kept");
+        expect(syncs).toEqual([]);
     });
 
     test("two chats with one name need the name with its end", async () => {
