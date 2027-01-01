@@ -209,18 +209,20 @@ final class ClipsWindowTests: ClipsWindowCase {
 
     func testAnUndoOfACutBringsTheEndBackIntoView() {
         let timeline = TimelineState()
-        timeline.show(duration: 46, gaps: [14...17], played: 3...45)
         timeline.scale.width = 900
-        timeline.fit()
+        timeline.show(duration: 46, gaps: [14...17], played: 3...40)
         let fitted = timeline.scale
-        XCTAssertTrue(fitted.holds(3...45))
-        timeline.follow(gaps: [10...17], played: 3...45)
+        XCTAssertTrue(fitted.holds(3...40))
+        timeline.follow(gaps: [10...17], played: 3...40)
         XCTAssertEqual(timeline.scale.span, fitted.span, accuracy: 0.01, "a cut changes no zoom")
-        timeline.follow(gaps: [14...17], played: 3...45)
-        XCTAssertTrue(timeline.scale.holds(3...45), "the end stood outside of the window after the undo")
+        // Close around what the cut left, so the seconds that the undo brings back have no room.
+        timeline.fit()
+        XCTAssertLessThan(timeline.scale.span, fitted.span)
+        timeline.follow(gaps: [14...17], played: 3...40)
+        XCTAssertTrue(timeline.scale.holds(3...40), "the end stood outside of the window after the undo")
         timeline.zoom(by: 5, around: 20)
         let close = timeline.scale
-        timeline.follow(gaps: [14...17], played: 5...45)
+        timeline.follow(gaps: [14...17], played: 5...40)
         XCTAssertEqual(timeline.scale, close, "who looks at a part keeps that part")
     }
 
