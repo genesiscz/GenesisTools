@@ -2,7 +2,7 @@
  * What went to the outside page that an item came from, or waits for a yes, and a form that sends a comment there. The
  * person writes it here, so Send is his yes; a text of an agent asks him in a window first.
  */
-import { InlineError } from "@app/work/ui/components/Failure";
+import { InlineError, ReadError } from "@app/work/ui/components/Failure";
 import { workQuery, writeWork } from "@app/work/ui/lib/hooks";
 import type { OutboxRow } from "@genesiscz/utils/work/integrations/shapes";
 import type { Item } from "@genesiscz/utils/work/model/item";
@@ -28,7 +28,8 @@ export function OriginReply({ item }: { item: Item }) {
     const enabled = origin !== undefined && origin.link !== null;
     const outbox = workQuery("outbox", { ref: item.id });
     const integrations = useQuery({ ...workQuery("integrations", {}), enabled });
-    const rows = useQuery({ ...outbox, enabled }).data?.rows ?? [];
+    const sentRead = useQuery({ ...outbox, enabled });
+    const rows = sentRead.data?.rows ?? [];
     const [writing, setWriting] = useState(false);
     // A text typed before a close or a reload opens its form again.
     const waiting = useDraft(item.id, "origin-reply") !== undefined;
@@ -56,6 +57,9 @@ export function OriginReply({ item }: { item: Item }) {
 
     return (
         <div className="flex flex-col gap-1.5" data-section="origin-reply">
+            {/* Without these lines a failed read looks like "nothing was sent" or "no answer from here". */}
+            {sentRead.isError && <ReadError what="The sent comments" read={sentRead} className="px-0" />}
+            {integrations.isError && <ReadError what="The integrations" read={integrations} className="px-0" />}
             {rows.map((row) => (
                 <p key={row.id} className="text-xs text-muted-foreground" data-outbox={row.state}>
                     Comment to {row.place}: {WORDS[row.state]}

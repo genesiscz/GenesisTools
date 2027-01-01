@@ -45,7 +45,10 @@ export function actorOf(
 }
 
 /** The calling session as an actor, and its project: the folder name of the main checkout. Only a person is the owner. */
-export function actorHere(options: { model?: boolean; byModel?: true } = {}): { actor: Actor; project: string } {
+export function actorHere(options: { model?: boolean; byModel?: true; behind?: (pid: number) => object | null } = {}): {
+    actor: Actor;
+    project: string;
+} {
     // The model facet reads the transcript (about 400 ms); a read that does not record the actor skips it.
     const facets: IdentityFacet[] =
         options.model === false ? ["cwd", "git", "title", "host"] : ["cwd", "git", "title", "model", "host"];
@@ -58,7 +61,7 @@ export function actorHere(options: { model?: boolean; byModel?: true } = {}): { 
             ? basename(dirname(common))
             : basename(identity.repoRoot ?? common ?? cwd);
     const actor: Actor = {
-        kind: identity.isInAgent || options.byModel || modelCallsHere() ? "agent" : "owner",
+        kind: identity.isInAgent || options.byModel || modelCallsHere({ behind: options.behind }) ? "agent" : "owner",
         harness: identity.agent,
         sessionId: identity.sessionId,
         sessionTitle: identity.sessionTitle ?? null,

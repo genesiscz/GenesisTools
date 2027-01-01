@@ -410,11 +410,12 @@ export function workerOf(db: Database, id: ItemId): WorkerStamp | null {
     // Only the newest finish is read, not the item's journal: triage asks this for up to 2000 candidates.
     const finished = selectLatestFinish(db, id);
 
-    if (finished !== null) {
+    // An event or a tracker that ended the item did no work, and no message reaches it.
+    if (finished !== null && finished.actor.kind !== "connector") {
         return stampOf(finished.actor);
     }
 
-    return latestClaim(view, item, false) ?? item.worker ?? null;
+    return latestClaim(view, item, false) ?? (item.worker?.kind === "connector" ? null : (item.worker ?? null));
 }
 
 /** The session that holds a live claim on it (or on its handoff), or null. */

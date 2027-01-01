@@ -1,5 +1,5 @@
 /** The comment that goes out to GitHub, GitLab and Azure DevOps, each over a fake server, and the owner's yes before it. */
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { AzAuthError } from "@app/azure-devops/cli.utils";
@@ -118,6 +118,9 @@ describe("azure devops", () => {
             },
         }));
 
+    beforeEach(() => {
+        sent.length = 0;
+    });
     beforeAll(() => {
         const file = { org: "https://dev.azure.com/acme", project: "Other", projectId: "p", apiResource: "r" };
         return Bun.write(config, SafeJSON.stringify(file, { strict: true }));
@@ -131,12 +134,13 @@ describe("azure devops", () => {
     test("not to another organization, not without a config, and not when the sign-in ended", async () => {
         expect(await send(azure(), page.replace("acme", "umbrella"), settings)).toMatchObject({ ok: false });
         expect(await send(azure(), page)).toMatchObject({ ok: false });
+        expect(sent).toEqual([]);
         expect(await send(azure(new AzAuthError("sign in again", "", null)), page, settings)).toEqual({
             ok: false,
             error: "sign in again",
         });
         await expect(send(azure(new Error("lost")), page, settings)).rejects.toThrow("lost");
-        expect(sent).toHaveLength(1);
+        expect(sent).toEqual([]);
     });
 
     test.each([
@@ -146,6 +150,7 @@ describe("azure devops", () => {
         const broken = join(makeTempDir("ado-broken"), "config.json");
         await Bun.write(broken, content);
         expect(await send(azure(), page, { config: broken })).toMatchObject({ ok: false });
+        expect(sent).toEqual([]);
     });
 });
 
@@ -158,6 +163,47 @@ describe("a step before the request", () => {
         });
         const gitlab = gitlabIntegration(async () => ({ host: server.url.origin, token: "made-up" }));
         expect(await send(gitlab, "https://git.example.com/shop/%E0%A4/-/issues/3")).toMatchObject({ ok: false });
+        expect(calls).toEqual([]);
+    });
+});
+
+describe("a send window that closed before the POST", () => {
+    const run = ({ actions }: Integration, page: string, signal: AbortSignal, settings = {}) =>
+        actions.comment.run({ page, text }, { settings, signal });
+
+    test("github, gitlab and azure devops send nothing, and say so", async () => {
+        const closed = { ok: false as const, error: "the time to send it ran out before it left this Mac" };
+        let window = new AbortController();
+        const github = githubIntegration(undefined, undefined, async () => {
+            window.abort();
+            return new Octokit({ baseUrl: server.url.origin, throttle: { enabled: false } });
+        });
+        expect(await run(github, "https://github.com/acme/web/pull/12", window.signal)).toEqual(closed);
+
+        window = new AbortController();
+        const gitlab = gitlabIntegration(async () => {
+            window.abort();
+            return { host: server.url.origin, token: "made-up" };
+        });
+        expect(await run(gitlab, "https://git.example.com/shop/web/-/issues/8", window.signal)).toEqual(closed);
+
+        window = new AbortController();
+        let added = 0;
+        const azure = azureDevopsIntegration(undefined, async () => {
+            window.abort();
+            return {
+                async addComment() {
+                    added++;
+                    throw new Error("not reached");
+                },
+            };
+        });
+        const config = join(makeTempDir("ado-late"), "config.json");
+        const file = { org: "https://dev.azure.com/acme", project: "Other", projectId: "p", apiResource: "r" };
+        await Bun.write(config, SafeJSON.stringify(file, { strict: true }));
+        const page = "https://dev.azure.com/acme/Web%20Shop/_workitems/edit/77";
+        expect(await run(azure, page, window.signal, { config })).toEqual(closed);
+        expect(added).toBe(0);
         expect(calls).toEqual([]);
     });
 });
