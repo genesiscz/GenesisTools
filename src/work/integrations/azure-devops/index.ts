@@ -12,7 +12,13 @@ import {
     movedPlaces,
     noAnswer,
 } from "@genesiscz/utils/work/integrations/assigned";
-import { beforeSend, commentAction, NotSent, type OutsideComment } from "@genesiscz/utils/work/integrations/comment";
+import {
+    beforeSend,
+    commentAction,
+    NotSent,
+    type OutsideComment,
+    stillOpen,
+} from "@genesiscz/utils/work/integrations/comment";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Blocked, Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
@@ -51,7 +57,7 @@ const ownApi = async (config: AzureConfig): Promise<Pick<Api, "addComment">> =>
 /** The org of the page must be the one of the config, because the sign-in belongs to it. */
 async function postComment(
     { page, text }: OutsideComment,
-    { settings, connect }: { settings: Settings; connect: typeof ownApi }
+    { settings, signal, connect }: { settings: Settings; signal: AbortSignal; connect: typeof ownApi }
 ): Promise<string> {
     const { target, api, AzAuthError } = await beforeSend(async () => {
         const target = parseAdoTarget(page);
@@ -73,6 +79,8 @@ async function postComment(
         return { target, api: await connect({ ...config, project: target.project }), AzAuthError };
     });
 
+    stillOpen(signal);
+
     try {
         const comment = await api.addComment({ workItemId: target.id, text, format: "markdown" });
         return `${page.replace(/[?#].*$/, "")}#${comment.id}`;
@@ -91,9 +99,7 @@ export function azureDevopsIntegration(reads?: AdoReads, connect = ownApi): Inte
         settings: settingsSchema,
         evidence: { item: adoItemKind() },
         actions: {
-            comment: commentAction<Settings>((comment, ctx) =>
-                postComment(comment, { settings: ctx.settings, connect })
-            ),
+            comment: commentAction<Settings>((comment, ctx) => postComment(comment, { ...ctx, connect })),
         },
         reads: {
             everyMinutes: 10,

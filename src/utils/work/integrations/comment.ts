@@ -28,6 +28,13 @@ export async function beforeSend<T>(step: () => T | Promise<T>): Promise<T> {
     }
 }
 
+/** The send window can close during a step before the request. Nothing left then, so it can be tried again. */
+export function stillOpen(signal: AbortSignal): void {
+    if (signal.aborted) {
+        throw new NotSent("the time to send it ran out before it left this Mac");
+    }
+}
+
 /** The server took nothing: a 4xx. After a 408 or a 5xx nobody knows, so that error goes on as it is. */
 function refused(error: unknown): error is Error {
     if (!(error instanceof Error)) {
