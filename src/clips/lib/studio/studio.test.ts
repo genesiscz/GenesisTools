@@ -842,7 +842,7 @@ describe("a drawing", () => {
         "before-after": { before: { icon: "sea", label: "salty" }, after: { icon: "drop", label: "fresh" } },
         who: { items: [{ icon: "river" }, { icon: "rock" }, { icon: "salt" }] },
     };
-    const drawn = (id: string, at: number) => {
+    const painted = (id: string, at: number, values = VALUES[id]) => {
         const canvas = createCanvas(1080, 1920);
         const frame = {
             at,
@@ -854,9 +854,10 @@ describe("a drawing", () => {
             picture: () => picture,
             sources: ["one.test"],
         };
-        drawingNamed(id).draw(canvas.getContext("2d"), frame, VALUES[id]);
-        return Bun.hash(canvas.data()).toString(16);
+        drawingNamed(id).draw(canvas.getContext("2d"), frame, values);
+        return canvas;
     };
+    const drawn = (id: string, at: number) => Bun.hash(painted(id, at).data()).toString(16);
 
     test("has values here, moves, and is the same picture at the same time", () => {
         for (const { id } of DRAWINGS) {
@@ -865,6 +866,19 @@ describe("a drawing", () => {
             expect(drawn(id, 1.5), id).toBe(middle);
         }
         // Every drawing is painted three times: a loaded Mac needed more than the usual 5 s for it.
+    }, 20_000);
+
+    test("the last words stay inside the picture while they swing in", () => {
+        const values = VALUES["source-line"];
+        const edges = (at: number, title: string) => {
+            const context = painted("source-line", at, { ...values, title }).getContext("2d");
+            return [0, 1076].map((x) => Bun.hash(context.getImageData(x, 600, 4, 400).data).toString(16));
+        };
+
+        // The swing is at its largest 0.25 s after the start.
+        for (const at of [0.17, 0.21, 0.25, 0.29, 0.33]) {
+            expect(edges(at, "Look up at the sky tonight."), `${at}`).toEqual(edges(at, ""));
+        }
     }, 20_000);
 });
 
