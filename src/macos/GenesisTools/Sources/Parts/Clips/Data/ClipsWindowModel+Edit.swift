@@ -308,6 +308,11 @@ extension ClipsWindowModel {
 
     func chance(of effect: String) -> ClipsChance? { clip.value?.effects?.first { $0.effect == effect } }
 
+    /// Why a person cannot put an effect in here; nil when he can.
+    func whyNotByHand(_ effect: String) -> String? {
+        chance(of: effect)?.notByHand ?? (Self.warnings.contains(effect) ? "It only warns, so there is nothing to put in" : nil)
+    }
+
     /// The effects that are not in the clip and are no idea for it either.
     var absent: [ClipsChance] {
         let there = Set((clip.value?.proposals ?? []).map(\.effect))
