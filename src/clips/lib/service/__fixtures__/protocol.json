@@ -3254,6 +3254,33 @@
                 }
             }
         },
+        "publication.count": {
+            "params": { "clipId": "streamer-a-moment-1", "platform": "tiktok" },
+            "result": {
+                "publication": {
+                    "clipId": "streamer-a-moment-1",
+                    "channelId": "mixed-one",
+                    "platform": "tiktok",
+                    "url": "https://www.tiktok.com/@mixed.one/video/1",
+                    "submittedAt": null,
+                    "views": [{ "at": "2026-01-02T10:00:00.000Z", "count": 120 }]
+                },
+                "counted": true
+            }
+        },
+        "publication.views": {
+            "params": { "clipId": "streamer-a-moment-1", "platform": "tiktok", "count": 130 },
+            "result": {
+                "publication": {
+                    "clipId": "streamer-a-moment-1",
+                    "channelId": "mixed-one",
+                    "platform": "tiktok",
+                    "url": "https://www.tiktok.com/@mixed.one/video/1",
+                    "submittedAt": null,
+                    "views": [{ "at": "2026-01-03T10:00:00.000Z", "count": 130 }]
+                }
+            }
+        },
         "channel.add": {
             "params": {
                 "name": "Alice Clips",

@@ -196,6 +196,7 @@ export async function openClipsWorld() {
             requireExporter: () => {},
             canExport: () => true,
             clock: quietClock,
+            readViews: async () => 4200,
             renderStill: async ({ out, width }) => {
                 writeFileSync(out, "picture");
                 return { width, height: (width * 16) / 9 };

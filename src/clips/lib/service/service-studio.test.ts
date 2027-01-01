@@ -241,6 +241,15 @@ describe("the clips service on its socket: the subjects that stand alone", () =>
         );
         expect((await call("overview", {})).channels.map(({ id }) => id)).toContain("alice-clips");
         await call("publication.add", { clipId: clip.id, channelId: "mixed", platform: "tiktok" });
+        const publicOut = { clipId: clip.id, platform: "x" as const };
+        await call("publication.add", { ...publicOut, channelId: "mixed" });
+        await expect(call("publication.count", publicOut)).rejects.toThrow("no link");
+        const publicLink = "https://x.com/alice-clips/status/1";
+        await call("publication.add", { ...publicOut, channelId: "mixed", url: publicLink });
+        const readNow = await call("publication.count", publicOut);
+        expect(readNow).toMatchObject({ counted: true, publication: { views: [{ count: 4200 }] } });
+        const typedViews = await call("publication.views", { ...publicOut, count: 4300 });
+        expect(typedViews.publication.views.at(-1)?.count).toBe(4300);
 
         const studioOverTheSocket = async () => {
             const videoId = (await call("studio.new", { question: "Why does it not fall?", id: "cloud" })).video.id;

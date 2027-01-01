@@ -135,6 +135,7 @@ struct PostKeys: View {
         HStack(spacing: 10) {
             if let row = shell.unsentLink(post) {
                 if let likely { Button(likely.title) { shell.posting.act(likely, on: post) }.buttonStyle(.clipsKey(.room, .large, fills: true)) }
+                if let submit = shell.submit(of: post.clipId) { SubmitKey(submit: submit, style: .clipsKey(.room, .large, fills: true)) }
                 Button("I sent the link") { shell.sentLink(of: row) }.buttonStyle(.clipsKey(.main, .large, fills: true)).instantTooltip("\(shell.program(of: post.clipId) ?? "The programme") pays only for clips whose link you hand in")
             } else {
                 ForEach(acts.dropFirst().filter { ![.time, .move, .change].contains($0) }.prefix(1), id: \.self) { act in

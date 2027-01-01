@@ -217,6 +217,7 @@ function clock(
         disarm: async () => {
             calls.push("disarm");
         },
+        views: async () => undefined,
         ...change,
     };
     return { deps, calls, pictures };

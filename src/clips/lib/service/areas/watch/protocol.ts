@@ -23,6 +23,11 @@ export const streamerRowSchema = z.object({
     /** Whether he allows clips, as his profile says it; null without a profile. */
     verdict: z.string().nullable(),
     program: z.string().nullable(),
+    /** Where the programme wants the link of each post. */
+    submit: z
+        .object({ how: z.enum(["form", "email"]), to: z.string() })
+        .nullable()
+        .optional(),
 });
 export type StreamerRow = z.infer<typeof streamerRowSchema>;
 

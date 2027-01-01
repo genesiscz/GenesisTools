@@ -76,6 +76,7 @@ export async function streamerRows(cards: readonly ClipCard[], now = Date.now())
             counts: { clips: own.length, posts: posts.filter(({ clipId }) => ids.has(clipId)).length },
             verdict: profile?.verdict ?? null,
             program: profile?.program ?? null,
+            submit: profile?.rules?.submit ?? null,
         };
     });
     return (await Promise.all(rows)).sort(

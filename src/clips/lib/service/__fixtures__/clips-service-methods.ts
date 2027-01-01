@@ -156,6 +156,8 @@ export const ONLY_STUDIO_METHODS = [
     "prepare.stop",
     "prepare.words",
     "publication.add",
+    "publication.count",
+    "publication.views",
     "publisher.connect",
     "publisher.disconnect",
     "publisher.list",

@@ -88,6 +88,14 @@
       "count": 18420
      }
     ]
+   },
+   {
+    "clipId": "the-bridge",
+    "channelId": "alice-clips",
+    "platform": "instagram",
+    "url": "https://example.com/alice.clips/reel/1",
+    "submittedAt": null,
+    "views": []
    }
   ],
   "drafts": [
@@ -6816,6 +6824,12 @@
      "rule": "bio",
      "status": "check",
      "message": "the link of Alice must stand in the bio of the account"
+    },
+    {
+     "rule": "submit",
+     "status": "check",
+     "message": "send the link by form: https://example.com/alice/submit",
+     "submit": { "how": "form", "to": "https://example.com/alice/submit" }
     }
    ],
    "ready": false,
@@ -6905,6 +6919,12 @@
     "rule": "bio",
     "status": "check",
     "message": "the bio of @alice-clips must link to example.com/alice"
+   },
+   {
+    "rule": "submit",
+    "status": "check",
+    "message": "send the link by form: https://example.com/alice/submit",
+    "submit": { "how": "form", "to": "https://example.com/alice/submit" }
    }
   ],
   "suggestedCaption": "@alice-live #aliceclips",

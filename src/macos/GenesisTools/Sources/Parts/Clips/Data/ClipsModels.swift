@@ -64,6 +64,17 @@ struct ClipsChannel: Decodable, Equatable, Identifiable {
     let accounts: [Account]
 }
 
+/// Where a programme wants the link of a post: the address of a form, or an address to write to.
+struct ClipsSubmit: Decodable, Equatable {
+    let how: String
+    let to: String
+    /// Only a web address is a form to open; everything else is copied.
+    var form: URL? {
+        guard let url = URL(string: to), url.scheme?.lowercased() == "https", url.host != nil else { return nil }
+        return url
+    }
+}
+
 struct ClipsPublication: Decodable, Equatable {
     struct Views: Decodable, Equatable { let at: String; let count: Int }
     let clipId: String
@@ -343,7 +354,7 @@ struct ClipsEffect: Decodable, Equatable, Identifiable {
 }
 
 struct ClipsCheck: Decodable, Equatable {
-    struct Finding: Decodable, Equatable { let rule: String; let status: String; let message: String }
+    struct Finding: Decodable, Equatable { let rule: String; let status: String; let message: String; var submit: ClipsSubmit? }
     let verdict: String
     let findings: [Finding]
     let suggestedCaption: String

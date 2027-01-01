@@ -131,6 +131,29 @@ extension ClipsWindowModel {
         }
     }
 
+    /// Reads the views of one post now. Nil when a number came, else the sentence beside the field for it.
+    func countViews(of item: ClipsPublication) async -> String? {
+        do {
+            let answer = try await backend.call(ClipsAPI.CountViews.self, .init(clipId: item.clipId, platform: item.platform))
+            await loadOverview()
+            return answer.counted ? nil : "\(ClipsWords.site(item.platform)) gave no number. Write the one on the post."
+        } catch {
+            HubPerf.log("clips: publication.count failed: \(error)")
+            return ClipsService.failure(error, of: ClipsAPI.CountViews.name).sentence
+        }
+    }
+
+    func writeViews(of item: ClipsPublication, count: Int) {
+        Task {
+            do {
+                _ = try await backend.call(ClipsAPI.WriteViews.self, .init(clipId: item.clipId, platform: item.platform, count: count))
+                await loadOverview()
+            } catch {
+                fail(error, ClipsAPI.WriteViews.name)
+            }
+        }
+    }
+
     /// The words of the clip go to Claude: only the button that says so calls this.
     func writeHooks(again: Bool) {
         guard let id = clipID else { return }
