@@ -361,6 +361,20 @@ extension ClipsAPI {
         struct Result: Decodable { let jobId: String }
     }
 
+    /// From the question to a script, with the Claude plan. The job says each step.
+    enum StudioWrite: ClipsMethod {
+        static let name = "studio.write"
+        struct Params: Encodable { let videoId: String; var again: Bool? }
+        struct Result: Decodable { let jobId: String }
+    }
+
+    /// A second look at every sentence beside its page.
+    enum StudioJudge: ClipsMethod {
+        static let name = "studio.judge"
+        typealias Params = StudioRef
+        struct Result: Decodable { let jobId: String }
+    }
+
     enum StudioBuild: ClipsMethod {
         static let name = "studio.build"
         struct Params: Encodable { let videoId: String; var confirmed: Bool? }

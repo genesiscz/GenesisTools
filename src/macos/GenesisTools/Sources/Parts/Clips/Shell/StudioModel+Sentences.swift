@@ -12,6 +12,8 @@ extension StudioModel {
         case "fixed": if let row, let first = row.fixes.first { fix(row.id, first) }
         case "bill": readBill()
         case "make": make()
+        case "rewrite": askWrite()
+        case "writing": if let studio { writing = Writing(kind: .write, jobId: "job-write", words: "Reading en.wikipedia.org", before: studio.video.scenes) }
         default: break
         }
     }

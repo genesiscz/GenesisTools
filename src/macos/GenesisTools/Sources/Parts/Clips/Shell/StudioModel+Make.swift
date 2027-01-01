@@ -27,6 +27,7 @@ extension StudioModel {
     var next: Next? {
         guard let studio, !rows.isEmpty else { return nil }
         if isWorking { return .working(workWords, share: workShare) }
+        if let writing { return .working(writing.kind == .write ? "Claude is writing" : "Claude is reading", share: writing.share) }
         // The chosen sentence comes first, so that the key is about what a person looks at.
         let order = rows.filter { $0.id == chosen } + rows.filter { $0.id != chosen }
         if let row = order.first(where: { $0.sign == .wrong }) { return .fix(row.id) }
@@ -188,6 +189,7 @@ extension StudioModel {
     /// A new connection heard nothing in between, so what is still made is asked for again.
     func lost() {
         (jobs, waiting, wantsMovie) = ([:], [], false)
+        writing = nil
         (voiceLoads, voiceAsked) = ([:], nil)
     }
 
@@ -195,6 +197,7 @@ extension StudioModel {
         if job.kind == ClipPreview.jobKind { return preview.heard(job) }
         if job.kind == "voice.load" { return heardVoice(job) }
         guard job.kind.hasPrefix("studio."), let studio, job.target.clipId == studio.clipId else { return }
+        if Writing.Kind(rawValue: job.kind) != nil { return heardWriter(job) }
         if job.isOpen {
             jobs[job.id] = job
             return

@@ -235,6 +235,9 @@ export async function openClipsWorld() {
                 }),
                 loadPage: async (url) => ({ html: PAGE_ONE, url }),
                 drivers: () => [],
+                askAgain: () => {
+                    vault.asked += 1;
+                },
             },
             measuring: {
                 plan: async ({ groups }) => ({

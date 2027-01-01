@@ -527,6 +527,53 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertEqual(code.components(separatedBy: ".payBill()").count - 1, 1, "one key, the one with the price")
     }
 
+    // MARK: Claude
+
+    /// What the service saved while Claude wrote: one sentence in other words.
+    private func claudeWrote(_ backend: StudioFake) {
+        var scenes = backend.scenes
+        scenes[0]["say"] = "Venuše je nejteplejší planeta."
+        backend.scenes = scenes
+        backend.revision += 1
+    }
+
+    func testClaudeIsAskedBeforeSentencesAreWrittenAnewAndOneUndoBringsThemBack() async throws {
+        let (model, backend) = try await openStudio()
+        let old = model.rows.map(\.say)
+        model.askWrite()
+        XCTAssertTrue(model.asksRewrite)
+        XCTAssertTrue(backend.names("studio.write").isEmpty, "nothing starts before the yes")
+        model.writeAnew()
+        try await until("the job") { model.writing?.jobId == "job-write" }
+        XCTAssertEqual(backend.names("studio.write").first?["again"] as? Bool, true)
+        guard case .working = model.next else { return XCTFail("it works") }
+        model.change("Take a Sentence Out") { Array($0.dropFirst()) }
+        XCTAssertEqual(model.rows.count, old.count, "Claude writes, so the hand waits")
+        model.hear(try job("job-write", "studio.write", "running", "Reading example.org"))
+        XCTAssertEqual(model.writing?.words, "Reading example.org")
+        claudeWrote(backend)
+        model.hear(try job("job-write", "studio.write", "done"))
+        try await until("the new sentences") { model.rows.first?.say == "Venuše je nejteplejší planeta." && model.undoTitle != nil }
+        XCTAssertEqual(model.undoTitle, "Undo What Claude Wrote")
+        model.undo()
+        await model.settled()
+        XCTAssertEqual(model.rows.map(\.say), old)
+    }
+
+    func testStopCancelsTheJobOfClaudeAndAFailureSaysWhy() async throws {
+        let (model, backend) = try await openStudio()
+        model.judge()
+        try await until("the job") { model.writing?.jobId == "job-judge" }
+        XCTAssertTrue(backend.names("studio.write").isEmpty)
+        model.stopWriting()
+        try await until("the stop") { !backend.names("job.cancel").isEmpty }
+        XCTAssertEqual(backend.names("job.cancel").first?["jobId"] as? String, "job-judge")
+        model.hear(try job("job-judge", "studio.judge", "failed", "No Claude subscription account can be used."))
+        XCTAssertNil(model.writing)
+        XCTAssertTrue(model.writerFailure?.sentence.contains("Claude") ?? false, "\(String(describing: model.writerFailure))")
+        XCTAssertNil(model.undoTitle)
+    }
+
     // MARK: Making
 
     private func job(_ id: String, _ kind: String, _ state: String, _ message: String? = nil) throws -> ClipsJob {

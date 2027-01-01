@@ -78,6 +78,12 @@ final class StudioModel {
     @ObservationIgnored var opensVoices = false
     @ObservationIgnored var openVoicesWindow: (@escaping @MainActor (Error) -> Void) -> Void = { VoicesLaunch.open(failed: $0) }
 
+    // What Claude does (StudioModel+Writer).
+    var writing: Writing?
+    /// Under the sentences: whether Claude may write them anew.
+    var asksRewrite = false
+    var writerFailure: ClipsFailure?
+
     // What is made (StudioModel+Make).
     var bill: ClipsAPI.StudioMake.Bill?
     var question: (words: String, lost: [String])?
@@ -128,6 +134,7 @@ final class StudioModel {
         async let all: Void = readList()
         async let one: Void = readVideo()
         _ = await (all, one)
+        await findWriting()
     }
 
     private func readList() async {
@@ -164,7 +171,10 @@ final class StudioModel {
         openId = id
         chosenVideo = id
         video = .loading
-        Task { await readVideo() }
+        Task {
+            await readVideo()
+            await findWriting()
+        }
     }
 
     /// The first picture of a video, for the list. A video without a sentence has none.
@@ -179,7 +189,7 @@ final class StudioModel {
     /// Esc: first what is open over the sentences, then the video. False when there is nothing to leave.
     func goBack() -> Bool {
         guard isOpen else { return false }
-        if draft != nil { draft = nil } else if bill != nil { bill = nil } else if question != nil { question = nil } else if showsSource { showsSource = false } else { close() }
+        if draft != nil { draft = nil } else if asksRewrite { asksRewrite = false } else if bill != nil { bill = nil } else if question != nil { question = nil } else if showsSource { showsSource = false } else { close() }
         return true
     }
 
@@ -208,6 +218,7 @@ final class StudioModel {
         (showsSource, wantsMovie, isAsking) = (false, false, false)
         waiting = []
         (voiceFailure, voicesFailure) = (nil, nil)
+        (writing, asksRewrite, writerFailure) = (nil, false, nil)
     }
 
     /// Another page has the player now, so the movie is loaded again when this one comes back.
@@ -314,6 +325,8 @@ final class StudioModel {
     /// The page shows the change at once. When somebody else saved meanwhile, it is made again on the newer script.
     func change(_ title: String, _ edit: @escaping Edit) {
         guard can(ClipsAPI.StudioSet.name) else { return tell(.init(.newerService("Changing a sentence"))) }
+        // Its sentences would take the place of the change without a word.
+        guard writing?.kind != .write else { return tell(.init(text: "Claude is writing this video. Stop it to change the sentences yourself.")) }
         guard let before = studio?.video.scenes, let after = edit(before), after != before else { return }
         HubMainBusy.measure("clips.studio.change")
         // Somebody else changed something since the last step, so no older step can be taken back any more.
@@ -365,6 +378,13 @@ final class StudioModel {
                 return say(error, of: ClipsAPI.StudioSet.name)
             }
         }
+    }
+
+    /// Claude wrote the sentences over these. One Undo brings them back; its pages and facts stay.
+    func wrote(after before: [StudioScene]) {
+        guard let now = studio?.video.scenes, now.map(\.content) != before.map(\.content) else { return }
+        steps.append(Step(title: "What Claude Wrote", before: before, after: now))
+        (undone, takenOut) = ([], nil)
     }
 
     /// The service puts some things in order, such as a cue that was typed into the caption. Undo and Redo go on from what it saved.
