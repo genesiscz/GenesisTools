@@ -70,8 +70,8 @@ private func describeToken(_ kind: String?, provider: String) -> String {
 /// a little earlier and says why.
 private let gateDeadlineSeconds: Double = 170
 
-private func gateEmit(decision: String, rememberSeconds: Int, rememberSpan: String? = nil, method: String,
-                      reason: String) -> Never {
+private func gateEmit(decision: String, rememberSeconds: Int, rememberSpan: String? = nil, answeredAt: Date? = nil,
+                      method: String, reason: String) -> Never {
     logClick("gate.approve decision=\(decision) remember=\(rememberSpan ?? String(rememberSeconds)) method=\(method) reason=\(reason)")
     var result: [String: Any] = [
         "decision": decision,
@@ -80,6 +80,8 @@ private func gateEmit(decision: String, rememberSeconds: Int, rememberSpan: Stri
         "reason": reason,
     ]
     result["rememberSpan"] = rememberSpan
+    // The CLI counts a span from here, not from the moment it reads this reply.
+    result["answeredAt"] = answeredAt.map { Int64($0.timeIntervalSince1970 * 1_000) }
     emitResult(result)
 }
 
@@ -224,10 +226,12 @@ func approveGate(_ params: GateApproveParams) {
         model.onVerified = { method, choice in
             deadline.cancel()
             gatePresenter.close()
-            let remember = choice?.seconds(at: Date()) ?? 0
+            let answeredAt = Date()
+            let remember = choice?.seconds(at: answeredAt) ?? 0
             let span = content.span(of: choice)?.rawValue
             record("allowed", ["method": method, "rememberSeconds": remember, "rememberSpan": span ?? ""])
-            gateEmit(decision: "allow", rememberSeconds: remember, rememberSpan: span, method: method, reason: "")
+            gateEmit(decision: "allow", rememberSeconds: remember, rememberSpan: span, answeredAt: answeredAt,
+                     method: method, reason: "")
         }
 
         record("prompted", ["shown": GateAudit.shown(title: content.title, purpose: content.purpose,
