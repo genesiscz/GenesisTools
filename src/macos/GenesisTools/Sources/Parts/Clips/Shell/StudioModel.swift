@@ -130,6 +130,8 @@ final class StudioModel {
     }
 
     func can(_ method: String) -> Bool { backend.methods.contains(method) }
+    /// The service answered and has no Studio. Before its first answer nobody knows that.
+    var isMissing: Bool { !backend.methods.isEmpty && !can(ClipsAPI.StudioList.name) }
     var studio: ClipsStudio? { video.value }
     var row: StudioRow? { rows.first { $0.id == chosen } }
     var language: String { studio?.video.series.language ?? "en" }

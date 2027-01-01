@@ -30,6 +30,20 @@ final class ClipsStudioTests: ClipsWindowCase {
 
     private func sign(_ model: StudioModel, _ id: String) -> StudioRow.Sign? { model.rows.first { $0.id == id }?.sign }
 
+    /// The window can open at the Studio, and the page is then drawn before the service has said what it can do.
+    func testAPageThatWasDrawnBeforeTheServiceAnsweredLearnsWhatItCan() {
+        let service = ClipsService(folder: FileManager.default.temporaryDirectory)
+        let model = StudioModel(backend: service, player: ClipsPlayer(defaults: defaults, silent: true), defaults: defaults, voices: StudioVoices(silent: true))
+        XCTAssertFalse(model.isMissing, "nobody has answered yet")
+        let drawn = expectation(description: "the page is drawn again")
+        withObservationTracking { _ = model.can(ClipsAPI.StudioList.name) } onChange: { drawn.fulfill() }
+        service.methods = [ClipsAPI.Overview.name]
+        wait(for: [drawn], timeout: 1)
+        XCTAssertTrue(model.isMissing, "an older service has no Studio")
+        service.methods.insert(ClipsAPI.StudioList.name)
+        XCTAssertFalse(model.isMissing)
+    }
+
     // MARK: Signs
 
     func testEachSentenceSaysWhoSaysItAndWhatItCosts() async throws {

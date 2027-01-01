@@ -10,7 +10,7 @@ struct StudioPage: View {
     var body: some View {
         let _ = RenderProbe.hit("clips.studioPage")
         Group {
-            if !model.can(ClipsAPI.StudioList.name) {
+            if model.isMissing {
                 PageEmpty(title: "Not here yet", fact: "The Studio comes with the next update of GenesisTools.", mood: .follows)
             } else if model.isOpen {
                 switch model.video {
@@ -193,7 +193,7 @@ private struct KindMenu: View {
             return items
         }) {
             HStack(spacing: 7) {
-                Text(verbatim: model.wishedKind?.title ?? "Kind").lineLimit(1).truncationMode(.tail).frame(maxWidth: 150)
+                Text(verbatim: model.wishedKind?.title ?? "Kind").lineLimit(1).truncationMode(.tail).frame(maxWidth: 190)
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
             }
             .fixedSize()
@@ -272,7 +272,7 @@ private struct FirstVideo: View {
                 }
             }
             .padding(.top, 34)
-            NewVideo(model: model, width: 560, hint: "Or your own question").padding(.top, 36)
+            NewVideo(model: model, width: 760, hint: "Or your own question").padding(.top, 36)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

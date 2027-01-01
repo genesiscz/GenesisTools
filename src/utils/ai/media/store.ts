@@ -14,7 +14,9 @@ import { covers, type MediaOrder, mediaOrderSchema, servedBy, type Wish, type Ye
 /** The orders on the disk: one file for each, so a crash loses at most the one that was being written. */
 
 const mediaDir = (...parts: string[]) => aiDataDir("media", ...parts);
-const orderPath = (id: string) => mediaDir("orders", `${id}.json`);
+/** One file for each order. A program that shows orders watches this folder. */
+export const ordersDir = (): string => mediaDir("orders");
+const orderPath = (id: string) => join(ordersDir(), `${id}.json`);
 const limitPath = () => mediaDir("limit.json");
 const yesPath = () => mediaDir("yes.json");
 
@@ -84,7 +86,7 @@ export const saveOrder = (order: MediaOrder): MediaOrder => writeDurable(orderPa
 
 /** Oldest first. A file that cannot be read throws, because an order that nobody can count could be a paid one. */
 export function listOrders(scope = ""): MediaOrder[] {
-    const dir = mediaDir("orders");
+    const dir = ordersDir();
 
     return (existsSync(dir) ? readdirSync(dir) : [])
         .filter((name) => name.endsWith(".json"))

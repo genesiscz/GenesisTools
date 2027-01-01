@@ -15,7 +15,7 @@ struct CheckPage: View {
                 Text("An account says whose rules count. Make one beside the clip.").font(ClipsFont.strong(13)).foregroundStyle(skin(.ink)).fixedSize(horizontal: false, vertical: true)
             } else {
                 HStack(spacing: 8) {
-                    Text(verbatim: "Rules for \(channels.first { $0.id == model.checkChannel }?.name ?? "your account")").font(ClipsFont.strong(13)).foregroundStyle(skin(.ink)).lineLimit(1)
+                    Text(verbatim: "Rules for \(channels.first { $0.id == model.checkChannel }?.name ?? "your account")").font(ClipsFont.strong(13)).foregroundStyle(skin(.ink)).lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     if channels.count > 1 {
                         MenuButton(style: .clipsKey(.paper), items: { channels.map { one in .action(one.name, checked: one.id == model.checkChannel) { model.checkChannel = one.id } } }) { KeyLabel(title: "Other", symbol: "chevron.down") }.accessibilityLabel("Another account")

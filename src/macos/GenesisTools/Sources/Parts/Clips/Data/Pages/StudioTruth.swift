@@ -176,6 +176,8 @@ struct StudioRow: Equatable, Identifiable {
     let sign: Sign
     let line: String
     let picture: String
+    /// A shot names a photo of an archive, and nobody took that photo in.
+    let lacksPhoto: Bool
     let price: Price
     let proofs: [Proof]
     let fixes: [Fix]
@@ -254,7 +256,8 @@ extension StudioRow {
 
         let shots = scene.shots, seconds = needs.first(where: \.isMotion)?.seconds ?? Self.seconds(of: scene)
         let kinds = shots.map { Self.kind(of: $0, seconds: seconds, found: video.found) }
-        picture = kinds.count > 1 && Set(kinds).count > 1 ? "\(kinds.count) pictures" : kinds.first ?? "No picture"
+        lacksPhoto = kinds.contains(Self.noPhoto)
+        picture = lacksPhoto ? Self.noPhoto : kinds.count > 1 && Set(kinds).count > 1 ? "\(kinds.count) pictures" : kinds.first ?? "No picture"
         trouble = Self.trouble(needs)
         needsWords = needs.contains { $0.state == "write-as-spoken" }
         id = scene.id
@@ -273,9 +276,11 @@ extension StudioRow {
         return title.isEmpty ? source.site : "\(source.site), \(title)"
     }
 
+    private static let noPhoto = "A photo is missing"
+
     private static func kind(of see: ClipsJSON, seconds: Double, found: [ClipsStudio.Found]) -> String {
         switch see["from"]?.string {
-        case "found": found.first { $0.id == see["picture"]?.string }.map { "\($0.archive) photo" } ?? "A photo is missing"
+        case "found": found.first { $0.id == see["picture"]?.string }.map { "\($0.archive) photo" } ?? noPhoto
         case "drawing": "Drawn here"
         case "made": "Made picture"
         case "motion": "Moving, \(Int(seconds.rounded(.up))) s"

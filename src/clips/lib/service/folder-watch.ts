@@ -1,5 +1,6 @@
 import { mkdirSync, realpathSync } from "node:fs";
-import { isAbsolute, relative } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
+import { ordersDir } from "@genesiscz/utils/ai/media/store";
 import { withTimeout } from "@genesiscz/utils/async";
 import { createWatcher, type WatcherOptions, type WatcherSubscription } from "@genesiscz/utils/fs/watcher";
 import { logger } from "@genesiscz/utils/logger";
@@ -36,6 +37,15 @@ export function changeOfPath(path: string): Changed | undefined {
         return { what: "compilation", id: id ?? null };
     }
 
+    // The script of a video, which an agent writes while the page is open, and the kinds of videos.
+    if (root === "studio" && file === "video.json") {
+        return { what: "studio", id: id ?? null };
+    }
+
+    if (root === "series" && file === "series.json") {
+        return { what: "studio", id: null };
+    }
+
     if (root === "streamers" && id && !file) {
         return { what: "streamer", id: id.slice(0, -".json".length) };
     }
@@ -55,13 +65,27 @@ export function changeOfPath(path: string): Changed | undefined {
     return what ? { what, id: null } : undefined;
 }
 
+/** What a write in the folder of the orders changes: a voice or a picture that a command ordered for a video. */
+export function changeOfOrder(path: string): Changed | undefined {
+    return /^mo_\w+\.json$/.test(path) ? { what: "studio", id: null } : undefined;
+}
+
+interface Watched {
+    dir: () => string;
+    changeOf: (path: string) => Changed | undefined;
+}
+
+const WATCHED: readonly Watched[] = [
+    { dir: () => clipsDir(), changeOf: changeOfPath },
+    { dir: ordersDir, changeOf: changeOfOrder },
+];
+
 /**
  * Hears what other programs write: a command in the terminal, an agent, the clock. Only .json files, because one growing
  * movie makes hundreds of events.
  */
 export class FolderWatch {
-    private subscription: WatcherSubscription | undefined;
-    private root = "";
+    private readonly subscriptions: WatcherSubscription[] = [];
 
     constructor(
         private readonly heard: (changes: Changed[]) => void,
@@ -71,46 +95,56 @@ export class FolderWatch {
     ) {}
 
     async start(): Promise<void> {
-        mkdirSync(clipsDir(), { recursive: true });
-        // The system names the real folder, also when the home is a link.
-        this.root = realpathSync(clipsDir());
-
-        try {
-            this.subscription = await createWatcher(this.root, (events) => this.tell(events.map(({ path }) => path)), {
-                debounceMs: COALESCE_MS,
-                ignorePatterns: ["**/.*", "**/*.mp4", "**/*.part", "**/*.jsonl", "**/snap/**"],
-                filter: ({ path }) => this.changeOf(path) !== undefined,
-                ...(this.subscribe ? { subscribe: this.subscribe } : {}),
-            });
-        } catch (error) {
-            log.warn({ error }, "the clips folder is not watched, so a window hears only what this service does");
-        }
+        await Promise.all(WATCHED.map((folder) => this.watch(folder)));
     }
 
     async stop(): Promise<void> {
-        try {
-            await withTimeout(Promise.resolve(this.subscription?.unsubscribe()), this.letGoMs);
-        } catch (error) {
-            log.warn({ error }, "the watch of the clips folder did not end, most likely because the folder is gone");
-        }
-    }
+        const ended = await Promise.allSettled(
+            this.subscriptions.map(async (one) => withTimeout(Promise.resolve(one.unsubscribe()), this.letGoMs))
+        );
 
-    private changeOf(path: string): Changed | undefined {
-        const inside = relative(this.root, path);
-        return isAbsolute(inside) || inside.startsWith("..") ? undefined : changeOfPath(inside);
-    }
-
-    private tell(paths: readonly string[]): void {
-        const news = new Map<string, Changed>();
-
-        for (const path of paths) {
-            const change = this.changeOf(path);
-
-            // What the service writes itself it tells itself.
-            if (change && !isOwnWrite(clipsDir(relative(this.root, path)))) {
-                news.set(`${change.what} ${change.id ?? ""}`, change);
+        for (const end of ended) {
+            if (end.status === "rejected") {
+                log.warn({ error: end.reason }, "the watch of a folder did not end, most likely because it is gone");
             }
         }
+    }
+
+    private async watch({ dir, changeOf }: Watched): Promise<void> {
+        mkdirSync(dir(), { recursive: true });
+        // The system names the real folder, also when the home is a link.
+        const root = realpathSync(dir());
+        const changeAt = (path: string) => {
+            const inside = relative(root, path);
+            return isAbsolute(inside) || inside.startsWith("..") ? undefined : changeOf(inside);
+        };
+
+        try {
+            const subscription = await createWatcher(
+                root,
+                // What the service writes itself it tells itself.
+                (events) =>
+                    this.tell(
+                        events.flatMap(({ path }) =>
+                            isOwnWrite(join(dir(), relative(root, path))) ? [] : (changeAt(path) ?? [])
+                        )
+                    ),
+                {
+                    debounceMs: COALESCE_MS,
+                    ignorePatterns: ["**/.*", "**/*.mp4", "**/*.part", "**/*.jsonl", "**/snap/**"],
+                    filter: ({ path }) => changeAt(path) !== undefined,
+                    ...(this.subscribe ? { subscribe: this.subscribe } : {}),
+                }
+            );
+            this.subscriptions.push(subscription);
+        } catch (error) {
+            log.warn({ error, root }, "a folder is not watched, so a window hears only what this service does");
+        }
+    }
+
+    /** Each change once, however many files it wrote. */
+    private tell(changes: readonly Changed[]): void {
+        const news = new Map(changes.map((change) => [`${change.what} ${change.id ?? ""}`, change]));
 
         if (news.size > 0) {
             this.heard([...news.values()]);
