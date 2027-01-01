@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { partialWords } from "@app/work/ui/features/filters/bulk";
 import {
     BUILTIN_VIEWS,
@@ -51,6 +51,14 @@ import { QueryClient } from "@tanstack/react-query";
 const WEDNESDAY = new Date(2026, 11, 9);
 
 describe("filter chips", () => {
+    // A day of another year reads with its year.
+    beforeAll(() => {
+        setSystemTime(WEDNESDAY);
+    });
+    afterAll(() => {
+        setSystemTime();
+    });
+
     test("one chip per narrowing key, labels from the vocabulary, the query left to its field", () => {
         const search: WorkSearch = {
             state: ["open", "active"],
