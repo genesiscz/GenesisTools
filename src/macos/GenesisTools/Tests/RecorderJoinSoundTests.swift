@@ -153,41 +153,57 @@ final class RecorderJoinSoundTests: XCTestCase {
         XCTAssertTrue(writer.startWriting())
         writer.startSession(atSourceTime: .zero)
         let chunk = rate / 10
-        for part in 0..<80 {
-            for frame in 0..<3 {
+        var frames = 0, parts = 0
+        let deadline = Date().addingTimeInterval(60)
+        // Each input takes its samples when it asks: a writer holds one input back until the other has caught up, so
+        // waiting for one of them in a fixed order can wait for ever.
+        while frames < 240 || parts < 80 {
+            var appended = false
+            if frames < 240, picture.isReadyForMoreMediaData {
                 var buffer: CVPixelBuffer?
                 CVPixelBufferCreate(nil, 64, 36, kCVPixelFormatType_32BGRA, nil, &buffer)
                 let made = try XCTUnwrap(buffer)
                 CVPixelBufferLockBaseAddress(made, [])
                 memset(CVPixelBufferGetBaseAddress(made), 0, CVPixelBufferGetDataSize(made))
                 CVPixelBufferUnlockBaseAddress(made, [])
-                try await picture.waitUntilReady()
-                XCTAssertTrue(adaptor.append(made, withPresentationTime: CMTime(value: Int64(part * 3 + frame), timescale: 30)))
+                XCTAssertTrue(adaptor.append(made, withPresentationTime: CMTime(value: Int64(frames), timescale: 30)))
+                frames += 1
+                appended = true
+                if frames == 240 { picture.markAsFinished() }
             }
-            let start = part * chunk
-            let samples = (0..<chunk).map { offset -> Int16 in
-                let time = Double(start + offset) / Self.rate
-                return Int16(Self.amplitude * 32767 * sin(2 * .pi * (time < 4 ? 440 : 1000) * time))
+            if parts < 80, sound.isReadyForMoreMediaData {
+                let start = parts * chunk
+                let samples = (0..<chunk).map { offset -> Int16 in
+                    let time = Double(start + offset) / Self.rate
+                    return Int16(Self.amplitude * 32767 * sin(2 * .pi * (time < 4 ? 440 : 1000) * time))
+                }
+                var allocated: CMBlockBuffer?
+                CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: chunk * 2, blockAllocator: nil,
+                                                   customBlockSource: nil, offsetToData: 0, dataLength: chunk * 2, flags: 0,
+                                                   blockBufferOut: &allocated)
+                let block = try XCTUnwrap(allocated)
+                let copied = samples.withUnsafeBytes { raw in
+                    CMBlockBufferReplaceDataBytes(with: raw.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: chunk * 2)
+                }
+                XCTAssertEqual(copied, noErr)
+                var packed: CMSampleBuffer?
+                CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: block, formatDescription: format,
+                                                                     sampleCount: chunk,
+                                                                     presentationTimeStamp: CMTime(value: Int64(start), timescale: Int32(rate)),
+                                                                     packetDescriptions: nil, sampleBufferOut: &packed)
+                XCTAssertTrue(sound.append(try XCTUnwrap(packed)))
+                parts += 1
+                appended = true
+                if parts == 80 { sound.markAsFinished() }
             }
-            var allocated: CMBlockBuffer?
-            CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: chunk * 2, blockAllocator: nil,
-                                               customBlockSource: nil, offsetToData: 0, dataLength: chunk * 2, flags: 0,
-                                               blockBufferOut: &allocated)
-            let block = try XCTUnwrap(allocated)
-            let copied = samples.withUnsafeBytes { raw in
-                CMBlockBufferReplaceDataBytes(with: raw.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: chunk * 2)
+            if !appended {
+                guard Date() < deadline, writer.status == .writing else {
+                    XCTFail("the fixture movie stopped at frame \(frames), sound \(parts): \(String(describing: writer.error))")
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(10))
             }
-            XCTAssertEqual(copied, noErr)
-            var packed: CMSampleBuffer?
-            CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: block, formatDescription: format,
-                                                                 sampleCount: chunk,
-                                                                 presentationTimeStamp: CMTime(value: Int64(start), timescale: Int32(rate)),
-                                                                 packetDescriptions: nil, sampleBufferOut: &packed)
-            try await sound.waitUntilReady()
-            XCTAssertTrue(sound.append(try XCTUnwrap(packed)))
         }
-        picture.markAsFinished()
-        sound.markAsFinished()
         await writer.finishWriting()
         XCTAssertEqual(writer.status, .completed, "the fixture movie is written: \(String(describing: writer.error))")
         return (url, folder)
