@@ -3,7 +3,7 @@
  * account with the most room. A caller that must never spend money asks for `subscriptionOnly`, and then a default
  * that bills per call is refused before anything is sent.
  */
-import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { aiConfigDefaultSetCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
 import type { z } from "zod";
 import { AiConfigStore } from "../config/AiConfigStore";
 import { autoAccountCandidates, runWithAutoAccount } from "./auto-account";
@@ -44,7 +44,7 @@ export async function askSubscriptionModel<T>(ask: SubscriptionCall<T>): Promise
         task: "chat" as const,
         ...(ask.signal ? { abortSignal: ask.signal } : {}),
     };
-    const fix = `Name one: ${toolCommand("ai", "config", "default", "set", "chat", "<ref>", "--app", ask.app)}`;
+    const fix = `Name one: ${aiConfigDefaultSetCommand("chat")} --app ${ask.app}`;
 
     if (store.data().defaults.app?.[ask.app]?.chat !== undefined) {
         if (ask.subscriptionOnly) {

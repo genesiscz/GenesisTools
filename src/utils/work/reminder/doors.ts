@@ -1,5 +1,5 @@
 /** The reminder methods: who is waited for, the text for one person, and the note that the reminder went out. */
-import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { workWaitsCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { errorDiagnostic, failReply, okReply, type Reply } from "@genesiscz/utils/output/reply";
 import { OUTSIDE_TEXT } from "../model/origin";
 import type { WorkContext } from "../service";
@@ -37,7 +37,7 @@ export function owedBy(
     const [person] = waitsByPerson({ db: ask.ctx.db, now: ask.now, days: 0, who: ask.who });
 
     if (person === undefined) {
-        const message = `Nothing waits for "${ask.who}". List the people with ${toolCommand("work waits")} --days 0.`;
+        const message = `Nothing waits for "${ask.who}". List the people with ${workWaitsCommand()}.`;
         return { refused: failReply(verb, [errorDiagnostic("NOT_WAITING", message, "who")]) };
     }
 
@@ -48,7 +48,7 @@ export function owedBy(
     const missing = ask.refs.filter((ref) => !person.items.some((item) => item.ref === ref));
 
     if (missing.length > 0) {
-        const message = `${missing.join(", ")} does not wait for ${person.who}. Take the refs from ${toolCommand("work waits")} --days 0.`;
+        const message = `${missing.join(", ")} does not wait for ${person.who}. Take the refs from ${workWaitsCommand()}.`;
         return { refused: failReply(verb, [errorDiagnostic("NOT_WAITING", message, "refs")]) };
     }
 

@@ -50,6 +50,21 @@ export function workRoutinesInstallCommand(): string {
     return toolCommand("work routines-install");
 }
 
+/** Lists every person that somebody waits for. */
+export function workWaitsCommand(): string {
+    return `${toolCommand("work waits")} --days 0`;
+}
+
+/** Notes that the owner reminded a person. */
+export function workRemindedCommand(who: string): string {
+    return `${toolCommand("work reminded")} ${who}`;
+}
+
+/** Proposes the week without reading the calendar. */
+export function workWeekWithoutCalendarCommand(): string {
+    return toolCommand("work week", "--without-calendar");
+}
+
 /** Lists the saved item templates of the work dashboard. */
 export function workTemplatesCommand(): string {
     return toolCommand("work ui-get", "work.templates");

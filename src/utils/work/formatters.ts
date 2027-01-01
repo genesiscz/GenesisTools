@@ -3,8 +3,8 @@
  * compile. A table shape gives md, json-compact and toon with no more code.
  */
 import { PATH_KINDS } from "@genesiscz/utils/app-links/path-links";
-import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
+import { workRemindedCommand, workWeekWithoutCalendarCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { SafeJSON } from "@genesiscz/utils/json";
 import {
     defineFormatter,
@@ -238,7 +238,7 @@ function weekText({ days, proposals, left, calendar, unranked }: WeekResult): st
             ? [
                   `The calendar cannot be read: ${escapeTerminalControls(calendar.reason ?? "")}`,
                   ...(calendar.fix === null ? [] : [`  ${escapeTerminalControls(calendar.fix)}`]),
-                  `Plan without it: ${toolCommand("work week", "--without-calendar")}`,
+                  `Plan without it: ${workWeekWithoutCalendarCommand()}`,
               ]
             : calendar.state === "without"
               ? ["Planned without the calendar: meetings are not counted."]
@@ -716,7 +716,7 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 "",
                 ...data.text.split("\n").map(escapeTerminalControls),
                 "",
-                `After you send it: ${toolCommand("work reminded")} ${SafeJSON.stringify(data.who)}`,
+                `After you send it: ${workRemindedCommand(SafeJSON.stringify(data.who))}`,
             ],
         }),
         reminderWrite: defineFormatter<ReminderWriteResult>({
