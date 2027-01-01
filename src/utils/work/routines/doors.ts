@@ -246,7 +246,10 @@ export async function routineSet(
     }
 }
 
-export async function routinesRun(ask: { routine?: string }, { ctx, dryRun }: Ask): Promise<Reply<RoutinesRunResult>> {
+export async function routinesRun(
+    ask: { routine?: string },
+    { ctx, dryRun, weekDays }: Ask & { weekDays?: readonly number[] }
+): Promise<Reply<RoutinesRunResult>> {
     const verb = "routinesRun";
     const port = ctx.ports.routines;
 
@@ -290,6 +293,7 @@ export async function routinesRun(ask: { routine?: string }, { ctx, dryRun }: As
             meetings: port.meetings,
             link: port.link,
             page: port.page,
+            ...(weekDays === undefined ? {} : { weekDays }),
         },
         { only, dryRun }
     );

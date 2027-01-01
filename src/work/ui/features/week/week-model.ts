@@ -14,12 +14,28 @@ export interface PlacedRow {
     moved: boolean;
 }
 
-/** The days a row can go to: not over, and not after a due day that is still to come. */
+const openDays = (week: WeekResult) => week.days.filter(({ past }) => !past).map(({ day }) => day);
+
+/** The parts of a row that starts on an open day: on the open days that follow, the ones on one day added up. */
+function partsFrom(proposal: WeekProposal, start: string, open: readonly string[]): PlacedRow["parts"] {
+    const at = open.indexOf(start);
+    const hours = new Map<string, number>();
+
+    for (const [index, part] of proposal.days.entries()) {
+        const day = open[Math.min(at + index, open.length - 1)] ?? start;
+        hours.set(day, (hours.get(day) ?? 0) + part.hours);
+    }
+
+    return [...hours].map(([day, sum]) => ({ day, hours: Math.round(sum * 100) / 100 }));
+}
+
+/** The days a row can go to: not over, and no part of the row after a due day that is still to come. */
 export function daysFor(proposal: WeekProposal, week: WeekResult): string[] {
     const { ownDue } = proposal;
-    return week.days
-        .filter(({ past, day }) => !past && (ownDue === null || ownDue < week.today || day <= ownDue))
-        .map(({ day }) => day);
+    const open = openDays(week);
+    return ownDue === null || ownDue < week.today
+        ? open
+        : open.filter((day) => partsFrom(proposal, day, open).every((part) => part.day <= ownDue));
 }
 
 /** The row as it stands, or null when it is left out. A move keeps the sizes of its parts, on the days that follow. */
@@ -30,21 +46,11 @@ export function placedRow(proposal: WeekProposal, moves: Moves, week: WeekResult
         return null;
     }
 
-    if (move === undefined || move === proposal.start) {
+    if (move === undefined || move === proposal.start || !daysFor(proposal, week).includes(move)) {
         return { proposal, start: proposal.start, due: proposal.due, parts: proposal.days, moved: false };
     }
 
-    const open = week.days.filter(({ past }) => !past).map(({ day }) => day);
-    const at = open.indexOf(move);
-
-    if (at < 0) {
-        return { proposal, start: proposal.start, due: proposal.due, parts: proposal.days, moved: false };
-    }
-
-    const parts = proposal.days.map((part, index) => ({
-        hours: part.hours,
-        day: open[Math.min(at + index, open.length - 1)] ?? move,
-    }));
+    const parts = partsFrom(proposal, move, openDays(week));
     const last = parts.at(-1)?.day ?? move;
     return { proposal, start: move, due: proposal.ownDue ?? last, parts, moved: true };
 }
@@ -65,6 +71,22 @@ export function roomOf(day: WeekResult["days"][number], rows: readonly PlacedRow
         0
     );
     return Math.round((day.room - used) * 100) / 100;
+}
+
+/** The day a week opens at when its columns do not all fit: today, else the first day with a proposal. */
+export function dayToShow(week: WeekResult): string | undefined {
+    return week.days.some(({ day }) => day === week.today)
+        ? week.today
+        : week.days.find(({ day }) => week.proposals.some(({ start }) => start === day))?.day;
+}
+
+/** Scrolls the row of days sideways only, so that the column of `day` stands at its left edge. */
+export function showDay(row: Pick<HTMLElement, "querySelector" | "getBoundingClientRect" | "scrollLeft">, day: string) {
+    const column = row.querySelector(`[data-week-day="${day}"]`);
+
+    if (column !== null) {
+        row.scrollLeft += column.getBoundingClientRect().left - row.getBoundingClientRect().left;
+    }
 }
 
 const WEEKDAY = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "numeric" });

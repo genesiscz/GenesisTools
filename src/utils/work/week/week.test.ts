@@ -1,8 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
-import { makeTempDir } from "@genesiscz/utils/paths";
 import { workFormatters } from "../formatters";
 import type { Actor, Item } from "../model/item";
 import { showItem } from "../read";
@@ -114,7 +112,7 @@ const openItems = (): Item[] => selectAllItems(db, { states: ["open", "active", 
 const WEEK = { first: "2027-01-04", last: "2027-01-10" };
 
 beforeEach(() => {
-    db = openWorkDb(join(makeTempDir("work-week"), "work.db"));
+    db = openWorkDb(":memory:");
 });
 
 afterEach(() => {
@@ -224,6 +222,33 @@ describe("week", () => {
         expect(reply.ok && reply.data.days[1]).toMatchObject({ standing: 0, room: 6.4 });
     });
 
+    test("an item whose days overlap the week stands in it, and gets no new start", async () => {
+        const spanning = await add("Long job", { fields: { start: "2026-12-28", due: "2027-01-22", estimate: 3 } });
+        const reply = await weekPlan({}, ask(busy([])));
+
+        expect(reply.ok && reply.data.proposals).toEqual([]);
+        expect(reply.ok && reply.data.standing).toEqual([
+            expect.objectContaining({ ref: spanning, day: "2027-01-04", hours: 3 }),
+        ]);
+
+        // The week after: the item is there, and its hours are held once, in the week before.
+        const next = await weekPlan({ from: "2027-01-11" }, ask(busy([])));
+        expect(next.ok && next.data.proposals).toEqual([]);
+        expect(next.ok && next.data.standing).toEqual([
+            expect.objectContaining({ ref: spanning, day: "2027-01-11", hours: 0 }),
+        ]);
+        expect(next.ok && next.data.days[0]).toMatchObject({ standing: 0, room: 6.4 });
+    });
+
+    test("the text names what stands in each day beside what is proposed", async () => {
+        const held = await add("Send the offer", { fields: { start: "2027-01-05", estimate: 2 } });
+        await add("Fix the checkout", { severity: "high" });
+        const reply = await weekPlan({}, ask(busy([])));
+        const text = reply.ok ? workFormatters().week.text(reply.data, {} as never) : [];
+
+        expect(text).toContain(`already planned  2027-01-05  ${held}  2 h  Send the offer`);
+    });
+
     test("working hours that are empty are refused", async () => {
         const settings = resolveWeekSettings({ from: "18:00" });
         const reply = await weekPlan({}, { ...ask(undefined), settings });
@@ -251,10 +276,22 @@ describe("week", () => {
 
         const later = await accept("2027-01-15");
         expect(later.ok === false && later.diagnostics[0]?.code).toBe("DUE_LATER");
+        expect(later.diagnostics[0]?.message).toStartWith(`${id} is due on 2027-01-06, and the plan says 2027-01-15.`);
         expect((await accept("2027-01-15", true)).ok).toBe(false);
         expect(showItem(db, id)?.item.fields).toMatchObject({ due: "2027-01-06" });
         expect(showItem(db, id)?.item.fields.start).toBeUndefined();
         expect((await accept("2027-01-06")).ok).toBe(true);
+    });
+
+    test("a change that comes between the check and the write refuses the row", async () => {
+        const id = await add("Send the offer", { severity: "high" });
+        const items = [{ ref: id, start: "2027-01-05", due: "2027-01-06" }];
+        const accepting = weekAccept({ items }, { ctx: ctx(), dryRun: false, request: undefined });
+        await write(ctx(), { verb: "edit", ref: id, fields: { due: "2027-01-04" } });
+        const reply = await accepting;
+
+        expect(reply.ok === false && reply.diagnostics[0]?.code).toBe("REV_CONFLICT");
+        expect(showItem(db, id)?.item.fields.due).toBe("2027-01-04");
     });
 
     test("one bad row writes none of them", async () => {

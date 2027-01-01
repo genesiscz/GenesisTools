@@ -119,6 +119,22 @@ test("the parallel bulk ignores every serial and own-process file", () => {
     ]);
 });
 
+test("several runners share the bulk, and only the first one runs the files that need a quiet machine", () => {
+    const part = (shard: string) => fullRunPhases({ ...PHASE_OPTIONS, args: ["--parallel", `--shard=${shard}`] });
+    const [first, second] = [part("1/2"), part("2/2")];
+
+    expect(first[0].testArgs).toContain("--shard=1/2");
+    expect(first.map((phase) => phase.kind)).toEqual(["parallel", "serial", "own-process", "own-process"]);
+    expect(first.slice(1).some((phase) => phase.testArgs.some((arg) => arg.startsWith("--shard")))).toBe(false);
+    expect(second.map((phase) => phase.kind)).toEqual(["parallel"]);
+    expect(second[0].testArgs).toContain("--shard=2/2");
+    // Still left out of the bulk of the second runner, so nobody runs them beside other files.
+    expect(second[0].testArgs).toContain("--path-ignore-patterns=src/a/slow.test.ts");
+    expect(part("1/1").map((phase) => phase.kind)).toHaveLength(4);
+    expect(() => part("3/2")).toThrow("names no part");
+    expect(() => part("x")).toThrow("names no part");
+});
+
 test("later phases drop both --parallel forms and keep the rest of the caller's argv", () => {
     const phases = fullRunPhases({ ...PHASE_OPTIONS, args: ["--parallel=4", "--bail", "--timeout=9000"] });
 

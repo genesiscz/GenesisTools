@@ -3,7 +3,7 @@ import { workWaitsCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { errorDiagnostic, failReply, okReply, type Reply } from "@genesiscz/utils/output/reply";
 import { OUTSIDE_TEXT } from "../model/origin";
 import type { WorkContext } from "../service";
-import type { PersonWaits, ReminderDraftResult, ReminderMark, ReminderWriteResult, WaitedItem } from "../wire";
+import type { PersonWaits, ReminderChange, ReminderDraftResult, ReminderWriteResult, WaitedItem } from "../wire";
 import { waitsByPerson } from "./people";
 import {
     fixedReminder,
@@ -136,15 +136,28 @@ export async function writeReply(
     }
 }
 
-/** The change of each item's note of the last reminder; "none" takes a note back, which is how Undo works. */
+/** A time or "none" as the store holds it; null for a text that is neither. */
+function noteOf(written: string): { note: string | null } | null {
+    if (written === "none") {
+        return { note: null };
+    }
+
+    return Number.isNaN(Date.parse(written)) ? null : { note: new Date(written).toISOString() };
+}
+
+/**
+ * The change of each item's note of the last reminder; "none" takes a note back, which is how Undo works. With
+ * `expect`, only a note that still holds that value changes; an item that the person no longer owes is `gone`.
+ */
 export function marksOf(ask: {
     ctx: WorkContext;
     now: Date;
     who: string;
     refs?: readonly string[];
     at?: string;
+    expect?: string;
     dryRun: boolean;
-}): { who: string; marks: ReminderMark[] } | { refused: Reply<never> } {
+}): { who: string; marks: ReminderChange[]; gone: string[] } | { refused: Reply<never> } {
     // A person marked as reminded leaves the list for days, so nobody but the owner says that he sent it.
     if (ask.ctx.actor.kind === "agent" && !ask.dryRun && !ask.ctx.ownerSaid?.trim()) {
         const message =
@@ -152,18 +165,38 @@ export function marksOf(ask: {
         return { refused: failReply("reminded", [errorDiagnostic("OWNER_REQUIRED", message)]) };
     }
 
-    const owed = owedBy("reminded", ask);
+    // An undo or redo takes what still waits; one item that does not wait any more stops none of the others.
+    const undoing = ask.expect !== undefined;
+    const owed = owedBy("reminded", undoing ? { ctx: ask.ctx, now: ask.now, who: ask.who } : ask);
 
-    if ("refused" in owed) {
+    if ("refused" in owed && !undoing) {
         return owed;
     }
 
-    if (ask.at !== undefined && ask.at !== "none" && Number.isNaN(Date.parse(ask.at))) {
+    const at = ask.at === undefined ? { note: ask.now.toISOString() } : noteOf(ask.at);
+
+    if (at === null) {
         const message = `--at takes a time (2026-12-01T10:00:00Z) or none, not "${ask.at}".`;
         return { refused: failReply("reminded", [errorDiagnostic("INVALID_DATE", message, "at")]) };
     }
 
-    const to = ask.at === "none" ? null : new Date(ask.at ?? ask.now).toISOString();
-    const marks = owed.items.map(({ ref, remindedAt }) => ({ ref, from: remindedAt ?? null, to }));
-    return { who: owed.person.who, marks };
+    const expected = ask.expect === undefined ? undefined : noteOf(ask.expect);
+
+    if (expected === null) {
+        const message = `expect takes a time (2026-12-01T10:00:00Z) or none, not "${ask.expect}".`;
+        return { refused: failReply("reminded", [errorDiagnostic("INVALID_DATE", message, "expect")]) };
+    }
+
+    const waiting = "refused" in owed ? [] : owed.items;
+    const asked = ask.refs ?? waiting.map(({ ref }) => ref);
+    const marks = waiting
+        .filter(({ ref }) => asked.includes(ref))
+        .map(({ ref, remindedAt }) => ({
+            ref,
+            from: remindedAt ?? null,
+            to: at.note,
+            ...(expected === undefined ? {} : { expect: expected.note }),
+        }));
+    const gone = asked.filter((ref) => !waiting.some((item) => item.ref === ref));
+    return { who: "refused" in owed ? ask.who : owed.person.who, marks, gone };
 }

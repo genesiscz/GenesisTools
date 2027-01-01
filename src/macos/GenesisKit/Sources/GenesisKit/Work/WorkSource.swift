@@ -672,7 +672,8 @@ public protocol WorkSource: AnyObject {
                        project: String?) async throws -> WorkReminderText
     func reminderWrite(who: String, refs: [String], tone: WorkReminderTone, language: WorkReminderLanguage?,
                        project: String?) async throws -> WorkReminderText
-    func reminded(who: String, refs: [String], at: String?, project: String?) async throws -> [WorkReminderMark]
+    func reminded(who: String, refs: [String], at: String?, expect: String?,
+                  project: String?) async throws -> WorkReminderMarks
     func undoEventEnd(ref: String, rev: Int?, project: String?) async throws
     func endedByEvent(project: String?, since: Date) async throws -> [WorkRowValue]
     /// What a state verb would do, without doing it: the store's refusal, or the state the item would have.
@@ -1455,11 +1456,10 @@ public final class LiveWorkSource: WorkSource {
             call: .init(project: project))))
     }
 
-    public func reminded(who: String, refs: [String], at: String?, project: String?) async throws -> [WorkReminderMark] {
-        struct Marked: Decodable { let marks: [WorkReminderMark] }
-        let data: Marked = try reply(await rpc.work.reminded(WorkRemindedParams(who: who, refs: refs, at: at,
-                                                                              call: .init(project: project))))
-        return data.marks
+    public func reminded(who: String, refs: [String], at: String?, expect: String?,
+                         project: String?) async throws -> WorkReminderMarks {
+        try reply(await rpc.work.reminded(WorkRemindedParams(who: who, refs: refs, at: at, expect: expect,
+                                                             call: .init(project: project))))
     }
 
     private nonisolated func decode<D: Decodable, E: Encodable>(_ result: E) throws -> Envelope<D> {

@@ -110,6 +110,14 @@ public struct WorkReminderMark: Decodable, Equatable, Sendable {
     public init(ref: String, from: String? = nil, to: String? = nil) { self.ref = ref; self.from = from; self.to = to }
 }
 
+/// The notes that a "Mark as reminded" or its Undo wrote, and the items it left alone.
+public struct WorkReminderMarks: Decodable, Equatable, Sendable {
+    public var marks: [WorkReminderMark]
+    /// Items whose note changed since, so an Undo does not write over it.
+    public var kept: [String]?
+    public init(marks: [WorkReminderMark], kept: [String]? = nil) { self.marks = marks; self.kept = kept }
+}
+
 public extension WorkSource {
     func agents(ref: String, project: String?) async throws -> WorkAgentChoices {
         throw WorkSourceError("This source cannot start agents.")
@@ -134,8 +142,9 @@ public extension WorkSource {
     func endedByEvent(project: String?, since: Date) async throws -> [WorkRowValue] {
         throw WorkSourceError("This source cannot read what an event ended.")
     }
-    /// `at` nil is now; "none" takes the note back.
-    func reminded(who: String, refs: [String], at: String?, project: String?) async throws -> [WorkReminderMark] {
+    /// `at` nil is now; "none" takes the note back. `expect` is the time that the note must still hold, or "none".
+    func reminded(who: String, refs: [String], at: String?, expect: String?,
+                  project: String?) async throws -> WorkReminderMarks {
         throw WorkSourceError("This source cannot note a reminder.")
     }
 }

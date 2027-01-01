@@ -170,6 +170,21 @@ export function changeBatch() {
     };
 }
 
+/** What the journal does not hold: the feed counts its changes, so a report of one can be missed with no trace. */
+const OUTSIDE_SUBJECTS: WorkSubject[] = ["watches", "tags", "sprints", "settings"];
+
+/**
+ * The report that stands for what a tab missed while it was away, from the count it saw last and the count of the
+ * hello. Null when nothing was missed, for a new tab, and with an older server that sends no count.
+ */
+export function missedOutside(seen: number | null, hello: { seq: number; outside?: number }): WorkChange | null {
+    if (seen === null || hello.outside === undefined || hello.outside === seen) {
+        return null;
+    }
+
+    return { seq: hello.seq, items: [], requests: [], unnamed: 1, subjects: OUTSIDE_SUBJECTS };
+}
+
 /** One report of the stream: dropped as an echo, or the queries it touches are marked stale. */
 export function applyWorkChange(client: QueryClient, change: WorkChange): "echo" | "stale" {
     if (isEcho(change)) {
@@ -248,6 +263,7 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
 
     useEffect(() => {
         let seq: number | null = null;
+        let outside: number | null = null;
         let stream: FeedStatus = "connecting";
         let failures = 0;
         let downSince: number | null = null;
@@ -336,7 +352,7 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
         };
 
         const onHello = (data: string) => {
-            const hello = parseData<{ seq: number; access?: string | null; build?: string }>(data);
+            const hello = parseData<{ seq: number; outside?: number; access?: string | null; build?: string }>(data);
 
             if (hello === null) {
                 return;
@@ -351,7 +367,15 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
                 timer ??= setTimeout(flush, LIVE_SETTLE_MS);
             }
 
+            const unheard = missedOutside(outside, hello);
+
+            if (unheard !== null) {
+                batch.add(unheard);
+                timer ??= setTimeout(flush, LIVE_SETTLE_MS);
+            }
+
             seq = hello.seq;
+            outside = hello.outside ?? outside;
         };
 
         const onChanged = (data: string) => {
@@ -362,6 +386,7 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
             }
 
             seq = change.seq;
+            outside = change.outside ?? outside;
 
             if (isEcho(change)) {
                 return;

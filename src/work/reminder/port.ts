@@ -2,7 +2,7 @@
 import { askSubscriptionModel } from "@genesiscz/utils/ai/core/subscription-call";
 import { logger } from "@genesiscz/utils/logger";
 import type { ReminderWriterPort } from "@genesiscz/utils/work/reminder/doors";
-import type { OwnerNotes } from "@genesiscz/utils/work/reminder/text";
+import { type OwnerNotes, personPart } from "@genesiscz/utils/work/reminder/text";
 import { z } from "zod";
 
 const log = logger.child({ component: "work:reminder" });
@@ -27,12 +27,9 @@ async function notes(who: string): Promise<OwnerNotes> {
         return none;
     }
 
-    const name = who.trim().toLowerCase();
     const style = read.notes.find(({ name: file }) => file === "Writing style")?.text.trim() ?? null;
     const people = read.notes.find(({ name: file }) => file === "People");
-    const person = people
-        ? (partsOf(people).find(({ title }) => title.toLowerCase().startsWith(`people: ${name}`))?.text ?? null)
-        : null;
+    const person = people ? personPart(partsOf(people), who) : null;
     return { style, person };
 }
 

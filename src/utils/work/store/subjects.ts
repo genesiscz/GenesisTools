@@ -50,6 +50,9 @@ export const SUBJECTS_OF_KIND: Record<ChangeKind, readonly SubjectName[]> = {
     reminded: ["watches"],
 };
 
+/** The most items one walk up the tree reads; above it a change touches every project. */
+const ANCESTOR_LIMIT = 200;
+
 export interface ChangedFact {
     item: string;
     kind: ChangeKind;
@@ -74,7 +77,8 @@ export function changedFactOf(change: Pick<Change, "item" | "kind" | "payload">)
 
 /**
  * The subjects of these changes, each once. A project also counts when an item of it is linked with a changed one:
- * a blocker or a member in another project changes what that project shows.
+ * a blocker or a member in another project changes what that project shows. So does the project of every item above
+ * a changed one, whose outline counts it and its hours.
  */
 export function subjectsOfChanges(db: Database, facts: readonly ChangedFact[]): WorkSubject[] {
     const projectOf = db.query<{ project: string }, [string]>("SELECT project FROM items WHERE id = ?");
@@ -83,13 +87,35 @@ export function subjectsOfChanges(db: Database, facts: readonly ChangedFact[]): 
          JOIN items ON items.id = CASE WHEN refs.from_id = ?1 THEN refs.to_id ELSE refs.from_id END
          WHERE refs.from_id = ?1 OR refs.to_id = ?1`
     );
-    const known = new Map<string, string[]>();
-    const projectsOf = (item: string): string[] => {
+    // The item itself and all above it: parents, and the handoffs that hold it. UNION ends a loop.
+    const above = db.query<{ project: string | null }, [string, number]>(
+        `WITH RECURSIVE up(id) AS (
+            VALUES (?1)
+            UNION
+            SELECT refs.to_id FROM refs JOIN up ON refs.from_id = up.id WHERE refs.kind = 'parent'
+            UNION
+            SELECT refs.from_id FROM refs JOIN up ON refs.to_id = up.id WHERE refs.kind = 'member'
+            LIMIT ?2
+         )
+         SELECT items.project AS project FROM up LEFT JOIN items ON items.id = up.id`
+    );
+    const known = new Map<string, string[] | null>();
+    /** Null when the walk up did not end within the limit, so any project can show the item. */
+    const projectsOf = (item: string): string[] | null => {
         let projects = known.get(item);
 
         if (projects === undefined) {
             const own = projectOf.get(item)?.project;
-            projects = own === undefined ? [] : [own, ...linkedProjects.all(item).map((row) => row.project)];
+            const ancestors = above.all(item, ANCESTOR_LIMIT + 1);
+
+            if (ancestors.length > ANCESTOR_LIMIT) {
+                projects = null;
+            } else {
+                const held = ancestors.flatMap((row) => (row.project === null ? [] : [row.project]));
+                projects =
+                    own === undefined ? [] : [own, ...linkedProjects.all(item).map((row) => row.project), ...held];
+            }
+
             known.set(item, projects);
         }
 
@@ -99,11 +125,12 @@ export function subjectsOfChanges(db: Database, facts: readonly ChangedFact[]): 
 
     for (const fact of facts) {
         const own = projectsOf(fact.item);
-        const projects = [...own, ...(typeof fact.other === "string" ? projectsOf(fact.other) : [])];
+        const other = typeof fact.other === "string" ? projectsOf(fact.other) : [];
+        const projects = [...(own ?? []), ...(other ?? [])];
 
         for (const name of SUBJECTS_OF_KIND[fact.kind]) {
             // An item that is gone, or one that left its project, cannot name every project it touched.
-            if (own.length === 0 || fact.movedProject) {
+            if (own === null || other === null || own.length === 0 || fact.movedProject) {
                 out.add(name);
                 continue;
             }

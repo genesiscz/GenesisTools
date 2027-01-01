@@ -55,6 +55,40 @@ export function listItems(nodes: readonly OutlineNode[]): GridItem[] {
     return items;
 }
 
+/** A row of the table model. A group header holds its rows under it, and its `original` is only the first item of them. */
+interface ModelRow<Self> {
+    id: string;
+    original: GridItem;
+    subRows: Self[];
+    getIsGrouped: () => boolean;
+}
+
+/** The item rows of a model, in the order of the page, also the ones under a folded group. */
+export function itemRows<T extends ModelRow<T>>(rows: readonly T[]): T[] {
+    return rows.flatMap((row) => (row.getIsGrouped() ? itemRows(row.subRows) : [row]));
+}
+
+/** The ids of the group headers over the item with this key, outermost first; null when no row holds it. */
+export function groupsAbove<T extends ModelRow<T>>(rows: readonly T[], key: string): string[] | null {
+    for (const row of rows) {
+        if (!row.getIsGrouped()) {
+            if (row.original.node.key === key) {
+                return [];
+            }
+
+            continue;
+        }
+
+        const below = groupsAbove(row.subRows, key);
+
+        if (below !== null) {
+            return [row.id, ...below];
+        }
+    }
+
+    return null;
+}
+
 /** The search keys that narrow the outline to matches and their paths. `under` and `closed` do not. */
 const FILTER_KEYS = ["q", "state", "type", "severity", "tag", "worker", "for", "dueFrom", "dueTo"] as const;
 

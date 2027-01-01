@@ -47,19 +47,24 @@ export async function askSubscriptionModel<T>(ask: SubscriptionCall<T>): Promise
     const fix = `Name one: ${aiConfigDefaultSetCommand("chat")} --app ${ask.app}`;
 
     if (store.data().defaults.app?.[ask.app]?.chat !== undefined) {
-        if (ask.subscriptionOnly) {
-            const { account } = await resolveModelTarget(undefined, { app: ask.app, task: "chat", store });
+        // Resolved once: the account that is checked is the account that is asked.
+        const target = await resolveModelTarget(undefined, { app: ask.app, task: "chat", store });
 
-            if (account.billing.mode !== "subscription") {
-                throw new NoSubscriptionAccount(
-                    `The ${ask.app} model is on the account "${account.name}", which bills per call.`,
-                    fix
-                );
-            }
+        if (ask.subscriptionOnly && target.account.billing.mode !== "subscription") {
+            throw new NoSubscriptionAccount(
+                `The ${ask.app} model is on the account "${target.account.name}", which bills per call.`,
+                fix
+            );
         }
 
-        const { object } = await call(request);
-        return { object: ask.schema.parse(object), by: `the model that you set for ${ask.app}` };
+        const binding = await target.plugin.bind({ account: target.account });
+
+        try {
+            const { object } = await call({ ...request, model: { ...target, binding } });
+            return { object: ask.schema.parse(object), by: `the model that you set for ${ask.app}` };
+        } finally {
+            await binding.dispose?.();
+        }
     }
 
     const candidates = await autoAccountCandidates({ task: "chat", store });

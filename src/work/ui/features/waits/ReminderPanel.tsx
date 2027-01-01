@@ -45,9 +45,13 @@ export function ReminderPanel({ person, refs }: { person: PersonWaits; refs?: st
     }
 
     const { text: fixed, language: shownLanguage, outside } = draft.data;
-    const key = `${tone}:${shownLanguage}`;
+    // Each selection of items keeps its own text: a text about one item must not stand for all of them.
+    const key = `${refs?.join(",") ?? "all"}:${tone}:${shownLanguage}`;
     const text = edits[key] ?? fixed;
     const keep = (value: string) => setEdits((current) => ({ ...current, [key]: value }));
+    // While the draft of another tone or language loads, the text on screen is the old one and belongs to no key.
+    const loading = draft.isPlaceholderData;
+    const writing = model.isPending;
 
     const writeWithModel = async () => {
         try {
@@ -90,17 +94,28 @@ export function ReminderPanel({ person, refs }: { person: PersonWaits; refs?: st
                 aria-label={`Reminder for ${person.who}`}
                 className="field-sizing-content min-h-40 w-full rounded-md border border-[var(--work-hairline)] bg-transparent px-2 py-1.5 text-[0.8125rem]"
                 value={text}
+                readOnly={loading || writing}
+                aria-busy={loading || writing}
                 onChange={(event) => keep(event.currentTarget.value)}
             />
+            {writing && (
+                <p role="status" className="text-[0.75rem] text-muted-foreground">
+                    A model writes the text. You can edit it when it is done.
+                </p>
+            )}
             <div className="flex flex-wrap items-center gap-2">
-                <Button size="sm" onClick={() => void copy("reminder", text, "Copied. Nothing was sent.")}>
+                <Button
+                    size="sm"
+                    disabled={loading}
+                    onClick={() => void copy("reminder", text, "Copied. Nothing was sent.")}
+                >
                     {copied === "reminder" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
                     {copied === "reminder" ? "Copied" : "Copy"}
                 </Button>
                 <Button
                     size="sm"
                     variant="ghost"
-                    disabled={model.isPending}
+                    disabled={writing || loading}
                     title="A subscription model writes the text from the titles, the days and the tone. It costs budget."
                     onClick={() => void writeWithModel()}
                 >
@@ -108,14 +123,19 @@ export function ReminderPanel({ person, refs }: { person: PersonWaits; refs?: st
                     {model.isPending ? "Writing…" : "Write with a model"}
                 </Button>
                 {edits[key] !== undefined && (
-                    <Button size="sm" variant="ghost" onClick={() => setEdits(({ [key]: _gone, ...rest }) => rest)}>
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={writing}
+                        onClick={() => setEdits(({ [key]: _gone, ...rest }) => rest)}
+                    >
                         Back to the fixed text
                     </Button>
                 )}
                 <Button
                     size="sm"
                     variant="ghost"
-                    disabled={mark.pending}
+                    disabled={mark.pending || loading}
                     onClick={() => void mark.run(person.who, refs)}
                 >
                     Mark as reminded
@@ -124,6 +144,11 @@ export function ReminderPanel({ person, refs }: { person: PersonWaits; refs?: st
             {model.error !== null && (
                 <p role="alert" className="text-[0.75rem] text-[var(--work-tone-danger)]">
                     {model.error.message}
+                </p>
+            )}
+            {mark.error !== null && (
+                <p role="alert" className="text-[0.75rem] text-[var(--work-tone-danger)]">
+                    Not marked: {mark.error}
                 </p>
             )}
         </div>

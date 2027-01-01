@@ -103,6 +103,7 @@ export async function weekPlan(
         standing,
         days: free.filter(({ past }) => !past).map(({ day, freeMinutes }) => ({ day, minutes: planned(freeMinutes) })),
         defaultHours: settings.defaultHours,
+        toCome: week.first > today,
     });
     const room = (freeMinutes: number, day: string) => Math.max(0, planned(freeMinutes) - (held.get(day) ?? 0));
     // A calendar that did not answer gives no proposal: a full day would be planned over its meetings.
@@ -148,22 +149,35 @@ export async function weekPlan(
 /**
  * The hours of the items that stand in the week. Each one fills its days from its start, as the plan that gave it the
  * days did, so a long item with a far due day takes its hours once and not a share of every day. What no day can take
- * stands on its first day.
+ * stands on its first day. In a week to come, an item that began before it holds no hours: an earlier week has them.
  */
 function holdStanding({
     standing,
     days,
     defaultHours,
+    toCome,
 }: {
     standing: readonly Standing[];
     days: readonly Room[];
     defaultHours: number;
+    /** The week has not begun. */
+    toCome: boolean;
 }): { held: Map<string, number>; rows: WeekResult["standing"] } {
     const held = new Map<string, number>();
     const rows: WeekResult["standing"] = [];
 
-    for (const { item, from, to } of standing) {
+    for (const { item, from, to, goesOn } of standing) {
         const span = days.filter(({ day }) => day >= from && day <= to);
+        const first = span[0]?.day;
+
+        if (toCome && goesOn) {
+            if (first !== undefined) {
+                rows.push({ ref: item.id, title: item.title, day: first, hours: 0 });
+            }
+
+            continue;
+        }
+
         let open = Math.round((item.fields.estimate || defaultHours) * 60);
         const parts = new Map<string, number>();
 
@@ -175,8 +189,6 @@ function holdStanding({
                 open -= take;
             }
         }
-
-        const first = span[0]?.day;
 
         if (open > 0 && first !== undefined) {
             parts.set(first, (parts.get(first) ?? 0) + open);
@@ -240,6 +252,7 @@ export async function weekAccept(
     }
 
     const rows: WeekAcceptResult["items"] = [];
+    const revs = new Map<string, number>();
 
     for (const { ref, start, due } of items) {
         const item = sqlView(ctx.db).resolve(ref)?.item;
@@ -257,11 +270,12 @@ export async function weekAccept(
         const ownDue = item.fields.due?.slice(0, 10);
 
         if (ownDue !== undefined && due > ownDue) {
-            const message = `${item.id} is due on ${ownDue}, and a plan never moves a due day later. Take that day or an earlier one, or change the due day with edit first.`;
+            const message = `${item.id} is due on ${ownDue}, and the plan says ${due}. A plan never moves a due day later. Take ${ownDue} or an earlier day, or change the due day with edit first.`;
             return failReply(verb, [errorDiagnostic("DUE_LATER", message, "items")]);
         }
 
         const before = { start: item.fields.start ?? null, due: item.fields.due ?? null };
+        revs.set(item.id, item.rev);
         const checked = await write(ctx, { verb: "edit", ref: item.id, fields: { start, due } }, { dryRun: true });
 
         if (!checked.ok) {
@@ -278,7 +292,8 @@ export async function weekAccept(
     for (const [index, { ref, start, due }] of rows.entries()) {
         const written = await write(
             ctx,
-            { verb: "edit", ref, fields: { start, due } },
+            // The revision that was checked: a change that came since then refuses the row.
+            { verb: "edit", ref, fields: { start, due }, ifRev: revs.get(ref) },
             request === undefined ? {} : { request: `${request}#${index}` }
         );
 

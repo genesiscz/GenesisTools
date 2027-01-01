@@ -42,6 +42,8 @@ export interface ReadsContext {
     db: Database;
     now: Date;
     meeting: NextMeeting | null;
+    /** The working days of `machine.week`, 1 is Monday. */
+    weekDays: readonly number[];
 }
 
 type ReadList = (open: readonly Item[], ctx: ReadsContext, only: string | null) => RoutineList | RoutineList[];
@@ -170,7 +172,7 @@ const LISTS: Readonly<Record<RoutineListName, ReadList>> = {
             ),
         };
     },
-    week(open, { now }) {
+    week(open, { now, weekDays }) {
         const monday = mondayOfWeek(now);
         const range = {
             first: formatLocalDate(monday),
@@ -179,10 +181,18 @@ const LISTS: Readonly<Record<RoutineListName, ReadList>> = {
         const { candidates, standing } = sortWeek({ items: open, week: range, blocked: new Set() });
         const days = new Map<string, Item[]>();
 
-        for (const { item, from } of standing) {
-            // An item that began before this week stands on its Monday.
-            const day = from < range.first ? range.first : from;
-            days.set(day, [...(days.get(day) ?? []), item]);
+        const working = Array.from({ length: 7 }, (_, index) => ({
+            day: formatLocalDate(new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + index)),
+            weekday: index + 1,
+        })).filter(({ weekday }) => weekDays.includes(weekday));
+
+        for (const { item, from, to } of standing) {
+            const inSpan = working.map(({ day }) => day).filter((day) => day >= from && day <= to);
+
+            // An item with no working day in its days, such as one of a weekend, stands on its first one.
+            for (const day of inSpan.length > 0 ? inSpan : [from]) {
+                days.set(day, [...(days.get(day) ?? []), item]);
+            }
         }
 
         const planned = [...days]

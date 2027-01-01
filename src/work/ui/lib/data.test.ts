@@ -6,6 +6,7 @@ import { failureWords, readErrorWords, refusalWords } from "@app/work/ui/compone
 import { enterRow } from "@app/work/ui/components/pickers/data";
 import { templatesBack } from "@app/work/ui/features/power/use-templates";
 import { globalNotices, type NoticeConfig, noticeSummary, overrideWords } from "@app/work/ui/features/settings/notice";
+import { acceptWeek, putBack as putWeekBack } from "@app/work/ui/features/week/week-writes";
 import { isOwnRequest, WORK_READ_NAMES, WorkCallError, WorkOfflineError } from "@app/work/ui/lib/api";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { notifyRestoreParams, planUndo, workKeys, workQuery, workQueryClient, writeWork } from "@app/work/ui/lib/hooks";
@@ -13,7 +14,7 @@ import { applyWorkChange, changeBatch, pacedCall } from "@app/work/ui/lib/live";
 import { moveInOutline, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import { invalidateWork, invalidateWritten, showsAny, touchedBy } from "@app/work/ui/lib/subjects";
 import { retag, tagsOfRefs, typedTags } from "@app/work/ui/lib/tags";
-import { putBack } from "@app/work/ui/lib/undo";
+import { putBack, workUndo } from "@app/work/ui/lib/undo";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { workMethods } from "@genesiscz/utils/work/api";
@@ -585,6 +586,10 @@ describe("subjects of live reads", () => {
     });
 });
 
+const unused = (): never => {
+    throw new Error("no read of this test calls it");
+};
+
 /** A store with invented items, and one door to it: the owner at his own surface. */
 function staleStore() {
     const folder = makeTempDir("work-stale-");
@@ -614,6 +619,13 @@ function staleStore() {
             legacy: { write: async () => ({ ok: false }), check: async (actions) => actions.map(() => ({ ok: true })) },
             delivery: { place: async () => null, deliver: async () => ({ outcome: "unknown", to: null, at: "" }) },
             triggers: triggerPort(),
+            connectors: {
+                show: async () => ({ enabled: true, status: "ready", ways: [], settings: {} }),
+                syncDeps: unused,
+                check: unused,
+                use: unused,
+                outside: unused,
+            },
         },
         now: () => now,
         random: () => `r${String(made++).padStart(7, "0")}`,
@@ -627,6 +639,8 @@ function staleStore() {
             context: async () => {
                 throw new Error("no session context in this test");
             },
+            sessionIndex: { recent: () => [], named: () => new Map() },
+            threadTitles: async () => new Map(),
         };
         return callWork(method, params, session);
     };
@@ -674,6 +688,14 @@ describe("a write and the reads that it changes", () => {
             SafeJSON.stringify({ key: "mail:1", label: "Mail", glyph: "mail", place: "Invoice", at: "2026-12-10" }),
             find,
         ]);
+        // An agent works on the find, and it is paired with nothing left to send.
+        const agent = SafeJSON.stringify({ kind: "agent", harness: "claude", sessionId: "s-1", sessionTitle: "Mail" });
+        db.run("UPDATE items SET worker = ? WHERE id = ?", [agent, find]);
+        db.run(
+            "INSERT INTO pairings (item, connector, remote_key, born, origin, state, updated_ts) VALUES (?, 'fake', 'F-1', 'here', '{}', 'synced', ?)",
+            [find, "2026-12-10T12:00:00.000Z"]
+        );
+        db.run("INSERT INTO cursors (consumer, seq) SELECT 'sync', MAX(seq) FROM changes");
         later();
 
         const week = { from: "2027-01-04", withoutCalendar: true };
@@ -692,6 +714,9 @@ describe("a write and the reads that it changes", () => {
             ["config", {}],
             ["triggers", {}],
             ["watching", {}],
+            ["list", { project: "App", fields: ["ref", "updated"] }],
+            ["sessions", {}],
+            ["connectorShow", { connector: "fake", project: "App" }],
         ];
         const writes: [string, Record<string, unknown>][] = [
             ["comment", { ref: find, text: "seen" }],
@@ -1013,5 +1038,78 @@ describe("the person picker's Enter", () => {
 
         expect(enterRow(rows, "ann").row?.value).toBe("Ann");
         expect(enterRow(rows, "an").row?.value).toBe("Anna");
+    });
+});
+
+describe("the writes of the week page", () => {
+    const realFetch = globalThis.fetch;
+    const calls: { method: string; params: Record<string, unknown> }[] = [];
+    const planned = { start: "2027-01-05", due: "2027-01-05" };
+    const row = (ref: string) => ({ ref, ...planned, before: { start: null, due: "2027-01-08" } });
+    const done = (data: unknown) => ({ v: 1, verb: "x", ok: true, data, diagnostics: [], next: [] });
+    const refused = (code: string, completed: unknown[]) => ({
+        v: 1,
+        verb: "x",
+        ok: false,
+        diagnostics: [
+            { code: "BATCH_STOPPED", severity: "error", message: "stopped", data: { completed } },
+            { code, severity: "error", message: "the row was refused" },
+        ],
+        next: [],
+    });
+
+    function answer(replyTo: (method: string) => unknown): void {
+        globalThis.fetch = Object.assign(
+            async (input: RequestInfo | URL, init?: RequestInit) => {
+                const method = String(input).split("/").at(-1) ?? "";
+                const body = SafeJSON.parse(String(init?.body), { strict: true }) as {
+                    params: Record<string, unknown>;
+                };
+                calls.push({ method, params: body.params });
+                return Response.json(replyTo(method));
+            },
+            { preconnect: realFetch.preconnect }
+        );
+    }
+
+    const shown = () => done({ item: { rev: 4, fields: planned } });
+
+    afterEach(() => {
+        globalThis.fetch = realFetch;
+        calls.length = 0;
+        workUndo.clear();
+    });
+
+    test("an undo names the revision it read, and a change in the meantime is told with what went back", async () => {
+        answer((method) => (method === "show" ? shown() : refused("REV_CONFLICT", [done({})])));
+
+        await expect(putWeekBack(new QueryClient(), [row("w_a"), row("w_b")])).rejects.toThrow(
+            "w_b changed in the meantime, so the undo stopped there. Put back before it: w_a."
+        );
+        expect(calls.at(-1)?.params.calls).toMatchObject([{ params: { ifRev: 4 } }, { params: { ifRev: 4 } }]);
+    });
+
+    test("an accept that stops half way still gets an undo for the rows it wrote", async () => {
+        answer(() => refused("REV_CONFLICT", [row("w_a")]));
+
+        await expect(acceptWeek(new QueryClient(), [row("w_a"), row("w_b")])).rejects.toThrow("the row was refused");
+        expect(workUndo.peekUndo()?.label).toBe("Planned 1 item");
+    });
+
+    test("a refused accept that wrote nothing gets no undo", async () => {
+        answer(() => refused("DUE_LATER", []));
+
+        await expect(acceptWeek(new QueryClient(), [row("w_a")])).rejects.toThrow("the row was refused");
+        expect(workUndo.peekUndo()).toBeUndefined();
+    });
+
+    test("a redo adds no second undo", async () => {
+        answer(() => done({ items: [row("w_a")] }));
+        await acceptWeek(new QueryClient(), [row("w_a")]);
+        const first = workUndo.peekUndo();
+
+        await first?.redo?.();
+
+        expect(workUndo.peekUndo()).toBe(first);
     });
 });

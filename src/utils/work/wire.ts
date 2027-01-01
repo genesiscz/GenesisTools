@@ -73,6 +73,11 @@ export interface ReminderMark {
     to: string | null;
 }
 
+/** One mark as a write asks for it: with `expect`, only a note that still holds that value changes. */
+export interface ReminderChange extends ReminderMark {
+    expect?: string | null;
+}
+
 /** Whom an item waits for, as a list row, an outline node and the dashboard carry it (no note). */
 export const waitingRowSchema = z.object({
     who: z.string(),

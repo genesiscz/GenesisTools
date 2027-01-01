@@ -1,4 +1,5 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { formatCount } from "@genesiscz/utils/format";
 import { macosPermissionsCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import { MacDatabaseError } from "@genesiscz/utils/macos/MacDatabase";
 import type { MailMessageRow } from "@genesiscz/utils/macos/mail/types";
@@ -36,7 +37,7 @@ export const mailSource: BrainSource = {
                     url: mailLink(row.rowid),
                     command: toolCommand("macos", "mail", "show", String(row.rowid)),
                 })),
-                scope: `${rows.size} mails with one of the words`,
+                scope: `${formatCount(rows.size, "mail")} with one of the words`,
             };
         } catch (error) {
             if (error instanceof MacDatabaseError) {
