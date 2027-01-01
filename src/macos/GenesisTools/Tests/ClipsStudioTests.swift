@@ -36,6 +36,7 @@ final class ClipsStudioTests: ClipsWindowCase {
         let model = StudioModel(backend: service, player: ClipsPlayer(defaults: defaults, silent: true), defaults: defaults, voices: StudioVoices(silent: true))
         XCTAssertFalse(model.isMissing, "nobody has answered yet")
         let drawn = expectation(description: "the page is drawn again")
+        // lint-rules-ignore: one shot on purpose, the test waits for the first change only
         withObservationTracking { _ = model.can(ClipsAPI.StudioList.name) } onChange: { drawn.fulfill() }
         service.methods = [ClipsAPI.Overview.name]
         wait(for: [drawn], timeout: 1)
