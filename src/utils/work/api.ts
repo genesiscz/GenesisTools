@@ -1351,9 +1351,16 @@ export const workMethods = {
             who: z.string().min(1).describe("the person that got the reminder"),
             refs: refs.optional().describe("only these items; default everything the person owes"),
             at: z.string().min(1).optional().describe("when it was sent (ISO), default now; none takes the note back"),
+            expect: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                    "for an undo or redo: the time, or none, that each note must still hold; another one stays and is named in kept"
+                ),
         }),
         result: z.unknown(),
-        resultName: `${reply}, data: { items: Item[], marks: { ref, from, to }[] }`,
+        resultName: `${reply}, data: { items: Item[], marks: { ref, from, to }[], kept?: ref[] }`,
         effect: "reversible",
         doc: "Note that you reminded a person: each wait keeps the time (waitingFor.remindedAt), in one write, and the person rests for the wait days. The start of the wait stays. Undo writes each mark's from back (none). Only the owner says that he sent it: an agent passes his words as ownerSaid.",
     }),

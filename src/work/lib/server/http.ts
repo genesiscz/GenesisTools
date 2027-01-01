@@ -127,7 +127,8 @@ function events(
             const event = (name: string, data: unknown): string =>
                 `event: ${name}\ndata: ${SafeJSON.stringify(data, { strict: true })}\n\n`;
 
-            send(event("hello", { seq: feed.head(), access, ...(build !== undefined ? { build } : {}) }));
+            const hello = { seq: feed.head(), outside: feed.outside(), access };
+            send(event("hello", { ...hello, ...(build !== undefined ? { build } : {}) }));
             const unsubscribe = feed.subscribe((change) => sendAdmitted(event("changed", change)));
             const ping = setInterval(() => sendAdmitted(": ping\n\n"), EVENTS_PING_MS);
             stop = () => {

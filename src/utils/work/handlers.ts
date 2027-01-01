@@ -184,7 +184,7 @@ import { personUiGet, personUiSet, type UiSetOutcome, type UiStateEntry, uiGet, 
 import { setWatch, watchedItems, watcherOf } from "./watch";
 import { weekAccept, weekPlan } from "./week/doors";
 import { resolveWeekSettings, type WeekAcceptResult, type WeekResult } from "./week/shapes";
-import type { PersonWaits, ReminderDraftResult, ReminderMark, ReminderWriteResult } from "./wire";
+import type { PersonWaits, ReminderDraftResult, ReminderWriteResult } from "./wire";
 
 export interface CallOptions {
     request?: string;
@@ -324,7 +324,7 @@ export interface WorkResults {
     waits: PersonWaits[];
     reminderDraft: ReminderDraftResult;
     reminderWrite: ReminderWriteResult;
-    reminded: WriteData & { marks: ReminderMark[] };
+    reminded: WriteData;
     week: WeekResult;
     weekAccept: WeekAcceptResult;
     // Snooze (w_5ijkz4x5).
@@ -2526,7 +2526,11 @@ export const workHandlers: WorkHandlers = {
     intakeUninstall: (_p, session) => onceByRequest(session, () => intakeUninstall(intakeAsk(session))),
     routines: (_p, session) => routines(intakeAsk(session)),
     routineSet: (p, session) => onceByRequest(session, () => routineSet(p, intakeAsk(session))),
-    routinesRun: (p, session) => onceByRequest(session, () => routinesRun(p, intakeAsk(session))),
+    routinesRun: (p, session) =>
+        onceByRequest(session, () => {
+            const { days: weekDays } = resolveWeekSettings(readWorkConfig(session.configPath).value.machine?.week);
+            return routinesRun(p, { ...intakeAsk(session), weekDays });
+        }),
     routinesInstall: (_p, session) => onceByRequest(session, () => routinesInstall(intakeAsk(session))),
     routinesUninstall: (_p, session) => onceByRequest(session, () => routinesUninstall(intakeAsk(session))),
 
@@ -2672,24 +2676,25 @@ export const workHandlers: WorkHandlers = {
         });
     },
 
-    async reminded(p, session) {
-        const now = new Date(nowOf(session));
-        const asked = marksOf({
-            ctx: callContext(session),
-            now,
-            who: p.who,
-            refs: p.refs,
-            at: p.at,
-            dryRun: session.call.dryRun === true,
-        });
+    // A repeat of a request id answers with the marks that the first write made, also when the wait is gone since.
+    reminded: (p, session) =>
+        onceByRequest(session, async () => {
+            const asked = marksOf({
+                ctx: callContext(session),
+                now: new Date(nowOf(session)),
+                who: p.who,
+                refs: p.refs,
+                at: p.at,
+                expect: p.expect,
+                dryRun: session.call.dryRun === true,
+            });
 
-        if ("refused" in asked) {
-            return asked.refused;
-        }
+            if ("refused" in asked) {
+                return asked.refused;
+            }
 
-        const reply = await run(session, { verb: "reminded", marks: asked.marks });
-        return reply.ok ? { ...reply, data: { ...reply.data, marks: asked.marks } } : reply;
-    },
+            return run(session, { verb: "reminded", marks: asked.marks, gone: asked.gone });
+        }),
 
     // Snooze (w_5ijkz4x5): a wait on "me" until a day, and a date trigger of the kind that reads the day.
     async snooze(p, session) {

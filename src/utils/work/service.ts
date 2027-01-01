@@ -32,6 +32,7 @@ import {
 } from "./store/transact";
 import { sqlView } from "./store/view";
 import type { TriggerPort } from "./triggers/types";
+import type { ReminderMark } from "./wire";
 
 export interface WorkPorts {
     /** The old handoff log; absent on a host without one, where a handoff and its members live in the store alone. */
@@ -86,6 +87,10 @@ export interface WriteData {
     /** The id of a handoff that `handoff --from` posted. */
     handoff?: string;
     noop?: boolean;
+    /** Of a `reminded` write: the time before and after on each item. */
+    marks?: ReminderMark[];
+    /** Of a `reminded` write: the items left alone, because their note changed since. */
+    kept?: string[];
 }
 
 /** What a host without the old handoff log answers for a write meant for it. */
@@ -265,6 +270,7 @@ export async function write(
                     ? { legacy: result.data.legacy.map((a) => ({ action: a.action, ok: true })) }
                     : {}),
                 noop: result.data.noop,
+                ...result.data.reminded,
             },
             { diagnostics: result.diagnostics, next: result.next, dryRun: true }
         );
@@ -428,6 +434,7 @@ async function finishWrite({
             ...(completed.length > 0 ? { legacy: completed } : {}),
             ...(handoff !== undefined ? { handoff } : {}),
             ...(outcome.noop ? { noop: true } : {}),
+            ...outcome.reminded,
         },
         {
             diagnostics: result.diagnostics,

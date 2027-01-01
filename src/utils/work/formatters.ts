@@ -46,7 +46,7 @@ import type { SprintRow } from "./sprints";
 import type { Facets, OutlineResult } from "./tree";
 import type { TriggerDef, TriggerRunReport, TriggersResult } from "./triggers/types";
 import type { WeekAcceptResult, WeekResult } from "./week/shapes";
-import type { PersonWaits, ReminderDraftResult, ReminderMark, ReminderWriteResult } from "./wire";
+import type { PersonWaits, ReminderDraftResult, ReminderWriteResult } from "./wire";
 
 function personLine(person: Person): string {
     const handle = escapeTerminalControls(person.handle);
@@ -232,7 +232,7 @@ function intakeText({ reports, dryRun }: IntakeRunResult): string[] {
 
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-function weekText({ days, proposals, left, calendar, unranked }: WeekResult): string[] {
+function weekText({ days, standing, proposals, left, calendar, unranked }: WeekResult): string[] {
     const head =
         calendar.state === "blocked"
             ? [
@@ -254,6 +254,13 @@ function weekText({ days, proposals, left, calendar, unranked }: WeekResult): st
                     : `  ${meetings.count} ${meetings.count === 1 ? "meeting" : "meetings"} (${meetings.hours} h)`;
             return `${day}  ${past ? "over" : hours}${met}`;
         }),
+        // These stand in the week already; what follows them is only proposed.
+        ...[...standing]
+            .sort((a, b) => a.day.localeCompare(b.day))
+            .map(
+                (row) =>
+                    `already planned  ${row.day}  ${row.ref}  ${row.hours === 0 ? "goes on" : `${row.hours} h`}  ${escapeTerminalControls(row.title)}`
+            ),
         ...proposals.flatMap((row) => [
             `${row.ref}  ${row.start} to ${row.due}  ${row.hours} h  ${escapeTerminalControls(row.title)}`,
             `    ${escapeTerminalControls(row.why)}`,
@@ -721,7 +728,7 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 "",
                 ...data.text.split("\n").map(escapeTerminalControls),
                 "",
-                `After you send it: ${workRemindedCommand(SafeJSON.stringify(data.who))}`,
+                `After you send it: ${escapeTerminalControls(workRemindedCommand(data.who))}`,
             ],
         }),
         reminderWrite: defineFormatter<ReminderWriteResult>({
@@ -731,13 +738,15 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 ...data.text.split("\n").map(escapeTerminalControls),
             ],
         }),
-        reminded: defineFormatter<WriteData & { marks: ReminderMark[] }>({
-            text: (data) =>
-                data.marks.map(({ ref, from, to }) =>
+        reminded: defineFormatter<WriteData>({
+            text: (data) => [
+                ...(data.marks ?? []).map(({ ref, from, to }) =>
                     to === null
                         ? `${ref}: the reminder note is taken back`
                         : `${ref}: reminded ${minuteOf(to)}${from === null ? "" : ` (before: ${minuteOf(from)})`}`
                 ),
+                ...(data.kept ?? []).map((ref) => `${ref}: left as it is, its reminder note changed since`),
+            ],
         }),
         week: defineFormatter<WeekResult>({ text: weekText }),
         weekAccept: defineFormatter<WeekAcceptResult>({

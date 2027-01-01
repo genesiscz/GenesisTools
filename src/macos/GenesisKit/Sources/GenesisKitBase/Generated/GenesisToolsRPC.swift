@@ -44262,19 +44262,22 @@ public struct WorkRemindedParams: Codable, Sendable {
     public var `who`: String
     public var `refs`: [String]?
     public var `at`: String?
+    public var `expect`: String?
     public var `call`: WorkRemindedParamsCall?
-    public init(`who`: String, `refs`: [String]? = nil, `at`: String? = nil, `call`: WorkRemindedParamsCall? = nil) {
+    public init(`who`: String, `refs`: [String]? = nil, `at`: String? = nil, `expect`: String? = nil, `call`: WorkRemindedParamsCall? = nil) {
         self.`who` = `who`
         self.`refs` = `refs`
         self.`at` = `at`
+        self.`expect` = `expect`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `who`; case `refs`; case `at`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `who`; case `refs`; case `at`; case `expect`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`who` = try box.decode(String.self, forKey: .`who`)
         self.`refs` = try box.decodeIfPresent([String].self, forKey: .`refs`)
         self.`at` = try box.decodeIfPresent(String.self, forKey: .`at`)
+        self.`expect` = try box.decodeIfPresent(String.self, forKey: .`expect`)
         self.`call` = try box.decodeIfPresent(WorkRemindedParamsCall.self, forKey: .`call`)
     }
     public func encode(to encoder: Encoder) throws {
@@ -44282,6 +44285,7 @@ public struct WorkRemindedParams: Codable, Sendable {
         try box.encode(`who`, forKey: .`who`)
         try box.encodeIfPresent(`refs`, forKey: .`refs`)
         try box.encodeIfPresent(`at`, forKey: .`at`)
+        try box.encodeIfPresent(`expect`, forKey: .`expect`)
         try box.encodeIfPresent(`call`, forKey: .`call`)
     }
 }

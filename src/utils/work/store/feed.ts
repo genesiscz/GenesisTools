@@ -32,6 +32,8 @@ export interface WorkChange {
     unnamed: number;
     /** What these changes touch. Absent from an older server: then everything is stale. */
     subjects?: WorkSubject[];
+    /** `WorkFeed.outside()` after these changes. */
+    outside?: number;
     /** The items whose watches were set or taken off: no change of the item, so nothing to tell a person about. */
     watched?: string[];
 }
@@ -39,6 +41,11 @@ export interface WorkChange {
 export interface WorkFeed {
     /** The journal position up to which every change is reported. */
     head(): number;
+    /**
+     * Grows with every change that the journal does not hold (a watch, a tag's colour, a sprint, a settings file), so a
+     * reader that was away sees that one came. It starts at the time, so it also differs after a restart.
+     */
+    outside(): number;
     subscribe(onChange: (change: WorkChange) => void): () => void;
     /** Reads the journal now and reports what is new. The timer calls it. */
     check(): void;
@@ -60,6 +67,7 @@ export function createWorkFeed(
     let db: Database | null = null;
     let last = 0;
     let armed = false;
+    let unjournaled = 0;
     // Every watch as one line, item first. The journal holds no watch, so a new one is seen only by comparing.
     let watches = new Set<string>();
 
@@ -93,6 +101,7 @@ export function createWorkFeed(
             last = journalHead(db);
             watches = readWatches(db);
             outside = readOutside(db);
+            unjournaled = Date.now();
         }
 
         return db;
@@ -110,6 +119,10 @@ export function createWorkFeed(
         const seen = readOutside(source);
         const rewritten = [...seen].flatMap(([name, print]) => (outside.get(name) === print ? [] : [name]));
         outside = seen;
+
+        if (watched.length > 0 || rewritten.length > 0) {
+            unjournaled += 1;
+        }
 
         if (head <= last && watched.length === 0 && rewritten.length === 0) {
             return;
@@ -159,6 +172,7 @@ export function createWorkFeed(
                     ...rewritten,
                 ]),
             ],
+            outside: unjournaled,
             ...(watched.length > 0 ? { watched } : {}),
         };
 
@@ -185,6 +199,10 @@ export function createWorkFeed(
         head() {
             check();
             return last;
+        },
+        outside() {
+            check();
+            return unjournaled;
         },
         subscribe(onChange) {
             arm();

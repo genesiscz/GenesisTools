@@ -1,9 +1,11 @@
 import type { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { join } from "node:path";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import { CONFIG_VERSION } from "@genesiscz/utils/ai/config/schema";
 import { askSubscriptionModel, NoSubscriptionAccount } from "@genesiscz/utils/ai/core/subscription-call";
+import { registerBuiltInPlugins } from "@genesiscz/utils/ai/providers/plugins";
+import { providerPlugin } from "@genesiscz/utils/ai/providers/registry";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
@@ -17,7 +19,7 @@ import { write } from "../service";
 import { openWorkDb } from "../store/db";
 import type { PersonWaits, ReminderDraftResult } from "../wire";
 import type { ReminderWriterPort } from "./doors";
-import { fixedReminder, reminderLanguage, reminderPrompt } from "./text";
+import { fixedReminder, personPart, reminderLanguage, reminderPrompt } from "./text";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-12-30T12:00:00.000Z");
@@ -392,6 +394,47 @@ describe("reminded", () => {
         expect((await edited({ who: "Bob" }))?.remindedAt).toBeUndefined();
     });
 
+    test("a repeat of a request id answers with the marks of the first write, also after the wait is gone", async () => {
+        const id = await waiting("Send the offer", "Alice", 20);
+        const send = async () => {
+            const asked = session();
+            const reply = await callWork("reminded", { who: "Alice" }, { ...asked, call: { request: "web-7" } });
+            return reply.ok ? (reply.data as { marks: unknown[] }).marks : reply.diagnostics;
+        };
+        const first = await send();
+        expect(first).toEqual([{ ref: id, from: null, to: ago(0) }]);
+
+        clock = ago(-1);
+        expect(await send()).toEqual(first);
+        await write(ctx(), { verb: "edit", ref: id, wait: { who: "Bob" } });
+        expect(await send()).toEqual(first);
+    });
+
+    test("an undo leaves a newer reminder and an item that waits no more, and names them", async () => {
+        const first = await waiting("Send the offer", "Alice", 30);
+        const second = await waiting("Sign the contract", "Alice", 20);
+        const third = await waiting("Check the logo", "Alice", 10);
+        await call("reminded", { who: "Alice", at: ago(2) });
+        // Another tab noted a newer one on the first item, and the third one waits for somebody else now.
+        await call("reminded", { who: "Alice", refs: [first], at: ago(1) });
+        await write(ctx(), { verb: "edit", ref: third, wait: { who: "Bob" } });
+
+        const undo = await call<{ marks: { ref: string }[]; kept?: string[]; items: Item[] }>("reminded", {
+            who: "Alice",
+            refs: [first, second, third],
+            at: "none",
+            expect: ago(2),
+        });
+        expect(undo.kept?.toSorted()).toEqual([first, third].sort());
+        expect(undo.marks.map(({ ref }) => ref)).toEqual([second]);
+        const [person] = await call<PersonWaits[]>("waits", { days: 0, who: "Alice" });
+        expect(person.items.map(({ remindedAt }) => remindedAt)).toEqual([ago(1), undefined]);
+        expect(workFormatters().reminded.text(undo as never, {} as never)).toContain(
+            `${first}: left as it is, its reminder note changed since`
+        );
+        expect(await codeOf("reminded", { who: "Alice", expect: "soon" })).toContain("INVALID_DATE");
+    });
+
     test("refuses a time that is none, and a dry run writes nothing", async () => {
         await waiting("Send the offer", "Alice", 20);
         expect(await codeOf("reminded", { who: "Alice", at: "soon" })).toContain("INVALID_DATE");
@@ -429,6 +472,30 @@ describe("reminderWrite", () => {
             now: new Date(NOW),
         });
         expect(prompt).not.toContain("<about_the_person>");
+    });
+});
+
+describe("the command that the fixed text prints", () => {
+    test.each([
+        ["$(printf x)", "tools work reminded '$(printf x)'"],
+        ["Dana O'Hara", `tools work reminded 'Dana O'\\''Hara'`],
+    ])("quotes the name %s for a shell", (who, command) => {
+        const draft = { who, tone: "neutral", language: "en", text: "Hi", refs: [] } as const;
+        const lines = workFormatters().reminderDraft.text({ ...draft, refs: [] }, {} as never);
+        expect(lines).toContain(`After you send it: ${command}`);
+    });
+});
+
+describe("the note on a person", () => {
+    const parts = [
+        { title: "People: Alice Smith", text: "the other one" },
+        { title: "People: Álice (Acme)", text: "this one" },
+    ];
+
+    test("is the part whose heading names exactly that person, with a bracket after it or not", () => {
+        expect(personPart(parts, "alice")).toBe("this one");
+        expect(personPart(parts, "Alice Smith")).toBe("the other one");
+        expect(personPart(parts, "Ali")).toBeNull();
     });
 });
 
@@ -474,5 +541,56 @@ describe("the subscription call", () => {
             expect(calls).toEqual([]);
         });
         AiConfigStore.invalidate();
+    });
+
+    test("a configured default on a subscription is asked with the binding that was checked, then disposed", async () => {
+        const home = join(folder, "home-sub");
+        const config = {
+            version: CONFIG_VERSION,
+            accounts: [
+                {
+                    id: "acc_sub",
+                    name: "work",
+                    provider: "anthropic-sub",
+                    enabled: true,
+                    billing: { mode: "subscription" },
+                    credentials: {},
+                    useEnvApiKey: false,
+                },
+            ],
+            defaults: { app: { work: { chat: { model: "@account/acc_sub:opus" } } } },
+        };
+        await Bun.write(join(home, ".genesis-tools", "ai", "config.json"), SafeJSON.stringify(config));
+        registerBuiltInPlugins();
+        const dispose = mock(() => {});
+        const binding = { dispose, language: () => ({}) } as never;
+        const bind = spyOn(providerPlugin("anthropic-sub"), "bind").mockResolvedValue(binding);
+
+        try {
+            await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, async () => {
+                AiConfigStore.invalidate();
+                let asked: unknown;
+                const reply = await askSubscriptionModel({
+                    app: "work",
+                    system: "s",
+                    prompt: "p",
+                    schema,
+                    store: await AiConfigStore.readOnly(),
+                    subscriptionOnly: true,
+                    call: async (options) => {
+                        asked = options.model;
+                        expect(dispose).not.toHaveBeenCalled();
+                        return { object: { text: "made up" } } as never;
+                    },
+                });
+
+                expect(reply.object).toEqual({ text: "made up" });
+                expect(asked).toMatchObject({ account: { id: "acc_sub" }, binding });
+                expect(dispose).toHaveBeenCalledTimes(1);
+            });
+        } finally {
+            bind.mockRestore();
+            AiConfigStore.invalidate();
+        }
     });
 });

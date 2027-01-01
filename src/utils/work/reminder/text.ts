@@ -176,6 +176,26 @@ const TONE_WORDS: Record<ReminderTone, string> = {
     firm: "clear and firm, still polite, and ask for a date",
 };
 
+/**
+ * The part of the note on people whose heading names exactly this person, without case and accents. A bracket may
+ * follow the name ("Alice (Acme)"); "Alice Smith" is another person than "Alice".
+ */
+export function personPart(parts: readonly { title: string; text: string }[], who: string): string | null {
+    const wanted = foldAccents(who.trim());
+    const names = ({ title }: { title: string }) => {
+        const heading = /^People: (.+)$/.exec(title)?.[1];
+
+        if (heading === undefined) {
+            return false;
+        }
+
+        const folded = foldAccents(heading).trim();
+        return folded === wanted || folded.replace(/\s*\([^()]*\)$/, "") === wanted;
+    };
+
+    return parts.find(names)?.text ?? null;
+}
+
 /** What the model gets: the titles, the days, the tone and the notes that the owner opened to models. */
 export function reminderPrompt(ask: {
     entries: readonly ReminderEntry[];
