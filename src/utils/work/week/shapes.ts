@@ -68,13 +68,14 @@ export const weekResultSchema = z.object({
         z.object({
             day: z.string(),
             past: z.boolean(),
-            meetings: z.object({ count: z.number().int(), hours }),
+            /** null when the calendar was not read; free and room are null only when it did not answer. */
+            meetings: z.object({ count: z.number().int(), hours }).nullable(),
             /** Working hours less meetings, from now on. */
-            free: hours,
+            free: hours.nullable(),
             /** Hours of items that stand in the day already. */
             standing: hours,
             /** What is left for proposals, after the share that stays free. */
-            room: hours,
+            room: hours.nullable(),
         })
     ),
     proposals: z.array(proposalSchema),

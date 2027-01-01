@@ -2131,6 +2131,48 @@ describe("store follow-ups on the CLI (followups round 2026-12-09)", () => {
         expect(machineSet.aliases).toContain("machine-set");
     });
 
+    test("week-accept takes an array or one object of --items, with and without --dry-run", async () => {
+        const { Command } = await import("commander");
+        const cli = async (...words: string[]) => {
+            const program = new Command().exitOverride();
+            registerWorkCommands(program);
+            const write = process.stdout.write;
+            const code = process.exitCode;
+            let printed = "";
+            process.stdout.write = (chunk: string | Uint8Array) => {
+                printed += String(chunk);
+                return true;
+            };
+
+            try {
+                await program.parseAsync([...words, "--json"], { from: "user" });
+            } finally {
+                process.stdout.write = write;
+                process.exitCode = code ?? 0;
+            }
+
+            return SafeJSON.parse(printed, { strict: true }) as {
+                ok: boolean;
+                data?: { items: { id?: string; ref?: string }[] };
+                diagnostics?: { code: string }[];
+            };
+        };
+        const added = await cli("add", "Send the offer", "--type", "task");
+        const ref = added.data?.items[0]?.id ?? "";
+        const row = { ref, start: "2027-01-04", due: "2027-01-05" };
+        const dry = async (items: string) => cli("week-accept", "--items", items, "--dry-run");
+
+        for (const items of [SafeJSON.stringify([row]), SafeJSON.stringify(row)]) {
+            expect(await dry(items)).toMatchObject({ ok: true, data: { items: [{ ref }] } });
+        }
+
+        expect((await dry("[{")).diagnostics?.[0]?.code).toBe("BAD_JSON");
+        // Without --dry-run an agent is refused by the role rule, never for its JSON.
+        const real = await cli("week-accept", "--items", SafeJSON.stringify([row]));
+        expect(real.diagnostics?.map(({ code }) => code) ?? []).not.toContain("BAD_JSON");
+        expect(real.ok || real.diagnostics?.[0]?.code === "OWNER_REQUIRED").toBe(true);
+    });
+
     test("snooze: snooze and unsnooze take the ref as an argument, snooze takes --until and --note, list takes --snoozed", async () => {
         const snooze = await commandOf("snooze");
         expect(snooze.args).toEqual(["ref"]);

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { triggerPort } from "@app/work/triggers";
 import { failureWords, readErrorWords, refusalWords } from "@app/work/ui/components/Failure";
 import { enterRow } from "@app/work/ui/components/pickers/data";
 import { templatesBack } from "@app/work/ui/features/power/use-templates";
@@ -8,16 +9,20 @@ import { globalNotices, type NoticeConfig, noticeSummary, overrideWords } from "
 import { isOwnRequest, WORK_READ_NAMES, WorkCallError, WorkOfflineError } from "@app/work/ui/lib/api";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { notifyRestoreParams, planUndo, workKeys, workQuery, workQueryClient, writeWork } from "@app/work/ui/lib/hooks";
-import { applyWorkChange, pacedCall } from "@app/work/ui/lib/live";
+import { applyWorkChange, changeBatch, pacedCall } from "@app/work/ui/lib/live";
 import { moveInOutline, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
-import { showsAny, touchedBy } from "@app/work/ui/lib/subjects";
+import { invalidateWork, invalidateWritten, showsAny, touchedBy } from "@app/work/ui/lib/subjects";
 import { retag, tagsOfRefs, typedTags } from "@app/work/ui/lib/tags";
 import { putBack } from "@app/work/ui/lib/undo";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { workMethods } from "@genesiscz/utils/work/api";
+import { callWork, type WorkSession } from "@genesiscz/utils/work/handlers";
 import type { ItemState } from "@genesiscz/utils/work/model/vocab";
 import { setWorkNotifyConfig } from "@genesiscz/utils/work/rules/load";
+import type { WorkContext } from "@genesiscz/utils/work/service";
+import { openWorkDb } from "@genesiscz/utils/work/store/db";
+import { createWorkFeed, type WorkChange } from "@genesiscz/utils/work/store/feed";
 import { SUBJECT_NAMES } from "@genesiscz/utils/work/store/subjects";
 import type { WorkTemplate } from "@genesiscz/utils/work/templates";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
@@ -539,16 +544,12 @@ describe("subjects of live reads", () => {
         const everything = [...SUBJECT_NAMES];
         const quiet = WORK_READ_NAMES.filter((name) => !showsAny(name, {}, everything));
 
-        expect(quiet.map(String).sort()).toEqual([
-            "about",
-            "config",
-            "connectorCheck",
-            "myGet",
-            "openers",
-            "people",
-            "uiGet",
-        ]);
+        expect(quiet.map(String).sort()).toEqual(["about", "connectorCheck", "myGet", "openers", "people", "uiGet"]);
         expect(showsAny("a-method-of-a-newer-table", {}, ["items"])).toBe(true);
+        expect([showsAny("integrations", {}, ["settings"]), showsAny("routines", {}, ["settings"])]).toEqual([
+            true,
+            true,
+        ]);
     });
 
     test("a write of this tab marks stale by its receipt, and one that changed nothing marks nothing", async () => {
@@ -581,6 +582,209 @@ describe("subjects of live reads", () => {
         replyWith({ changes: [10], replayed: false });
         await comment();
         expect(stale()).toEqual(Object.keys(reads));
+    });
+});
+
+/** A store with invented items, and one door to it: the owner at his own surface. */
+function staleStore() {
+    const folder = makeTempDir("work-stale-");
+    const path = join(folder, "work.db");
+    const configPath = join(folder, "config.json");
+    const db = openWorkDb(path);
+    let made = 0;
+    let now = "2026-12-10T12:00:00.000Z";
+    const context = (project: string): WorkContext => ({
+        db,
+        project,
+        actor: {
+            kind: "owner",
+            harness: "web",
+            sessionId: null,
+            sessionTitle: null,
+            model: null,
+            host: null,
+            subagentId: null,
+            project,
+            // A folder that exists and is in no repository: the config read has no repository layer.
+            repoRoot: folder,
+            branch: null,
+            commitSha: null,
+        },
+        ports: {
+            legacy: { write: async () => ({ ok: false }), check: async (actions) => actions.map(() => ({ ok: true })) },
+            delivery: { place: async () => null, deliver: async () => ({ outcome: "unknown", to: null, at: "" }) },
+            triggers: triggerPort(),
+        },
+        now: () => now,
+        random: () => `r${String(made++).padStart(7, "0")}`,
+    });
+    const go = (method: string, params: Record<string, unknown>) => {
+        const session: WorkSession = {
+            ctx: context(typeof params.project === "string" ? params.project : "App"),
+            call: {},
+            configPath,
+            alive: async () => null,
+            context: async () => {
+                throw new Error("no session context in this test");
+            },
+        };
+        return callWork(method, params, session);
+    };
+    const add = async (title: string, extra: Record<string, unknown> = {}) => {
+        const reply = await go("add", { title, type: "task", ...extra });
+        const id = reply.ok ? (reply.data as { items: { id: string }[] }).items[0]?.id : undefined;
+
+        if (id === undefined) {
+            throw new Error(reply.diagnostics.map(({ message }) => message).join("; "));
+        }
+
+        return id;
+    };
+
+    return {
+        db,
+        path,
+        configPath,
+        go,
+        add,
+        later: () => {
+            now = "2026-12-30T12:00:00.000Z";
+        },
+    };
+}
+
+describe("a write and the reads that it changes", () => {
+    test("each read with another answer is marked stale, in the tab that wrote and in a second tab", async () => {
+        const { db, path, configPath, go, add, later } = staleStore();
+        const app = await add("Send the offer", { severity: "high", tags: ["urgent"] });
+        const wait = await add("Sign the contract", { waitingFor: "Alice", waitingWhat: "answer" });
+        await add("Send the logo", { waitingFor: "Carol", waitingWhat: "answer" });
+        const moving = await add("Move me");
+        const plan = await add("Plan me", { severity: "high" });
+        // An epic of another project with one item of App three levels below it: the ends of no link near the top
+        // are in App, and a list of App under the epic still changes when the chain breaks.
+        const epic = await add("The launch", { type: "epic", project: "Other" });
+        const other = await add("Check the logo", { project: "Other", parent: epic });
+        const below = await add("Draw the logo", { project: "Other", parent: other });
+        const leaf = await add("Print the logo");
+        // A move under a parent of another project leaves the item in its own.
+        await go("move", { ref: leaf, parent: below });
+        const find = await add("Reply about the invoice");
+        db.run("UPDATE items SET state = 'spotted', fields = json_set(fields, '$.origin', json(?)) WHERE id = ?", [
+            SafeJSON.stringify({ key: "mail:1", label: "Mail", glyph: "mail", place: "Invoice", at: "2026-12-10" }),
+            find,
+        ]);
+        later();
+
+        const week = { from: "2027-01-04", withoutCalendar: true };
+        const reads: [string, Record<string, unknown>][] = [
+            ["list", { project: "App" }],
+            ["list", { project: "App", under: epic, deep: true }],
+            ["count", { project: "App" }],
+            ["outline", { project: "App" }],
+            ["show", { ref: app }],
+            ["facets", { project: "App" }],
+            ["triage", {}],
+            ["week", week],
+            ["waits", {}],
+            ["tags", { all: true }],
+            ["sprints", { project: "App" }],
+            ["config", {}],
+            ["triggers", {}],
+            ["watching", {}],
+        ];
+        const writes: [string, Record<string, unknown>][] = [
+            ["comment", { ref: find, text: "seen" }],
+            ["move", { ref: moving, project: "Other" }],
+            ["move", { ref: other, parent: null }],
+            ["reminded", { who: "Alice" }],
+            ["edit", { ref: wait, waitingFor: "Bob", waitingWhat: "answer" }],
+            ["edit", { ref: wait, waitingFor: "Alice", title: "Sign the new contract" }],
+            ["weekAccept", { items: [{ ref: plan, start: "2027-01-05", due: "2027-01-06" }] }],
+            ["watch", { ref: app }],
+            ["link", { ref: app, kind: "related", to: other }],
+            ["tagSet", { name: "urgent", color: "#aa0000" }],
+            ["sprintSet", { project: "App", name: "One", start: "2027-01-04", end: "2027-01-10" }],
+            ["machineSet", { path: "reminders.wait.afterDays", value: 40 }],
+            ["machineSet", { path: "week.from", value: "10:00" }],
+            ["machineSet", { path: "triggers.everyMinutes", value: 30 }],
+            ["configSet", { scope: "global", notify: { type: "bug", action: "due", level: "off" } }],
+        ];
+        const feed = createWorkFeed({ path, settingsPaths: [configPath] });
+        const reports: WorkChange[] = [];
+        feed.head();
+        feed.subscribe((report) => reports.push(report));
+
+        const answers = async () => {
+            const out: string[] = [];
+
+            for (const [method, params] of reads) {
+                const reply = await go(method, params);
+                const data = reply.ok ? reply.data : reply.diagnostics;
+                out.push(SafeJSON.stringify(data, (key: string, value: unknown) => (key === "head" ? 0 : value)) ?? "");
+            }
+
+            return out;
+        };
+        const keys = reads.map(([method, params]) => ["work", method, params]);
+        const tabs = { writing: new QueryClient(), second: new QueryClient() };
+        let before = await answers();
+        const missed: string[] = [];
+
+        for (const [method, params] of writes) {
+            for (const client of Object.values(tabs)) {
+                for (const [index, key] of keys.entries()) {
+                    client.setQueryData(key, SafeJSON.parse(before[index] ?? "null", { strict: true }));
+                }
+            }
+
+            const reply = await go(method, params);
+            expect([method, reply.ok ? [] : reply.diagnostics]).toEqual([method, []]);
+            feed.check();
+            invalidateWritten(tabs.writing, reply);
+            const batch = changeBatch();
+
+            for (const report of reports.splice(0)) {
+                batch.add(report);
+            }
+
+            if (batch.pending) {
+                invalidateWork(tabs.second, batch.take());
+            }
+
+            const after = await answers();
+            const changed = [...keys.entries()].filter(([index]) => after[index] !== before[index]);
+            // A write that changes no answer here would prove nothing.
+            expect(changed.length > 0 ? "" : `nothing changed by ${method} ${SafeJSON.stringify(params)}`).toBe("");
+
+            for (const [index, key] of changed) {
+                for (const [tab, client] of Object.entries(tabs)) {
+                    if (client.getQueryState(key)?.isInvalidated !== true) {
+                        missed.push(`${method} ${tab}: ${SafeJSON.stringify(reads[index])}`);
+                    }
+                }
+            }
+
+            before = after;
+        }
+
+        expect(missed).toEqual([]);
+        db.close();
+    });
+
+    test("a report that names no subjects makes the whole batch stale, whatever the others name", () => {
+        const batch = changeBatch();
+        const report = { seq: 1, items: ["w_a2"], requests: [], unnamed: 1 };
+        batch.add({ ...report, subjects: ["comments:Harbor"] });
+        batch.add(report);
+        batch.add({ ...report, items: [], subjects: ["tags"] });
+
+        expect(batch.take()).toEqual({ items: ["w_a2"], subjects: undefined });
+        expect(batch.pending).toBe(false);
+        batch.add({ ...report, items: [], subjects: ["tags"] });
+        // A report with no item still waits: a hidden tab reads it when it shows again.
+        expect(batch.pending).toBe(true);
+        expect(batch.take()).toEqual({ items: [], subjects: ["tags"] });
     });
 });
 

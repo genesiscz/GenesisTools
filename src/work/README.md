@@ -181,6 +181,8 @@ has no store of its own: every read and write goes through the method table abov
 - **Filters**: the filter is the address (state, type, severity, tag, worker, for, parent, text, closed, due range),
   so a filtered address opened in another tab shows the same rows. Named views are kept in `work.db` (see UI state above). The epics of
   the open project are a tree in the sidebar; a pick scopes the workspace to that epic.
+- **Live**: an open tab follows the writes of the CLI, of agents and of other tabs, also a tag colour, a sprint, a
+  setting of the machine file, an integration and a routine.
 - **Selection**: the bar at the foot accepts, claims, confirms, tags and drops the selected items. `.` or Cmd K opens the
   command menu, `?` lists the keys. With a row selected or an item open, the command menu starts with that item and its actions.
 - **Keys** (one table, `src/work/ui/lib/keys.ts`, also used by the hub's Work screen, ADR 0157): `s` opens the state menu, which
@@ -334,8 +336,8 @@ store adds and removes it with the state, and leaves out a typed copy), shows in
 `machine.reminders.wait.afterDays` (7), without your own waits, snoozes and a person you reminded less than that many
 days ago (`--days 0` shows all). `tools work reminder-draft <who>` writes the reminder in Czech, Slovak or English with
 fixed words (`--tone friendly|neutral|firm`), `reminder-write` lets a subscription model write it, and
-`tools work reminded <who>` notes that you sent it (`--at none` takes the note back). Nothing is sent. The web page
-is `/waits`.
+`tools work reminded <who>` notes that you sent it (`--at none` takes the note back). Only you know that it went out,
+so an agent needs your words (`--owner-said`). Nothing is sent. The web page is `/waits`.
 
 An item can wait for somebody: a person, a role such as UX, or a team. The wait has a who, a what (`answer`,
 `review`, `decision`, `merge`, `deploy` or `other`), an optional note and link, and the time it started. A
@@ -622,7 +624,9 @@ tools work routines-install                                # the daemon task wor
 `tools work week` and the page `/week` propose which day each open item of yours gets. No model is called. The free
 time of a work day is your working hours less the meetings of your calendar. An all-day event counts as nothing, and a
 share of each day (20%) stays free. Items go by due day, then severity, then rank, each with its estimate or one hour.
-A due day that an item has never moves later. An item with no severity and no due day is not planned.
+A due day that an item has never moves later, and `week-accept` refuses a later one. An item with no severity and no
+due day is not planned. When the calendar cannot be read, the free hours, the room and the meetings of each day are
+not known (`null` in the reply).
 
 ```bash
 tools work week                                            # the days, the proposals and what did not fit

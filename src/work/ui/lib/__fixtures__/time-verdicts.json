@@ -934,7 +934,7 @@
             "status": "plain",
             "tone": null,
             "words": null,
-            "cell": "in 40 m",
+            "cell": "now",
             "row": "Dec 8, 21:40",
             "rowMark": null,
             "tip": "Changed Dec 8, 21:40"
@@ -1181,8 +1181,8 @@
             "status": "plain",
             "tone": null,
             "words": null,
-            "cell": "in 40 m",
-            "row": "in 40 min",
+            "cell": "now",
+            "row": "now",
             "rowMark": null,
             "tip": "Changed Dec 8, 21:40"
         },

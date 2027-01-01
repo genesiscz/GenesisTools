@@ -121,14 +121,21 @@ export async function weekPlan(
     return okReply(verb, {
         today,
         monday: week.first,
-        days: free.map(({ day, past, meetings, freeMinutes }) => ({
-            day,
-            past,
-            meetings: { count: meetings.count, hours: hoursOf(meetings.minutes) },
-            free: hoursOf(freeMinutes),
-            standing: hoursOf(held.get(day) ?? 0),
-            room: hoursOf(room(freeMinutes, day)),
-        })),
+        // Nobody counted the meetings of a calendar that was not read, so no number about them is given. When it did not
+        // answer, the free hours are not known either; a plan without it takes the whole working day.
+        days: free.map(({ day, past, meetings, freeMinutes }) => {
+            const unknown = calendar.state === "blocked";
+
+            return {
+                day,
+                past,
+                meetings:
+                    calendar.state !== "read" ? null : { count: meetings.count, hours: hoursOf(meetings.minutes) },
+                free: unknown ? null : hoursOf(freeMinutes),
+                standing: hoursOf(held.get(day) ?? 0),
+                room: unknown ? null : hoursOf(room(freeMinutes, day)),
+            };
+        }),
         proposals: placed.map(({ item, parts, minutes }) => proposalOf(item, parts, minutes, today)),
         left: left.map(({ item, why }) => ({ ref: item.id, title: item.title, why })),
         standing: standingRows,
@@ -245,6 +252,13 @@ export async function weekAccept(
             return failReply(verb, [
                 errorDiagnostic("INVALID_DATE", `${item.id}: start and due take a day as YYYY-MM-DD.`, "items"),
             ]);
+        }
+
+        const ownDue = item.fields.due?.slice(0, 10);
+
+        if (ownDue !== undefined && due > ownDue) {
+            const message = `${item.id} is due on ${ownDue}, and a plan never moves a due day later. Take that day or an earlier one, or change the due day with edit first.`;
+            return failReply(verb, [errorDiagnostic("DUE_LATER", message, "items")]);
         }
 
         const before = { start: item.fields.start ?? null, due: item.fields.due ?? null };

@@ -245,10 +245,15 @@ function weekText({ days, proposals, left, calendar, unranked }: WeekResult): st
               : [];
     return [
         ...head,
-        ...days.map(
-            (day) =>
-                `${day.day}  ${day.past ? "over" : `${day.free} h free, ${day.room} h for new work`}  ${day.meetings.count} ${day.meetings.count === 1 ? "meeting" : "meetings"} (${day.meetings.hours} h)`
-        ),
+        ...days.map(({ day, past, free, room, meetings }) => {
+            const hours =
+                free === null || room === null ? "free hours not known" : `${free} h free, ${room} h for new work`;
+            const met =
+                meetings === null
+                    ? ""
+                    : `  ${meetings.count} ${meetings.count === 1 ? "meeting" : "meetings"} (${meetings.hours} h)`;
+            return `${day}  ${past ? "over" : hours}${met}`;
+        }),
         ...proposals.flatMap((row) => [
             `${row.ref}  ${row.start} to ${row.due}  ${row.hours} h  ${escapeTerminalControls(row.title)}`,
             `    ${escapeTerminalControls(row.why)}`,

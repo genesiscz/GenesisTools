@@ -20,7 +20,19 @@ interface Shown {
 }
 
 /** Every subject, written out so that the browser bundle needs no server code. */
-const ALL: readonly SubjectName[] = ["items", "tree", "order", "comments", "log", "pairings", "watches", "pointers"];
+const ALL: readonly SubjectName[] = [
+    "items",
+    "tree",
+    "order",
+    "comments",
+    "log",
+    "pairings",
+    "watches",
+    "pointers",
+    "tags",
+    "sprints",
+    "settings",
+];
 
 const NOTHING: Shown = { subjects: [] };
 
@@ -59,27 +71,27 @@ const SHOWN: Record<WorkReadName, (params: Params) => Shown> = {
     changes: (params) => shown(ALL, held(params, ["projects", "item"])),
     // Any change, a comment too, takes an item out of the group of untouched finds.
     triage: (params) => shown(ALL, held(params)),
-    week: (params) => shown(["items", "tree", "order"], held(params, ["projects"])),
+    week: (params) => shown(["items", "tree", "order", "settings"], held(params, ["projects"])),
     context: () => shown(["items", "tree", "log"]),
     sessions: (params) => shown(["items"], held(params)),
-    sprints: (params) => shown(["items", "tree", "log"], held(params, ["projects"])),
-    tags: () => shown(["items"]),
+    sprints: (params) => shown(["items", "tree", "log", "sprints"], held(params, ["projects"])),
+    tags: () => shown(["items", "tags"]),
     projects: () => shown(["items"]),
     watching: () => shown(["watches"]),
-    waits: () => shown(["items"]),
+    waits: () => shown(["items", "settings"]),
     reminderDraft: () => shown(["items"]),
-    triggers: (params) => shown(["items", "watches"], held(params, ["item"])),
-    integrations: () => shown(["items"]),
-    routines: () => shown(["items"]),
+    triggers: (params) => shown(["items", "watches", "settings"], held(params, ["item"])),
+    integrations: () => shown(["items", "settings"]),
+    routines: () => shown(["items", "settings"]),
     agents: () => shown(["items"]),
     outbox: () => shown(["items", "log", "comments"]),
     connectorShow: (params) => shown(["pairings"], held(params)),
     outside: () => shown(["pairings"]),
-    // None of these reads the journal: machine facts, settings and people, which their own writes refresh.
+    config: () => shown(["settings"]),
+    // None of these reads the journal: machine facts and people, which their own writes refresh.
     openers: () => NOTHING,
     about: () => NOTHING,
     people: () => NOTHING,
-    config: () => NOTHING,
     connectorCheck: () => NOTHING,
     uiGet: () => NOTHING,
     myGet: () => NOTHING,

@@ -134,7 +134,7 @@ describe("waits", () => {
         await waiting("Check the logo", "Bob", 30);
 
         const people = await call<PersonWaits[]>("waits", {});
-        expect(names(people)).toEqual(["Bob", "alice"]);
+        expect(names(people)).toEqual(["Bob", "Alice"]);
         expect(people[1]).toMatchObject({ days: 20, remindedAt: null, open: "https://example.com/new" });
         expect(people[1].items.map(({ title, days }) => [title, days])).toEqual([
             ["Send the offer", 20],
@@ -142,6 +142,13 @@ describe("waits", () => {
         ]);
         expect(people[1].items[0].ref).toBe(first);
         expect(people[0].open).toBeUndefined();
+    });
+
+    test("shows the spelling of a name that has capitals, whichever wait is newer", async () => {
+        await waiting("Send the offer", "Alice Example", 20);
+        await waiting("Sign the contract", "alice example", 9);
+
+        expect(names(await call<PersonWaits[]>("waits", {}))).toEqual(["Alice Example"]);
     });
 
     test("leaves out the owner, a snooze, a young wait, a closed item and a person reminded lately", async () => {
@@ -202,6 +209,72 @@ describe("waits", () => {
     });
 });
 
+const FIXED_TEXTS = {
+    cs: {
+        since: ["od 29. 12., 1 den", "od 27. 12., 3 dny", "od 25. 12., 5 dní"],
+        friendly: [
+            "Dobrý den,\n\njen se připomínám. Čekám od Vás na tyto věci:",
+            "Až budete mít chvíli, dejte prosím vědět.\n\nDíky a hezký den",
+        ],
+        neutral: [
+            "Dobrý den,\n\ndovoluji si připomenout věci, na které od Vás čekám:",
+            "Prosím o zprávu, jak to s nimi vypadá.\n\nDěkuji",
+        ],
+        firm: [
+            "Dobrý den,\n\nna tyto věci od Vás čekám už delší dobu:",
+            "Prosím o konkrétní termín, dokdy je mohu čekat.\n\nDěkuji",
+        ],
+    },
+    sk: {
+        since: ["od 29. 12., 1 deň", "od 27. 12., 3 dni", "od 25. 12., 5 dní"],
+        friendly: [
+            "Dobrý deň,\n\nlen sa pripomínam. Čakám od Vás na tieto veci:",
+            "Keď budete mať chvíľu, dajte, prosím, vedieť.\n\nĎakujem a pekný deň",
+        ],
+        neutral: [
+            "Dobrý deň,\n\ndovoľujem si pripomenúť veci, na ktoré od Vás čakám:",
+            "Prosím o správu, ako to s nimi vyzerá.\n\nĎakujem",
+        ],
+        firm: [
+            "Dobrý deň,\n\nna tieto veci od Vás čakám už dlhší čas:",
+            "Prosím o konkrétny termín, dokedy ich môžem čakať.\n\nĎakujem",
+        ],
+    },
+    en: {
+        since: ["since 29 Dec, 1 day", "since 27 Dec, 3 days", "since 25 Dec, 5 days"],
+        friendly: [
+            "Hi,\n\nJust a gentle reminder. I am still waiting for these:",
+            "When you have a moment, could you let me know?\n\nThanks and have a nice day",
+        ],
+        neutral: [
+            "Hi,\n\nA reminder of the things I am waiting for from you:",
+            "Could you tell me where they stand?\n\nThank you",
+        ],
+        firm: [
+            "Hi,\n\nI have been waiting for these for some time:",
+            "Please send me a date by which I can expect them.\n\nThank you",
+        ],
+    },
+} as const;
+
+describe("the fixed texts", () => {
+    test("read as written, in three languages and three tones, for 1, 3 and 5 days", () => {
+        const now = new Date(NOW);
+
+        for (const language of ["cs", "sk", "en"] as const) {
+            for (const tone of ["friendly", "neutral", "firm"] as const) {
+                const [head, tail] = FIXED_TEXTS[language][tone];
+
+                for (const [index, days] of [1, 3, 5].entries()) {
+                    const entries = [{ title: "Smlouva", since: ago(days), days }];
+                    const line = `- Smlouva (${FIXED_TEXTS[language].since[index]})`;
+                    expect(fixedReminder({ entries, tone, language, now })).toBe(`${head}\n\n${line}\n\n${tail}`);
+                }
+            }
+        }
+    });
+});
+
 describe("reminderDraft", () => {
     test("names every item with its start, in three tones and three languages", async () => {
         const entries = [{ title: "Smlouva", since: ago(9), days: 9 }];
@@ -229,6 +302,12 @@ describe("reminderDraft", () => {
         expect(reminderLanguage(["Poslať ponuku ľuďom"])).toBe("sk");
         expect(reminderLanguage(["Send the offer to the team"])).toBe("en");
         expect(reminderLanguage(["Poslat to ve stredu"])).toBe("cs");
+        // No letter that only Slovak has: the words and the verb endings decide.
+        expect(reminderLanguage(["Poslať návrh zmluvy, ďakujem"])).toBe("sk");
+        expect(reminderLanguage(["Poslat návrh smlouvy, děkuji"])).toBe("cs");
+        expect(reminderLanguage(["Doplniť údaje, čo nie je jasné"])).toBe("sk");
+        // One sign on each side is a tie, which Czech letters keep Czech.
+        expect(reminderLanguage(["Poslať a nastavit přístup"])).toBe("cs");
     });
 
     test("covers the named items, and refuses what does not wait for the person", async () => {
@@ -270,6 +349,26 @@ describe("reminded", () => {
         const [person] = await call<PersonWaits[]>("waits", {});
         expect(person.remindedAt).toBeNull();
         expect(person.items[0].since).toBe(since);
+    });
+
+    test("a take back of a second reminder brings the first one back", async () => {
+        await waiting("Send the offer", "Alice", 30);
+        await call("reminded", { who: "Alice", at: ago(8) });
+        const second = await call<{ marks: { from: string | null }[] }>("reminded", { who: "Alice" });
+        expect(second.marks.map(({ from }) => from)).toEqual([ago(8)]);
+
+        await call("reminded", { who: "Alice", at: second.marks[0].from ?? "none" });
+        const [person] = await call<PersonWaits[]>("waits", { days: 0 });
+        expect(person.remindedAt).toBe(ago(8));
+    });
+
+    test("an agent notes a reminder only with the owner's words", async () => {
+        await waiting("Send the offer", "Alice", 20);
+        expect(await codeOf("reminded", { who: "Alice" }, ctx("agent"))).toContain("OWNER_REQUIRED");
+        expect(names(await call<PersonWaits[]>("waits", {}))).toEqual(["Alice"]);
+        expect((await callWork("reminded", { who: "Alice" }, session(ctx("agent"), true))).ok).toBe(true);
+        await call("reminded", { who: "Alice" }, ctx("agent", "I sent it"));
+        expect(await call<PersonWaits[]>("waits", {})).toEqual([]);
     });
 
     test("a new note keeps the time and a new person drops it", async () => {

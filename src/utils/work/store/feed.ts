@@ -10,7 +10,11 @@
  * dashboard, twice on 2026-12-07; the close was traced to `FSEventsCallback`).
  */
 import type { Database } from "bun:sqlite";
+import { statSync } from "node:fs";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { integrationsPath } from "../integrations/settings";
+import { workConfigPath } from "../rules/load";
 import { openWorkDb, workDbPath } from "./db";
 import { journalHead } from "./rows";
 import { type ChangedFact, subjectsOfChanges, subjectsOfWatches, type WorkSubject } from "./subjects";
@@ -47,8 +51,11 @@ const POLL_MS = 1000;
 /** The most journal rows one read takes: a long backlog is reported in several events. */
 const BATCH_ROWS = 500;
 
-export function createWorkFeed(options: { path?: string; pollMs?: number; batchRows?: number } = {}): WorkFeed {
+export function createWorkFeed(
+    options: { path?: string; settingsPaths?: readonly string[]; pollMs?: number; batchRows?: number } = {}
+): WorkFeed {
     const path = options.path ?? workDbPath();
+    const settingsPaths = options.settingsPaths ?? [workConfigPath(), integrationsPath()];
     const listeners = new Set<(change: WorkChange) => void>();
     let db: Database | null = null;
     let last = 0;
@@ -64,11 +71,28 @@ export function createWorkFeed(options: { path?: string; pollMs?: number; batchR
                 .map((row) => `${row.item}\n${row.who}`)
         );
 
+    // What the journal does not hold, one fingerprint per subject: a tag's colour, a sprint, a machine setting.
+    const readOutside = (source: Database): Map<"tags" | "sprints" | "settings", string> => {
+        const rows = (table: "tags" | "sprints") =>
+            SafeJSON.stringify(source.query(`SELECT * FROM ${table} ORDER BY rowid`).all());
+        const print = (path: string) => {
+            const file = statSync(path, { throwIfNoEntry: false });
+            return file === undefined ? "" : `${file.mtimeMs} ${file.size} ${file.ino}`;
+        };
+        return new Map([
+            ["tags", rows("tags")],
+            ["sprints", rows("sprints")],
+            ["settings", settingsPaths.map(print).join("\n")],
+        ]);
+    };
+    let outside = new Map<"tags" | "sprints" | "settings", string>();
+
     const store = (): Database => {
         if (db === null) {
             db = openWorkDb(path);
             last = journalHead(db);
             watches = readWatches(db);
+            outside = readOutside(db);
         }
 
         return db;
@@ -83,8 +107,11 @@ export function createWorkFeed(options: { path?: string; pollMs?: number; batchR
         const flipped = [...now.symmetricDifference(watches)];
         const watched = [...new Set(flipped.map((line) => line.slice(0, line.indexOf("\n"))))];
         watches = now;
+        const seen = readOutside(source);
+        const rewritten = [...seen].flatMap(([name, print]) => (outside.get(name) === print ? [] : [name]));
+        outside = seen;
 
-        if (head <= last && watched.length === 0) {
+        if (head <= last && watched.length === 0 && rewritten.length === 0) {
             return;
         }
 
@@ -120,8 +147,8 @@ export function createWorkFeed(options: { path?: string; pollMs?: number; batchR
             seq: last,
             items: [...new Set(rows.flatMap((row) => (row.other !== null ? [row.item, row.other] : [row.item])))],
             requests: [...new Set(rows.flatMap((row) => (row.request !== null ? [row.request] : [])))],
-            // A watch names no request, so a report that holds one is never dropped as a tab's own echo.
-            unnamed: rows.filter((row) => row.request === null).length + watched.length,
+            // What is outside the journal names no request, so such a report is never dropped as a tab's own echo.
+            unnamed: rows.filter((row) => row.request === null).length + watched.length + rewritten.length,
             subjects: [
                 ...new Set([
                     ...subjectsOfChanges(
@@ -129,6 +156,7 @@ export function createWorkFeed(options: { path?: string; pollMs?: number; batchR
                         rows.map((row) => ({ ...row, movedProject: row.movedTo !== null }))
                     ),
                     ...subjectsOfWatches(source, watched),
+                    ...rewritten,
                 ]),
             ],
             ...(watched.length > 0 ? { watched } : {}),

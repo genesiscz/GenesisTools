@@ -53,8 +53,13 @@ export function placedRows(week: WeekResult, moves: Moves): PlacedRow[] {
     return week.proposals.flatMap((proposal) => placedRow(proposal, moves, week) ?? []);
 }
 
-/** Hours a day still has after the rows that stand on it; negative when they are more than its room. */
-export function roomOf(day: WeekResult["days"][number], rows: readonly PlacedRow[]): number {
+/** Hours a day still has after the rows that stand on it; negative when they are more than its room, null when
+ * nobody knows its room. */
+export function roomOf(day: WeekResult["days"][number], rows: readonly PlacedRow[]): number | null {
+    if (day.room === null) {
+        return null;
+    }
+
     const used = rows.reduce(
         (sum, row) => sum + row.parts.reduce((part, one) => part + (one.day === day.day ? one.hours : 0), 0),
         0

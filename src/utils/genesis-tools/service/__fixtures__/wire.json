@@ -22805,7 +22805,16 @@
         "data": {
           "today": "fixture",
           "monday": "fixture",
-          "days": [],
+          "days": [
+            {
+              "day": "fixture",
+              "past": true,
+              "meetings": null,
+              "free": null,
+              "standing": 1,
+              "room": null
+            }
+          ],
           "proposals": [
             {
               "ref": "fixture",

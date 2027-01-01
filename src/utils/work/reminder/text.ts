@@ -48,7 +48,7 @@ const LANGUAGES: Record<ReminderLanguage, Words> = {
             },
             firm: {
                 before: "na tyto věci od Vás čekám už delší dobu:",
-                after: "Prosím o konkrétní termín, do kdy je mohu čekat.\n\nDěkuji",
+                after: "Prosím o konkrétní termín, dokdy je mohu čekat.\n\nDěkuji",
             },
         },
         since: (day, days) => (days === 0 ? `od ${day}` : `od ${day}, ${counted(days, ["den", "dny", "dní"])}`),
@@ -79,11 +79,11 @@ const LANGUAGES: Record<ReminderLanguage, Words> = {
         greeting: "Hi,",
         tones: {
             friendly: {
-                before: "just a gentle reminder. I am still waiting for these:",
+                before: "Just a gentle reminder. I am still waiting for these:",
                 after: "When you have a moment, could you let me know?\n\nThanks and have a nice day",
             },
             neutral: {
-                before: "a reminder of the things I am waiting for from you:",
+                before: "A reminder of the things I am waiting for from you:",
                 after: "Could you tell me where they stand?\n\nThank you",
             },
             firm: {
@@ -97,26 +97,31 @@ const LANGUAGES: Record<ReminderLanguage, Words> = {
     },
 };
 
-const SLOVAK_LETTERS = /[ľĺŕôä]/iu;
-const CZECH_LETTERS = /[řůěáčďéíňóšťúýž]/iu;
+const CZECH_OR_SLOVAK_LETTERS = /[áäčďéěíĺľňóôŕřšťúůýž]/u;
 
-/** The language of the titles: the letters that only one of them has, else the count of small words. */
-export function reminderLanguage(titles: readonly string[]): ReminderLanguage {
-    const text = titles.join(" ").normalize("NFC");
+// Words, letters and verb endings that one of the two has and the other has not, with the accents as written.
+const SLOVAK_SIGN = /^(?:sa|som|ste|sme|ako|keď|čo|nie|alebo|ktor\p{L}+|ďakujem)$|[ľĺŕôä]|\p{L}{2}ť$/u;
+const CZECH_SIGN = /^(?:se|jsem|jste|jsme|jak|když|co|není|nebo|kter\p{L}+|děkuji)$|[ěřů]|\p{L}[aáeěiíouy]t$/u;
 
-    if (SLOVAK_LETTERS.test(text) && !/[řůě]/iu.test(text)) {
-        return "sk";
-    }
-
-    if (CZECH_LETTERS.test(text)) {
-        return "cs";
-    }
-
-    // A Czech title without accents has no letter to show it, so its words do.
+/** A Czech or Slovak title without accents has no letter to show it, so its small words do. */
+function readsAsEnglish(text: string): boolean {
     const words = foldAccents(text).split(/[^\p{L}]+/u);
-    const czech = words.filter((word) => STOP_WORDS.has(word) && !ENGLISH_WORDS.has(word)).length;
+    const slavic = words.filter((word) => STOP_WORDS.has(word) && !ENGLISH_WORDS.has(word)).length;
     const english = words.filter((word) => ENGLISH_WORDS.has(word) && !STOP_WORDS.has(word)).length;
-    return czech > english ? "cs" : "en";
+    return slavic <= english;
+}
+
+/** The language of the titles. Between Czech and Slovak the side with more signs wins, and a tie is Czech. */
+export function reminderLanguage(titles: readonly string[]): ReminderLanguage {
+    const text = titles.join(" ").normalize("NFC").toLowerCase();
+
+    if (!CZECH_OR_SLOVAK_LETTERS.test(text) && readsAsEnglish(text)) {
+        return "en";
+    }
+
+    const words = text.split(/[^\p{L}]+/u);
+    const slovak = words.filter((word) => SLOVAK_SIGN.test(word)).length;
+    return slovak > words.filter((word) => CZECH_SIGN.test(word)).length ? "sk" : "cs";
 }
 
 function listed(entries: readonly ReminderEntry[], language: ReminderLanguage, now: Date): string {
