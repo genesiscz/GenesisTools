@@ -16,6 +16,21 @@ private final class AssistSource: WorkSource {
     var draftsRead: [(tone: WorkReminderTone, language: WorkReminderLanguage?)] = []
     var choices: WorkAgentChoices?
     var agentReads = 0
+    /// How many rows one read of the ended items gives.
+    var page = 200
+    var holdDrafts = false
+    var writes: [CheckedContinuation<String, Never>] = []
+    var holdStart = false
+    var starting: CheckedContinuation<Void, Never>?
+
+    func startAgent(_ request: WorkAgentRequest, project: String?) async throws {
+        if holdStart { await withCheckedContinuation { starting = $0 } }
+    }
+    func reminderWrite(who: String, refs: [String], tone: WorkReminderTone, language: WorkReminderLanguage?,
+                       project: String?) async throws -> WorkReminderText {
+        let text = await withCheckedContinuation { writes.append($0) }
+        return WorkReminderText(who: who, language: "en", text: text, by: "a model")
+    }
 
     func agents(ref: String, project: String?) async throws -> WorkAgentChoices {
         agentReads += 1
@@ -38,7 +53,7 @@ private final class AssistSource: WorkSource {
 
     func endedByEvent(project: String?, since: Date) async throws -> [WorkRowValue] {
         askedSince = since
-        return ended
+        return Array(ended.prefix(page))
     }
     func undoEventEnd(ref: String, rev: Int?, project: String?) async throws {
         if undoFails { throw WorkSourceError("it changed in the meantime") }
@@ -55,6 +70,8 @@ private final class AssistSource: WorkSource {
     func reminderDraft(who: String, refs: [String], tone: WorkReminderTone, language: WorkReminderLanguage?,
                        project: String?) async throws -> WorkReminderText {
         draftsRead.append((tone, language))
+        // A read that never ends, as long as a test looks; the cancel of the view's task ends it.
+        if holdDrafts { try await Task.sleep(for: .seconds(30)) }
         return WorkReminderText(who: who, language: "en", text: "Hello, how far is the crate?")
     }
 }
@@ -257,6 +274,138 @@ final class WorkAssistTests: XCTestCase {
         XCTAssertEqual(model.rows.map(\.ref), ["w_two"])
     }
 
+    func testTheListReadsAgainWhenARowEndsSoTheNextOnesTakeItsPlace() async throws {
+        let source = AssistSource()
+        let start = Date(timeIntervalSince1970: 2_000_000_000)
+        source.page = 1
+        source.ended = [endedRow("w_one", "Ship the crate", at: start.addingTimeInterval(-23 * 3600)),
+                        endedRow("w_two", "Paint the pier", at: start.addingTimeInterval(-3600))]
+        let model = WidgetEventEnded(source: source)
+        let clock = Clock(start)
+        model.now = { clock.now }
+        model.wait = { try await clock.sleep($0) }
+        await model.load(project: nil)
+        XCTAssertEqual(model.rows.map(\.ref), ["w_one"])
+        for _ in 0..<100 where clock.waits.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        // The store no longer gives the row whose day is over.
+        source.ended.removeFirst()
+        clock.pass(3601)
+        for _ in 0..<100 where model.rows.map(\.ref) != ["w_two"] { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(model.rows.map(\.ref), ["w_two"])
+    }
+
+    func testANoteTypedAgainWhileTheAgentStartsStaysThoughItReadsTheSame() async throws {
+        let source = AssistSource()
+        source.holdStart = true
+        let drafts = WorkItemInspectorDrafts()
+        let key = WorkItemInspectorDrafts.Key(ref: "w_one", purpose: "agent-note")
+        let section = WorkAgentStartSection(model: WorkScreenModel(source: source), drafts: drafts,
+                                            item: detail(state: "open", eventEnded: nil).item)
+        let choice = (agent: choices.agents[1], account: choices.agents[1].accounts.first)
+        drafts.binding(key).wrappedValue = "Check the crate"
+        let first = Task { await section.start(choice, again: false, folder: "/code/pier") }
+        while source.starting == nil { await Task.yield() }
+        drafts.binding(key).wrappedValue = "Check the crate"
+        source.starting?.resume()
+        await first.value
+        XCTAssertEqual(drafts.typed(key), "Check the crate")
+
+        source.holdStart = false
+        await section.start(choice, again: false, folder: "/code/pier")
+        XCTAssertNil(drafts.typed(key), "the note that went out is cleared")
+    }
+
+    /// A reminder panel in a window that takes clicks.
+    private func panel(_ source: AssistSource, _ drafts: WorkItemInspectorDrafts, who: String) async throws
+        -> (window: NSWindow, host: NSView) {
+        let section = WorkReminderSection(
+            model: WorkScreenModel(source: source), drafts: drafts, item: detail(state: "open", eventEnded: nil).item,
+            wait: WorkWait(who: who, what: "answer", since: "2026-12-30T10:00:00Z"), startsOpen: true
+        ) { _, _ in AnyView(EmptyView()) }
+        let (window, host) = WidgetInboxFeedTests.clickableHost(section, size: CGSize(width: 520, height: 460))
+        try await until("the draft") { WidgetInboxRender.lines(in: host).contains { $0.contains("Mark as reminded") } }
+        return (window, host)
+    }
+
+    private func until(_ what: String, _ ready: () -> Bool) async throws {
+        for _ in 0..<200 where !ready() { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(ready(), "no \(what)")
+    }
+
+    private func press(_ words: String, _ panel: (window: NSWindow, host: NSView)) async throws {
+        try await Task.sleep(for: .milliseconds(300))
+        let drawn = WidgetInboxFeedTests.recognized(panel.host)
+        let line = try XCTUnwrap(drawn.first { $0.text.contains(words) }, "\(words): \(drawn.map(\.text))")
+        // The words can share a recognized line with their neighbours, so the click goes to their own part of it.
+        let found = try XCTUnwrap(line.text.range(of: words))
+        let width = line.box.width / CGFloat(line.text.count)
+        let box = CGRect(x: line.box.minX + width * CGFloat(line.text.distance(from: line.text.startIndex,
+                                                                                to: found.lowerBound)),
+                         y: line.box.minY, width: width * CGFloat(words.count), height: line.box.height)
+        WidgetInboxFeedTests.click(box, in: panel.window, host: panel.host)
+        try await Task.sleep(for: .milliseconds(100))
+    }
+
+    private func editor(in view: NSView) -> NSTextView? {
+        (view as? NSTextView) ?? view.subviews.lazy.compactMap { self.editor(in: $0) }.first
+    }
+
+    func testAReminderKeepsTheTextOfOnePersonAwayFromAnother() async throws {
+        let source = AssistSource()
+        let drafts = WorkItemInspectorDrafts()
+        drafts.binding(WorkItemInspectorDrafts.reminderKey(ref: "w_one", who: "Ada", tone: .neutral, language: "en"))
+            .wrappedValue = "Typed for Ada"
+        let ada = try await panel(source, drafts, who: "Ada")
+        defer { ada.window.close() }
+        XCTAssertEqual(editor(in: ada.host)?.string, "Typed for Ada")
+        let bo = try await panel(source, drafts, who: "Bo")
+        defer { bo.window.close() }
+        XCTAssertEqual(editor(in: bo.host)?.string, "Hello, how far is the crate?")
+    }
+
+    func testWhileAnotherToneLoadsTheShownTextStaysAndNothingChangesIt() async throws {
+        UserDefaults.standard.removeObject(forKey: "work.reminder.tone")
+        defer { UserDefaults.standard.removeObject(forKey: "work.reminder.tone") }
+        let source = AssistSource()
+        let drafts = WorkItemInspectorDrafts()
+        drafts.binding(WorkItemInspectorDrafts.reminderKey(ref: "w_one", who: "Ada", tone: .neutral, language: "en"))
+            .wrappedValue = "Typed in neutral"
+        let shown = try await panel(source, drafts, who: "Ada")
+        defer { shown.window.close() }
+        XCTAssertEqual(editor(in: shown.host)?.isEditable, true)
+        source.holdDrafts = true
+        try await press("Firm", shown)
+        try await until("the firm read") { source.draftsRead.last?.tone == .firm }
+        try await until("a text that takes no typing") { editor(in: shown.host) == nil }
+        XCTAssertTrue(WidgetInboxRender.lines(in: shown.host).contains { $0.contains("Typed in neutral") },
+                      "the shown text keeps its own tone")
+        try await press("Write with a model", shown)
+        XCTAssertTrue(source.writes.isEmpty, "no model writes from a text that is not the asked one")
+    }
+
+    func testASlowerReplyOfAModelDoesNotReplaceANewerOneAfterThePanelWasClosed() async throws {
+        UserDefaults.standard.removeObject(forKey: "work.reminder.tone")
+        let source = AssistSource()
+        let drafts = WorkItemInspectorDrafts()
+        let key = WorkItemInspectorDrafts.reminderKey(ref: "w_one", who: "Ada", tone: .neutral, language: "en")
+        let shown = try await panel(source, drafts, who: "Ada")
+        defer { shown.window.close() }
+        try await press("Write with a model", shown)
+        try await until("the first request") { source.writes.count == 1 }
+        try await press("Close", shown)
+        try await press("Write a reminder", shown)
+        try await until("the panel again") {
+            WidgetInboxRender.lines(in: shown.host).contains { $0.contains("Mark as reminded") }
+        }
+        try await press("Write with a model", shown)
+        try await until("the second request") { source.writes.count == 2 }
+        source.writes[1].resume(returning: "The newer text")
+        try await until("the newer text") { drafts.typed(key) == "The newer text" }
+        source.writes[0].resume(returning: "The slower text")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(drafts.typed(key), "The newer text")
+    }
+
     func testARowPastItsDayIsNotDrawnEvenBeforeTheTimerRuns() async throws {
         let source = AssistSource()
         let start = Date(timeIntervalSince1970: 2_000_000_000)
@@ -281,7 +430,7 @@ final class WorkAssistTests: XCTestCase {
 
     func testAModelsTextKeepsWhatWasTypedAndGivesItBack() async throws {
         let drafts = WorkItemInspectorDrafts()
-        let key = WorkItemInspectorDrafts.Key(ref: "w_one", purpose: "reminder:neutral:en")
+        let key = WorkItemInspectorDrafts.reminderKey(ref: "w_one", who: "Ada", tone: .neutral, language: "en")
         let reply = WorkReminderText(who: "Ada", language: "en", text: "Model text", by: "work, a model")
         drafts.binding(key).wrappedValue = "My own words"
         drafts.takeModelText(reply, into: key)

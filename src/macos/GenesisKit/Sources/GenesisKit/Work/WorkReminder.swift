@@ -47,7 +47,7 @@ private struct WorkReminderPanel: View {
     @AppStorage("work.reminder.tone") private var toneRaw = WorkReminderTone.neutral.rawValue
     /// nil: the language of the titles.
     @State private var language: WorkReminderLanguage?
-    @State private var draft: WorkReminderText?
+    @State private var shown: Shown?
     @State private var failure: String?
     @State private var writing = false
     @State private var writeFailure: String?
@@ -57,7 +57,11 @@ private struct WorkReminderPanel: View {
 
     private var tone: WorkReminderTone { WorkReminderTone(rawValue: toneRaw) ?? .neutral }
 
-    private struct Asked: Hashable { var tone: String; var language: String? }
+    private struct Asked: Hashable { var tone: WorkReminderTone; var language: WorkReminderLanguage? }
+    /// The text on screen, and what it was read for.
+    private struct Shown { var asked: Asked; var draft: WorkReminderText }
+
+    private var asked: Asked { Asked(tone: tone, language: language) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -68,8 +72,8 @@ private struct WorkReminderPanel: View {
                     Task { await read() }
                 }
                 closeButton
-            } else if let draft {
-                editor(draft)
+            } else if let shown {
+                editor(shown)
             } else {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
@@ -78,15 +82,15 @@ private struct WorkReminderPanel: View {
                 .font(.system(size: 11)).accessibilityIdentifier("work.detail.reminder.loading")
             }
         }
-        .task(id: Asked(tone: toneRaw, language: language?.rawValue)) { await read() }
+        .task(id: asked) { await read() }
     }
 
-    private func key(_ draft: WorkReminderText) -> WorkItemInspectorDrafts.Key {
-        .init(ref: item.id, purpose: "reminder:\(tone.rawValue):\(draft.language)")
-    }
-
-    private func editor(_ draft: WorkReminderText) -> some View {
-        let key = key(draft)
+    private func editor(_ shown: Shown) -> some View {
+        let draft = shown.draft
+        // While another tone or language loads, the text on screen is still the one before.
+        let loading = shown.asked != asked
+        let key = WorkItemInspectorDrafts.reminderKey(ref: item.id, who: who, tone: shown.asked.tone,
+                                                      language: draft.language)
         let edited = drafts.typed(key)
         let text = Binding(get: { drafts.typed(key) ?? draft.text }, set: { drafts.binding(key).wrappedValue = $0 })
         return VStack(alignment: .leading, spacing: 8) {
@@ -100,12 +104,22 @@ private struct WorkReminderPanel: View {
             if draft.outside != nil {
                 WorkHint("A title in this text came from outside. Read it before you send it.")
             }
-            TextEditor(text: text)
-                .font(.system(size: 12)).scrollContentBackground(.hidden)
-                .padding(6).frame(minHeight: 130, maxHeight: 260)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.12)))
-                .accessibilityLabel("Reminder for \(who)")
-                .accessibilityIdentifier("work.detail.reminder.text")
+            // A disabled `TextEditor` still takes typing, so while a read runs the text stands as plain text.
+            Group {
+                if loading {
+                    ScrollView {
+                        Text(verbatim: text.wrappedValue).padding(.horizontal, 5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    TextEditor(text: text).scrollContentBackground(.hidden)
+                }
+            }
+            .font(.system(size: 12))
+            .padding(6).frame(minHeight: 130, maxHeight: 260)
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.12)))
+            .accessibilityLabel("Reminder for \(who)")
+            .accessibilityIdentifier("work.detail.reminder.text")
             if let by = drafts.modelWriter(key) {
                 Text(verbatim: "Written by \(by).").font(.system(size: 11)).foregroundStyle(.secondary)
                     .accessibilityIdentifier("work.detail.reminder.by")
@@ -115,29 +129,32 @@ private struct WorkReminderPanel: View {
                           identifier: "work.detail.reminder.copy") {
                     Clipboard.copy(text.wrappedValue, what: "reminder")
                 }
+                .disabled(loading)
                 if let link = draft.open, let url = WorkWaitWords.webAddress(link) {
                     externalLink("Open", url).accessibilityIdentifier("work.detail.reminder.open-link")
                 }
                 KitButton(writing ? "Writing" : "Write with a model", symbol: "sparkles", kind: .ghost, size: .small,
                           tooltip: "A subscription model writes it from the titles, the days and the tone. It costs budget.",
                           identifier: "work.detail.reminder.write") {
-                    Task { await write(into: key) }
+                    Task { await write(into: key, shown: shown) }
                 }
-                .disabled(writing)
+                .disabled(writing || loading)
                 if edited != nil {
                     KitButton("Back to the fixed text", kind: .ghost, size: .small,
                               identifier: "work.detail.reminder.reset") { drafts.takeFixedText(key) }
+                        .disabled(loading)
                 }
                 if drafts.ownTexts(key).contains(where: { $0 != edited }) {
                     KitButton("Back to my text", kind: .ghost, size: .small,
                               identifier: "work.detail.reminder.mine") { drafts.takeOwnText(key) }
+                        .disabled(loading)
                 }
                 KitButton("Mark as reminded", symbol: "checkmark", kind: .ghost, size: .small,
                           tooltip: "Note that you sent it. \(who) leaves the waiting list for a while.",
                           identifier: "work.detail.reminder.mark") {
                     Task { await mark() }
                 }
-                .disabled(marking)
+                .disabled(marking || loading)
                 closeButton
             }
             if let writeFailure {
@@ -155,11 +172,12 @@ private struct WorkReminderPanel: View {
     private func read() async {
         generation += 1
         let mine = generation
+        let wanted = asked
         do {
-            let read = try await model.source.reminderDraft(who: who, refs: [item.id], tone: tone, language: language,
-                                                            project: item.project)
+            let read = try await model.source.reminderDraft(who: who, refs: [item.id], tone: wanted.tone,
+                                                            language: wanted.language, project: item.project)
             guard mine == generation else { return }
-            draft = read
+            shown = Shown(asked: wanted, draft: read)
             failure = nil
         } catch {
             guard mine == generation, !Task.isCancelled else { return }
@@ -167,15 +185,17 @@ private struct WorkReminderPanel: View {
         }
     }
 
-    private func write(into key: WorkItemInspectorDrafts.Key) async {
+    private func write(into key: WorkItemInspectorDrafts.Key, shown: Shown) async {
         guard !writing else { return }
         writing = true
         defer { writing = false }
         writeFailure = nil
+        let newest = drafts.modelRequest(key)
         do {
             let written = try await model.source.reminderWrite(
-                who: who, refs: [item.id], tone: tone,
-                language: draft.flatMap { WorkReminderLanguage(rawValue: $0.language) }, project: item.project)
+                who: who, refs: [item.id], tone: shown.asked.tone,
+                language: WorkReminderLanguage(rawValue: shown.draft.language), project: item.project)
+            guard newest() else { return }
             drafts.takeModelText(written, into: key)
         } catch {
             writeFailure = error.localizedDescription
@@ -193,6 +213,23 @@ private struct WorkReminderPanel: View {
 
 /// A model's text goes into the field; what the person had typed is kept beside it.
 extension WorkItemInspectorDrafts {
+    /// One field for each person, tone and language: a text for one must not stand for another.
+    static func reminderKey(ref: String, who: String, tone: WorkReminderTone, language: String) -> Key {
+        Key(ref: ref, purpose: "reminder:\(who):\(tone.rawValue):\(language)")
+    }
+
+    /// Notes a request to a model for a field. The closure says, once its reply is here, whether no later request
+    /// has answered before it.
+    func modelRequest(_ key: Key) -> () -> Bool {
+        let mine = (modelAsked[key] ?? 0) + 1
+        modelAsked[key] = mine
+        return {
+            guard mine > self.modelLanded[key] ?? 0 else { return false }
+            self.modelLanded[key] = mine
+            return true
+        }
+    }
+
     private func beside(_ key: Key, _ part: String) -> Key { Key(ref: key.ref, purpose: "\(key.purpose):\(part)") }
 
     /// What the person typed and no longer stands in the field, the newest last.
