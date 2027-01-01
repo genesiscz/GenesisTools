@@ -9,6 +9,7 @@ import { gitlabMrKind } from "./gitlab-mr";
 import { TRIGGER_KINDS } from "./index";
 import { mailKind } from "./mail";
 import type { MailReader } from "./mail/reader";
+import { textReader } from "./mail/reader";
 import { readOnce } from "./read";
 
 const NOW = new Date(2026, 11, 9, 12, 0);
@@ -393,6 +394,24 @@ describe("the trigger kinds", () => {
         });
         expect(asked[0]).toEqual([["me@example.com", "hello@example.com", "alias@example.com"], "ab/1@example.org"]);
         expect(closed).toBe(4);
+    });
+
+    test("mail texts: a mail stored after the walk over the files is found by one more walk in a read", async () => {
+        let walks = 0;
+        const stored = new Set([1]);
+        const read = textReader(async () => {
+            walks++;
+            const known = new Set(stored);
+            return {
+                getEmlxPath: (rowid: number) => (known.has(rowid) ? `/mail/${rowid}` : null),
+                parseEmlxFile: async (path: string) => `text of ${path}`,
+            };
+        });
+        expect([...(await read([1, 2, 3])).keys()]).toEqual([1]);
+        expect(walks).toBe(1);
+        stored.add(2);
+        expect([...(await read([1, 2, 3])).keys()]).toEqual([1, 2]);
+        expect(walks).toBe(2);
     });
 
     test("observe: a date fires from its local moment on, and a read stops when the run's signal aborts", async () => {

@@ -2,6 +2,7 @@
  * An AI account of the owner, called directly. With none named, the AI account question asks him once for each integration
  * which subscription may read, and nothing is sent before his yes.
  */
+import { randomBytes } from "node:crypto";
 import { MODEL_ROLES } from "@genesiscz/utils/ai/catalog/roles";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import { AiUseStopped, openAiUse } from "@genesiscz/utils/ai/consent/open";
@@ -13,7 +14,13 @@ import { OPENAI_FAMILY_MODELS } from "@genesiscz/utils/ai/openai/sub-models-stat
 import type { UsageTag } from "@genesiscz/utils/ai/usage/types";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { errorMessage } from "@genesiscz/utils/error-message";
-import { type JudgeAsk, type JudgeReply, judgeReplySchema } from "@genesiscz/utils/work/integrations/judge";
+import { logger } from "@genesiscz/utils/logger";
+import {
+    type JudgeAsk,
+    type JudgeReply,
+    type JudgeStopped,
+    judgeReplySchema,
+} from "@genesiscz/utils/work/integrations/judge";
 import type { ReaderOption } from "@genesiscz/utils/work/integrations/shapes";
 import { NoObjectGeneratedError } from "ai";
 import { COSTS_MONEY, READER_APP, type ReaderKind, type ReaderOf, stopped, withoutKey } from "./kind";
@@ -45,6 +52,11 @@ const live: AccountDeps = {
 
 const modelFor = (provider: string) => OFFERS.find((offer) => offer.provider === provider)?.model;
 
+/** What the usage ledger and the account question say about one read of an integration. */
+const readUse = (integration: string) => `read-${integration}`;
+const aboutOf = ({ does, lines }: JudgeAsk) =>
+    `It ${does}, and files them in triage. This read has ${lines.length} ${lines.length === 1 ? "row" : "rows"}.`;
+
 export function accountReader(deps: Partial<AccountDeps> = {}): ReaderKind<"account"> {
     const { openUse, call, target, accounts } = { ...live, ...deps };
 
@@ -75,38 +87,49 @@ export function accountReader(deps: Partial<AccountDeps> = {}): ReaderKind<"acco
         return object;
     };
 
-    const byNamed = async (reader: ReaderOf<"account">, ask: JudgeAsk) => {
+    /** `sending` is called right before a request goes out. */
+    const byNamed = async (reader: ReaderOf<"account">, ask: JudgeAsk, sending: () => void) => {
         const found = await named(reader);
         ask.signal.throwIfAborted();
         const binding = await found.plugin.bind({ account: found.account });
+        // Naming the account was the yes, so there is no question and no session that would tag the tokens.
+        const tag: UsageTag = {
+            use: readUse(ask.integration),
+            run: randomBytes(6).toString("hex"),
+            about: aboutOf(ask),
+        };
 
         try {
-            return await read({ ...found, binding }, ask);
+            sending();
+            return await read({ ...found, binding }, ask, tag);
         } finally {
             binding.dispose?.();
         }
     };
 
-    const byQuestion = async (ask: JudgeAsk) => {
-        const { integration, label, does, lines, system, prompt, signal } = ask;
+    const byQuestion = async (ask: JudgeAsk, sending: () => void) => {
+        const { integration, label, system, prompt, signal } = ask;
         const session = await openUse(
             {
                 // One yes for each integration: who may read his chats may not read his mail by that.
                 use: {
                     tool: READER_APP,
                     toolTitle: "Work",
-                    use: `read-${integration}`,
+                    use: readUse(integration),
                     title: `Read ${label} and find your tasks`,
                     offers: OFFERS,
                 },
-                about: `It ${does}, and files them in triage. This read has ${lines.length} ${lines.length === 1 ? "row" : "rows"}.`,
+                about: aboutOf(ask),
                 counted: Math.ceil((system.length + prompt.length) / 4) + MAX_OUTPUT_TOKENS / 4,
                 asker: "background",
             },
             { signal }
         );
         // Not closed on purpose, like the reply check: closing tells "this used your account" after each read.
-        return session.call<JudgeReply>((model, usageTag) => read(model, ask, usageTag));
+        return session.call<JudgeReply>((model, usageTag) => {
+            sending();
+            return read(model, ask, usageTag);
+        });
     };
 
     return {
@@ -127,17 +150,28 @@ export function accountReader(deps: Partial<AccountDeps> = {}): ReaderKind<"acco
 
         async ask(reader, ask) {
             const asks = reader.account === undefined && reader.model === undefined;
+            // A wait can begin after a request, such as the limit that the last account hits with it.
+            let sent = false;
+            const sending = () => {
+                sent = true;
+            };
+            const waits = (reason: string, fix: JudgeStopped["fix"] = null): JudgeStopped => ({
+                ...stopped("waits", `The model waits: ${reason}`, fix),
+                ...(sent ? { sent: true } : {}),
+            });
 
             try {
-                return { ok: true, reply: await (asks ? byQuestion(ask) : byNamed(reader, ask)) };
+                return {
+                    ok: true,
+                    reply: await (asks ? byQuestion(ask, sending) : byNamed(reader, ask, sending)),
+                };
             } catch (error) {
                 if (error instanceof AiUseStopped) {
-                    return stopped("waits", `The model waits: ${error.message}`, FIX[error.code] ?? null);
+                    return waits(error.message, FIX[error.code] ?? null);
                 }
 
                 if (error instanceof ModelAccessError) {
-                    const why = error.code === "not-subscription" ? COSTS_MONEY : error.message;
-                    return stopped("waits", `The model waits: ${why}`);
+                    return waits(error.code === "not-subscription" ? COSTS_MONEY : error.message);
                 }
 
                 const noKey = withoutKey(error, ask.integration);
@@ -184,8 +218,9 @@ export function accountReader(deps: Partial<AccountDeps> = {}): ReaderKind<"acco
                             costs: plan ? "plan" : at.plugin.kind === "local" ? "nothing" : "money",
                             note: null,
                         };
-                    } catch {
+                    } catch (error) {
                         // An account that has no chat model cannot read.
+                        logger.debug({ error, account: id }, "work intake: this account is not offered as a reader");
                         return null;
                     }
                 })

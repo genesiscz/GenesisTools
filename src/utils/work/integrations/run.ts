@@ -6,7 +6,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { INTAKE_ACTOR } from "../model/identity";
 import type { Actor } from "../model/item";
 import type { IntakeEntry, WorkCommand } from "../store/decide";
-import { type JudgeCall, type JudgeLines, type JudgeStop, judgeWith } from "./judge";
+import { type JudgeCall, type JudgeLines, judgeWith } from "./judge";
 import { backfillDay, readerOf, readWith } from "./settings";
 import { aiSchema, type IntakeOutcome, type IntegrationConfig, type Reader } from "./shapes";
 import type { IntakeStore } from "./state";
@@ -50,6 +50,8 @@ export interface IntakeReport {
     unnamed: string[];
     problem: string | null;
     fix: Fix | null;
+    /** Nobody named a place, and `problem` says only that. A source that cannot be read says its own problem. */
+    nothingNamed?: true;
     /** A dry run: what a real one would file. */
     preview: IntakeEntry[];
 }
@@ -138,15 +140,6 @@ const waitsForYes =
         asked: true,
     });
 
-/** A run that broke on the network says nothing about the answer, so it neither counts nor starts the count again. */
-function unreadableIn(
-    stop: JudgeStop | null,
-    { outcome, before }: { outcome: IntakeOutcome; before: number }
-): { unreadable?: number } {
-    const count = stop === "unreadable" ? before + 1 : outcome === "ran" ? 0 : before;
-    return count > 0 ? { unreadable: count } : {};
-}
-
 /**
  * Take the lease, then page by page: read, find, file, and move the cursor last. A crash before the cursor moved repeats
  * that page, and each key of it is known. No source is called inside a transaction. A dry run is a diagnostic: it takes
@@ -219,15 +212,15 @@ export async function runIntake(
     const tally: RunTally = { read: 0, counts: report.counts, unnamed: new Set(), seen: new Set() };
     // A diagnostic spends nothing, and a source with no named scope has no line to read.
     const look = reader.by === "off" ? undefined : "not-asked";
-    const unreadable = lastRead?.unreadable ?? 0;
-    const giveUp = unreadable >= GIVE_UP_AFTER;
+    // Counted with each answer of the model. A call that broke on the network is no answer.
+    let unreadable = lastRead?.unreadable ?? 0;
+    let answered = false;
     const askedWith = SafeJSON.stringify(reader, { strict: true });
     const askedAt = lastRead?.asked === askedWith ? (lastRead.askedAt ?? lastRead.at) : null;
     const asksAgain = askedAt === null || started.getTime() - Date.parse(askedAt) >= ASK_AGAIN_MS;
 
     let behind = false;
     let asked: string | null = null;
-    let stop: JudgeStop | null = null;
 
     try {
         const judge = looks
@@ -263,7 +256,7 @@ export async function runIntake(
                     tally,
                     // Asked for each page: the page before could have filed the same thing.
                     outcomes: store.outcomes(id),
-                    giveUp,
+                    giveUp: unreadable >= GIVE_UP_AFTER,
                     ...(judge ? { judge } : {}),
                 },
                 deps.isLocal
@@ -274,6 +267,12 @@ export async function runIntake(
                 report.problem = page.reason;
                 report.fix = page.fix;
                 break;
+            }
+
+            if (page.answer !== null) {
+                answered = true;
+                // Lines that were passed over end the count, so the next lines get as many tries.
+                unreadable = page.answer === "read" || page.stopped === null ? 0 : unreadable + 1;
             }
 
             if (looks) {
@@ -313,7 +312,6 @@ export async function runIntake(
                 report.outcome = page.stopped.stop === "waits" ? "blocked" : "failed";
                 report.problem = page.stopped.reason;
                 report.fix = page.stopped.fix;
-                stop = page.stopped.stop;
 
                 if (page.stopped.asked) {
                     asked = options.force || asksAgain ? started.toISOString() : askedAt;
@@ -336,6 +334,11 @@ export async function runIntake(
 
     if (onlyNames && report.outcome === "ran") {
         report.outcome = "blocked";
+
+        if (Object.keys(config.scopes).length === 0) {
+            report.nothingNamed = true;
+        }
+
         report.problem = off
             ? "It is off, so it names the places and opens none of them."
             : "Nobody named what it may read, so nothing is read.";
@@ -358,6 +361,9 @@ export async function runIntake(
     report.read = tally.read;
     report.unnamed = [...tally.unnamed].sort();
 
+    // A question that got no yes stays open while nothing asks the reader again and no answer comes.
+    const open = asked ?? (options.force || answered ? null : askedAt);
+
     if (!dryRun) {
         const { outcome, problem, read, made, known, counts, unnamed } = report;
         store.end(id, owner, {
@@ -376,8 +382,8 @@ export async function runIntake(
                           unnamed,
                           // A run that broke left at least the page that it broke on.
                           ...((behind && outcome === "ran") || outcome === "failed" ? { behind: true } : {}),
-                          ...(asked !== null ? { asked: askedWith, askedAt: asked } : {}),
-                          ...unreadableIn(stop, { outcome, before: unreadable }),
+                          ...(open !== null ? { asked: askedWith, askedAt: open } : {}),
+                          ...(unreadable > 0 ? { unreadable } : {}),
                       },
         });
     }

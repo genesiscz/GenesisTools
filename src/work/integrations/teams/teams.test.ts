@@ -180,6 +180,24 @@ describe("the chats that nobody named", () => {
     });
 });
 
+test("a chat that is called like the marked name of another one shares no name with it", async () => {
+    const mark = new Bun.CryptoHasher("sha256").update(RELEASE).digest("hex").slice(0, 6);
+    const taken = `Shop release (${mark})`;
+    store(
+        [
+            chat("19:second@thread.v2", "Chat", "Shop release", 3, day(19)),
+            chat("19:third@thread.v2", "Chat", taken, 3, day(19)),
+        ],
+        []
+    );
+    const teams = await openTeams(NOW, path);
+    const names = teams?.chats().map(({ name }) => name) ?? [];
+    teams?.close();
+    expect(names).toHaveLength(4);
+    expect(new Set(names).size).toBe(4);
+    expect(names).not.toContain(taken);
+});
+
 test("the reader is asked for the text of the named chats only, and for no text when none is named", async () => {
     const opened: string[][] = [];
     const spied = teamsIntegration(async () => {
@@ -265,6 +283,32 @@ describe("a named chat", () => {
         expect(asked[1]).toHaveLength(1);
         expect(tally.counts["another-person"]).toBe(1);
         expect(entries.map(({ title }) => title)).toEqual(["approve it, please"]);
+    });
+
+    test("with to-me, what stands around a line holds no group message without a mention of him", async () => {
+        const setup = config(["Shop release"], { lines: "to-me" });
+        const first = await page(setup);
+        const said = (id: string, minute: number, text: string, mentions: string[] = []) => ({
+            id,
+            chat: RELEASE,
+            from: "8:orgid:eva",
+            text,
+            time: day(18, minute),
+            mentions,
+        });
+        store([], [said("10", 4, "ship it, please", [ME])]);
+        await page(setup, first.cursor);
+        const [line] = asked[1] ?? [];
+        expect(line?.before).toBeUndefined();
+        expect(line?.after).toContain("approve it, please");
+        expect(line?.after).not.toContain("deploy at two");
+        store([], [said("11", 20, "lunch is here")]);
+        const second = await page(setup, first.cursor);
+        store([], [said("12", 30, "sign it, please", [ME])]);
+        await page(setup, second.cursor);
+        const before = asked.at(-1)?.[0]?.before;
+        expect(before).toContain("approve it, please");
+        expect(before).not.toMatch(/deploy at two|lunch is here/);
     });
 
     test("goes on by the order of arrival, so a message with an old time is still read", async () => {

@@ -5,6 +5,7 @@
  * their prefix.
  */
 import { workIntakeRunCommand, workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
+import { repeatsWords } from "@genesiscz/utils/string";
 import { z } from "zod";
 import { ORIGIN_QUOTE_MAX, originSchema } from "../model/origin";
 import type { IntakeEntry } from "../store/decide";
@@ -262,7 +263,7 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
         }
     }
 
-    const { items, stopped } = await judged(found, ask.input);
+    const { items, stopped, answer } = await judged(found, ask.input);
     const entries: IntakeEntry[] = [];
 
     for (const { project, finding } of items) {
@@ -274,12 +275,12 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
     }
 
     if (stopped === null) {
-        return { kind: "page", entries, cursor: page.end, more: page.more, stopped };
+        return { kind: "page", entries, cursor: page.end, more: page.more, stopped, answer };
     }
 
     // The next run goes on at the first line that no model read. Nothing before it means: stay where this page began.
     const read = stopped.at === null ? page.end : (page.things[stopped.at - 1]?.after ?? null);
-    return { kind: "page", entries, cursor: read, more: false, stopped: stopped.why };
+    return { kind: "page", entries, cursor: read, more: false, stopped: stopped.why, answer };
 }
 
 /** A finding with the place of its thing in the page. */
@@ -293,8 +294,13 @@ interface Found<F> {
 type Filed<W extends string> = Sure<W> & { urgent?: boolean };
 
 /** An answer ends an item only when an answer is all that it needs; to "I will pay it" the bill is still open. */
-function byVerdict<W extends string>(maybe: Maybe<W>, { title, due, urgent, reply, waits }: JudgeVerdict): Filed<W> {
+function byVerdict<W extends string>(
+    maybe: Maybe<W>,
+    { title: given, due, urgent, reply, waits }: JudgeVerdict,
+    unquoted: readonly string[]
+): Filed<W> {
     const { id, formerly, said, watch, waiting } = maybe;
+    const title = given !== null && unquoted.some((words) => repeatsWords(given, words)) ? null : given;
 
     if (waits && waiting !== undefined) {
         return {
@@ -339,7 +345,11 @@ const lineOf = <W extends string>({ said: { place, at }, text = "", ...finding }
 async function judged<W extends string>(
     found: readonly Found<Sure<W> | Maybe<W>>[],
     { judge, giveUp = false, signal, tally }: PageInput
-): Promise<{ items: Found<Filed<W>>[]; stopped: { at: number | null; why: JudgeStopped } | null }> {
+): Promise<{
+    items: Found<Filed<W>>[];
+    stopped: { at: number | null; why: JudgeStopped } | null;
+    answer: Page["answer"];
+}> {
     const items: Found<Filed<W>>[] = [];
     const asked: Found<Sure<W> | Maybe<W>>[] = [];
 
@@ -358,7 +368,7 @@ async function judged<W extends string>(
     const inOrder = () => items.sort((a, b) => a.index - b.index);
 
     if (asked.length === 0 || typeof judge !== "function") {
-        return { items: inOrder(), stopped: null };
+        return { items: inOrder(), stopped: null, answer: null };
     }
 
     // One chat after the other, each in the order of its time: the copy on this Mac can hold them in another order.
@@ -370,7 +380,12 @@ async function judged<W extends string>(
         lines.map(({ finding }) => lineOf(finding)),
         signal
     );
-    const givenUp = !answer.ok && answer.stop === "unreadable" && giveUp;
+    const unreadable = !answer.ok && answer.stop === "unreadable";
+    const givenUp = unreadable && giveUp;
+    // The title of one line can repeat another one that the model saw with it.
+    const unquoted = lines.flatMap(({ finding }) =>
+        finding.kind === "maybe" && finding.unquoted ? [finding.text, finding.before ?? "", finding.after ?? ""] : []
+    );
     let at: number | null = null;
 
     for (const [nth, { finding, ...one }] of lines.entries()) {
@@ -382,14 +397,18 @@ async function judged<W extends string>(
         } else if (!answer.ok && !givenUp) {
             at = Math.min(at ?? one.index, one.index);
         } else if (verdict?.mine) {
-            items.push({ ...one, finding: byVerdict(finding, verdict) });
+            items.push({ ...one, finding: byVerdict(finding, verdict, unquoted) });
         } else {
             count(tally, verdict === undefined || verdict === null ? "not-judged" : "no-task", finding.id);
         }
     }
 
     // A sure item behind a line that waits is filed too. That line is read again, and the key of each item stops a double.
-    return { items: inOrder(), stopped: answer.ok || givenUp ? null : { at, why: answer } };
+    return {
+        items: inOrder(),
+        stopped: answer.ok || givenUp ? null : { at, why: answer },
+        answer: answer.ok ? "read" : unreadable ? "unreadable" : null,
+    };
 }
 
 /** What the store files for a finding; null when it has no words or its place does not fit, which is counted. */

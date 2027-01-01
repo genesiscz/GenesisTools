@@ -28,6 +28,8 @@ export interface WaitingAsk {
     from: Date;
     /** A mail waits only when Mail went on to receive mail for this long after it. */
     waitSeconds: number;
+    /** Senders whose mails make no wait: addresses and domains, lower case. */
+    never: readonly string[];
     limit: number;
 }
 
@@ -47,6 +49,15 @@ interface Row {
     url: string;
     sentAt: number;
     header: string | null;
+}
+
+/** Mails that one query of a long walk takes. */
+const BATCH = 500;
+
+/** A sender that the owner left out, by its address or by its domain. Both sides are lower case. */
+export function leftOut(address: string, never: readonly string[]): boolean {
+    const [, domain = ""] = address.split("@");
+    return never.some((one) => (one.includes("@") ? one === address : domain === one || domain.endsWith(`.${one}`)));
 }
 
 /** `messages.flags`: bits 1, 2 and 16 are the columns read, deleted and flagged; these two have no column. */
@@ -177,9 +188,8 @@ export function readWaitingMails(db: Database, ask: WaitingAsk): WaitingPage {
     }
 
     const own = [...ask.own];
-    const batch = db
-        .query<Row, (string | number)[]>(
-            `SELECT m.ROWID AS rowid, m.conversation_id AS conversation, s.subject AS subject, a.comment AS name,
+    const statement = db.query<Row, (string | number)[]>(
+        `SELECT m.ROWID AS rowid, m.conversation_id AS conversation, s.subject AS subject, a.comment AS name,
                     a.address AS address, mb.url AS url, m.date_sent AS sentAt, g.message_id_header AS header
              FROM messages m
              JOIN addresses a ON a.ROWID = m.sender
@@ -191,20 +201,33 @@ export function readWaitingMails(db: Database, ask: WaitingAsk): WaitingPage {
                AND m.mailbox NOT IN (${marks(boxes.thrownAway)}) AND LOWER(a.address) NOT IN (${marks(own)})
                AND EXISTS (SELECT 1 FROM recipients r JOIN addresses t ON t.ROWID = r.address
                            WHERE r.message = m.ROWID AND r.type = 0 AND LOWER(t.address) IN (${marks(own)}))
-             ORDER BY m.ROWID LIMIT ?`
-        )
-        .all(
-            ask.after ?? 0,
+             ORDER BY m.ROWID LIMIT ${BATCH}`
+    );
+    const candidates: Row[] = [];
+
+    // A sender that is left out takes no place of the page, so the walk goes on until the page is full.
+    for (let after = ask.after ?? 0; candidates.length <= ask.limit; ) {
+        const batch = statement.all(
+            after,
             end,
             Math.floor(ask.from.getTime() / 1000),
             ...real.params,
             ...boxes.thrownAway,
             ...own,
-            ...own,
-            ask.limit + 1
+            ...own
         );
-    const looked = batch.slice(0, ask.limit);
-    const more = batch.length > looked.length;
+        candidates.push(...batch.filter(({ address }) => !leftOut(address.toLowerCase(), ask.never)));
+        const last = batch.at(-1);
+
+        if (batch.length < BATCH || last === undefined) {
+            break;
+        }
+
+        after = last.rowid;
+    }
+
+    const looked = candidates.slice(0, ask.limit);
+    const more = candidates.length > looked.length;
     const mails: WaitingMail[] = [];
 
     for (const row of looked) {

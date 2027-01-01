@@ -135,7 +135,8 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
         },
     });
     // A preview says what a read does with the settings it was made with, so a later change takes it away.
-    const made = SafeJSON.stringify([row.enabled, row.project, row.scopes, row.settings]);
+    const reader = row.ai && { ...row.ai, today: 0 };
+    const made = SafeJSON.stringify([row.enabled, row.project, row.scopes, row.settings, reader]);
     const preview = look.variables === made ? look.data : undefined;
     /** A name that was just taken out stays in the list, so one wrong click is undone where it was made. */
     const [takenOut, setTakenOut] = useState<string[]>([]);
@@ -182,7 +183,8 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
                         </span>
                     )}
                 </div>
-                {names.length > LONG_LIST && (
+                {/* A field with text stays, also for a shorter list: its text still filters. */}
+                {(names.length > LONG_LIST || filter !== "") && (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                         <input
                             type="search"
@@ -248,7 +250,7 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
                         label={row.label}
                         ai={row.ai}
                         disabled={row.project === null || change.isPending}
-                        onChange={(ai) => change.mutate({ ai })}
+                        onChange={(ai) => change.mutateAsync({ ai })}
                     />
                 )}
                 {switchesOf(row).map(({ key, label, detail, checked, off }) => (
@@ -284,7 +286,10 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
                             />
                         </div>
                     ))}
-                {preview !== undefined && (named > 0 || names.length === 0) && <LookResult report={preview} />}
+                {/* With names to choose, "nobody named" says no more than the list; a source problem does. */}
+                {preview !== undefined && (named > 0 || names.length === 0 || !preview.nothingNamed) && (
+                    <LookResult report={preview} />
+                )}
                 <InlineError error={change.error ?? look.error} typed={false} />
             </div>
         </Setting>

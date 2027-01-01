@@ -1,8 +1,15 @@
 /** Where a model can read, over invented accounts: what is asked, and that nothing is sent when it may not be. */
 import { beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { resetAiProxyConfigStore } from "@app/ai-proxy/lib/config-store";
+import { resetAiProxyStorage } from "@app/ai-proxy/lib/storage";
 import { AiUseStopped } from "@genesiscz/utils/ai/consent/open";
 import { ModelAccessError } from "@genesiscz/utils/ai/core/model-access";
 import type { Evaluator } from "@genesiscz/utils/ai/evaluation/service";
+import { env } from "@genesiscz/utils/env";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { makeTempDir } from "@genesiscz/utils/paths";
 import { VaultKeyDeniedError } from "@genesiscz/utils/security/keyring/app-gate";
 import type { JudgeAsk } from "@genesiscz/utils/work/integrations/judge";
 import { NoObjectGeneratedError } from "ai";
@@ -46,6 +53,8 @@ let sent: unknown[];
 
 beforeEach(() => {
     sent = [];
+    // The time of a signal starts when it is made, so each test has its own.
+    ask.signal = AbortSignal.timeout(5000);
 });
 
 describe("an account of the owner", () => {
@@ -108,6 +117,29 @@ describe("an account of the owner", () => {
         // Only subscriptions are offered.
         expect(uses[0].use.offers.every(({ provider }) => provider.endsWith("-sub"))).toBe(true);
         expect(sent[0]).toMatchObject({ model: "bound", usageTag: "tag", app: "work-intake" });
+    });
+
+    test("a named account's read carries the tag of its integration, with a run of its own", async () => {
+        const named = { by: "account", account: "work" } as const;
+        await reader().ask(named, ask);
+        await reader().ask(named, ask);
+        const tag = {
+            use: "read-teams",
+            about: "It finds your tasks, and files them in triage. This read has 2 rows.",
+        };
+        expect(sent).toMatchObject([{ usageTag: tag }, { usageTag: tag }]);
+        const runs = (sent as { usageTag: { run: string } }[]).map(({ usageTag }) => usageTag.run);
+        expect(new Set(runs).size).toBe(2);
+    });
+
+    test("a wait that follows a request says that it went out", async () => {
+        const limit = async () => {
+            throw new AiUseStopped("limit", "Each account is at its limit.");
+        };
+        expect(await reader({ call: limit }).ask({ by: "account" }, ask)).toMatchObject({ stop: "waits", sent: true });
+        const before = await reader({ use: limit }).ask({ by: "account" }, ask);
+        expect(before).toMatchObject({ stop: "waits" });
+        expect(before).not.toHaveProperty("sent");
     });
 
     test("no yes is a wait and sends nothing", async () => {
@@ -199,6 +231,39 @@ describe("the ai-proxy", () => {
         expect(sent).toHaveLength(1);
         expect(await reader().ask({ ...metered, paid: true }, ask)).toEqual({ ok: true, reply });
         expect((await reader().options()).map(({ costs }) => costs)).toEqual(["plan", "money"]);
+    });
+
+    test("the route comes from the config as it is now, so an account that costs money by now is seen", async () => {
+        const home = makeTempDir("work-reader-proxy");
+        const dir = join(home, ".genesis-tools", "ai-proxy");
+        mkdirSync(dir, { recursive: true });
+        const pays = (provider: string) =>
+            writeFileSync(
+                join(dir, "config.json"),
+                SafeJSON.stringify({ accounts: [{ name: "work", provider, providerSlug: "grok", enabled: true }] })
+            );
+        const previous = env.get("GENESIS_TOOLS_HOME");
+        env.testing.set("GENESIS_TOOLS_HOME", home);
+        resetAiProxyStorage();
+        resetAiProxyConfigStore();
+
+        try {
+            const live = proxyReader();
+            const choice = { by: "proxy", model: "work/grok/grok-4.5" } as const;
+            pays("grok-subscription");
+            expect(await live.problem(choice)).toBeNull();
+            pays("xai-api-key");
+            expect(await live.problem(choice)).toContain("costs money");
+        } finally {
+            if (previous === undefined) {
+                env.testing.unset("GENESIS_TOOLS_HOME");
+            } else {
+                env.testing.set("GENESIS_TOOLS_HOME", previous);
+            }
+
+            resetAiProxyStorage();
+            resetAiProxyConfigStore();
+        }
     });
 
     test("an account whose provider nobody knows costs money until he says so", () => {

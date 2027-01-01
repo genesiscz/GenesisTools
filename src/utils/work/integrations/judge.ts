@@ -52,8 +52,8 @@ export interface JudgeVerdict {
 }
 
 /**
- * Why no model answered. waits: nothing was sent, and a person or a clock ends the wait. failed: the call broke, so the
- * same lines are asked again. unreadable: the model answered these lines with something else.
+ * Why no model answered. waits: a person or a clock ends the wait; nothing was sent, unless `sent` says that a request
+ * went out before the wait began. failed: the call broke, so the same lines are asked again. unreadable: the model answered these lines with something else.
  */
 export type JudgeStop = "waits" | "failed" | "unreadable";
 export interface JudgeStopped {
@@ -63,6 +63,8 @@ export interface JudgeStopped {
     fix: Fix | null;
     /** A window asked a person and got no yes. A run by itself opens it again after a day, not with every read. */
     asked?: true;
+    /** A request went out, so this call counts in the limit of the day. */
+    sent?: true;
 }
 
 /** A reader that reads. */
@@ -195,7 +197,7 @@ export function judgeWith(ask: {
             return { ok: true, verdicts: verdictsOf(answer.reply, lines.length) };
         }
 
-        if (answer.stop === "waits") {
+        if (answer.stop === "waits" && !answer.sent) {
             budget.giveBack();
         }
 

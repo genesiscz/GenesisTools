@@ -54,7 +54,7 @@ export function teamsIntegration(
             cursor: z.strictObject({ row: z.number().int().nonnegative() }),
             ai: { by: "account", does: "finds your tasks in the chats that you named", task: CHAT_TASK },
             refresh,
-            async read({ cursor, from, named, limit, model }) {
+            async read({ settings, cursor, from, named, limit, model }) {
                 const teams = await open();
 
                 if (teams === null) {
@@ -67,7 +67,8 @@ export function teamsIntegration(
                 }
 
                 try {
-                    return chatPage(teams, { cursor, from, named, limit, personal: false, model });
+                    const toMeOnly = settings.lines === "to-me";
+                    return chatPage(teams, { cursor, from, named, limit, personal: false, model, toMeOnly });
                 } finally {
                     teams.close();
                 }

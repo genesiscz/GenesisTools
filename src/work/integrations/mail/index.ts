@@ -13,6 +13,7 @@ import { MacDatabaseError } from "@genesiscz/utils/macos/MacDatabase";
 import { type IncomingMail, mailGist } from "@genesiscz/utils/macos/mail/incoming";
 import { forwardWords, type SentMail } from "@genesiscz/utils/macos/mail/sent";
 import type { WaitingMail } from "@genesiscz/utils/macos/mail/waiting";
+import { boundedCommand } from "@genesiscz/utils/process/bounded-command";
 import { runningNames } from "@genesiscz/utils/process/processes";
 import { clipOneLine } from "@genesiscz/utils/string";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
@@ -22,6 +23,8 @@ import { aliasesSchema, mailKind, messageAddress } from "../../triggers/mail";
 import { type MailReader, openMail, ownerAddresses } from "../../triggers/mail/reader";
 
 const DAY = 86_400;
+/** `open` hands the start to macOS and ends, so a longer wait means that it hangs. */
+const START_LIMIT_MS = 10_000;
 
 const settingsSchema = z.strictObject({
     me: aliasesSchema,
@@ -211,14 +214,23 @@ function bySent({ mail, url, text, waitId }: Raw & { by: "sent" }): Finding<"ans
 
 export interface MailApp {
     runs(): boolean;
-    /** Behind the other windows. */
-    start(): Promise<void>;
+    /** Behind the other windows. It throws when Mail did not start. */
+    start(signal: AbortSignal): Promise<void>;
 }
 
 const mailApp: MailApp = {
     runs: () => runningNames(["Mail"]).size > 0,
-    async start() {
-        await Bun.spawn(["open", "-g", "-j", "-b", "com.apple.mail"], { stdout: "ignore", stderr: "ignore" }).exited;
+    async start(signal) {
+        const { status, stderr, error } = await boundedCommand({
+            command: ["open", "-g", "-j", "-b", "com.apple.mail"],
+            timeoutMs: START_LIMIT_MS,
+            signal,
+        });
+
+        if (error !== undefined || status !== 0) {
+            const why = error?.message ?? (stderr.trim() || `open ended with ${status}`);
+            throw new Error(`Mail did not start: ${why}`);
+        }
     },
 };
 
@@ -244,13 +256,13 @@ export function mailIntegration(
             scopes: "named",
             ai: { by: "account", does: "finds the mails that need you, from a part of their text", task: TASK },
             cursor: z.strictObject({ row: z.number().int().nonnegative() }),
-            async refresh(_signal, { startMail }) {
+            async refresh(signal, { startMail }) {
                 if (app.runs()) {
                     return;
                 }
 
                 if (startMail) {
-                    await app.start();
+                    await app.start(signal);
                     throw new Error("Mail was closed and starts now, so its new mail comes with the next read.");
                 }
 
@@ -265,6 +277,7 @@ export function mailIntegration(
                     const accounts = await mail.accounts();
                     const own = await ownerAddresses(mail, me);
                     const after = cursor?.row ?? null;
+                    const unwanted = never.map((one) => one.toLowerCase());
                     const namedIds = new Set(
                         [...accounts].filter(([, address]) => named.has(address)).map(([id]) => id)
                     );
@@ -300,6 +313,7 @@ export function mailIntegration(
                             after,
                             from,
                             waitSeconds: days * DAY,
+                            never: unwanted,
                             limit,
                         });
                         const things = mails.map((one) =>
@@ -323,7 +337,7 @@ export function mailIntegration(
                         got: source.incoming({
                             own,
                             accounts: namedIds,
-                            never: never.map((one) => one.toLowerCase()),
+                            never: unwanted,
                             outcomes,
                             after,
                             ...(until !== undefined ? { until } : {}),

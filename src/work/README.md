@@ -576,8 +576,9 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   reported as such, and the next run asks again.
 - **Your own chats** (`imessage` for iMessage and SMS, `telegram`) file what Teams files: what somebody asks you and what
   you promise. They are personal, so they differ from Teams in three ways. **Only the chats that you name are opened**, and
-  only while a model reads: a dry run counts the lines, and with no model the lines wait. No words of a message stand in an
-  item, so the item has the title of the model, the chat and the sender. Nothing is written to a chat, and an item has no
+  only while a model reads: a dry run counts the lines, and with no model the lines wait. An item holds no quote of a
+  message: it has the chat, the sender and a title that the model writes in words of its own. A title that repeats the
+  message is not taken, and the name of the chat stands there. The title still says what the message is about. Nothing is written to a chat, and an item has no
   link, because it takes a web address only. `tools work intake-run --integration imessage --dry-run` names the chats of the
   last 60 days; a second chat with the same name gets a different end.
   - `imessage` reads the Messages database of this Mac, read-only, and needs Full Disk Access for GenesisTools.app. A chat

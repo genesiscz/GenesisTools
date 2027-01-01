@@ -133,6 +133,8 @@ export interface Maybe<W extends string> extends Fact {
     after?: string;
     /** The title when the reader writes none (Jev). Absent: the words themselves. */
     title?: string;
+    /** No quote of it may stand in the item, so `title` also stands for a title of the reader that repeats its words. */
+    unquoted?: true;
     /** Armed when the model says that it is a task. An answer that is all it needs ends it; else the event only tells. */
     watch?: Watch<W>;
     /**
@@ -229,6 +231,8 @@ export interface Page {
     more: boolean;
     /** The model did not answer: the cursor stands before the first line that it did not read. */
     stopped: JudgeStopped | null;
+    /** What the model said to this page: an answer that reads, one that does not, or none (not asked, or no answer). */
+    answer: "read" | "unreadable" | null;
 }
 
 /** What one run has seen, over all its pages: each thing, and each reason for a fact, counts once. */

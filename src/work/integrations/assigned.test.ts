@@ -18,7 +18,7 @@ import { ghRunner } from "../triggers/github-pr";
 import { azureDevopsIntegration } from "./azure-devops";
 import { githubIntegration } from "./github";
 import { gitlabIntegration } from "./gitlab";
-import { mailIntegration } from "./mail";
+import { type MailApp, mailIntegration } from "./mail";
 
 type GhSpawn = { env?: Record<string, string | undefined> };
 
@@ -655,7 +655,7 @@ describe("mail", () => {
         let opened: number[][];
         let shown: JudgeLine[];
 
-        function box(mails: IncomingMail[], app = { runs: () => true, start: async () => {} }) {
+        function box(mails: IncomingMail[], app: MailApp = { runs: () => true, start: async () => {} }) {
             asks = [];
             opened = [];
             return mailIntegration(
@@ -734,12 +734,19 @@ describe("mail", () => {
 
         test("a closed Mail is said, or started behind the other windows when he wants that", async () => {
             let started = 0;
-            const app = { runs: () => false, start: async () => void started++ };
-            const refresh = (settings: object) => box([], app).reads?.refresh?.(AbortSignal.timeout(1000), settings);
+            let given: AbortSignal | undefined;
+            const start = async (signal: AbortSignal) => {
+                given = signal;
+                started++;
+            };
+            const signal = AbortSignal.timeout(1000);
+            const refresh = (settings: object) =>
+                box([], { runs: () => false, start }).reads?.refresh?.(signal, settings);
             await expect(refresh({})).rejects.toThrow("Mail is closed");
             expect(started).toBe(0);
             await expect(refresh({ startMail: true })).rejects.toThrow("starts now");
             expect(started).toBe(1);
+            expect(given).toBe(signal);
         });
     });
 });

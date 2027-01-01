@@ -1,7 +1,7 @@
 /**
  * Personal Telegram: what somebody asks the owner in a chat that he named, and what he promises there. It reads the local
  * history of `tools telegram` and brings only the named chats up to date, and only for a run in which a model reads.
- * Personal: no words of a message stand in an item. Nothing is sent, and there is no link to a chat, because an item takes
+ * Personal: no quote of a message stands in an item. Nothing is sent, and there is no link to a chat, because an item takes
  * a web address only.
  */
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -10,7 +10,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Blocked, Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
-import { CHAT_TASK, type ChatReader, chatFindings, chatPage } from "../chats";
+import { type ChatReader, chatFindings, chatPage, PRIVATE_CHAT_TASK } from "../chats";
 
 const SIGN_IN = toolCommand("telegram", "login");
 /** A run reads several pages, and one sync of a chat serves them all. */
@@ -95,7 +95,11 @@ export function telegramIntegration(deps: Partial<TelegramDeps> = {}): Integrati
             scopes: "named",
             // The row, and the message that stood there: a restored history gives rows to others.
             cursor: z.strictObject({ row: z.number().int().nonnegative(), mark: z.string().optional() }),
-            ai: { by: "account", does: "finds your tasks in the chats that you named", task: CHAT_TASK },
+            ai: {
+                by: "account",
+                does: "reads the chats that you named, writes a title for each task in words of its own",
+                task: PRIVATE_CHAT_TASK,
+            },
             async read({ cursor, from, named, limit, model }) {
                 if (!(await signedIn())) {
                     return signedOut;
