@@ -136,6 +136,11 @@ struct TimelineContent: Equatable {
 
 /// Words for the ids of the service.
 enum ClipsWords {
+    /// A title for more than one line: "100 000 Kč" stays one piece, so that no line ends inside a number or before its unit.
+    static func title(_ words: String) -> String {
+        words.replacingOccurrences(of: #"(?<=\d) (?=\d{3}(?!\d)|(?:Kč|Eur|EUR|€|%)(?!\w))"#, with: "\u{00A0}", options: .regularExpression)
+    }
+
     /// "head-center" as "Head center", for an effect whose title is not known yet.
     static func effect(_ id: String) -> String {
         let words = id.replacingOccurrences(of: "-", with: " ")

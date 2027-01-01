@@ -238,7 +238,7 @@ struct WeekBoard: View {
                 }
                 .frame(width: size.width, height: size.height)
                 .background { if isPicked { RoundedRectangle(cornerRadius: ClipsMeasure.cardCorner + 5, style: .continuous).inset(by: -5).strokeBorder(skin(.text), lineWidth: 3) } }
-                if isLarge { Text(verbatim: card.title).font(ClipsFont.name(13)).foregroundStyle(skin(.text)).lineLimit(2).multilineTextAlignment(.leading).frame(width: size.width, alignment: .leading).opacity(isAway ? 0.4 : 1) }
+                if isLarge { Text(verbatim: ClipsWords.title(card.title)).font(ClipsFont.name(13)).foregroundStyle(skin(.text)).lineLimit(2).multilineTextAlignment(.leading).frame(width: size.width, alignment: .leading).opacity(isAway ? 0.4 : 1) }
             }
             .overlay(alignment: .bottom) { if !isAway, !isLarge { Text(verbatim: card.title).font(ClipsFont.label(11)).foregroundStyle(skin(.second)).lineLimit(1).frame(width: 78).offset(y: 18) } }
             .contentShape(Rectangle())
