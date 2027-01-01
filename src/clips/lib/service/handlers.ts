@@ -392,8 +392,11 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
             by,
         });
     };
+    const prepareClip = ({ id, title }: Clip, by: Actor) => {
+        runs.start({ source: sourceOfClip(id), count: 1 }, by, title);
+    };
     registerClipRunners({
-        ...{ jobs, changed, deps, clipOf, checkPlans },
+        ...{ jobs, changed, deps, clipOf, checkPlans, prepareClip },
         putIn: ({ method, params, by }, signal) => table.call(method, params, { signal, by: () => by }),
     });
     const handlers: RpcHandlers<typeof clipsApi, HandlerContext> = {
@@ -882,13 +885,11 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
                 ),
         }),
         ...clipAreaHandlers({
-            ...{ jobs, clipOf: anyClipOf, changed, deps },
-            prepareClip: ({ id, title }, by) => runs.start({ source: sourceOfClip(id), count: 1 }, by, title),
+            ...{ jobs, clipOf: anyClipOf, changed, deps, prepareClip },
         }),
         ...browseHandlers({
-            ...{ jobs, changed, deps, sources: new BrowseSources(deps.browse) },
+            ...{ jobs, changed, deps, prepareClip, sources: new BrowseSources(deps.browse) },
             clock: { ...deps.clock, mac: mac.read, start: async () => true, views: async () => undefined },
-            prepareClip: ({ id, title }, by) => runs.start({ source: sourceOfClip(id), count: 1 }, by, title),
         }),
         ...jobHandlers({ jobs, changed, forgetMac: mac.forget }),
         "job.list": () => ({ jobs: jobs.list() }),

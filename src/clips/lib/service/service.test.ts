@@ -254,6 +254,17 @@ describe("the clips service on its socket", () => {
         const cut = await call("clip.cut", { vodId: "twitch-1000001", candidateId: "twitch-1000001-1" });
         expect((await settled(cut.job.id)).result?.clipId).toBe(clip.id);
         expect((await call("clip.get", { clipId: clip.id })).transcript).toBe(true);
+        expect((await call("prepare.status", {})).runs).toEqual([]);
+
+        // A bare cut is prepared by itself, as a clip from Browse is.
+        const scanned = factsPathFor(movie);
+        renameSync(scanned, `${scanned}.away`);
+        const unprepared = await call("clip.cut", { vodId: "twitch-1000001", candidateId: "twitch-1000001-1" });
+        expect((await settled(unprepared.job.id)).state).toBe("done");
+        const [run] = (await call("prepare.status", {})).runs;
+        expect(run.source).toBe(`clip:${clip.id}`);
+        await settled(run.id);
+        renameSync(`${scanned}.away`, scanned);
         const range = addRangeCandidate("twitch-1000001", 200, 230);
         expect(locateCandidate(range.id).candidate.fromSec).toBe(200);
         const proposed = await call("clip.propose", { clipId: clip.id });
