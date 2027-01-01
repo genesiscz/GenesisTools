@@ -45,7 +45,7 @@ manager (the same as `tools say config`). Outside a terminal it exits 1 with `[s
 | `--provider <name>` | `macos`, `xai`, `openai`, `elevenlabs` or `zyphra`. Default: the profile, else `macos`. `--help` and the config pick lists show only the first three |
 | `--account <id\|name>` | The AI account whose key speaks. Picks the provider when `--provider` is not given |
 | `--model <id>` | OpenAI only. Accepted, stored, part of the cache key and logged, but synthesis ignores it today: OpenAI always speaks with `tts-1` |
-| `--language <bcp47>` | xAI only. Default `auto` |
+| `--language <bcp47>` | xAI, and ZONOS3-Small, which spells out numbers only for English. Default `auto` |
 | `--format <codec>` | `mp3` or `wav`, for a cloud provider |
 | `--app <name>` | The profile to load, and the target of `--save` |
 | `--save` | Persist the flags typed on this run to the `--app` profile |
@@ -165,7 +165,7 @@ profiles: use `global.mute` for one switch that silences everything.
 Some fields matter only to some providers. Storing them on a profile that does not use them is harmless:
 
 - `model`: OpenAI only. xAI and macOS ignore it, and synthesis ignores it today (OpenAI uses `tts-1`).
-- `language`: xAI only (a BCP-47 hint, default `auto`).
+- `language`: a BCP-47 hint, default `auto`. xAI takes it. ZONOS3-Small uses it only to spell out English numbers.
 - `format`: a cloud provider only. macOS always writes AIFF.
 
 ### Providers, keys and fallback
@@ -231,7 +231,8 @@ tools say voice service zyphra --on                  # the same for ZONOS3-Small
   and takes a place of your plan, and each sentence is paid. `voice forget` deletes it there for good.
 - **ZONOS3-Small** is the larger model of the maker of ZONOS3-Mini. Its program needs a graphics card of 80 GB, so nothing
   of it runs here: the recording goes to zyphra.com in the same way, and each sentence is paid there. A voice that
-  ZONOS3-Mini learned does not work with it, so the recording is learned once more.
+  ZONOS3-Mini learned does not work with it, so the recording is learned once more. Its documents say that it reads a
+  cue in square brackets, so the cues below reach it as such tags. Nobody has heard the result yet.
 - The program that learns and speaks is built once on the Mac that uses it: `scripts/native/zonos3-build.sh`.
 
 ### Cues in the text
@@ -252,6 +253,8 @@ tools say "[excited] It worked! [pause 0.8s] [whisper] Do not tell anybody. [nor
 - `*word*` stresses a word, for the services that can do that.
 - What a voice cannot do is left out, and the command says so when it writes a file. A word in brackets that is no cue is
   read aloud.
+- ZONOS3-Small gets the cues as its own tags. It has no stress, no `[tight]`, no pause under 0.35 s, and a pause is
+  usually shorter than the number says.
 - A learned voice of this Mac needs one small file (205 KB) for the cues. It is loaded by itself at the first one.
 
 ### Text overrides

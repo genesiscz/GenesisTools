@@ -34,6 +34,7 @@ const SPEAK = "POST /audio/speech";
 interface Asked {
     line: string;
     body?: RequestInit["body"];
+    signal?: RequestInit["signal"];
 }
 
 let asked: Asked[] = [];
@@ -64,7 +65,7 @@ const site: Pick<ZyphraClient, "fetch" | "isConfigured"> = {
     isConfigured: async () => true,
     fetch: async (path, init) => {
         const line = `${init?.method ?? "GET"} ${path}`;
-        asked.push({ line, body: init?.body });
+        asked.push({ line, body: init?.body, signal: init?.signal });
         const answer = answers[line];
 
         if (!answer) {
@@ -214,6 +215,15 @@ describe("speaking with ZONOS3-Small", () => {
         });
         await speaker.synthesize("Hi", { language: "en" });
         expect(sent()).toMatchObject({ text_norm: "en_us" });
+    });
+
+    test("every request has a deadline, and one whose time ran out is not sent again", async () => {
+        answers[SPEAK] = () => {
+            throw new DOMException("The operation timed out.", "TimeoutError");
+        };
+        await expect(speaker.synthesize("Ahoj")).rejects.toThrow("timed out");
+        expect(lines()).toEqual([SPEAK]);
+        expect(asked[0]?.signal).toBeInstanceOf(AbortSignal);
     });
 
     test.each([

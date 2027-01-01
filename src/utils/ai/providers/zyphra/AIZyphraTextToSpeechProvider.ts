@@ -1,3 +1,4 @@
+import type { MarkedCues } from "@genesiscz/utils/ai/cues/types";
 import type { AITask, AITextToSpeechProvider, TTSOptions, TTSResult, TTSVoice } from "@genesiscz/utils/ai/types";
 import { rateLimitAwareDelay, retry } from "@genesiscz/utils/async";
 import type { AIProviderType } from "@genesiscz/utils/config/ai.types";
@@ -6,10 +7,14 @@ import { APICallError } from "ai";
 import { z } from "zod";
 import { shouldRetrySynthesize, speechRefused } from "../synthesize-retry";
 import { logRefusal } from "../voice-service";
+import { ZYPHRA_CUES } from "./cues";
 import { ZONOS3_SMALL_MODEL, ZYPHRA_PROVIDER_ID, ZyphraClient } from "./ZyphraClient";
 
 const SITE = "zyphra.com";
 const SYNTHESIZE_RETRY_DELAY = rateLimitAwareDelay();
+/** One request speaks a whole text, so it gets minutes. */
+const SPEECH_TIMEOUT_MS = 300_000;
+const LIST_TIMEOUT_MS = 30_000;
 
 const clonedSchema = z.array(z.object({ voice_id: z.string(), name: z.string() }));
 const defaultSchema = z.array(
@@ -56,13 +61,22 @@ function refusalSentence(status: number, said: string): string {
     return `${SITE} did not speak this sentence (${status}).`;
 }
 
-/** A refusal repeats itself, and each repeat can count against a limit. */
-const shouldRetry = (error: unknown): boolean =>
-    APICallError.isInstance(error) ? (error.statusCode ?? 0) >= 500 : shouldRetrySynthesize(error);
+/**
+ * A refusal repeats itself, and each repeat can count against a limit. A request whose time ran out may be paid already,
+ * so it is not sent again.
+ */
+function shouldRetry(error: unknown): boolean {
+    if (APICallError.isInstance(error)) {
+        return (error.statusCode ?? 0) >= 500;
+    }
+
+    return !(error instanceof Error && error.name === "TimeoutError") && shouldRetrySynthesize(error);
+}
 
 /** Speaks with ZONOS3-Small at Zyphra. It answers WAV, whatever format was asked. */
 export class AIZyphraTextToSpeechProvider implements AITextToSpeechProvider {
     readonly type: AIProviderType = "zyphra";
+    readonly cues: MarkedCues = ZYPHRA_CUES;
     private readonly site: Pick<ZyphraClient, "fetch" | "isConfigured">;
     private readonly modelId: string;
 
@@ -104,7 +118,7 @@ export class AIZyphraTextToSpeechProvider implements AITextToSpeechProvider {
     }
 
     private async list(path: string): Promise<unknown> {
-        const response = await this.site.fetch(path);
+        const response = await this.site.fetch(path, { signal: AbortSignal.timeout(LIST_TIMEOUT_MS) });
 
         if (!response.ok) {
             await logRefusal(response, ZYPHRA_PROVIDER_ID, "the voices were not listed");
@@ -118,6 +132,7 @@ export class AIZyphraTextToSpeechProvider implements AITextToSpeechProvider {
         const response = await this.site.fetch("/audio/speech", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(SPEECH_TIMEOUT_MS),
             body: SafeJSON.stringify({
                 model: this.modelId,
                 input: text,
