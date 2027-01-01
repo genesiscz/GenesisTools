@@ -177,8 +177,11 @@ final class WorkAssistTests: XCTestCase {
             XCTAssertEqual(source.marks, [nil], "with no time the store takes the moment of the click")
             let notice = try XCTUnwrap(screen.noticeStack.notices.last { $0.actions.contains { $0.label == "Undo" } })
             XCTAssertTrue(notice.text.contains("Ada"), notice.text)
-            notice.actions.first { $0.label == "Undo" }?.perform(notice.id)
-            for _ in 0..<50 where source.marks.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+            let undo = try XCTUnwrap(notice.actions.first { $0.label == "Undo" })
+            screen.noticeStack.press(undo, of: notice.id)
+            XCTAssertEqual(screen.noticeStack.waiting.count, 1, "it says that it undoes")
+            for _ in 0..<50 where !screen.noticeStack.waiting.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(screen.noticeStack.notices.map(\.text), ["Put the reminder note back"], "the result took its place")
             XCTAssertEqual(source.marks, [nil, back])
             XCTAssertEqual(source.expected, [nil, "2027-01-01T09:00:00Z"], "a newer note is not written over")
         }
