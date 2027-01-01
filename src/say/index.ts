@@ -118,7 +118,10 @@ const program = new Command()
         parseVariadic,
         [] as string[]
     )
-    .option("--no-fallback", "Disable automatic fallback to macos TTS when a cloud provider fails")
+    .option(
+        "--no-fallback",
+        "Disable automatic fallback to macos TTS when a cloud provider fails (a file of --output never gets another voice)"
+    )
     .option(
         "--logs",
         `Show the last 100 calls (who called, from where, what happened). Same as \`${toolCommand("say logs")}\`.`
@@ -294,13 +297,15 @@ const program = new Command()
 
         const stream = opts.stream === true ? true : opts.noStream === true ? false : undefined;
         const doneStatus = opts.output ? "written" : "spoken";
+        // A message is better heard with any voice than not at all. A file is used later, by who asked for this voice.
+        const mayFallBack = opts.fallback !== false && !opts.output;
         let exitCode = 0;
 
         await withCallLog(request, async (setOutcome) => {
             const speakingAccount = account !== null && account.provider === provider ? account : null;
             const credential = speakingAccount
-                ? await checkSayAccountCredential({ account: speakingAccount, fallback: opts.fallback !== false })
-                : await checkSayCredential({ provider, fallback: opts.fallback !== false });
+                ? await checkSayAccountCredential({ account: speakingAccount, fallback: mayFallBack })
+                : await checkSayCredential({ provider, fallback: mayFallBack });
             const { apiKey, accountId } = credential.kind === "ok" ? credential : {};
 
             if (credential.kind === "fail") {
@@ -353,7 +358,7 @@ const program = new Command()
                 }
 
                 // Cloud TTS is transient; macos is always available — drop provider-specific voice/model in the retry.
-                if (provider === "macos" || opts.fallback === false) {
+                if (provider === "macos" || !mayFallBack) {
                     setOutcome(
                         failedSayOutcome({ provider, voice: effectiveForRun.voice, fallbackFrom, error: message })
                     );

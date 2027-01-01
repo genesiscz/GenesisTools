@@ -55,7 +55,7 @@ manager (the same as `tools say config`). Outside a terminal it exits 1 with `[s
 | `--output <path>` | Write the audio to a file, do not play it. Blocks. Ignores mute |
 | `--wait` | Block until playback ends, in this process |
 | `--stream`, `--no-stream` | Force the streaming path, or the REST path. `--output` always buffers |
-| `--no-fallback` | Fail instead of falling back to macOS when a cloud provider fails |
+| `--no-fallback` | Fail instead of falling back to macOS when a cloud provider fails. A file (`--output`) never gets another voice: the command fails |
 | `--logs`, `--stats` | The same as `tools say logs` (last 100 calls) and `tools say stats` |
 | `-v, --verbose` | Verbose logging |
 | `--readme` | Print this README |
