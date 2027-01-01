@@ -1,135 +1,165 @@
 import GenesisKit
 import SwiftUI
 
-/// The Tools section: what the tools of GenesisTools spent through AI accounts, one row per tool, kind of work and
-/// account, then each run with the sentence the person read before it. Read from `tools ai usage calls --json`.
-struct UsageCallsSelection: Equatable {
-    let rows: [UsageCallsRow]
-    let runs: [UsageCallsRun]
-    let total: UsageCallsSum
-    /// A tool in view has as many runs as one read takes, so older ones may be missing.
-    let isCut: Bool
-
-    init(_ data: UsageCallsData, tool: String?, account: String?) {
-        rows = data.rows.filter { (tool == nil || $0.tool == tool) && (account == nil || $0.accountId == account) }
-        runs = data.runs.filter { run in
-            (tool == nil || run.tool == tool) && (account.map(run.accountIds.contains) ?? true)
-        }
-        isCut = Dictionary(grouping: data.runs, by: \.tool).contains { name, ofTool in
-            (tool == nil || name == tool) && ofTool.count >= UsageDoor.callsRunsPerTool
-        }
-        total = UsageCallsSum(calls: rows.reduce(0) { $0 + $1.calls }, tokens: rows.reduce(0) { $0 + $1.tokens },
-                              costUsd: rows.reduce(0) { $0 + $1.costUsd }, unpriced: rows.reduce(0) { $0 + $1.unpriced },
-                              estimated: rows.reduce(0) { $0 + $1.estimated })
-    }
-
-    /// A subscription's cost is the list price of tokens the plan already covers; only a metered account is paid,
-    /// and a price that its provider did not name is "about" that much.
-    static func cost(_ usd: Double, costs: String, calls: Int, unpriced: Int, estimated: Int = 0) -> String {
-        if calls > 0, unpriced >= calls { return "no price known" }
-        let amount = UsageFormat.usd(usd)
-        var text: String
-        switch costs {
-        case "plan": text = "in your plan, \(amount) at list price"
-        case "money": text = estimated > 0 ? "about \(amount)" : amount
-        default: text = "\(amount) at list price"
-        }
-        if unpriced > 0 { text += ", \(Plural.count(unpriced, "call")) unpriced" }
-        return text
-    }
-
-    /// The total keeps paid money apart from list prices, so no sum says a plan was billed.
-    var totalCost: String {
-        let kinds = Dictionary(grouping: rows, by: \.costs)
-        let parts = ["money", "plan", "unknown"].compactMap { kind -> String? in
-            guard let group = kinds[kind] else { return nil }
-            return Self.cost(group.reduce(0) { $0 + $1.costUsd }, costs: kind, calls: group.reduce(0) { $0 + $1.calls },
-                             unpriced: group.reduce(0) { $0 + $1.unpriced }, estimated: group.reduce(0) { $0 + $1.estimated })
-        }
-        return parts.joined(separator: " + ")
-    }
-}
-
+/// The AI runs section: every AI run that worked for the owner. Read from `tools work ai-usage --json`.
 struct UsageCallsSection: View {
     @ObservedObject var usage: HubUsageModel
+    var openItem: (String) -> Void = { _ in }
 
-    static let emptyText = "No tool used an AI account in this time."
-    static let sessionsWarning = "sessions-under-spend"
+    static let emptyText = "No AI run in this time."
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 18) {
             if let error = usage.errors[.calls] {
-                FailureInline(message: error, outcome: "The usage of the tools could not be read", action: "Read the usage of the tools",
+                FailureInline(message: error, outcome: "The AI runs could not be read", action: "Read the AI runs",
                               area: "hub", identifier: "usage.calls.failure") { usage.reload() }
             }
-            if let envelope = usage.calls {
-                content(envelope)
+            if let data = usage.runs.data {
+                content(data)
             } else if usage.errors[.calls] == nil {
-                UsageEmpty(loading: true, symbol: "wrench.and.screwdriver", text: Self.emptyText)
+                UsageEmpty(loading: true, symbol: "list.bullet.rectangle", text: Self.emptyText)
             }
         }
     }
 
     @ViewBuilder
-    private func content(_ envelope: UsageEnvelope<UsageCallsData>) -> some View {
-        let selection = UsageCallsSelection(envelope.data, tool: usage.callsTool, account: usage.callsAccount)
-        filters(envelope.data, selection: selection)
-        if selection.rows.isEmpty {
-            UsageEmpty(loading: usage.loading.contains(.calls), symbol: "wrench.and.screwdriver", text: Self.emptyText,
-                       detail: envelope.data.rows.isEmpty ? nil : "Other tools or accounts did. Take the filter away to see them.")
-        } else {
-            table(selection.rows)
-            if !selection.runs.isEmpty || selection.isCut {
-                let older = selection.isCut ? ". Only the newest \(UsageDoor.callsRunsPerTool) of each tool are read; a shorter time shows all of them." : ""
-                UsageSectionTitle(text: "Runs", detail: Plural.count(selection.runs.count, "run") + older)
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    ForEach(selection.runs) { run in runLine(run) }
-                }
+    private func content(_ data: AiUsageData) -> some View {
+        AiRunsPauses(usage: usage, data: data)
+        AiRunsFilters(usage: usage)
+        if let summary = usage.runs.summary {
+            if data.cells.isEmpty {
+                UsageEmpty(loading: usage.loading.contains(.calls), symbol: "list.bullet.rectangle", text: Self.emptyText)
+            } else {
+                AiRunsFigures(totals: summary.totals, windowLabel: data.window.label,
+                              outcomeFiltered: usage.runs.filter.outcome != nil)
+                AiRunsChartBlock(usage: usage, data: data, chart: summary.chart)
+                AiRunsRanks(usage: usage, summary: summary)
+                AiRunsLog(usage: usage, openItem: openItem)
             }
         }
-        if envelope.warnings.contains(where: { $0.code == Self.sessionsWarning }) {
-            HStack(spacing: 8) {
-                ForEach(envelope.warnings.filter { $0.code == Self.sessionsWarning }) { warning in
-                    Text(verbatim: warning.message)
-                        .font(.system(size: 11)).foregroundColor(ReviewPalette.dim)
-                        .fixedSize(horizontal: false, vertical: true)
+        if !data.notes.isEmpty {
+            UsageFootnote(lines: data.notes)
+        }
+    }
+}
+
+/// The integrations that stand still, and the ones a run reads now.
+private struct AiRunsPauses: View {
+    @ObservedObject var usage: HubUsageModel
+    let data: AiUsageData
+
+    var body: some View {
+        if !data.pauses.isEmpty || !data.held.isEmpty {
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(data.pauses) { pause in
+                        notice(pause, now: context.date)
+                    }
+                    ForEach(data.held) { held in
+                        Label(AiRunsPauses.heldText(held, timeZone: data.window.tz, now: context.date), systemImage: "hourglass")
+                            .font(.system(size: 11.5)).foregroundColor(ReviewPalette.dim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-                KitButton("Open Spend", symbol: "chart.bar.xaxis", kind: .ghost, size: .small,
-                          tooltip: "The sessions of the coding agents are listed there", identifier: "usage.calls.spend") {
-                    usage.section = .spend
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 
-    private func filters(_ data: UsageCallsData, selection: UsageCallsSelection) -> some View {
-        let tools = Set(data.rows.map(\.tool) + [usage.callsTool].compactMap { $0 }).sorted()
-        var accounts: [String: String] = [:]
-        for row in data.rows { accounts[row.accountId] = row.accountName }
-        return HStack(spacing: 10) {
-            Picker("Tool", selection: $usage.callsTool) {
-                Text("Every tool").tag(String?.none)
-                ForEach(tools, id: \.self) { Text(verbatim: $0).tag(String?.some($0)) }
-            }
-            .fixedSize()
-            .accessibilityIdentifier("usage.calls.tool")
-            Picker("Account", selection: $usage.callsAccount) {
-                Text("Every account").tag(String?.none)
-                ForEach(accounts.sorted { $0.value < $1.value }, id: \.key) { Text(verbatim: $0.value).tag(String?.some($0.key)) }
-            }
-            .fixedSize()
-            .accessibilityIdentifier("usage.calls.account")
-            if usage.callsTool != nil || usage.callsAccount != nil {
-                KitButton("Show everything", symbol: "xmark.circle", kind: .ghost, size: .small,
-                          tooltip: "Take the filters away", identifier: "usage.calls.clear") {
-                    usage.callsTool = nil
-                    usage.callsAccount = nil
+    static func heldText(_ held: AiHeld, timeZone: String, now: Date = Date()) -> String {
+        let clock = AiRunClock.of(timeZone)
+        let end = UsageTime.date(held.until).map { clock.moment($0, now: now) } ?? "a time not known"
+        return "\(held.label) is being read now. If that read was killed, its lock ends at \(end)."
+    }
+
+    /// "5 min", "10 h", "3 d".
+    static func age(_ seconds: TimeInterval) -> String {
+        let minutes = Int(max(0, seconds) / 60)
+        if minutes < 60 { return "\(minutes) min" }
+        if minutes < 48 * 60 { return "\(minutes / 60) h" }
+        return "\(minutes / 1440) d"
+    }
+
+    static func title(_ pause: AiPause, timeZone: String, now: Date) -> String {
+        let failed = pause.outcome == "failed"
+        let state = failed ? "The last read of \(pause.label) broke" : "\(pause.label) is waiting"
+        guard let since = UsageTime.date(pause.since) else { return state }
+        let moment = AiRunClock.of(timeZone).dayAndTime(since)
+        return "\(state)\(failed ? "," : "") since \(moment) (\(age(now.timeIntervalSince(since))))"
+    }
+
+    private func notice(_ pause: AiPause, now: Date) -> some View {
+        let clock = AiRunClock.of(data.window.tz)
+        let lastRead = UsageTime.date(pause.lastRead).map { "Last read at \(clock.moment($0, now: now))." } ?? "Never read."
+        let held = data.held.first { $0.integration == pause.integration }
+        let busy = usage.runs.reading.contains(pause.integration)
+        let tone = pause.outcome == "failed" ? ReviewPalette.removed : ReviewPalette.modified
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundColor(tone).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: Self.title(pause, timeZone: data.window.tz, now: now))
+                    .font(.system(size: 12, weight: .medium))
+                Text(verbatim: "\(pause.why)\n\(lastRead) \(pause.fix.sentence)")
+                    .font(.system(size: 11.5)).foregroundColor(ReviewPalette.dim)
+                if pause.fix.reads {
+                    HStack(spacing: 8) {
+                        KitButton(busy ? "Reading now" : "Read now", symbol: "arrow.clockwise", size: .small,
+                                  tooltip: held.map { Self.heldText($0, timeZone: data.window.tz, now: now) }
+                                      ?? "Read \(pause.label) now",
+                                  identifier: "usage.calls.read.\(pause.integration)") {
+                            usage.readNow(pause.integration)
+                        }
+                        .disabled(busy || held != nil)
+                        if busy {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
+                    .padding(.top, 4)
+                } else {
+                    HStack(spacing: 8) {
+                        Text(verbatim: pause.fix.command)
+                            .font(.system(size: 11, design: .monospaced))
+                            .padding(.horizontal, 7).padding(.vertical, 3)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(Color.black.opacity(0.28)))
+                        IconButton(systemName: "doc.on.doc", tooltip: "Copy this command, then run it in a terminal") {
+                            Clipboard.copy(pause.fix.command, what: "command")
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+                if let error = usage.runs.readErrors[pause.integration] {
+                    Text(verbatim: "The read did not work: \(error)")
+                        .font(.system(size: 11)).foregroundColor(ReviewPalette.removed)
                 }
             }
-            Spacer(minLength: 8)
-            if !selection.rows.isEmpty {
-                Text(verbatim: "\(Plural.count(selection.total.calls, "call")), \(UsageFormat.tokens(selection.total.tokens)) tokens, \(selection.totalCost)")
-                    .font(.system(size: 11)).foregroundColor(ReviewPalette.dim).lineLimit(1)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            Spacer(minLength: 0)
+        }
+        .foregroundColor(Color.white.opacity(0.9))
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.white.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.white.opacity(0.1)))
+    }
+}
+
+private struct AiRunsFilters: View {
+    @ObservedObject var usage: HubUsageModel
+
+    var body: some View {
+        let options = usage.runs.options
+        WrapLayout(spacing: 10, lineSpacing: 8) {
+            picker("Kind", every: "Every kind", options: options.kinds, key: \.kind)
+            picker("Source", every: "Every source", options: options.sources, key: \.source)
+            picker("Account", every: "Every account", options: options.accounts, key: \.account)
+            picker("Model", every: "Every model", options: options.models, key: \.model)
+            picker("Outcome", every: "Any outcome", options: options.outcomes, key: \.outcome)
+            if !usage.runs.filter.isEmpty {
+                KitButton("Show everything", symbol: "xmark.circle", kind: .ghost, size: .small,
+                          tooltip: "Take the filters away", identifier: "usage.calls.clear") {
+                    usage.setCallsFilter(AiUsageFilter())
+                }
             }
             KitButton("AI accounts", symbol: "person.badge.key", size: .small,
                       tooltip: "Which accounts each tool may use", identifier: "usage.calls.accounts") {
@@ -138,44 +168,61 @@ struct UsageCallsSection: View {
         }
     }
 
-    private func table(_ rows: [UsageCallsRow]) -> some View {
-        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
-            GridRow {
-                ForEach(["Tool", "Work", "Account", "Tokens", "Cost", "Runs", "Last"], id: \.self) {
-                    Text($0).kicker(size: 9.5)
-                }
-            }
-            Divider()
-            ForEach(rows) { row in
-                GridRow {
-                    Text(verbatim: row.tool)
-                    Text(verbatim: row.use ?? "not said").foregroundColor(row.use == nil ? ReviewPalette.dim : Color.white.opacity(0.85))
-                    HStack(spacing: 6) {
-                        AIProviderGlyph(meta: AIProviders.meta(for: row.provider), size: 13)
-                        Text(verbatim: row.accountName).lineLimit(1)
-                    }
-                    Text(verbatim: UsageFormat.tokens(row.tokens)).monospacedDigit()
-                    Text(verbatim: UsageCallsSelection.cost(row.costUsd, costs: row.costs, calls: row.calls, unpriced: row.unpriced, estimated: row.estimated))
-                    Text(verbatim: String(row.runs)).monospacedDigit()
-                    Text(verbatim: UsageFormat.clock(UsageTime.date(row.lastAt)))
-                }
-                .font(.system(size: 12))
-                .foregroundColor(Color.white.opacity(0.85))
+    private func picker(_ title: String, every: String, options: [AiFilterOption],
+                        key: WritableKeyPath<AiUsageFilter, String?>) -> some View {
+        let picked = usage.runs.filter[keyPath: key]
+        let selection = Binding<String?>(get: { usage.runs.filter[keyPath: key] }, set: { value in
+            var filter = usage.runs.filter
+            filter[keyPath: key] = value
+            usage.setCallsFilter(filter)
+        })
+        return Picker(title, selection: selection) {
+            Text(every).tag(String?.none)
+            ForEach(options) { Text(verbatim: $0.title).tag(String?.some($0.id)) }
+            // A link can name one the read does not list.
+            if let picked, !options.contains(where: { $0.id == picked }) {
+                Text(verbatim: picked).tag(String?.some(picked))
             }
         }
-        .textSelection(.enabled)
+        .labelsHidden()
+        .fixedSize()
+        .accessibilityIdentifier("usage.calls.\(title.lowercased())")
+    }
+}
+
+private struct AiRunsFigures: View {
+    let totals: AiUsageTotals
+    let windowLabel: String
+    let outcomeFiltered: Bool
+
+    var body: some View {
+        let sum = totals.sum
+        VStack(alignment: .leading, spacing: 8) {
+            UsageSectionTitle(text: windowLabel,
+                              detail: outcomeFiltered ? "The outcome filter changes the log only." : nil)
+            WrapLayout(spacing: 30, lineSpacing: 12) {
+                figure("Runs", String(totals.runs), "\(Plural.count(sum.calls, "call"))")
+                figure("Tokens", UsageFormat.tokens(sum.tokens.total),
+                       "in \(UsageFormat.tokens(sum.tokens.input)), out \(UsageFormat.tokens(sum.tokens.output)), "
+                           + "cache \(UsageFormat.tokens(sum.tokens.cacheRead + sum.tokens.cacheWrite))")
+                figure("At list price", UsageFormat.usd(sum.listUsd),
+                       sum.unpriced > 0 ? "\(Plural.count(sum.unpriced, "call")) unpriced" : "nobody was charged it")
+                figure("Paid", UsageFormat.usd(sum.paidUsd), "real money")
+                figure("Time", AiUsageText.time(sum),
+                       sum.timed > 0 ? "\(sum.timed) of \(Plural.count(sum.calls, "call")) timed" : "no call says it")
+                figure("Failed calls", String(sum.failed), "of \(Plural.count(sum.calls, "call"))")
+            }
+        }
     }
 
-    private func runLine(_ run: UsageCallsRun) -> some View {
+    private func figure(_ title: String, _ value: String, _ detail: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: run.about.isEmpty ? run.use : run.about)
-                .font(.system(size: 12)).foregroundColor(Color.white.opacity(0.88))
-                .fixedSize(horizontal: false, vertical: true)
-            Text(verbatim: [UsageFormat.clock(UsageTime.date(run.at)), run.tool, run.use, run.accountNames.joined(separator: ", "),
-                            Plural.count(run.calls, "call"), "\(UsageFormat.tokens(run.tokens)) tokens"].joined(separator: " · "))
-                .font(.system(size: 10.5)).foregroundColor(ReviewPalette.dim)
+            Text(verbatim: title).font(.system(size: 11)).foregroundColor(ReviewPalette.dim)
+            Text(verbatim: value).font(.system(size: 19, weight: .semibold)).monospacedDigit()
+                .foregroundColor(Color.white.opacity(0.92))
+            Text(verbatim: detail).font(.system(size: 10.5)).foregroundColor(ReviewPalette.dim)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .textSelection(.enabled)
         .accessibilityElement(children: .combine)
     }
 }

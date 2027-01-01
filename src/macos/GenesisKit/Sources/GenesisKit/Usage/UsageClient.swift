@@ -44,12 +44,7 @@ public enum UsageDoor: Equatable, Sendable {
     case waste(UsageRange)
     case workers
     case budgets
-    /// What the tools of GenesisTools spent through AI accounts.
-    case calls(UsageRange)
     case sessionReport(id: String, harness: String?)
-
-    /// How many runs of each tool `.calls` reads.
-    public static let callsRunsPerTool = 200
 
     /// The arguments after `tools`.
     public var argv: [String] {
@@ -72,9 +67,6 @@ public enum UsageDoor: Equatable, Sendable {
         case .waste(let range): return ["ai-spend", "waste", "--since", range.rawValue, "--json"]
         case .workers: return ["ai-spend", "workers", "--by", "backend,model,outcome", "--json"]
         case .budgets: return ["ai", "usage", "budgets", "list", "--json"]
-        // The default is 20 runs; a filter for one tool needs more of them than that, and no other tool may use them up.
-        case .calls(let range):
-            return ["ai", "usage", "calls", "--since", range.rawValue, "--runs", String(Self.callsRunsPerTool), "--runs-per-tool", "--json"]
         case .sessionReport(let id, let harness):
             return ["ai", "sessions", "report", id] + (harness.map { ["--provider", $0] } ?? []) + ["--json"]
         }
@@ -178,7 +170,6 @@ extension UsageDoor {
         case .proxy: return "usage.spend.proxy"
         case .waste: return "usage.spend.waste"
         case .budgets: return "usage.budgets"
-        case .calls: return "usage.calls"
         case .workers, .sessionReport: return nil
         }
     }

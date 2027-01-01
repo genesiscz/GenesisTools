@@ -35,80 +35,79 @@ final class HubUsageTests: XCTestCase {
 
     // MARK: - The Tools section
 
-    private static let callsJSON = """
-    {"schema":"usage.calls@1","generatedAt":"2026-03-02T15:00:00.000Z","selector":{"accounts":[]},
-     "warnings":[{"code":"sessions-under-spend","message":"The sessions of Claude Code, Codex and Grok are not listed here. They stand under Spend."}],
-     "data":{"rows":[
-       {"tool":"clips","use":"script","accountId":"acc_work","accountName":"work","provider":"anthropic-sub","costs":"plan",
-        "calls":9,"tokens":13070,"costUsd":0.05,"unpriced":0,"estimated":9,"runs":2,"lastAt":"2026-03-02T14:00:00.000Z"},
-       {"tool":"ask","use":null,"accountId":"acc_paid","accountName":"personal","provider":"openai","costs":"money",
-        "calls":1,"tokens":500,"costUsd":0.2,"unpriced":0,"estimated":1,"runs":0,"lastAt":"2026-03-02T13:00:00.000Z"}],
-      "runs":[{"run":"r1","tool":"clips","use":"script","about":"It writes the script of the cloud video.","accountIds":["acc_work"],"accountNames":["work"],
-        "at":"2026-03-02T14:00:00.000Z","calls":5,"tokens":9000,"costUsd":0.03,"unpriced":0}],
-      "total":{"calls":10,"tokens":13570,"costUsd":0.25,"unpriced":0,"estimated":10}}}
-    """
+    private struct AskedRuns: Equatable {
+        let range: UsageRange
+        let filter: AiUsageFilter
+        let before: String?
+    }
+
+    private static let noDoors = UsageClient { _ in Data("{}".utf8) }
 
     @MainActor
-    func testTheToolsSectionReadsTheCallsDoorAndItsLinkSelectsTheTool() async throws {
+    func testTheRunsSectionReadsItsDoorPagesAndFiltersAndALinkSelectsTheSource() async throws {
         let args = try XCTUnwrap(HubLink.arguments(fromLink: "genesis-tools://hub?usage-section=calls&usage-tool=clips"))
         let request = HubRequest(args)
         XCTAssertEqual(request.launchMode, .usage)
         XCTAssertTrue(request.problems.isEmpty, "\(request.problems)")
         XCTAssertEqual(HubRequest(["--usage-tool", "clips"]).launchMode, .usage, "a tool alone opens the mode")
 
-        let asked = OSAllocatedUnfairLock(initialState: [[String]]())
-        let model = HubUsageModel(preferences: try Self.scratchPreferences(), client: UsageClient { argv in
-            asked.withLock { $0.append(argv) }
-            guard argv.contains("calls") else { return Data("{}".utf8) }
-            return Data(Self.callsJSON.utf8)
+        let asked = OSAllocatedUnfairLock(initialState: [AskedRuns]())
+        let model = HubUsageModel(preferences: try Self.scratchPreferences(), client: Self.noDoors,
+                                  readRuns: { range, filter, before in
+            asked.withLock { $0.append(AskedRuns(range: range, filter: filter, before: before)) }
+            return before == nil ? try HubAiRunsFixture.decode(HubAiRunsFixture.data()) : try HubAiRunsFixture.secondPage()
         })
-        model.open(request)
-        XCTAssertEqual(model.section, .calls)
-        XCTAssertEqual(model.callsTool, "clips")
         model.activate()
-        try await wait { model.calls != nil }
-        let argv = try XCTUnwrap(asked.withLock { $0.first { $0.contains("calls") } })
-        XCTAssertEqual(Array(argv.prefix(3)), ["ai", "usage", "calls"])
-        XCTAssertEqual(Self.value(after: "--runs", in: argv), "200")
-        XCTAssertTrue(argv.contains("--runs-per-tool"))
-        XCTAssertEqual(model.calls?.data.rows.map(\.tool), ["clips", "ask"])
-        XCTAssertNil(model.calls?.data.rows.last?.use)
+        model.open(request)
+        try await wait { asked.withLock { $0.contains { $0.filter.source != nil } } }
+        try await wait { !model.loading.contains(.calls) }
+        XCTAssertEqual(model.runs.filter.source, "clips")
+        XCTAssertEqual(asked.withLock { $0.last }, AskedRuns(range: .day, filter: AiUsageFilter(source: "clips"), before: nil))
+        XCTAssertEqual(model.runs.summary?.totals.sum.paidUsd ?? 0, 1.05, accuracy: 0.0001)
 
-        model.open(HubRequest(["--usage-section", "calls"]))
-        XCTAssertEqual(model.callsTool, "clips", "a link without a tool keeps the filter")
+        model.setCallsFilter(AiUsageFilter())
+        try await wait { !model.loading.contains(.calls) }
+        XCTAssertEqual(model.runs.shownRuns, 4)
+        XCTAssertEqual(model.runs.data?.runs.first?.items.map { $0.unaccepted == true }, [false, false, true, false, false])
+        model.showMoreRuns()
+        try await wait { model.runs.shownRuns == 5 }
+        XCTAssertNil(model.runs.next)
+        XCTAssertEqual(asked.withLock { $0.last }, AskedRuns(range: .day, filter: AiUsageFilter(), before: "page2"))
+        XCTAssertEqual(model.runs.days.flatMap(\.rows).map(\.id), ["r1", "r2", "r3", "r4", "r5"])
+
+        // Reading the first page again keeps the older page.
+        model.reload()
+        try await wait { !model.loading.contains(.calls) }
+        XCTAssertEqual(model.runs.shownRuns, 5)
     }
 
     @MainActor
-    func testTheToolFiltersKeepTheTotalInStepAndKeepPaidMoneyApartFromAPlan() throws {
-        let data = try UsageClient.decodeEnvelope(Data(Self.callsJSON.utf8), as: UsageCallsData.self, door: .calls(.week)).data
-        let all = UsageCallsSelection(data, tool: nil, account: nil)
-        XCTAssertEqual(all.total.tokens, 13570)
-        XCTAssertEqual(all.totalCost, "about \(UsageFormat.usd(0.2)) + in your plan, \(UsageFormat.usd(0.05)) at list price")
-        let clips = UsageCallsSelection(data, tool: "clips", account: nil)
-        XCTAssertEqual(clips.rows.map(\.tool), ["clips"])
-        XCTAssertEqual(clips.total.calls, 9)
-        XCTAssertEqual(clips.runs.count, 1)
-        XCTAssertTrue(UsageCallsSelection(data, tool: nil, account: "acc_paid").runs.isEmpty)
-        XCTAssertEqual(UsageCallsSelection(data, tool: nil, account: "acc_work").runs.map(\.run), ["r1"])
-        XCTAssertFalse(all.isCut)
-        // Another provider's account with the same name is another account.
-        let namesake = Self.callsJSON.replacingOccurrences(of: #""accountName":"personal""#, with: #""accountName":"work""#)
-        let two = try UsageClient.decodeEnvelope(Data(namesake.utf8), as: UsageCallsData.self, door: .calls(.week)).data
-        XCTAssertTrue(UsageCallsSelection(two, tool: nil, account: "acc_paid").runs.isEmpty)
-        XCTAssertEqual(UsageCallsSelection.cost(0.05, costs: "money", calls: 1, unpriced: 0), UsageFormat.usd(0.05))
-        XCTAssertEqual(UsageCallsSelection.cost(0, costs: "plan", calls: 2, unpriced: 2), "no price known")
+    func testReadNowRunsTheReadOfThatIntegrationAndReadsTheSectionAgain() async throws {
+        let ran = OSAllocatedUnfairLock(initialState: [String]())
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        let model = HubUsageModel(preferences: try Self.scratchPreferences(), client: Self.noDoors, readRuns: { _, _, _ in
+            reads.withLock { $0 += 1 }
+            return try HubAiRunsFixture.decode(HubAiRunsFixture.data())
+        }, readIntegration: { integration in ran.withLock { $0.append(integration) } })
+        model.section = .calls
+        model.activate()
+        try await wait { model.runs.data != nil }
+        model.readNow("mail")
+        XCTAssertTrue(model.runs.reading.contains("mail"))
+        try await wait { model.runs.reading.isEmpty && reads.withLock { $0 } == 2 }
+        XCTAssertEqual(ran.withLock { $0 }, ["mail"])
+        XCTAssertEqual(reads.withLock { $0 }, 2)
     }
 
     @MainActor
     func testAFailedCallsReadStaysInItsSectionAndTheWarningsOfTheOtherSectionsDoNotShowIt() async throws {
-        let model = HubUsageModel(preferences: try Self.scratchPreferences(), client: UsageClient { argv in
-            guard argv.contains("calls") else { return Data("{}".utf8) }
-            throw UsageClientError.schema(expected: "usage.calls", got: "usage.limits@1")
+        let model = HubUsageModel(preferences: try Self.scratchPreferences(), client: Self.noDoors, readRuns: { _, _, _ in
+            throw AiRunsServiceError(message: "The store refused the read")
         })
         model.section = .calls
         model.activate()
         try await wait { model.errors[.calls] != nil }
-        XCTAssertTrue(model.errors[.calls]?.contains("tools ai usage calls") == true)
+        XCTAssertTrue(model.errors[.calls]?.contains("work.aiUsage") == true)
         XCTAssertTrue(model.sectionErrors.isEmpty, "the section draws its own failure")
         XCTAssertTrue(model.warnings.isEmpty)
     }
@@ -118,8 +117,8 @@ final class HubUsageTests: XCTestCase {
     func testTheRangesKeepTheirWordsInTheNarrowestHeader() throws {
         // 420 is under that: there the ranges hold only because they never give way.
         for width in [420.0, 520.0] {
-            let view = UsageHeaderRow(symbol: "wrench.and.screwdriver", title: "Tools",
-                                      subtitle: "Which tool of GenesisTools used which AI account, and for what",
+            let view = UsageHeaderRow(symbol: "list.bullet.rectangle", title: "AI runs",
+                                      subtitle: "Every AI run that worked for you, with its tokens, price, time and result",
                                       range: .constant(UsageRange.day)) {
                 Text("read 20 sec. ago").font(.system(size: 11)).lineLimit(1).layoutPriority(-1)
                 Color.clear.frame(width: 56, height: 20)
@@ -148,37 +147,33 @@ final class HubUsageTests: XCTestCase {
         }
     }
 
-    /// The table as it draws, with its words for a plan and for money. `USAGE_SNAPSHOT_DIR=<folder>` also writes it.
+    /// The section as it draws at a narrow and a wide width. `USAGE_SNAPSHOT_DIR=<folder>` also writes the pictures.
     @MainActor
-    func testTheToolsSectionDrawsItsRowsAndRuns() async throws {
-        let model = HubUsageModel(preferences: try Self.scratchPreferences(), client: UsageClient { argv in
-            argv.contains("calls") ? Data(Self.callsJSON.utf8) : Data("{}".utf8)
+    func testTheRunsSectionDrawsItsPausesFiguresRanksAndLog() async throws {
+        let model = HubUsageModel(preferences: try Self.scratchPreferences(), client: Self.noDoors, readRuns: { _, _, _ in
+            try HubAiRunsFixture.decode(HubAiRunsFixture.data())
         })
         model.section = .calls
         model.activate()
-        try await wait { model.calls != nil }
-        let view = UsageCallsSection(usage: model)
-            .frame(width: 900)
-            .padding(12)
-            .background(Color.black)
-            .environment(\.colorScheme, .dark)
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = 2
-        let image = try XCTUnwrap(renderer.cgImage)
-        if let folder = ProcessInfo.processInfo.environment["USAGE_SNAPSHOT_DIR"] {
-            let url = URL(fileURLWithPath: folder).appendingPathComponent("hub-usage-tools.png")
-            let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
-            CGImageDestinationAddImage(destination, image, nil)
-            XCTAssertTrue(CGImageDestinationFinalize(destination))
+        try await wait { model.runs.data != nil }
+        for width in [520.0, 980.0] {
+            let view = ScrollViewlessHost(width: width) { UsageCallsSection(usage: model) }
+            let image = try await view.render()
+            if let folder = ProcessInfo.processInfo.environment["USAGE_SNAPSHOT_DIR"] {
+                let url = URL(fileURLWithPath: folder).appendingPathComponent("hub-ai-runs-\(Int(width)).png")
+                let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+                CGImageDestinationAddImage(destination, image, nil)
+                XCTAssertTrue(CGImageDestinationFinalize(destination))
+            }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            try recognizeText(in: image, with: request)
+            let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+            for words in ["Mail is waiting since 2 Mar 09:00", "at list price", "Failed calls", "Read now", "By account", "Show more"] {
+                XCTAssertTrue(text.contains(words), "\(words) at \(width): \(text)")
+            }
         }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false
-        try recognizeText(in: image, with: request)
-        let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
-        XCTAssertTrue(text.contains("in your plan"), text)
-        XCTAssertTrue(text.lowercased().contains("13.1k"), text)
-        XCTAssertTrue(text.contains("cloud video"), text)
     }
 
     /// Two providers each with an account called "work": the session's provider picks its own windows.
@@ -591,5 +586,32 @@ final class HubUsageDoorTests: XCTestCase {
         let reread = UsageSettings.decoded(settings.encoded())
         XCTAssertTrue(reread.limitsAllWindows)
         XCTAssertTrue(reread.compareAllAccounts)
+    }
+}
+
+/// A view drawn by AppKit in a window that is never ordered in, so pickers and charts draw as they do on screen.
+@MainActor
+private struct ScrollViewlessHost<Content: View> {
+    let width: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    func render() async throws -> CGImage {
+        let root = content()
+            .padding(16)
+            .frame(width: width)
+            .background(Color(red: 0.09, green: 0.09, blue: 0.10))
+            .environment(\.colorScheme, .dark)
+        let host = NSHostingView(rootView: root)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 2400), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        host.frame = NSRect(x: 0, y: 0, width: width, height: host.fittingSize.height)
+        window.setContentSize(host.frame.size)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        return try XCTUnwrap(bitmap.cgImage)
     }
 }

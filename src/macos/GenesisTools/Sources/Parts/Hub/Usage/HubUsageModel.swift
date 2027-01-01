@@ -12,7 +12,7 @@ enum HubUsageSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .limits: return "Limits"
-        case .calls: return "Tools"
+        case .calls: return "AI runs"
         case .spend: return "Spend"
         case .waste: return "Waste"
         case .attribution: return "Attribution"
@@ -26,7 +26,7 @@ enum HubUsageSection: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .limits: return "gauge.with.dots.needle.67percent"
-        case .calls: return "wrench.and.screwdriver"
+        case .calls: return "list.bullet.rectangle"
         case .spend: return "chart.bar.xaxis"
         case .waste: return "flame"
         case .attribution: return "chart.pie"
@@ -40,7 +40,7 @@ enum HubUsageSection: String, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .limits: return "Every account's windows, burn lanes, forecasts, spikes and poll coverage"
-        case .calls: return "Which tool of GenesisTools used which AI account, and for what"
+        case .calls: return "Every AI run that worked for you, with its tokens, price, time and result"
         case .spend: return "Dollars over time, stacked by provider, account, model, project or harness"
         case .waste: return "Avoidable spend: cache rebuilds after an idle gap, a compaction or a model change"
         case .attribution: return "Who ate each window since its reset: projects and sessions"
@@ -119,6 +119,9 @@ struct HubUsagePlace: Equatable {
 /// most every two minutes, or on Refresh; nothing polls while the mode is closed.
 @MainActor
 final class HubUsageModel: ObservableObject {
+    typealias AiRunsReader = @Sendable (UsageRange, AiUsageFilter, String?) async throws -> AiUsageData
+    typealias AiIntegrationReader = @Sendable (String) async throws -> Void
+
     static let maxAge: TimeInterval = 120
 
     @Published var section: HubUsageSection = .limits {
@@ -126,9 +129,8 @@ final class HubUsageModel: ObservableObject {
     }
     /// Accounts whose lanes show; empty shows every account.
     @Published var selectedAccounts: [String] = []
-    /// The filters of the Tools section; nil shows every tool and every account. A link sets the tool (`--usage-tool`).
-    @Published var callsTool: String?
-    @Published var callsAccount: String?
+    /// The AI runs section: its filters, its pickers and what it shows.
+    @Published private(set) var runs = AiRunsState()
     @Published var analysisSession: HubUsageSessionRef? {
         didSet { if oldValue != analysisSession { invalidate([.report]) } }
     }
@@ -153,7 +155,6 @@ final class HubUsageModel: ObservableObject {
     @Published private(set) var workers: UsageWorkersReport?
     @Published private(set) var proxy: UsageEnvelope<UsageProxyData>?
     @Published private(set) var report: UsageSessionReportEnvelope?
-    @Published private(set) var calls: UsageEnvelope<UsageCallsData>?
 
     /// The table and the lanes, built off the main thread after each Limits load.
     @Published private(set) var table: (columns: [UsageTableColumn], rows: [UsageTableRow]) = ([], [])
@@ -178,10 +179,17 @@ final class HubUsageModel: ObservableObject {
 
     let preferences: UsagePreferences
     private let client: UsageClient
+    /// The AI runs and the read of an integration go to the typed service, not to the command line.
+    private let readRuns: AiRunsReader
+    private let readIntegration: AiIntegrationReader
 
-    init(preferences: UsagePreferences = .shared, client: UsageClient = HubUsageModel.hubClient) {
+    init(preferences: UsagePreferences = .shared, client: UsageClient = HubUsageModel.hubClient,
+         readRuns: @escaping AiRunsReader = { try await AiRunsService.read(range: $0, filter: $1, before: $2) },
+         readIntegration: @escaping AiIntegrationReader = { try await AiRunsService.readIntegration($0) }) {
         self.preferences = preferences
         self.client = client
+        self.readRuns = readRuns
+        self.readIntegration = readIntegration
         // Uncovered, unminimized or back from another Space: the open section reads what went stale meanwhile.
         HubVisibility.shared.onChange(self) { model, visible in
             if visible { model.windowReturned() }
@@ -194,6 +202,50 @@ final class HubUsageModel: ObservableObject {
     }
 
     var settings: UsageSettings { preferences.settings }
+
+    func setCallsFilter(_ filter: AiUsageFilter) {
+        guard filter != runs.filter else { return }
+        runs.setFilter(filter)
+        load([.calls])
+    }
+
+    func setCallsMeasure(_ measure: AiUsageMeasure) { runs.setMeasure(measure) }
+    func setCallsSplit(_ split: AiUsageSplit) { runs.setSplit(split) }
+
+    func showMoreRuns() {
+        guard let before = runs.next, !runs.loadingMore else { return }
+        let filter = runs.filter
+        let range = settings.range
+        runs.loadingMore = true
+        runs.moreError = nil
+        Task {
+            do {
+                let page = try await readRuns(range, filter, before)
+                runs.appendPage(page, filter: filter, range: range)
+            } catch {
+                runs.moreError = error.localizedDescription
+                HubPerf.log("usage.calls.more failed: \(error)")
+            }
+            runs.loadingMore = false
+        }
+    }
+
+    /// Reads one integration now, then reads the section again.
+    func readNow(_ integration: String) {
+        guard !runs.reading.contains(integration) else { return }
+        runs.reading.insert(integration)
+        runs.readErrors[integration] = nil
+        Task {
+            do {
+                try await readIntegration(integration)
+            } catch {
+                runs.readErrors[integration] = error.localizedDescription
+                HubPerf.log("usage.calls.read \(integration) failed: \(error)")
+            }
+            runs.reading.remove(integration)
+            load([.calls])
+        }
+    }
 
     func activate() {
         active = true
@@ -298,14 +350,14 @@ final class HubUsageModel: ObservableObject {
             case .drift: return drift?.warnings ?? []
             case .plans: return plans?.warnings ?? []
             case .proxy: return proxy?.warnings ?? []
-            // The Tools section says its own warning, with a way to Spend.
+            // The AI runs section shows its own notes.
             case .workers, .report, .calls: return []
             }
         }
         return UsageWarning.merged(all)
     }
 
-    /// The Tools section draws its own failure in place of its table.
+    /// The AI runs section draws its own failure above what it holds.
     var sectionErrors: [String] { section.doors(settings).filter { $0 != .calls }.compactMap { errors[$0] } }
     /// The failed acknowledge, on the sections that show the alerts.
     var sectionAckError: String? { section.doors(settings).contains(.alerts) ? ackError : nil }
@@ -315,6 +367,7 @@ final class HubUsageModel: ObservableObject {
         guard !keys.isEmpty else { return }
         let settings = settings
         let session = analysisSession
+        let filter = runs.filter
         var requests: [HubUsageDoorKey: Int] = [:]
         for key in keys {
             generations[key, default: 0] += 1
@@ -327,7 +380,9 @@ final class HubUsageModel: ObservableObject {
             await withTaskGroup(of: Void.self) { group in
                 for key in keys {
                     let generation = requests[key] ?? 0
-                    group.addTask { await self.fetch(key, generation: generation, settings: settings, session: session) }
+                    group.addTask {
+                        await self.fetch(key, generation: generation, settings: settings, session: session, filter: filter)
+                    }
                 }
             }
             // `.drift` too: the table's verdict column reads it, and Efficiency loads it without the Limits doors.
@@ -337,7 +392,8 @@ final class HubUsageModel: ObservableObject {
         }
     }
 
-    private func fetch(_ key: HubUsageDoorKey, generation: Int, settings: UsageSettings, session: HubUsageSessionRef?) async {
+    private func fetch(_ key: HubUsageDoorKey, generation: Int, settings: UsageSettings, session: HubUsageSessionRef?,
+                       filter: AiUsageFilter) async {
         let range = settings.range
         let resolution = settings.resolution.door(range)
         let apply: () -> Void
@@ -391,8 +447,13 @@ final class HubUsageModel: ObservableObject {
                 let value = try await client.envelope(.proxy, as: UsageProxyData.self)
                 apply = { self.proxy = value }
             case .calls:
-                let value = try await client.envelope(.calls(range), as: UsageCallsData.self)
-                apply = { self.calls = value }
+                let value = try await readRuns(range, filter, nil)
+                apply = {
+                    if self.runs.apply(value, filter: filter, range: range) {
+                        // After this load leaves `loading`, so the read with the link's filter is the newer one.
+                        Task { self.load([.calls]) }
+                    }
+                }
             case .workers:
                 let value = try await client.plain(.workers, as: UsageWorkersReport.self)
                 apply = { self.workers = value }
@@ -421,6 +482,7 @@ final class HubUsageModel: ObservableObject {
 
     /// The command a failed door ran, so the error names what to try in a terminal.
     static func command(_ key: HubUsageDoorKey, settings: UsageSettings, session: HubUsageSessionRef?) -> String {
+        if key == .calls { return "The service call work.aiUsage" }
         let range = settings.range
         let resolution = settings.resolution.door(range)
         let door: UsageDoor
@@ -439,7 +501,7 @@ final class HubUsageModel: ObservableObject {
         case .proxy: door = .proxy
         case .workers: door = .workers
         case .report: door = .sessionReport(id: session?.id ?? "<id>", harness: session?.harness)
-        case .calls: door = .calls(range)
+        case .calls: return ""
         }
         return "tools " + door.argv.joined(separator: " ")
     }
@@ -478,13 +540,17 @@ final class HubUsageModel: ObservableObject {
             selectAccounts(named: request.usageAccounts)
             section = .limits
         }
-        if let tool = request.usageTool { callsTool = tool }
+        if let tool = request.usageTool {
+            runs.pendingTool = tool
+            loaded[.calls] = nil
+        }
         if let id = request.usageSession {
             openSession(id, harness: request.usageHarness)
         } else if let section = request.usageSection.flatMap(HubUsageSection.init(rawValue:)) {
             self.section = section
         } else if request.usageTool != nil {
             section = .calls
+            loadIfStale()
         }
     }
 
