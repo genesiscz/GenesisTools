@@ -792,7 +792,7 @@ function goldenProjects(): Array<{ name: string; project: EditProject }> {
                 clips: [
                     { id: "c1", fromUs: 0, toUs: 5_000_000, speed: 1 },
                     { id: "c2", fromUs: 5_000_000, toUs: 5_016_668, speed: 0.02 },
-                    { id: "c3", fromUs: 5_016_668, toUs: 10_000_000, speed: 1 },
+                    { id: "c3", fromUs: 5_016_668, toUs: 10_000_000, speed: 1, joinSound: "cut" },
                 ],
                 matte: "clip.mp4.matte.json",
                 texts: [

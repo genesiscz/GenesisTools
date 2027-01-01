@@ -775,7 +775,9 @@ Use `help("movies")` in the REPL for the fields of each op.
   not block one), `motion {blur?}`, `lens`, `setLens`, `unlens`, `tilt`,
   `transition {kind?|look?,ms?,clip?,sound?}`. At a join with a transition the sound crosses over for as long as the
   picture does (`sound: "fade"`, the default): the leaving piece plays a little past its end and the next one starts
-  a little before its start, as far as the movie has sound. `sound: "cut"` changes it at once.
+  a little before its start, as far as the movie has sound. `sound: "cut"` changes it at once. A piece that `cutWords`
+  or `cutFillers` left starts at once too (`joinSound: "cut"` on its clip), so that the words are not heard again;
+  `sound: "fade"` on that one join crosses it anyway.
 - Hide and point: `redact {from,to,rect:{x,y,width,height},style?,label?,follow?}`, `spotlight {from,to,rect,
   label?,follow?}`, `unredact {id}`, `setRedaction`, `redactionJoins`, `hidePrivate`, `hideText`, `unhide`.
 - Texts, shapes and marks: `text`, `untext`, `setText`, `shape`, `unshape`, `setShape`, `marker`, `unmarker`,

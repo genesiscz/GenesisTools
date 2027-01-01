@@ -3076,7 +3076,8 @@
             "id": "c3",
             "fromUs": 5016668,
             "toUs": 10000000,
-            "speed": 1
+            "speed": 1,
+            "joinSound": "cut"
           }
         ],
         "zooms": [],

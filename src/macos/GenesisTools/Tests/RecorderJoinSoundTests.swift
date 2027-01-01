@@ -42,6 +42,25 @@ final class RecorderJoinSoundTests: XCTestCase {
         XCTAssertTrue(JoinSound.crossings(in: split).isEmpty, "the sound goes straight on")
     }
 
+    func testAPieceAfterCutWordsStartsAtOnceUnlessThatJoinSaysFade() throws {
+        var marked = Self.cutOut
+        marked[1].joinSound = .cut
+        var edit = project(marked)
+        XCTAssertTrue(JoinSound.crossings(in: edit).isEmpty)
+        XCTAssertTrue(JoinSound.sound(atJoinOf: "b", in: edit) == (.cut, true))
+        XCTAssertTrue(EditorModel.needsNewMovie(project(Self.cutOut), edit))
+        XCTAssertEqual(try EditProject.decode(edit.encoded()).clips.map(\.joinSound), [nil, .cut])
+        var faded = edit
+        faded.transitions?.joins = ["b": .init(kind: .crossfade, ms: 400, sound: .fade)]
+        XCTAssertEqual(JoinSound.crossings(in: faded).map(\.atUs), [3_000_000], "one join's own fade wins")
+        XCTAssertTrue(JoinSound.sound(atJoinOf: "b", in: faded) == (.fade, false))
+        XCTAssertEqual(EditOpDiff.ops(from: edit, to: faded),
+                       [.transition(EditOp.Transition(kind: .crossfade, ms: 400, clip: "b", sound: .fade))])
+        edit.clips = [.init(id: "a", fromUs: 0, toUs: 5_000_000), marked[1]]
+        edit.transitions?.joins = ["b": .init(kind: .crossfade, ms: 400)]
+        XCTAssertTrue(JoinSound.sound(atJoinOf: "b", in: edit) == (.fade, false), "a piece that goes straight on is no cut")
+    }
+
     func testTheTwoLanesKeepThePowerAndTheRampsNeverOverlap() {
         let windows = JoinSound.windows(JoinSound.crossings(in: project(Self.cutOut)), sound: 0..<8_000_000)
         for us in stride(from: Int64(2_700_000), through: 3_300_000, by: 10_000) {

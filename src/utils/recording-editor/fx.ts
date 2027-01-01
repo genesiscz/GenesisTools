@@ -134,7 +134,7 @@ export const FX_OP_NAMES: ReadonlyArray<FxOp["op"]> = ["transition", "lens", "se
 /** What fx needs of an edit; project.ts's EditProject has these fields. */
 export interface FxProject {
     source: { durationUs: number };
-    clips: ReadonlyArray<{ id: string; fromUs: number; toUs: number; speed: number }>;
+    clips: ReadonlyArray<{ id: string; fromUs: number; toUs: number; speed: number; joinSound?: "cut" }>;
     transitions?: EditTransitions;
     lens?: { items: EditLens[] };
     tilt?: EditTilt;
@@ -193,7 +193,9 @@ export function transitionJoins(project: FxProject): TransitionJoin[] {
                 ? 0
                 : Math.min(chosen.ms * 500, Math.floor(previous.outUs / 2), Math.floor(outUs / 2));
             const kind = kindOfLook(look);
-            const sound = chosen.sound === "cut" ? { sound: chosen.sound } : {};
+            // The join's own word wins, then the words cut out before the piece, then the edit's default.
+            const cutBefore = previous.toUs !== clip.fromUs ? clip.joinSound : undefined;
+            const sound = (own?.sound ?? cutBefore ?? base.default.sound) === "cut" ? { sound: "cut" as const } : {};
             joins.push({
                 clip: clip.id,
                 atUs: at,
@@ -322,18 +324,21 @@ function namedLook(
     return { id, added: { ...transitions, looks: { ...transitions.looks, [id]: look } } };
 }
 
-/** `join` with what the op changes. A new look brings its own length unless the op gives one. */
+/**
+ * `join` with what the op changes. A new look brings its own length unless the op gives one. `sound` is what the place
+ * says about the sound: one join keeps "fade" too, because it wins over a piece that starts at once.
+ */
 function changedJoin(
     join: JoinTransition,
     op: TransitionOp,
-    chosen: { id: string; added: EditTransitions } | undefined
+    chosen: { id: string; added: EditTransitions } | undefined,
+    sound: JoinTransition["sound"]
 ): JoinTransition {
     const own = chosen ? lookOf(chosen.added, chosen.id) : undefined;
     const newLook = chosen !== undefined && chosen.id !== lookIdOf(join);
     const ms = op.ms ?? (newLook && own && own.ms > 0 ? Math.max(50, own.ms) : join.ms);
     const id = chosen?.id ?? lookIdOf(join);
-    const sound = op.sound ?? join.sound;
-    return transitionSchema.parse({ look: id, kind: kindOfLook(id), ms, ...(sound === "cut" ? { sound } : {}) });
+    return transitionSchema.parse({ look: id, kind: kindOfLook(id), ms, ...(sound ? { sound } : {}) });
 }
 
 function transitionsAfter(project: FxProject, op: TransitionOp): EditTransitions {
@@ -347,7 +352,8 @@ function transitionsAfter(project: FxProject, op: TransitionOp): EditTransitions
             throw new RangeError('kind "default" names a join\'s own transition; give clip too');
         }
 
-        return keptLooks({ ...base, default: changedJoin(current.default, op, chosen) });
+        const sound = (op.sound ?? current.default.sound) === "cut" ? "cut" : undefined;
+        return keptLooks({ ...base, default: changedJoin(current.default, op, chosen, sound) });
     }
 
     const { [op.clip]: own, ...others } = current.joins ?? {};
@@ -365,7 +371,7 @@ function transitionsAfter(project: FxProject, op: TransitionOp): EditTransitions
         return keptLooks(Object.keys(others).length ? { ...rest, joins: others } : rest);
     }
 
-    const changed = changedJoin(own ?? current.default, op, chosen);
+    const changed = changedJoin(own ?? current.default, op, chosen, op.sound ?? own?.sound);
     return keptLooks({ ...base, joins: { ...others, [op.clip]: changed } });
 }
 

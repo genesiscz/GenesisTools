@@ -5463,6 +5463,10 @@
             "type": "number",
             "minimum": 0.02,
             "maximum": 16
+          },
+          "joinSound": {
+            "type": "string",
+            "const": "cut"
           }
         },
         "required": [
@@ -9156,6 +9160,10 @@
             "type": "number",
             "minimum": 0.02,
             "maximum": 16
+          },
+          "joinSound": {
+            "type": "string",
+            "const": "cut"
           }
         },
         "required": [

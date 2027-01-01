@@ -25,15 +25,31 @@ enum JoinSound {
     /// How many straight ramps draw one quarter wave; at 8 the level is within 0.05 dB of the curve.
     static let steps: Int64 = 8
 
+    /// What the sound does where `clip` follows `previous`: the join's own word, then the words cut out before the
+    /// piece, then the edit's default. transitionJoins in fx.ts has the same rule.
+    static func sound(of clip: EditProject.Clip, after previous: EditProject.Clip,
+                      _ transitions: EditProject.Transitions) -> EditProject.TransitionSound {
+        transitions.joins?[clip.id]?.sound ?? (previous.toUs != clip.fromUs ? clip.joinSound : nil) ?? transitions.default.sound ?? .fade
+    }
+
+    /// The sound of the join before a piece, and whether it is `cut` only because words were cut out there.
+    static func sound(atJoinOf clip: String, in project: EditProject) -> (sound: EditProject.TransitionSound, forCutWords: Bool) {
+        let clips = project.clips.filter { $0.sourceDurationUs > 0 }
+        let settings = project.transitions ?? EditProject.Transitions()
+        guard let at = clips.firstIndex(where: { $0.id == clip }), at > 0 else { return (settings.default.sound ?? .fade, false) }
+        let piece = clips[at], previous = clips[at - 1]
+        let forCutWords = settings.joins?[clip]?.sound == nil && previous.toUs != piece.fromUs && piece.joinSound == .cut
+        return (sound(of: piece, after: previous, settings), forCutWords)
+    }
+
     /// The joins whose sound crosses: those with a transition, unless its `sound` is `cut` or the sound goes straight on
     /// there (the same source at the same speed, which would only play itself twice).
     static func crossings(in project: EditProject) -> [Crossing] {
-        let joins = Dictionary(TransitionLook.joins(in: project).filter { $0.transition.sound != .cut }.map { ($0.clip, $0) },
-                               uniquingKeysWith: { first, _ in first })
-        guard !joins.isEmpty else { return [] }
+        let joins = Dictionary(TransitionLook.joins(in: project).map { ($0.clip, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let settings = project.transitions, !joins.isEmpty else { return [] }
         let clips = TimelineMap.placed(project).filter { $0.clip.sourceDurationUs > 0 }
         return zip(clips, clips.dropFirst()).compactMap { previous, next in
-            guard let join = joins[next.clip.id],
+            guard let join = joins[next.clip.id], sound(of: next.clip, after: previous.clip, settings) != .cut,
                   previous.clip.toUs != next.clip.fromUs || previous.clip.speed != next.clip.speed else { return nil }
             return Crossing(outgoing: previous.clip, incoming: next.clip, atUs: next.outStartUs, halfUs: join.halfUs)
         }

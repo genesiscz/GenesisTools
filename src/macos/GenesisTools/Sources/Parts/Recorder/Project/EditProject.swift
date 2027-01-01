@@ -170,6 +170,8 @@ struct EditProject: Codable, Equatable {
         var toUs: Int64
         /// 0.02 to 16; 2 plays the clip in half its time.
         var speed: Double = 1
+        /// Only `cut`: words were cut out before this piece, so its sound starts at once. A join's own sound wins.
+        var joinSound: TransitionSound?
 
         var sourceDurationUs: Int64 { max(0, toUs - fromUs) }
         /// A speed the decoder would refuse (0, negative, or not finite) plays at 1 rather than trapping on Int64(inf).

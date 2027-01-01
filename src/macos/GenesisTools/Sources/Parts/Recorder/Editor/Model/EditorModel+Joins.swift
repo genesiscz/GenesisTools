@@ -80,7 +80,9 @@ extension EditorModel {
     /// The transition of one join everywhere, with every number that was changed.
     func useAtAllJoins(_ join: EditJoin) {
         // The join's sound goes with it; `fade` is said, because the service keeps what a place had otherwise.
-        setTransition(.id(join.transition.lookID), ms: join.transition.ms, sound: join.transition.sound ?? .fade, for: .all)
+        // Only what the transition says: a piece that starts at once for its cut words does not make every join cut.
+        let sound = join.transition.sound ?? project.transitions?.default.sound ?? .fade
+        setTransition(.id(join.transition.lookID), ms: join.transition.ms, sound: sound, for: .all)
         show("All \(Plural.count(seenJoins.count, "join")) play this now.", error: false)
     }
 
