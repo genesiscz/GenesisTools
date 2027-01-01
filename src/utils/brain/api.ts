@@ -77,6 +77,10 @@ export const brainMethods = {
                 enough: z.boolean(),
                 by: z.string().nullable(),
                 note: z.string().nullable(),
+                closed: z
+                    .string()
+                    .nullable()
+                    .describe("the sources that no model may read, when the answer left some out"),
             }),
         }),
         effect: "reversible",
@@ -92,6 +96,7 @@ export const brainMethods = {
             notes: z.array(z.object({ name: z.string(), path: z.string(), text: z.string() })),
             empty: z.array(z.string()),
             left: z.array(z.string()),
+            off: z.boolean().optional().describe("the owner turned his notes off"),
         }),
         effect: "read",
         doc: "What the owner wrote about himself: his goals, what is his, the people he works with and how he writes. Read it before work that depends on what he wants or how he sounds.",

@@ -59,16 +59,21 @@ public struct WorkRowValue: Identifiable, Equatable, Sendable, Decodable {
     public var created: String?
     /// Its revision, when the read asked for it: a write names it so a later change is not overwritten.
     public var rev: Int?
+    /// On a row of the items an event ended: when, and whether a reopen messages a session.
+    public var eventEnded: String?
+    public var reopenTells: Bool?
     public var id: String { ref }
 
     public init(ref: String, state: String, type: String, severity: String? = nil, worker: String? = nil,
                 title: String, project: String? = nil, slot: String? = nil, pairings: [WorkPairingValue]? = nil,
                 assignee: String? = nil, outsideBlockers: Int? = nil, origin: WorkOriginValue? = nil,
-                due: String? = nil, updated: String? = nil, created: String? = nil, rev: Int? = nil) {
+                due: String? = nil, updated: String? = nil, created: String? = nil, rev: Int? = nil,
+                eventEnded: String? = nil, reopenTells: Bool? = nil) {
         self.ref = ref; self.state = state; self.type = type; self.severity = severity
         self.worker = worker; self.title = title; self.project = project; self.slot = slot
         self.pairings = pairings; self.assignee = assignee; self.outsideBlockers = outsideBlockers
         self.origin = origin; self.due = due; self.updated = updated; self.created = created; self.rev = rev
+        self.eventEnded = eventEnded; self.reopenTells = reopenTells
     }
 
     /// The states of an open item: the ones "Move to" offers.
@@ -962,7 +967,8 @@ public final class LiveWorkSource: WorkSource {
         let moment = ISO8601DateFormatter().string(from: since)
         return try reply(await rpc.work.list(WorkListParams(
             project: project, state: [done], since: moment,
-            fields: ["ref", "state", "type", "title", "project", "origin", "rev"], limit: 200, byEvent: true,
+            fields: ["ref", "state", "type", "title", "project", "origin", "rev", "eventEnded", "reopenTells"],
+            limit: 200, byEvent: true,
             call: project.map { WorkListParamsCall(project: $0) })))
     }
 

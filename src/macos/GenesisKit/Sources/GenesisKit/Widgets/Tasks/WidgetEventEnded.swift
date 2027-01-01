@@ -5,7 +5,10 @@ import SwiftUI
 @MainActor
 final class WidgetEventEnded: ObservableObject {
     @Published private(set) var rows: [WorkRowValue] = []
+    /// Why the list could not be read.
     @Published private(set) var failure: String?
+    /// Why the Undo of a row did nothing, by ref: it stays through a read, until that row's next good action.
+    @Published private(set) var undoFailures: [String: String] = [:]
     @Published private(set) var pending: Set<String> = []
     private let source: WorkSource
     private var project: String?
@@ -13,6 +16,9 @@ final class WidgetEventEnded: ObservableObject {
     /// How long a burst of store changes is gathered before one read.
     var settle: Duration = .milliseconds(500)
     var now: () -> Date = { Date() }
+    /// Waits until the next row's day is over.
+    var wait: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    private var expiry: Task<Void, Never>?
 
     init(source: WorkSource? = nil) {
         self.source = source ?? LiveWorkSource()
@@ -21,7 +27,7 @@ final class WidgetEventEnded: ObservableObject {
     func load(project: String?) async {
         generation += 1
         let mine = generation
-        if project != self.project { rows = []; failure = nil }
+        if project != self.project { rows = []; failure = nil; undoFailures = [:] }
         self.project = project
         do {
             let read = try await source.endedByEvent(
@@ -29,6 +35,7 @@ final class WidgetEventEnded: ObservableObject {
             guard mine == generation else { return }
             rows = read
             failure = nil
+            dropEnded()
         } catch {
             guard mine == generation, !Task.isCancelled else { return }
             failure = error.localizedDescription
@@ -56,11 +63,31 @@ final class WidgetEventEnded: ObservableObject {
         do {
             try await source.undoEventEnd(ref: row.ref, rev: row.rev, project: row.project)
             rows.removeAll { $0.ref == row.ref }
-            failure = nil
+            undoFailures[row.ref] = nil
         } catch {
-            failure = error.localizedDescription
+            undoFailures[row.ref] = error.localizedDescription
         }
         await load(project: self.project)
+    }
+
+    /// A row whose time the read does not give stays: the read asked for the last day only.
+    static func offered(_ row: WorkRowValue, at moment: Date) -> Bool {
+        WorkItemDetail.eventUndoEnds(row.eventEnded).map { moment < $0 } ?? true
+    }
+
+    /// Drops the rows whose day is over and waits once for the next one.
+    private func dropEnded() {
+        expiry?.cancel()
+        let moment = now()
+        rows = rows.filter { Self.offered($0, at: moment) }
+        guard let next = rows.compactMap({ WorkItemDetail.eventUndoEnds($0.eventEnded) }).min() else { return }
+        let wait = wait
+        let seconds = next.timeIntervalSince(moment)
+        expiry = Task { [weak self] in
+            do { try await wait(.seconds(seconds)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.dropEnded()
+        }
     }
 }
 
@@ -68,6 +95,12 @@ struct WidgetEventEndedList: View {
     @ObservedObject var model: WidgetEventEnded
     let project: String?
     @Environment(\.openURL) private var openURL
+
+    /// Checked again at each draw: the timer of the model can be late after a sleep.
+    private var shown: [WorkRowValue] {
+        let moment = model.now()
+        return model.rows.filter { WidgetEventEnded.offered($0, at: moment) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -78,12 +111,12 @@ struct WidgetEventEndedList: View {
                     Task { await model.load(project: project) }
                 }
             }
-            if !model.rows.isEmpty {
+            if !shown.isEmpty {
                 Text("Done by an event").kicker()
                 // A few rows, and the rest is in Work: this section sits above the to-dos.
-                ForEach(model.rows.prefix(5)) { row in self.row(row) }
-                if model.rows.count > 5 {
-                    Text("\(model.rows.count - 5) more in Work").font(.caption).foregroundStyle(.secondary)
+                ForEach(shown.prefix(5)) { row in self.row(row) }
+                if shown.count > 5 {
+                    Text("\(shown.count - 5) more in Work").font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
@@ -96,6 +129,17 @@ struct WidgetEventEndedList: View {
     }
 
     private func row(_ row: WorkRowValue) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            line(row)
+            if let reason = model.undoFailures[row.ref] {
+                Text(verbatim: "Not opened again: \(reason)").font(.caption).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .accessibilityIdentifier("tasks.event-ended.undo-failure.\(row.ref)")
+            }
+        }
+    }
+
+    private func line(_ row: WorkRowValue) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "bolt.circle").foregroundStyle(.secondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -104,7 +148,7 @@ struct WidgetEventEndedList: View {
             }
             Spacer(minLength: 4)
             KitButton("Undo", symbol: "arrow.uturn.backward", kind: .ghost, size: .small,
-                      tooltip: "Nobody said that it is done. This opens the item again.") {
+                      tooltip: WorkItemDetail.eventUndoHelp(tells: row.reopenTells == true)) {
                 Task { await model.undo(row) }
             }
             .disabled(model.pending.contains(row.ref))

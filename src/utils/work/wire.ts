@@ -141,6 +141,9 @@ export const listRowSchema = itemRowSchema
         rev: z.number().int().optional(),
         pairings: z.array(pairingRowSchema).optional(),
         waiting: waitingRowSchema.optional(),
+        /** With byEvent: when the event ended it, and whether a reopen messages a session. */
+        eventEnded: z.string().optional(),
+        reopenTells: z.boolean().optional(),
     })
     .partial();
 

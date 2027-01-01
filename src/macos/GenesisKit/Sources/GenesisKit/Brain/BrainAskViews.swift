@@ -89,6 +89,11 @@ public struct BrainAskView: View {
             Text(verbatim: written.text ?? written.note ?? "The model had no answer that the passages carry.")
                 .font(.system(size: 13)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("brain.answer.text")
+            if let closed = written.closed {
+                Text(verbatim: closed).font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("brain.answer.closed")
+            }
             if let by = written.by {
                 Text(verbatim: "Written by \(by). The numbers name the passages below.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -198,6 +203,12 @@ public struct BrainSidebarView: View {
                 FailureInline(.unexpected(failure, outcome: "Could not read your notes", action: "Read the notes",
                                           area: "brain"),
                               form: .compact, identifier: "brain.notes.failure") { Task { await model.loadNotes() } }
+            } else if let read = model.notes, read.off == true {
+                Toggle("Your notes are off.",
+                       isOn: Binding(get: { false }, set: { on in Task { await model.set("notes", on: on) } }))
+                    .toggleStyle(.switch).controlSize(.mini)
+                    .disabled(model.pendingSources.contains("notes"))
+                    .accessibilityIdentifier("brain.notes.off")
             } else if let read = model.notes {
                 ForEach(read.notes.filter { shown($0.name) }) { note in
                     Button { PathOpener.cursor(note.path) } label: {
@@ -248,15 +259,22 @@ public struct BrainSidebarView: View {
         }
     }
 
+    func switchOn(_ row: BrainSourceRow) -> Binding<Bool> {
+        Binding(get: { row.on }, set: { on in Task { await model.set(row.id, on: on) } })
+    }
+
+    func switchModels(_ row: BrainSourceRow) -> Binding<Bool> {
+        Binding(get: { row.models }, set: { models in Task { await model.set(row.id, models: models) } })
+    }
+
     private func sourceRow(_ row: BrainSourceRow) -> some View {
         let pending = model.pendingSources.contains(row.id)
         return VStack(alignment: .leading, spacing: 3) {
-            Toggle(row.label, isOn: Binding(get: { row.on }, set: { on in Task { await model.set(row.id, on: on) } }))
+            Toggle(row.label, isOn: switchOn(row))
                 .toggleStyle(.switch).controlSize(.mini).disabled(pending)
                 .accessibilityIdentifier("brain.source.\(row.id).on")
             if row.on {
-                Toggle("A model may read it",
-                       isOn: Binding(get: { row.models }, set: { models in Task { await model.set(row.id, models: models) } }))
+                Toggle("A model may read it", isOn: switchModels(row))
                     .toggleStyle(.checkbox).controlSize(.small).font(.system(size: 11)).disabled(pending)
                     .accessibilityIdentifier("brain.source.\(row.id).models")
             }

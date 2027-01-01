@@ -4,6 +4,15 @@
  */
 import { ReadError } from "@app/work/ui/components/Failure";
 import { useCopied } from "@app/work/ui/features/share/clipboard";
+import {
+    modelWrote,
+    offersMine,
+    type ReminderEdit,
+    toFixed,
+    toMine,
+    typed,
+    writtenBy,
+} from "@app/work/ui/features/waits/reminder-edits";
 import { useMarkReminded } from "@app/work/ui/features/waits/use-reminded";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import {
@@ -33,7 +42,7 @@ export function ReminderPanel({ person, refs }: { person: PersonWaits; refs?: st
     /** null: the language of the titles. */
     const [language, setLanguage] = useState<ReminderLanguage | null>(null);
     /** What he typed or a model wrote, per tone and language, so a switch and back loses nothing. */
-    const [edits, setEdits] = useState<Record<string, string>>({});
+    const [edits, setEdits] = useState<Record<string, ReminderEdit>>({});
     const asked = { who: person.who, tone, ...(refs ? { refs } : {}), ...(language ? { language } : {}) };
     const draft = useQuery({ ...workQuery("reminderDraft", asked), placeholderData: keepPreviousData });
     const model = useWorkWrite("reminderWrite");
@@ -47,8 +56,11 @@ export function ReminderPanel({ person, refs }: { person: PersonWaits; refs?: st
     const { text: fixed, language: shownLanguage, outside } = draft.data;
     // Each selection of items keeps its own text: a text about one item must not stand for all of them.
     const key = `${refs?.join(",") ?? "all"}:${tone}:${shownLanguage}`;
-    const text = edits[key] ?? fixed;
-    const keep = (value: string) => setEdits((current) => ({ ...current, [key]: value }));
+    const edit = edits[key];
+    const text = edit?.text ?? fixed;
+    const change = (next: (held: ReminderEdit | undefined) => ReminderEdit) =>
+        setEdits((current) => ({ ...current, [key]: next(current[key]) }));
+    const by = writtenBy(edit);
     // While the draft of another tone or language loads, the text on screen is the old one and belongs to no key.
     const loading = draft.isPlaceholderData;
     const writing = model.isPending;
@@ -56,7 +68,7 @@ export function ReminderPanel({ person, refs }: { person: PersonWaits; refs?: st
     const writeWithModel = async () => {
         try {
             const reply = await model.mutateAsync({ params: { ...asked, language: shownLanguage }, undo: false });
-            keep(reply.data.text);
+            change((held) => modelWrote(held, reply.data));
         } catch {
             // The mutation holds the refusal, shown below.
         }
@@ -96,8 +108,12 @@ export function ReminderPanel({ person, refs }: { person: PersonWaits; refs?: st
                 value={text}
                 readOnly={loading || writing}
                 aria-busy={loading || writing}
-                onChange={(event) => keep(event.currentTarget.value)}
+                onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    change((held) => typed(held, value));
+                }}
             />
+            {by !== null && <p className="text-[0.75rem] text-muted-foreground">Written by {by}.</p>}
             {writing && (
                 <p role="status" className="text-[0.75rem] text-muted-foreground">
                     A model writes the text. You can edit it when it is done.
@@ -122,14 +138,24 @@ export function ReminderPanel({ person, refs }: { person: PersonWaits; refs?: st
                     <Sparkles className="size-3.5" aria-hidden="true" />
                     {model.isPending ? "Writing…" : "Write with a model"}
                 </Button>
-                {edits[key] !== undefined && (
+                {edit?.text !== undefined && (
                     <Button
                         size="sm"
                         variant="ghost"
                         disabled={writing}
-                        onClick={() => setEdits(({ [key]: _gone, ...rest }) => rest)}
+                        onClick={() => change((held) => toFixed(held ?? {}))}
                     >
                         Back to the fixed text
+                    </Button>
+                )}
+                {offersMine(edit) && (
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={writing}
+                        onClick={() => change((held) => toMine(held ?? {}))}
+                    >
+                        Back to my text
                     </Button>
                 )}
                 <Button

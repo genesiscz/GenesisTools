@@ -172,7 +172,11 @@ export function ProofBlock({ data }: { data: ShowResult }) {
                         size="sm"
                         variant="secondary"
                         className="ml-auto"
-                        title="Nobody said that it is done: the event outside ended it. This opens the item again."
+                        title={`Nobody said that it is done: the event outside ended it. This opens the item again.${
+                            data.reopenTells === true
+                                ? " The last session that worked on it gets a message, if it still runs."
+                                : ""
+                        }`}
                         reason={reopen.isPending ? "Saving…" : undefined}
                         onClick={() =>
                             reopen.mutate({

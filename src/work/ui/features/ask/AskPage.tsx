@@ -37,6 +37,9 @@ export function AskPage({ question, onAsk }: { question: string | undefined; onA
     const written = useMutation({ mutationFn: (text: string) => callBrain("answer", { question: text }) });
     const { reset } = written;
 
+    // The answer reads the same search again, and its numbers name the passages of that read.
+    const shown = written.data?.found ?? found.data;
+
     // The question of a link, or of Back, fills the field; an answer belongs to its own question.
     useEffect(() => {
         setTyped(question ?? "");
@@ -84,7 +87,7 @@ export function AskPage({ question, onAsk }: { question: string | undefined; onA
                 <div className="flex flex-col gap-5" data-ask="">
                     {!asked ? (
                         <Start />
-                    ) : found.data === undefined ? (
+                    ) : found.data === undefined || shown === undefined ? (
                         found.error !== null ? (
                             <InlineError
                                 error={found.error}
@@ -118,11 +121,8 @@ export function AskPage({ question, onAsk }: { question: string | undefined; onA
                                 busy={written.isPending}
                                 onWrite={() => written.mutate(found.data.question)}
                             />
-                            <Passages
-                                found={found.data}
-                                title={written.data === undefined ? null : "Everything found"}
-                            />
-                            <LookedAt sources={found.data.sources} />
+                            <Passages found={shown} title={null} />
+                            <LookedAt sources={shown.sources} />
                         </>
                     )}
                 </div>
@@ -151,7 +151,7 @@ function Written(props: {
                     {busy ? "Writing…" : "Write an answer"}
                 </Button>
                 <p className={QUIET}>
-                    A model of your accounts reads the passages that you let models read, and names the passage of each
+                    A subscription model reads the passages that you let models read, and names the passage of each
                     fact.
                 </p>
                 {error !== null && <InlineError error={error} verb="read" typed={false} />}
@@ -159,7 +159,7 @@ function Written(props: {
         );
     }
 
-    const { answer, found } = result;
+    const { answer } = result;
     return (
         <section aria-label="The answer" className="flex flex-col gap-3" data-ask-answer="">
             {answer.text === null ? (
@@ -170,8 +170,10 @@ function Written(props: {
             {answer.text !== null && !answer.enough && (
                 <p className={QUIET}>The passages do not answer the question in full.</p>
             )}
-            {answer.by !== null && <p className={QUIET}>Written by {answer.by} from these passages.</p>}
-            <Passages found={found} title="What the model read" />
+            {answer.closed !== null && <p className={QUIET}>{answer.closed}</p>}
+            {answer.by !== null && (
+                <p className={QUIET}>Written by {answer.by}. The numbers name the passages below.</p>
+            )}
         </section>
     );
 }
@@ -272,7 +274,8 @@ function Start() {
             <section aria-label="Your notes" className="flex flex-col gap-3">
                 <h2 className={HEADING}>Your notes</h2>
                 {notes.error !== null && <InlineError error={notes.error} verb="read" typed={false} />}
-                {notes.data?.folder === null && (
+                {notes.data?.off && <NotesOff />}
+                {!notes.data?.off && notes.data?.folder === null && (
                     <div className="flex flex-col items-start gap-2">
                         <p className={QUIET}>
                             Four notes in your vault say what you work for, what is yours, who the people are and how
@@ -285,7 +288,7 @@ function Start() {
                         {start.error !== null && <InlineError error={start.error} typed={false} />}
                     </div>
                 )}
-                {notes.data?.folder != null && notes.data.notes.length === 0 && (
+                {!notes.data?.off && notes.data?.folder != null && notes.data.notes.length === 0 && (
                     <p className={QUIET}>Nothing is written yet in {notes.data.folder}.</p>
                 )}
                 {notes.data?.notes.map(({ path, text }) => (
@@ -301,6 +304,27 @@ function Start() {
                 )}
             </section>
         </>
+    );
+}
+
+function NotesOff() {
+    const client = useQueryClient();
+    const turnOn = useMutation({
+        mutationFn: () => callBrain("use", { source: "notes", on: true }),
+        onSuccess: () => client.invalidateQueries({ queryKey: ["brain"] }),
+    });
+
+    return (
+        <div className="flex flex-wrap items-center gap-3" data-notes-off="">
+            <p className="m-0 text-[0.8125rem]">Your notes are off.</p>
+            <Switch
+                checked={false}
+                disabled={turnOn.isPending}
+                onCheckedChange={() => turnOn.mutate()}
+                aria-label="Turn your notes on"
+            />
+            {turnOn.error !== null && <InlineError error={turnOn.error} typed={false} />}
+        </div>
     );
 }
 
@@ -327,8 +351,13 @@ function PlaceRow({ source }: { source: Source }) {
     const client = useQueryClient();
     const change = useMutation({
         mutationFn: (params: { on?: boolean; models?: boolean }) => callBrain("use", { source: source.id, ...params }),
-        onSuccess: (row) =>
-            client.setQueryData<Source[]>(SOURCES, (rows) => rows?.map((old) => (old.id === row.id ? row : old))),
+        onSuccess: (row) => {
+            client.setQueryData<Source[]>(SOURCES, (rows) => rows?.map((old) => (old.id === row.id ? row : old)));
+
+            if (row.id === "notes") {
+                void client.invalidateQueries({ queryKey: ["brain", "notes"] });
+            }
+        },
     });
 
     return (
