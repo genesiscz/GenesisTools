@@ -536,9 +536,9 @@ describe("accounts in turn", () => {
         expect(w.asked[0].request.why).toEqual({ kind: "other-account" });
     });
 
-    test("a spent money cap ends the yes and asks again", async () => {
+    test("a spent money cap ends also a yes for always, and asks again", async () => {
         const w = world([entry("api", "anthropic")]);
-        w.answers.push({ status: "done", picked: ["acc_api"], remember: "8h" });
+        w.answers.push({ status: "done", picked: ["acc_api"], remember: "always" });
         const session = await openAiUse(asking("person"), { deps: w.deps });
         await session.call((resolved, tag) => spend(resolved, tag, 0.99));
         expect(readConsent().tools.clips.uses.script.yes?.capUsd).toBe(1);

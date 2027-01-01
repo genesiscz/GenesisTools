@@ -331,7 +331,7 @@ describe("the dialog", () => {
             ticked: false,
             available: true,
         });
-        expect(notice.remember?.map((choice) => choice.id)).not.toContain("always");
+        expect(notice.remember?.at(-1)).toEqual({ id: "always", title: "Always, up to about $1.00" });
         expect(notice.remember?.[0].title).toBe("Just this once, up to about $1.00");
         expect(notice.fields?.[2].value).toBe("Your plans cost no money. Some accounts below cost real money");
     });

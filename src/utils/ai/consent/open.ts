@@ -390,8 +390,7 @@ export async function openAiUse(
             }
 
             const money = ids.some(isMoney);
-            const chosen = howLongOf(outcome.remember ?? "once");
-            const howLong = money && chosen === "always" ? "today" : chosen;
+            const howLong = howLongOf(outcome.remember ?? "once");
             const yes = await saveAnswer(
                 use,
                 {

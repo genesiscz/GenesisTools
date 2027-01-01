@@ -186,7 +186,8 @@ export function consentNotice(request: ConsentRequest, now: Date = new Date()): 
 
     const cap = Math.max(0, ...accounts.map((account) => (account.costs === "money" ? (account.usd?.cap ?? 0) : 0)));
     const hasMoney = accounts.some((account) => account.costs === "money");
-    const remember = HOW_LONG.filter((howLong) => !hasMoney || howLong !== "always").map((howLong) => ({
+    // "Always" for a paid account too: its yes ends at the cap, whatever its length.
+    const remember = HOW_LONG.map((howLong) => ({
         id: howLong,
         title: hasMoney ? `${HOW_LONG_TITLES[howLong]}, up to about ${dollars(cap)}` : HOW_LONG_TITLES[howLong],
     }));
