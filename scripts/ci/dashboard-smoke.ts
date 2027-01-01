@@ -75,6 +75,7 @@ export const SMOKE_DASHBOARDS: SmokeDashboard[] = [
         config: "src/work/ui/vite.config.ts",
         folder: "src/work/",
         uses: [
+            "src/ai-proxy/lib/",
             "src/azure-devops/",
             "src/brain/",
             "src/cmux/lib/",
@@ -82,7 +83,9 @@ export const SMOKE_DASHBOARDS: SmokeDashboard[] = [
             "src/gitlab/lib/",
             "src/handoff/",
             "src/hub/lib/",
+            "src/macos/lib/mail/",
             "src/meetings/lib/",
+            "src/ms-teams/lib/",
             "src/question/",
             "src/scripts/lib/",
             "src/todo/",

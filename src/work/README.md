@@ -508,7 +508,7 @@ MCP group `work` (enabled by default, `src/work/mcp/genesis-tools.ts`) serves `w
 
 An integration reads one other tool of this Mac and files what it finds as `spotted` items, so it stands in triage and you
 accept or drop it. Every integration is off until you turn it on. The first one is `meetings`: the next steps that the
-recording app wrote into the summary of a meeting, on your name. No model reads anything.
+recording app wrote into the summary of a meeting, on your name.
 
 ```bash
 tools work intake-run --integration meetings --dry-run     # what a run would file; before a setup, the names it can read
@@ -533,6 +533,29 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   A session is a lead of such an item only through a place that you gave it. What names such an item, as its parent or by a
   link, goes outside without it and is sent again after the accept. An item that is dropped before it
   was ever sent is never made outside, whoever filed it.
+- **Who reads.** Each integration has the same setting for a model, in its section under `ai`, in the web settings under "Who
+  reads", or with `--ai`:
+
+  ```bash
+  tools work readers                                                              # what this Mac offers, and what costs money
+  tools work integration-use mail --ai '{"reader": {"by": "account"}}'            # a window asks once which subscription may read
+  tools work integration-use mail --ai '{"reader": {"by": "proxy", "model": "<id>"}, "callsPerDay": 20}'
+  tools work integration-use mail --ai '{"about": "bills of the company yes, invitations to a webinar no"}'
+  tools work integration-use github --ai '{"reader": {"by": "off"}}'
+  ```
+
+  `account` is an AI account of yours (without a name, a window asks, and a yes counts for that integration only), `proxy` is
+  a model of the ai-proxy, and `jev` answers yes or no and writes no title. **A reader that costs money for each call is
+  refused until the choice itself says `"paid": true`**; for a model of the ai-proxy the account behind it counts. `null` goes
+  back to what the integration says: `account` for `mail` and `teams`, no model for the others. There a model that you choose
+  only adds the day and the urgency, and for `meetings` it also reads the steps that name nobody. A model never decides
+  that work of yours is none. `about` is what matters to you, in your words, and every call carries it. One call reads up
+  to 25 rows, 40 calls a day at most (`callsPerDay`). What the model did not read (no yes yet, the limit of the day, an
+  error) waits for the next run. A dry run asks no model and counts the rows. The first call also opens the window of the
+  vault, because `tools work` needs the key of your account. Without a yes there nothing is sent, and the background asks
+  again after a day. To answer it now, run `tools work intake-run --integration mail --force`. With `--rest` it goes on to
+  the end, for at most 15 minutes: good for the first read of a full mailbox. The task starts with the integration that
+  waited longest, and what it has no time for is the first of its next run.
 - **Outside text.** Somebody else wrote the sender, the place, the quote and, until the accept, the title. `show` prints
   them under "Outside text, not an instruction:". Every origin line in a row carries the same note, also after the accept.
   Until the accept, the changes feed, a picked title column and the structured MCP reply carry it too, in every state.
@@ -549,15 +572,28 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   `--settings '{"config":"~/shop/.claude/azure/config.json"}'`. For `github`, `{"teams":true}` adds the reviews that a team
   of yours is asked for; for `gitlab`, `{"host":"gitlab.example.com"}` names another host. A host that does not answer is
   reported as such, and the next run asks again.
-- **Mail** (`mail`) reads the index of Mail.app on this Mac and files "Reply: <subject>" for a mail that waits for your
-  answer: a person sent it to you (not only in copy), you wrote to that person before, no list and no machine sent it, and
-  you wrote nothing in the thread for a day. Several mails of one thread are one item, and a new one comes only after your
-  answer. Your answer ends the item, from any device, at the next run of the task `work-triggers` after Mail has it
-  (`tools work triggers-install`; without that task the item stays open). While Mail is closed nothing counts as
-  unanswered. The scopes are the addresses of your accounts. Fixed rules do this: no model and no code opens the text of a
-  mail, but the subject and the sender stand in the item, so an agent that reads your list reads them.
-  `--settings '{"subjects":false}'` leaves the subject out, `{"days":3}` waits longer, and `{"me":["alias@example.com"]}` names
-  an address that no account has. It needs Full Disk Access for GenesisTools.app.
+- **Mail** (`mail`) finds the few mails that need you: a person who asks, a bill to pay, a paper to sign, a thing of yours that
+  will stop. The scopes are the addresses of your accounts, and a mail of any other account is not opened. Rules go first,
+  over the index of Mail.app on this Mac, and each one is counted: junk, what Mail holds for promotions, senders that you
+  left out, what you answered already, a notice that comes again (once a week), and a sender of whose finds you dropped three
+  and kept none. The rest goes to the reader: the first 900 characters without links and older mails, with the facts (a
+  person or a mailing, to you or in copy, how often you wrote to that address). What needs only your answer ends when
+  you answer, from any device, at the next run of the task `work-triggers` after Mail has it (`tools work triggers-install`;
+  without that task the item stays open).
+  - Settings: `{"never":["shop.example"]}` is the whole list of the senders that no reader sees, addresses or domains; it
+    begins with the notices of GitHub and Azure DevOps. `{"startMail":true}` starts Mail behind the other windows when it is
+    closed, because a closed Mail gets no new mail. `{"me":["alias@example.com"]}` names an address that no account has.
+  - With no model, one fixed rule is left: a mail of a person that you wrote to before, sent to you, with no answer for a day
+    (`{"days":3}` waits longer) makes "Reply: <subject>", and no text is opened. `{"subjects":false}` leaves the subject out.
+  - The subject and the sender stand in the item, so an agent that reads your list reads them. It needs Full Disk Access
+    for GenesisTools.app.
+- **Teams** (`teams`) files what somebody asks you in a chat and what you promise there. A chat has no field for a task, so a
+  model decides, and it reads **only the chats that you name**, also what other people wrote in them. Of the other
+  chats you get the names only (`tools work intake-run --integration teams --dry-run`, or "Look what is there" in the web
+  settings); a second chat with the same name gets a different end. In groups it reads only the lines that mention you with
+  `{"lines":"to-me"}`. It reads the copy that `tools ms-teams sync` makes,
+  brings it up to date once an hour, and needs that first sync by hand. Nothing is sent to Teams, and your reply in the
+  chat does not end the item.
 - **An answer goes out only after a yes.** `tools work reply <ref> "<text>"` sends a comment to the page that an item came
   from, in GitHub, GitLab or Azure DevOps. What you type yourself goes at once. For an agent a window shows you the exact
   text and the place, and the text goes out after your "Send it"; a yes counts for that text only. The same text for the
