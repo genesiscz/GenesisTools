@@ -161,11 +161,13 @@ async function attachFile(input: {
     request: Request;
     ref: string;
     name: string;
+    /** The caller's id of this write, which the events name, so that its own tab knows it again. */
+    requestId: string | undefined;
     call: WorkDoor["call"];
     /** Asked again after the upload: access can be lost while the body arrives. */
     readmit(): Promise<Admitted | Response>;
 }): Promise<Response> {
-    const { request, ref, name, call, readmit } = input;
+    const { request, ref, name, requestId, call, readmit } = input;
 
     const bytes = await boundedBody(
         request,
@@ -218,7 +220,7 @@ async function attachFile(input: {
             label: name,
             ...(mime !== null && mime.length > 0 ? { mime } : {}),
         },
-        { caller: admitted.caller(undefined, project) }
+        { caller: admitted.caller(undefined, project), ...(requestId !== undefined ? { request: requestId } : {}) }
     );
 
     if (!reply.ok) {
@@ -309,6 +311,7 @@ export function createWorkHttpHandler(options: {
                 request,
                 ref: decodedSegment(attachTo),
                 name: url.searchParams.get("name") ?? "attachment",
+                requestId: url.searchParams.get("request") ?? undefined,
                 call: door.call,
                 readmit,
             });

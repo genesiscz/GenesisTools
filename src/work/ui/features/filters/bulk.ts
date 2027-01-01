@@ -8,6 +8,33 @@ import { VERB_FROM } from "@app/work/ui/lib/verbs";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 
+/**
+ * The picked items that "Mark as duplicates" acts on: one with a picked row above it is left out. A tick on a parent
+ * ticks the rows under it, so the person did not choose those, and marking them would drop them.
+ */
+export function mergeChoice(refs: Iterable<string>, outline: Iterable<Pick<OutlineNode, "ref" | "above">>): string[] {
+    const picked = new Set(refs);
+    const above = new Map<string, string>();
+
+    for (const node of outline) {
+        if (node.above !== null && !above.has(node.ref)) {
+            above.set(node.ref, node.above);
+        }
+    }
+
+    const underPicked = (ref: string): boolean => {
+        for (let up = above.get(ref); up !== undefined; up = above.get(up)) {
+            if (picked.has(up)) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    return [...picked].filter((ref) => !underPicked(ref));
+}
+
 export const BULK_VERBS = [
     "accept",
     "claim",

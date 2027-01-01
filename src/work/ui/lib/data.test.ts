@@ -755,6 +755,22 @@ describe("an undo never takes back a later change of another writer", () => {
         return ((await other("add", { type: "task", title })) as { items: { id: string }[] }).items[0].id;
     }
 
+    test("a removed attachment comes back with its words by the undo of the removal", async () => {
+        const ref = await added("with a shot");
+        const pointer = { kind: "file", target: "/tmp/shots/a.png" };
+        await other("point", { ref, ...pointer, label: "The shot", mime: "image/png" });
+        const client = new QueryClient();
+        const params = { ref, ...pointer };
+        const plan = await planUndo(client, "unpoint", params, {});
+        const entry = plan?.(await writeWork(client, "unpoint", { params }));
+        const held = async () => ((await other("show", { ref })) as ShowResult).pointers;
+
+        expect(await held()).toEqual([]);
+        expect(entry?.label).toBe('Removed the attachment "The shot" from "with a shot"');
+        await entry?.undo();
+        expect((await held())[0]).toMatchObject({ ...pointer, meta: { label: "The shot", mime: "image/png" } });
+    });
+
     /** A parent with three children, and the move of the last one to the front, with its undo. */
     async function reordered() {
         const parent = await added("parent");

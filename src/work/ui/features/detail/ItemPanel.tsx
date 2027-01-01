@@ -51,7 +51,7 @@ import {
 } from "react";
 import { Activity } from "./Activity";
 import { ChildActions, Children, hangsBelow, useChildOutline } from "./Children";
-import { revConflictOf } from "./conflict";
+import { revConflictOf, saveOver } from "./conflict";
 import { useDraft } from "./drafts";
 import { EditPlacesProvider } from "./edit-place";
 import { drawerBounds, drawerWidth, maxSeq, type RemoteNotice, remoteNotice } from "./model";
@@ -671,10 +671,12 @@ function ItemDetail({
     // The revision and the title the title edit started from: a save names it, and a change since shows here.
     const titleBase = useRef({ rev: item.rev, title: item.title });
     const save = (patch: { title?: string; body?: string | null; acceptance?: string | null }, ifRev?: number) =>
-        edit.mutateAsync({
-            params: { ref: item.id, ...patch, ...(ifRev !== undefined ? { ifRev } : {}) },
-            call: { project: item.project },
-        });
+        saveOver(Object.keys(patch), ifRev, (at) =>
+            edit.mutateAsync({
+                params: { ref: item.id, ...patch, ...(at !== undefined ? { ifRev: at } : {}) },
+                call: { project: item.project },
+            })
+        );
     // The path above, then this item's ref: the breadcrumb takes its last crumb as the page itself, so without the ref
     // the parent would be plain text. The title stands right under it. A long title is cut, so the path stays one line.
     const above = data.ancestors.map((row) => ({

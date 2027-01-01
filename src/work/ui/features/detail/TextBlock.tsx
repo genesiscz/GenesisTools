@@ -10,6 +10,8 @@
 
 import { DraftLine } from "@app/work/ui/components/DraftLine";
 import { InlineError } from "@app/work/ui/components/Failure";
+import { AttachStatus, useAttachFiles } from "@app/work/ui/features/comments/attach-files";
+import { carriesFile, filesOf, pastedFiles, takeFiles } from "@app/work/ui/features/comments/attachment-model";
 import { ChecklistText } from "@app/work/ui/features/comments/ChecklistText";
 import { openPower } from "@app/work/ui/features/power/open";
 import { clearDraft, type Draft, differs, keepDraft, readDraft } from "@app/work/ui/lib/drafts";
@@ -119,6 +121,7 @@ export function TextBlock({
 
     const open = (from?: Draft): void => {
         const start = from?.text ?? text;
+        setAttached([]);
         setRestored(from);
         base.current = from?.rev ?? rev;
         setError(null);
@@ -165,6 +168,14 @@ export function TextBlock({
         revealText(() => withEditor(block.current), ask.target);
         return true;
     });
+
+    const attach = useAttachFiles(itemRef);
+    const [attached, setAttached] = useState<string[]>([]);
+
+    const attachFiles = async (files: File[]): Promise<void> => {
+        const sent = await attach.upload(files);
+        setAttached(sent.map((file) => file.name));
+    };
 
     const discardTitle = `Throw the draft away; the ${label.toLowerCase()} stays as it is`;
     const inFlight = useRef(false);
@@ -330,6 +341,14 @@ export function TextBlock({
                 className="flex min-w-0 flex-col gap-2"
                 data-field={field}
                 ref={block}
+                // Taken on the way down: the editor under this would drop a pasted or dropped file without a word.
+                onPasteCapture={(event) => takeFiles(event, pastedFiles(event.clipboardData), attachFiles)}
+                onDropCapture={(event) => takeFiles(event, filesOf(event.dataTransfer), attachFiles)}
+                onDragOver={(event) => {
+                    if (carriesFile(event.dataTransfer)) {
+                        event.preventDefault();
+                    }
+                }}
                 onKeyDown={(event) => {
                     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                         event.preventDefault();
@@ -433,6 +452,13 @@ export function TextBlock({
                         onTakeTheirs={close}
                     />
                 )}
+                {attached.length > 0 && (
+                    <Hint>
+                        Attached {attached.join(", ")}. {attached.length === 1 ? "It is" : "They are"} under
+                        Attachments, not in the {label.toLowerCase()}.
+                    </Hint>
+                )}
+                <AttachStatus attach={attach} />
                 <InlineError error={error} onRetry={saving ? undefined : () => void save()} />
             </div>
         </Section>

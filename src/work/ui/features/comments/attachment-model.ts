@@ -6,6 +6,7 @@
 import { serverBase } from "@app/work/ui/lib/connection";
 import type { Change } from "@genesiscz/utils/work/model/change";
 import { WORK_ROUTES } from "@genesiscz/utils/work/remote/routes";
+import { UploadRefusal } from "./attachment-upload";
 
 /** Where an item names a link or a path: its text, its acceptance, or one comment (by its journal line). */
 export type AttachmentPlace =
@@ -171,6 +172,60 @@ const PICTURE = /\.(png|jpe?g|gif|webp|avif|bmp)$/i;
 
 export function isPicture(target: string, mime?: string): boolean {
     return mime?.startsWith("image/") === true || PICTURE.test(target);
+}
+
+export interface SendResult {
+    sent: File[];
+    /** Files that were refused for good, each with why. */
+    refused: { file: File; error: unknown }[];
+    /** Files worth another try, and the failure that stopped them. */
+    unsent: File[];
+    error: unknown;
+}
+
+/** Sends the files one by one. A refused file is passed over; any other failure stops, and the rest wait for a retry. */
+export async function sendFiles(files: File[], send: (file: File) => Promise<void>): Promise<SendResult> {
+    const result: SendResult = { sent: [], refused: [], unsent: [], error: null };
+
+    for (const [index, file] of files.entries()) {
+        try {
+            await send(file);
+            result.sent.push(file);
+        } catch (error) {
+            if (error instanceof UploadRefusal) {
+                result.refused.push({ file, error });
+                continue;
+            }
+
+            result.unsent = files.slice(index);
+            result.error = error;
+            break;
+        }
+    }
+
+    return result;
+}
+
+/** The files a paste means to attach. A paste that has words of its own beside them stays a text paste. */
+export function pastedFiles(data: Pick<DataTransfer, "files" | "getData">): File[] {
+    const words = data.getData("text/plain").trim();
+    const named = Array.from(data.files).some((file) => file.name === words);
+    return words === "" || named ? filesOf(data) : [];
+}
+
+/** Takes the files of a paste or a drop over from the editor under it, which would drop them without a word. */
+export function takeFiles(
+    event: { preventDefault(): void; stopPropagation(): void },
+    files: File[],
+    attach: (files: File[]) => void
+): void {
+    if (files.length === 0) {
+        return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    attach(files);
 }
 
 /** The files a paste or a drop carries; a pasted screenshot has no name, so it gets one with its time. */

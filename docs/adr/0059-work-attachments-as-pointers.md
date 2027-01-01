@@ -32,3 +32,8 @@ goes, the `unpoint` handler deletes the copy, and the item's folder when it is l
 path as text only. A path outside the attachments folder is never deleted, and a dry run deletes nothing. A periodic
 sweep was the alternative; it was not chosen because the web has no undo for an unpoint, so nothing could need the file
 again, and a sweep would need its own schedule.
+
+Update 2027-01-01 19:21: the web now has an Undo for the removal of an attachment, so the update above no longer holds.
+`unpoint` keeps the stored copy. The periodic `triggersRun` pass removes a copy whose last pointer the journal says
+was removed more than 30 days ago, and that no pointer, item text or comment names. Main disadvantage: on a Mac where
+the triggers task is not installed, the copy stays until somebody runs `triggersRun` by hand.

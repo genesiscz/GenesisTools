@@ -4,10 +4,14 @@
  * absolute path, so an agent opens it with any file tool. The web door is the only writer of the folder; a link or a
  * typed path is a plain pointer with no copy (ADR 0059).
  */
+import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { logger } from "@genesiscz/utils/logger";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
+
+const log = logger.child({ component: "work:attachments" });
 
 /** About 20 MB: a screenshot or a log, not a video. */
 export const ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
@@ -100,8 +104,8 @@ export function isStoredAttachment(path: string): boolean {
 }
 
 /**
- * Removes a stored copy once no pointer names it (w_tgovp3em), and the item's folder when it is left empty. The
- * journal keeps the old path as text. A path outside the store's folder is never touched. True when a file went.
+ * Removes a stored copy, and the item's folder when it is left empty. A path outside the store's folder is never
+ * touched. True when a file went.
  */
 export function dropAttachment(path: string): boolean {
     if (!isStoredAttachment(path) || !isOwnFile(path)) {
@@ -116,6 +120,50 @@ export function dropAttachment(path: string): boolean {
     }
 
     return true;
+}
+
+/** How long a stored copy stays after its last pointer was removed. */
+export const REMOVED_ATTACHMENT_DAYS = 30;
+
+/**
+ * Removes the stored copies whose pointer the journal says was removed over 30 days ago (w_tgovp3em), and that no
+ * pointer, item text or comment names now. Returns how many files went.
+ */
+export function sweepRemovedAttachments(db: Database, now: Date): number {
+    const before = new Date(now.getTime() - REMOVED_ATTACHMENT_DAYS * 86_400_000).toISOString();
+    const removed = db
+        .query<{ target: string }, [string]>(
+            `SELECT json_extract(payload, '$.pointer.target') AS target FROM changes
+             WHERE kind = 'unpointed' GROUP BY target HAVING MAX(ts) < ?`
+        )
+        .all(before);
+    let gone = 0;
+
+    for (const { target } of removed) {
+        if (!isStoredAttachment(target) || !isOwnFile(target)) {
+            continue;
+        }
+
+        // A text names a copy by its path or its address; both hold the file name, which starts with its own hash.
+        const name = basename(target);
+        const named = db
+            .query(
+                `SELECT 1 FROM pointers WHERE target = ?1
+                 UNION ALL SELECT 1 FROM items
+                     WHERE instr(coalesce(body, '') || coalesce(acceptance, '') || fields, ?2) > 0
+                 UNION ALL SELECT 1 FROM changes
+                     WHERE kind IN ('commented', 'comment-edited') AND instr(payload, ?2) > 0
+                 LIMIT 1`
+            )
+            .get(target, name);
+
+        if (named === null && dropAttachment(target)) {
+            log.info({ path: target }, "removed a stored attachment that nothing names");
+            gone++;
+        }
+    }
+
+    return gone;
 }
 
 /** The stored file of an item, or null for a name the folder cannot hold (a path, "..") or a file that is not there. */

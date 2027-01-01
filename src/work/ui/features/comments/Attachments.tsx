@@ -10,16 +10,16 @@ import { useKeptText } from "@app/work/ui/features/detail/drafts";
 import { useEditPlaces } from "@app/work/ui/features/detail/edit-place";
 import { actorLabel } from "@app/work/ui/features/detail/model";
 import { CopyButton } from "@app/work/ui/features/detail/Outside";
-import { DETAIL_LIST, DETAIL_ROW, Hint, MiddleText } from "@app/work/ui/features/detail/parts";
-import { useWorkWrite, workKeys } from "@app/work/ui/lib/hooks";
+import { DETAIL_LIST, DETAIL_ROW, MiddleText } from "@app/work/ui/features/detail/parts";
+import { useWorkWrite } from "@app/work/ui/lib/hooks";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { Pointer } from "@genesiscz/utils/work/model/item";
 import type { ShowResult } from "@genesiscz/utils/work/read";
-import { useQueryClient } from "@tanstack/react-query";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Tooltip } from "@ui/vitrinka/atoms/tooltip";
 import { MessageSquare, Pencil, X } from "lucide-react";
 import { type ClipboardEvent, type DragEvent, type ReactNode, useMemo, useState } from "react";
+import { AttachStatus, useAttachFiles } from "./attach-files";
 import {
     ATTACHMENT_KINDS,
     type Attachment,
@@ -31,7 +31,6 @@ import {
     storedFileUrl,
     typedAttachment,
 } from "./attachment-model";
-import { uploadAttachment } from "./attachment-upload";
 
 export function useAttachments(data: ShowResult) {
     return useMemo(
@@ -62,6 +61,8 @@ function AttachedRow({ item, pointer, onRemove }: { item: string; pointer: Point
     const stored = storedFileUrl(item, pointer.target);
     const name = meta.label ?? pointer.target.split("/").at(-1) ?? pointer.target;
     const link = pointer.kind === "url";
+    // A file that only has a picture's name gets the plain row of a file.
+    const [broken, setBroken] = useState(false);
 
     return (
         <li
@@ -70,11 +71,12 @@ function AttachedRow({ item, pointer, onRemove }: { item: string; pointer: Point
             data-stored={stored !== undefined}
         >
             <span className="w-10 flex-none text-xs text-muted-foreground">{link ? "Link" : "File"}</span>
-            {stored !== undefined && isPicture(pointer.target, meta.mime) ? (
+            {stored !== undefined && !broken && isPicture(pointer.target, meta.mime) ? (
                 <a href={stored} target="_blank" rel="noreferrer noopener" title={pointer.target} className="flex-none">
                     <img
                         src={stored}
                         alt={name}
+                        onError={() => setBroken(true)}
                         className="h-12 max-w-24 rounded-sm border border-border object-cover"
                     />
                 </a>
@@ -171,15 +173,12 @@ export function Attachments({ data }: { data: ShowResult }) {
     );
     const point = useWorkWrite("point");
     const unpoint = useWorkWrite("unpoint");
-    const client = useQueryClient();
     // A link or a path typed before a close or a reload is still in the field.
     const [typed, setTyped, clearTyped] = useKeptText(data.item.id, "attach");
     const [said, setSaid, clearSaid] = useKeptText(data.item.id, "attach-note");
     const [problem, setProblem] = useState<string | null>(null);
-    const [copying, setCopying] = useState(0);
-    // Files whose copy failed, kept so Retry sends them again; the line says what failed in the app's words.
-    const [unsent, setUnsent] = useState<{ files: File[]; error: unknown } | null>(null);
     const item = data.item.id;
+    const attach = useAttachFiles(item);
     const project = data.item.project;
     const attached = data.pointers.filter((pointer) => ATTACHMENT_KINDS.includes(pointer.kind));
     const pointed = new Set(attached.map((pointer) => pointer.target));
@@ -208,31 +207,13 @@ export function Attachments({ data }: { data: ShowResult }) {
         );
     };
 
-    const upload = async (files: File[]): Promise<void> => {
-        setProblem(null);
-        setUnsent(null);
-        setCopying((count) => count + files.length);
-        const kept: File[] = [];
-
-        try {
-            for (const one of files) {
-                await uploadAttachment(item, one);
-                kept.push(one);
-            }
-        } catch (error) {
-            setUnsent({ files: files.filter((one) => !kept.includes(one)), error });
-        } finally {
-            setCopying((count) => count - files.length);
-            await client.invalidateQueries({ queryKey: workKeys.all });
-        }
-    };
-
     const take = (event: ClipboardEvent | DragEvent, transfer: DataTransfer | null): void => {
         const files = filesOf(transfer);
 
         if (files.length > 0) {
             event.preventDefault();
-            void upload(files);
+            setProblem(null);
+            void attach.upload(files);
         }
     };
 
@@ -329,21 +310,12 @@ export function Attachments({ data }: { data: ShowResult }) {
                     Add
                 </Button>
             </form>
-            {copying > 0 && <Hint>Keeping a copy of {copying === 1 ? "the file" : `${copying} files`}…</Hint>}
             {problem !== null && (
                 <p className="text-xs work-tone-warn" role="status">
                     {problem}
                 </p>
             )}
-            {unsent !== null && (
-                <InlineError
-                    typed={false}
-                    error={unsent.error}
-                    onRetry={() => {
-                        void upload(unsent.files);
-                    }}
-                />
-            )}
+            <AttachStatus attach={attach} />
             <InlineError
                 typed={false}
                 error={point.error ?? unpoint.error}

@@ -67,7 +67,7 @@ tools work reopen <ref> --why "<text>" [--deliver never]
 tools work comment <ref> "<text>"      tools work comment-edit <ref> <id> "<text>"      tools work comment-delete <ref> <id>
 tools work watch <ref> [--off]      tools work watching [--who me|owner|<session>]
 tools work point <ref> <url|file|pr|commit|…> <target> [--label "<text>"] [--mime <type>]
-tools work unpoint <ref> <kind> <target>      (removing the last pointer to a stored file deletes its copy under ~/.genesis-tools/work/attachments/)
+tools work unpoint <ref> <kind> <target>      (a stored copy under ~/.genesis-tools/work/attachments/ stays 30 days after its last pointer, then the triggers run deletes it)
 tools work tags [--all] [--q <part>] [--project <p>]      tools work tag-set <name> [--saved] [--color <c>]
 tools work tag-rename <from> <to> [--project <p>]      tools work tag-delete <name> [--project <p>]
 tools work ui-get <key,…>      tools work ui-set <key> '<json>' [--if-rev <n>]

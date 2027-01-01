@@ -939,6 +939,31 @@ export async function planUndo(
         };
     }
 
+    // A removed link or file comes back with its words; a stored copy is still on the disk then.
+    if (method === "unpoint" && ref !== undefined) {
+        const shown = unwrapWork("show", await callWork("show", { ref }, call));
+        const gone = shown.pointers.find((one) => one.kind === params.kind && one.target === params.target);
+
+        if (gone === undefined) {
+            return undefined;
+        }
+
+        const { label, mime } = gone.meta ?? {};
+        const again = {
+            ref,
+            kind: gone.kind,
+            target: gone.target,
+            ...(label !== undefined ? { label } : {}),
+            ...(mime !== undefined ? { mime } : {}),
+        };
+        const name = label ?? gone.target.split("/").at(-1);
+        return () => ({
+            label: `Removed the attachment "${name}" from "${shown.item.title}"`,
+            undo: write("point", again),
+            redo,
+        });
+    }
+
     // A sprint comes back with its name and days; a new one is deleted again (w_jdvvcrif).
     if (method === "sprintSet" || method === "sprintDelete") {
         const project = typeof params.project === "string" ? params.project : call.project;

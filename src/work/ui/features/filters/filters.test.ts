@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
-import { partialWords } from "@app/work/ui/features/filters/bulk";
+import { mergeChoice, partialWords } from "@app/work/ui/features/filters/bulk";
 import {
     BUILTIN_VIEWS,
     chipRemoval,
@@ -737,4 +737,20 @@ describe("the menus over several items", () => {
         await pushed[0]?.undo();
         expect(undone).toEqual(["c", "a"]);
     });
+});
+
+test("mark as duplicates leaves out the items under a picked one, and keeps a child picked without its parent", () => {
+    const outline = [
+        { ref: "w_parent", above: null },
+        { ref: "w_child", above: "w_parent" },
+        { ref: "w_grandchild", above: "w_child" },
+        { ref: "w_other", above: null },
+        { ref: "w_lone", above: "w_unpicked" },
+    ];
+
+    expect(mergeChoice(["w_parent", "w_child", "w_grandchild", "w_other", "w_lone"], outline)).toEqual([
+        "w_parent",
+        "w_other",
+        "w_lone",
+    ]);
 });

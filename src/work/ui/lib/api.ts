@@ -133,6 +133,13 @@ export function newRequestId(): string {
     return `web_${crypto.randomUUID()}`;
 }
 
+/** A new id that this tab answers for, for a write that goes another way than `callWork` (an upload). */
+export function ownRequestId(): string {
+    const request = newRequestId();
+    rememberRequest(request);
+    return request;
+}
+
 /** True for the request id of a write that this tab sent; a call inside a batch carries the batch's id and "#<n>". */
 export function isOwnRequest(request: string): boolean {
     return ownRequests.has(request) || ownRequests.has(request.replace(/#\d+$/, ""));

@@ -2849,6 +2849,48 @@ describe("limits of a list", () => {
 describe("attachments", () => {
     const bytes = new TextEncoder().encode("a log line");
 
+    test("a removed stored file stays for 30 days, then the triggers run removes what nothing names", async () => {
+        const port: TriggerPort = {
+            kinds: () => [],
+            power: async () => "ac",
+            scheduled: async () => true,
+            install: async () => {
+                throw new Error("not in this test");
+            },
+            uninstall: async () => {
+                throw new Error("not in this test");
+            },
+        };
+        const on = (day: string): WorkSession => ({
+            ctx: { ...ctx("s-a"), ports: { ...ctx("s-a").ports, triggers: port }, now: () => `${day}T10:00:00.000Z` },
+            call: {},
+            alive: async () => null,
+            context: async () => {
+                throw new Error("no session context in this test");
+            },
+        });
+        const run = async (method: string, params: Record<string, unknown>, day: string) => {
+            const reply = await callWork(method, params, on(day));
+            expect(reply.diagnostics).toEqual([]);
+            return (reply.ok ? reply.data : undefined) as WriteData;
+        };
+        const ref = (await run("add", { type: "task", title: "shots" }, "2026-11-01")).items[0].id;
+        const lone = storeAttachment({ item: ref, name: "lone.log", bytes }).path;
+        const named = storeAttachment({ item: ref, name: "named.log", bytes });
+
+        for (const target of [lone, named.path]) {
+            await run("point", { ref, kind: "file", target }, "2026-11-01");
+            await run("unpoint", { ref, kind: "file", target }, "2026-11-01");
+        }
+
+        await run("comment", { ref, text: `see ${named.file}` }, "2026-11-01");
+        await run("triggersRun", {}, "2026-11-30");
+        expect(existsSync(lone)).toBe(true);
+        await run("triggersRun", {}, "2026-12-02");
+        expect(existsSync(lone)).toBe(false);
+        expect(existsSync(named.path)).toBe(true);
+    });
+
     test("a name with a run of dots is stored under a name every reader takes", () => {
         const stored = storeAttachment({ item: "w_dots", name: "report..txt", bytes });
         expect(isStoredAttachment(stored.path)).toBe(true);

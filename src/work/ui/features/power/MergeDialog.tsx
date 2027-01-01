@@ -5,7 +5,8 @@
 
 import { InlineError } from "@app/work/ui/components/Failure";
 import { LabelIcon } from "@app/work/ui/components/LabelChip";
-import { nodesFromCache } from "@app/work/ui/features/filters/BulkActions";
+import { cachedOutline, nodesFromCache } from "@app/work/ui/features/filters/BulkActions";
+import { mergeChoice } from "@app/work/ui/features/filters/bulk";
 import { callWork } from "@app/work/ui/lib/api";
 import { workKeys } from "@app/work/ui/lib/hooks";
 import { selection } from "@app/work/ui/lib/selection";
@@ -32,7 +33,11 @@ export function mergeCalls(keep: string, others: readonly string[], keepTitle: s
 
 export function MergeDialog({ refs, onClose }: { refs: readonly string[]; onClose: () => void }) {
     const client = useQueryClient();
-    const nodes = useMemo(() => [...nodesFromCache(client, refs).values()], [client, refs]);
+    const nodes = useMemo(
+        () => [...nodesFromCache(client, mergeChoice(refs, cachedOutline(client))).values()],
+        [client, refs]
+    );
+    const withChildren = nodes.some((node) => node.children > 0);
     const projects = new Set(nodes.map((node) => node.project));
     const [keep, setKeep] = useState(nodes[0]?.ref);
     const [busy, setBusy] = useState(false);
@@ -131,6 +136,11 @@ export function MergeDialog({ refs, onClose }: { refs: readonly string[]; onClos
                             </label>
                         ))}
                     </fieldset>
+                )}
+                {withChildren && (
+                    <p className="m-0 mt-2 text-xs text-muted-foreground" data-e2e="work-merge-children">
+                        The children of these items stay as they are.
+                    </p>
                 )}
                 {failure !== undefined && <InlineError error={failure} className="m-0" />}
             </ModalBody>

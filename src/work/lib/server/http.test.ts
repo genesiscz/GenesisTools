@@ -229,10 +229,12 @@ describe("attachments through the web door (ADR 0059)", () => {
     async function attach(
         id: string,
         bytes: Uint8Array<ArrayBuffer>,
-        ask: { surface?: boolean } = {}
+        ask: { surface?: boolean; request?: string } = {}
     ): Promise<Response> {
+        const request = ask.request ?? crypto.randomUUID();
+        const query = `name=${encodeURIComponent("shot one.png")}&request=${request}`;
         const response = await handler(
-            new Request(`${ORIGIN}/api/work/attach/${id}?name=${encodeURIComponent("shot one.png")}`, {
+            new Request(`${ORIGIN}/api/work/attach/${id}?${query}`, {
                 method: "POST",
                 headers: {
                     "content-type": "image/png",
@@ -256,7 +258,10 @@ describe("attachments through the web door (ADR 0059)", () => {
         const bytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
 
         expect((await attach(id, bytes, { surface: false })).status).toBe(403);
-        await data<{ items: Item[] }>(await attach(id, bytes));
+        await data<{ items: Item[] }>(await attach(id, bytes, { request: "web-upload-1" }));
+        // The journal names the tab's own id, so that tab does not tell its person that the item changed elsewhere.
+        const db = openWorkDb();
+        expect(selectChanges(db, id).find((change) => change.kind === "pointed")?.request).toBe("web-upload-1");
 
         const shown = await data<{ pointers: { kind: string; target: string; meta?: Record<string, string> }[] }>(
             await post("show", { ref: id }, { origin: null, surface: false })
@@ -280,10 +285,10 @@ describe("attachments through the web door (ADR 0059)", () => {
         );
         expect(after.pointers).toEqual([]);
 
-        // The copy went with its last pointer (w_tgovp3em).
-        expect(existsSync(file?.target ?? "")).toBe(false);
-        const gone = await handler(new Request(`${ORIGIN}/api/work/attachment/${id}/${name}`));
-        expect(gone?.status).toBe(404);
+        // The copy stays after its last pointer, so an undo finds it; the triggers run removes it 30 days later.
+        expect(existsSync(file?.target ?? "")).toBe(true);
+        const kept = await handler(new Request(`${ORIGIN}/api/work/attachment/${id}/${name}`));
+        expect(kept?.status).toBe(200);
     });
 
     test("an uploaded page or drawing is a download, never a page of this dashboard; a picture stays inline", async () => {
@@ -317,7 +322,7 @@ describe("attachments through the web door (ADR 0059)", () => {
         }
     });
 
-    test("a copy that another item still points at stays when one pointer goes (w_tgovp3em)", async () => {
+    test("a stored copy stays when its pointers go, also the last one", async () => {
         const first = (await data<{ items: Item[] }>(await post("add", { title: "first holder", type: "bug" })))
             .items[0];
         const second = (await data<{ items: Item[] }>(await post("add", { title: "second holder", type: "bug" })))
@@ -333,7 +338,7 @@ describe("attachments through the web door (ADR 0059)", () => {
         expect(existsSync(target)).toBe(true);
 
         await data(await post("unpoint", { ref: second.id, kind: "file", target }));
-        expect(existsSync(target)).toBe(false);
+        expect(existsSync(target)).toBe(true);
     });
 });
 

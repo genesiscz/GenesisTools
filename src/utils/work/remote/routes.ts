@@ -169,7 +169,7 @@ export const WORK_ROUTES = {
         verb: "GET",
         path: (item: string, file: string) => `${WORK_API_PREFIX}/attachment/${enc(item)}/${enc(file)}`,
     },
-    /** Query: `name`, the file name; body: the file. */
+    /** Query: `name`, the file name, and `request`, the id of the write; body: the file. */
     attach: { verb: "POST", path: (ref: string) => `${WORK_API_PREFIX}/attach/${enc(ref)}` },
     /** A step may have parts ("register/options"): each part is encoded on its own, so its slash stays a slash. */
     auth: {

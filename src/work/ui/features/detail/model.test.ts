@@ -9,6 +9,7 @@ import {
 } from "@app/work/ui/components/worker-face";
 import { workerWords } from "@app/work/ui/components/worker-words";
 import { WORKER_FACES_PATH, workerFaceText } from "@app/work/ui/lib/__fixtures__/make-worker-faces";
+import { WorkCallError } from "@app/work/ui/lib/api";
 import { activityMoment } from "@app/work/ui/lib/dates";
 import { workKeys } from "@app/work/ui/lib/hooks";
 import { parseSettings } from "@app/work/ui/lib/settings";
@@ -37,6 +38,7 @@ import {
     type TreeNode,
     withChildFind,
 } from "./children-model";
+import { saveOver } from "./conflict";
 import { projectOfPath } from "./ItemPanel";
 import {
     actorLabel,
@@ -904,6 +906,39 @@ describe("the blocker count of a held outline", () => {
         closeGrid();
         closeOwn();
         client.clear();
+    });
+});
+
+describe("a save over what changed since", () => {
+    /** An item at `rev`, whose later changes touched `fields`: a write that names another revision is refused. */
+    function item(rev: number, fields: string[]) {
+        const tried: (number | undefined)[] = [];
+        const write = async (ifRev: number | undefined): Promise<string> => {
+            tried.push(ifRev);
+
+            if (ifRev !== undefined && ifRev !== rev) {
+                throw new WorkCallError("edit", [
+                    { code: "REV_CONFLICT", severity: "error", message: "newer", data: { rev, fields } },
+                ]);
+            }
+
+            return "saved";
+        };
+        return { tried, write };
+    }
+
+    test("a file or a severity that came in the meantime is no conflict with the words", async () => {
+        const { tried, write } = item(7, ["pointers", "severity"]);
+        expect(await saveOver(["body"], 5, write)).toBe("saved");
+        expect(tried).toEqual([5, 7]);
+    });
+
+    test("another version of the same words still is, and so is a change that names no field", async () => {
+        for (const fields of [["severity", "body"], []]) {
+            const { tried, write } = item(7, fields);
+            await expect(saveOver(["body"], 5, write)).rejects.toThrow("newer");
+            expect(tried).toEqual([5]);
+        }
     });
 });
 

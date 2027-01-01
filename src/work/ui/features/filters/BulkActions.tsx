@@ -12,6 +12,7 @@ import {
     bulkApplies,
     callsByProject,
     type FieldEdit,
+    mergeChoice,
     partialWords,
     planEdits,
     STATE_BULK_VERBS,
@@ -87,16 +88,21 @@ const PROGRESS_AFTER_MS = 300;
 /** The field verbs, in the order of the "Set" menu. */
 const SET_VERBS = ["severity", "type", "due", "shift", "estimate", "for", "move"] as const;
 
+/** The nodes of every cached outline. */
+export function cachedOutline(client: QueryClient): OutlineNode[] {
+    return client
+        .getQueriesData<OutlineResult>({ queryKey: workKeys.of("outline") })
+        .flatMap(([, data]) => data?.nodes ?? []);
+}
+
 /** The selected items as the cached outlines hold them, by ref. A ref no outline holds is left out. */
 export function nodesFromCache(client: QueryClient, refs: Iterable<string>): Map<string, OutlineNode> {
     const wanted = new Set(refs);
     const found = new Map<string, OutlineNode>();
 
-    for (const [, data] of client.getQueriesData<OutlineResult>({ queryKey: workKeys.of("outline") })) {
-        for (const node of data?.nodes ?? []) {
-            if (wanted.has(node.ref) && !found.has(node.ref)) {
-                found.set(node.ref, node);
-            }
+    for (const node of cachedOutline(client)) {
+        if (wanted.has(node.ref) && !found.has(node.ref)) {
+            found.set(node.ref, node);
         }
     }
 
@@ -593,7 +599,7 @@ export function BulkActions({ project }: { project: string }) {
                         </DropdownMenuItem>
                         <DropdownMenuItem
                             title="Keep one of the selected items; the others point to it as duplicates and are dropped"
-                            disabled={selected.size < 2}
+                            disabled={mergeChoice(selected, cachedOutline(client)).length < 2}
                             onSelect={() => openPower({ kind: "merge", refs: [...selection.get()] })}
                         >
                             Mark as duplicates…

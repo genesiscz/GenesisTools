@@ -767,7 +767,7 @@ export const workMethods = {
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[] }`,
         effect: "reversible",
-        doc: "Take a pointer off an item; the journal keeps it. A stored file stays in the store's folder.",
+        doc: "Take a pointer off an item; the journal keeps it. A stored file stays for 30 days; then the triggers run removes it when no pointer, text or comment names it.",
     }),
     watch: defineMethod({
         name: "watch",

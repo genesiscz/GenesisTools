@@ -42,6 +42,34 @@ export function revConflictOf(error: unknown): RevConflict | null {
     };
 }
 
+/**
+ * Saves a text over the changes made since it was read, when they left its own fields alone: a file that was attached
+ * or a new severity is no conflict with the words. Any other change still is one.
+ */
+export async function saveOver<T>(
+    fields: readonly string[],
+    ifRev: number | undefined,
+    write: (ifRev: number | undefined) => Promise<T>
+): Promise<T> {
+    try {
+        return await write(ifRev);
+    } catch (error) {
+        const conflict = revConflictOf(error);
+
+        if (
+            conflict === null ||
+            ifRev === undefined ||
+            conflict.rev <= ifRev ||
+            conflict.fields.length === 0 ||
+            conflict.fields.some((field) => fields.includes(field))
+        ) {
+            throw error;
+        }
+
+        return saveOver(fields, conflict.rev, write);
+    }
+}
+
 const SHOWN_LINES = 12;
 
 export function ConflictNote({

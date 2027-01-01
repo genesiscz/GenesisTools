@@ -9,11 +9,15 @@ import {
     carriesFile,
     filesOf,
     isPicture,
+    pastedFiles,
     placeWords,
     pointerOf,
+    sendFiles,
     storedFileUrl,
+    takeFiles,
     typedAttachment,
 } from "./attachment-model";
+import { uploadAttachment } from "./attachment-upload";
 import { checklistLabel, checklistOf, setTask } from "./checklist";
 import { closeNoteOf, closeNotesOf, metaWithoutNote } from "./close-notes";
 import {
@@ -175,6 +179,43 @@ describe("attachments", () => {
         expect(carriesFile({ types: ["Files"], files: { length: 0 } as FileList })).toBe(true);
         expect(carriesFile({ types: ["text/plain"], files: { length: 0 } as FileList })).toBe(false);
         expect(carriesFile(null)).toBe(false);
+    });
+});
+
+describe("pasted files and refusals", () => {
+    const shot = new File(["x"], "shot.png", { type: "image/png" });
+    const clipboard = (words: string) => ({ files: [shot] as unknown as FileList, getData: () => words });
+
+    test("a pasted picture is taken from the editor and attached, a paste with its own words stays text", () => {
+        const done: string[] = [];
+        const event = { preventDefault: () => done.push("prevent"), stopPropagation: () => done.push("stop") };
+        takeFiles(event, pastedFiles(clipboard("")), (files) => done.push(...files.map((file) => file.name)));
+        expect(done).toEqual(["prevent", "stop", "shot.png"]);
+
+        takeFiles(event, pastedFiles(clipboard("a sentence from a document")), () => done.push("attached"));
+        expect(done).toHaveLength(3);
+    });
+
+    test("a file that is too large is refused for good, and the files after it still go", async () => {
+        const real = globalThis.fetch;
+        globalThis.fetch = Object.assign(
+            async (input: RequestInfo | URL) =>
+                String(input).includes("huge")
+                    ? Response.json({ message: "A file over 20 MB is not kept." }, { status: 413 })
+                    : Response.json({ ok: true, data: {} }),
+            { preconnect: real.preconnect }
+        );
+
+        try {
+            const result = await sendFiles([new File(["x"], "huge.bin"), shot], async (file) => {
+                await uploadAttachment("w_x", file);
+            });
+            expect(result.refused.map(({ file }) => file.name)).toEqual(["huge.bin"]);
+            expect(result.unsent).toEqual([]);
+            expect(result.sent).toEqual([shot]);
+        } finally {
+            globalThis.fetch = real;
+        }
     });
 });
 

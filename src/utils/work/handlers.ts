@@ -21,7 +21,7 @@ import {
 } from "@genesiscz/utils/output/reply";
 import { t3ThreadTitles } from "@genesiscz/utils/t3code/session-thread";
 import { type WorkMethodName, type WorkParams, workMethods } from "./api";
-import { dropAttachment, isStoredAttachment } from "./attachments";
+import { sweepRemovedAttachments } from "./attachments";
 import { type ChangesResult, changesFeed } from "./changes";
 import { type AssignData, commentAndTell, tellAssignee } from "./comment";
 import { staysHere } from "./connectors/scope";
@@ -1887,18 +1887,8 @@ export const workHandlers: WorkHandlers = {
     },
 
     async unpoint(p, session) {
-        const reply = await run(session, { verb: "unpoint", ref: p.ref, kind: p.kind, target: p.target });
-
-        // A stored copy goes with its last pointer, so the folder does not grow with removed screenshots (w_tgovp3em).
-        if (reply.ok && session.call.dryRun !== true && isStoredAttachment(p.target)) {
-            const named = session.ctx.db.query("SELECT 1 FROM pointers WHERE target = ? LIMIT 1").get(p.target);
-
-            if (named === null) {
-                dropAttachment(p.target);
-            }
-        }
-
-        return reply;
+        // A stored copy stays, so that an undo finds its file; triggersRun removes it 30 days later.
+        return run(session, { verb: "unpoint", ref: p.ref, kind: p.kind, target: p.target });
     },
 
     async watch(p, session) {
@@ -2617,6 +2607,11 @@ export const workHandlers: WorkHandlers = {
                 return reply.ok && reply.data.noop !== true ? "sent" : "gone";
             },
         });
+        // The same periodic pass removes the stored files whose last pointer went 30 days ago.
+        if (!dryRun && item === undefined) {
+            sweepRemovedAttachments(db, new Date(nowOf(session)));
+        }
+
         return okReply("triggersRun", { ...report, reminded }, { dryRun });
     },
 
