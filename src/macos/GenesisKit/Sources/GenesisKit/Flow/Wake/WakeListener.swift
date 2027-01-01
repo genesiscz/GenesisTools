@@ -51,6 +51,9 @@ final class WakeListener {
     /// Bumps with each recognition and each close; a late callback of an older one changes nothing.
     private var generation = 0
     private var emptyEnds = 0
+    /// Recognitions in a row that failed with nothing heard.
+    private var failedEnds = 0
+    private static let tries = 3
     private var supported: (locale: String, value: Bool)?
 
     /// Runs `work` once after the given seconds; the returned closure cancels it.
@@ -239,9 +242,8 @@ final class WakeListener {
             let next = try recognizer.begin(
                 localeIdentifier: settings.localeIdentifier, phrase: settings.phrase,
                 heard: { [weak self] text, words in self?.received(text, words: words, generation: current) },
-                ended: { [weak self] in self?.ended(generation: current) })
+                ended: { [weak self] failed in self?.ended(failed: failed, generation: current) })
             recognitionsBegun += 1
-            failures = 0
             if let start = pipe.attach(next) {
                 recognitionStart = start
                 recognition = next
@@ -257,7 +259,11 @@ final class WakeListener {
     private func received(_ text: String, words: [WakeSegment], generation current: Int) {
         guard current == generation, let pipe else { return }
         // Somebody speaks: the tries are for sound that is no speech.
-        if !WakePhrase.normalize(text).isEmpty { emptyEnds = 0 }
+        if !WakePhrase.normalize(text).isEmpty {
+            emptyEnds = 0
+            failedEnds = 0
+            failures = 0
+        }
         guard WakePhrase.remainder(after: settings.phrase, in: text) != nil else { return }
         let fed = pending?.fed ?? pipe.seconds(since: recognitionStart)
         if let end = WakePhrase.end(of: settings.phrase, in: words, fed: fed) {
@@ -295,16 +301,23 @@ final class WakeListener {
         }
     }
 
-    private func ended(generation current: Int) {
+    private func ended(failed: Bool, generation current: Int) {
         guard current == generation, let pipe else { return }
         // No usable time came: the sound from the hit on, never from before it.
         if let pending { return hand(over: pending.position, timed: false) }
         recognition = nil
+        failedEnds = failed ? failedEnds + 1 : 0
+        // One failure can be an unclear voice. A row of them is a recognizer that does not work.
+        if failedEnds > Self.tries {
+            failedEnds = 0
+            return fail(.recognitionFailed)
+        }
+        if !failed { failures = 0 }
         pipe.detach()
         // Apple ends a task after about a minute and on a pause of its own. Sound that is no speech ends it empty again
         // and again, so one opening of the gate gets a few tries.
         emptyEnds += 1
-        if pipe.isOpen, emptyEnds <= 3 { recognize() }
+        if pipe.isOpen, emptyEnds <= Self.tries { recognize() }
     }
 
     /// The audio thread's news on the main actor; a test that feeds on the main thread gets it at once.

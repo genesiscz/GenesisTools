@@ -54,12 +54,16 @@ public final class CompanionMicSource: CompanionAudioSource {
     public var avoidBluetooth = false
     var microphoneAuthorizationGranted: () -> Bool = { CompanionSpeechRecognizer.micAuthorized() }
 
-    private var engine: AVAudioEngine?
+    /// Setting it watches it, so no running engine is without a watch.
+    var engine: AVAudioEngine? { didSet { watchEngine() } }
     public private(set) var deviceLabel = "system default"
     public var configurationChanged: (@MainActor () -> Void)?
     private var configurationObserver: NSObjectProtocol?
 
-    func watchConfiguration(of engine: AVAudioEngine) {
+    private func watchEngine() {
+        if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
+        configurationObserver = nil
+        guard let engine else { return }
         configurationObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) { [weak self, weak engine] _ in
@@ -115,14 +119,11 @@ public final class CompanionMicSource: CompanionAudioSource {
             throw error
         }
         self.engine = engine
-        watchConfiguration(of: engine)
         deviceLabel = "\(chosen?.label ?? "system default") \(Int(format.sampleRate))Hz/\(format.channelCount)ch"
         return format
     }
 
     public func stop() {
-        if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
-        configurationObserver = nil
         guard let engine else { return }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()

@@ -20,9 +20,10 @@ protocol WakeRecognition: AnyObject, Sendable {
 @MainActor
 protocol WakeRecognizing {
     func supportsOnDevice(_ localeIdentifier: String) -> Bool
-    /// `heard` gets the whole text of the utterance so far and its words; `ended` comes once, after the last one.
+    /// `heard` gets the whole text of the utterance so far and its words; `ended` comes once, after the last one, and
+    /// says if the recognition failed.
     func begin(localeIdentifier: String, phrase: String, heard: @escaping @MainActor (String, [WakeSegment]) -> Void,
-               ended: @escaping @MainActor () -> Void) throws -> WakeRecognition
+               ended: @escaping @MainActor (Bool) -> Void) throws -> WakeRecognition
 }
 
 /// What the listener asks of `SFSpeechRecognizer`, so a test can stand in for a language without a model.
@@ -59,8 +60,18 @@ struct AppleWakeRecognizer: WakeRecognizing {
         return request
     }
 
+    /// Sound with no words in it, and a request that was cancelled, are ordinary ends. Apple lists the numbers at
+    /// `SFSpeechRecognitionTask.error`.
+    nonisolated static func isFailure(_ error: Error) -> Bool {
+        let error = error as NSError
+        switch (error.domain, error.code) {
+        case ("kAFAssistantErrorDomain", 1110), ("kAFAssistantErrorDomain", 216), ("kLSRErrorDomain", 301): return false
+        default: return true
+        }
+    }
+
     func begin(localeIdentifier: String, phrase: String, heard: @escaping @MainActor (String, [WakeSegment]) -> Void,
-               ended: @escaping @MainActor () -> Void) throws -> WakeRecognition {
+               ended: @escaping @MainActor (Bool) -> Void) throws -> WakeRecognition {
         guard let recognizer = engine(localeIdentifier),
               recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else {
             throw CompanionSpeechError.onDeviceUnavailable(localeIdentifier)
@@ -72,9 +83,13 @@ struct AppleWakeRecognizer: WakeRecognizing {
                 WakeSegment(text: $0.substring, start: $0.timestamp, duration: $0.duration)
             } ?? []
             let over = error != nil || (result?.isFinal ?? false)
+            let failed = error.map(Self.isFailure) ?? false
+            if failed, let error = error as NSError? {
+                FlowFocusLog.flow.error("wake: a recognition failed: \(error.domain) \(error.code)")
+            }
             Task { @MainActor in
                 if let text { heard(text, words) }
-                if over { ended() }
+                if over { ended(failed) }
             }
         }
         return Recognition(recognizer: recognizer, request: request, task: task)

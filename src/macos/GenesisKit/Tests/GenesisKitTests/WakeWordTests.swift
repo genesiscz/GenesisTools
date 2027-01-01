@@ -38,10 +38,13 @@ final class WakeFakeRecognition: WakeRecognition, @unchecked Sendable {
     private(set) var ended = false
     private(set) var cancelled = false
     var heard: (@MainActor (String, [WakeSegment]) -> Void)?
-    var over: (@MainActor () -> Void)?
+    var over: (@MainActor (Bool) -> Void)?
 
     @MainActor
     func hear(_ text: String, _ words: [WakeSegment] = []) { heard?(text, words) }
+
+    @MainActor
+    func finish(failed: Bool = false) { over?(failed) }
 
     func append(_ buffer: AVAudioPCMBuffer) { frames += Int(buffer.frameLength) }
     func end() { ended = true }
@@ -57,7 +60,7 @@ final class WakeFakeRecognizer: WakeRecognizing {
     func supportsOnDevice(_ localeIdentifier: String) -> Bool { onDevice.contains(localeIdentifier) }
 
     func begin(localeIdentifier: String, phrase: String, heard: @escaping @MainActor (String, [WakeSegment]) -> Void,
-               ended: @escaping @MainActor () -> Void) throws -> WakeRecognition {
+               ended: @escaping @MainActor (Bool) -> Void) throws -> WakeRecognition {
         if fails { throw CompanionSpeechError.recognizerUnavailable }
         let session = WakeFakeRecognition()
         session.heard = heard
@@ -315,7 +318,7 @@ final class WakeListenerTests: XCTestCase {
         source.play(WakeSound.silence(1) + WakeSound.speech(1.5))
         recognizer.sessions[0].hear("hey genesis")
         source.play(WakeSound.speech(0.5))
-        recognizer.sessions[0].over?()
+        recognizer.sessions[0].finish()
         XCTAssertEqual(turns.count, 1)
         XCTAssertEqual(frames(turns[0]), 24_000, "the half second since the hit, nothing from before it")
         XCTAssertNil(listener.phraseEndSecond)
@@ -347,9 +350,35 @@ final class WakeListenerTests: XCTestCase {
         XCTAssertEqual(clock.pauses, [1, 2, 4])
         recognizer.fails = false
         source.play(WakeSound.silence(3) + WakeSound.speech(0.5))
+        recognizer.sessions[0].hear("good morning")
         recognizer.fails = true
         source.play(WakeSound.silence(3) + WakeSound.speech(0.5))
-        XCTAssertEqual(clock.pauses.last, 1, "a recognition that began ends the row")
+        XCTAssertEqual(clock.pauses.last, 1, "a recognition that heard something ends the row")
+    }
+
+    func testARecognitionThatFailsAfterItsStartRestsTooAndSaysWhy() {
+        let listener = listener()
+        for round in 1...3 {
+            source.play(WakeSound.silence(1) + WakeSound.speech(0.5))
+            for _ in 0..<4 { recognizer.sessions.last?.finish(failed: true) }
+            XCTAssertEqual(listener.status, WakeStatus(.resting, reason: WakeRest.recognitionFailed.sentence))
+            XCTAssertFalse(source.running)
+            XCTAssertEqual(recognizer.sessions.count, round * 4)
+            clock.pass()
+            XCTAssertTrue(source.running)
+        }
+        XCTAssertEqual(clock.pauses, [1, 2, 4])
+    }
+
+    func testOneFailedRecognitionAndSoundWithNoWordsAreNoReasonToRest() {
+        let listener = listener()
+        source.play(WakeSound.silence(1) + WakeSound.speech(0.5))
+        for failed in [true, true, true, false, true, true, true] {
+            recognizer.sessions.last?.finish(failed: failed)
+            source.play(WakeSound.silence(3) + WakeSound.speech(0.5))
+        }
+        XCTAssertEqual(listener.status.state, .listening)
+        XCTAssertTrue(clock.pauses.isEmpty)
     }
 
     func testAMicrophoneThatDoesNotOpenIsTriedAgainLater() {
@@ -474,8 +503,8 @@ final class WakeListenerTests: XCTestCase {
         session.hear("hey")
         session.hear("hey genesis")
         session.hear("hey genesis open the notes")
-        session.over?()
-        session.over?()
+        session.finish()
+        session.finish()
         XCTAssertEqual(turns.count, 1)
         XCTAssertEqual(chimes, 1)
         XCTAssertEqual(microphoneOpenAtTurn, false, "the microphone is closed before the turn opens its own")
@@ -493,7 +522,7 @@ final class WakeListenerTests: XCTestCase {
         XCTAssertEqual(turns.count, 0)
         // The last result comes after the gate closed and still counts.
         recognizer.sessions[0].hear("hey genesis")
-        recognizer.sessions[0].over?()
+        recognizer.sessions[0].finish()
         XCTAssertEqual(turns.count, 1)
         XCTAssertEqual(listener.status.state, .listening)
     }
@@ -501,7 +530,7 @@ final class WakeListenerTests: XCTestCase {
     func testATaskThatEndsByItselfIsRestartedAFewTimesOnly() {
         let listener = listener()
         source.play(WakeSound.silence(1) + WakeSound.speech(1))
-        for index in 0..<6 where index < recognizer.sessions.count { recognizer.sessions[index].over?() }
+        for index in 0..<6 where index < recognizer.sessions.count { recognizer.sessions[index].finish() }
         XCTAssertEqual(recognizer.sessions.count, 4)
         XCTAssertEqual(listener.recognitionsBegun, 4)
     }
@@ -511,11 +540,11 @@ final class WakeListenerTests: XCTestCase {
         source.play(WakeSound.silence(1) + WakeSound.speech(1))
         for index in 0..<8 {
             recognizer.sessions[index].hear("and then we went home")
-            recognizer.sessions[index].over?()
+            recognizer.sessions[index].finish()
         }
         XCTAssertEqual(listener.recognitionsBegun, 9, "a talk of many minutes is no reason to stop listening")
         recognizer.sessions[8].hear("hey genesis")
-        recognizer.sessions[8].over?()
+        recognizer.sessions[8].finish()
         XCTAssertEqual(turns.count, 1)
     }
 }
@@ -566,7 +595,7 @@ final class WakeTurnTests: XCTestCase {
         recognizer.sessions[0].hear("hey genesis call Anna")
         recognizer.sessions[0].hear("hey genesis call Anna")
         XCTAssertEqual(starts, 0, "the times of the words are still to come")
-        recognizer.sessions[0].over?()
+        recognizer.sessions[0].finish()
         XCTAssertEqual(starts, 1)
         XCTAssertEqual(session.phase, .listening)
         XCTAssertEqual(session.wakeStatus.state, .heard)
@@ -617,6 +646,18 @@ final class WakeTurnTests: XCTestCase {
         XCTAssertTrue(session.recognizer.contextualStrings.isEmpty, "a turn of the key has no hint and no cut")
         session.recognizer.recordRecognizedForTesting("hey genesis stays")
         XCTAssertEqual(session.recognizer.partialText, "hey genesis stays")
+        session.stop()
+    }
+
+    func testACancelledWakeTurnLeavesNoCutForTheNextTurn() async {
+        let session = dictation()
+        var typed: [String] = []
+        session.injectEffect = { typed.append($0); return .injected }
+        session.beginWakeTurn(audio: [], phrase: "hey genesis")
+        session.cancelTurn()
+        session.beginTurn(captureCurrentTarget: false)
+        await session.completeTurn(raw: "Write hey genesis on the box.")
+        XCTAssertEqual(typed, ["Write hey genesis on the box."])
         session.stop()
     }
 
@@ -815,9 +856,12 @@ final class WakeSystemTests: XCTestCase {
         let engine = AVAudioEngine()
         var changes = 0
         source.configurationChanged = { changes += 1 }
-        source.watchConfiguration(of: engine)
+        source.engine = engine
         NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
         XCTAssertEqual(changes, 1)
+        source.stop()
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
+        XCTAssertEqual(changes, 1, "a closed microphone reports nothing")
     }
 }
 
@@ -836,6 +880,14 @@ private final class WakeFakeEngine: WakeSpeechEngine {
 
 @MainActor
 final class WakeRecognizerTests: XCTestCase {
+    func testSoundWithNoWordsIsNoFailure() {
+        let error = { (domain: String, code: Int) in NSError(domain: domain, code: code) }
+        XCTAssertFalse(AppleWakeRecognizer.isFailure(error("kAFAssistantErrorDomain", 1110)))
+        XCTAssertFalse(AppleWakeRecognizer.isFailure(error("kLSRErrorDomain", 301)))
+        XCTAssertTrue(AppleWakeRecognizer.isFailure(error("kAFAssistantErrorDomain", 1101)))
+        XCTAssertTrue(AppleWakeRecognizer.isFailure(error("kLSRErrorDomain", 102)))
+    }
+
     func testALanguageWithoutAModelOrAnUnavailableRecognizerIsRefused() {
         let engine = WakeFakeEngine()
         let recognizer = AppleWakeRecognizer(engine: { _ in engine })
@@ -858,7 +910,7 @@ final class WakeRecognizerTests: XCTestCase {
     func testTheCardNamesApplesServerOnlyWhenDictationIsSetToIt() {
         XCTAssertTrue(WakeSettingsCard.detail(usesServer: true).contains("Apple's server"))
         XCTAssertFalse(WakeSettingsCard.detail(usesServer: false).contains("Apple's server"))
-        XCTAssertTrue(WakeSettingsCard.detail(usesServer: false).contains("the way of your dictation setting"))
+        XCTAssertTrue(WakeSettingsCard.detail(usesServer: false).contains("stand in its history"))
     }
 }
 
@@ -900,22 +952,27 @@ final class WakeFileProbeTests: XCTestCase {
         guard AppleWakeRecognizer().supportsOnDevice("en-US") else {
             throw XCTSkip("en-US has no on-device speech model on this Mac")
         }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("wake-\(UUID().uuidString).aiff")
-        defer { try? FileManager.default.removeItem(at: file) }
-        let say = Process()
-        say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-        say.arguments = ["-v", "Samantha", "-o", file.path, "The code is four two. [[slnc 600]] Hey Genesis, call Anna."]
-        try say.run()
-        say.waitUntilExit()
-        XCTAssertEqual(say.terminationStatus, 0)
-        let report = try await WakeFileProbe.report(.init(path: file.path), recognizer: AppleWakeRecognizer())
-        // Numbers only, no words.
-        print("wake file: \(String(decoding: try JSONEncoder().encode(report), as: UTF8.self))")
-        XCTAssertTrue(report.heard)
-        XCTAssertTrue(report.timesUsable, "the last result carries the times")
-        // The phrase ends after the first sentence and the pause behind it.
-        XCTAssertGreaterThan(report.phraseEndSecond ?? 0, 2)
-        XCTAssertLessThan(report.phraseEndSecond ?? 0, report.fileSeconds - 0.4)
+        // A pause inside one recognition, one that the gate may end, and a long talk before it: the words' times must
+        // count from the first sound of their own recognition each time.
+        for before in ["The code is four two. [[slnc 600]]", "The code is four two. [[slnc 2500]]",
+                       "We talked about the garden and about the new fence. [[slnc 1200]] It is green. [[slnc 1200]]"] {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("wake-\(UUID().uuidString).aiff")
+            defer { try? FileManager.default.removeItem(at: file) }
+            let say = Process()
+            say.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+            say.arguments = ["-v", "Samantha", "-o", file.path, before + " Hey Genesis, call Anna."]
+            try say.run()
+            say.waitUntilExit()
+            XCTAssertEqual(say.terminationStatus, 0)
+            let report = try await WakeFileProbe.report(.init(path: file.path), recognizer: AppleWakeRecognizer())
+            // Numbers only, no words.
+            print("wake file: \(String(decoding: try JSONEncoder().encode(report), as: UTF8.self))")
+            XCTAssertTrue(report.heard)
+            XCTAssertTrue(report.timesUsable, "the last result carries the times")
+            // "Call Anna" takes about a second, so an earlier end would hand over sound from before the phrase.
+            XCTAssertGreaterThan(report.phraseEndSecond ?? 0, report.fileSeconds - 1.5)
+            XCTAssertLessThan(report.phraseEndSecond ?? 0, report.fileSeconds - 0.4)
+        }
     }
 }
 

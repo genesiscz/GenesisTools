@@ -3,11 +3,12 @@ import SwiftUI
 /// The wake word on Clicky's page. It takes values, so a test can draw it.
 struct WakeSettingsCard: View {
     static let explanation = "Say the phrase and Clicky dictates, as if you held the dictation key. The microphone stays "
-        + "open, macOS shows its orange dot, and the phrase is heard on this Mac only. Nothing is kept."
+        + "open, macOS shows its orange dot, and the phrase is heard on this Mac only. What it hears while it waits is not "
+        + "kept."
 
     static func detail(usesServer: Bool) -> String {
-        explanation + " The words after the phrase go the way of your dictation setting"
-            + (usesServer ? ", which sends them to Apple's server." : ".")
+        explanation + " The words after the phrase are an ordinary dictation and stand in its history"
+            + (usesServer ? ", and your dictation setting sends them to Apple's server." : ".")
     }
 
     @Binding var settings: WakeSettings
@@ -143,7 +144,7 @@ struct ClickyWakeSection: View {
             ? .microphone
             : (!CompanionSpeechRecognizer.speechAuthorized() ? .speechRecognition : nil)
         guard let kind else { return }
-        let reason = "The wake word listens for your phrase on this Mac. Nothing it hears is kept or sent."
+        let reason = "The wake word listens for your phrase on this Mac. What it hears while it waits is not kept or sent."
         PermissionCenter.shared.require(PermissionNeed(kind, reason: reason, onGranted: {
             model.wakeSession?.reloadWake(model.preferences.wakeWord)
             askForGrants()

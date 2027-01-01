@@ -99,7 +99,7 @@ enum WakeRest: Equatable {
         case .battery: return "The Mac runs on battery."
         case .microphoneFailed: return "The microphone did not open. It tries again later."
         case .microphoneChanged: return "The microphone changed. It opens again shortly."
-        case .recognitionFailed: return "Speech recognition did not start. It tries again later."
+        case .recognitionFailed: return "Speech recognition does not work now. It tries again later."
         }
     }
 

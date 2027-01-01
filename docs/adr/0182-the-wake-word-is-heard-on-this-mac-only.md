@@ -28,8 +28,9 @@ A wake word means a microphone that stays open in a room. The dictation key open
 5. **Off by default.** It rests with the microphone closed while another process records (also another face of
    GenesisTools: `--mic`, a meeting, the recorder), while Voice Notes records, while the screen is locked or shows the
    screen saver, while the Mac or its screens sleep, while a dictation turn runs, and on battery unless the user says
-   otherwise. When recognition or the microphone does not start, or macOS changes the audio engine, it rests, says why,
-   and tries again with a pause that doubles up to 60 s.
+   otherwise. When the microphone does not open, when recognition does not start or fails four times in a row with
+   nothing heard, or when macOS changes the audio engine, it rests, says why, and tries again with a pause that doubles
+   up to 60 s.
 6. **It does not rest while the Mac speaks.** There is no cheap sign of it: `tools say` keeps a log of its calls, not a
    live state (a speaker that dies leaves its row "started"), and the app itself synthesizes no speech. A spoken
    phrase can therefore start a turn.

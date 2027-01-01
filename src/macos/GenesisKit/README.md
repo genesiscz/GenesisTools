@@ -685,8 +685,8 @@ word; its state goes to `state.json`, and the turn's own text goes where dictati
 
 It closes the microphone while another process records (also `--mic`, a meeting recording or the recorder), while Voice
 Notes records, while the screen is locked or shows the screen saver, while the Mac sleeps, during a dictation turn, and
-on battery (a setting). When recognition or the microphone does not start, it says why and tries again with a growing
-pause. It does not rest while the Mac speaks. It needs the Microphone and Speech Recognition grants, and dictation must
+on battery (a setting). When the microphone does not open, or when recognition does not start or fails four times in a
+row with nothing heard, it says why and tries again with a growing pause. It does not rest while the Mac speaks. It needs the Microphone and Speech Recognition grants, and dictation must
 be running (the widget or its settings window).
 
 The code is in `Flow/Wake/`. `GenesisTools --wake-file <audio file> [--phrase <words>] [--language <id>]` runs a
