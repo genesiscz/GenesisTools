@@ -268,6 +268,49 @@
                 }
             }
         },
+        "styles.font.add": {
+            "params": {
+                "path": "/Users/alice/AliceHand.ttf",
+                "licence": "I bought it",
+                "title": "Alice Hand"
+            },
+            "result": {
+                "font": {
+                    "family": "own-alice-hand",
+                    "title": "Alice Hand",
+                    "weight": 400,
+                    "italic": false,
+                    "file": "/Users/alice/.genesis-tools/styles/fonts/own-alice-hand-400-00000000.ttf",
+                    "licence": "I bought it",
+                    "addedAt": "2026-12-01T10:00:00.000Z"
+                },
+                "warnings": []
+            }
+        },
+        "styles.font.list": {
+            "params": {},
+            "result": {
+                "fonts": [
+                    {
+                        "family": "own-alice-hand",
+                        "title": "Alice Hand",
+                        "weight": 400,
+                        "italic": false,
+                        "file": "/Users/alice/.genesis-tools/styles/fonts/own-alice-hand-400-00000000.ttf",
+                        "licence": "I bought it",
+                        "addedAt": "2026-12-01T10:00:00.000Z"
+                    }
+                ]
+            }
+        },
+        "styles.font.remove": {
+            "params": {
+                "family": "own-alice-hand"
+            },
+            "result": {
+                "removed": true
+            }
+        },
         "styles.forget": {
             "params": {
                 "id": "my-alice-green"

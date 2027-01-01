@@ -70,7 +70,9 @@ import {
     writeProject,
     zoomShownAt,
 } from "@genesiscz/utils/recording-editor/project";
+import { addFont, listOwnFonts, removeFont } from "@genesiscz/utils/recording-editor/style-library/fonts";
 import { SUBTITLE_FORMATS, type SubtitleFormat } from "@genesiscz/utils/recording-editor/subtitles";
+import { missingFontWarnings } from "@genesiscz/utils/recording-editor/text-fonts";
 import { type CutMatch, type FillerLevel, lineSpokenAt } from "@genesiscz/utils/recording-editor/transcript-cuts";
 import { VOICEOVER_CARDS, type VoiceoverCard } from "@genesiscz/utils/recording-editor/voiceovers";
 import { ReplToolset, type ToolsetContext } from "@genesiscz/utils/repl/toolset";
@@ -1383,6 +1385,34 @@ export const moviesApi = defineApi({
             doc: `Makes a library recording of a movie file that exists already (a render, an export, a movie from another app: .mp4, .m4v or .mov) and returns it as a Movie to edit, as open() does: info() gives its title and folder, the folder's name is its library id. The library gets an APFS clone of the file where the disk can make one (no extra disk), else a whole copy; the file stays as it is. It is titled options.title or the file's name. options.markers ([{ at: SourceTime, label }]) are moments of the movie as it plays: movie.markers() lists them and the editor shows them; a marker outside the movie is refused. A movie with sound keeps it (the editor plays, exports and transcribes it). An HDR movie (PQ or HLG, such as an iPhone's HDR video; HDR is a wider range of brightness, not more pixels) is taken as it is, and the turn's text says so: the editor plays it, an H.264 export of it is SDR (AVFoundation maps the tones) and an HEVC export (the exportSettings op, codec "hevc") keeps HDR. A file the editor does not play is refused with the reason (and a way to convert it where ffmpeg has one), and nothing is made: another extension, a video codec AVFoundation does not decode (vp9, or HEVC tagged hev1), a turn that is not a quarter turn, and a movie over the editor's limits. ${toolCommand("recorder trash")} <id> removes the recording again.`,
             effect: "reversible",
         }),
+        defineMethod({
+            name: "fonts",
+            params: z.object({}).strict(),
+            result: z.unknown(),
+            resultName: "{ family, title, weight, italic, file, licence, addedAt }[]",
+            doc: `Your own font files, beside the bundled ones (CLI: ${toolCommand("recorder styles font list")}). A look names one by its family (own-…).`,
+            effect: "read",
+        }),
+        defineMethod({
+            name: "addFont",
+            params: z
+                .object({ path: z.string().min(1), licence: z.string(), title: z.string().min(1).optional() })
+                .strict(),
+            positional: ["path", "licence", "title"],
+            result: z.unknown(),
+            resultName: "{ font, warnings }",
+            doc: `Adds a .ttf file of your own to this Mac; licence is the words of the person about the right to use it (CLI: ${toolCommand("recorder styles font add")} <file> --licence "<words>"). The same title is the same family. warnings names the Czech and Slovak letters that the file lacks.`,
+            effect: "reversible",
+        }),
+        defineMethod({
+            name: "removeFont",
+            params: z.object({ family: z.string().min(1) }).strict(),
+            positional: ["family"],
+            result: z.unknown(),
+            resultName: "{ removed }",
+            doc: `Takes an own font family away (CLI: ${toolCommand("recorder styles font remove")} <family>). Looks that name it are drawn in Inter.`,
+            effect: "reversible",
+        }),
     ],
     handles: [
         { name: "Movie", summary: "One recording's edit (edit.json).", methods: movieMethods },
@@ -1694,9 +1724,14 @@ export class Movie {
         const opened = await openProject(this.recording);
         const folder = recordingFolderOf(opened);
         const manifest = folder ? readRecordingManifest(folder) : undefined;
+        const described = describeProject(opened.project, opened.path);
+        const fonts = missingFontWarnings(Object.values(opened.project.looks ?? {}));
+        const said = "warnings" in described && Array.isArray(described.warnings) ? described.warnings : [];
+        const warnings = [...said, ...fonts];
         return {
             summary: summarize(opened.project, manifest?.title),
-            ...describeProject(opened.project, opened.path),
+            ...described,
+            ...(warnings.length ? { warnings } : {}),
             title: manifest?.title ?? null,
             folder: folder ?? null,
         };
@@ -3369,6 +3404,9 @@ export class MoviesToolset extends ReplToolset {
                     return recordingMovie(imported.folder, ctx);
                 },
                 search: (text: string) => searchLibrary(text),
+                fonts: () => listOwnFonts(),
+                addFont: (path: string, licence: string, title?: string) => addFont({ path, licence, title }),
+                removeFont: (family: string) => ({ removed: removeFont(family) }),
             },
         };
     }

@@ -26,6 +26,7 @@ import {
     voiceoverExportSpans,
     zoomsLinked,
 } from "./project";
+import { missingFontWarnings } from "./text-fonts";
 import { cardBox } from "./text-layout";
 import { layoutText } from "./text-metrics";
 import { musicDucking } from "./voiceovers";
@@ -96,6 +97,10 @@ const SHORTEST_ZOOM_US = 600_000;
 export function checkProject(project: EditProject, facts: EditFacts): EditIssue[] {
     const issues: EditIssue[] = cutIssues(project, facts.recordedMarkers);
     issues.push(...layerAndLaneIssues(project, facts.audioFacts));
+
+    for (const message of missingFontWarnings(Object.values(project.looks ?? {}))) {
+        issues.push({ severity: "fix", kind: "font-missing", item: "fonts", message });
+    }
     const seconds = (us: number) => Math.round(us / 100_000) / 10;
     const span = (startUs: number, endUs: number) => `${seconds(startUs)} to ${seconds(endUs)} s`;
     const kept = (startUs: number, endUs: number) => keptUs(project, startUs, endUs) > 0;

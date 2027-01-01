@@ -486,6 +486,16 @@ describe("work toolset", () => {
 });
 
 describe("toolset method names", () => {
+    test("movies: the own font methods name their CLI twins", () => {
+        for (const [name, twin] of [
+            ["fonts", "recorder styles font list"],
+            ["addFont", "recorder styles font add"],
+            ["removeFont", "recorder styles font remove"],
+        ]) {
+            expect(describeMethod([moviesApi], `movies.${name}`)).toContain(twin);
+        }
+    });
+
     test("polish.build, polish.check and polish.init name their CLI twins", () => {
         const api = new MeetingsToolset().api;
         expect(describeMethod([api], "meetings.polish.build")).toContain("meetings polish build");

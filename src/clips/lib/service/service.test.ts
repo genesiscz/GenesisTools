@@ -410,6 +410,13 @@ describe("the clips service on its socket", () => {
         expect((await call("styles.import", { path: styleFile })).style.id).toBe("my-alice-green-2");
         expect(await call("styles.forget", { id: own.id })).toEqual({ removed: true });
         expect((await call("styles.restore", { id: own.id, revision: 1 })).style.revision).toBe(2);
+        const fontPath = join(
+            import.meta.dir,
+            "../../../utils/recording-editor/text-fonts/bangers/Bangers-Regular.ttf"
+        );
+        const hand = await call("styles.font.add", { path: fontPath, licence: "OFL", title: "Alice Hand" });
+        expect((await call("styles.font.list", {})).fonts.map((font) => font.family)).toEqual([hand.font.family]);
+        expect(await call("styles.font.remove", { family: hand.font.family })).toEqual({ removed: true });
         expect(Object.keys((await call("styles.pictures", { ids: [own.id] })).pictures)).toEqual([own.id]);
         expect((await call("styles.preview", { id: own.id, text: "Alice" })).picture).toContain("pictures");
         expect((await call("clip.get", { clipId: clip.id })).trim).toMatchObject({

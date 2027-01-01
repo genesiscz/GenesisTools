@@ -7,6 +7,7 @@ import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { deepMerge, isObject } from "@genesiscz/utils/object";
+import { addFont, listOwnFonts, removeFont } from "@genesiscz/utils/recording-editor/style-library/fonts";
 import { stylePictures } from "@genesiscz/utils/recording-editor/style-library/pictures";
 import {
     copyStyle,
@@ -17,6 +18,7 @@ import {
     listStyles,
     restoreStyle,
     saveStyle,
+    styleFontWarnings,
 } from "@genesiscz/utils/recording-editor/style-library/store";
 import {
     STYLE_KINDS,
@@ -52,12 +54,17 @@ const asJson = (flags: { json?: boolean }) => Boolean(flags.json) || isQuietOutp
 const fileValue = (path: string): unknown => SafeJSON.parse(readFileSync(resolve(path), "utf8"));
 
 function done(style: Style, flags: { json?: boolean }, verb: string): void {
+    const warnings = styleFontWarnings([style]);
+
     if (asJson(flags)) {
-        out.result({ style });
+        out.result({ style, ...(warnings.length ? { warnings } : {}) });
         return;
     }
 
     out.println(`${verb} ${style.id} (revision ${style.revision})`);
+    for (const warning of warnings) {
+        out.printlnErr(warning);
+    }
 }
 
 function sourceOfKind<K extends Style["kind"]>(
@@ -137,9 +144,10 @@ export function register(program: Command): void {
                 }
 
                 const list = listStyles({ kind, use });
+                const warnings = styleFontWarnings(list);
 
                 if (asJson(flags)) {
-                    out.result({ styles: list });
+                    out.result({ styles: list, ...(warnings.length ? { warnings } : {}) });
                     return;
                 }
 
@@ -151,6 +159,9 @@ export function register(program: Command): void {
                 }
 
                 out.println(table.toString());
+                for (const warning of warnings) {
+                    out.printlnErr(warning);
+                }
             })
         );
 
@@ -165,7 +176,8 @@ export function register(program: Command): void {
                     throw new Error(`No style "${id}".`);
                 }
 
-                out.result({ style });
+                const warnings = styleFontWarnings([style]);
+                out.result({ style, ...(warnings.length ? { warnings } : {}) });
             })
         );
 
@@ -223,6 +235,63 @@ export function register(program: Command): void {
         .description("Take a style of a file in as an own one")
         .option("--json", "print the style as JSON")
         .action((path: string, flags: { json?: boolean }) => said(() => done(importStyle(path), flags, "Imported")));
+
+    const font = styles.command("font").description("Your own font files, used as the bundled ones");
+
+    font.command("add <file>")
+        .description("Add a .ttf file of your own to this Mac")
+        .requiredOption("--licence <words>", 'your right to use it, in your words ("I bought it", "OFL")')
+        .option("--title <title>", "the name of the family; by default the one in the file")
+        .option("--json", "print the font as JSON")
+        .action((file: string, flags: { licence: string; title?: string; json?: boolean }) =>
+            said(() => {
+                const added = addFont({ path: file, licence: flags.licence, title: flags.title });
+
+                if (asJson(flags)) {
+                    out.result(added);
+                    return;
+                }
+
+                out.println(`Added ${added.font.title} as ${added.font.family} (weight ${added.font.weight})`);
+                for (const warning of added.warnings) {
+                    out.printlnErr(warning);
+                }
+            })
+        );
+
+    font.command("list", { isDefault: true })
+        .description("List your own fonts")
+        .option("--json", "print them as JSON")
+        .action((flags: { json?: boolean }) =>
+            said(() => {
+                const fonts = listOwnFonts();
+
+                if (asJson(flags)) {
+                    out.result({ fonts });
+                    return;
+                }
+
+                const table = createBoxTable(["FAMILY", "TITLE", "WEIGHT", "ITALIC", "LICENCE"]);
+
+                for (const row of fonts) {
+                    table.push([row.family, row.title, String(row.weight), row.italic ? "yes" : "", row.licence]);
+                }
+
+                out.println(table.toString());
+            })
+        );
+
+    font.command("remove <family>")
+        .description("Take your own font away; looks that name it are drawn in Inter")
+        .action((family: string) =>
+            said(() => {
+                if (!removeFont(family)) {
+                    throw new Error(`You have no own font "${family}".`);
+                }
+
+                out.println(`Removed ${family}`);
+            })
+        );
 
     styles
         .command("pictures [ids...]")

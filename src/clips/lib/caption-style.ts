@@ -1,23 +1,27 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import { LOOK_GROUPS, LOOKS, type LookGroup, libraryLook } from "@genesiscz/utils/recording-editor/looks";
-import { TEXT_FONTS } from "@genesiscz/utils/recording-editor/text-fonts";
+import { fontFamilies } from "@genesiscz/utils/recording-editor/text-fonts";
 import { type TextLook, textLookSchema } from "@genesiscz/utils/recording-editor/text-look";
 import type { OwnStyle } from "./own-styles";
 import { defineParams, type EffectParam, type ParamValues, type ValuesOf } from "./params";
 
 /** A caption style is a look of the editor's library. A person changes it with these controls. */
 
-const families = [...new Map(TEXT_FONTS.map((font) => [font.family, font.title]))].map(([id, title]) => ({
-    id,
-    title,
-}));
-
 /** Each is null until a person moves it: then the style itself says what it is. */
 export const STYLE_PARAMS = defineParams([
     { id: "color", label: "Letters", kind: "color", default: null },
     { id: "said-color", label: "The word he says", kind: "color", default: null },
     { id: "accent-color", label: "The strongest word", kind: "color", default: null },
-    { id: "font", label: "Font", kind: "choice", options: families, default: null },
+    {
+        id: "font",
+        label: "Font",
+        kind: "choice",
+        // A getter: a font that the person adds must be in the list without a restart.
+        get options() {
+            return fontFamilies();
+        },
+        default: null,
+    },
     {
         id: "capitals",
         label: "Capital letters",

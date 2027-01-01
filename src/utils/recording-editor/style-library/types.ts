@@ -77,9 +77,33 @@ export type LibraryFile = z.infer<typeof libraryFileSchema>;
 /** `styles/history/<id>.json`: what a style was before, oldest first. */
 export const historyFileSchema = z.object({ version: z.literal(1), revisions: z.array(styleSchema) });
 
-/** A style as a file between people. */
+/** One file of a font that the person added. */
+export const ownFontSchema = z.object({
+    family: z.string(),
+    title: z.string(),
+    weight: z.number().int(),
+    italic: z.boolean(),
+    /** The copy in `styles/fonts/`. */
+    file: z.string(),
+    licence: z.string(),
+    addedAt: z.string(),
+});
+export type OwnFont = z.infer<typeof ownFontSchema>;
+
+/** Letters that an id can carry, so that a title in Czech still gives a name that a person knows again. */
+export const slugOf = (title: string): string =>
+    title
+        .normalize("NFD")
+        .replace(/\p{Diacritic}/gu, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 36) || "style";
+
+/** A style as a file between people. The font files are never in it, only the names of own fonts that it uses. */
 export const styleFileSchema = z.object({
     kind: z.literal("genesis-tools-style"),
     version: z.literal(1),
     style: styleSchema,
+    fonts: z.array(z.object({ family: z.string(), title: z.string() })).optional(),
 });
