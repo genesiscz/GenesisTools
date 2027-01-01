@@ -3,18 +3,29 @@ import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { clockAt } from "../clock-text";
 import { all, any, heShows, type Moment, rule, type Scene, signal, withWitnesses } from "../conditions";
 import { signalSource } from "../conditions/signal-adapters";
-import type { Box } from "../facts";
-import { cameraIn, hasHalf, headNear, layoutAt, meantAt } from "../layout";
+import type { Box, FactsFile } from "../facts";
+import { cameraIn, hasHalf, headNear, headsIn, layoutAt, meantAt } from "../layout";
 import { strong } from "../modes";
 import { defineParams, type ValuesOf } from "../params";
-import { closeUps, gameWaits, regionFor } from "./close-face";
+import { soundPath } from "../sounds";
+import { closeUps, gameWaits, LEAST_SEEN, regionFor, seenShare } from "./close-face";
 import { sec } from "./make";
+import { strongLook } from "./punch-in";
+import { stillsBack } from "./rewind";
 import { TEXT_LOOK_LATER, WORDS, writeText } from "./text-parts";
 
 /** What stands at the start anyway needs no teaser: with a peak at 3 to 6 s it looks like the same thing twice. */
 const MIN_BEFORE_SEC = 6;
 /** With less before and after the peak it looks like a fault and not like a teaser. */
 const TEASER_SEC = { before: 0.6, after: 1.5 };
+/** Less of the face than this is a flash, and nobody sees what it shows. */
+const LEAST_TEASER_SEC = 1.2;
+/** A face this high in its camera, or in the whole stream, is large enough to carry the start of a clip. */
+const LARGE_ENOUGH = { camera: 0.3, stream: 0.16 };
+/** How long the picture runs back to the start, and how loud the scratch with it is. */
+const WIND = { sec: 0.8, volume: 0.5, leastWaySec: 0.5 };
+/** The face may clear up this long after the reaction starts: behind a cap or a hand there is nothing to tease with. */
+const CLEARS_SEC = 4;
 const LABEL_SEC = 1.8;
 const WHOLE: Box = { x: 0, y: 0, width: 1, height: 1 };
 
@@ -32,6 +43,16 @@ const PARAMS = defineParams([
         help: "The share of the height of its part of the picture",
     },
     { id: "when", label: "What comes first", kind: "span", minSec: 0.8, maxSec: 5, default: null, main: true },
+    {
+        id: "back",
+        label: "How it goes back to the start",
+        kind: "choice",
+        options: [
+            { id: "wind", title: "The picture runs back" },
+            { id: "words", title: "Only the words" },
+        ],
+        default: "wind",
+    },
     { ...WORDS, label: "What it says when the clip starts" },
     ...TEXT_LOOK_LATER,
 ]);
@@ -52,6 +73,19 @@ function faceSec({ peakSec, fromSec }: Moment, { facts }: Scene): number {
         (span) => span.peakSec >= fromSec - 0.5 && span.peakSec <= peakSec + 4
     );
     return spans.sort((a, b) => b.score - a.score)[0]?.peakSec ?? peakSec;
+}
+
+const looksStrong = (facts: FactsFile, fromSec: number, toSec: number) =>
+    headsIn(facts, fromSec, toSec).some(({ atSec }) => strongLook(facts, atSec));
+
+/** The first start from `fromSec` on at which the face is there to be seen, and shows something. */
+function clearStart(facts: FactsFile, fromSec: number, seenSec: number): number {
+    const length = TEASER_SEC.before + TEASER_SEC.after;
+    const starts = [fromSec, ...headsIn(facts, fromSec, seenSec + CLEARS_SEC).map(({ atSec }) => atSec)];
+    const clear = starts.find(
+        (start) => seenShare(facts, start, start + length) >= LEAST_SEEN && looksStrong(facts, start, start + length)
+    );
+    return clear ?? fromSec;
 }
 
 export class ReactionFirst extends ClipEffect<typeof PARAMS> {
@@ -84,6 +118,12 @@ export class ReactionFirst extends ClipEffect<typeof PARAMS> {
         ),
         rule("his face is in the picture", ({ peakSec }, { facts }) =>
             headNear(facts, peakSec) ? null : "his face is not in the picture then"
+        ),
+        // A person who puts it there by hand does not ask this.
+        rule("his face shows it: a wide mouth, a laugh or hands on the head", ({ peakSec }, { facts }) =>
+            looksStrong(facts, peakSec - TEASER_SEC.before, peakSec + CLEARS_SEC)
+                ? null
+                : "nothing strong shows on his face there"
         )
     );
 
@@ -91,8 +131,10 @@ export class ReactionFirst extends ClipEffect<typeof PARAMS> {
         const { facts, context } = scene;
         const start = startOfClip(scene);
         const seen = faceSec(moment, scene);
-        const from = sec(own.when?.fromSec ?? Math.max(0, seen - TEASER_SEC.before));
-        const to = sec(Math.min(facts.durationSec, own.when?.toSec ?? seen + TEASER_SEC.after));
+        const wanted = own.when?.fromSec ?? clearStart(facts, Math.max(0, seen - TEASER_SEC.before), seen);
+        const from = sec(wanted);
+        const length = TEASER_SEC.before + TEASER_SEC.after;
+        const to = sec(Math.min(facts.durationSec, own.when?.toSec ?? wanted + length));
         const meant = meantAt(facts, (from + to) / 2) ?? meantAt(facts, moment.peakSec);
         // The layout of the teaser as it stands now: a person may have moved it away from the reaction.
         const span = layoutAt(context.layout, (from + to) / 2);
@@ -136,8 +178,25 @@ export class ReactionFirst extends ClipEffect<typeof PARAMS> {
         }
 
         const within = cameraIn(span, head.box) ?? WHOLE;
+
+        if (!own.when) {
+            const least = within === WHOLE ? LARGE_ENOUGH.stream : LARGE_ENOUGH.camera;
+
+            if (to - from < LEAST_TEASER_SEC - 0.001) {
+                return refuse("less than a second of the face is left there, and that is a flash");
+            }
+
+            if (seenShare(facts, from, to) < LEAST_SEEN) {
+                return refuse("his face is out of the picture for most of that time");
+            }
+
+            if (head.box.height / within.height < least) {
+                return refuse("his face is too small there to carry the start of a clip");
+            }
+        }
+
         const region = regionFor(span, gameWaits(scene, from, to), head.box);
-        const share = own.face ?? (region.height < 1 ? 0.6 : 0.42);
+        const share = own.face ?? (region.height < 1 ? 0.7 : 0.55);
         const track = closeUps({ from, to, face: head.box, within, share, region }, scene);
 
         if (track.length === 0) {
@@ -157,12 +216,35 @@ export class ReactionFirst extends ClipEffect<typeof PARAMS> {
             y: region.y + region.height / 2,
             width: 1,
         };
+        const winds = own.back === "wind" && from - start >= WIND.leastWaySec;
+        const back = winds
+            ? stillsBack({ earliestSec: start, latestSec: from, replayAt: start, seconds: WIND.sec }).filter((still) =>
+                  context.kept.some((part) => part.fromSec <= still.from && part.toSec >= still.to)
+              )
+            : [];
+        const scratch: EditOp[] = winds
+            ? [
+                  {
+                      op: "voiceover",
+                      at: sec(to - 0.02),
+                      file: soundPath("scratch", WIND.sec),
+                      volume: WIND.volume,
+                      label: "Rewind",
+                  },
+              ]
+            : [];
         return {
-            ops: [{ op: "speed", from, to, factor: 1, replayAt: 0 }, face, label.op],
+            ops: [
+                { op: "speed", from, to, factor: 1, replayAt: 0 },
+                ...back,
+                ...(winds ? scratch : []),
+                face,
+                label.op,
+            ],
             does: `Start with the face close from ${clockAt(from)}`,
-            note: `Then the clip plays from its start with "${text}" in the picture, and nothing is left out.`,
+            note: `${winds ? "The picture runs back, then" : "Then"} the clip plays from its start with "${text}" in the picture, and nothing is left out.`,
             fromSec: start,
-            toSec: start + (to - from),
+            toSec: start + (to - from) + (winds ? WIND.sec : 0),
             values: { ...label.values, text, face: share, when: { fromSec: from, toSec: to } },
         };
     }

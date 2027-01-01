@@ -300,9 +300,11 @@ describe("reaction first", () => {
         const label = teaser.ops.find((op) => op.op === "text");
         expect(label).toMatchObject({ text: "O 18 s dřív", from: 0 });
         expect(teaser.ops[0]).toMatchObject({ op: "speed", factor: 1, replayAt: 0 });
-        const edit = editWith(teaser);
-        // The whole clip plays after the teaser: nothing is hidden.
-        expect(edit.clips.slice(1).reduce((sum, clip) => sum + clip.toUs - clip.fromUs, 0)).toBe(30_000_000);
+        // The scratch needs its length measured, which only a real accept does.
+        const edit = editWith({ ...teaser, ops: teaser.ops.filter((op) => op.op !== "voiceover") });
+        // The whole clip plays after the teaser and the way back: nothing is hidden.
+        const rest = edit.clips.slice(1).filter((clip) => clip.speed === 1);
+        expect(rest.reduce((sum, clip) => sum + clip.toUs - clip.fromUs, 0)).toBe(30_000_000);
         expect(takenBy(teaser.ops).some((text) => overlap(text.box, { ...PERSON, x: 0.3, width: 0.4 }))).toBe(false);
     });
 
@@ -317,7 +319,7 @@ describe("reaction first", () => {
         const moment = { fromSec: 18, toSec: 20, peakSec: 18.2, score: 1, sure: 1, say: "", parts: [] };
         const own = { ...scene.values(reactionFirst.id, reactionFirst.params), when: { fromSec: 6, toSec: 8 } };
         const built = reactionFirst.build(moment, own, { facts, context: scene });
-        expect(built).toMatchObject({ fromSec: 0, toSec: 2 });
+        expect(built).toMatchObject({ fromSec: 0, toSec: 2.8 });
         // The words count back from what was shown, not from a peak that the moved teaser does not hold.
         expect(built).toMatchObject({ values: { text: "O 8 s dřív" } });
     });
@@ -348,7 +350,7 @@ describe("it happened here", () => {
     test("the fall plays again at once, and then his face stands close", () => {
         const [replay] = came(crash);
         const again = replay.ops.find((op) => op.op === "speed");
-        expect(again).toMatchObject({ from: 12.6, to: 14.8, replayAt: 15.2, factor: 0.5 });
+        expect(again).toMatchObject({ from: 12.6, to: 15.3, replayAt: 15.4, factor: 0.5 });
         const face = replay.ops.find((op) => op.op === "layerAdd");
         // The game waits, so he gets half of the picture and the edge to the game stands there for so long.
         expect(face).toMatchObject({ name: "Only the face", y: 0.25 });

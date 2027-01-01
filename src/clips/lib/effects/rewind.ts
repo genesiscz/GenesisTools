@@ -105,21 +105,39 @@ function breathAfter(words: readonly FactOf<"word">[], fromSec: number): number 
         : undefined;
 }
 
+const micro = (value: number) => Math.round(value * 1e6) / 1e6;
+
+/**
+ * The picture running back: still frames from `latestSec` to `earliestSec`, each a short clip that plays when the movie
+ * reaches `replayAt`, together `seconds` long.
+ */
+export function stillsBack({
+    earliestSec,
+    latestSec,
+    replayAt,
+    seconds,
+}: {
+    earliestSec: number;
+    latestSec: number;
+    replayAt: number;
+    seconds: number;
+}) {
+    const steps = Math.max(4, Math.floor((seconds * STEP_FACTOR) / FRAME_SEC));
+    const factor = Math.round(((steps * FRAME_SEC) / seconds) * 1e4) / 1e4;
+    return Array.from({ length: steps }, (_, index) => {
+        const from = micro(latestSec - FRAME_SEC - ((latestSec - FRAME_SEC - earliestSec) * index) / (steps - 1));
+        return { op: "speed" as const, from, to: micro(from + FRAME_SEC), factor, replayAt: micro(replayAt) };
+    });
+}
+
 /** Still frames from `atSec` back to `toSec`, each a short clip, and then the range once more as it was. */
 export function rewindOps(
     toSec: number,
     atSec: number,
     { back: seconds, volume } = { back: 1, volume: 0.6 }
 ): EditOp[] {
-    const micro = (value: number) => Math.round(value * 1e6) / 1e6;
-    const steps = Math.max(4, Math.floor((seconds * STEP_FACTOR) / FRAME_SEC));
-    const factor = Math.round(((steps * FRAME_SEC) / seconds) * 1e4) / 1e4;
-    const back = Array.from({ length: steps }, (_, index): EditOp => {
-        const from = micro(atSec - FRAME_SEC - ((atSec - FRAME_SEC - toSec) * index) / (steps - 1));
-        return { op: "speed", from, to: micro(from + FRAME_SEC), factor, replayAt: micro(atSec) };
-    });
     return [
-        ...back,
+        ...stillsBack({ earliestSec: toSec, latestSec: atSec, replayAt: atSec, seconds }),
         { op: "speed", from: micro(toSec), to: micro(atSec), factor: 1, replayAt: micro(atSec) },
         // It starts at the end of the first pass, because the second one has the same times of the movie.
         ...(volume > 0
