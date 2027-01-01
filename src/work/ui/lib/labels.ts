@@ -480,20 +480,31 @@ export function severityColorCss(doc: LabelsDoc, severity: Severity): string {
     return saved === undefined ? `var(--work-severity-${severity})` : labelColorCss(saved);
 }
 
-/** The chip's box and words for a fill, from theme tokens; the icon takes `mark`. */
-export function labelChipStyle(style: LabelStyle): { box: CSSProperties; mark: string } {
-    const color = labelColorCss(style.color);
+/**
+ * The colour a label is drawn in. Critical and high are drawn as the list draws them: the saved colour, else their own
+ * token, not the calm colour of their generated look.
+ */
+export function labelPaint(doc: LabelsDoc, kind: LabelKind, value: string, color: LabelColor): string {
+    return kind === "severity" && (value === "critical" || value === "high")
+        ? severityColorCss(doc, value)
+        : labelColorCss(color);
+}
 
+/** The chip's box and words for a fill, from theme tokens; the icon takes `mark`. */
+export function labelChipStyle(
+    style: LabelStyle,
+    color: string = labelColorCss(style.color)
+): { box: CSSProperties; mark: string } {
     switch (style.fill) {
         case "plain":
             return { box: {}, mark: color };
         case "outline":
-            return { box: { borderColor: `color-mix(in oklch, ${color} 55%, transparent)` }, mark: color };
+            return { box: { borderColor: `color-mix(in oklab, ${color} 55%, transparent)` }, mark: color };
         case "soft":
             return {
                 box: {
-                    background: `color-mix(in oklch, ${color} 14%, transparent)`,
-                    borderColor: `color-mix(in oklch, ${color} 28%, transparent)`,
+                    background: `color-mix(in oklab, ${color} 14%, transparent)`,
+                    borderColor: `color-mix(in oklab, ${color} 28%, transparent)`,
                 },
                 mark: color,
             };

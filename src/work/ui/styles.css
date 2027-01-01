@@ -33,9 +33,9 @@
     --work-header-h: calc(2.75rem + 1px);
     /* The status bar at the bottom; zero while the "statusBar" setting is off. */
     --work-status-h: 0px;
-    --work-hairline: color-mix(in oklch, var(--border) 70%, transparent);
-    --work-wash: color-mix(in oklch, var(--foreground) 4%, transparent);
-    --work-wash-strong: color-mix(in oklch, var(--foreground) 8%, transparent);
+    --work-hairline: color-mix(in oklab, var(--border) 70%, transparent);
+    --work-wash: color-mix(in oklab, var(--foreground) 4%, transparent);
+    --work-wash-strong: color-mix(in oklab, var(--foreground) 8%, transparent);
     /* The theme's chart slots: cyan, green and amber in the native and the cyberpunk theme. */
     --work-tone-info: var(--chart-2);
     --work-tone-progress: var(--primary);
@@ -89,17 +89,17 @@
     --work-tone-success: var(--chart-3);
     --work-tone-warn: color-mix(in oklch, var(--primary) 55%, var(--destructive));
     --work-tone-danger: var(--destructive);
-    --work-hairline: color-mix(in oklch, var(--foreground) 9%, transparent);
-    --work-wash: color-mix(in oklch, var(--foreground) 5%, transparent);
-    --work-wash-strong: color-mix(in oklch, var(--foreground) 10%, transparent);
+    --work-hairline: color-mix(in oklab, var(--foreground) 9%, transparent);
+    --work-wash: color-mix(in oklab, var(--foreground) 5%, transparent);
+    --work-wash-strong: color-mix(in oklab, var(--foreground) 10%, transparent);
 }
 
 /* The colour of a severity in a group head, a row edge and a board column. P2 and P3 stay quiet, so P0 and P1 stand out. */
 :where(:root, .light, .cyberpunk, .gold-bento, .ember) {
     --work-severity-critical: var(--work-tone-danger);
     --work-severity-high: var(--work-tone-warn);
-    --work-severity-medium: color-mix(in oklch, var(--foreground) 45%, transparent);
-    --work-severity-low: color-mix(in oklch, var(--foreground) 22%, transparent);
+    --work-severity-medium: color-mix(in oklab, var(--foreground) 45%, transparent);
+    --work-severity-low: color-mix(in oklab, var(--foreground) 22%, transparent);
 }
 
 /* P0 and P1 are the attention Ember's accent is for: P0 lit, P1 the accent itself. */
@@ -410,7 +410,7 @@
 }
 
 .cyberpunk .work-bar {
-    background: color-mix(in oklch, var(--background) 80%, var(--secondary) 4%);
+    background: color-mix(in oklab, var(--background) 80%, var(--secondary) 4%);
     border-bottom-color: color-mix(in oklch, var(--secondary) 35%, transparent);
 }
 
@@ -503,7 +503,7 @@ li[data-anchored] {
    title: the text's own size and up, never a small grey kicker, with a hairline above it. The text and the acceptance
    sit on a quiet document surface whose headings stay at body size, so the document never reads as the structure. */
 .work-item-detail {
-    --work-doc-bg: color-mix(in oklch, var(--background), var(--foreground) 3%);
+    --work-doc-bg: color-mix(in oklab, var(--background), var(--foreground) 3%);
 }
 
 .work-item-detail .work-slot > .kit-section > .kit-section-head {
@@ -566,7 +566,7 @@ li[data-anchored] {
 /* The detail's reading column (on its own page and in the dialog) and the grip between its two columns: a quiet line,
    the accent while held. */
 .work-reading {
-    --reading-grip-line: color-mix(in oklch, var(--foreground) 22%, transparent);
+    --reading-grip-line: color-mix(in oklab, var(--foreground) 22%, transparent);
     --reading-grip-accent: var(--primary);
 }
 
@@ -611,7 +611,7 @@ body[data-grip-resizing] .work-item-record {
 /* A checkbox and a switch read as controls in every theme: an empty box keeps a border the eye finds on a popover
    (the theme's input colour is one step off the popover), and both take a hover ring like the buttons beside them. */
 [data-slot="checkbox"]:not([data-state="checked"]):not(:disabled) {
-    border-color: color-mix(in oklch, var(--foreground) 40%, transparent);
+    border-color: color-mix(in oklab, var(--foreground) 40%, transparent);
 }
 
 @media (hover: hover) {
@@ -642,7 +642,7 @@ body[data-grip-resizing] .work-item-record {
         inset-inline-end: 0;
         z-index: 20;
         width: min(30rem, 92%);
-        box-shadow: -12px 0 32px -12px color-mix(in oklch, var(--background) 30%, black 70%);
+        box-shadow: -12px 0 32px -12px color-mix(in oklab, var(--background) 30%, black 70%);
     }
 
     /* Over the list the panel keeps one width, so its grip has nothing to do. */

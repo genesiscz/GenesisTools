@@ -114,6 +114,13 @@ public struct WorkLabelWorld: Equatable, Sendable {
                              fill: saved?.fill ?? fill)
     }
 
+    /// The colour a label is drawn in. A severity nobody gave a colour wears its own tone, so Critical is red and High is
+    /// orange as in the web; the calm colour of its look still decides which colours the projects may take.
+    public func paint(_ kind: WorkLabelKind, _ value: String) -> String {
+        guard kind == .severity, doc.saved(kind, value)?.color == nil else { return look(kind, value).color }
+        return WorkLabelVocab.severityFace(value).tone
+    }
+
     private func generatedLook(_ kind: WorkLabelKind, _ value: String) -> (color: String, icon: String) {
         switch kind {
         case .type: return WorkLabelRules.fromFace(WorkLabelVocab.typeFace(value))
@@ -412,7 +419,7 @@ public struct WorkLabelChip: View {
     public var body: some View {
         let look = world.look(kind, value)
         let words = WorkLabelWords.words(kind, value)
-        let color = WorkLabelPalette.color(look.color) ?? KitPalette.text
+        let color = WorkLabelPalette.color(world.paint(kind, value)) ?? KitPalette.text
         if compact {
             WorkLabelMark(icon: look.icon, value: value, color: color, fallbackDot: true)
                 .frame(minWidth: 10, minHeight: 10)

@@ -47,6 +47,7 @@ import {
     labelAnchor,
     labelChipStyle,
     labelLetters,
+    labelPaint,
     nameHash,
     parseLabelsDoc,
     projectColors,
@@ -1085,6 +1086,13 @@ describe("labels", () => {
         expect(severityColorCss(empty, "high")).toBe("var(--work-severity-high)");
         expect(severityColorCss(recoloured, "high")).toBe(first.css);
         expect(severityColorCss(recoloured, "low")).toBe("var(--work-severity-low)");
+
+        // A chip wears the colour of the list: its own token for high until you save one. Low keeps its readable grey.
+        const calm = generatedLabelStyle("severity", "high", "soft").color;
+        expect(labelPaint(empty, "severity", "high", calm)).toBe("var(--work-severity-high)");
+        expect(labelPaint(recoloured, "severity", "high", first.id)).toBe(first.css);
+        expect(labelPaint(empty, "severity", "low", first.id)).toBe(first.css);
+        expect(labelPaint(empty, "type", "high", first.id)).toBe(first.css);
 
         const back = putLabelOverride(both, "type", "bug", undefined);
         expect(back.kinds.type).toEqual({});

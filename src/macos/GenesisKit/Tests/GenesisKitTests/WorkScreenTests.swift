@@ -297,6 +297,9 @@ final class WorkScreenTests: XCTestCase {
         XCTAssertEqual(model.webSettings.historyTime, .relative)
         XCTAssertEqual(model.labelWorld.look(.severity, "high"), WorkLabelLook(color: "chart-3", icon: "zap", fill: .solid),
                        "a saved look wins")
+        XCTAssertEqual(model.labelWorld.paint(.severity, "high"), "chart-3", "a saved colour is the one drawn")
+        XCTAssertEqual(WorkLabelWorld.empty.paint(.severity, "critical"), "danger", "critical is red, not its calm look")
+        XCTAssertEqual(WorkLabelWorld.empty.paint(.type, "bug"), WorkLabelWorld.empty.look(.type, "bug").color)
         XCTAssertEqual(model.labelWorld.look(.type, "bug").fill, .outline, "a value with no saved look takes the web's fill")
         XCTAssertEqual(model.labelWorld, WorkLabelWorld(doc: WorkLabelsDoc(jsonData: Self.savedLooks),
                                                         projects: ["App", "Other"], fill: .outline))

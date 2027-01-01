@@ -27,9 +27,9 @@ import {
     type LabelStyle,
     type LabelsDoc,
     labelAnchor,
-    labelColorCss,
     labelKindTitle,
     labelLetters,
+    labelPaint,
     labelWords,
     parseOverride,
     putLabelOverride,
@@ -139,6 +139,7 @@ function LabelRow({
 }) {
     const saved = savedLabel(doc, kind, value);
     const style = resolveLabelStyle(doc, kind, value, fill);
+    const paint = labelPaint(doc, kind, value, style.color);
     const words = labelWords(kind, value);
     const change = (patch: LabelOverride): void => {
         void labelsStore().update((now) => setLabelOverride(now, kind, value, patch));
@@ -172,12 +173,12 @@ function LabelRow({
             data-label-row={`${kind}:${value}`}
         >
             <span className="flex min-w-0 flex-1 items-center gap-2">
-                <LabelChipView style={style} value={value} words={words} />
+                <LabelChipView style={style} value={value} words={words} paint={paint} />
                 <span className="flex-none text-[0.75rem] text-muted-foreground">
                     {saved === undefined ? "Generated" : "Your own"}
                 </span>
             </span>
-            <Pick label={`The colour of ${words}`} face={<Swatch css={labelColorCss(style.color)} />}>
+            <Pick label={`The colour of ${words}`} face={<Swatch css={paint} />}>
                 {(close) => (
                     <div className="grid grid-cols-6 gap-1" role="group" aria-label={`Colours for ${words}`}>
                         {LABEL_COLORS.map((color) => (
@@ -187,7 +188,8 @@ function LabelRow({
                                 className={OPTION}
                                 aria-label={color.label}
                                 title={color.label}
-                                aria-pressed={style.color === color.id}
+                                // A severity that nobody gave a colour wears a tone of its own, which is none of these.
+                                aria-pressed={(kind === "severity" ? saved?.color : style.color) === color.id}
                                 onClick={() => {
                                     close();
                                     change({ color: color.id });
@@ -257,7 +259,12 @@ function LabelRow({
                                 }}
                             >
                                 <span className="w-14 text-start text-[0.75rem]">{LABEL_FILL_LABEL[option]}</span>
-                                <LabelChipView style={{ ...style, fill: option }} value={value} words={words} />
+                                <LabelChipView
+                                    style={{ ...style, fill: option }}
+                                    value={value}
+                                    words={words}
+                                    paint={paint}
+                                />
                             </button>
                         ))}
                     </div>

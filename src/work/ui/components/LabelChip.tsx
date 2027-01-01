@@ -17,9 +17,9 @@ import {
     type LabelsDoc,
     labelAnchor,
     labelChipStyle,
-    labelColorCss,
     labelGlyph,
     labelLetters,
+    labelPaint,
     labelWords,
     parseLabelsDoc,
     resolveLabelStyle,
@@ -117,13 +117,16 @@ export function LabelChipView({
     value,
     words,
     className,
+    paint,
 }: {
     style: LabelStyle;
     value: string;
     words: string;
     className?: string;
+    /** The colour it is drawn in, when that is not the colour of the look (`labelPaint`). */
+    paint?: string;
 }) {
-    const { box, mark } = labelChipStyle(style);
+    const { box, mark } = labelChipStyle(style, paint);
 
     return (
         <span className={cn(CHIP, style.fill === "plain" && "px-0", className)} style={box}>
@@ -145,10 +148,17 @@ export interface LabelChipProps {
 /** The label of a type, a severity or a project, in its saved or generated look. */
 export function LabelChip({ kind, value, className, words }: LabelChipProps) {
     const style = useLabelStyle(kind, value);
+    const paint = labelPaint(useLabelsDoc(), kind, value, style.color);
 
     return (
         <span className="inline-flex min-w-0 max-w-full" data-label={`${kind}:${value}`}>
-            <LabelChipView style={style} value={value} words={words ?? labelWords(kind, value)} className={className} />
+            <LabelChipView
+                style={style}
+                value={value}
+                words={words ?? labelWords(kind, value)}
+                className={className}
+                paint={paint}
+            />
         </span>
     );
 }
@@ -157,7 +167,9 @@ export function LabelChip({ kind, value, className, words }: LabelChipProps) {
 export function LabelIcon({ kind, value, className = "size-3.5" }: LabelChipProps) {
     const style = useLabelStyle(kind, value);
 
-    return <LabelMark style={style} value={value} color={labelColorCss(style.color)} glyphClass={className} fallback />;
+    const paint = labelPaint(useLabelsDoc(), kind, value, style.color);
+
+    return <LabelMark style={style} value={value} color={paint} glyphClass={className} fallback />;
 }
 
 /** A link to the value's row in the settings' Labels group, where its colour, icon and fill change. */
