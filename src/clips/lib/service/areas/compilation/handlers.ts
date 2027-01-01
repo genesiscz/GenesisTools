@@ -29,7 +29,7 @@ import type { compilationMethods } from "./protocol";
 type CompilationMethod = (typeof compilationMethods)[number]["name"];
 
 const approved = z.object({ lost: z.array(z.string()), touched: z.array(z.string()) }).optional();
-const jobParams = z.object({ id: z.string(), confirmed: z.boolean(), approved }).strict();
+const jobParams = z.object({ id: z.string(), confirmed: z.boolean(), approved, front: z.string().optional() }).strict();
 const buildParams = jobParams.extend({ quality: z.enum(QUALITIES) }).strict();
 
 /** Full videos from many clips: the plan, its build and its file. */
@@ -66,18 +66,18 @@ export function compilationHandlers({
     jobs.handle(
         "compilation.build",
         buildParams,
-        async ({ id, quality, confirmed, approved }, { signal, progress }) => {
+        async ({ id, quality, confirmed, approved, front }, { signal, progress }) => {
             const deps = { renderExport: renderMovie };
-            const request = { id, quality, confirmed, approved, deps, signal, progress };
+            const request = { id, quality, confirmed, approved, front, deps, signal, progress };
             const { clipId, movie } = await buildCompilation(request);
             clearOldParts();
             told(id);
             return { clipId, path: movie };
         }
     );
-    jobs.handle("compilation.export", jobParams, async ({ id, confirmed, approved }, { signal, progress }) => {
+    jobs.handle("compilation.export", jobParams, async ({ id, confirmed, approved, front }, { signal, progress }) => {
         const deps = { renderExport: renderMovie };
-        const request = { id, confirmed, approved, deps, signal, progress };
+        const request = { id, confirmed, approved, front, deps, signal, progress };
         const { path, clipId, loudness } = await exportCompilation(request);
         told(id);
         return { clipId, path, loudness };
@@ -120,7 +120,7 @@ export function compilationHandlers({
                 told(id);
                 return { compilations: (await list()).compilations };
             }),
-        "compilation.build": ({ id, quality, confirmed, seen }, { by }) =>
+        "compilation.build": ({ id, quality, confirmed, seen, front }, { by }) =>
             answered(async () => {
                 const { clipId, ask } = await planBuild(id, quality);
 
@@ -137,6 +137,7 @@ export function compilationHandlers({
                     params: {
                         id,
                         quality,
+                        front,
                         confirmed: confirmed ?? false,
                         // The job asks again when more would go than what was on the screen with the yes.
                         ...(confirmed ? { approved: seen ?? { lost: [], touched: [] } } : {}),
@@ -145,7 +146,7 @@ export function compilationHandlers({
                 });
                 return { status: "started" as const, jobId: job.id };
             }),
-        "compilation.export": ({ id, confirmed, seen }, { by }) =>
+        "compilation.export": ({ id, confirmed, seen, front }, { by }) =>
             answered(async () => {
                 const { clipId, ask } = await planBuild(id, "full");
 
@@ -160,6 +161,7 @@ export function compilationHandlers({
                     target: { clipId, url: id },
                     params: {
                         id,
+                        front,
                         confirmed: confirmed ?? false,
                         ...(confirmed ? { approved: seen ?? { lost: [], touched: [] } } : {}),
                     } satisfies z.infer<typeof jobParams>,

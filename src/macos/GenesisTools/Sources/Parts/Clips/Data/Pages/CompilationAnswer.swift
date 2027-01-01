@@ -299,13 +299,13 @@ extension ClipsAPI {
     enum CompilationBuild: ClipsMethod {
         static let name = "compilation.build"
         /// `confirmed` is a person's yes, so it is only ever true or left out.
-        struct Params: Encodable { let id: String; let quality: String; var confirmed: Bool?; var seen: CompilationSeen? }
+        struct Params: Encodable { let id: String; let quality: String; var confirmed: Bool?; var seen: CompilationSeen?; var front: String? }
         typealias Result = CompilationStarted
     }
 
     enum CompilationExport: ClipsMethod {
         static let name = "compilation.export"
-        struct Params: Encodable { let id: String; var confirmed: Bool?; var seen: CompilationSeen? }
+        struct Params: Encodable { let id: String; var confirmed: Bool?; var seen: CompilationSeen?; var front: String? }
         typealias Result = CompilationStarted
     }
 

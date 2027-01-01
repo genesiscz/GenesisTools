@@ -49,6 +49,9 @@ export const madeSchema = z.object({
 });
 export type Made = z.infer<typeof madeSchema>;
 
+/** The entry in front of the person, so that its part is drawn first. */
+const front = id.optional();
+
 export const compilationRowSchema = z.object({
     id,
     title: z.string(),
@@ -237,14 +240,14 @@ export const compilationMethods = [
     }),
     defineMethod({
         name: "compilation.build",
-        params: z.object({ id, quality, confirmed, seen }).strict(),
+        params: z.object({ id, quality, confirmed, seen, front }).strict(),
         result: buildAnswer,
         doc: "Renders the clips that changed, joins all of them to the film under the edit, and lays the notes, the transitions, the cards and the music into the edit over it. `path` is that film, without them: compilation.export makes the file that has them. When something that a person did in the editor would be lost, it asks first and does nothing.",
         effect: "reversible",
     }),
     defineMethod({
         name: "compilation.export",
-        params: z.object({ id, confirmed, seen }).strict(),
+        params: z.object({ id, confirmed, seen, front }).strict(),
         result: buildAnswer,
         doc: "Makes the finished file: what is missing in full quality, joined, with everything on it drawn once. The job's result names the file.",
         effect: "reversible",

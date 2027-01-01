@@ -449,6 +449,7 @@ extension CompilationModel {
         HubMainBusy.measure("clips.videos.order")
         // The yes goes with what was on the screen: more than that is asked about again.
         let seen = confirmed ? question.map { ClipsAPI.CompilationSeen(lost: $0.lost, touched: $0.touched) } : nil
+        let front = chosen
         (question, isAsking) = (nil, true)
         if let told { untell(told) }
         told = nil
@@ -458,8 +459,8 @@ extension CompilationModel {
             do {
                 let span = HubPerf.begin("clips.videos.build", id, awaits: true)
                 defer { span.end() }
-                let answer = order == .draft ? try await backend.call(ClipsAPI.CompilationBuild.self, .init(id: id, quality: "draft", confirmed: confirmed ? true : nil, seen: seen))
-                    : try await backend.call(ClipsAPI.CompilationExport.self, .init(id: id, confirmed: confirmed ? true : nil, seen: seen))
+                let answer = order == .draft ? try await backend.call(ClipsAPI.CompilationBuild.self, .init(id: id, quality: "draft", confirmed: confirmed ? true : nil, seen: seen, front: front))
+                    : try await backend.call(ClipsAPI.CompilationExport.self, .init(id: id, confirmed: confirmed ? true : nil, seen: seen, front: front))
                 if let job = answer.jobId { orders[job] = order } else {
                     question = Question(order: order, words: answer.question ?? "Something that you changed in the editor would go.", lost: answer.lost ?? [], touched: answer.touched ?? [])
                 }

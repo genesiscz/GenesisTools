@@ -46,6 +46,8 @@ export interface BuildRequest {
     approved?: Pick<WorkQuestion, "lost" | "touched">;
     /** The level of the account that this movie is for. A clip that is stricter already stays so. */
     atLeast?: Audience;
+    /** The entry in front of the person: its part and the ones near it are rendered first. */
+    front?: string;
     deps: { renderExport: RenderMovie };
     signal: AbortSignal;
     progress?(share: number, say: string): void;
@@ -299,6 +301,20 @@ function replaceTop(path: string, before: EditProject, edit: EditProject): void 
     pushUndo({ editPath: path, before, afterRevision: revision, ops: ["compilation"] });
 }
 
+/** The plans by their distance from the entry in front. An entry that is not there changes nothing. */
+export function nearestFirst<T extends { entry: { id: string } }>(plans: readonly T[], front: string | undefined): T[] {
+    const at = plans.findIndex(({ entry }) => entry.id === front);
+
+    if (at < 0) {
+        return [...plans];
+    }
+
+    return plans
+        .map((plan, index) => ({ plan, away: Math.abs(index - at) }))
+        .sort((a, b) => a.away - b.away)
+        .map(({ plan }) => plan);
+}
+
 const BUILD_WAIT_MS = 5_000;
 
 /**
@@ -306,7 +322,7 @@ const BUILD_WAIT_MS = 5_000;
  * order, a note and a transition render nothing.
  */
 export function buildCompilation(request: BuildRequest): Promise<BuildAnswer> {
-    const { id, quality, confirmed = false, approved, atLeast, deps, signal, progress } = request;
+    const { id, quality, confirmed = false, approved, atLeast, front, deps, signal, progress } = request;
     const work = async (): Promise<BuildAnswer> => {
         const compilation = settled(id);
         const clips = await planParts(compilation, atLeast);
@@ -325,12 +341,12 @@ export function buildCompilation(request: BuildRequest): Promise<BuildAnswer> {
         const clock = stopwatch();
         const rendered: string[] = [];
 
-        for (const [index, plan] of plans.entries()) {
+        for (const [done, plan] of nearestFirst(plans, front).entries()) {
             const place = clips.indexOf(plan) + 1;
             const what = plan.card
                 ? `Drawing the card "${plan.title}"`
                 : `Clip ${place} of ${clips.length}: ${plan.title}`;
-            progress?.(index / (plans.length + 1), what);
+            progress?.(done / (plans.length + 1), what);
             const make = () =>
                 makePart({
                     ...{ id, quality, format: format.id, lufs: compilation.loudness.lufs, plan, signal },

@@ -30,7 +30,7 @@ import { quietMac } from "../service/test-service";
 import { readyToPaint } from "../studio/paint/canvas";
 import { factsWith, speech } from "../test-facts";
 import { WorkAsks, type WorkQuestion } from "./ask";
-import { type BuildRequest, buildCompilation, masterOf, movieOf, settled } from "./build";
+import { type BuildRequest, buildCompilation, masterOf, movieOf, nearestFirst, settled } from "./build";
 import { cardStill } from "./card-still";
 import { clipMovie } from "./clip-movie";
 import { changeCompilation, startCompilation, undoCompilation } from "./edit-plan";
@@ -518,6 +518,20 @@ describe.skipIf(!here)("the build of a compilation", () => {
         });
         expect(told).toContain("compilation seventh");
         jobs.close();
+    });
+});
+
+describe("the order in which the parts are drawn", () => {
+    const plans = ["a", "b", "c", "d", "e"].map((id) => ({ entry: { id } }));
+    const drawn = (front?: string) => nearestFirst(plans, front).map(({ entry }) => entry.id);
+
+    test("is the order of the video without an entry in front, and also for one that is gone", () => {
+        expect(drawn()).toEqual(["a", "b", "c", "d", "e"]);
+        expect(drawn("zz")).toEqual(["a", "b", "c", "d", "e"]);
+    });
+
+    test("starts at the entry in front and goes to what lies nearest", () => {
+        expect(drawn("d")).toEqual(["d", "c", "e", "b", "a"]);
     });
 });
 
