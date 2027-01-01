@@ -2,11 +2,13 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { costsMoney } from "@app/ai-proxy/lib/account-config";
 import { resetAiProxyConfigStore } from "@app/ai-proxy/lib/config-store";
 import { resetAiProxyStorage } from "@app/ai-proxy/lib/storage";
 import { AiUseStopped } from "@genesiscz/utils/ai/consent/open";
 import { ModelAccessError } from "@genesiscz/utils/ai/core/model-access";
 import type { Evaluator } from "@genesiscz/utils/ai/evaluation/service";
+import { METERED_REFUSED } from "@genesiscz/utils/ai/proxy/access";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
@@ -16,7 +18,7 @@ import { NoObjectGeneratedError } from "ai";
 import { type AccountDeps, accountReader } from "./account";
 import { type ReaderTable, readersOf } from "./index";
 import { jevReader } from "./jev";
-import { costsMoney, type ProxyDeps, proxyReader } from "./proxy";
+import { type ProxyDeps, proxyReader } from "./proxy";
 
 const line = { place: "Alice", at: "2026-12-30T09:00:00.000Z", text: "send it" };
 const ask: JudgeAsk = {
@@ -29,6 +31,7 @@ const ask: JudgeAsk = {
     system: "system",
     prompt: "prompt",
     signal: AbortSignal.timeout(5000),
+    another: () => true,
 };
 const reply = { lines: [{ ref: "m0", mine: true, title: "x", due: null, urgent: false, reply: false }] };
 const broken = async () => {
@@ -105,6 +108,40 @@ describe("an account of the owner", () => {
         };
         return accountReader(deps as unknown as AccountDeps);
     }
+
+    test("a request that goes on to the next account counts too, and none is sent over the limit of the day", async () => {
+        const twoAccounts = {
+            openUse: async () => ({
+                call: async (work: (model: string, tag: string) => Promise<unknown>) => {
+                    await work("first", "tag").catch(() => null);
+                    return work("second", "tag");
+                },
+            }),
+            call: async ({ model }: { model: string }) => {
+                sent.push(model);
+
+                if (model === "first") {
+                    throw new Error("429");
+                }
+
+                return { object: reply };
+            },
+        } as unknown as AccountDeps;
+        const counted: string[] = [];
+        const another = (left: boolean) => () => {
+            counted.push("one more");
+            return left;
+        };
+        expect(await accountReader(twoAccounts).ask({ by: "account" }, { ...ask, another: another(true) })).toEqual({
+            ok: true,
+            reply,
+        });
+        expect([sent, counted]).toEqual([["first", "second"], ["one more"]]);
+
+        const over = await accountReader(twoAccounts).ask({ by: "account" }, { ...ask, another: another(false) });
+        expect(over).toMatchObject({ stop: "waits", sent: true, reason: expect.stringContaining("tomorrow") });
+        expect(sent).toEqual(["first", "second", "first"]);
+    });
 
     test("with none named it asks once for each integration, as work in the background, and says what it reads", async () => {
         expect(await reader().ask({ by: "account" }, ask)).toEqual({ ok: true, reply });
@@ -224,12 +261,21 @@ describe("the ai-proxy", () => {
 
     test("reads by a route that ends at a subscription; one at an API key only when he chose it as paid", async () => {
         expect(await reader().ask(small, ask)).toEqual({ ok: true, reply });
-        expect(sent).toMatchObject([{ model: "plan/small", system: "system", prompt: "prompt" }]);
+        expect(sent).toMatchObject([{ model: "plan/small", paid: false, system: "system", prompt: "prompt" }]);
 
         expect(await reader().problem(metered)).toContain("costs money");
         expect(await reader().ask(metered, ask)).toMatchObject({ stop: "waits" });
         expect(sent).toHaveLength(1);
         expect(await reader().ask({ ...metered, paid: true }, ask)).toEqual({ ok: true, reply });
+        expect(sent[1]).toMatchObject({ model: "metered/small", paid: true });
+        // The account changed after the look at it, so the proxy refused.
+        const changed = async () => {
+            throw new Error(`POST /chat/completions 403: {"error":{"code":"${METERED_REFUSED}"}}`);
+        };
+        expect(await reader({ chat: changed }).ask(small, ask)).toMatchObject({
+            stop: "waits",
+            reason: expect.stringContaining("costs money"),
+        });
         expect((await reader().options()).map(({ costs }) => costs)).toEqual(["plan", "money"]);
     });
 

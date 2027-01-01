@@ -2,6 +2,8 @@
  * A model of the ai-proxy on this Mac. The proxy hides which account pays, so the route is looked up first, and one that
  * ends at an API key is refused before anything is sent.
  */
+
+import { METERED_REFUSED } from "@genesiscz/utils/ai/proxy/access";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { errorMessage } from "@genesiscz/utils/error-message";
 import { judgeReplySchema } from "@genesiscz/utils/work/integrations/judge";
@@ -25,28 +27,26 @@ export interface ProxyDeps {
     /** Which account pays for this model. It throws for a model that the proxy does not serve. */
     route(model: string): Promise<{ billed: boolean }>;
     models(): Promise<readonly ProxyModel[]>;
-    /** What the model answered, as JSON; undefined when it is none. */
-    chat(ask: { model: string; system: string; prompt: string; signal: AbortSignal }): Promise<unknown>;
+    /** What the model answered, as JSON; undefined when it is none. Without `paid` the proxy refuses an account that costs money. */
+    chat(ask: { model: string; paid: boolean; system: string; prompt: string; signal: AbortSignal }): Promise<unknown>;
     up(): Promise<boolean>;
 }
-
-/** Nobody knows who pays for a provider that this build does not know, so it costs money until he says so. */
-export const costsMoney = ({ source, billed }: { source: string; billed: boolean }) => billed || source === "unknown";
 
 /** The ai-proxy loads for a real question only: every `tools work` command imports the table of the readers. */
 const live: ProxyDeps = {
     async route(model) {
-        const [{ loadConfigFresh }, { resolveProxyRoute }, { describeAccountCredential }] = await Promise.all([
-            import("@app/ai-proxy/lib/config"),
-            import("@app/ai-proxy/lib/account-model-ref"),
-            import("@app/ai-proxy/lib/account-config"),
-        ]);
+        const [{ loadConfigFresh }, { resolveProxyRoute }, { costsMoney, describeAccountCredential }] =
+            await Promise.all([
+                import("@app/ai-proxy/lib/config"),
+                import("@app/ai-proxy/lib/account-model-ref"),
+                import("@app/ai-proxy/lib/account-config"),
+            ]);
         // Read again each time, as the proxy does: a copy kept in this process can name an account that costs nothing.
         const { account } = await resolveProxyRoute(model, (await loadConfigFresh()).accounts);
         return { billed: costsMoney(describeAccountCredential(account)) };
     },
     async models() {
-        const [{ loadConfigFresh }, { describeAccountCredential }, { AiProxyClient }] = await Promise.all([
+        const [{ loadConfigFresh }, { costsMoney, describeAccountCredential }, { AiProxyClient }] = await Promise.all([
             import("@app/ai-proxy/lib/config"),
             import("@app/ai-proxy/lib/account-config"),
             import("@genesiscz/utils/ai/proxy/AiProxyClient"),
@@ -59,7 +59,7 @@ const live: ProxyDeps = {
             return paid && own.length > PAID_MAX ? [] : own.map((id) => ({ id, billed: paid }));
         });
     },
-    async chat({ model, system, prompt, signal }) {
+    async chat({ model, paid, system, prompt, signal }) {
         const { AiProxyClient } = await import("@genesiscz/utils/ai/proxy/AiProxyClient");
         const { parsed } = await new AiProxyClient().chat({
             model,
@@ -70,6 +70,7 @@ const live: ProxyDeps = {
             maxTokens: MAX_OUTPUT_TOKENS,
             jsonSchema: REPLY_SHAPE,
             tags: { label: READER_APP },
+            ...(paid ? {} : { access: "subscriptions" }),
             signal,
         });
         return parsed;
@@ -108,11 +109,17 @@ export function proxyReader(deps: Partial<ProxyDeps> = {}): ReaderKind<"proxy"> 
             }
 
             try {
-                const reply = judgeReplySchema.safeParse(await chat({ model: reader.model, system, prompt, signal }));
+                const { model, paid = false } = reader;
+                const reply = judgeReplySchema.safeParse(await chat({ model, paid, system, prompt, signal }));
                 return reply.success
                     ? { ok: true, reply: reply.data }
                     : stopped("unreadable", "The model did not answer: its answer does not read");
             } catch (error) {
+                // The account behind the model changed after the look at it.
+                if (errorMessage(error).includes(METERED_REFUSED)) {
+                    return stopped("waits", `The model waits: ${COSTS_MONEY}`);
+                }
+
                 return stopped("failed", `The model did not answer: ${errorMessage(error).slice(0, REASON_MAX)}`);
             }
         },

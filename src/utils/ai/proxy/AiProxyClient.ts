@@ -44,6 +44,7 @@
  * those four. Fold it the moment `coreChat` grows them.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { PROXY_ACCESS_HEADER } from "@genesiscz/utils/ai/proxy/access";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { repairJson } from "@genesiscz/utils/json/repair";
 import { logger } from "@genesiscz/utils/logger";
@@ -116,6 +117,8 @@ export interface ChatOptions {
     jsonSchema?: JsonSchemaSpec;
     /** Job tags sent as `x-gt-*` headers (session/stage/run/label). */
     tags?: RequestTags;
+    /** "subscriptions": the proxy refuses the request when its route ends at an account that costs money for each call. */
+    access?: "subscriptions";
     /**
      * How to request schema-shaped output. "response_format" = native OpenAI
      * json_schema only; "prompt" = inject schema instructions into the prompt;
@@ -228,7 +231,7 @@ export class AiProxyClient {
         this.defaultTags = options.tags ?? {};
     }
 
-    private headers(tags?: RequestTags): Record<string, string> {
+    private headers(tags?: RequestTags, access?: ChatOptions["access"]): Record<string, string> {
         // accept-encoding identity: defensive vs stale Content-Encoding relays
         // (root-fixed in the proxy via relayHeaders, 2026-07-24).
         const merged = { ...this.defaultTags, ...tags };
@@ -243,6 +246,7 @@ export class AiProxyClient {
             "content-type": "application/json",
             "accept-encoding": "identity",
             ...tagHeaders,
+            ...(access !== undefined ? { [PROXY_ACCESS_HEADER]: access } : {}),
             ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}),
         };
     }
@@ -357,7 +361,7 @@ export class AiProxyClient {
         const started = performance.now();
         const res = await fetch(`${this.baseUrl}/chat/completions`, {
             method: "POST",
-            headers: this.headers(options.tags),
+            headers: this.headers(options.tags, options.access),
             body: SafeJSON.stringify(this.buildBody(options, false), { strict: true }),
             signal: this.composeSignal(options),
         });
@@ -407,7 +411,7 @@ export class AiProxyClient {
         const started = performance.now();
         const res = await fetch(`${this.baseUrl}/chat/completions`, {
             method: "POST",
-            headers: { ...this.headers(options.tags), accept: "text/event-stream" },
+            headers: { ...this.headers(options.tags, options.access), accept: "text/event-stream" },
             body: SafeJSON.stringify(this.buildBody(options, true), { strict: true }),
             signal: this.composeSignal(options),
         });

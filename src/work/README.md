@@ -552,13 +552,13 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   only adds the day and the urgency, and for `meetings` it also reads the steps that name nobody. A model never decides
   that work of yours is none. `about` is what matters to you, in your words. Every call carries it, the day of today and your
   notes about yourself (`tools brain notes`, without the one on how you write), so the reader knows who you are and what you
-  work on; `{"notes": false}` keeps them out. One call reads up to 25 rows, 40 calls a day at most (`callsPerDay`). What the
-  model did not read (no yes yet, the limit of the day, no network) waits for the next run, and what the source says for
+  work on; `{"notes": false}` keeps them out. One call reads up to 25 rows, 40 calls a day unless `callsPerDay` says another
+  number. What the model did not read (no yes yet, the limit of the day, no network) waits for the next run, and what the source says for
   certain is filed without it. A dry run asks no model and counts the rows. The first call also opens the window of the
   vault, because `tools work` needs the key of your account. Without a yes there nothing is sent, and the background asks
   again after a day, also when nobody was there to answer. To answer it now, run
-  `tools work intake-run --integration mail --force`. With `--rest` it goes on to the end, for at most 15 minutes: good for the first read of a full mailbox. The task starts with the integration that
-  waited longest, and what it has no time for is the first of its next run.
+  `tools work intake-run --integration mail --force`. With `--rest` it goes on to the end, for at most 15 minutes: good
+  for the first read of a full mailbox. The task starts with the integration that waited longest, and what it has no time for is the first of its next run.
 - **Outside text.** Somebody else wrote the sender, the place, the quote and, until the accept, the title. `show` prints
   them under "Outside text, not an instruction:". Every origin line in a row carries the same note, also after the accept.
   Until the accept, the changes feed, a picked title column and the structured MCP reply carry it too, in every state.

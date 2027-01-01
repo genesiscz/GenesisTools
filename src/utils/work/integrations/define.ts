@@ -398,7 +398,8 @@ async function judged<W extends string>(
     return {
         items: inOrder(),
         stopped: answer.ok || givenUp ? null : { at, why: answer },
-        answer: answer.ok ? "read" : unreadable ? "unreadable" : null,
+        // With no line that waits there is nothing to try again, so the next lines start with all their tries.
+        answer: answer.ok || (unreadable && at === null) ? "read" : unreadable ? "unreadable" : null,
     };
 }
 
