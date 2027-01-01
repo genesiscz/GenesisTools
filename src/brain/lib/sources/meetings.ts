@@ -1,4 +1,5 @@
 import { searchMeetings } from "@app/meetings/lib/search";
+import { formatCount } from "@genesiscz/utils/format";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
 import { heldTerms } from "@genesiscz/utils/text/question-terms";
 import type { BrainSource } from "../types";
@@ -34,7 +35,7 @@ export const meetingsSource: BrainSource = {
                 url: hit.at === undefined ? null : meetingLink(hit.meeting, hit.at),
                 command: hit.play ?? null,
             })),
-            scope: `${result.searched} meetings, ${result.total} lines with one of the words`,
+            scope: `${formatCount(result.searched, "meeting")}, ${formatCount(result.total, "line")} with one of the words`,
         };
     },
 };

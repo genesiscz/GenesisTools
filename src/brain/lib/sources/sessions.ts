@@ -2,6 +2,7 @@ import { whoIsCallingHere } from "@genesiscz/utils/agent/caller-identity";
 import { createNativeHistoryAdapter } from "@genesiscz/utils/agent-sessions";
 import { SEARCH_PROVIDERS } from "@genesiscz/utils/agent-sessions/search";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { formatCount } from "@genesiscz/utils/format";
 import { heldTerms, termsPattern } from "@genesiscz/utils/text/question-terms";
 import type { BrainSource } from "../types";
 
@@ -47,7 +48,7 @@ export const sessionsSource: BrainSource = {
                 url: null,
                 command: toolCommand("ai", "sessions", "tail", hit.sessionId),
             })),
-            scope: `${hits.length} sessions with one of the words`,
+            scope: `${formatCount(hits.length, "session")} with one of the words`,
         };
     },
 };

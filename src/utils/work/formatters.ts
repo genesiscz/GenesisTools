@@ -1119,7 +1119,7 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                 dryRun
                     ? [
                           `would start ${start.agent} (${start.account}) in ${start.folder} with:`,
-                          ...brief.split("\n").map((line) => `> ${line}`),
+                          ...brief.split("\n").map((line) => `> ${escapeTerminalControls(line)}`),
                       ]
                     : [startLine(start)],
         }),

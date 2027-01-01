@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { cacheDbPath } from "@app/ms-teams/lib/paths";
 import { TeamsCache } from "@app/ms-teams/lib/store";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { formatCount } from "@genesiscz/utils/format";
 import { heldTerms } from "@genesiscz/utils/text/question-terms";
 import type { BrainSource } from "../types";
 
@@ -57,7 +58,7 @@ export const teamsSource: BrainSource = {
                         command: toolCommand("ms-teams", "show", title),
                     };
                 }),
-                scope: `${rows.size} messages with one of the words`,
+                scope: `${formatCount(rows.size, "message")} with one of the words`,
             };
         } finally {
             cache.close();
