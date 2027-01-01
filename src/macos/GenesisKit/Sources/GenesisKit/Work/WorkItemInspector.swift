@@ -10,6 +10,10 @@ public final class WorkItemInspectorDrafts: ObservableObject {
     private struct Draft { var text = ""; var revision = UUID(); var at = Date() }
     @Published private var values: [Key: Draft] = [:]
     @Published fileprivate var sending: Set<Key> = []
+    /// The newest request to a model of each field, and the newest whose reply stands there. Here, because the panel
+    /// that asked can be closed before the reply.
+    var modelAsked: [Key: Int] = [:]
+    var modelLanded: [Key: Int] = [:]
 
     public init() {}
 

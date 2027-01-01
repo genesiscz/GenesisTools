@@ -19,6 +19,7 @@ import type { EngineDeps } from "@genesiscz/utils/genesis-tools/actions/registry
 import { runAreaAction } from "@genesiscz/utils/genesis-tools/actions/run";
 import { memoryStateStore } from "@genesiscz/utils/genesis-tools/actions/state";
 import { AREAS } from "@genesiscz/utils/genesis-tools/areas";
+import { brain as brainArea } from "@genesiscz/utils/genesis-tools/areas/brain";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { questionTerms } from "@genesiscz/utils/text/question-terms";
@@ -281,6 +282,29 @@ describe("a written answer", () => {
         expect(prompts[0]).toContain("[2] work | Invoice");
     });
 
+    test("a limit does not drop a passage that the answer cites: it is listed below, and no number repeats", async () => {
+        const closed = source("Mail", false, [passage("How much is the invoice", "For hosting.")]);
+        const prompts: string[] = [];
+        const made = brain(
+            "owner",
+            { work, mail: closed },
+            { model: says({ enough: true, answer: "40 [2]." }, prompts) }
+        );
+        const asks = { question: "How much is the invoice?", limit: 1 };
+        expect((await made.brain.call("ask", asks)).passages.map(({ n, source: id }) => [n, id])).toEqual([
+            [1, "mail"],
+        ]);
+        const { found, answer } = await made.brain.call("answer", asks);
+
+        expect(found.passages.map(({ n, source: id }) => [n, id])).toEqual([
+            [1, "mail"],
+            [2, "work"],
+        ]);
+        expect(prompts[0]).toContain("[2] work | Invoice");
+        expect(prompts[0]).not.toContain("[1]");
+        expect(answer.text).toBe("40 [2].");
+    });
+
     test("when only closed sources hold the words, it says so and names the switch, and asks no model", async () => {
         const asks = { question: "me@example.com secret" };
         const prompts: string[] = [];
@@ -497,6 +521,15 @@ test("an agent reads no closed source through the MCP tool or the command", asyn
     const command = [process.execPath, join(import.meta.dir, "index.ts"), "ask", "harbor", "--sources", "mail"];
     const child = Bun.spawnSync(command, { env: { ...process.env, CLAUDECODE: "1" } });
     expect(child.stdout.toString()).toContain(withheld);
+});
+
+test("each action of the brain area keeps the arguments of its own method", () => {
+    type Asked = z.input<(typeof brainArea)["actions"]["ask"]["args"]>;
+    const asked: Asked = { question: "crate" };
+    // @ts-expect-error: a source belongs to `use`, and `ask` takes a question.
+    const other: Asked = { source: "mail" };
+    expect(brainArea.actions.ask.args.safeParse(other).success).toBe(false);
+    expect(brainArea.actions.ask.args.safeParse(asked).success).toBe(true);
 });
 
 test("agents get the two reads and nothing that costs or changes", () => {

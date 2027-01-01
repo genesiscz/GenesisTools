@@ -4,7 +4,9 @@ import GenesisKitBase
 /// The state of the Ask page. The host keeps one, so a question and its passages survive a change of the page.
 @MainActor
 public final class BrainAskModel: ObservableObject {
-    @Published public var question = ""
+    @Published public var question = "" {
+        didSet { dropTheRequestOfAnOlderQuestion() }
+    }
     @Published public private(set) var answers: BrainAnswers?
     @Published public private(set) var written: BrainWritten?
     @Published public private(set) var asking = false
@@ -21,6 +23,13 @@ public final class BrainAskModel: ObservableObject {
     private let source: BrainSource
     /// Only the newest question publishes.
     private var generation = 0
+    /// The words of the newest request.
+    private var sent = ""
+    /// The last question failed while a model wrote its answer.
+    public private(set) var answerFailed = false
+    /// The switch the tool did not change, for its "Try again".
+    private var failedChange: (id: String, on: Bool?, models: Bool?)?
+    private var makingFailed = false
 
     public init(source: BrainSource? = nil) {
         self.source = source ?? LiveBrainSource()
@@ -34,6 +43,7 @@ public final class BrainAskModel: ObservableObject {
         let words = trimmed
         generation += 1
         let mine = generation
+        sent = words
         asking = true
         failure = nil
         written = nil
@@ -44,6 +54,7 @@ public final class BrainAskModel: ObservableObject {
         } catch {
             guard mine == generation else { return }
             answers = nil
+            answerFailed = false
             failure = error.localizedDescription
         }
         asking = false
@@ -55,6 +66,7 @@ public final class BrainAskModel: ObservableObject {
         let words = trimmed
         generation += 1
         let mine = generation
+        sent = words
         writing = true
         failure = nil
         written = nil
@@ -67,8 +79,21 @@ public final class BrainAskModel: ObservableObject {
             guard mine == generation else { return }
             // The passages of the same question stay; the ones of an older question go.
             if answers?.question != words { answers = nil }
+            answerFailed = true
             failure = error.localizedDescription
         }
+        writing = false
+    }
+
+    /// "Try again": the search, or the answer, whichever failed.
+    public func retry() async {
+        if answerFailed { await writeAnswer() } else { await ask() }
+    }
+
+    private func dropTheRequestOfAnOlderQuestion() {
+        guard asking || writing, trimmed != sent else { return }
+        generation += 1
+        asking = false
         writing = false
     }
 
@@ -91,13 +116,28 @@ public final class BrainAskModel: ObservableObject {
     public func loadSources() async {
         do {
             sources = try await source.sources()
+            failedChange = nil
             sourcesFailure = nil
         } catch {
+            failedChange = nil
             sourcesFailure = error.localizedDescription
         }
     }
 
+    public func retrySources() async {
+        if let change = failedChange {
+            await set(change.id, on: change.on, models: change.models)
+        } else {
+            await loadSources()
+        }
+    }
+
+    public func retryNotes() async {
+        if makingFailed { await makeNotes() } else { await loadNotes() }
+    }
+
     public func loadNotes() async {
+        makingFailed = false
         do {
             notes = try await source.notes()
             notesFailure = nil
@@ -114,9 +154,11 @@ public final class BrainAskModel: ObservableObject {
         do {
             let row = try await source.use(id, on: on, models: models)
             sources = sources?.map { $0.id == row.id ? row : $0 }
+            failedChange = nil
             sourcesFailure = nil
             if id == "notes" { await loadNotes() }
         } catch {
+            failedChange = (id, on, models)
             sourcesFailure = error.localizedDescription
         }
     }
@@ -128,6 +170,7 @@ public final class BrainAskModel: ObservableObject {
         do {
             try await source.start()
         } catch {
+            makingFailed = true
             notesFailure = error.localizedDescription
             return
         }

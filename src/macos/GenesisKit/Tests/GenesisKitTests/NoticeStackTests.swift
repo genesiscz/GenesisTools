@@ -351,14 +351,30 @@ final class NoticeStackTests: XCTestCase {
         window.push(StackedNotice(text: "From the window", lasting: .untilDismissed))
         FrameProbe.enabled = true
         defer { FrameProbe.enabled = false; FrameProbe.reset() }
-        let root = HStack { Color.clear.noticeStack(pane).noticeStack(pane) }.noticeStack(window)
+        let page = HStack { Color.clear.noticeStack(pane).noticeStack(pane) }.noticeStack(window)
             .frame(width: 500, height: 400).noticeStackViewport()
-        let host = NSHostingView(rootView: root)
+        let host = NSHostingView(rootView: page)
         host.frame = NSRect(x: 0, y: 0, width: 500, height: 400)
         let inner = try await settledFrame("notice-stack-item:From the pane", in: host)
         let outer = try await settledFrame("notice-stack-item:From the window", in: host)
         XCTAssertFalse(inner.intersects(outer), "\(inner) and \(outer) cover each other")
-        XCTAssertLessThan(abs(inner.midY - outer.midY), inner.height * 1.9, "the pane's stack is drawn once")
+        // Both copies of one model report their frames under one name, so no frame counts them: the floating slots do.
+        let root = GenRootHostingView(rootView: page)
+        root.sizingOptions = []
+        let content = GenOverlayContentView(root: root)
+        let shown = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        shown.isReleasedWhenClosed = false
+        shown.contentView = content
+        defer { shown.close() }
+        func slots(_ view: NSView) -> [GenOverlaySlot] {
+            (view as? GenOverlaySlot).map { [$0] } ?? view.subviews.flatMap(slots)
+        }
+        for _ in 0..<20 {
+            content.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(slots(root).filter { $0.elevation == .floating }.count, 2,
+                       "one stack of the pane, attached twice, and one of the window")
     }
 
     /// A new notice never moves the ones already there, at either edge a stack is pinned to: pinned at the bottom

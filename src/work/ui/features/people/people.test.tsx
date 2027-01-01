@@ -308,7 +308,100 @@ describe("the answer on the ask page", () => {
             expect(app().textContent).toContain(note);
             expect(app().textContent).toContain("No model may read 3 sources.");
             // The numbers of an answer name the passages of its own read, not of the first one.
-            expect(app().querySelectorAll("[data-passage]")).toHaveLength(3);
+            for (const title of ["Closed letter", "Open item", "Found with the answer"]) {
+                expect(app().textContent).toContain(title);
+            }
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    const answered = (title: string, text: string) =>
+        Response.json({
+            data: {
+                found: found([passage(1, "work", title)]),
+                answer: { text, enough: true, by: "work, a model", note: null, closed: null },
+            },
+        });
+
+    /** The ask page with a search that always gives "First passage", and an answer a test replaces. */
+    async function asking(answer: () => Promise<Response> | Response, searches: () => Response | Promise<Response>) {
+        const spy = spyOn(globalThis, "fetch").mockImplementation(
+            Object.assign(
+                async (address: RequestInfo | URL) =>
+                    String(address).endsWith("/answer") ? await answer() : await searches(),
+                { preconnect: fetch.preconnect }
+            )
+        );
+        await show(<AskPage question="hosting" onAsk={() => undefined} />);
+        await act(() => Bun.sleep(20));
+        return spy;
+    }
+
+    const click = (words: string) =>
+        act(async () => {
+            button(words).click();
+            await Bun.sleep(20);
+        });
+    const submit = () =>
+        act(async () => {
+            app()
+                .querySelector("form")
+                ?.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+            await Bun.sleep(20);
+        });
+    const first = () => Response.json({ data: found([passage(1, "work", "First passage")]) });
+
+    test("a search of his own clears the answer before it, with the passages that answer named", async () => {
+        const spy = await asking(() => answered("Passage of the answer", "It is 40 euro [1]."), first);
+
+        try {
+            await click("Write an answer");
+            expect(app().textContent).toContain("40 euro");
+            await submit();
+
+            expect(app().textContent).not.toContain("40 euro");
+            expect(app().textContent).not.toContain("Passage of the answer");
+            expect(app().textContent).toContain("First passage");
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    test("a question typed over an answer in flight drops it, and frees the button", async () => {
+        const { promise, resolve } = Promise.withResolvers<Response>();
+        const spy = await asking(() => promise, first);
+
+        try {
+            await click("Write an answer");
+            await type(input("Ask everything on this Mac"), "invoice");
+
+            expect(button("Write an answer").disabled).toBe(false);
+            await act(async () => {
+                resolve(answered("Passage of the answer", "It is 40 euro [1]."));
+                await Bun.sleep(20);
+            });
+            expect(app().textContent).not.toContain("40 euro");
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    test("a question typed over a search in flight ends its wait", async () => {
+        const { promise, resolve } = Promise.withResolvers<Response>();
+        const spy = await asking(first, () => promise);
+
+        try {
+            expect(button("Looking…").disabled).toBe(true);
+            await type(input("Ask everything on this Mac"), "invoice");
+
+            expect(button("Ask").disabled).toBe(false);
+            expect(app().textContent).not.toContain("Looking through");
+            await act(async () => {
+                resolve(first());
+                await Bun.sleep(20);
+            });
+            expect(app().textContent).not.toContain("First passage");
         } finally {
             spy.mockRestore();
         }

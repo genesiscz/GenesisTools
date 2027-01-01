@@ -65,7 +65,7 @@ export class Brain {
             // The asker keeps his own passages; a model reads only what an agent may read, also when the owner asks.
             const { shown, read } = await askForAnswer(this.question(params), this.askDeps());
             const model = this.deps.model ?? modelHere;
-            const answer: WrittenAnswer = await writeAnswer(read, model, this.deps.now, shown);
+            const answer: WrittenAnswer = await writeAnswer({ read, shown }, model, this.deps.now);
             return { found: shown, answer };
         },
         notes: async ({ only }) => {

@@ -75,7 +75,7 @@ final class WidgetEventEnded: ObservableObject {
         WorkItemDetail.eventUndoEnds(row.eventEnded).map { moment < $0 } ?? true
     }
 
-    /// Drops the rows whose day is over and waits once for the next one.
+    /// Drops the rows whose day is over and waits once for the next one, then reads again.
     private func dropEnded() {
         expiry?.cancel()
         let moment = now()
@@ -85,8 +85,11 @@ final class WidgetEventEnded: ObservableObject {
         let seconds = next.timeIntervalSince(moment)
         expiry = Task { [weak self] in
             do { try await wait(.seconds(seconds)) } catch { return }
-            guard !Task.isCancelled else { return }
-            self?.dropEnded()
+            guard !Task.isCancelled, let self else { return }
+            self.dropEnded()
+            // The read gives a bounded page: a row that ended leaves room for one it did not give. A task of its own,
+            // because the read sets the next timer and cancels this one.
+            Task { await self.load(project: self.project) }
         }
     }
 }

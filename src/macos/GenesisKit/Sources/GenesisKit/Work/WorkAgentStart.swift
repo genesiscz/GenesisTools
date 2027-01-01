@@ -225,7 +225,7 @@ struct WorkAgentStartSection: View {
         }
     }
 
-    private func start(_ choice: (agent: WorkAgentChoices.Agent, account: WorkAgentChoices.Account?),
+    func start(_ choice: (agent: WorkAgentChoices.Agent, account: WorkAgentChoices.Account?),
                        again: Bool, folder: String?) async {
         guard !starting else { return }
         starting = true
@@ -233,6 +233,7 @@ struct WorkAgentStartSection: View {
         startFailure = nil
         startedNote = nil
         let note = drafts.typed(noteKey)
+        let clearSent = drafts.holding([noteKey])
         let request = WorkAgentRequest(
             ref: item.id, agent: choice.agent.id, account: choice.account?.name,
             note: note.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 },
@@ -240,7 +241,7 @@ struct WorkAgentStartSection: View {
         do {
             try await model.source.startAgent(request, project: item.project)
             // A word typed while the start ran stays.
-            if drafts.typed(noteKey) == note { drafts.forget(noteKey) }
+            clearSent()
             startedNote = "\(choice.agent.title) is starting on it."
         } catch {
             startFailure = error.localizedDescription

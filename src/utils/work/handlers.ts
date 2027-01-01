@@ -1354,37 +1354,41 @@ export const workHandlers: WorkHandlers = {
         const query = {
             ...listQueryOf(p, session),
             ...strip({
-                // The journal says which items an event ended, so the limit counts after that look.
-                limit: p.byEvent === true ? READ_CAP : p.limit,
+                limit: p.byEvent === true ? (p.limit ?? READ_CAP) : p.limit,
                 after: p.after,
                 order: p.order === undefined ? undefined : LIST_ORDER[p.order],
+                endedByEvent: p.byEvent === true ? strip({ since: p.since }) : undefined,
             }),
         };
-        const result = listItems(session.ctx.db, query);
+        // One snapshot: a row must not carry the end of one moment and the revision of a later one, because an Undo
+        // sends that revision back.
+        const read = session.ctx.db.transaction(() => {
+            const result = listItems(session.ctx.db, query);
 
-        if (!result.ok) {
-            return failReply("list", [errorDiagnostic("NOT_FOUND", `No item ${result.missing}.`)]);
+            if (!result.ok) {
+                return result;
+            }
+
+            if (p.byEvent === true) {
+                result.rows = result.rows.map((row) => ({
+                    ...row,
+                    eventEnded: itemEndedByEventAt(session.ctx.db, row.ref) ?? undefined,
+                    reopenTells: reopenTells(session.ctx.db, row.ref),
+                }));
+            }
+
+            const fields = p.fields ?? (p.order === "updated" ? UPDATED_LIST_COLUMNS : undefined);
+            const rows: ListResult = fields ? pickColumns(session.ctx.db, result.rows, fields) : result.rows;
+            // Snooze (w_5ijkz4x5): the default list leaves snoozed items out and says how many.
+            const notes = p.snoozed === undefined ? snoozedHidden(session.ctx.db, query) : [];
+            return { ok: true as const, result, rows, notes };
+        })();
+
+        if (!read.ok) {
+            return failReply("list", [errorDiagnostic("NOT_FOUND", `No item ${read.missing}.`)]);
         }
 
-        if (p.byEvent === true) {
-            result.rows = result.rows
-                .flatMap((row) => {
-                    const ended = row.state === "done" ? itemEndedByEventAt(session.ctx.db, row.ref) : null;
-
-                    if (ended === null || (p.since !== undefined && Date.parse(ended) < Date.parse(p.since))) {
-                        return [];
-                    }
-
-                    return [{ ...row, eventEnded: ended, reopenTells: reopenTells(session.ctx.db, row.ref) }];
-                })
-                .slice(0, p.limit ?? READ_CAP);
-        }
-
-        const fields = p.fields ?? (p.order === "updated" ? UPDATED_LIST_COLUMNS : undefined);
-        const rows: ListResult = fields ? pickColumns(session.ctx.db, result.rows, fields) : result.rows;
-
-        // Snooze (w_5ijkz4x5): the default list leaves snoozed items out and says how many.
-        const notes = p.snoozed === undefined ? snoozedHidden(session.ctx.db, query) : [];
+        const { result, rows, notes } = read;
 
         if (p.pairing === undefined) {
             return okReply("list", rows, { diagnostics: notes });

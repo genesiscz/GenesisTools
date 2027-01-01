@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
@@ -8,7 +8,7 @@ import type { Connector } from "../connectors/types";
 import { callWork } from "../handlers";
 import { runNotifyOnce } from "../notify";
 import type { LegacyHandoffs } from "../ports";
-import { itemEndedByEventAt, showItem, triage, workerOf } from "../read";
+import { itemEndedByEventAt, READ_CAP, showItem, triage, workerOf } from "../read";
 import { loadWorkRules } from "../rules/load";
 import { type WorkContext, write } from "../service";
 import { applyChange } from "../store/apply";
@@ -572,6 +572,83 @@ describe("the event outside that ends an item", () => {
         // Finished again by hand: done, and no event ended it.
         expect((await write(owner(), { verb: "finish", ref: item.id, proof: "signed by hand" })).ok).toBe(true);
         expect(await ended(NOW)).toMatchObject({ ok: true, data: [] });
+    });
+
+    const listedByEvent = (params: Record<string, unknown>) =>
+        callWork(
+            "list",
+            { state: ["done"], byEvent: true, ...params },
+            {
+                ctx: ctx({ actor: TRIGGER_ACTOR }),
+                call: {},
+                alive: async () => null,
+                context: async () => {
+                    throw new Error("a list needs no context report");
+                },
+            }
+        );
+
+    test("the event is a condition of the query: no number of finishes by hand pushes an item off the page", async () => {
+        const { item } = await filed();
+        await write(owner(), { verb: "accept", refs: [item.id] });
+        await fire(item.id);
+        const own = await write(owner(), { verb: "add", type: "task", project: "Home", title: "Done by hand" });
+        const hand = own.ok ? own.data.items[0].id : "";
+        expect((await write(owner(), { verb: "finish", ref: hand, proof: "done" })).ok).toBe(true);
+        // Older than the event's item, and as many as one read takes.
+        db.run("CREATE TEMP TABLE one AS SELECT * FROM items WHERE id = ?", [hand]);
+        db.transaction(() => {
+            for (let index = 0; index < READ_CAP; index += 1) {
+                db.run("UPDATE one SET id = ?, created_ts = '2000-01-01T00:00:00Z'", [`w_hand${index}`]);
+                db.run("INSERT INTO items SELECT * FROM one");
+            }
+        })();
+
+        expect(await listedByEvent({ fields: ["ref"], limit: 1 })).toMatchObject({ data: [{ ref: item.id }] });
+    });
+
+    test("a proof that was edited decides, as it does for one item", async () => {
+        const { item } = await filed();
+        await fire(item.id);
+        db.run(
+            `INSERT INTO changes (v, ts, item, actor, kind, payload, origin)
+             SELECT v, ts, item, actor, 'proof-edited', json_object('finish', seq, 'text', 'signed by hand'), origin
+             FROM changes WHERE item = ? AND kind = 'moved' AND json_type(payload, '$.proof.text') = 'text'`,
+            [item.id]
+        );
+
+        expect(itemEndedByEventAt(db, item.id)).toBeNull();
+        expect(await listedByEvent({ fields: ["ref"] })).toMatchObject({ ok: true, data: [] });
+    });
+
+    test("a row, its end and its revision come from one moment, also when another process writes meanwhile", async () => {
+        const path = join(makeTempDir("work-snapshot"), "work.db");
+        db = openWorkDb(path);
+        const { item } = await filed();
+        await fire(item.id);
+        const rev = now(item.id)?.rev;
+        const other = openWorkDb(path);
+        const real = db.query.bind(db);
+        let wrote = false;
+        const spy = spyOn(db, "query").mockImplementation(((sql: string) => {
+            // The first read of a journal: the rows are read, their revisions and ends are not.
+            if (!wrote && sql.includes("FROM changes") && !sql.includes("FROM items")) {
+                wrote = true;
+                other.run("UPDATE items SET rev = rev + 100 WHERE id = ?", [item.id]);
+            }
+
+            return real(sql);
+        }) as typeof db.query);
+
+        try {
+            expect(await listedByEvent({ fields: ["ref", "rev", "eventEnded"] })).toMatchObject({
+                data: [{ ref: item.id, rev, eventEnded: NOW.toISOString() }],
+            });
+            expect(wrote).toBe(true);
+        } finally {
+            spy.mockRestore();
+            other.close();
+        }
     });
 
     test("an item a session claimed says that a reopen will message it", async () => {

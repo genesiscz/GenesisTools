@@ -36,6 +36,29 @@ export function AskPage({ question, onAsk }: { question: string | undefined; onA
     });
     const written = useMutation({ mutationFn: (text: string) => callBrain("answer", { question: text }) });
     const { reset } = written;
+    const client = useQueryClient();
+    const changed = typed.trim() !== question?.trim();
+    const looking = found.isFetching && !changed;
+    // A search of his own: the answer before it, and the passages it named, go.
+    const look = () => {
+        reset();
+        void found.refetch();
+    };
+
+    // A question typed over the one in flight drops that request, and what it would have shown.
+    const type = (value: string) => {
+        setTyped(value);
+
+        if (value.trim() !== question?.trim()) {
+            if (written.isPending) {
+                reset();
+            }
+
+            if (found.isFetching) {
+                void client.cancelQueries({ queryKey: ["brain", "ask", question], exact: true });
+            }
+        }
+    };
 
     // The answer reads the same search again, and its numbers name the passages of that read.
     const shown = written.data?.found ?? found.data;
@@ -56,7 +79,7 @@ export function AskPage({ question, onAsk }: { question: string | undefined; onA
                     const next = typed.trim();
 
                     if (next === question && !found.isFetching) {
-                        void found.refetch();
+                        look();
                     } else {
                         onAsk(next === "" ? undefined : next);
                     }
@@ -70,7 +93,7 @@ export function AskPage({ question, onAsk }: { question: string | undefined; onA
                             value={typed}
                             placeholder="What did we say about the price of hosting?"
                             autoFocus
-                            onChange={(event) => setTyped(event.currentTarget.value)}
+                            onChange={(event) => type(event.currentTarget.value)}
                         />
                     </div>
                     <Button
@@ -78,9 +101,9 @@ export function AskPage({ question, onAsk }: { question: string | undefined; onA
                         size="sm"
                         variant="primary"
                         className="h-10"
-                        disabled={typed.trim() === "" || found.isFetching}
+                        disabled={typed.trim() === "" || looking}
                     >
-                        {found.isFetching ? "Looking…" : "Ask"}
+                        {looking ? "Looking…" : "Ask"}
                     </Button>
                 </div>
             </form>
@@ -90,12 +113,9 @@ export function AskPage({ question, onAsk }: { question: string | undefined; onA
                         <Start />
                     ) : found.data === undefined || shown === undefined ? (
                         found.error !== null ? (
-                            <InlineError
-                                error={found.error}
-                                verb="read"
-                                typed={false}
-                                onRetry={() => void found.refetch()}
-                            />
+                            <InlineError error={found.error} verb="read" typed={false} onRetry={look} />
+                        ) : found.fetchStatus === "idle" ? (
+                            <p className={QUIET}>Ask again to look for this question.</p>
                         ) : (
                             <div>
                                 <p className={QUIET} role="status">
@@ -108,12 +128,7 @@ export function AskPage({ question, onAsk }: { question: string | undefined; onA
                         <>
                             {/* A failed refresh keeps the passages of the last good read, so it says that they are old. */}
                             {found.error !== null && (
-                                <InlineError
-                                    error={found.error}
-                                    verb="read"
-                                    typed={false}
-                                    onRetry={() => void found.refetch()}
-                                />
+                                <InlineError error={found.error} verb="read" typed={false} onRetry={look} />
                             )}
                             <Written
                                 ready={found.data.passages.length > 0}
