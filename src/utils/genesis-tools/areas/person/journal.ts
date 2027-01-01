@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { removeSendsFile } from "@genesiscz/utils/ai/consent/sends-file";
 import { watchFileFeed } from "@genesiscz/utils/fs/file-feed-watcher";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -458,6 +459,18 @@ export function createRequestJournal(
         // one transition together.
         appendFileSync(fileOf(id), `\n${lines}\n`, { mode: 0o600 });
         emit(id);
+
+        if (events.some((event) => event.type !== "posted" && event.type !== "delivered")) {
+            dropEndedText(id);
+        }
+    }
+
+    /** A request that ended needs its text no more, however it ended. */
+    function dropEndedText(id: string): void {
+        const view = read(id);
+        if (view?.request.textFile && view.outcome.status !== "pending") {
+            removeSendsFile(view.request.textFile.file);
+        }
     }
 
     /** The view in journal `name`, or null when it cannot be read or holds another request. */

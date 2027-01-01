@@ -14,6 +14,10 @@ export interface AiUse {
     use: string;
     /** "Write and check a script" */
     title: string;
+    /** What one yes covers, in the words of a person; the window writes "Brain: answers to your questions". */
+    covers: string;
+    /** The other uses of the same tool, which ask for themselves: ["reading mail", "reminders"]. [] when there is none. */
+    notCovered: readonly string[];
     /**
      * The accounts this work can use, by provider, with the model for each. The first entry of a provider is the
      * default; more entries of the same provider are the other models that are good enough, and the question lets the
@@ -29,6 +33,23 @@ export interface ModelChoice {
 }
 
 export type Asker = "person" | "agent" | "background";
+
+/** Who started the work. `startedHere()` reads it from the process; a server that works for a page passes it. */
+export type StartedBy =
+    /** "the Clips window, page Moments" */
+    | { kind: "page"; page: string }
+    /** "tools brain ask" */
+    | { kind: "command"; command: string }
+    /** "work-intake", "30 minutes" */
+    | { kind: "schedule"; task: string; every: string | null }
+    | { kind: "agent"; harness: string; session: string | null; title: string | null; command: string };
+
+export interface Sends {
+    /** What the text is made of, in order: { count: 3, one: "note", many: "notes" }. */
+    sources: readonly { count: number; one: string; many: string }[];
+    /** The whole text of the first request as it goes out, or one sentence why it does not exist yet. */
+    text: string | { later: string };
+}
 
 /** The app has the same list (`ApprovalSpan.swift`); `spans.test.ts` fails when they differ. */
 export const HOW_LONG = ["once", "1h", "2h", "4h", "8h", "today", "1d", "3d", "7d", "30d", "always"] as const;
@@ -76,13 +97,20 @@ export type AskWhy =
 
 export interface ConsentAsk {
     use: AiUse;
-    /** One plain sentence: 'It writes the script of "Why is a cloud so heavy?".' */
-    about: string;
+    /** The case at hand in one sentence, not the kind of work: 'You asked: "when is the launch?"'. */
+    purpose: string;
+    /** Who may be asked follows from it. */
+    startedBy: StartedBy;
+    sends: Sends;
     /** The tool's own guess in tokens, or null. */
     counted: number | null;
-    asker: Asker;
     /** Account ids to tick first. */
     prefer?: readonly string[];
+    /**
+     * The caller cannot wait for a person. The question is shown, and this run stops with waiting; the next run finds
+     * the answer.
+     */
+    wait?: false;
 }
 
 export interface ConsentAccount {
@@ -101,7 +129,13 @@ export interface ConsentAccount {
 export interface ConsentRequest {
     id: string;
     use: Omit<AiUse, "offers">;
-    about: string;
+    purpose: string;
+    startedBy: StartedBy;
+    sends: {
+        sources: Sends["sources"];
+        /** Where the text lies while the question is open, or why there is none yet. */
+        text: { file: string; bytes: number } | { later: string };
+    };
     guess: TokenGuess | null;
     why: AskWhy;
     accounts: ConsentAccount[];
@@ -128,8 +162,29 @@ export const consentRequestSchema: z.ZodType<ConsentRequest> = z.object({
         toolTitle: z.string().min(1),
         use: z.string().min(1),
         title: z.string().min(1),
+        covers: z.string().min(1).max(200),
+        notCovered: z.array(z.string().min(1).max(100)),
     }),
-    about: z.string().min(1).max(2000),
+    purpose: z.string().min(1).max(2000),
+    startedBy: z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("page"), page: z.string().min(1) }),
+        z.object({ kind: z.literal("command"), command: z.string().min(1) }),
+        z.object({ kind: z.literal("schedule"), task: z.string().min(1), every: z.string().nullable() }),
+        z.object({
+            kind: z.literal("agent"),
+            harness: z.string().min(1),
+            session: z.string().nullable(),
+            title: z.string().nullable(),
+            command: z.string().min(1),
+        }),
+    ]),
+    sends: z.object({
+        sources: z.array(z.object({ count: z.number().int().nonnegative(), one: z.string(), many: z.string() })),
+        text: z.union([
+            z.object({ file: z.string().min(1), bytes: z.number().int().nonnegative() }),
+            z.object({ later: z.string().min(1).max(500) }),
+        ]),
+    }),
     guess: z
         .object({
             tokens: z.number().nonnegative(),

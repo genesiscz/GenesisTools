@@ -29,6 +29,8 @@ const use: AiUse = {
     toolTitle: "Clips",
     use: "script",
     title: "Write and check a script",
+    covers: "scripts of your videos",
+    notCovered: [],
     offers: [],
 };
 
@@ -192,8 +194,18 @@ const request: ConsentRequest = {
         toolTitle: "Clips",
         use: "script",
         title: "Write and check a script",
+        covers: "scripts of your videos",
+        notCovered: ["reading streams", "notes on clips"],
     },
-    about: 'It writes the script of "Why is a cloud so heavy?".',
+    purpose: 'It writes the script of "Why is a cloud so heavy?".',
+    startedBy: { kind: "page", page: "the Clips window, page Studio" },
+    sends: {
+        sources: [
+            { count: 3, one: "note", many: "notes" },
+            { count: 1, one: "meeting", many: "meetings" },
+        ],
+        text: { file: "/invented/sends.txt", bytes: 3_800 },
+    },
     guess: { tokens: 26_412, from: "earlier-runs", runs: 5 },
     why: { kind: "first" },
     accounts: [account("acc_personal"), account("acc_work")],
@@ -222,10 +234,14 @@ describe("the dialog", () => {
         expect(notice.title).toBe("Clips wants to use your Claude account");
         expect(notice.reason).toBe('It writes the script of "Why is a cloud so heavy?".');
         expect(notice.fields).toEqual([
-            { label: "Tokens", value: "About 26,000 (as its last 5 runs)" },
+            { label: "Asked by", value: "You, in the Clips window, page Studio" },
+            { label: "Yes is for", value: "Clips: scripts of your videos" },
+            { label: "Not for", value: "reading streams, notes on clips" },
+            { label: "Sends", value: "3 notes, 1 meeting, about 26,000 tokens (as its last 5 runs)" },
             { label: "Model", value: "Claude Sonnet 5.6" },
             { label: "Cost", value: "In your plan, no money" },
         ]);
+        expect(notice.textFile).toEqual({ title: "The text that is sent", file: "/invented/sends.txt", bytes: 3_800 });
         expect(notice.buttons).toEqual({ confirm: "Use it", decline: "Not now" });
         expect(notice.rows).toEqual([
             {
@@ -260,11 +276,28 @@ describe("the dialog", () => {
 
     test("says what the ticks mean only with several accounts, and brings the picture of an account", () => {
         const several = consentNotice(request, now);
+        const takeBackWords =
+            "You take a yes back in Settings, AI usage, AI accounts, or with tools ai consent revoke.";
         expect(several.footnote).toBe(
-            "The ticked accounts are used in turn: the first until its limit, then the next."
+            `The ticked accounts are used in turn: the first until its limit, then the next. ${takeBackWords}`
         );
         expect(several).toMatchObject({ picture: "person.crop.circle", pictureAccent: "sparkles" });
-        expect(consentNotice({ ...request, accounts: [account("acc_work")] }, now).footnote).toBe("");
+        expect(consentNotice({ ...request, accounts: [account("acc_work")] }, now).footnote).toBe(takeBackWords);
+    });
+
+    test("a text that does not exist yet is a sentence, and nothing opens", () => {
+        const later = "The script is written in steps.";
+        const notice = consentNotice(
+            {
+                ...request,
+                use: { ...request.use, notCovered: [] },
+                sends: { ...request.sends, text: { later } },
+            },
+            now
+        );
+        expect(notice.textFile).toBeUndefined();
+        expect(notice.fields).toContainEqual({ label: "The text", value: later });
+        expect(notice.fields?.map((field) => field.label)).not.toContain("Not for");
     });
 
     const codex = { id: "astra", title: "GPT-6.3 Astra" };
@@ -274,14 +307,15 @@ describe("the dialog", () => {
             { ...request, accounts: [account("acc_work"), account("acc_codex", { models: [codex] })] },
             now
         );
-        expect(notice.fields?.map((field) => field.label)).toEqual(["Tokens", "Cost"]);
+        expect(notice.fields?.map((field) => field.label)).not.toContain("Model");
         expect(notice.rows?.map((row) => row.detail?.split(". ")[0])).toEqual(["Claude Sonnet 5.6", "GPT-6.3 Astra"]);
     });
 
     test("one account, or one model for all, keeps the shared field", () => {
         const one = consentNotice({ ...request, accounts: [account("acc_work")] }, now);
-        expect(one.fields?.[1]).toEqual({ label: "Model", value: "Claude Sonnet 5.6" });
-        expect(consentNotice(request, now).fields?.[1]).toEqual({ label: "Model", value: "Claude Sonnet 5.6" });
+        const model = { label: "Model", value: "Claude Sonnet 5.6" };
+        expect(one.fields).toContainEqual(model);
+        expect(consentNotice(request, now).fields).toContainEqual(model);
     });
 
     test("an account with several models gets a menu, today's choice first, and no shared field", () => {
@@ -289,7 +323,7 @@ describe("the dialog", () => {
         const notice = consentNotice({ ...request, accounts: [account("acc_work", { models })] }, now);
         expect(notice.rows?.[0].choice).toEqual({ label: "Model", options: models });
         expect(notice.rows?.[0].detail).toBe("5 h 34% used, week 61% used");
-        expect(notice.fields?.map((field) => field.label)).toEqual(["Tokens", "Cost"]);
+        expect(notice.fields?.map((field) => field.label)).not.toContain("Model");
     });
 
     test("an account that cannot work has no model and no menu", () => {
@@ -301,10 +335,13 @@ describe("the dialog", () => {
     });
 
     test("the tokens say where they come from", () => {
-        const line = (guess: ConsentRequest["guess"]) => consentNotice({ ...request, guess }, now).fields?.[0].value;
-        expect(line(null)).toBe("Nobody knows yet, it is the first time");
-        expect(line({ tokens: 26_412, from: "counted" })).toBe("About 26,000 (counted from the text)");
-        expect(line({ tokens: 900, from: "earlier-runs", runs: 1 })).toBe("About 900 (as its last run)");
+        const line = (guess: ConsentRequest["guess"]) =>
+            consentNotice({ ...request, guess, sends: { ...request.sends, sources: [] } }, now).fields?.find(
+                (field) => field.label === "Sends"
+            )?.value;
+        expect(line(null)).toBe("Tokens not known yet");
+        expect(line({ tokens: 26_412, from: "counted" })).toBe("About 26,000 tokens");
+        expect(line({ tokens: 900, from: "earlier-runs", runs: 1 })).toBe("About 900 tokens (as its last run)");
     });
 
     test("after a stop", () => {
@@ -390,7 +427,7 @@ describe("the dialog", () => {
         });
         expect(notice.remember?.at(-1)).toEqual({ id: "always", title: "Always, up to about $1.00" });
         expect(notice.remember?.[0].title).toBe("Just this once, up to about $1.00");
-        expect(notice.fields?.[2].value).toBe("Your plans cost no money. Some accounts below cost real money");
+        expect(notice.fields?.at(-1)?.value).toBe("Your plans cost no money. Some accounts below cost real money");
     });
 });
 

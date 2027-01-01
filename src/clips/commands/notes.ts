@@ -1,11 +1,11 @@
 import { basename } from "node:path";
+import { startedHere } from "@genesiscz/utils/ai/consent/started-here";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import { probeVideo } from "@genesiscz/utils/video/probe";
 import { type Command, InvalidArgumentError, Option } from "commander";
-import { askerHere } from "../lib/ai-uses";
 import { clipOfMovie } from "../lib/clip";
 import { movieOf, proposeForMovie, viewersOf } from "../lib/clip-proposals";
 import { apartText } from "../lib/effects/before-after";
@@ -13,6 +13,7 @@ import { readFacts } from "../lib/facts";
 import { changeNotes, notesSchema } from "../lib/notes";
 import { askNotes, NOTE_KINDS, type NoteKind } from "../lib/notes-ask";
 import { pairEarlier } from "../lib/pair-clips";
+import { sendsOf } from "../lib/titles";
 import { openTitleDoor } from "../lib/titles-door";
 
 function seconds(value: string): number {
@@ -52,12 +53,13 @@ export function registerNoteCommands(program: Command): void {
                         clip,
                         durationSec,
                         viewers: viewersOf(clip?.source.chat ?? null),
-                        door: () =>
+                        door: (first) =>
                             openTitleDoor({
                                 use: "notes",
-                                about: `It asks for notes on "${clip?.title ?? basename(movie)}".`,
+                                purpose: `Notes for the clip "${clip?.title ?? basename(movie)}".`,
+                                sends: sendsOf(first),
                                 counted: null,
-                                asker: askerHere(),
+                                startedBy: startedHere(),
                                 account: flags.account,
                                 signal,
                                 onWait: (say) => out.log.info(say),

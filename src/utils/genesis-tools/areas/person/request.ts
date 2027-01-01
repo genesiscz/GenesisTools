@@ -74,6 +74,17 @@ export const noticeInputSchema = z.object({
         )
         .max(12)
         .optional(),
+    /**
+     * A long text the request is about, in a file: the window shows it closed, and reads it only when the person opens
+     * it. Only a file of the sends folder is read (`ai/consent/sends-file.ts`).
+     */
+    textFile: z
+        .object({
+            title: z.string().trim().min(1).max(100),
+            file: z.string().min(1).max(1_000),
+            bytes: z.number().int().nonnegative(),
+        })
+        .optional(),
     /** Extra buttons that keep the window open and answer nothing (play the clip it asks about, open a page). */
     actions: z.array(requestActionSchema).max(4).optional(),
     /** The words on the answering buttons: `confirm` answers done, `decline` answers declined. */
@@ -124,8 +135,13 @@ export function rowsCoveredWithoutTicks(request: Pick<NoticeInput, "rows">): str
  * The request as plain text, for a surface that shows no rows and no buttons (the system dialog, a terminal): the
  * reason, then each field as `Label: value`, then each action as the command or page a person can use instead.
  */
-export function requestPlainText(request: Pick<NoticeInput, "reason" | "fields" | "actions" | "rows">): string {
-    const fields = (request.fields ?? []).map((field) => `${field.label}: ${field.value}`);
+export function requestPlainText(
+    request: Pick<NoticeInput, "reason" | "fields" | "actions" | "rows" | "textFile">
+): string {
+    const fields = [
+        ...(request.fields ?? []).map((field) => `${field.label}: ${field.value}`),
+        ...(request.textFile ? [`${request.textFile.title}: ${request.textFile.file}`] : []),
+    ];
     const actions = (request.actions ?? []).map((action) => requestActionLine(action));
     const lines = (row: RequestRow): string[] => [
         `- ${row.title}${row.quote ? `: "${row.quote}"` : ""}`,

@@ -12,6 +12,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/storage";
 import { z } from "zod";
+import { removeSendsFile, sendsPathOf } from "./sends-file";
 import { type AiUse, endOf, HOW_LONG, type HowLong } from "./types";
 
 const VERSION = 1;
@@ -209,7 +210,13 @@ function useEntry(file: ConsentFile, use: AiUse): UseEntry {
 
 export async function saveOpen(use: AiUse, request: string): Promise<void> {
     await change((file) => {
-        useEntry(file, use).open = { request, at: new Date().toISOString() };
+        const entry = useEntry(file, use);
+        // The answer to a question that is replaced no longer counts, so its text goes.
+        if (entry.open && entry.open.request !== request) {
+            removeSendsFile(sendsPathOf(entry.open.request));
+        }
+
+        entry.open = { request, at: new Date().toISOString() };
     });
 }
 
@@ -308,6 +315,10 @@ export async function takeBack(tool: string, use?: string): Promise<TakenBack[]>
                 accounts: entry.yes?.accounts ?? [],
                 howLong: entry.yes ? howLongOfYes(entry.yes) : null,
             });
+            if (entry.open) {
+                removeSendsFile(sendsPathOf(entry.open.request));
+            }
+
             entry.yes = null;
             entry.open = null;
             entry.takenBackAt = new Date().toISOString();
