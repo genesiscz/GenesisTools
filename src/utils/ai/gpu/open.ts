@@ -154,7 +154,12 @@ async function wake(rental: Rental, before: DeploymentFile): Promise<void> {
     let lostNetwork = 0;
 
     for (;;) {
-        order.signal?.throwIfAborted();
+        // A stop ends the wait, and the start that was asked for is still counted below.
+        if (order.signal?.aborted) {
+            failure = "the start was stopped";
+            break;
+        }
+
         const elapsed = (door.now().getTime() - began.getTime()) / 1000;
 
         if (elapsed > model.startSec.most) {
@@ -188,7 +193,10 @@ async function wake(rental: Rental, before: DeploymentFile): Promise<void> {
                 break;
             }
         } catch (error) {
-            order.signal?.throwIfAborted();
+            if (order.signal?.aborted) {
+                continue;
+            }
+
             lostNetwork += 1;
             logger.debug({ error }, "[gpu] the health of the GPU cannot be asked");
 
@@ -225,6 +233,8 @@ async function wake(rental: Rental, before: DeploymentFile): Promise<void> {
         usd,
         failed: failure ?? undefined,
     });
+
+    order.signal?.throwIfAborted();
 
     if (failure) {
         throw new GpuNotReady("broken", `The rented GPU did not start: ${failure}. It is not tried again by itself.`);

@@ -6,7 +6,7 @@ import { AgentInstructionsError } from "@genesiscz/utils/ai/agent-instructions";
 import { wavOfPcm16 } from "@genesiscz/utils/audio/wav";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { type DeploymentFile, forgetDeployment, saveDeployment } from "../gpu/deployments";
+import { type DeploymentFile, forgetDeployment, readDeployment, saveDeployment } from "../gpu/deployments";
 import type { GpuDoor } from "../gpu/open";
 import type { GpuCompany } from "../gpu/types";
 import { assertPersonConsent, personConsent } from "./consent";
@@ -272,6 +272,8 @@ describe("the window and a rented GPU", () => {
             "You stopped it."
         );
         expect(wakingNow()).toBeNull();
+        // The company was asked to start, so the money of it is counted.
+        expect(readDeployment("zonos3-small")?.month.usd).toBeGreaterThan(0);
     });
 });
 
