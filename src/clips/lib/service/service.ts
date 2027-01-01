@@ -189,7 +189,7 @@ export async function startClipsService(options: ClipsServiceOptions = {}): Prom
             }
 
             // Once a day, and only when the person switched it on.
-            await removeOldMovies()
+            await removeOldMovies({ signal: viewsEnd.signal })
                 .then((gone) => {
                     for (const id of gone) {
                         changed({ what: "clip", id });
