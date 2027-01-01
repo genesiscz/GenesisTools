@@ -55,6 +55,10 @@ function linkOf({ chat, id }: TeamsLine): string | null {
 
 const idOf = ({ chat, id }: TeamsLine) => `${chat.id}/${id}`;
 
+/** With "to-me" no model reads what a group says without a mention of the owner, also not as context. */
+const notForHim = ({ chat, mentionsMe }: TeamsLine, lines: Settings["lines"]) =>
+    lines === "to-me" && !chat.direct && !mentionsMe;
+
 const TASK = `Each row is a chat message, and "place" is its chat.
 mine is true when somebody asks the owner to do a thing, or the owner promises to do a thing, and it is still to do.
 mine is false for thanks, news, small talk, a wish, a question that needs only an answer in the chat, a thing that only made sense at that moment ("call me now"), a task of another person, a request to a group that does not name the owner, and a thing that a later message shows as done or as not needed. When in doubt, mine is false.`;
@@ -64,9 +68,9 @@ function findIn(raw: Raw | null, { lines }: Settings): Finding<never>[] {
         return [];
     }
 
-    const { chat, who, mine, mentionsMe, text, at, me, before, after } = raw;
+    const { chat, who, mine, text, at, me, before, after } = raw;
 
-    if (lines === "to-me" && !chat.direct && !mentionsMe) {
+    if (notForHim(raw, lines)) {
         return [{ kind: "withheld", id: idOf(raw), why: "another-person" }];
     }
 
@@ -91,11 +95,14 @@ function findIn(raw: Raw | null, { lines }: Settings): Finding<never>[] {
 }
 
 /** The first line of a chat gets what stood before it, and the last one what came after it. */
-function withContext(teams: TeamsReader, lines: readonly TeamsLine[]): Raw[] {
+function withContext(teams: TeamsReader, lines: readonly TeamsLine[], shown: Settings["lines"]): Raw[] {
     const byChat = Map.groupBy(lines, ({ chat }) => chat.id);
     const words = (line: TeamsLine | undefined, side: "before" | "after") => {
         const beside = line === undefined ? [] : teams.beside(line, side, BESIDE);
-        return beside.map((one) => spoken(one, teams.me)).join("\n");
+        return beside
+            .filter((one) => !notForHim(one, shown))
+            .map((one) => spoken(one, teams.me))
+            .join("\n");
     };
     const context = new Map<TeamsLine, Pick<Raw, "before" | "after">>();
 
@@ -146,7 +153,7 @@ export function teamsIntegration(
             cursor: z.strictObject({ row: z.number().int().nonnegative() }),
             ai: { by: "account", does: "finds your tasks in the chats that you named", task: TASK },
             refresh,
-            async read({ cursor, from, named, limit }) {
+            async read({ settings, cursor, from, named, limit }) {
                 const teams = await open();
 
                 if (teams === null) {
@@ -174,7 +181,7 @@ export function teamsIntegration(
                             raw: null,
                         }));
                     const lines = teams.lines({ chats: chats.filter(isNamed), row, from, limit });
-                    const read = withContext(teams, lines).map((raw) => ({
+                    const read = withContext(teams, lines, settings.lines).map((raw) => ({
                         id: idOf(raw),
                         after: { row: raw.row },
                         scope: raw.chat.name,
