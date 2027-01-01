@@ -71,7 +71,8 @@ final class ClipsMenuTarget: NSObject, NSMenuItemValidation {
         case #selector(list(_:)): item.title = shell?.isListHidden == true ? "Show the List" : "Hide the List"
             // The editor of a clip has its tools where the list stands.
             return shell?.isInsideClip != true
-        case #selector(export(_:)), #selector(editor(_:)): return model.isClip
+        case #selector(export(_:)): return model.isClip
+        case #selector(editor(_:)): return model.clip.value != nil
         case #selector(cut(_:)): return shell?.recording?.range != nil && shell?.recording?.isCutting == false
         case #selector(publish(_:)): return model.clip.value != nil
         case #selector(point(_:)), #selector(pair(_:)): return model.isClip

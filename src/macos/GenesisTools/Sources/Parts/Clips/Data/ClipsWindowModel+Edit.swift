@@ -19,8 +19,9 @@ extension ClipsWindowModel {
         return detail
     }
 
-    /// A control that does nothing before another one was changed waits until then.
+    /// A control that does nothing before another one was changed waits until then, and one of another version for that one.
     func waits(_ param: ClipsParam, in proposal: ClipsProposal) -> Bool {
+        if let versions = param.versions, let chosen = variant(of: proposal), !versions.contains(chosen) { return true }
         guard let first = param.after else { return false }
         let moved = edit.draft?.proposal == proposal.id && edit.draft?.values[first] != nil
         return !moved && (proposal.tuned?[first] ?? nil) == nil
