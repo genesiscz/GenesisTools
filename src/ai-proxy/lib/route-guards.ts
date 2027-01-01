@@ -44,6 +44,7 @@ export async function guardProxyRoute(input: {
             config: input.config,
             model: input.proxyModel,
             providers: input.providers,
+            headers: input.authReq.headers,
             logLabel: input.logLabel,
         });
     } catch (err) {

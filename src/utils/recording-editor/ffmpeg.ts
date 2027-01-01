@@ -1,4 +1,5 @@
 /** ffmpeg command lines of the editor, kept pure so a test can read them. */
+import { CONTAINER_CLOCK_FILTER } from "@genesiscz/utils/audio/converter";
 import { mixedTracksFilter } from "@genesiscz/utils/recording-editor/loudness";
 
 function seconds(us: number): string {
@@ -75,8 +76,11 @@ export function speedArgv(options: { input: string; output: string; factor: numb
         options.input,
         "-map",
         "0:v:0",
-        // Every audio track, as trimArgv keeps them: a recording of system sound and mic has two.
-        ...(options.audio ? ["-map", "0:a", "-filter:a", atempoChain(options.factor), "-c:a", "aac"] : ["-an"]),
+        // Every audio track, as trimArgv keeps them: a recording of system sound and mic has two. The stretch counts
+        // samples and no times, so a part that is missing in the file has to be silence before it.
+        ...(options.audio
+            ? ["-map", "0:a", "-filter:a", `${CONTAINER_CLOCK_FILTER},${atempoChain(options.factor)}`, "-c:a", "aac"]
+            : ["-an"]),
         "-filter:v",
         `setpts=PTS/${options.factor},${EVEN}`,
         // Without it the muxer keeps the source's constant rate and drops the frames a speed-up packs closer.

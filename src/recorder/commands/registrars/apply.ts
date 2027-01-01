@@ -25,7 +25,8 @@ export function register(program: Command): void {
         .argument("<ops>", "one op or an array of ops as JSON, or - to read them from stdin")
         .action(async (value: string, text: string) => {
             try {
-                const raw = text === "-" ? await Bun.stdin.text() : text;
+                // The app starts this command, and macOS takes each accent of its arguments apart from the letter.
+                const raw = (text === "-" ? await Bun.stdin.text() : text).normalize("NFC");
                 let parsed: unknown;
                 try {
                     parsed = SafeJSON.parse(raw, { strict: true });

@@ -23,6 +23,7 @@ export type HubTab = (typeof HUB_TABS)[number];
 /** The Usage mode's sections (`HubUsageSection` in Parts/Hub/Usage/HubUsageModel.swift). */
 export const HUB_USAGE_SECTIONS = [
     "limits",
+    "calls",
     "spend",
     "waste",
     "attribution",
@@ -82,6 +83,8 @@ export interface OpenHubOptions {
     handoff?: boolean;
     /** Opens the Usage mode at this section. */
     usageSection?: HubUsageSection;
+    /** With the "calls" section: only this tool's calls (its name in the call log, "clips"). */
+    usageTool?: string;
     /** Opens the Usage mode at this session's analysis. */
     usageSession?: string;
     /** With `usageSession`: its harness (`claude`, `codex`, `grok`) when known. */
@@ -127,6 +130,7 @@ export type HubLinkOptions = Pick<
     | "decision"
     | "question"
     | "usageSection"
+    | "usageTool"
     | "usageSession"
     | "usageHarness"
     | "usageAccounts"
@@ -223,6 +227,10 @@ export function hubArgs(options: OpenHubOptions): string[] {
         args.push("--usage-section", options.usageSection);
     }
 
+    if (options.usageTool) {
+        args.push("--usage-tool", options.usageTool);
+    }
+
     if (options.usageSession) {
         args.push("--usage-session", options.usageSession);
 
@@ -316,6 +324,7 @@ function hubLinkData(options: HubLinkOptions): HubLinkQuery {
         decision: options.decision,
         question: options.question,
         "usage-section": options.usageSection,
+        "usage-tool": options.usageTool,
         "usage-session": options.usageSession,
         "usage-harness": options.usageSession ? options.usageHarness : undefined,
         "usage-account": options.usageAccounts,

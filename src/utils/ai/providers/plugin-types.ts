@@ -1,8 +1,11 @@
+import type { Experimental_VideoModelV4, JSONValue } from "@ai-sdk/provider";
 import type { NativeSessionReader } from "@genesiscz/utils/agent-sessions/types";
 import type { HarnessDriver } from "@genesiscz/utils/harness/types";
 import type { EmbeddingModel, ImageModel, LanguageModel, SpeechModel, TranscriptionModel } from "ai";
+import type { MediaAsk, MediaOffer } from "../catalog/media/types";
 import type { CatalogEntry } from "../catalog/types";
 import type { AccountEntry } from "../config/schema";
+import type { MediaOrder } from "../media/order";
 import type { AccountFeatures } from "./account-features";
 import type { Capability, ProviderKind } from "./capabilities";
 
@@ -60,8 +63,52 @@ export interface ProviderBinding {
     transcription?(modelId: string): TranscriptionModel;
     speech?(modelId: string): SpeechModel;
     image?(modelId: string): ImageModel;
+    /** The SDK's own type; "ai" does not export its VideoModel by name. Only `media/makers.ts` starts one. */
+    video?(modelId: string): Experimental_VideoModelV4;
     /** Local runtimes hold native handles; task facades call this in a finally. */
     dispose?(): void;
+}
+
+export type FailureCode = "refused" | "empty" | "busy" | "auth" | "bad-ask" | "gone" | "failed";
+export interface MediaFailure {
+    code: FailureCode;
+    /** One sentence for the person. */
+    text: string;
+    /** For "busy": when the same account may be asked again. */
+    retryAt?: string;
+    /**
+     * What the service keeps for this failure; "all": the price of the list. Absent: it did not say, so an order that it
+     * had taken holds its most.
+     */
+    chargedUsd?: number | "all";
+}
+
+/** What the video interface of the AI SDK leaves out. A nested member, like "accounts", so no caller of a capability changes. */
+export interface MediaFeatures {
+    /** Its rows: catalog/media/<provider>.ts. The rows are data under the catalog, the plugin only names them. */
+    readonly offers: readonly MediaOffer[];
+    /**
+     * After a lost answer. "same-key": send again with the same key, for as many hours as the service remembers it,
+     * counted from the FIRST time that it was sent. "search": look into the service's own list. "ask": a person looks.
+     */
+    readonly repeat: { how: "same-key"; hours: number } | { how: "search" } | { how: "ask" };
+    /** Null: the answer was lost, or it is no answer that proves that nothing runs. */
+    explain?(error: unknown): MediaFailure | null;
+    /**
+     * For a service that wants a picture at an address: puts it there and answers the address. It costs nothing. The order
+     * keeps the address, so the paid request is the same one in every process.
+     */
+    upload?(input: { bytes: Uint8Array; mediaType: string; context: BindContext }): Promise<string>;
+    /** The operation of a lost start. Null is "not found", never "not there". */
+    find?(input: { order: MediaOrder; context: BindContext }): Promise<JSONValue | null>;
+    /** The real cost, from the metadata of the result. */
+    billed?(metadata: unknown): number | null;
+    /** A price from the service itself, for credits that no list names. It never bills. */
+    quote?(input: {
+        ask: MediaAsk;
+        model: string;
+        context: BindContext;
+    }): Promise<{ usd: number | null; credits: number | null }>;
 }
 
 export interface HealthReport {
@@ -101,4 +148,6 @@ export interface ProviderPlugin {
      * the provider registry is the one registry of harnesses (`.claude/plans/2026-10-30-PlugenizeHarnesses.md`).
      */
     readonly harness?: HarnessDriver;
+    /** Videos, pictures and voices that are made to order: the rows of this provider and what a lost answer means here. */
+    readonly media?: MediaFeatures;
 }

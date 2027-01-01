@@ -107,9 +107,11 @@ struct HubRequest {
     /// Usage mode: shows every account, dropping a selection an earlier link or click made (`--usage-all-accounts`,
     /// the widget's alert that names no account). A bare `--usage-section` keeps the selection: a saved place uses it.
     var usageAllAccounts = false
+    /// Usage mode: the Tools section filtered to one tool (`--usage-tool clips`, the link of a notification).
+    var usageTool: String?
 
     /// The request names a Usage place: a section, a session, accounts, or every account.
-    var opensUsage: Bool { usageSection != nil || usageSession != nil || !usageAccounts.isEmpty || usageAllAccounts }
+    var opensUsage: Bool { usageSection != nil || usageSession != nil || !usageAccounts.isEmpty || usageAllAccounts || usageTool != nil }
     /// `--set <key>=<true|false>`: a setting of the scratch copy a scripted run starts from (the PR
     /// threads list open: `--set review.prThreads.open=true`). Never written to the live settings.
     var settings: [String: Bool] = [:]
@@ -239,6 +241,7 @@ struct HubRequest {
                 }
                 index += 1
             case "--usage-session": usageSession = value; index += 1
+            case "--usage-tool": usageTool = value; index += 1
             case "--usage-harness": usageHarness = value; index += 1
             case "--usage-account":
                 if let value { usageAccounts.append(value) }

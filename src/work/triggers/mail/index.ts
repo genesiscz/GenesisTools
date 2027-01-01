@@ -1,4 +1,4 @@
-/** The mail trigger kind: the owner answered a mail, read from Mail.app on this Mac. */
+/** The mail trigger kind: the owner answered a mail, or somebody answered a mail of his, read from Mail.app on this Mac. */
 import { formatLocalDate } from "@genesiscz/utils/date";
 import { logger } from "@genesiscz/utils/logger";
 import { configOf, integrationsDocument } from "@genesiscz/utils/work/integrations/settings";
@@ -51,7 +51,10 @@ export function mailKind(
     return {
         id: "mail",
         label: "Mail",
-        events: [{ id: "answered", label: "is answered by you" }],
+        events: [
+            { id: "answered", label: "is answered by you" },
+            { id: "replied", label: "gets a reply" },
+        ],
         network: false,
         accepts: (input) => messageIdOf(input) !== null,
         async normalize(input) {
@@ -70,18 +73,16 @@ export function mailKind(
             const mail = await open();
 
             try {
-                const answer = mail.answer(await ownerAddresses(mail, aliases()), id);
+                const own = await ownerAddresses(mail, aliases());
+                const seen = def.on === "replied" ? mail.reply(own, id) : mail.answer(own, id);
 
-                if (answer.state !== "answered") {
-                    return { ok: true, snapshot: answer.state, fired: null };
+                if (seen.state !== "answered" && seen.state !== "replied") {
+                    return { ok: true, snapshot: seen.state, fired: null };
                 }
 
-                const when = answer.at === null ? "" : ` on ${formatLocalDate(new Date(answer.at * 1000))}`;
-                return {
-                    ok: true,
-                    snapshot: "answered",
-                    fired: { event: def.on, text: `you answered the mail${when}` },
-                };
+                const when = seen.at === null ? "" : ` on ${formatLocalDate(new Date(seen.at * 1000))}`;
+                const what = seen.state === "replied" ? "a reply to your mail came" : "you answered the mail";
+                return { ok: true, snapshot: seen.state, fired: { event: def.on, text: `${what}${when}` } };
             } finally {
                 mail.close();
             }

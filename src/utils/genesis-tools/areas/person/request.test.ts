@@ -55,6 +55,7 @@ import {
     requestPlainText,
     requestSchema,
     requestWindowDeadline,
+    rowsCoveredWithoutTicks,
     WINDOW_REPLY_RESERVE_MS,
 } from "./request";
 import { requestActionLine } from "./request-actions";
@@ -1174,6 +1175,7 @@ test("a client cannot hand in a person's answer; the service records what its ow
     }
 
     const shown: PersonRequest[] = [];
+    let answer: { status: "done" | "declined"; picked?: string[]; remember?: string } = { status: "declined" };
     const face = await RpcSocketClient.connect({
         socket: start.host.entry.socket,
         logScope: "fixture",
@@ -1181,7 +1183,7 @@ test("a client cannot hand in a person's answer; the service records what its ow
         onRequest: async (incoming) => {
             const request = requestSchema.parse(incoming.params);
             shown.push(request);
-            return { id: request.id, status: "declined", reason: null };
+            return { id: request.id, reason: null, ...answer };
         },
     });
     const client = await connectGenesisToolsService({ dir });
@@ -1206,6 +1208,16 @@ test("a client cannot hand in a person's answer; the service records what its ow
         );
         expect(await client.call("requests.present", { id: input.id })).toMatchObject({ status: "declined" });
         expect(shown).toHaveLength(1);
+
+        answer = { status: "done", picked: ["work"], remember: "2h" };
+        await client.call("requests.post", { input: { ...input, id: "notice:choice" } });
+        expect(await client.call("requests.present", { id: "notice:choice" })).toMatchObject({
+            status: "done",
+            picked: ["work"],
+            remember: "2h",
+        });
+        shown.pop();
+        answer = { status: "declined" };
 
         // An automatic presentation follows the focus setting; a click on the notification asks for focus.
         await client.call("config.set", { path: "person.dialog", value: { takesFocus: false } });
@@ -1638,4 +1650,65 @@ test("a surface without buttons shows the rows and each action as the command or
             actions: [{ kind: "open-link", label: "Open page", url: "https://example.com/x" }],
         })
     ).toBe("An agent asks.\n\nPerson: Alice Example\nOpen page: https://example.com/x");
+});
+
+const choiceInput = {
+    ...input,
+    id: "notice:choose",
+    rows: [
+        { id: "work", title: "work", ticked: true },
+        { id: "personal", title: "personal", ticked: false },
+        { id: "spare", title: "spare" },
+    ],
+    remember: [
+        { id: "once", title: "Just this once" },
+        { id: "1h", title: "For 1 hour" },
+    ],
+};
+
+test("a chosen 'how long' and the ticked rows survive a reopen of the journal", async () => {
+    const dir = scratch();
+    const journal = createRequestJournal({ dir, now });
+    await journal.post({ input: choiceInput });
+    await journal.settle(choiceInput.id, "done", null, { via: "app-window", picked: ["work"], remember: "1h" });
+    const reopened = createRequestJournal({ dir, now }).get(choiceInput.id);
+    expect(reopened?.outcome).toMatchObject({ status: "done", picked: ["work"], remember: "1h" });
+    expect(reopened?.request.remember).toEqual(choiceInput.remember);
+    expect(reopened?.request.rows?.map((row) => row.ticked)).toEqual([true, false, undefined]);
+});
+
+test("a journal written before 'how long' and untied rows still reads", () => {
+    const dir = scratch();
+    const at = "2026-11-17T12:00:00.000Z";
+    const lines = [
+        {
+            type: "posted",
+            at,
+            asker: null,
+            request: { ...input, rows: [{ id: "a", title: "A" }], createdAt: at },
+        },
+        { type: "accepted", at, via: "app-window", elevation: null, method: "click", picked: ["a"] },
+        { type: "finished", at, exitCode: 0, outputTail: "", verified: null },
+    ];
+    writeFileSync(
+        join(dir, requestFileName(input.id)),
+        `${lines.map((line) => SafeJSON.stringify(line)).join("\n")}\n`
+    );
+    const view = createRequestJournal({ dir, now }).get(input.id);
+    expect(view?.outcome).toMatchObject({ status: "done", picked: ["a"] });
+    expect(view?.outcome.remember).toBeUndefined();
+});
+
+test("a surface without ticks never says that an unticked row is covered, and covers only the ticked ones", () => {
+    const text = requestPlainText(choiceInput);
+    const [covered, rest] = text.split("Not covered here:");
+    expect(covered).toContain("Confirming here covers only these rows.");
+    expect(covered).toContain("- work");
+    expect(covered).toContain("- spare");
+    expect(covered).not.toContain("- personal");
+    expect(rest).toContain("- personal");
+    expect(rowsCoveredWithoutTicks(choiceInput)).toEqual(["work", "spare"]);
+    expect(rowsCoveredWithoutTicks({ rows: [{ id: "a", title: "A" }] })).toBeUndefined();
+    const all = requestPlainText({ reason: "Ask.", rows: [{ id: "a", title: "A" }] });
+    expect(all).toBe("Ask.\n\nConfirming here covers every row below.\n- A");
 });

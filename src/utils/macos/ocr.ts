@@ -66,6 +66,11 @@ function imageReaderFailed(error: unknown): boolean {
     return error instanceof Error && /TextRecognition\.CRImageReaderError error 1\b/.test(error.message);
 }
 
+/** The refusal of a request that ran past its deadline ("Request vision.ocr timed out after 60000ms"). */
+export function timedOut(error: unknown): boolean {
+    return error instanceof Error && /timed out after/i.test(error.message);
+}
+
 function retireOcrClient(failed: OcrClient): void {
     if (recoveredClient === failed) {
         recoveredClient = undefined;
@@ -382,6 +387,12 @@ export async function recognizeText(imagePath: string, options: OcrOptions = {})
     try {
         return await attempt(initial);
     } catch (error) {
+        if (timedOut(error)) {
+            // Vision can lock itself up inside a helper, and then no later read of that helper is answered (measured
+            // 29 December 2026: 0 % CPU, waiting on a semaphore, while a new helper read the same frame in 0.4 s).
+            recoveryClient(initial);
+        }
+
         if (!imageReaderFailed(error)) {
             throw error;
         }

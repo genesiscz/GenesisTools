@@ -55,6 +55,7 @@ import {
     integrationUse,
     outbox,
     outboxRun,
+    readers,
     replyOutside,
 } from "./integrations/doors";
 import type {
@@ -62,6 +63,7 @@ import type {
     IntegrationsResult,
     IntegrationUseResult,
     OutboxResult,
+    ReadersResult,
     ReplyResult,
 } from "./integrations/shapes";
 import { legacySessionTodoItem, SESSION_TODO_POINTER, type SessionTodoRow } from "./legacy/session-todos";
@@ -345,6 +347,7 @@ export interface WorkResults {
     triggersInstall: TriggerTask & { installed: boolean };
     triggersUninstall: TriggerTaskRemoval & { installed: boolean };
     integrations: IntegrationsResult;
+    readers: ReadersResult;
     integrationUse: IntegrationUseResult;
     reply: ReplyResult;
     outbox: OutboxResult;
@@ -2538,6 +2541,7 @@ export const workHandlers: WorkHandlers = {
         ),
 
     integrations: (_p, session) => integrations(intakeAsk(session)),
+    readers: (_p, session) => readers(intakeAsk(session)),
     integrationUse: (p, session) => onceByRequest(session, () => integrationUse(p, intakeAsk(session))),
     reply: (p, session) => replyOutside(p, intakeAsk(session)),
     outbox: (p, session) => outbox(p, intakeAsk(session)),

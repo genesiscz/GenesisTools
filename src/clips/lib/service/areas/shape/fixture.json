@@ -1,0 +1,529 @@
+{
+    "methods": {
+        "clip.settle": {
+            "params": {
+                "clipId": "clip-1",
+                "format": "16x9",
+                "name": "Cut"
+            },
+            "result": {
+                "clip": {
+                    "version": 1,
+                    "id": "streamer-a-moment-1",
+                    "title": "A long night",
+                    "streamer": "streamer-a",
+                    "language": "cs",
+                    "movie": "/clips/streamer-a-moment-1/movie.mp4",
+                    "durationSec": 35,
+                    "source": {
+                        "site": "twitch",
+                        "url": "https://www.twitch.tv/videos/1000001",
+                        "fromSec": 3600,
+                        "toSec": 3635,
+                        "startedAt": "2026-01-02T10:00:00.000Z",
+                        "chat": null
+                    },
+                    "candidateId": "twitch-1000001-1",
+                    "createdAt": "2026-01-02T10:00:00.000Z"
+                },
+                "facts": {
+                    "scanned": true,
+                    "sensors": [
+                        {
+                            "id": "webcam",
+                            "version": 1
+                        }
+                    ],
+                    "counts": {
+                        "webcam-box": 2,
+                        "head": 150
+                    },
+                    "webcam": {
+                        "x": 0.74,
+                        "y": 0,
+                        "width": 0.26,
+                        "height": 0.31
+                    }
+                },
+                "proposals": [
+                    {
+                        "effect": "punch-in",
+                        "momentSec": 12,
+                        "atSec": 11.65,
+                        "toSec": 15.2,
+                        "size": "large",
+                        "score": 0.767,
+                        "reason": "Zoom on the face at 11.7 s, because somebody laughs for 1.4 s.",
+                        "ops": [
+                            {
+                                "op": "zoom",
+                                "from": 11.65,
+                                "to": 15.2,
+                                "scale": 1.174,
+                                "focus": {
+                                    "x": 0.482,
+                                    "y": 0.2
+                                },
+                                "easeInMs": 450,
+                                "easeOutMs": 700,
+                                "target": "canvas"
+                            }
+                        ],
+                        "values": {
+                            "strength": 1.174,
+                            "speed": 0.45,
+                            "target": {
+                                "x": 0.482,
+                                "y": 0.2
+                            },
+                            "when": {
+                                "fromSec": 11.65,
+                                "toSec": 15.2
+                            }
+                        },
+                        "id": "punch-in-120",
+                        "state": "accepted",
+                        "params": [
+                            {
+                                "id": "strength",
+                                "label": "How close",
+                                "kind": "number",
+                                "min": 1.05,
+                                "max": 2.2,
+                                "step": 0.05,
+                                "unit": "times",
+                                "default": null,
+                                "main": true,
+                                "help": "Without a choice about 1.15×"
+                            },
+                            {
+                                "id": "speed",
+                                "label": "How long it takes to get there",
+                                "kind": "number",
+                                "min": 0.1,
+                                "max": 2.5,
+                                "step": 0.05,
+                                "unit": "seconds",
+                                "default": 0.45,
+                                "main": true
+                            },
+                            {
+                                "id": "target",
+                                "label": "What it goes to",
+                                "kind": "place",
+                                "default": null
+                            },
+                            {
+                                "id": "when",
+                                "label": "When",
+                                "kind": "span",
+                                "minSec": 0.6,
+                                "maxSec": 12,
+                                "default": null
+                            }
+                        ],
+                        "changed": false,
+                        "may": {
+                            "move": true,
+                            "stretch": true
+                        },
+                        "handles": [],
+                        "seenAtSec": 13.425,
+                        "nothingToChange": null
+                    }
+                ],
+                "spans": [
+                    {
+                        "id": "s0",
+                        "fromSec": 0,
+                        "toSec": 18.4,
+                        "atSec": 9.2,
+                        "layout": "split",
+                        "chosen": false,
+                        "values": {},
+                        "boxes": {
+                            "camera": {
+                                "x": 0.74,
+                                "y": 0,
+                                "width": 0.26,
+                                "height": 0.31
+                            },
+                            "game": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            },
+                            "camera-2": null,
+                            "picture": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            }
+                        },
+                        "found": {
+                            "camera": {
+                                "x": 0.74,
+                                "y": 0,
+                                "width": 0.26,
+                                "height": 0.31
+                            },
+                            "game": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            },
+                            "camera-2": null,
+                            "picture": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            }
+                        },
+                        "byHand": [],
+                        "head": {
+                            "x": 0.844,
+                            "y": 0.0155,
+                            "width": 0.0572,
+                            "height": 0.2232
+                        },
+                        "overlays": [
+                            {
+                                "x": 0.013,
+                                "y": 0.81,
+                                "width": 0.165,
+                                "height": 0.17
+                            }
+                        ],
+                        "sure": 0.97,
+                        "say": "Camera top right",
+                        "by": "found",
+                        "known": null
+                    },
+                    {
+                        "id": "s184",
+                        "fromSec": 18.4,
+                        "toSec": 35,
+                        "atSec": 26.7,
+                        "layout": "split",
+                        "chosen": false,
+                        "values": {},
+                        "boxes": {
+                            "camera": {
+                                "x": 0.727,
+                                "y": 0.7,
+                                "width": 0.273,
+                                "height": 0.3
+                            },
+                            "game": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            },
+                            "camera-2": null,
+                            "picture": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            }
+                        },
+                        "found": {
+                            "camera": {
+                                "x": 0.727,
+                                "y": 0.7,
+                                "width": 0.273,
+                                "height": 0.3
+                            },
+                            "game": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            },
+                            "camera-2": null,
+                            "picture": {
+                                "x": 0,
+                                "y": 0,
+                                "width": 1,
+                                "height": 1
+                            }
+                        },
+                        "byHand": [],
+                        "head": {
+                            "x": 0.8362,
+                            "y": 0.715,
+                            "width": 0.0601,
+                            "height": 0.216
+                        },
+                        "overlays": [
+                            {
+                                "x": 0,
+                                "y": 0.93,
+                                "width": 0.4,
+                                "height": 0.05
+                            }
+                        ],
+                        "sure": 0.58,
+                        "say": "The camera moves (bottom right)",
+                        "by": "found",
+                        "known": null
+                    }
+                ],
+                "transcript": true,
+                "exports": [],
+                "titles": null,
+                "post": {
+                    "title": "Tohle nikdo nečekal",
+                    "hook": null
+                },
+                "webcam": {
+                    "streamer": "streamer-a",
+                    "box": {
+                        "x": 0.74,
+                        "y": 0,
+                        "width": 0.26,
+                        "height": 0.31
+                    },
+                    "fromSec": 2,
+                    "toSec": 14.5
+                },
+                "notes": {
+                    "cards": [],
+                    "voice": [],
+                    "claims": [
+                        {
+                            "atSec": 12,
+                            "claim": "The bridge is 200 metres long"
+                        },
+                        {
+                            "atSec": 27,
+                            "claim": "This car was built in 1998"
+                        }
+                    ],
+                    "checks": [
+                        {
+                            "atSec": 27,
+                            "claim": "This car was built in 1998",
+                            "verdict": "true",
+                            "source": "https://example.com/cars/1998"
+                        }
+                    ]
+                },
+                "look": {
+                    "layout": {
+                        "value": "steady",
+                        "options": [
+                            {
+                                "id": "steady",
+                                "title": "Face on top",
+                                "blocked": null
+                            },
+                            {
+                                "id": "moving",
+                                "title": "They take turns",
+                                "blocked": null
+                            },
+                            {
+                                "id": "face",
+                                "title": "Only the face",
+                                "blocked": null
+                            },
+                            {
+                                "id": "whole",
+                                "title": "Whole picture",
+                                "blocked": null
+                            }
+                        ]
+                    },
+                    "zooms": {
+                        "value": "few",
+                        "options": [
+                            {
+                                "id": "none",
+                                "title": "None",
+                                "blocked": null
+                            },
+                            {
+                                "id": "few",
+                                "title": "Few",
+                                "blocked": null
+                            },
+                            {
+                                "id": "many",
+                                "title": "Many",
+                                "blocked": null
+                            }
+                        ]
+                    },
+                    "chat": {
+                        "value": "few",
+                        "options": [
+                            {
+                                "id": "none",
+                                "title": "None",
+                                "blocked": null
+                            },
+                            {
+                                "id": "few",
+                                "title": "Few",
+                                "blocked": null
+                            },
+                            {
+                                "id": "many",
+                                "title": "Many",
+                                "blocked": null
+                            }
+                        ]
+                    },
+                    "captions": {
+                        "value": true,
+                        "options": [
+                            {
+                                "id": true,
+                                "title": "On",
+                                "blocked": null
+                            },
+                            {
+                                "id": false,
+                                "title": "Off",
+                                "blocked": null
+                            }
+                        ]
+                    },
+                    "mode": {
+                        "value": "normal",
+                        "options": [
+                            {
+                                "id": "careful",
+                                "title": "Careful",
+                                "blocked": null
+                            },
+                            {
+                                "id": "normal",
+                                "title": "Normal",
+                                "blocked": null
+                            },
+                            {
+                                "id": "wild",
+                                "title": "Wild",
+                                "blocked": null
+                            }
+                        ]
+                    }
+                },
+                "effects": [
+                    {
+                        "effect": "punch-in",
+                        "title": "Zoom on the reaction",
+                        "came": true,
+                        "why": "Zoom on the face at 11.7 s, because somebody laughs for 1.4 s.",
+                        "when": {
+                            "say": "somebody laughs, shouts or gets much louder than usual (45% or stronger)",
+                            "params": [
+                                {
+                                    "id": "laugh-over",
+                                    "label": "How strong the laugh must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                },
+                                {
+                                    "id": "shout-over",
+                                    "label": "How strong the shout must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                },
+                                {
+                                    "id": "loud-over",
+                                    "label": "How strong the loud moment must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                },
+                                {
+                                    "id": "chat-over",
+                                    "label": "How strong the chat spike must be",
+                                    "kind": "number",
+                                    "min": 0.05,
+                                    "max": 1,
+                                    "step": 0.05,
+                                    "unit": "percent",
+                                    "default": null
+                                }
+                            ],
+                            "values": {
+                                "laugh-over": 0.45,
+                                "shout-over": 0.45,
+                                "loud-over": 0.45,
+                                "chat-over": 0.2
+                            }
+                        },
+                        "moments": [
+                            {
+                                "fromSec": 12,
+                                "toSec": 13.4,
+                                "peakSec": 12,
+                                "score": 0.9,
+                                "say": "somebody laughs for 1.4 s",
+                                "came": true,
+                                "why": null
+                            }
+                        ],
+                        "notByHand": null
+                    }
+                ],
+                "undo": "Cut",
+                "redo": null,
+                "warnings": [],
+                "trim": {
+                    "fromSec": 0,
+                    "toSec": 30,
+                    "beforeSec": 60,
+                    "afterSec": 60,
+                    "whyBefore": "One drag adds at most a minute.",
+                    "whyAfter": "One drag adds at most a minute.",
+                    "edges": {
+                        "starts": [
+                            8.8
+                        ],
+                        "ends": [
+                            10.3
+                        ]
+                    },
+                    "pieces": [
+                        {
+                            "id": "clip-1",
+                            "fromSec": 0,
+                            "toSec": 30
+                        }
+                    ]
+                },
+                "shape": {
+                    "format": "16x9",
+                    "edit": "/Users/alice/.genesis-tools/clips/clips/clip-1/faces/16x9/edit.json",
+                    "byHand": [
+                        "what stands on the picture"
+                    ],
+                    "left": [
+                        "Hook: something else stands there in this shape"
+                    ]
+                }
+            }
+        }
+    }
+}

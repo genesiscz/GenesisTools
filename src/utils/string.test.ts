@@ -10,6 +10,7 @@ import {
     matchGlob,
     probeCooccurrence,
     removeDiacritics,
+    repeatsWords,
     sanitizeOutput,
     sliceWhole,
     slugify,
@@ -409,5 +410,17 @@ describe("sliceWhole", () => {
         expect(clipOneLine("abcdef", 4)).toBe("abc…");
         expect(clipOneLine("abcdef", 0)).toBe("");
         expect(clipOneLine("abcdef", -3)).toBe("");
+    });
+
+    it("sees that a title repeats a message: four words in a row, or all of a shorter one", () => {
+        const message = "Petr to the owner: Přines prosím ty klíče od sklepa, ať to stihneme.";
+
+        for (const title of ["Přines prosím ty klíče", "Dnes prines prosim ty klice Petrovi", "Klíče od sklepa!"]) {
+            expect([title, repeatsWords(title, message)]).toEqual([title, true]);
+        }
+
+        for (const title of ["Vzít Petrovi klíče od sklepa", "Přinést klíče", "", "?"]) {
+            expect([title, repeatsWords(title, message)]).toEqual([title, false]);
+        }
     });
 });

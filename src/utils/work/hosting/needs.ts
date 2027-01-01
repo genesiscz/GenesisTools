@@ -138,6 +138,7 @@ export const METHOD_NEEDS: Record<WorkMethodName, MethodNeeds> = {
     triggersInstall: admin("triggers", "machine"),
     triggersUninstall: admin("triggers", "machine"),
     integrations: read("integrations"),
+    readers: read("integrations"),
     integrationUse: admin("integrations", "machine"),
     reply: member("integrations"),
     outbox: read("integrations"),

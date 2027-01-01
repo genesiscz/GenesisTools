@@ -1,6 +1,7 @@
 import { rename } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { logger } from "@genesiscz/utils/logger";
+import { loadSignal, mayStartChild, noteChild } from "@genesiscz/utils/process/child-scope";
 import { hasAudio, primaryVideo, readMediaFacts } from "./media-facts";
 
 const JOIN_TIMEOUT_MS = 30 * 60_000;
@@ -81,11 +82,13 @@ export function joinRefusal({
 export async function joinTracks({ video, audio, output, signal }: JoinTracksInput): Promise<number | null> {
     const ext = extname(output);
     const staging = join(dirname(output), `${basename(output, ext)}.joining${ext}`);
+    mayStartChild();
     const proc = Bun.spawn(joinTracksCommand({ video, audio, output: staging }), {
         stdout: "ignore",
         stderr: "pipe",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(JOIN_TIMEOUT_MS)]),
+        signal: loadSignal(signal, JOIN_TIMEOUT_MS),
     });
+    noteChild(proc.pid);
     const [stderr, status] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
 
     if (status !== 0) {

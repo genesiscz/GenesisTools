@@ -307,8 +307,9 @@ tools recorder window close [recording] [--window N]  # close its editor window 
 tools recorder serve [--detach] [--status] [--no-idle]  # the recorder service
 ```
 
-`edit --at` puts the playhead at an OUTPUT time; `--tab` opens an inspector tab: `zoom`, `clip`, `hide`, `text`,
-`style`, `cursor`, `captions`, `audio`, `export` or `find`. `edit` with no recording shows a list in a terminal and
+`edit --at` puts the playhead at an OUTPUT time; `--tab` opens a tool: `cut`, `transitions`, `frame`, `zoom`, `words`,
+`captions`, `text`, `notes`, `picture`, `mark`, `hide`, `colour`, `sound`, `cursor`, `find` or `export` (`clip`, `style`
+and `audio`, the names of the classic look, still work). `edit` with no recording shows a list in a terminal and
 opens the library window otherwise. `opened --wait` blocks until a recording comes to the front and prints its folder
 (bare: up to 600 s). `window close` takes a recording or a window number from `opened --json`; it is refused (1021)
 while the window has a drag not saved yet or an export runs. `serve --detach` starts the service in the background
@@ -727,7 +728,7 @@ Every time is in microseconds of the SOURCE movie, so a cut never moves a zoom.
 - `frame` (optional): the movie on a background (`none`, `color`, `gradient`, or `image` with `image` a picture file
   and `blur` 0 to 1; the Style tab has Desktop Picture and Choose Image…), with `padding`, `cornerRadius` and a
   `shadow`, on a canvas of its own `aspect` (`16:9`, `4:3`, `1:1`, `9:16`; absent is the movie's shape). The
-  canvas's short side is the movie's height; `padding`, `cornerRadius` and the other sizes are fractions of the
+  canvas's short side is the movie's height (an upright movie at `9:16` keeps its own pixels); `padding`, `cornerRadius` and the other sizes are fractions of the
   canvas's short side. `fit: "cover"` crops the movie to fill the
   canvas, the crop following the cursor (averaged over ±0.7 s); `contain` (absent) shows all of it. Presets
   `phone-left`, `phone-right` and `phone-portrait` lay out a phone recording.
@@ -735,7 +736,12 @@ Every time is in microseconds of the SOURCE movie, so a cut never moves a zoom.
   `durationMs` 1200; above a caption on the same edge.
 - `captions` (optional): the spoken lines from `<movie>.transcript.json` on a dark plate, `show`, `size` (text
   height, 0.038 of the short side), `position` bottom or top. Their times are source times, so they follow every cut.
-  `captionsStyle` animates them.
+  `captionsLook` names their look (an id of `looks`). An older edit with `captionsStyle` opens with the same picture.
+- `looks` (optional): the looks that the texts and the captions of this edit use, by id. A look holds the letters, the
+  fill, edges, shadows, a box and how the words move (`src/utils/recording-editor/text-look.ts`). A note is a text whose
+  look has `rows` (other letters for each typed line), a `box.bar` and a box that comes and goes by itself (`box.come`,
+  `box.leave`): `bar-plate`, `strip` and `plain-line` of the library. A text names a look with
+  `look`; `accent`, `words` (when each one is said), `voice`, `speaker` and `track` (its way over the picture) belong to it.
 - `cursor` (optional, a movie without the system cursor): `show`, `size` 0.5 to 3, `smoothing` 0 to 1 (the path
   averaged over up to ±120 ms, narrower near a click so the cursor sits on it), `hideAfterMs` (fade out after
   standing still this long; 0 never). Absent is shown, 1, 0.5, 0. `cursorSmooth` is the smooth cursor.
@@ -754,12 +760,17 @@ The editor applies the ops in order and saves once. Most times use source second
 The `range` op uses output time. Layer fields named `startUs` or `endUs` use source microseconds.
 Use `help("movies")` in the REPL for the fields of each op.
 
-- Time: `split {at}`, `cut {from,to}`, `keep {from,to}`, `speed {from,to,factor}`, `trim`, `deleteClip`,
-  `clipSpeed`, `removeIdle {minSeconds? 2, keepSeconds? 0.3, speed?}` (`speed` 2 to 16 plays the still parts faster instead of
+- Time: `split {at}`, `cut {from,to}`, `keep {from,to}`, `speed {from,to,factor,replayAt?}` (`replayAt`
+  plays the range once more there: after it a replay, before it a hook), `trim`, `deleteClip`,
+  `moveClip {clip,to}` (its place in the playing order, 0 is the first), `clipSpeed`, `removeIdle {minSeconds? 2, keepSeconds? 0.3, speed?}` (`speed` 2 to 16 plays the still parts faster instead of
   cutting them; otherwise it cuts what is still AND silent: ffmpeg's
   freezedetect, frame gaps and silencedetect), `speedUpWaits {ids?, minSeconds?, maxArea?, speed?}`,
   `reset`.
-- Zoom and motion: `zoom {from,to,scale?,focus?,follow?}`, `unzoom {id}`, `setZoom`, `autoZoom {scale?}` (one zoom
+- Keys over time: `key {id, at, x?, y?, width?|size?|scale?, opacity?, turn?, ease?}` puts a key on a text (size), a
+  layer (width) or a zoom (scale); what is left out is what the thing has at that second, and `ease` is "smooth" (default),
+  "linear" or "cut". `unkey {id, at?}` takes one key or all of them, `moveKey {id, at, to}` moves one. A new place without
+  keys (`setText`, `layer`, `setZoom`) ends the movement; a new size, opacity or turn takes that value out of the keys.
+- Zoom and motion: `zoom {from,to,scale?,focus?,follow?,track?}`, `unzoom {id}`, `setZoom`, `autoZoom {scale?}` (one zoom
   per group of clicks under 3 s apart; a later run replaces only its own zooms, origin "auto", and a canvas zoom does
   not block one), `motion {blur?}`, `lens`, `setLens`, `unlens`, `tilt`,
   `transition`.
@@ -768,14 +779,15 @@ Use `help("movies")` in the REPL for the fields of each op.
 - Texts, shapes and marks: `text`, `untext`, `setText`, `shape`, `unshape`, `setShape`, `marker`, `unmarker`,
   `range {from,to,action}` (what the editor's range popover does: cut, keep, speed, zoom, hide, spotlight, text, marker),
   `introCard`, `endCard`, `progress`, `annotateClicks` (circles at the recorded clicks), `removeClickCircles`.
-- Items and lanes: `retime {id, at? | by? | from?, to?}` (moves a zoom, hidden part, text or shape to start `at` or
+- Items and lanes: `retime {id, at? | by? | from?, to?}` (moves a zoom, hidden part, text, shape or layer to start `at` or
   `by` seconds with its length kept, or sets its start or end, which changes the length; a zoom may not meet another
   zoom), `duplicate` (a copy of an item right after it), `lanes`, `addLane`, `removeLane`, `moveLane`, `moveToLane`,
   `renameLane`.
 - Picture: `frame {…, enabled?}`, `cursor {…}`, `cursorSmooth`, `clicks {…}`, `keys {show?,size?,position?,
   durationMs?}`, `camera`, `cameraHide`, `cameraShow`, `autoSpeed` (only the "⏩ 6x" badge over parts that are already sped up).
 - Transcript and captions: `fixLine`, `unfixLine`, `cutWords`, `cutFillers`, `captions {show?,size?,position?}`,
-  `captionsStyle`.
+  `captionsStyle`, `look {id,look}` (defines or changes a look; `tools clips styles` lists the ones of the library, which a
+  text or `captionsStyle` can name without it).
 - Sound: `volume`, `mute {track,muted?}`, `audio {include}`, `music`, `voiceover`, `unvoiceover`, `ducking`,
   `denoise` (`{"op":"denoise","reductionDb":12}`, ffmpeg afftdn on a cached copy under `.denoise/`),
   `normalize {targetLufs? -16}` (measures the unmuted tracks' EBU R128 loudness and sets the volume, at most 200 %).
@@ -823,7 +835,17 @@ Use the path to your image for `logo.png`. Replace `l12345678` with its ID from 
 |---|---|---|
 | Mute the microphone lane | `{"op":"audioLane","id":"mic","muted":true}` | `await m.audioLane("mic", { muted: true })` |
 | Add an image above the other layers | `{"op":"layerAdd","kind":"image","file":"logo.png"}` | `const id = await m.addLayer("logo.png", { kind: "image" })` |
+| Give a layer round corners, a shadow and a little blur (0 takes each away) | `{"op":"layer","id":"l1","corner":0.1,"shadow":0.6,"soft":0.1}` | `await m.apply([{ op: "layer", id, corner: 0.1, shadow: 0.6, soft: 0.1 }])` |
+| Put a word behind the person (needs `tools clips scan --matte`) | `{"op":"text","from":1,"to":2,"text":"HORN","size":0.3,"style":"plain","behind":"person"}` | `await m.text({ from: 1, to: 2, text: "HORN", size: 0.3, style: "plain", behind: "person" })` |
+| Lay a video over the texts too | `{"op":"layer","id":"l12345678","behind":"none"}` | `await m.apply([{ op: "layer", id, behind: "none" }])` |
+| Lay a second video over it, from its second 3 | `{"op":"layerAdd","kind":"video","file":"other.mp4","videoStartMs":3000,"width":1}` | `await m.apply([{ op: "layerAdd", kind: "video", file: "other.mp4", videoStartMs: 3000, width: 1 }])` |
+| Show a part of the movie above it | `{"op":"layerAdd","kind":"video","source":"movie","crop":{"x":0.74,"y":0,"width":0.26,"height":0.31},"x":0.5,"y":0.19,"width":1}` | `await m.apply([{ op: "layerAdd", kind: "video", source: "movie", crop, x: 0.5, y: 0.19, width: 1 }])` |
+| Move the view of a cropped picture over time | `{"op":"frame","aspect":"9:16","fit":"cover","padding":0,"layout":{"focusTrack":[{"atUs":0,"x":0.3,"y":0.5},{"atUs":2000000,"x":0.7,"y":0.5}]}}` | `await m.frame({ aspect: "9:16", fit: "cover", padding: 0, layout: { focusTrack } })` |
+| Move a part of the movie over time | `{"op":"layerAdd","kind":"video","source":"movie","width":1,"track":[{"atUs":0,"x":0.5,"y":0.5,"width":1,"crop":{"x":0.1,"y":0,"width":0.3,"height":1}},{"atUs":500000,"x":0.5,"y":0.5,"width":1,"crop":{"x":0.6,"y":0,"width":0.3,"height":1}}]}` | `await m.apply([{ op: "layerAdd", kind: "video", source: "movie", width: 1, track }])` |
+| Let a circle follow a thing | `{"op":"shape","kind":"circle","from":1,"to":2,"start":{"x":0.2,"y":0.2},"end":{"x":0.3,"y":0.4},"track":[{"at":1,"x":0.2,"y":0.2,"width":0.1,"height":0.2},{"at":2,"x":0.5,"y":0.2,"width":0.1,"height":0.2}]}` | `await m.shape({ kind: "circle", from: 1, to: 2, start, end, track })` |
 | Hide the camera | `{"op":"layer","id":"camera","hidden":true}` | `await m.layer("camera", { hidden: true })` |
+| Play a clip at another place in the order (0 is first) | `{"op":"moveClip","clip":"c2","to":0}` | `await m.moveClip("c2", 0)` |
+| Split a text where a cut goes through it | `{"op":"splitText","id":"t1","at":2,"resume":3.5}` | `await m.splitText("t1", 2, 3.5)` |
 | Move the image below the other layers | `{"op":"layerMove","id":"l12345678","to":"bottom"}` | `await m.moveLayer(id, "bottom")` |
 | Remove the image | `{"op":"layerRemove","id":"l12345678"}` | `await m.removeLayer(id)` |
 
@@ -864,8 +886,9 @@ capture picker. Headless: `--export P [--out F] [--size WxH] --json`, `--still P
 and `--snapshot PNG` with `--edit P [--tab T] [--at S]`, `--library [--filter TEXT]` or `--picker [--shortcuts]`
 (the panel over made-up targets).
 
-The editor: an icon rail of inspector tabs (Zoom, Clip, Hide, Text, Style, Cursor, Captions, Audio, Export, Find),
-the preview, the transport, and a timeline with the zoom lane, a filmstrip, the waveform, the effect lanes and the
+The editor: a column of tools (Cut, Transitions, Frame, Zoom, Words, Captions, Text, Notes, Picture, Mark, Hide, Colour,
+Sound, Cursor, Find, Export) with one
+page, or with no tool open a list of what the edit has of each, the preview, the transport, and a timeline with the zoom lane, a filmstrip, the waveform, the effect lanes and the
 playhead's split button. Texts and shapes are segments on the marks lane: a drag moves one in time, an edge trims it.
 A dragged zoom, hidden part or clip edge snaps to the playhead, clip edges, markers and other items within 7 pt, with
 a yellow guide (View → Snap While Dragging, `recorder.timeline.snap`, on; hold ⌘ to place an edge freely).
@@ -876,7 +899,7 @@ clip under it), ⇧⌫ (delete the I to O part), Z (zoom), T (a text), A (an arr
 the arrows, Home, End, Esc.
 More keys: J, K and L (play backwards, pause, play faster), B (a box), C (a circle), M (a comment at the playhead),
 ⌘D (duplicate), ⌥⌘S (save the frame as a picture), ⌥↑ and ⌥↓ (select the previous or next item), ⌘=, ⌘− and ⌘0 (zoom
-the timeline in, out, fit), and ⌘1 to ⌘N (show a tab). The editor's menus list them all. Settings > Recording editor >
+the timeline in, out, fit), and ⌘1 to ⌘9 (open a tool). The editor's menus list them all. Settings > Recording editor >
 Single-key shortcuts turns off the keys that have no ⌘ (S, Z, T, A, B, C, I, O, J, K, L and Space).
 
 ## Configuration

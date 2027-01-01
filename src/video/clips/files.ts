@@ -1,5 +1,6 @@
 import { existsSync, linkSync, mkdtempSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { hlsInputArgs } from "@genesiscz/utils/hls/ffmpeg-input";
 import { logger } from "@genesiscz/utils/logger";
 import type { ClipProviderId } from "./types";
 
@@ -8,6 +9,8 @@ import type { ClipProviderId } from "./types";
  * then cannot point ffmpeg at a local file, a pipe or another protocol.
  */
 const FFMPEG_INPUT_PROTOCOLS = "https,tls,tcp,crypto";
+/** For a playlist this tool wrote itself, which names only files beside it. */
+const FFMPEG_LOCAL_PROTOCOLS = "file,crypto";
 
 /** One part of a file name from a site's answer (a channel, an id, a date): any other character becomes `-`. */
 export function fileNamePart(value: string): string {
@@ -98,16 +101,23 @@ export function validateProviderPlaylist(text: string, base: string, provider: C
     }
 }
 
-/** `ffmpeg -c copy` from `input` into an MP4 at `output`; `cut` seeks to a keyframe and stops after `lengthSec`. */
+/**
+ * `ffmpeg -c copy` from `input` into an MP4 at `output`; `cut` seeks to a keyframe and stops after `lengthSec`. With
+ * `leadSec` it reads from that much earlier, and the file still starts at `fromSec`: the player hides what is before.
+ */
 export function copyToMp4Command({
     input,
     output,
     cut,
+    local = false,
 }: {
     input: string;
     output: string;
-    cut?: { fromSec: number; lengthSec: number };
+    /** `input` is a playlist of this tool on this disk; ffmpeg then opens files and nothing on the network. */
+    local?: boolean;
+    cut?: { fromSec: number; lengthSec: number; leadSec?: number };
 }): string[] {
+    const leadSec = cut?.leadSec ?? 0;
     return [
         "ffmpeg",
         "-hide_banner",
@@ -115,11 +125,14 @@ export function copyToMp4Command({
         "error",
         "-y",
         "-protocol_whitelist",
-        FFMPEG_INPUT_PROTOCOLS,
-        ...(cut ? ["-ss", String(cut.fromSec)] : []),
+        local ? FFMPEG_LOCAL_PROTOCOLS : FFMPEG_INPUT_PROTOCOLS,
+        ...hlsInputArgs(input),
+        // A seek to the very start is not nothing: in an HLS input it drops the first seconds.
+        ...(cut && cut.fromSec > leadSec ? ["-ss", String(cut.fromSec - leadSec)] : []),
         "-i",
         input,
-        ...(cut ? ["-t", String(cut.lengthSec)] : []),
+        ...(cut ? ["-t", String(cut.lengthSec + leadSec)] : []),
+        ...(leadSec > 0 ? ["-output_ts_offset", String(-leadSec)] : []),
         "-c",
         "copy",
         "-bsf:a",
@@ -134,6 +147,34 @@ export function copyToMp4Command({
 
 function errorCode(error: unknown): string | undefined {
     return error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : undefined;
+}
+
+/**
+ * Gives `file` the name `output` only when no file has it at this moment; `file` itself stays under its own name.
+ * `exists`: a finished file is there, and it was left as it is.
+ */
+export function publishIfFree(file: string, output: string): "saved" | "exists" {
+    try {
+        // A hard link publishes only when no file has the name; rename would replace one.
+        linkSync(file, output);
+        return "saved";
+    } catch (error) {
+        if (errorCode(error) === "EEXIST") {
+            // Only a non-empty regular file is a finished download; a folder or an empty file in the way is not.
+            if (regularFileBytes(output) > 0) {
+                return "exists";
+            }
+
+            throw new Error(`${output} exists but is not a non-empty file; move it away or use --force`, {
+                cause: error,
+            });
+        }
+
+        throw new Error(
+            "The filesystem cannot publish this file without replacement; use --force to permit replacement",
+            { cause: error }
+        );
+    }
 }
 
 /**
@@ -162,27 +203,7 @@ export async function writeThenPublish({
             return "saved";
         }
 
-        try {
-            // A hard link publishes only when no file has the name; rename would replace one.
-            linkSync(part, output);
-            return "saved";
-        } catch (error) {
-            if (errorCode(error) === "EEXIST") {
-                // Only a non-empty regular file is a finished download; a folder or an empty file in the way is not.
-                if (regularFileBytes(output) > 0) {
-                    return "exists";
-                }
-
-                throw new Error(`${output} exists but is not a non-empty file; move it away or use --force`, {
-                    cause: error,
-                });
-            }
-
-            throw new Error(
-                "The filesystem cannot publish this file without replacement; use --force to permit replacement",
-                { cause: error }
-            );
-        }
+        return publishIfFree(part, output);
     } finally {
         rmSync(staging, { recursive: true, force: true });
     }

@@ -80,7 +80,8 @@ export interface AppDoor {
     rpc<T = unknown>(
         method: AppRpcMethod,
         params?: Record<string, unknown>,
-        opts?: { timeoutMs?: number }
+        /** `background`: the app starts behind what the person does (`genesisAppRpc`). */
+        opts?: { timeoutMs?: number; background?: boolean }
     ): Promise<GenesisAppRpcOutcome<T>>;
 }
 

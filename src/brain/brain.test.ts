@@ -30,7 +30,7 @@ import { callBrain } from "./lib/door";
 import { createBrainHttpHandler } from "./lib/http";
 import { partsOf, readNotes, STARTERS } from "./lib/notes";
 import { brainText } from "./lib/render";
-import { Brain, type BrainDeps, hasNotes } from "./lib/service";
+import { Brain, type BrainDeps, hasNotes, notesForReader } from "./lib/service";
 import { brainDocument } from "./lib/settings";
 import { notesSource } from "./lib/sources/notes";
 import { sessionsSource } from "./lib/sources/sessions";
@@ -453,8 +453,16 @@ describe("the owner's notes", () => {
         writeFileSync(join(folder, "People.md"), "# People\n\n## Dana\n\nLeads the port project.\n");
         await made.brain.call("start", { folder, ownerSaid: "yes, there" });
         expect(hasNotes(made.document)).toBe(true);
+        writeFileSync(join(folder, "Writing style.md"), "# Writing style\n\nShort.\n");
+        writeFileSync(join(folder, "Zoo.md"), `# Zoo\n\n${"One more line about the zoo.\n".repeat(300)}`);
+        const said = notesForReader(made.document);
+        expect(said).toStartWith("# People\n\n## Dana\n\nLeads the port project.\n\n# Zoo");
+        expect(said).toEndWith("the zoo.");
+        expect(said.length).toBeLessThanOrEqual(4000);
+        expect(said).not.toContain("Short.");
         await made.brain.call("use", { source: "notes", models: false });
         expect(hasNotes(made.document)).toBe(false);
+        expect(notesForReader(made.document)).toBe("");
         await expect(made.brain.call("notes", {})).rejects.toThrow("did not let a model");
     });
 

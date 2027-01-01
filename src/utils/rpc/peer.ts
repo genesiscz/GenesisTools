@@ -280,6 +280,11 @@ export interface RpcPeerOptions {
      * lane cancels every earlier request of the same lane that runs or waits, as a `$/cancel` would. Undefined: none.
      */
     supersedes?: (method: string) => string | undefined;
+    /**
+     * A method that is answered at once, beside the calls that wait for their turn (a Stop must not wait behind what it
+     * stops). Undefined: every call keeps its place.
+     */
+    ahead?: (method: string) => boolean;
 }
 
 /**
@@ -611,7 +616,7 @@ export class RpcPeer {
             }
         };
 
-        if (this.dialect.inOrder) {
+        if (this.dialect.inOrder && !this.options.ahead?.(incoming.method)) {
             this.queue = this.queue.then(run);
             return;
         }

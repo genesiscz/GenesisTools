@@ -1,11 +1,14 @@
 import { logger } from "@genesiscz/utils/logger";
 import { embed as sdkEmbed, embedMany as sdkEmbedMany, generateImage as sdkGenerateImage } from "ai";
+import type { MediaAsk } from "../catalog/media/types";
 import { openRouterExtras } from "../catalog/openrouter";
 import type { TaskName } from "../config/schema";
 import { type CallLLMOptions, type CallLLMResult, callLLM } from "../core/call";
 import type { ModelRef } from "../core/model-ref";
 import { resolveModel, TASK_CAPABILITY } from "../core/resolve";
 import type { ResolvedBinding } from "../core/types";
+import { type MakeOptions, makeMedia, wishFor } from "../media/make";
+import type { MediaOrder } from "../media/order";
 import type {
     EmbeddingResult,
     EmbedOptions,
@@ -50,6 +53,18 @@ export interface ImageResult {
     images: Uint8Array[];
     model: string;
     provider: string;
+}
+
+export interface VideoOptions extends Omit<MakeOptions, "made" | "app">, Omit<MediaAsk, "kind" | "prompt"> {
+    provider: string;
+    model: string;
+    /** Id or name of the account that pays. */
+    account: string;
+    /** What it is for, such as "clips/studio/<video>/<scene>/motion". */
+    scope?: string;
+    /** Another version of the same ask. Absent: one that is there is taken. */
+    take?: number;
+    app?: string;
 }
 
 export interface TaskCommonOptions {
@@ -354,6 +369,29 @@ export const ai = {
                 };
             }
         );
+    },
+
+    /**
+     * A video, made to order.
+     *
+     * It names no default model or account: a default would let a paid model find an account by itself. The answer is
+     * the order and not always a file. `why.code` "limit", "yes" or "price" means that nothing was sent and a person
+     * decides (`ai/media/person.ts`); an order that was sent lives on when the caller stops waiting.
+     */
+    async video(prompt: string, options: VideoOptions): Promise<MediaOrder> {
+        const { provider, model, account, take, scope = "ai/video", app = "ai-video", ...rest } = options;
+        const { signal, changed, checkEveryMs, fetch, ...shape } = rest;
+        const wish = await wishFor({
+            scope,
+            account,
+            provider,
+            model,
+            take,
+            fetch,
+            ask: { kind: "video", prompt, ...shape },
+        });
+
+        return makeMedia(wish, { app, signal, changed, checkEveryMs, fetch });
     },
 
     /**

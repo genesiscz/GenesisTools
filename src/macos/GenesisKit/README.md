@@ -12,7 +12,7 @@ logging, the title bar zone and the small controls. One copy, two consumers:
 
 ## Layout
 
-Six libraries, folders by job. A file goes where its job is, not where its first caller was. An app compiles only
+Eight libraries, folders by job. A file goes where its job is, not where its first caller was. An app compiles only
 the libraries it imports, so an optional part costs an app nothing until it uses it (Martin, 2026-10-14 and 15).
 
 - `GenesisKitBase` (`Sources/GenesisKitBase/`): what GenesisTools.app's permissions host needs and nothing more:
@@ -35,6 +35,12 @@ the libraries it imports, so an optional part costs an app nothing until it uses
   a draggable message pill per display). Any app may import it; it needs only the core.
 - `GenesisKitCamera` (`Sources/GenesisKitCamera/`): one webcam, its grant, preview and the reason it cannot watch
   (`PostureCameraIssue`). Any app may import it; GenesisTools' recorder does for the camera bubble (2026-11-05).
+- `GenesisKitEditing` (`Sources/GenesisKitEditing/`): the blocks an editor of a movie is put together from.
+  `Media/` (picture strip, sound bars), `Timeline/` (scale, window of a long recording, ruler, playhead, block on a
+  lane, snap), `Handles/` (dots, frame, grips, guides), `Transport/`, `Captions/` and `Inspector/` (rows from data).
+  A block takes values, closures and small protocols, never a recording or a clip. Its look comes from one value,
+  `EditorSkin`, in the environment as `.editorSkin`: a new look is a new value and changes no block. GenesisTools'
+  recorder and clips parts link it (2026-12-28).
 - `GenesisKitPosture` (`Sources/GenesisKitPosture/`): PostureWatcher's `Pose/` and `Posture/`, on the camera library,
   which it re-exports (`CameraExport.swift`), so `import GenesisKitPosture` still sees the camera. Genesis's.
 - `GenesisKitDisk` (`Sources/GenesisKitDisk/`): the Disk Manager's `Disk/`. Genesis's.

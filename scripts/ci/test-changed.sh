@@ -76,6 +76,11 @@ fixture_suites() {
                 echo src/utils/genesis-tools/areas/person/request.test.ts
                 continue
                 ;;
+            src/*/commands/registrars/__fixtures__/cli-contracts.json)
+                # One suite checks the command line of every tool, and it imports these files.
+                echo scripts/ci/registrar-tables.test.ts
+                continue
+                ;;
             src/macos/GenesisKit/Sources/GenesisKitFixtures/*)
                 # The TypeScript suites read these across the tree, by path or through src/macos/lib/kit-fixtures.ts.
                 suites=$(git grep -lE 'GenesisKitFixtures|kit-fixtures' -- '*.test.ts' '*.test.tsx') || return 1

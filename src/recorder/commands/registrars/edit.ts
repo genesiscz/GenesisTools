@@ -49,7 +49,7 @@ export function register(program: Command): void {
         .argument("[recording]", "a library id, `last`, `open`, a recording folder, a movie or an edit.json")
         .option("--no-focus", "open it behind the front window without activating the app")
         .option("--at <time>", "put the playhead at this OUTPUT time (seconds or m:ss)")
-        .option("--tab [name]", `open this inspector tab: ${EDITOR_TABS.join(", ")}`)
+        .option("--tab [name]", `open this tool: ${EDITOR_TABS.join(", ")}`)
         .action(async (given: string | undefined, flags: { focus?: boolean; at?: string; tab?: string | boolean }) => {
             try {
                 const value = given ?? (await pickRecording());

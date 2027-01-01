@@ -3,6 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
 import { getModelsForTask } from "@genesiscz/utils/ai/ModelManager";
+import { rememberVoice } from "@genesiscz/utils/ai/media/voice-prints";
 import { getProvidersForTask } from "@genesiscz/utils/ai/providers";
 import { ai } from "@genesiscz/utils/ai/tasks/facade";
 import { Synthesizer } from "@genesiscz/utils/ai/tasks/Synthesizer";
@@ -664,7 +665,7 @@ async function speakCached(args: SpeakCachedArgs): Promise<{ cacheHit: boolean }
         logger.debug(`[say] cache hit (${provider}, ${hit.audio.byteLength}B)`);
 
         if (outputPath) {
-            writeAudioFile(outputPath, hit.audio, hit.contentType);
+            await writeVoiceFile(outputPath, hit, params);
             return { cacheHit: true };
         }
 
@@ -701,7 +702,7 @@ async function speakCached(args: SpeakCachedArgs): Promise<{ cacheHit: boolean }
     }
 
     if (outputPath) {
-        writeAudioFile(outputPath, result.audio, result.contentType);
+        await writeVoiceFile(outputPath, result, params);
         return { cacheHit: false };
     }
 
@@ -729,7 +730,22 @@ const CONTENT_TYPE_EXT: Record<string, string> = {
  * extension, appends one derived from `contentType`. Does not convert
  * codecs — macos always yields AIFF; cloud yields mp3/wav per `--format`.
  */
-function writeAudioFile(path: string, audio: Buffer, contentType: string): void {
+/** A cloud voice in a file can go into a movie, and its terms go with its sound. The one of macOS is noted where it is made. */
+async function writeVoiceFile(
+    path: string,
+    { audio, contentType }: { audio: Buffer; contentType: string },
+    { provider, model, voice }: { provider: string; model?: string | null; voice?: string | null }
+): Promise<void> {
+    const file = writeAudioFile(path, audio, contentType);
+
+    try {
+        await rememberVoice({ path: file, provider, model: model ?? "", name: voice ?? "", scope: null });
+    } catch (error) {
+        logger.warn({ error, path: file }, "[say] the sound of this voice could not be noted");
+    }
+}
+
+function writeAudioFile(path: string, audio: Buffer, contentType: string): string {
     let dest = path;
     const preferred = CONTENT_TYPE_EXT[contentType.toLowerCase()];
 
@@ -752,10 +768,11 @@ function writeAudioFile(path: string, audio: Buffer, contentType: string): void 
                 `[say] wrote ${dest} (${audio.byteLength}B, ${contentType}) — extension ${ext} does not match payload; use ${preferred} for this provider/format`
             )
         );
-        return;
+        return dest;
     }
 
     out.println(pc.green(`[say] wrote ${dest} (${audio.byteLength}B, ${contentType})`));
+    return dest;
 }
 
 function isVoiceNotFoundError(message: string): boolean {

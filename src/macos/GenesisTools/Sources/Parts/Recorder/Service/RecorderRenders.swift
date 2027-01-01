@@ -13,12 +13,20 @@ enum RecorderRenders {
     static func still(source: String, atSeconds: Double, out: String?, full: Bool) async throws -> [String: Any] {
         let project = try await openProject(source)
         let zoom = ZoomState(project: project, cursor: CursorTrack.load(project.source.cursor))
-        let at = Int64((atSeconds * 1_000_000).rounded())
+        let at = try microseconds(atSeconds)
         let image = try await stillFrame(project: project, atOutput: at, zoom: zoom, maxHeight: full ? project.export.maxHeight : 1080,
                                          size: full ? project.export.size : nil)
         let url = URL(fileURLWithPath: out ?? NSTemporaryDirectory() + "recorder-still-\(UUID().uuidString.prefix(8)).png")
-        try writePNG(image, to: url, what: "the frame")
+        try writePicture(image, to: url, what: "the frame")
         return ["ok": true, "path": url.path, "width": image.width, "height": image.height, "atSeconds": atSeconds]
+    }
+
+    /// A time that a caller gave; one that no movie can have is an error and not a crash.
+    static func microseconds(_ seconds: Double) throws -> Int64 {
+        guard let us = RecorderRequest.microseconds(seconds) else {
+            throw NSError(domain: "recorder", code: 64, userInfo: [NSLocalizedDescriptionKey: "\(seconds) is no time of a movie"])
+        }
+        return us
     }
 
     /// `--sheet`: those frames of the edit on one picture, each with its output time.
@@ -28,24 +36,24 @@ enum RecorderRenders {
         }
         let project = try await openProject(source)
         let zoom = ZoomState(project: project, cursor: CursorTrack.load(project.source.cursor))
-        let frames = try await stillFrames(project: project, atOutput: times.map { Int64(($0 * 1_000_000).rounded()) }, zoom: zoom)
+        let frames = try await stillFrames(project: project, atOutput: times.map { try microseconds($0) }, zoom: zoom)
         let sheet = ContactSheet.draw(frames: zip(times, frames).map { ($0, $1) }, columns: columns, cut: cut)
         let url = URL(fileURLWithPath: out ?? NSTemporaryDirectory() + "recorder-sheet-\(UUID().uuidString.prefix(8)).png")
-        try writePNG(sheet, to: url, what: "the sheet")
+        try writePicture(sheet, to: url, what: "the sheet")
         let grid = ContactSheet.columns(count: frames.count, frameWidth: frames[0].width, frameHeight: frames[0].height, requested: columns)
         return ["ok": true, "path": url.path, "width": sheet.width, "height": sheet.height, "times": times, "columns": grid]
     }
 
     /// `--export`: the movie, written by the editor's exporter. `onProgress` runs on the main actor every 0.25 s;
     /// `isCancelled` true stops the export, removes its partial file and throws a CancellationError.
-    static func export(source: String, out: String?, size: EditProject.OutputSize? = nil,
+    static func export(source: String, out: String?, size: EditProject.OutputSize? = nil, fps: Double? = nil,
                        isCancelled: @escaping @MainActor () -> Bool = { false },
                        onProgress: @escaping @MainActor (Double) -> Void) async throws -> EditExporter.Result {
         var project = try await ProjectStore.load(path: source).project
         if let out { project.export.output = out }
         // R5 3 export size: this export's own size, not saved in the edit.
         if let size { project.export.size = size }
-        return try await EditExporter.export(project: project, to: EditExporter.outputURL(for: project),
+        return try await EditExporter.export(project: project, to: EditExporter.outputURL(for: project), maxFps: fps,
                                              isCancelled: isCancelled, onProgress: onProgress)
     }
 
@@ -82,15 +90,16 @@ enum RecorderRenders {
         let (store, project) = try await ProjectStore.open(path: edit)
         let model = EditorModel(project: project, store: store)
         defer { model.close() }
-        if let tab = request.tab { model.tab = tab }
+        if let tool = request.tool { model.tool = tool }
         if let layer = request.layerMenu ?? request.selectLayer {
             guard model.layerRows.contains(where: { $0.id == layer }) else {
                 throw RecordingEngineError.unsupported("No layer named \(layer) in this edit.")
             }
             model.selectLayer(layer)
         }
-        if let n = request.selectZoom, project.zooms.indices.contains(n) { model.selection = .zoom(project.zooms[n].id); model.tab = .zoom }
-        if let n = request.selectClip, project.clips.indices.contains(n) { model.selection = .clip(project.clips[n].id); model.tab = .clip }
+        if let n = request.selectZoom, project.zooms.indices.contains(n) { model.selection = .zoom(project.zooms[n].id); model.tool = .zoom }
+        if let n = request.selectClip, project.clips.indices.contains(n) { model.selection = .clip(project.clips[n].id); model.tool = .cut }
+        if let choice = request.choose { model.selection = choice }
         if let n = request.selectMarker, let markers = project.markers, markers.indices.contains(n) {
             model.selection = .marker(id: markers[n].id, atUs: markers[n].atUs)
         }
@@ -102,14 +111,14 @@ enum RecorderRenders {
             model.timelineRange = TimelineRange(fromUs: Int64(range.from * 1_000_000), toUs: Int64(range.to * 1_000_000))
         }
         if let n = request.comment, model.reviewComments.indices.contains(n) { model.openComment = model.reviewComments[n].id }
-        let at = Int64(((request.atSeconds ?? 0) * 1_000_000).rounded())
+        let at = try microseconds(request.atSeconds ?? 0)
         // The filmstrip and the waveform load in the background; give them up to 8 s.
         for _ in 0..<80 where model.filmstrip.tiles.isEmpty || model.soundRows.contains(where: { !$0.waveform.loaded }) {
             try await Task.sleep(for: .milliseconds(100))
         }
         try await Task.sleep(for: .milliseconds(300))
         // The Export tab lists what `tools recorder check` finds; wait up to 4 s for its answer.
-        if model.tab == .export {
+        if model.tool == .export {
             model.refreshIssues()
             for _ in 0..<40 where model.issuesRevision != model.project.revision {
                 try await Task.sleep(for: .milliseconds(100))
@@ -120,8 +129,11 @@ enum RecorderRenders {
         // A movie the preview cannot read draws the editor's own error state in the picture's place.
         let still = try? await stillFrame(project: project, atOutput: at, zoom: model.zoom)
         let window = EditorWindows.makeWindow(model: model, size: NSSize(width: request.width, height: request.height))
-        window.contentView = NSHostingView(rootView: EditorView(model: model, stillPreview: still)
-            .defaultAppStorage(defaults).snapshotLayerMenu(request.layerMenu))
+        if RecorderSkin.isCutout, let isLight = request.isLight { window.appearance = NSAppearance(named: isLight ? .aqua : .darkAqua) }
+        let content = NSHostingView(rootView: EditorView(model: model, stillPreview: still).defaultAppStorage(defaults).snapshotLayerMenu(request.layerMenu))
+        // As the window itself has it (EditorWindows.makeWindow).
+        if RecorderSkin.isCutout { content.safeAreaRegions = [] }
+        window.contentView = content
         window.orderInForSnapshot()
         try await Task.sleep(for: .milliseconds(500))
         guard let capture = await WindowSnapshot.capture(window),
@@ -162,10 +174,15 @@ enum RecorderRenders {
         try await ProjectStore.load(path: source).project
     }
 
-    private static func writePNG(_ image: CGImage, to url: URL, what: String) throws {
-        guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+    /// A PNG, or a JPEG when the file is named so.
+    static func writePicture(_ image: CGImage, to url: URL, what: String) throws {
+        let isPhoto = ["jpg", "jpeg"].contains(url.pathExtension.lowercased())
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        let data = isPhoto ? bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.85])
+            : bitmap.representation(using: .png, properties: [:])
+        guard let data else {
             throw NSError(domain: "recorder", code: 70, userInfo: [NSLocalizedDescriptionKey: "\(what) could not be encoded"])
         }
-        try png.write(to: url)
+        try data.write(to: url)
     }
 }

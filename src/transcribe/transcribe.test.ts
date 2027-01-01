@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { formatOutput, formatTimestamp, toSRT, toVTT } from "@genesiscz/utils/ai/transcription-format";
 import type { TranscriptionResult } from "@genesiscz/utils/ai/types";
+import { execTool } from "@genesiscz/utils/cli";
 
 describe("formatTimestamp", () => {
     it("formats zero with comma separator", () => {
@@ -156,4 +157,13 @@ describe("speaker-aware rendering", () => {
         };
         expect(formatOutput(result, "text")).toBe("plain transcript");
     });
+});
+
+describe("transcribe without a file", () => {
+    it("checks the load limits before the wizard starts", async () => {
+        const result = await execTool(["transcribe", "--max-load", "0"], { timeout: 20_000 });
+
+        expect(result.exitCode).toBe(1);
+        expect(result.stderr).toContain("from 1 to 100");
+    }, 30_000);
 });

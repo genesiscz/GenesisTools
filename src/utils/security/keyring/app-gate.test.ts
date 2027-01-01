@@ -152,6 +152,21 @@ describe("the app rung", () => {
         expect(asked).toBe(1);
     });
 
+    test("a person can be asked again after a refusal, once for each time that he asks for it", async () => {
+        const answers = [deny, deny, allow];
+        let asked = 0;
+        const app = createAppGateKeyProvider({ available: () => true, rpc: async () => answers[asked++] });
+
+        await expect(app.get()).rejects.toThrow("denied in the approval window");
+        app.askAgain();
+        await expect(app.get()).rejects.toThrow("denied in the approval window");
+        await expect(app.get()).rejects.toThrow("denied in the approval window");
+        expect(asked).toBe(2);
+        app.askAgain();
+        expect(await app.get()).toEqual(KEY);
+        expect(asked).toBe(3);
+    });
+
     test("no answer within the window's time is a deny, not a fall-through to the keychain dialog", () => {
         const app = createAppGateKeyProvider({ available: () => true, rpcSync: () => failure("timeout") });
 

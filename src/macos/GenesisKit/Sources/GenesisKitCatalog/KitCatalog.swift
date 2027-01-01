@@ -90,6 +90,8 @@ public extension KitLook {
         case .aurora: "A · Aurora"
         case .candy: "B · Candy"
         case .glass: "C · Glass"
+        case .paper: "Paper, on a coloured field"
+        case .keys: "Keys, for an editor of tools"
         }
     }
 
@@ -99,6 +101,8 @@ public extension KitLook {
         case .aurora: "Raised dark surfaces and a hue per meaning. The selected tab is a lighter pill; colour sits on glyphs, counts and tinted actions, and the one main action glows."
         case .candy: "Capsules and saturated colour. What is selected or primary is a gradient in its hue with a glow, and a count is a bright chip."
         case .glass: "Surfaces lit from above and hairlines. A surface has no colour; a hue shows on a glyph, on a count and as a line under the selected tab."
+        case .paper: "White keys with a foot and black words. Only for a panel that is a field of one strong colour."
+        case .keys: "Keys that stand on a foot on the window's own ground. The chosen segment is white in a dark window and black in a light one."
         }
     }
 }

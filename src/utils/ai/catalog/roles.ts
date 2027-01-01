@@ -15,6 +15,10 @@ export const MODEL_ROLES = {
         probe: "claude-haiku-4-5-20251001",
         /** The cheapest model every subscription tier can count tokens against (`/v1/messages/count_tokens`). */
         countTokens: "claude-sonnet-5",
+        /** `tools clips titles`: the owner named this version (2026-12-28), so it does not move with the family. */
+        clipTitles: "claude-sonnet-5-6",
+        /** The intake of the work store: which chat messages are a task of the owner. A false task costs a person a look. */
+        workIntake: "claude-sonnet-5-6",
     },
     openai: {
         /**

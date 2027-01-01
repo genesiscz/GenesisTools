@@ -75,6 +75,7 @@ describe("the openrouter plugin", () => {
             "summarize",
             "transcribe",
             "translate",
+            "video",
         ]);
         expect(openRouterPlugin.credential.envKeys).toEqual(["OPENROUTER_API_KEY"]);
         expect(openRouterPlugin.credential.required).toContain("apiKey");

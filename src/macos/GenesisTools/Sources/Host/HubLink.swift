@@ -8,7 +8,7 @@ package enum HubLink {
     package static let linkKeys: Set<String> = [
         "mode", "session", "agent", "pr", "reveal", "commit", "repo", "tab", "filter", "worktree", "work", "work-project", "decision", "question",
         // The Usage mode's place: `usage-account` repeats, `usage-all-accounts` is a flag (`flagKeys`).
-        "usage-section", "usage-session", "usage-harness", "usage-account", "usage-all-accounts",
+        "usage-section", "usage-tool", "usage-session", "usage-harness", "usage-account", "usage-all-accounts",
         // Who asked and why, for the hub's history (`tools hub nav open`): never a command, only words on an entry.
         "actor", "note", "from", "nav",
     ]

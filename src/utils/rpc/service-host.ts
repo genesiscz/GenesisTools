@@ -87,6 +87,8 @@ export interface ServiceHostOptions<S> {
     rivalWaitMs?: number;
     /** A method whose newer call on a connection cancels its older ones (`RpcPeerOptions.supersedes`). */
     supersedes?: (method: string) => string | undefined;
+    /** A method that is answered beside the queue of its connection (`RpcPeerOptions.ahead`). */
+    ahead?: (method: string) => boolean;
 }
 
 export interface ServiceHost<S> {
@@ -262,6 +264,7 @@ function listen<S>(options: ServiceHostOptions<S>): ServiceHost<S> {
             logScope: options.logScope,
             label,
             ...(options.supersedes ? { supersedes: options.supersedes } : {}),
+            ...(options.ahead ? { ahead: options.ahead } : {}),
         });
         try {
             chmodSync(socket, 0o600);

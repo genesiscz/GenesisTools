@@ -28,6 +28,8 @@ export interface WaitingAsk {
     from: Date;
     /** A mail waits only when Mail went on to receive mail for this long after it. */
     waitSeconds: number;
+    /** Senders whose mails make no wait: addresses and domains, lower case. */
+    never: readonly string[];
     limit: number;
 }
 
@@ -49,17 +51,26 @@ interface Row {
     header: string | null;
 }
 
+/** Mails that one query of a long walk takes. */
+const BATCH = 500;
+
+/** A sender that the owner left out, by its address or by its domain. Both sides are lower case. */
+export function leftOut(address: string, never: readonly string[]): boolean {
+    const [, domain = ""] = address.split("@");
+    return never.some((one) => (one.includes("@") ? one === address : domain === one || domain.endsWith(`.${one}`)));
+}
+
 /** `messages.flags`: bits 1, 2 and 16 are the columns read, deleted and flagged; these two have no column. */
-const ANSWERED = 4;
-const DRAFT = 64;
+export const ANSWERED = 4;
+export const DRAFT = 64;
 /** A server names its mailboxes in the language of the account; these are English and Czech. */
-const UNSENT = /(?:^|\/)(?:drafts|outbox|koncepty|pošta k odeslání)/i;
+export const UNSENT = /(?:^|\/)(?:drafts|outbox|koncepty|pošta k odeslání)/i;
 /** A mailbox of sent mails, by a whole part of its name: English, Czech, Slovak and German. */
 const SENT = /(?:^|\/)(?:sent(?: items| messages| mail)?|(?:odeslan|odoslan|gesendet)[^/]*)(?=\/|$)/i;
 /** Junk, and what he threw away: it waits for nobody. */
-const THROWN_AWAY = /(?:^|\/)(?:junk|spam|bulk|trash|deleted|nevyžádan|odstraněn|koš)/i;
+export const THROWN_AWAY = /(?:^|\/)(?:junk|spam|bulk|trash|deleted|nevyžádan|odstraněn|koš)/i;
 
-const marks = (values: readonly unknown[]) => values.map(() => "?").join(", ");
+export const marks = (values: readonly unknown[]) => values.map(() => "?").join(", ");
 const PEOPLE_ONLY = `COALESCE(m.list_id_hash, 0) = 0 AND COALESCE(m.unsubscribe_type, 0) = 0
     AND COALESCE(m.automated_conversation, 0) = 0`;
 
@@ -67,7 +78,7 @@ const PEOPLE_ONLY = `COALESCE(m.list_id_hash, 0) = 0 AND COALESCE(m.unsubscribe_
  * The account id and the decoded name of a mailbox, with composed letters: a URL can hold "á" as two code points, which
  * no pattern above would match. A name that does not decode is taken as it stands.
  */
-function mailboxOf(url: string): { account: string; name: string } {
+export function mailboxOf(url: string): { account: string; name: string } {
     const [, account = "", path = ""] = /^\w+:\/\/([^/]*)\/(.*)$/.exec(url) ?? [];
 
     try {
@@ -78,13 +89,13 @@ function mailboxOf(url: string): { account: string; name: string } {
 }
 
 /** The mailboxes that hold what was never sent, what was sent, and what he threw away. */
-function mailboxesOf(db: Database): { unsent: number[]; sent: number[]; thrownAway: number[] } {
+export function mailboxesOf(db: Database): { unsent: number[]; sent: number[]; thrownAway: number[] } {
     const rows = db.query<{ id: number; url: string }, []>("SELECT ROWID AS id, url FROM mailboxes").all();
     const named = (pattern: RegExp) => rows.filter(({ url }) => pattern.test(mailboxOf(url).name)).map(({ id }) => id);
     return { unsent: named(UNSENT), sent: named(SENT), thrownAway: named(THROWN_AWAY) };
 }
 
-interface Clause {
+export interface Clause {
     sql: string;
     params: number[];
 }
@@ -93,7 +104,7 @@ interface Clause {
  * A mail that was really sent: no draft, and not in a mailbox of unsent mails. Every query here that looks at
  * `messages` (as `m`) takes it, so a saved draft is never an answer, a correspondence or a sign of life of Mail.
  */
-function realMail(unsent: readonly number[]): Clause {
+export function realMail(unsent: readonly number[]): Clause {
     return { sql: `(m.flags & ${DRAFT}) = 0 AND m.mailbox NOT IN (${marks(unsent)})`, params: [...unsent] };
 }
 
@@ -124,7 +135,7 @@ interface Answers {
 }
 
 /** The one rule for "he answered", for every mail of a thread. */
-function answersIn(db: Database, own: readonly string[], real: Clause, conversation: number): Answers {
+export function answersIn(db: Database, own: readonly string[], real: Clause, conversation: number): Answers {
     const his = `LOWER(a.address) IN (${marks(own)})`;
     const row = db
         .query<Answers, (string | number)[]>(
@@ -177,9 +188,8 @@ export function readWaitingMails(db: Database, ask: WaitingAsk): WaitingPage {
     }
 
     const own = [...ask.own];
-    const batch = db
-        .query<Row, (string | number)[]>(
-            `SELECT m.ROWID AS rowid, m.conversation_id AS conversation, s.subject AS subject, a.comment AS name,
+    const statement = db.query<Row, (string | number)[]>(
+        `SELECT m.ROWID AS rowid, m.conversation_id AS conversation, s.subject AS subject, a.comment AS name,
                     a.address AS address, mb.url AS url, m.date_sent AS sentAt, g.message_id_header AS header
              FROM messages m
              JOIN addresses a ON a.ROWID = m.sender
@@ -191,20 +201,33 @@ export function readWaitingMails(db: Database, ask: WaitingAsk): WaitingPage {
                AND m.mailbox NOT IN (${marks(boxes.thrownAway)}) AND LOWER(a.address) NOT IN (${marks(own)})
                AND EXISTS (SELECT 1 FROM recipients r JOIN addresses t ON t.ROWID = r.address
                            WHERE r.message = m.ROWID AND r.type = 0 AND LOWER(t.address) IN (${marks(own)}))
-             ORDER BY m.ROWID LIMIT ?`
-        )
-        .all(
-            ask.after ?? 0,
+             ORDER BY m.ROWID LIMIT ${BATCH}`
+    );
+    const candidates: Row[] = [];
+
+    // A sender that is left out takes no place of the page, so the walk goes on until the page is full.
+    for (let after = ask.after ?? 0; candidates.length <= ask.limit; ) {
+        const batch = statement.all(
+            after,
             end,
             Math.floor(ask.from.getTime() / 1000),
             ...real.params,
             ...boxes.thrownAway,
             ...own,
-            ...own,
-            ask.limit + 1
+            ...own
         );
-    const looked = batch.slice(0, ask.limit);
-    const more = batch.length > looked.length;
+        candidates.push(...batch.filter(({ address }) => !leftOut(address.toLowerCase(), ask.never)));
+        const last = batch.at(-1);
+
+        if (batch.length < BATCH || last === undefined) {
+            break;
+        }
+
+        after = last.rowid;
+    }
+
+    const looked = candidates.slice(0, ask.limit);
+    const more = candidates.length > looked.length;
     const mails: WaitingMail[] = [];
 
     for (const row of looked) {
@@ -219,7 +242,7 @@ export function readWaitingMails(db: Database, ask: WaitingAsk): WaitingPage {
         // More mails of one thread are one wait. Across pages, the key of the item holds that.
         if (waitId !== null && !mails.some((mail) => mail.waitId === waitId)) {
             const sender = { name: row.name?.trim() || null, address: row.address };
-            const known = wrote !== null || upTo !== null || wroteTo(db, own, real, row.address);
+            const known = wrote !== null || upTo !== null || wroteTo(db, own, real, row.address) > 0;
             const { rowid, sentAt } = row;
             const { account } = mailboxOf(row.url);
             mails.push({ rowid, waitId, subject: row.subject?.trim() ?? "", sender, account, sentAt, known });
@@ -230,7 +253,7 @@ export function readWaitingMails(db: Database, ask: WaitingAsk): WaitingPage {
 }
 
 /** The Message-ID of the first mail of somebody else after the thread was last answered. */
-function firstSince(
+export function firstSince(
     db: Database,
     own: readonly string[],
     real: Clause,
@@ -250,18 +273,18 @@ function firstSince(
     return row?.header ?? null;
 }
 
-/** Who he never sent a mail to is a stranger. */
-function wroteTo(db: Database, own: readonly string[], real: Clause, address: string): boolean {
+/** How many mails he sent to this address. Who he never wrote to is a stranger. */
+export function wroteTo(db: Database, own: readonly string[], real: Clause, address: string): number {
     const row = db
-        .query<{ one: number }, (string | number)[]>(
-            `SELECT 1 AS one FROM addresses t
+        .query<{ n: number }, (string | number)[]>(
+            `SELECT COUNT(DISTINCT m.global_message_id) AS n FROM addresses t
              JOIN recipients r ON r.address = t.ROWID
              JOIN messages m ON m.ROWID = r.message
              JOIN addresses a ON a.ROWID = m.sender
-             WHERE t.address = ? COLLATE NOCASE AND LOWER(a.address) IN (${marks(own)}) AND ${real.sql} LIMIT 1`
+             WHERE t.address = ? COLLATE NOCASE AND LOWER(a.address) IN (${marks(own)}) AND ${real.sql}`
         )
         .get(address, ...own, ...real.params);
-    return row !== null;
+    return row?.n ?? 0;
 }
 
 /**

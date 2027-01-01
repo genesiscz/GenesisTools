@@ -1,11 +1,17 @@
 import { parseNonNegativeInt } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
-import { formatBytes } from "@genesiscz/utils/format";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { formatBytes, formatTimecode } from "@genesiscz/utils/format";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger, out } from "@genesiscz/utils/logger";
 import { escapeTerminalControls } from "@genesiscz/utils/string";
+import { createBoxTable, truncateDisplay } from "@genesiscz/utils/table";
 import type { Command } from "commander";
+import { registerChannelCommand } from "../channel/command";
+import { readYoutubeChannel } from "../lib/youtube/channel";
 import { downloadYoutube, type YoutubeDownloadEvent } from "../lib/youtube/download";
+import { listYoutubeVideos, readYoutubeHeatmap, YOUTUBE_TABS } from "../lib/youtube/list";
 import type { TrackKind, TrackProgress } from "../lib/youtube/plan";
 
 interface DownloadFlags {
@@ -54,10 +60,114 @@ function eventPrinter(spinner: Spinner | null): (event: YoutubeDownloadEvent) =>
     };
 }
 
+interface ListFlags {
+    tab?: string | boolean;
+    limit: string;
+    exact?: boolean;
+    json?: boolean;
+}
+
+async function runList(channel: string, flags: ListFlags): Promise<void> {
+    const tab = await pickEnumFlag({
+        tool: toolCommand("video", "youtube", "list"),
+        subcommand: ["youtube", "list"],
+        flag: "--tab",
+        given: flags.tab,
+        values: YOUTUBE_TABS,
+        fallback: "videos",
+    });
+
+    if (!tab) {
+        return;
+    }
+
+    const limit = parseNonNegativeInt(flags.limit, "--limit");
+    const list = await withInterrupt(
+        (signal) => listYoutubeVideos({ channel, tab, limit, exact: Boolean(flags.exact), signal }),
+        { handleTermination: true }
+    );
+
+    if (flags.json) {
+        out.result(list);
+        return;
+    }
+
+    if (!list.hasTab) {
+        out.log.warn(`${list.channelUrl} has no ${tab} tab, so it has no public ${tab}.`);
+        return;
+    }
+
+    const table = createBoxTable(["PUBLISHED", "TITLE", "LENGTH", "VIEWS", "URL"]);
+
+    for (const video of list.videos) {
+        table.push([
+            video.publishedAt ? `${list.exact ? "" : "~"}${video.publishedAt.slice(0, 10)}` : "",
+            truncateDisplay(escapeTerminalControls(video.title), 50),
+            video.durationSec === null ? "" : formatTimecode(video.durationSec),
+            video.views === null ? "" : video.views.toLocaleString("en-US"),
+            video.url,
+        ]);
+    }
+
+    out.println(table.toString());
+    out.log.info(
+        `${list.videos.length} ${tab}.${list.exact ? "" : ' "~" marks a day counted back from "2 weeks ago"; --exact opens each video for its date, views and length.'}`
+    );
+}
+
+async function runHeatmap(url: string, flags: { json?: boolean }): Promise<void> {
+    const video = await withInterrupt((signal) => readYoutubeHeatmap(url, signal), { handleTermination: true });
+
+    if (flags.json) {
+        out.result(video);
+        return;
+    }
+
+    if (!video.heatmap) {
+        out.log.warn(
+            escapeTerminalControls(
+                `YouTube has no "most replayed" data for ${video.title || video.id} (too new or too few views).`
+            )
+        );
+        return;
+    }
+
+    const table = createBoxTable(["FROM", "TO", "REPLAYED"]);
+
+    for (const span of video.heatmap.toSorted((a, b) => b.value - a.value).slice(0, 10)) {
+        table.push([formatTimecode(span.startSec), formatTimecode(span.endSec), `${Math.round(span.value * 100)}%`]);
+    }
+
+    out.println(table.toString());
+    out.log.info(`The 10 most replayed of ${video.heatmap.length} spans; --json prints them all in order.`);
+}
+
 export function registerYoutubeCommands(program: Command): void {
     const youtube = program
         .command("youtube")
-        .description("Download a YouTube video or a live stream, from its first second");
+        .description("Download a YouTube video or a live stream, list a channel and read its profile");
+
+    registerChannelCommand({ root: youtube, label: "YouTube", read: readYoutubeChannel });
+
+    youtube
+        .command("list <channel>")
+        .description(
+            "List a channel's videos, streams or shorts, newest first. <channel> is an @handle, a UC… id or a URL"
+        )
+        .option("--tab [value]", `${YOUTUBE_TABS.join(", ")} (default: videos)`)
+        .option("--limit <n>", "Most entries, 0 for all", "30")
+        .option(
+            "--exact",
+            "Open each video (about 2 s each) for its exact date, views and length; YouTube's list gives none of them for shorts"
+        )
+        .option("--json", "Print the list as JSON")
+        .action(runList);
+
+    youtube
+        .command("heatmap <url>")
+        .description('Read the "most replayed" curve of a video')
+        .option("--json", "Print every span as JSON")
+        .action(runHeatmap);
 
     youtube
         .command("download <url>")

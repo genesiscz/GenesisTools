@@ -1,11 +1,18 @@
 import type { LanguageModel } from "ai";
+import { MACOS_MEDIA } from "../../catalog/media/macos";
 import { AICoreMLProvider } from "../../providers/AICoreMLProvider";
 import { AIDarwinKitProvider } from "../../providers/AIDarwinKitProvider";
 import { AILocalProvider } from "../../providers/AILocalProvider";
 import { AIMacOSTextToSpeechProvider } from "../../providers/AIMacOSTextToSpeechProvider";
 import { AIOllamaProvider } from "../../providers/AIOllamaProvider";
 import { toEmbeddingModel } from "../../providers/embedding-adapter";
-import type { BindContext, Capability, ProviderBinding, ProviderPlugin } from "../../providers/plugin-types";
+import type {
+    BindContext,
+    Capability,
+    MediaFeatures,
+    ProviderBinding,
+    ProviderPlugin,
+} from "../../providers/plugin-types";
 import { toSpeechModel } from "../../providers/speech-adapter";
 import { toTranscriptionModel } from "../../providers/transcription-adapter";
 import type { AIEmbeddingProvider, AITextToSpeechProvider, AITranscriptionProvider } from "../../types";
@@ -38,6 +45,7 @@ interface LocalPluginSpec {
     createTranscriber?: (modelId: string, runtime: LocalRuntimeContext) => AITranscriptionProvider;
     /** Text-to-speech. `Synthesizer` uses the rich engine directly; this is for byte consumers. */
     createSpeaker?: (modelId: string, runtime: LocalRuntimeContext) => AITextToSpeechProvider;
+    media?: MediaFeatures;
 }
 
 /**
@@ -89,6 +97,7 @@ const SPECS: LocalPluginSpec[] = [
         id: "macos",
         capabilities: ["tts"],
         createSpeaker: () => new AIMacOSTextToSpeechProvider(),
+        media: { offers: MACOS_MEDIA, repeat: { how: "ask" } },
     },
 ];
 
@@ -127,6 +136,7 @@ function buildPlugin(spec: LocalPluginSpec): ProviderPlugin {
         kind: "local",
         capabilities: new Set(spec.capabilities),
         credential: { fields: [], envKeys: [] },
+        ...(spec.media ? { media: spec.media } : {}),
 
         async bind(ctx: BindContext): Promise<ProviderBinding> {
             // Keyed by task as well as model id: a runtime instance holds ONE

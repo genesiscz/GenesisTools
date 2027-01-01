@@ -2,6 +2,16 @@ import type { LanguageModelUsage } from "ai";
 import type { LegacyFlatUsage } from "../../ask/usage-tokens";
 
 /**
+ * What a call was made for, so the call log can say it: the kind of work of the tool ("script"), one id for one run of
+ * that work, and one plain sentence about it. It goes into `meta` of each row of the run.
+ */
+export interface UsageTag {
+    use: string;
+    run: string;
+    about: string;
+}
+
+/**
  * One usage record, written by whoever spent the tokens.
  *
  * Every AI surface used to answer "what did this cost" from its own store: the
@@ -70,6 +80,7 @@ export interface UsageEvent {
      * Emitter-specific detail. Known keys, by emitter:
      *  - claude usage poller: `{ kind: "bucket-snapshot", bucket, utilization, resetsAt }`
      *  - ai-proxy ledger: `{ kind: "proxy-request", client }`
+     *  - core calls: `{ cacheReadTokens, cacheWriteTokens }`, and `{ use, run, about }` ({@link UsageTag})
      *
      * This is the CALLER's namespace: the layer never writes into it.
      */

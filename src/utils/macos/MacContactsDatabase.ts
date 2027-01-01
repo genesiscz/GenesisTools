@@ -131,6 +131,44 @@ export class MacContactsDatabase {
     }
 
     /**
+     * Every number and address with its display name, in one read of each source. For a caller that names thousands of
+     * handles, where one query for each handle takes seconds. Look a handle up with `contactKey`.
+     */
+    allNames(): Map<string, string> {
+        this.init();
+        const names = new Map<string, string>();
+        const record = "r.ZFIRSTNAME, r.ZLASTNAME, r.ZNICKNAME, r.ZORGANIZATION";
+
+        for (const db of this.databases) {
+            try {
+                const rows = db
+                    .query<ContactRow & { handle: string | null }, []>(
+                        `SELECT p.ZFULLNUMBER AS handle, ${record}
+                           FROM ZABCDRECORD r JOIN ZABCDPHONENUMBER p ON p.ZOWNER = r.Z_PK
+                         UNION ALL
+                         SELECT e.ZADDRESS, ${record}
+                           FROM ZABCDRECORD r JOIN ZABCDEMAILADDRESS e ON e.ZOWNER = r.Z_PK`
+                    )
+                    .all();
+
+                for (const row of rows) {
+                    const name = buildDisplayName(row);
+                    const key = contactKey(row.handle ?? "");
+
+                    // The first source that knows a handle wins, as in resolveIdentifier.
+                    if (name && key !== "" && !names.has(key)) {
+                        names.set(key, name);
+                    }
+                }
+            } catch (err) {
+                logger.debug({ err }, "[contacts] one AddressBook source cannot be read");
+            }
+        }
+
+        return names;
+    }
+
+    /**
      * Bulk-resolve multiple identifiers. Returns a Map of identifier → display name.
      * Identifiers with no match are omitted from the map.
      */
@@ -147,6 +185,11 @@ export class MacContactsDatabase {
 
         return result;
     }
+}
+
+/** A phone number without its layout, or an address in lower case. */
+export function contactKey(handle: string): string {
+    return handle.includes("@") ? handle.toLowerCase() : handle.replace(/[\s\-()]/g, "");
 }
 
 interface ContactRow {

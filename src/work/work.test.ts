@@ -374,6 +374,7 @@ describe("doors", () => {
             "work_outside",
             "work_people",
             "work_projects",
+            "work_readers",
             "work_reminderDraft",
             "work_reopen",
             // It sends a comment outside, and that cannot be undone: a tool of its own.

@@ -1,0 +1,190 @@
+{
+    "title": "GTA 6",
+    "categories": [
+        "Grand Theft Auto VI",
+        "Grand Theft Auto 6",
+        "GTA VI",
+        "Grand Theft Auto V",
+        "GTA V"
+    ],
+    "zones": {
+        "centre": {
+            "x": 0.2,
+            "y": 0.34,
+            "width": 0.6,
+            "height": 0.32,
+            "everySec": 2,
+            "beside": "reactions"
+        },
+        "upper": {
+            "x": 0.2,
+            "y": 0.2,
+            "width": 0.6,
+            "height": 0.3
+        },
+        "money": {
+            "x": 0.84,
+            "y": 0,
+            "width": 0.16,
+            "height": 0.2
+        }
+    },
+    "events": [
+        {
+            "id": "wasted",
+            "ends": true,
+            "title": "Deaths",
+            "noun": "death of the game",
+            "phrase": "the game writes wasted",
+            "none": "nobody dies",
+            "zone": "centre",
+            "score": 0.75,
+            "say": "he died",
+            "leadSec": 22,
+            "tailSec": 7,
+            "suits": [
+                "dramatic-stop",
+                "instant-replay",
+                "freeze-frame"
+            ],
+            "texts": {
+                "en": [
+                    "wasted"
+                ]
+            }
+        },
+        {
+            "id": "busted",
+            "ends": true,
+            "title": "Arrests",
+            "noun": "arrest",
+            "phrase": "the police catch him",
+            "none": "nobody is caught",
+            "zone": "centre",
+            "score": 0.7,
+            "say": "the police caught him",
+            "leadSec": 20,
+            "tailSec": 5,
+            "suits": [
+                "freeze-frame",
+                "dramatic-stop"
+            ],
+            "texts": {
+                "en": [
+                    "busted"
+                ]
+            }
+        },
+        {
+            "id": "mission-passed",
+            "ends": true,
+            "title": "Missions done",
+            "noun": "finished mission",
+            "phrase": "a mission is done",
+            "none": "no mission is done",
+            "zone": "upper",
+            "score": 0.5,
+            "say": "a mission is done",
+            "leadSec": 20,
+            "tailSec": 6,
+            "suits": [
+                "punch-in"
+            ],
+            "texts": {
+                "en": [
+                    "MISSION PASSED"
+                ]
+            },
+            "off": "nobody has seen it in a clip of GTA 6 yet"
+        },
+        {
+            "id": "failed",
+            "ends": true,
+            "title": "Failed jobs",
+            "noun": "failed job",
+            "phrase": "the game writes failed",
+            "none": "nothing fails",
+            "zone": "centre",
+            "score": 0.7,
+            "say": "something failed",
+            "leadSec": 20,
+            "tailSec": 6,
+            "suits": [
+                "rewind",
+                "instant-replay",
+                "dramatic-stop"
+            ],
+            "texts": {
+                "en": [
+                    {
+                        "pattern": "^\\W*(mission\\s*)?fai[lt]ed\\W*$"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "died",
+            "ends": true,
+            "title": "Somebody died",
+            "noun": "death in the story",
+            "phrase": "the game writes that somebody died",
+            "none": "the game names no death",
+            "zone": "centre",
+            "score": 0.6,
+            "say": "somebody died",
+            "leadSec": 20,
+            "tailSec": 6,
+            "suits": [
+                "dramatic-stop",
+                "freeze-frame"
+            ],
+            "texts": {
+                "en": [
+                    {
+                        "pattern": "\\bDIED\\s*\\.\\s*$"
+                    }
+                ]
+            }
+        },
+        {
+            "id": "money",
+            "title": "Money",
+            "noun": "jump of his money",
+            "phrase": "his money jumps",
+            "none": "his money stays",
+            "zone": "money",
+            "score": 0.35,
+            "say": "his money",
+            "leadSec": 20,
+            "tailSec": 6,
+            "suits": [
+                "punch-in"
+            ],
+            "reads": "number",
+            "leastChange": 1000,
+            "off": "not measured: the number is on the screen only now and then"
+        }
+    ],
+    "suits": {
+        "shout": [
+            "punch-in"
+        ],
+        "scream": [
+            "punch-in",
+            "slow-push"
+        ],
+        "laugh": [
+            "punch-in"
+        ],
+        "picture-change": [
+            "instant-replay"
+        ]
+    },
+    "warns": [
+        {
+            "id": "car-radio",
+            "when": "music",
+            "say": "The car radio of GTA plays music with rights. A clip with that music may be muted or claimed."
+        }
+    ]
+}

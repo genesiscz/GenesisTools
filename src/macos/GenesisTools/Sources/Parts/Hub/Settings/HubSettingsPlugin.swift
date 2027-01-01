@@ -7,21 +7,34 @@ import GenesisKit
 package final class HubSettingsPlugin: FeatureSettingsPlugin {
     /// The PR activity page's data; a test passes its own.
     private let notify: HubNotifyStore
+    /// The AI accounts page's data.
+    private let accounts: AiAccountsStore
 
-    package init() { notify = .shared }
+    package init() {
+        notify = .shared
+        accounts = .shared
+    }
 
-    init(notify: HubNotifyStore) { self.notify = notify }
+    init(notify: HubNotifyStore, accounts: AiAccountsStore? = nil) {
+        self.notify = notify
+        self.accounts = accounts ?? .shared
+    }
 
     package func install(in host: FeatureSettingsPluginHost) {
         // A running hub follows a change at once.
         host.register(section: HubSettingsPages.section())
         host.register(section: PRActivitySettingsPages.section(store: notify))
         // The hub's Usage mode draws with these (GenesisKit Usage/UsagePreferences.swift).
-        host.register(section: UsageSettingsPages.section())
+        host.register(section: UsageSettingsPages.section(extra: [AiAccountsSettingsPage.page(store: accounts)]))
     }
 
-    /// The PR activity page reads `tools hub notify status` when it appears; a snapshot of it waits for that.
+    /// The PR activity page reads `tools hub notify status` when it appears, and the AI accounts page its list; a
+    /// snapshot of one waits for that.
     package func settingsReady(page: String?) -> Bool {
-        page != PRActivitySettingsPages.pageID || notify.settled
+        switch page {
+        case PRActivitySettingsPages.pageID: return notify.settled
+        case UsageSettingsPages.accountsPageID: return accounts.settled
+        default: return true
+        }
     }
 }

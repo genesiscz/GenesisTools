@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { isObject } from "@genesiscz/utils/object";
 import { inspectPidFile } from "@genesiscz/utils/process/pidfile";
 
 import { genesisToolsDir, genesisToolsDirIn } from "@genesiscz/utils/storage/root";
@@ -28,7 +29,7 @@ export function genesisAppDir(): string {
 }
 
 /** A rule of the app's Swift that callers must know about before they rely on it (app.ts `APP_ACCEPTS` says each). */
-export type AppCapability = "launcher-config";
+export type AppCapability = "launcher-config" | "text-looks";
 
 /**
  * Whether the installed GenesisTools.app accepts `capability`, from the manifest its build wrote beside the bundle
@@ -39,21 +40,39 @@ export type AppCapability = "launcher-config";
  * `--config=` rule replaced the install, and every `tools` start could only be allowed once).
  */
 export function installedAppAccepts(capability: AppCapability): boolean | undefined {
+    const manifest = installedManifest();
+
+    if (!manifest) {
+        return undefined;
+    }
+
+    return Array.isArray(manifest.accepts) && manifest.accepts.includes(capability);
+}
+
+/**
+ * A mark of the code with which the installed app draws an edit: it changes with an install that can draw in another way.
+ * A build of before 2026-12-28 has no such mark, and there the one of its whole source stands in. Null: no app.
+ */
+export function installedAppDrawing(): string | null {
+    const manifest = installedManifest();
+    const mark = manifest?.drawingHash ?? manifest?.sourceHash;
+    return manifest ? (typeof mark === "string" ? mark : "unknown") : null;
+}
+
+/** An installed build whose manifest cannot be read is treated as one that says nothing. Null: nothing is installed. */
+function installedManifest(): Record<string, unknown> | null {
     const path = join(genesisAppInstallDir(), "manifest.json");
 
     if (!existsSync(path)) {
-        return undefined;
+        return null;
     }
 
     try {
         const manifest: unknown = SafeJSON.parse(readFileSync(path, "utf8"), { strict: true });
-        const accepts =
-            typeof manifest === "object" && manifest !== null && "accepts" in manifest ? manifest.accepts : undefined;
-        return Array.isArray(accepts) && accepts.includes(capability);
+        return isObject(manifest) ? manifest : {};
     } catch (error) {
-        // An installed build whose manifest cannot be read is treated as one that predates the capability.
-        logger.warn({ error, path, capability }, "genesis-app: the installed app's manifest could not be read");
-        return false;
+        logger.warn({ error, path }, "genesis-app: the installed app's manifest could not be read");
+        return {};
     }
 }
 

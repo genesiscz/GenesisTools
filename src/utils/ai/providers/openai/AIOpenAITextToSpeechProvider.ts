@@ -4,7 +4,7 @@ import type { AIProviderType } from "@genesiscz/utils/config/ai.types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { providerApiKey } from "../resolve";
-import { shouldRetrySynthesize } from "../synthesize-retry";
+import { shouldRetrySynthesize, speechRefused } from "../synthesize-retry";
 
 const BASE_URL = "https://api.openai.com/v1";
 const MAX_INPUT_CHARS = 4096;
@@ -54,6 +54,8 @@ function readApiKey(): Promise<string> {
 export interface AIOpenAITextToSpeechProviderOptions {
     /** A key the caller already resolved for one account; skips the provider ladder. */
     apiKey?: string;
+    /** Used when a call names no model. */
+    modelId?: string;
 }
 
 function resolveModel(modelOpt?: string): string {
@@ -63,9 +65,11 @@ function resolveModel(modelOpt?: string): string {
 export class AIOpenAITextToSpeechProvider implements AITextToSpeechProvider {
     readonly type: AIProviderType = "openai";
     private readonly apiKey?: string;
+    private readonly modelId?: string;
 
     constructor(options?: AIOpenAITextToSpeechProviderOptions) {
         this.apiKey = options?.apiKey?.trim() || undefined;
+        this.modelId = options?.modelId;
     }
 
     private readApiKey(): Promise<string> {
@@ -94,7 +98,7 @@ export class AIOpenAITextToSpeechProvider implements AITextToSpeechProvider {
         }
 
         return retry(() => this.synthesizeOnce(text, options), {
-            maxAttempts: 3,
+            maxAttempts: options?.tries ?? 3,
             getDelay: SYNTHESIZE_RETRY_DELAY,
             shouldRetry: shouldRetrySynthesize,
         });
@@ -104,7 +108,7 @@ export class AIOpenAITextToSpeechProvider implements AITextToSpeechProvider {
         const apiKey = await this.readApiKey();
         const format = options?.format ?? "mp3";
         const body = {
-            model: resolveModel(options?.model),
+            model: resolveModel(options?.model ?? this.modelId),
             input: text,
             voice: options?.voice ?? "alloy",
             response_format: format,
@@ -121,7 +125,10 @@ export class AIOpenAITextToSpeechProvider implements AITextToSpeechProvider {
 
         if (!response.ok) {
             const errBody = await response.text().catch(() => "");
-            throw new Error(`OpenAI TTS failed: ${response.status} ${response.statusText} — ${errBody.slice(0, 500)}`);
+            throw speechRefused(
+                `OpenAI TTS failed: ${response.status} ${response.statusText} — ${errBody.slice(0, 500)}`,
+                response
+            );
         }
 
         const arrayBuffer = await response.arrayBuffer();
@@ -142,7 +149,7 @@ export class AIOpenAITextToSpeechProvider implements AITextToSpeechProvider {
 
         const format = options?.format ?? "mp3";
         const body = {
-            model: resolveModel(options?.model),
+            model: resolveModel(options?.model ?? this.modelId),
             input: text,
             voice: options?.voice ?? "alloy",
             response_format: format,
@@ -198,7 +205,7 @@ export class AIOpenAITextToSpeechProvider implements AITextToSpeechProvider {
     }
 
     async listVoices(options?: { model?: string }): Promise<TTSVoice[]> {
-        const model = options?.model ?? "tts-1";
+        const model = resolveModel(options?.model ?? this.modelId);
         return LEGACY_TTS_MODELS.has(model) ? DEFAULT_VOICES_TTS_1 : GPT_4O_VOICES;
     }
 }

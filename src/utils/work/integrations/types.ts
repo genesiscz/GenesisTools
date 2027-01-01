@@ -8,10 +8,14 @@ import type { Connector } from "../connectors/types";
 import type { Origin, OriginGlyph } from "../model/origin";
 import type { IntakeEntry, IntakeItemType } from "../store/decide";
 import type { TriggerKind } from "../triggers/types";
+import type { JudgeLines, JudgeStopped } from "./judge";
 import type { IntegrationConfig } from "./shapes";
 
-/** personal: read only where the owner named the scope, and no line of it can reach a model. */
+/** personal: read only where the owner named the scope, no quote of it stands in an item, and its text is opened only for a reader. */
 export type PrivacyKind = "work" | "personal";
+
+/** What became of an item: it waits in triage, he took it, he finished it, or he threw it away. */
+export type Outcome = "waits" | "open" | "done" | "dropped";
 
 /** "No grant" is never "nothing new": a source that cannot read says why, and how a person fixes it. */
 export interface Blocked {
@@ -29,6 +33,15 @@ export interface ReadContext<S, C> {
     from: Date;
     /** The scopes that the owner named. A source opens the content of a thing only when its scope is one of them. */
     named: ReadonlySet<string>;
+    /**
+     * For a source whose names are no identities (a chat): the id that each named scope had when the owner named it, by
+     * name (`idsOf`). Empty for a source that names its places by a path.
+     */
+    bound: ReadonlyMap<string, string>;
+    /** not-asked: one would read, but this run only looks. A personal source opens the text of a thing for "reads" alone. */
+    model: "reads" | "not-asked" | "none";
+    /** What became of the items of earlier things, by the thing's own id: the newest `OUTCOMES_KEPT` of them. */
+    outcomes: ReadonlyMap<string, Outcome>;
     /**
      * A look: a dry run, or a run while nobody named a scope. It reads the list of everything, so the owner can pick
      * names from it. A real run limits its query to the scopes that he named.
@@ -59,9 +72,13 @@ export interface ReadPage<C, Raw> {
     things: readonly Thing<C, Raw>[];
     /** The ids of the things that are there and do not parse. They are counted, and each comes again when it changes. */
     unreadable: readonly string[];
+    /** What its own rules left out, by reason: "promotion": 12. */
+    skipped?: Counts;
     /** After everything the source looked at, also what it left out. null when there was nothing. */
     end: C | null;
     more: boolean;
+    /** The named scopes whose place is not there any more. */
+    gone?: readonly string[];
 }
 export type ReadResult<C, Raw> = ReadPage<C, Raw> | Blocked;
 
@@ -96,23 +113,58 @@ export type WithheldReason =
     | "owner-not-known"
     | "no-summary"
     | "no-copy"
-    | "reviewed-already";
+    | "reviewed-already"
+    | "dropped-before"
+    | "no-reader";
 
-export type Finding<W extends string, P extends PrivacyKind> =
-    /** This is an item: the source says so itself. */
-    | (Fact & {
-          kind: "item";
-          title: string;
-          type: IntakeItemType;
-          due?: string;
-          /** Someone else owes it: the item waits for them. */
-          waitsFor?: string;
-          watch?: Watch<W>;
-      })
+/** This is an item: the source says so itself. */
+export interface Sure<W extends string> extends Fact {
+    kind: "item";
+    title: string;
+    /** What a model may read to say how urgent it is and by which day. It never decides whether this is an item. */
+    text?: string;
+    type: IntakeItemType;
+    due?: string;
+    /** Someone else owes it: the item waits for them. */
+    waitsFor?: string;
+    watch?: Watch<W>;
+}
+
+/** Words of a person or a tool. The model says whether they are a task of the owner, and gives the title and the day. */
+export interface Maybe<W extends string> extends Fact {
+    kind: "maybe";
+    /** Who says it to whom, and the words. */
+    text: string;
+    /** What stood before and after it, when the page does not hold it. */
+    before?: string;
+    after?: string;
+    /** The title when the reader writes none (Jev). Absent: the words themselves. */
+    title?: string;
+    /** No quote of it may stand in the item, so `title` also stands for a title of the reader that repeats its words. */
+    unquoted?: true;
+    /** Armed when the model says that it is a task. An answer that is all it needs ends it; else the event only tells. */
+    watch?: Watch<W>;
+    /**
+     * The owner wrote these words himself, so a model can say that he waits for somebody else. The item is then this one:
+     * under its own id, so one wait can hold several lines, and with the watch as it stands.
+     */
+    waiting?: { who: string; id: string; watch?: Watch<W> };
+    /** Why it is left out while no model reads. */
+    otherwise?: WithheldReason;
+}
+
+export type Finding<W extends string> =
+    | Sure<W>
+    /** Only a model can tell (`judge.ts`). */
+    | Maybe<W>
     /** It is not filed, and why. The thing comes again when it changes. */
-    | { kind: "withheld"; id: string; why: WithheldReason }
-    /** Only a judge can tell. No judge is built yet, so it is counted as "no-judge". A personal source has no such finding. */
-    | ([P] extends ["work"] ? Fact & { kind: "maybe"; text: string; before?: string } : never);
+    | { kind: "withheld"; id: string; why: WithheldReason };
+
+export interface NamesAsk {
+    names: ReadonlySet<string>;
+    /** As in `ReadContext`. */
+    bound: ReadonlyMap<string, string>;
+}
 
 export interface ReadsSpec<S, C, Raw, W extends string, P extends PrivacyKind> {
     everyMinutes: number;
@@ -121,8 +173,27 @@ export interface ReadsSpec<S, C, Raw, W extends string, P extends PrivacyKind> {
     /** The cursor comes back from disk as unknown, and this schema parses it. */
     cursor: z.ZodType<C>;
     read(ctx: ReadContext<S, C>): Promise<ReadResult<C, Raw>>;
+    /**
+     * Only for a source whose names can move to another place (a chat): the ids behind these names now, under the names
+     * that a look shows. It is asked when the owner names a scope, and a name without an id is not read. A name that no
+     * place has is left out. No content is opened.
+     */
+    idsOf?(ask: NamesAsk): Promise<ReadonlyMap<string, string> | Blocked>;
     /** Pure rules over one thing. No model, no store, no clock. */
-    find(raw: Raw, settings: S): readonly Finding<W, P>[];
+    find(raw: Raw, settings: S): readonly Finding<W>[];
+    /** Brings the copy on this Mac up to date before a real run. A dry run never calls it. */
+    refresh?(signal: AbortSignal, settings: S): Promise<void>;
+    /** What a model does for it. The owner chooses which one, the same way for every integration (`ai` of its section). */
+    ai?: ReaderWork;
+}
+
+export interface ReaderWork {
+    /** While the owner chose nothing. account: a window asks for his yes before the first call. */
+    by: "off" | "account";
+    /** For the owner: "finds your tasks in the chats that you named". */
+    does: string;
+    /** For the model: when a row is a task of the owner. */
+    task: string;
 }
 
 declare const APPROVED: unique symbol;
@@ -158,6 +229,8 @@ export interface IntegrationSpec<Id extends string, S, C, Raw, W extends string,
     settings: z.ZodType<S>;
     privacy: P;
     reads?: ReadsSpec<NoInfer<S>, C, Raw, NoInfer<W>, NoInfer<P>>;
+    /** What it keeps beside its settings when the owner changes them, for example the day when he turned one on. */
+    stamp?(settings: Readonly<Record<string, unknown>>, today: string): Record<string, unknown>;
     /** What shows that an item is done: trigger kinds (rows of src/work/triggers), by the name a finding uses. */
     evidence?: Readonly<Record<W, TriggerKind>>;
     /** The two-way half. Nothing reads it from here yet; the connectors have a table of their own. */
@@ -175,6 +248,10 @@ export interface Page {
     /** null: nothing was read, so the cursor stays. */
     cursor: unknown;
     more: boolean;
+    /** The model did not answer: the cursor stands before the first line that it did not read. */
+    stopped: JudgeStopped | null;
+    /** What the model said to this page: "unreadable" while a line waits for an answer that reads, null for no answer. */
+    answer: "read" | "unreadable" | null;
 }
 
 /** What one run has seen, over all its pages: each thing, and each reason for a fact, counts once. */
@@ -195,6 +272,13 @@ export interface PageInput {
     looking: boolean;
     signal: AbortSignal;
     tally: RunTally;
+    outcomes: ReadonlyMap<string, Outcome>;
+    /** As `ReadContext` has it; absent for none. */
+    bound?: ReadonlyMap<string, string>;
+    /** Absent: no model reads this integration. not-asked: one would, but a look spends nothing, so its lines are counted. */
+    judge?: JudgeLines | "not-asked";
+    /** These lines got no readable answer in several runs, so this run counts them and goes on. */
+    giveUp?: boolean;
 }
 
 /** What the engine, the doors and the derived tables see: no type parameter of a source. */
@@ -204,6 +288,8 @@ export interface Integration<Id extends string = string> {
     readonly privacy: PrivacyKind;
     /** The problem of these settings in words, or null. */
     settingsProblem(settings: unknown): string | null;
+    /** The settings as they are written after a change. */
+    stamp(settings: Readonly<Record<string, unknown>>, today: string): Record<string, unknown>;
     readonly evidence: Readonly<Record<string, TriggerKind>>;
     readonly connector: Connector<unknown> | null;
     readonly actions: Readonly<Record<string, AnyOutsideAction>>;
@@ -211,6 +297,11 @@ export interface Integration<Id extends string = string> {
         everyMinutes: number;
         /** Nothing is read until the owner named a scope. */
         needsScope: boolean;
+        refresh: ((signal: AbortSignal, settings: unknown) => Promise<void>) | null;
+        /** null: its names are paths, so each one stays with its place. */
+        idsOf: ((ask: NamesAsk) => Promise<ReadonlyMap<string, string> | Blocked>) | null;
+        /** null: it has no work for a model. */
+        ai: ReaderWork | null;
         page(input: PageInput, isLocal: (project: string) => boolean): Promise<Page | Blocked>;
     } | null;
 }

@@ -2,22 +2,17 @@ import { loadavg } from "node:os";
 import { logger } from "@genesiscz/utils/logger";
 import { LockTimeoutError, withQueuedFileLock } from "@genesiscz/utils/storage/file-lock";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
-import type { OcrOptions } from "./ocr";
+import { type OcrOptions, timedOut } from "./ocr";
 import { type FrameBoxes, recognizeTextBoxes } from "./ocr-boxes";
 
 const { log } = logger.scoped("ocr-queue");
 
-/** A Vision read gets this long first (darwinkit's own deadline). */
-export const OCR_FIRST_TIMEOUT_MS = 60_000;
-/** A read that timed out is tried once more with this long. */
+/** A Vision read gets this long first. One read takes about half a second, and a helper that hangs never answers. */
+export const OCR_FIRST_TIMEOUT_MS = 20_000;
+/** A read that timed out is tried once more with this long, by a new helper (ocr.ts). */
 export const OCR_RETRY_TIMEOUT_MS = 180_000;
 /** How long a read waits for its turn behind the other scans on this Mac. */
 export const OCR_QUEUE_WAIT_MS = 30 * 60_000;
-
-/** darwinkit's refusal of a request that ran past its deadline ("Request vision.ocr timed out after 60000ms"). */
-function timedOut(error: unknown): boolean {
-    return error instanceof Error && /timed out after/i.test(error.message);
-}
 
 /**
  * Vision OCR of one frame, one read at a time on this Mac: every process that scans a movie (three editors at once, a

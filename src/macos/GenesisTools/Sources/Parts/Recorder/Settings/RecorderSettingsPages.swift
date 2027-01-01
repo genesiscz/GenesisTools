@@ -309,6 +309,7 @@ private struct RecorderEditorSettings: View {
 
     var body: some View {
         VStack(spacing: 18) {
+            lookCard
             timelineCard
             outsideEditsCard
             tabsCard
@@ -316,6 +317,15 @@ private struct RecorderEditorSettings: View {
             Text("The editor's View menu and its tabs change the same settings. An open editor follows a change at once.")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var lookCard: some View {
+        NativeSettingsCard("Look", subtitle: "A change applies the next time the recorder starts. The keys, the menus and the exported movies are the same in both.") {
+            NativeSettingsSegmented(
+                "Editor", detail: "Classic is the dark editor of before.", identifier: "recorder.settings.look",
+                options: EditorLook.allCases.map { NativeSettingsOption($0, $0.title, detail: $0.detail) },
+                selection: model.choice(EditorLook.key, EditorLook.cutout), minSegmentWidth: 80)
         }
     }
 
@@ -331,6 +341,10 @@ private struct RecorderEditorSettings: View {
             Divider()
             NativeSettingsToggle("Single-key shortcuts", detail: "S, Z, T, A, B, C, I, O, J, K, L and Space without ⌘. Off: only the ⌘ keys work.",
                                  identifier: "recorder.settings.singleKeys", isOn: model.bool(EditorMenuTarget.singleKeysKey, true))
+            Divider()
+            NativeSettingsToggle("Click on the preview selects",
+                                 detail: "A click on a text, picture or shape of the paused movie chooses it. Off: a click on the preview only plays or pauses.",
+                                 identifier: "recorder.settings.previewClickSelects", isOn: model.bool(PreviewView.clickSelectsKey, true))
             Divider()
             NativeSettingsToggle("Ask what to do with a dragged range",
                                  detail: "A drag on the frames lane opens a popover (cut, speed, zoom, hide, text, export). Off: the drag marks the export part.",
@@ -372,11 +386,10 @@ private struct RecorderEditorSettings: View {
 
     private var tabsCard: some View {
         NativeSettingsCard("Clip, captions and export", subtitle: "Choices the editor's tabs keep for the next time.") {
-            NativeSettingsSegmented(
-                "Still parts longer than", detail: "The Clip tab's Cut Still Parts takes stretches where nothing moves and nothing is heard for this long.",
-                identifier: "recorder.settings.idleMin",
-                options: [NativeSettingsOption(1.0, "1 s"), NativeSettingsOption(2.0, "2 s"), NativeSettingsOption(5.0, "5 s")],
-                selection: model.double(EditorModel.idleMinKey, 2), minSegmentWidth: 48)
+            NativeSettingsRow("Still parts longer than",
+                              detail: "The Clip tab's Cut Still Parts takes stretches where nothing moves and nothing is heard for this long.") {
+                IdleSecondsField(seconds: model.double(EditorModel.idleMinKey, 2), identifier: "recorder.settings.idleMin")
+            }
             Divider()
             NativeSettingsSegmented(
                 "Then", detail: "Cut them, or play them that much faster so the viewer sees time pass.",
@@ -390,6 +403,9 @@ private struct RecorderEditorSettings: View {
                 identifier: "recorder.settings.fillerLevel",
                 options: FillerLevel.allCases.map { NativeSettingsOption($0, $0.title) },
                 selection: model.choice(EditorModel.fillerLevelKey, FillerLevel.sounds), minSegmentWidth: 72)
+            Divider()
+            NativeSettingsToggle("Join narrow captions on the timeline", detail: "Captions too short to read stand as one block with their words; a click still chooses one. New timeline only.",
+                                 identifier: "recorder.settings.joinCaptions", isOn: model.bool(CaptionBlocks.joinKey, true))
             Divider()
             NativeSettingsToggle("Show the export in Finder", detail: "Finder comes to the front with the new file selected.",
                                  identifier: "recorder.settings.revealAfterExport", isOn: model.bool(EditorModel.revealAfterExportKey, true))

@@ -1,4 +1,5 @@
 import Foundation
+import GenesisKitEditing
 
 /// One edit of one recording: what to keep (clips), where to zoom, the audio and the export settings. It is saved as
 /// `edit.json` beside the recording (or beside a plain movie as `<name>.edit.json`), and the TypeScript side reads and
@@ -40,6 +41,8 @@ struct EditProject: Codable, Equatable {
     var camera: Camera?
     /// Bottom-to-top picture layers. Without a stack the recorded camera keeps its original place.
     var layers: LayerStack?
+    /// The matte of the person, a JSON beside the movie (Render/MatteLayers.swift); nil is none.
+    var matte: String?
     /// Moments marked while editing (the range popover's Add Marker), in source order; nil is none. The recording's
     /// own markers stay in recording.json. Written by the `marker` op (src/utils/recording-editor/project.ts).
     var markers: [Marker]?
@@ -49,6 +52,8 @@ struct EditProject: Codable, Equatable {
     var lens: Lens?
     /// Round 4 fx-render: the 3D tilt of the framed picture; nil is flat.
     var tilt: Tilt?
+    /// Colour (Render/Grade.swift); nil is as recorded.
+    var grade: Grade?
     // fx B (round 4): private data, smooth cursor, typing and waiting speed-ups (private-data.ts, cursor-smooth.ts and
     // waits.ts in src/utils/recording-editor). Optional, so an older file decodes; nil is off.
     /// The private hits a `hidePrivate` op already hid.
@@ -61,8 +66,10 @@ struct EditProject: Codable, Equatable {
     var revision = 0
     var updatedBy: String?
     // R4 6 animated captions
-    /// How the captions animate (karaoke colours each word as it is said); nil shows each line at once.
-    var captionsStyle: CaptionsStyle?
+    /// The looks that the texts and the captions of this edit use, by id (TextLook.swift).
+    var looks: [String: TextLook]?
+    /// The look of the captions; nil shows each line at once on a dark plate.
+    var captionsLook: String?
     // R4 10 progress bar and chapter strip
     /// A bar along the bottom showing the share played, divided at the markers; nil is none.
     var progress: ProgressBar?
@@ -122,7 +129,7 @@ struct EditProject: Codable, Equatable {
         case line, karaoke
     }
 
-    struct CaptionsStyle: Codable, Equatable {
+    struct CaptionsStyle: Equatable {
         var kind: CaptionKind = .karaoke
         /// #RRGGBB of the words said so far.
         var color = "#FFD60A"
@@ -161,7 +168,7 @@ struct EditProject: Codable, Equatable {
         var id: String
         var fromUs: Int64
         var toUs: Int64
-        /// 0.25 to 16; 2 plays the clip in half its time.
+        /// 0.02 to 16; 2 plays the clip in half its time.
         var speed: Double = 1
 
         var sourceDurationUs: Int64 { max(0, toUs - fromUs) }
@@ -198,6 +205,8 @@ struct EditProject: Codable, Equatable {
         var target: ZoomTarget?
         /// "auto" when autoZoom made it (a later autoZoom replaces only those); nil is the user's own zoom.
         var origin: String?
+        /// How close and where over time, inside its ways in and out; it wins over the scale and the focus.
+        var track: [ZoomKey]?
     }
 
     // R5 4 canvas zoom
@@ -423,12 +432,14 @@ struct EditProject: Codable, Equatable {
     }
 
     /// fx B (round 4): one keyframe of a tracked hidden part, at SOURCE microseconds.
-    struct TrackKey: Codable, Equatable {
+    struct TrackKey: Codable, Equatable, MotionTimed {
         var atUs: Int64
         var x: Double
         var y: Double
         var width: Double
         var height: Double
+        /// It follows what was measured, evenly from place to place; an edit file has no word for it here.
+        var ease: MotionEase? { nil }
     }
 
     /// The fixed words of a transcript line by its start in source milliseconds; an empty text hides the line.
@@ -469,7 +480,41 @@ struct EditProject: Codable, Equatable {
         // R5 10 multi-line texts
         /// Where its lines wrap and how they align; nil is 0.8 of the canvas, centred. "\n" in `text` starts a line.
         var block: TextBlock?
+        /// `.person`: the person of the movie stands in front of it, and it is under the captions. Nil: over everything.
+        var behind: TextDepth?
+        /// A look of `looks`. It replaces `style`.
+        var look: String?
+        /// #RRGGBB of its letters, in place of the look's.
+        var color: String?
+        var accent: TextAccent?
+        /// When each word is said; another count than the text has words is read as no times at all.
+        var words: [TextWord]?
+        var voice: TextVoice?
+        var speaker: Int?
+        /// How strongly all of it is seen, over what its look says; nil is fully.
+        var opacity: Double?
+        /// Degrees, clockwise, over the turn of its look; nil is none.
+        var turn: Double?
+        /// Its centre over time; it wins over x and y, and over the size, the opacity and the turn where its keys say them.
+        var track: [TextKey]?
+
+        /// Its largest size, a share of the canvas's short side.
+        var sizeMax: Double { TextSize.most(text, behindPerson: behind == .person) }
+
+        /// Other words, and no larger than those may be.
+        mutating func say(_ words: String) {
+            text = words
+            size = min(size, sizeMax)
+        }
     }
+
+    enum TextDepth: String, Codable { case person }
+
+    /// The slowest and the fastest a clip plays (CLIP_SPEED in plan.ts). At the slow end one frame is a freeze.
+    static let clipSpeed = 0.02...16.0
+    /// Slower than this the movie has no sound: AVFoundation stretches sound to a thirty-second of its speed at most,
+    /// and a stretched instant is only a hum.
+    static let slowestSound = 0.25
 
     // R5 10 multi-line texts
     enum TextAlign: String, Codable, CaseIterable {
@@ -508,6 +553,8 @@ struct EditProject: Codable, Equatable {
         var appear: ShapeAppear?
         /// The effect lane it sits on (EffectLanes.swift); nil is the first lane that holds its kind.
         var lane: String?
+        /// Where the thing that it marks is over time, in time order (MotionKeys).
+        var track: [TrackKey]?
     }
 
     struct Keys: Codable, Equatable {
@@ -534,7 +581,8 @@ struct EditProject: Codable, Equatable {
     }
 
     /// The shape of the exported picture around the movie. The canvas's short side is the movie's height, so a
-    /// 1080p export is 1920 × 1080 at 16:9, 1080 × 1080 at 1:1 and 1080 × 1920 at 9:16.
+    /// 1080p export is 1920 × 1080 at 16:9, 1080 × 1080 at 1:1 and 1080 × 1920 at 9:16. An upright movie at 9:16 keeps
+    /// its own pixels (EditRenderer.canvasSide).
     enum CanvasAspect: String, Codable, CaseIterable {
         case source
         case wide = "16:9"
@@ -591,6 +639,17 @@ struct EditProject: Codable, Equatable {
         // R7 9 phone layouts: the part of a grown picture that stays in view.
         /// 0...1 of the picture from its top left; nil is its centre.
         var focus: FocusPoint?
+        /// The part in view over time, in time order; it wins over `focus` and over the cursor a cover crop follows.
+        var focusTrack: [FocusKey]?
+    }
+
+
+    struct FocusKey: Codable, Equatable, MotionTimed {
+        var atUs: Int64
+        var x: Double
+        var y: Double
+        /// How the view reaches this point; nil is `.smooth`.
+        var ease: MotionEase?
     }
 
     // R7 9 phone layouts
@@ -650,16 +709,110 @@ struct EditProject: Codable, Equatable {
         case none, crossfade, zoom, blur
     }
 
-    /// One join's transition: `ms` is its whole length, centred on the join.
+    /// One join's transition: `look` names a look of `Transitions.looks`, `ms` is its whole length, centred on the join.
+    /// `kind` is the older name of the first four looks; `look` wins over it.
     struct Transition: Codable, Equatable {
-        var kind: TransitionKind = .none
+        var kind: TransitionKind?
+        var look: String?
         var ms = 300
+
+        static let cut = "cut"
+        static func lookID(of kind: TransitionKind) -> String { kind == .none ? cut : kind.rawValue }
+
+        var lookID: String { look ?? Self.lookID(of: kind ?? .none) }
+
+        /// The Style tab's segment for this join; nil when it plays a look that has none.
+        var kindShown: TransitionKind? { lookID == Self.cut ? TransitionKind.none : TransitionKind(rawValue: lookID) }
     }
 
-    /// Every join takes `default` unless `joins` has its own, keyed by the id of the clip that starts there.
+    /// Every join takes `default` unless `joins` has its own, keyed by the id of the clip that starts there. `looks`
+    /// are the edit's copies of what its joins play (src/utils/recording-editor/transitions/).
     struct Transitions: Codable, Equatable {
         var `default` = Transition()
         var joins: [String: Transition]?
+        var looks: [String: TransitionShape]?
+
+        func shape(of transition: Transition) -> TransitionShape? {
+            looks?[transition.lookID] ?? TransitionShape.legacy[transition.lookID]
+        }
+
+        /// The default plays `kind` from now on, with its copy of that look.
+        mutating func choose(_ kind: TransitionKind) {
+            `default`.kind = kind
+            `default`.look = Transition.lookID(of: kind)
+            if let shape = TransitionShape.legacy[`default`.lookID], looks?[`default`.lookID] == nil {
+                looks = (looks ?? [:]).merging([`default`.lookID: shape]) { kept, _ in kept }
+            }
+        }
+    }
+
+    /// One side of a transition, each value over its length (`[from, to]`, or `[from, mid, to]` with a bell through
+    /// `mid`): `transitionSideSchema` in transitions/types.ts.
+    struct TransitionSide: Codable, Equatable {
+        var opacity: [Double]?
+        var scale: [Double]?
+        var blur: [Double]?
+        var shiftX: [Double]?
+        var shiftY: [Double]?
+        var turn: [Double]?
+        var wipe: Wipe?
+
+        struct Wipe: Codable, Equatable {
+            var edge: String
+            var soft: Double
+        }
+    }
+
+    /// A transition's numbers (`TransitionLook` in transitions/types.ts). The renderer knows no look by name.
+    struct TransitionShape: Codable, Equatable {
+        var title: String?
+        var ms: Int
+        var ease = "smooth"
+        var out = TransitionSide()
+        var `in` = TransitionSide()
+        var through: Through?
+        var from: Origin?
+
+        struct Through: Codable, Equatable {
+            var color: String
+            var holdMs: Int
+        }
+
+        struct Origin: Codable, Equatable {
+            var style: String
+            var revision: Int
+        }
+
+        init(title: String? = nil, ms: Int, ease: String = "smooth", out: TransitionSide = TransitionSide(),
+             in coming: TransitionSide = TransitionSide(), through: Through? = nil, from: Origin? = nil) {
+            self.title = title
+            self.ms = ms
+            self.ease = ease
+            self.out = out
+            self.`in` = coming
+            self.through = through
+            self.from = from
+        }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            title = try values.decodeIfPresent(String.self, forKey: .title)
+            ms = try values.decode(Int.self, forKey: .ms)
+            ease = try values.decodeIfPresent(String.self, forKey: .ease) ?? "smooth"
+            out = try values.decodeIfPresent(TransitionSide.self, forKey: .out) ?? TransitionSide()
+            `in` = try values.decodeIfPresent(TransitionSide.self, forKey: .`in`) ?? TransitionSide()
+            through = try values.decodeIfPresent(Through.self, forKey: .through)
+            from = try values.decodeIfPresent(Origin.self, forKey: .from)
+        }
+
+        /// The three looks an edit could name by `kind` before transitions were data, for loading such an edit and for
+        /// the Style tab: the rows crossfade, zoom and blur of transitions/ (RecorderFxTests holds them equal).
+        static let legacy: [String: TransitionShape] = [
+            "crossfade": TransitionShape(ms: 300, in: TransitionSide(opacity: [0, 1])),
+            "zoom": TransitionShape(ms: 300, out: TransitionSide(scale: [1, 1.6]), in: TransitionSide(opacity: [0, 1], scale: [1.4, 1])),
+            "blur": TransitionShape(ms: 300, out: TransitionSide(blur: [0, 0.018, 0]),
+                                    in: TransitionSide(blur: [0, 0.018, 0], wipe: .init(edge: "left", soft: 0.2))),
+        ]
     }
 
     /// A round loupe from `startUs` to `endUs` of the source: it follows the cursor, or stays at x/y (0...1 of the
@@ -750,7 +903,7 @@ extension EditProject {
     static func migrate(_ root: [String: Any]) throws -> [String: Any] {
         let version = root["version"] as? Int ?? 1
         guard version <= currentVersion else { throw ProjectError.newerVersion(version) }
-        return root
+        return try migrateTransitionKinds(migrateCaptionsStyle(root))
     }
 
     func encoded() throws -> Data {
@@ -768,8 +921,8 @@ extension EditProject {
         }
         guard source.durationUs >= 0 else { throw ProjectError.badValue("source.durationUs is \(source.durationUs); it must be 0 or more") }
         for (index, clip) in clips.enumerated() {
-            guard clip.speed.isFinite, (0.25...16).contains(clip.speed) else {
-                throw ProjectError.badValue("clip \(index + 1) (\(clip.id)) has speed \(clip.speed); it must be 0.25 to 16")
+            guard clip.speed.isFinite, Self.clipSpeed.contains(clip.speed) else {
+                throw ProjectError.badValue("clip \(index + 1) (\(clip.id)) has speed \(clip.speed); it must be 0.02 to 16")
             }
             guard clip.fromUs >= 0, clip.toUs >= 0 else {
                 throw ProjectError.badValue("clip \(index + 1) (\(clip.id)) runs from \(clip.fromUs) to \(clip.toUs) µs; times must be 0 or more")

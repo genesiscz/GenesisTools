@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
 import { type BoundedCommandResult, boundedCommand } from "./bounded-command";
 import { CHILD_DEADLINE_EXIT, childDeadlineTermination } from "./child-deadline";
+import { noteChild, withChildren } from "./child-scope";
 
 let dir: string | undefined;
 let survivor: number | undefined;
@@ -129,6 +130,37 @@ test("a streaming callback failure terminates the command instead of escaping it
     });
     expect(result.error?.message).toBe("fixture output failure");
     expect(result.stdout).toContain("ready");
+});
+
+test("a start listener that throws ends the child before the caller hears of it", async () => {
+    let pid = 0;
+    const result = await withChildren(
+        (started) => {
+            pid = started;
+            throw new Error("fixture start failure");
+        },
+        () => boundedCommand({ command: ["/bin/sleep", "5"], timeoutMs: 4000 })
+    );
+    survivor = pid;
+
+    expect(result.error?.message).toBe("fixture start failure");
+    expect(result.signal).not.toBeNull();
+    expect(await stopsRunningWithin(pid, 2000)).toBe(true);
+});
+
+test("a program that nobody could write down does not go on alone, whoever started it", async () => {
+    const child = Bun.spawn(["/bin/sleep", "5"], { env: process.env });
+    survivor = child.pid;
+    const noted = withChildren(
+        () => {
+            throw new Error("fixture start failure");
+        },
+        async () => noteChild(child.pid)
+    );
+
+    await expect(noted).rejects.toThrow("fixture start failure");
+    await child.exited;
+    expect(child.signalCode).toBe("SIGKILL");
 });
 
 test("the child-deadline watchdog's kill statuses read as cut short; an ordinary exit does not", async () => {

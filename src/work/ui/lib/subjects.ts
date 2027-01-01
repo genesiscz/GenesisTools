@@ -96,6 +96,7 @@ const SHOWN: Record<WorkReadName, (params: Params) => Shown> = {
     openers: () => NOTHING,
     about: () => NOTHING,
     people: () => NOTHING,
+    readers: () => NOTHING,
     connectorCheck: () => NOTHING,
     uiGet: () => NOTHING,
     myGet: () => NOTHING,

@@ -82,6 +82,7 @@ struct SoundLanesView: View {
     @FocusState private var focus: String?
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.soundLanesView")
         let area: EditorRowFocus.Area = scale == nil ? .inspectorSound : .timelineSound
         LazyVStack(spacing: 0) {
             ForEach(model.soundRows) { row in
@@ -89,9 +90,13 @@ struct SoundLanesView: View {
                 let id = prefix + row.id
                 SoundLaneRow(id: id, row: row, scale: scale, drawnX: drawnX, clips: scale == nil ? [] : model.rowClips,
                              selected: focus == row.id, toggleMute: { model.toggleMute(row) },
-                             setVolume: { volume in model.edit([.audioLane(.init(id: row.id, volume: volume))]) })
+                             setVolume: { volume in model.edit([.audioLane(.init(id: row.id, volume: volume))]) },
+                             playOriginal: { model.edit([.audioLane(.init(id: row.id, name: "", file: ""))]) })
                 .equatable()
-                .simultaneousGesture(TapGesture().onEnded { focus = row.id })
+                .simultaneousGesture(TapGesture().onEnded {
+                    focus = row.id
+                    if scale != nil { model.selection = .sound(row.id) }
+                })
                 .focusable()
                 .focused($focus, equals: row.id)
                 .contextMenu {
@@ -144,6 +149,8 @@ private struct SoundLaneRow: View, Equatable {
     let selected: Bool
     let toggleMute: () -> Void
     let setVolume: (Double) -> Void
+    /// For a lane that plays another file instead of the movie's own track (the voice without its music).
+    let playOriginal: () -> Void
 
     // Closures belong to the stable lane ID in this editor.
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -152,26 +159,56 @@ private struct SoundLaneRow: View, Equatable {
     }
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.soundLaneRow")
+        if let scale, RecorderSkin.isCutout { lane(scale) } else { list }
+    }
+
+    private func mute(_ side: CGFloat) -> some View {
         let mute = row.lane.muted ? "Unmute \(row.name)" : "Mute \(row.name)"
-        HStack(spacing: 5) {
-            LiveButton(tooltip: "\(mute) (M)", pressable: true, action: toggleMute) {
-                Image(systemName: row.lane.muted ? "speaker.slash.fill" : "speaker.wave.2")
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
+        return LiveButton(tooltip: "\(mute) (M)", pressable: true, action: toggleMute) {
+            Image(systemName: row.lane.muted ? "speaker.slash.fill" : "speaker.wave.2")
+                .frame(width: side, height: side)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(mute)
+        .accessibilityIdentifier(id + ".mute")
+        .frameProbe(id + ".mute")
+    }
+
+    private func volume(_ height: CGFloat) -> some View {
+        MenuButton(items: volumeOptions) {
+            Text(verbatim: row.level).monospacedDigit().frame(minHeight: height)
+        }
+        .fixedSize()
+        .accessibilityLabel("\(row.name) volume")
+        .accessibilityValue(row.level)
+        .accessibilityIdentifier(id + ".volume")
+        .instantTooltip("Set \(row.name) volume")
+    }
+
+    /// The name and the speaker before the movie's start, and the sound as high as the lane.
+    private func lane(_ scale: TimelineScale) -> some View {
+        ZStack(alignment: .leading) {
+            LaneWaveform(row: row, placed: clips, scale: scale, drawnX: drawnX).padding(.vertical, 3)
+            HStack(spacing: 8) {
+                LaneName(word: row.name.replacingOccurrences(of: "Movie track", with: "Track"), height: TimelineView.sourceRowHeight, isStrong: selected) { mute(20).font(.system(size: 10.5)) }
+                volume(16).font(.system(size: 10.5)).padding(.horizontal, 6)
+                    .background(Capsule().fill(RecorderPalette.window.opacity(0.75)))
             }
-            .accessibilityLabel(mute)
-            .accessibilityIdentifier(id + ".mute")
-            .frameProbe(id + ".mute")
+            .staysAtTheLeft()
+        }
+        .frame(height: TimelineView.sourceRowHeight)
+        .background(selected ? RecorderSkin.current.mark.opacity(0.16) : Color.clear)
+        .contentShape(Rectangle())
+        .liveRow(selected: selected)
+    }
+
+    private var list: some View {
+        HStack(spacing: 5) {
+            mute(26)
             Text(verbatim: row.name).lineLimit(1)
             if scale == nil { Spacer(minLength: 2) }
-            MenuButton(items: volumeOptions) {
-                Text(verbatim: row.level).monospacedDigit().frame(minHeight: 24)
-            }
-            .fixedSize()
-            .accessibilityLabel("\(row.name) volume")
-            .accessibilityValue(row.level)
-            .accessibilityIdentifier(id + ".volume")
-            .instantTooltip("Set \(row.name) volume")
+            volume(24)
             if scale != nil { Spacer(minLength: 0) }
         }
         .font(.system(size: 11.5))
@@ -183,16 +220,18 @@ private struct SoundLaneRow: View, Equatable {
                 LaneWaveform(row: row, placed: clips, scale: scale, drawnX: drawnX).frame(height: 9)
             }
         }
-        .background(selected ? Color.accentColor.opacity(0.16) : Color.clear)
+        .background(selected ? RecorderSkin.current.mark.opacity(0.16) : Color.clear)
         .contentShape(Rectangle())
         .liveRow(selected: selected)
     }
 
     private func volumeOptions() -> [MenuButtonItem] {
-        Self.percentages.map { percent in
+        let volumes = Self.percentages.map { percent -> MenuButtonItem in
             let volume = Double(percent) / 100
             return .action("\(percent)%", checked: row.lane.volume == volume) { setVolume(volume) }
         }
+        guard row.lane.source == .movie, row.lane.file != nil else { return volumes }
+        return volumes + [.divider, .action("Play the movie's own sound", run: playOriginal)]
     }
 }
 
@@ -227,29 +266,18 @@ private struct LaneWaveform: View {
     let drawnX: ClosedRange<CGFloat>?
 
     var body: some View {
-        let ready = row.waveform.hasAudio
-        Canvas { context, size in
-            guard ready else { return }
-            var bars = Path(), silent = Path()
-            for clip in placed {
-                let width = scale.width(clip.clip.outputDurationUs)
-                let count = max(1, Int(width / 3))
-                // Only the bars near the scroll view: a zoomed long recording would build a path of every bar per row.
-                for i in TimelineScale.bars(x: scale.x(clip.outStartUs), width: width, count: count, in: drawnX) {
-                    let a = Double(i) / Double(count), b = Double(i + 1) / Double(count)
-                    func span(start: Int64, length: Int64) -> Range<Int64> {
-                        (start + Int64(Double(length) * a))..<(start + Int64(Double(length) * b))
-                    }
-                    let source = span(start: clip.clip.fromUs, length: clip.clip.sourceDurationUs)
-                    let peak = row.peak(source: source, output: span(start: clip.outStartUs, length: clip.clip.outputDurationUs))
-                    let height = CGFloat(peak) * size.height
-                    let bar = CGRect(x: scale.x(clip.outStartUs) + a * width, y: (size.height - height) / 2, width: 2, height: height)
-                    // A muted part draws dim, as the whole lane does when it is muted.
-                    if row.silent(source: source) { silent.addRect(bar) } else { bars.addRect(bar) }
-                }
+        let _ = RenderProbe.hit("recorder.laneWaveform")
+        let clips = row.waveform.hasAudio ? placed : []
+        WaveformBars(clips.map { .init(x: scale.x($0.outStartUs), width: scale.width($0.clip.outputDurationUs)) }, window: drawnX,
+                     color: RecorderSkin.current.colors.trackSound.opacity(row.lane.muted ? 0.25 : 0.8), mutedColor: RecorderSkin.current.colors.trackSound.opacity(0.25)) { index, from, to in
+            let clip = clips[index]
+            func span(start: Int64, length: Int64) -> Range<Int64> {
+                (start + Int64(Double(length) * from))..<(start + Int64(Double(length) * to))
             }
-            context.fill(bars, with: .color(.green.opacity(row.lane.muted ? 0.25 : 0.8)))
-            context.fill(silent, with: .color(.green.opacity(0.25)))
+            let source = span(start: clip.clip.fromUs, length: clip.clip.sourceDurationUs)
+            let peak = row.peak(source: source, output: span(start: clip.outStartUs, length: clip.clip.outputDurationUs))
+            // A muted part draws dim, as the whole lane does when it is muted.
+            return .init(CGFloat(peak), muted: row.silent(source: source))
         }
         .accessibilityHidden(true)
         .allowsHitTesting(false)

@@ -72,6 +72,7 @@ export const WORK_READ_NAMES = [
     "outside",
     "people",
     "projects",
+    "readers",
     "reminderDraft",
     "routines",
     "sessions",

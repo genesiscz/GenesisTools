@@ -206,6 +206,7 @@ enum EditDiff {
                 shown: { $0.show })
         setting(old.transitions, new.transitions, symbol: "rectangle.2.swap", name: "the transitions")
         setting(old.tilt, new.tilt, symbol: "rotate.3d", name: "the 3D tilt")
+        setting(old.grade, new.grade, symbol: "camera.filters", name: "the colour")
         setting(old.cards?.intro, new.cards?.intro, symbol: "rectangle.on.rectangle", name: "the intro card")
         setting(old.cards?.end, new.cards?.end, symbol: "rectangle.on.rectangle", name: "the end card")
         setting(old.progress, new.progress, symbol: "chart.bar.xaxis", name: "the progress bar", shown: { $0.show })
@@ -263,7 +264,7 @@ extension EditorModel {
     static let agentEditSecondsChoices: [Double] = [3, 6, 10, 20]
 
     static func agentEditSetting(_ key: String) -> Bool {
-        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+        UserDefaults.standard.flag(key, true)
     }
 
     static var agentEditSeconds: Double {
@@ -279,6 +280,7 @@ extension EditorModel {
     func announceExternal(old: EditProject, new: EditProject, action: String? = nil) -> Bool {
         guard let change = EditDiff.describe(old: old, new: new, by: new.updatedBy ?? "another process", at: Date(), action: action) else { return true }
         HubPerf.log("recorder.editor.external rev \(change.revision) by \(change.by): \(change.lines.map(\.text).joined(separator: "; "))")
+        if isQuiet { return true }
         if Self.agentEditSetting(Self.agentEditFlashKey) {
             for id in change.itemIDs { flashes[id, default: 0] += 1 }
             if change.touchesPicture || change.itemIDs.isEmpty { previewFlash += 1 }
@@ -326,6 +328,7 @@ struct ChangeBanners: View {
     }()
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.changeBanners")
         VStack(alignment: .trailing, spacing: 8) {
             ForEach(model.changes) { change in
                 banner(change)

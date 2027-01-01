@@ -1,9 +1,13 @@
+import { namingMatte, textSizeMax } from "./behind";
 import { cameraHiddenId } from "./camera";
 import { denoiseSchema } from "./denoise";
+import { laterKeys } from "./keys";
 import { textAnimateOf } from "./overlays";
-import { timeToUs } from "./plan";
+import { CLIP_SPEED, timeToUs } from "./plan";
 import type { CursorSample, EditOp, EditProject } from "./project";
-import { CANVAS_ZOOM_HOLDS_FOCUS, MINIMUM_CLIP_US, newId, placeZoom, TEXT_MAX_CHARS } from "./project";
+import { CANVAS_ZOOM_HOLDS_FOCUS, MINIMUM_CLIP_US, newId, placeZoom, TEXT_MAX_CHARS, zoomKeys } from "./project";
+import { splitAround } from "./split-text";
+import { movedText, relook } from "./text-look-ops";
 
 /**
  * The ops that change an item that exists (a zoom, hidden part, text, shape, clip or lane) by its id, as the editor
@@ -85,10 +89,13 @@ export function setZoom(project: EditProject, op: Op<"setZoom">): EditProject {
     // canvas zoom saved with follow before the rule renders at its focus, so a change to it stores that manual mode.
     const mode = canvas ? "manual" : (op.mode ?? (op.focus ? "manual" : zoom.mode));
     // A tuned auto zoom becomes the user's: dropping origin keeps it through a later autoZoom.
-    const { origin: _origin, ...own } = zoom;
+    // Another strength or aim without keys ends its movement, as a new place does for a layer and a text.
+    const { origin: _origin, track: old, ...own } = zoom;
+    const track = op.track ? zoomKeys(op.track) : op.scale === undefined && !op.focus ? old : undefined;
     const next = {
         ...own,
         mode,
+        ...(track && track.length > 0 ? { track } : {}),
         ...(op.scale === undefined ? {} : { scale: clamp(op.scale, 1, 4) }),
         ...(op.focus ? { focusX: clamp(op.focus.x, 0, 1), focusY: clamp(op.focus.y, 0, 1) } : {}),
         ...(op.easeInMs === undefined ? {} : { easeInMs: Math.round(clamp(op.easeInMs, 0, 5000)) }),
@@ -188,28 +195,92 @@ export function setText(project: EditProject, op: Op<"setText">): EditProject {
     }
 
     const block = op.block ? { ...item.block, ...op.block } : item.block;
+    const behind = op.behind === undefined ? item.behind : op.behind === "none" ? undefined : op.behind;
+    const { behind: _behind, ...old } = item;
     const next = {
-        ...item,
+        ...old,
         text,
         ...(op.x === undefined ? {} : { x: clamp(op.x, 0, 1) }),
         ...(op.y === undefined ? {} : { y: clamp(op.y, 0, 1) }),
-        ...(op.size === undefined ? {} : { size: clamp(op.size, 0.02, 0.15) }),
+        size: clamp(op.size ?? item.size, 0.02, textSizeMax({ text, behind })),
         ...(op.style ? { style: op.style } : {}),
         // R5 10 multi-line texts
         ...(block && Object.keys(block).length > 0 ? { block } : {}),
+        ...(behind ? { behind } : {}),
     };
 
     // R4 6 animated texts: "fade" with no length goes back to the default (no key).
     if (op.animate) {
         const animate = textAnimateOf(op.animate);
-        const { animate: _animate, ...rest } = next;
-        return {
-            ...project,
-            texts: list.map((note) => (note.id === op.id ? (animate ? { ...rest, animate } : rest) : note)),
-        };
+        delete next.animate;
+        Object.assign(next, animate ? { animate } : {});
     }
 
-    return { ...project, texts: list.map((note) => (note.id === op.id ? next : note)) };
+    // A text that is put somewhere by hand stays there.
+    if (op.track === undefined && (op.x !== undefined || op.y !== undefined)) {
+        delete next.track;
+    }
+
+    const looked = relook(project, { before: item, note: next, change: op });
+    return {
+        ...namingMatte(looked.project, behind),
+        texts: list.map((note) => (note.id === op.id ? looked.note : note)),
+    };
+}
+
+/** A text that a cut goes through ends where the cut begins, and the rest comes back after it (split-text.ts). */
+export function splitText(project: EditProject, op: Op<"splitText">): EditProject {
+    const list = project.texts ?? [];
+    const item = list.find((note) => note.id === op.id);
+
+    if (!item) {
+        throw missing(
+            "text",
+            op.id,
+            list.map((note) => note.id)
+        );
+    }
+
+    const pieces = splitAround(
+        {
+            from: item.startUs / 1e6,
+            to: item.endUs / 1e6,
+            text: item.text,
+            words: item.words?.map((word) => ({ from: word.fromUs / 1e6, to: word.toUs / 1e6 })),
+        },
+        { from: timeToUs(op.at) / 1e6, to: timeToUs(op.resume) / 1e6 }
+    );
+
+    if (!pieces) {
+        return project;
+    }
+
+    // Two things of one id are one thing to every later op, and the second one is overwritten.
+    const taken = [list, project.layers?.media ?? [], project.zooms].flat();
+
+    if (pieces.length > 1 && taken.some((thing) => thing.id === op.into)) {
+        throw new RangeError(`${op.into} is the id of something else; give the second piece an unused one`);
+    }
+
+    const made = pieces.map((piece, index) => {
+        const { words: _words, ...rest } = item;
+        return {
+            ...rest,
+            id: index === 0 ? item.id : (op.into ?? newId("t")),
+            startUs: Math.round(piece.from * 1e6),
+            endUs: Math.round(piece.to * 1e6),
+            text: piece.text,
+            ...(piece.words
+                ? {
+                      words: piece.words.map((word) => ({
+                          fromUs: Math.round(word.from * 1e6),
+                          toUs: Math.round(word.to * 1e6),
+                      })),
+                  }
+                : {}),
+        };
+    });
+    return { ...project, texts: list.flatMap((note) => (note.id === op.id ? made : [note])) };
 }
 
 export function setShape(project: EditProject, op: Op<"setShape">): EditProject {
@@ -224,7 +295,9 @@ export function setShape(project: EditProject, op: Op<"setShape">): EditProject 
         );
     }
 
-    const { appear: oldAppear, ...rest } = item;
+    const { appear: oldAppear, track, ...rest } = item;
+    // Placed by hand, it stops following what it marked.
+    const follows = track && !op.start && !op.end;
     const appear = op.appear === undefined ? oldAppear : op.appear === "draw" ? undefined : op.appear;
     const next = {
         ...rest,
@@ -234,6 +307,7 @@ export function setShape(project: EditProject, op: Op<"setShape">): EditProject 
         ...(op.color ? { color: op.color.toUpperCase() } : {}),
         ...(op.width === undefined ? {} : { width: clamp(op.width, 0.002, 0.03) }),
         ...(appear === undefined ? {} : { appear }),
+        ...(follows ? { track } : {}),
     };
     return { ...project, shapes: list.map((shape) => (shape.id === op.id ? next : shape)) };
 }
@@ -278,9 +352,20 @@ export function deleteClip(project: EditProject, id: string): EditProject {
     return { ...project, clips: project.clips.filter((_, at) => at !== index) };
 }
 
+/**
+ * Puts a clip at another place in the playing order; 0 is the first. The movie then plays out of its own order there, as
+ * a replay does. What stands in the source (zooms, texts, words) goes with it, and so does the clip's own transition.
+ */
+export function moveClip(project: EditProject, op: Op<"moveClip">): EditProject {
+    const index = clipIndex(project, op.clip);
+    const clips = project.clips.filter((_, at) => at !== index);
+    clips.splice(clamp(op.to, 0, clips.length), 0, project.clips[index]);
+    return { ...project, clips };
+}
+
 export function clipSpeed(project: EditProject, op: Op<"clipSpeed">): EditProject {
     const index = clipIndex(project, op.clip);
-    const speed = clamp(op.factor, 0.25, 16);
+    const speed = clamp(op.factor, CLIP_SPEED.min, CLIP_SPEED.max);
     return { ...project, clips: project.clips.map((clip, at) => (at === index ? { ...clip, speed } : clip)) };
 }
 
@@ -304,7 +389,10 @@ export function duplicateItem(project: EditProject, id: string): EditProject {
 
         // A copy is the user's own zoom, so a later autoZoom keeps it.
         const { origin: _origin, ...own } = zoom;
-        const zooms = [...project.zooms, { ...own, id: newId("z"), ...span }].sort((a, b) => a.startUs - b.startUs);
+        const track = own.track ? { track: laterKeys(own.track, span.startUs - zoom.startUs) } : {};
+        const zooms = [...project.zooms, { ...own, ...track, id: newId("z"), ...span }].sort(
+            (a, b) => a.startUs - b.startUs
+        );
         return { ...project, zooms };
     }
 
@@ -317,7 +405,8 @@ export function duplicateItem(project: EditProject, id: string): EditProject {
     const text = project.texts?.find((item) => item.id === id);
 
     if (text) {
-        return { ...project, texts: [...(project.texts ?? []), after(text, newId("t"))] };
+        const copy = after(text, newId("t"));
+        return { ...project, texts: [...(project.texts ?? []), movedText(copy, copy.startUs - text.startUs)] };
     }
 
     const shape = project.shapes?.find((item) => item.id === id);

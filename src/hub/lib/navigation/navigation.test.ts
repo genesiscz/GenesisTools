@@ -155,6 +155,16 @@ describe("what tools hub nav open names", () => {
     // The app's HubRequest parses these (Parts/Hub/Hub/HubWindow.swift); `tools hub` had no way to send them.
     it("passes the Usage mode's section, session, accounts and every-account flags to the app", () => {
         expect(hubArgs({ usageSection: "spend" })).toEqual(["--hub", "--usage-section", "spend"]);
+        expect(hubArgs({ usageSection: "calls", usageTool: "clips" })).toEqual([
+            "--hub",
+            "--usage-section",
+            "calls",
+            "--usage-tool",
+            "clips",
+        ]);
+        expect(hubUrl({ usageSection: "calls", usageTool: "clips" })).toBe(
+            "genesis-tools://hub?usage-section=calls&usage-tool=clips"
+        );
         expect(hubArgs({ usageSession: "s-1", usageHarness: "codex" })).toEqual([
             "--hub",
             "--usage-session",

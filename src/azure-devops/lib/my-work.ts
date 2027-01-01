@@ -57,7 +57,7 @@ export async function adoWork(ask: {
     return async (page) => {
         signal.throwIfAborted();
         const items = await reads.getWorkItems(ids.slice((page - 1) * PER_PAGE, page * PER_PAGE), { comments: false });
-        const rows = [...items.values()].map(({ id, title, changed, assignee, createdBy, rawFields }) => {
+        const rows = [...items.values()].map(({ id, title, description, changed, assignee, createdBy, rawFields }) => {
             const scope = String(rawFields?.["System.TeamProject"] ?? "");
             const author = createdBy === undefined ? null : { name: createdBy, self: createdBy === assignee };
             return {
@@ -67,6 +67,7 @@ export async function adoWork(ask: {
                 scope,
                 place: `${scope} ${id}`,
                 title,
+                body: description?.replace(/<[^>]+>/g, " "),
                 url: Api.workItemWebUrl(config, id, scope),
                 author,
                 kind: "issue" as const,

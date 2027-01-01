@@ -1,0 +1,82 @@
+{
+    "about": "Things of an edit with keys, and what each has at some times of the source. keys.test.ts and RecorderKeysTests.swift read the same file.",
+    "texts": [
+        {
+            "name": "place, size, opacity and turn, each reached in another way",
+            "item": {
+                "id": "t1", "startUs": 1000000, "endUs": 6000000, "text": "Title", "style": "plate", "x": 0.5, "y": 0.2, "size": 0.05,
+                "track": [
+                    { "atUs": 1000000, "x": 0.2, "y": 0.2, "size": 0.04, "opacity": 0, "turn": 0 },
+                    { "atUs": 2000000, "x": 0.6, "y": 0.4, "size": 0.08, "opacity": 1, "turn": 10, "ease": "smooth" },
+                    { "atUs": 4000000, "x": 0.2, "y": 0.4, "size": 0.04, "opacity": 1, "turn": -10, "ease": "linear" },
+                    { "atUs": 5000000, "x": 0.9, "y": 0.9, "size": 0.05, "opacity": 0.5, "turn": 90, "ease": "cut" }
+                ]
+            },
+            "cases": [
+                { "atUs": 0, "x": 0.2, "y": 0.2, "size": 0.04, "opacity": 0, "turn": 0 },
+                { "atUs": 1250000, "x": 0.2625, "y": 0.23125, "size": 0.04625, "opacity": 0.15625, "turn": 1.5625 },
+                { "atUs": 1500000, "x": 0.4, "y": 0.3, "size": 0.06, "opacity": 0.5, "turn": 5 },
+                { "atUs": 2500000, "x": 0.5, "y": 0.4, "size": 0.07, "opacity": 1, "turn": 5 },
+                { "atUs": 4999999, "x": 0.2, "y": 0.4, "size": 0.04, "opacity": 1, "turn": -10 },
+                { "atUs": 5000000, "x": 0.9, "y": 0.9, "size": 0.05, "opacity": 0.5, "turn": 90 },
+                { "atUs": 9000000, "x": 0.9, "y": 0.9, "size": 0.05, "opacity": 0.5, "turn": 90 }
+            ]
+        },
+        {
+            "name": "a path from before keys had more than a place moves evenly, and the text keeps its own numbers",
+            "item": {
+                "id": "t2", "startUs": 0, "endUs": 4000000, "text": "Old", "style": "plate", "x": 0.5, "y": 0.5, "size": 0.05, "opacity": 0.8, "turn": 4,
+                "track": [{ "atUs": 0, "x": 0, "y": 0 }, { "atUs": 4000000, "x": 1, "y": 0.4 }]
+            },
+            "cases": [{ "atUs": 1000000, "x": 0.25, "y": 0.1, "size": 0.05, "opacity": 0.8, "turn": 4 }]
+        }
+    ],
+    "layers": [
+        {
+            "name": "a picture that fades in over a second and turns by 10 degrees",
+            "item": {
+                "id": "l1", "kind": "image", "file": "logo.png", "startUs": 0, "endUs": 3000000, "x": 0.5, "y": 0.5, "width": 0.4,
+                "track": [
+                    { "atUs": 0, "x": 0.5, "y": 0.5, "width": 0.4, "opacity": 0, "turn": 0, "ease": "smooth" },
+                    { "atUs": 1000000, "x": 0.5, "y": 0.5, "width": 0.4, "opacity": 1, "turn": 10, "ease": "smooth" }
+                ]
+            },
+            "cases": [
+                { "atUs": 0, "x": 0.5, "y": 0.5, "width": 0.4, "opacity": 0, "turn": 0 },
+                { "atUs": 250000, "x": 0.5, "y": 0.5, "width": 0.4, "opacity": 0.15625, "turn": 1.5625 },
+                { "atUs": 500000, "x": 0.5, "y": 0.5, "width": 0.4, "opacity": 0.5, "turn": 5 },
+                { "atUs": 2000000, "x": 0.5, "y": 0.5, "width": 0.4, "opacity": 1, "turn": 10 }
+            ]
+        },
+        {
+            "name": "a key without an opacity has the one of the layer",
+            "item": {
+                "id": "l2", "kind": "image", "file": "logo.png", "startUs": 0, "endUs": 3000000, "x": 0.5, "y": 0.5, "width": 0.4, "opacity": 0.6, "turn": 20,
+                "track": [
+                    { "atUs": 0, "x": 0.2, "y": 0.5, "width": 0.2 },
+                    { "atUs": 2000000, "x": 0.6, "y": 0.5, "width": 0.4, "opacity": 1 }
+                ]
+            },
+            "cases": [{ "atUs": 500000, "x": 0.3, "y": 0.5, "width": 0.25, "opacity": 0.7, "turn": 20 }]
+        }
+    ],
+    "zooms": [
+        {
+            "name": "it goes closer, then looks somewhere else",
+            "item": {
+                "id": "z1", "startUs": 0, "endUs": 4000000, "scale": 1.5, "focusX": 0.5, "focusY": 0.5, "target": "canvas",
+                "track": [
+                    { "atUs": 0, "scale": 1.2, "x": 0.5, "y": 0.5 },
+                    { "atUs": 2000000, "scale": 2, "x": 0.3, "y": 0.4, "ease": "smooth" },
+                    { "atUs": 3000000, "scale": 2, "x": 0.7, "y": 0.4, "ease": "linear" }
+                ]
+            },
+            "cases": [
+                { "atUs": 500000, "scale": 1.325, "x": 0.46875, "y": 0.484375 },
+                { "atUs": 1000000, "scale": 1.6, "x": 0.4, "y": 0.45 },
+                { "atUs": 2250000, "scale": 2, "x": 0.4, "y": 0.4 },
+                { "atUs": 4000000, "scale": 2, "x": 0.7, "y": 0.4 }
+            ]
+        }
+    ]
+}

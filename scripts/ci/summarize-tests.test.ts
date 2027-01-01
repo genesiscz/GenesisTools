@@ -71,6 +71,11 @@ test.skipIf(skip.onWindows)("the CI selector includes file readers and falls bac
     const fixtures = "src/macos/GenesisKit/Sources/GenesisKitFixtures/Recording";
     mkdirSync(join(cwd, fixtures), { recursive: true });
     expect(select(`${fixtures}/windows.json`)).toContain("scripts/test.ts --parallel windows.test.ts");
+    const contracts = "src/recorder/commands/registrars/__fixtures__";
+    mkdirSync(join(cwd, contracts), { recursive: true });
+    const contract = select(`${contracts}/cli-contracts.json`);
+    expect(contract).toContain("scripts/ci/registrar-tables.test.ts");
+    expect(contract).not.toContain("[ci] full test suite");
     expect(select("scripts/ci/summarize-tests.sh")).toContain("summarize-tests.test.ts");
     expect(select("scripts/ci/ai-credentials-guard.sh")).toContain("ai-credentials-guard.test.ts");
     expect(select("scripts/ci/pid-safety-guard.sh")).not.toContain("pid-safety-guard.test.ts");

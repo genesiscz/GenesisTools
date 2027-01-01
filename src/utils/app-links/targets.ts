@@ -28,6 +28,7 @@ export const HUB_LINK_KEYS = [
     // The Usage mode's place (`tools hub open --usage-…`): a section, a session's analysis and its harness, the
     // accounts to select (`usage-account` repeats), or every account (`usage-all-accounts=1`, a bare flag in the app).
     "usage-section",
+    "usage-tool",
     "usage-session",
     "usage-harness",
     "usage-account",

@@ -12,13 +12,23 @@ public struct ApprovalCheck: Identifiable {
     public let detail: String?
     /// The row's own button (Play clip, then Stop while it plays); a click never answers the request.
     public let link: ApprovalLink?
+    /// Whether the row is drawn dimmed, whatever its tick. nil keeps the list's own look: a row is dimmed while it is
+    /// unticked. A list whose empty rows are a choice like any other says false, and true for one that cannot be used.
+    public let dimmed: Bool?
+    /// Whether a person can tick the row. False for one that names what cannot be used at all.
+    public let selectable: Bool
 
-    public init(id: String, title: String, quote: String? = nil, detail: String? = nil, link: ApprovalLink? = nil) {
+    public func isDimmed(selected: Bool) -> Bool { dimmed ?? !selected }
+
+    public init(id: String, title: String, quote: String? = nil, detail: String? = nil, link: ApprovalLink? = nil,
+                dimmed: Bool? = nil, selectable: Bool = true) {
         self.id = id
         self.title = title
         self.quote = quote
         self.detail = detail
         self.link = link
+        self.dimmed = dimmed
+        self.selectable = selectable
     }
 }
 
@@ -84,8 +94,10 @@ struct ApprovalCheckRow: View {
             Toggle("", isOn: $selected)
                 .toggleStyle(.checkbox)
                 .labelsHidden()
+                .disabled(!check.selectable)
                 .padding(.top, 1)
-                .help(selected ? "Ticked: Confirm covers this one" : "Unticked: this one stays as it is")
+                .help(!check.selectable ? "This one cannot be used, so it cannot be ticked"
+                    : selected ? "Ticked: Confirm covers this one" : "Unticked: this one stays as it is")
                 .accessibilityLabel(Text(verbatim: "Include \(check.title)"))
                 .accessibilityIdentifier("\(identifier)-check-\(check.id)")
             VStack(alignment: .leading, spacing: 2) {
@@ -94,7 +106,7 @@ struct ApprovalCheckRow: View {
                         .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .foregroundStyle(selected ? .primary : .secondary)
+                        .foregroundStyle(check.isDimmed(selected: selected) ? .secondary : .primary)
                     Spacer(minLength: 4)
                     if let link = check.link {
                         let label = Label(link.title, systemImage: link.symbol)
@@ -134,7 +146,7 @@ struct ApprovalCheckRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 7)
-        .opacity(selected ? 1 : 0.6)
+        .opacity(check.isDimmed(selected: selected) ? 0.6 : 1)
         .accessibilityElement(children: .contain)
     }
 }

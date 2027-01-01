@@ -203,7 +203,11 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0173 | [A text goes outside once, after a yes to that exact text](0173-a-text-goes-outside-once-after-a-yes-to-that-text.md) | Accepted | 2026-12-31 | The owner and his agents answer in other tools from an item, and nobody can take such a comment back |
 | 0174 | [Only the owner starts an agent on an item](0174-only-the-owner-starts-an-agent-on-an-item.md) | Accepted | 2026-12-31 | One button joins a work item and an agent, and a session costs budget |
 | 0175 | [A question reads everything, and a model only what the owner opened](0175-a-question-reads-everything-and-a-model-only-what-the-owner-opened.md) | Accepted | 2026-12-31 | One question over notes, work, sessions, meetings, mail and Teams |
+| 0176 | [A model reads only the chats that the owner named, and what it did not read waits](0176-a-model-reads-only-the-chats-that-the-owner-named.md) | Accepted | 2026-12-31 | Teams as a source of the work store |
+| 0178 | [Each integration names who reads for it, and a reader that costs money only when the choice says so](0178-each-integration-names-who-reads-and-money-only-by-name.md) | Accepted | 2026-12-31 | One setting for a model in every integration, and Mail for hundreds of mails a day |
+| 0179 | [Personal chats are read as Teams is, with no quote of a message in an item](0179-personal-chats-are-read-as-teams-is-with-no-word-in-an-item.md) | Accepted | 2027-01-01 | `tools work`, iMessage and personal Telegram |
 | 0180 | [A change names what it touches, and a page reads again only that](0180-a-change-names-what-it-touches.md) | Accepted | 2027-01-01 | Fewer reads of the work web after each write |
+| 0181 | [A judged find can wait for somebody, and a setting can keep the day when it was turned on](0181-a-judged-find-can-wait-and-a-setting-can-keep-its-day.md) | Accepted | 2027-01-01 | Mail that the owner sent |
 
 ## Live computer use
 
@@ -231,6 +235,31 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | Number | Decision | Status | Date |
 | --- | --- | --- | --- |
 | 0108 | [YouTube downloads drive yt-dlp with one process per track](0108-youtube-download-per-track-yt-dlp.md) | Accepted | 2026-12-07 |
+
+## Clips
+
+| Number | Decision | Status | Date | Source |
+| --- | --- | --- | --- | --- |
+| 0140 | [A clip effect is a class with a condition, controls and limits](0140-clips-effects-as-classes-with-conditions.md) | Accepted | 2026-12-28 | The owner wanted to change every effect after he saw it, and an effect only when a good editor would use it |
+| 0142 | [The look of a text is data in the edit, and the place it follows is another choice](0142-recording-editor-looks-as-data.md) | Accepted | 2026-12-28 | The owner wanted many caption styles that a person can change, in the clips and in the recording editor |
+| 0150 | [An editor is a rail of tools, and a part of the app adds tools through a table](0150-an-editor-is-a-rail-of-tools.md) | Accepted | 2026-12-28 | The owner called the page of a clip chaotic and asked for tools that he can swap, as in the recording editor |
+
+## AI: parts made to order
+
+| Number | Decision | Status | Date | Source |
+| --- | --- | --- | --- | --- |
+| 0143 | [A paid part is one order behind one door](0143-media-orders-one-door-to-money.md) | Accepted | 2026-12-28 | The owner allowed no money until he raises the limit himself, and a crash must never pay twice |
+| 0144 | [What goes out is known by its content](0144-what-goes-out-is-known-by-its-content.md) | Accepted | 2026-12-28 | An older export with a voice that may not be published was posted, because the last build was asked and not the file |
+| 0146 | [A shot of the Studio is a scene as data](0146-studio-scenes-as-data.md) | Accepted | 2026-12-28 | Two whole scripts looked like icon slides, and a writer can only choose what is there |
+| 0145 | [A reader chooses the moments of a stream, and code checks each of them](0145-a-reader-chooses-and-code-checks.md) | Accepted | 2026-12-28 | Most good clips live from what is said, and the owner lets a model read only through his subscription |
+| 0147 | [A yes belongs to what is heard and to every file](0147-a-yes-belongs-to-what-is-heard-and-to-every-file.md) | Accepted | 2026-12-28 | A second judge brought a forbidden voice and false sentences through as music, in a copy, in the voice and in small words |
+| 0148 | [A compilation is a plan, rendered parts and a joined movie under a normal edit](0148-a-compilation-is-a-plan-parts-and-a-joined-movie.md) | Accepted | 2026-12-28 | A full video from many clips, whose clips and whose whole a person changes by hand afterwards |
+| 0149 | [The frame format is an axis of a clip's edit](0149-the-frame-format-is-an-axis-of-a-clips-edit.md) | Accepted | 2026-12-28 | The same clip stands in an upright and in a wide video with the same words and cuts |
+| 0153 | [The director works out each shape of a clip anew](0153-the-director-works-out-each-shape-anew.md) | Accepted | 2026-12-28 | In the first wide video the clips stood as the raw picture of the stream, with a small face and the names of donors |
+| 0156 | [A level for the viewers is worked out from single words, and a hand is saved](0156-a-level-is-worked-out-and-a-hand-is-saved.md) | Accepted | 2026-12-28 | The owner saw words that were hidden by themselves and wanted each of them on the timeline, and one setting for who may watch |
+| 0155 | [One Undo over a clip and its shapes](0155-one-undo-over-a-clip-and-its-shapes.md) | Accepted | 2026-12-28 | A clip opened from a wide video was edited upright, and a cut there had no step in the wide editor |
+| 0151 | [Notes and transitions are data in the edit](0151-notes-and-transitions-are-data-in-the-edit.md) | Accepted | 2026-12-28 | The owner showed the note he likes, and the editor could draw neither its bar nor its two sizes of letters |
+| 0164 | [A tool asks before it uses an AI account, and the yes holds for one kind of work](0164-a-tool-asks-before-it-uses-an-ai-account.md) | Accepted | 2026-12-30 | The owner wants to choose the account and how long his yes holds, and one yes for all work would cover five hours of reading |
 
 ## Agent hooks
 

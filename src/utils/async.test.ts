@@ -9,6 +9,7 @@ import {
     rateLimitAwareDelay,
     retry,
     SerialLane,
+    takeWindowPlace,
     throttle,
     withTimeout,
 } from "./async";
@@ -702,5 +703,17 @@ describe("SharedReads", () => {
         await later;
         await Bun.sleep(20);
         expect(disposed).toEqual(["a", "b"]);
+    });
+});
+
+describe("takeWindowPlace", () => {
+    it("lets the limit through at once and puts the next call after the window", () => {
+        const taken: number[] = [];
+        const take = (now: number) => takeWindowPlace(taken, { now, limit: 3, windowMs: 10_000 });
+
+        expect([take(1000), take(1000), take(1000)]).toEqual([1000, 1000, 1000]);
+        expect(take(4000)).toBe(11_000);
+        expect(take(40_000)).toBe(40_000);
+        expect(taken).toEqual([40_000]);
     });
 });

@@ -42,11 +42,12 @@ public struct GenHoverButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.kitForcedInteraction) private var forced
     @Environment(\.kitLook) private var look
+    @Environment(\.colorScheme) private var scheme
 
     public func makeBody(configuration: Configuration) -> some View {
         let active = (isHovering || forced == .hover) && isEnabled
         let pressed = (configuration.isPressed || forced == .pressed) && isEnabled
-        let surface = look.surface(.wash, pressed ? .pressed : (active ? .hover : .rest), tint: accent)
+        let surface = look.surface(.wash, pressed ? .pressed : (active ? .hover : .rest), scheme: look.scheme(of: scheme), tint: accent)
 
         return configuration.label
             .padding(padding)

@@ -4,7 +4,8 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { type JsonDocument, jsonDocument } from "@genesiscz/utils/storage/locked-document";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
-import { type IntegrationConfig, integrationConfigSchema } from "./shapes";
+import { type AiConfig, aiSchema, type IntegrationConfig, integrationConfigSchema, type Reader } from "./shapes";
+import type { ReaderWork } from "./types";
 
 /** How far back a new scope is read. */
 export const BACKFILL_DAYS = 14;
@@ -14,9 +15,17 @@ export const BACKFILL_DAYS = 14;
  * next run starts without a cursor, so nothing that an older setting passed over stays out, also after an edit of the
  * file by hand. The origin keys make the second read harmless.
  */
-export function readWith({ scopes, settings, from }: IntegrationConfig): string {
+export function readWith(
+    { scopes, settings, from, ai }: IntegrationConfig,
+    model: boolean,
+    /** The place behind each name. A name that got another one is read from its first day. */
+    bound: ReadonlyMap<string, string> = new Map()
+): string {
     const sorted = (value: object) => Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1));
-    const text = SafeJSON.stringify([sorted(scopes), sorted(settings), from], { strict: true });
+    // Another account finds nothing new, so only "a model reads" and the owner's words about it count.
+    const places = bound.size > 0 ? [sorted(Object.fromEntries(bound))] : [];
+    const read = [sorted(scopes), sorted(settings), from, ...(model ? [ai.about] : []), ...places];
+    const text = SafeJSON.stringify(read, { strict: true });
     return new Bun.CryptoHasher("sha256").update(text).digest("hex").slice(0, 16);
 }
 
@@ -67,6 +76,11 @@ export function configOf(file: IntegrationsFile, id: string): ReadConfig {
         : { config: null, problem: z.prettifyError(parsed.error) };
 }
 
+/** The reader of an integration: what the owner chose, else what the integration says itself. */
+export function readerOf(work: ReaderWork | null, ai: AiConfig | undefined): Reader {
+    return work === null ? { by: "off" } : (ai?.reader ?? { by: work.by });
+}
+
 export interface IntegrationChange {
     enabled?: boolean;
     project?: string;
@@ -74,6 +88,8 @@ export interface IntegrationChange {
     scopes?: Readonly<Record<string, string>>;
     /** Laid over the settings that are there. */
     settings?: Readonly<Record<string, unknown>>;
+    /** Laid over what is there. A reader of null goes back to what the integration says itself. */
+    ai?: { reader?: Reader | null; callsPerDay?: number; about?: string; notes?: boolean };
     /** The level of each outside action, laid over the ones that are there. */
     approvals?: IntegrationConfig["approvals"];
 }
@@ -103,6 +119,8 @@ export function withChange(
     const day = backfillDay(now);
     const enabled = change.enabled ?? current?.enabled ?? false;
     const turnedOn = enabled && current?.enabled !== true;
+    const ai = current?.ai ?? aiSchema.parse({});
+    const reader = change.ai?.reader === null ? undefined : (change.ai?.reader ?? ai.reader);
     const firstDay = (held: string | undefined) => (held === undefined || (turnedOn && held < day) ? day : held);
     const kept = current?.scopes ?? {};
     const named =
@@ -119,6 +137,12 @@ export function withChange(
             ])
         ),
         settings: { ...current?.settings, ...change.settings },
+        ai: {
+            callsPerDay: change.ai?.callsPerDay ?? ai.callsPerDay,
+            about: change.ai?.about ?? ai.about,
+            notes: change.ai?.notes ?? ai.notes,
+            ...(reader !== undefined ? { reader } : {}),
+        },
         approvals: { ...current?.approvals, ...change.approvals },
         ...(ownerSaid !== null
             ? { ownerSaid: { words: ownerSaid, at: now.toISOString() } }

@@ -8,7 +8,7 @@ import {
 import { APP_FACES, type AppFaceFlag } from "@genesiscz/utils/genesis-tools/capability/generated/app-surface";
 import { refuseHostEffectInTest } from "@genesiscz/utils/test-process";
 import { z } from "zod";
-import { Delivery, type DeliveryName, deliverySchema, personConfigSchema } from "./deliveries";
+import { Delivery, type DeliveryName, deliverySchema } from "./deliveries";
 import type { RequestJournal, RequestView } from "./journal";
 import { requestActionLine, requestActionSchema, requestButtonLabelSchema } from "./request-actions";
 
@@ -21,6 +21,15 @@ export const requestRowSchema = z.object({
     /** One more line under the title (where, when, who relayed it). */
     detail: z.string().max(500).optional(),
     action: requestActionSchema.optional(),
+    /** Whether the row starts ticked. Absent is ticked; a row with `false` is covered only when a person ticks it. */
+    ticked: z.boolean().optional(),
+    /**
+     * Whether what the row names can be used now. `false` dims the row (its detail says why), `true` never dims it,
+     * ticked or not. Absent, a window dims a row that is unticked, as before this field.
+     */
+    available: z.boolean().optional(),
+    /** `false`: a person cannot tick the row, because what it names cannot be used at all. Absent is true. */
+    selectable: z.boolean().optional(),
 });
 
 /** A request id: the journal stores it whole in the posted event and names the file by its digest. */
@@ -62,12 +71,41 @@ export const noticeInputSchema = z.object({
      * The things one answer covers, each with its own tick (all ticked at first) and its own extra button (Play the
      * clip it is about). `confirm` answers done with the ids still ticked (`picked` on the outcome); with every row
      * unticked it cannot be pressed. A surface without ticks (the system dialog, a terminal) lists the rows, and its
-     * confirm covers every row.
+     * confirm covers the rows ticked at first only; the others it lists as not covered.
      */
     rows: z.array(requestRowSchema).min(1).max(40).optional(),
+    /**
+     * The sentence at the foot of the window about what the answer covers, in place of the window's own; "" says
+     * nothing. Extra buttons still say what they do.
+     */
+    footnote: z.string().max(500).optional(),
+    /** An SF Symbol drawn as the window's large picture, in place of the app's own icon. */
+    picture: z.string().min(1).max(100).optional(),
+    /** A second, small SF Symbol at the upper corner of `picture`. */
+    pictureAccent: z.string().min(1).max(100).optional(),
+    /**
+     * "How long should this answer hold": the choices of a menu, the first one chosen at first and the safe one. The
+     * chosen id comes back as `remember`. A surface without the menu returns none.
+     */
+    remember: z
+        .array(z.object({ id: z.string().min(1).max(100), title: z.string().min(1).max(200) }))
+        .min(2)
+        .max(8)
+        .optional(),
 });
 export type NoticeInput = z.infer<typeof noticeInputSchema>;
 export type RequestRow = z.infer<typeof requestRowSchema>;
+
+/**
+ * The rows a confirm covers on a surface without ticks: those ticked at first. Undefined when every row is ticked, so
+ * the answer covers all of them as it always did.
+ */
+export function rowsCoveredWithoutTicks(request: Pick<NoticeInput, "rows">): string[] | undefined {
+    const rows = request.rows ?? [];
+    return rows.some((row) => row.ticked === false)
+        ? rows.filter((row) => row.ticked !== false).map((row) => row.id)
+        : undefined;
+}
 
 /**
  * The request as plain text, for a surface that shows no rows and no buttons (the system dialog, a terminal): the
@@ -76,12 +114,20 @@ export type RequestRow = z.infer<typeof requestRowSchema>;
 export function requestPlainText(request: Pick<NoticeInput, "reason" | "fields" | "actions" | "rows">): string {
     const fields = (request.fields ?? []).map((field) => `${field.label}: ${field.value}`);
     const actions = (request.actions ?? []).map((action) => requestActionLine(action));
-    const rows = (request.rows ?? []).flatMap((row) => [
+    const lines = (row: RequestRow): string[] => [
         `- ${row.title}${row.quote ? `: "${row.quote}"` : ""}`,
         ...(row.detail ? [`  ${row.detail}`] : []),
         ...(row.action ? [`  ${requestActionLine(row.action)}`] : []),
-    ]);
-    const covers = rows.length ? ["", "Confirming here covers every row below.", ...rows] : [];
+    ];
+    const ticked = (request.rows ?? []).filter((row) => row.ticked !== false);
+    const unticked = (request.rows ?? []).filter((row) => row.ticked === false);
+    const heading = unticked.length
+        ? "Confirming here covers only these rows."
+        : "Confirming here covers every row below.";
+    const covers = [
+        ...(ticked.length ? ["", heading, ...ticked.flatMap(lines)] : []),
+        ...(unticked.length ? ["", "Not covered here:", ...unticked.flatMap(lines)] : []),
+    ];
     return [request.reason, ...(fields.length || actions.length ? ["", ...fields, ...actions] : []), ...covers].join(
         "\n"
     );
@@ -109,6 +155,8 @@ export const requestOutcomeSchema = z.object({
     manual: z.string().optional(),
     /** A request with `rows` answered done in a window with ticks: the ids still ticked. Absent covers every row. */
     picked: z.array(z.string()).optional(),
+    /** The chosen "how long" of a request with `remember`; absent from a surface without the menu. */
+    remember: z.string().optional(),
 });
 export type RequestOutcome = z.infer<typeof requestOutcomeSchema>;
 export const requestConfigSchema = z.object({ delivery: deliverySchema.default(Delivery.askNow) });
@@ -163,7 +211,11 @@ export async function presentPostedRequest(options: {
         if (openWindow && current.request.open) {
             const opened = await openWindow(current.request.open);
             if (opened.status === "ran") {
-                return journal.settle(current.id, "done", null, { via: "notification", method: "click" });
+                return journal.settle(current.id, "done", null, {
+                    via: "notification",
+                    method: "click",
+                    picked: rowsCoveredWithoutTicks(current.request),
+                });
             }
 
             const after = journal.get(current.id);
@@ -437,11 +489,8 @@ export function defineRequest<TArgs extends z.ZodType>(spec: {
                 }
 
                 const ran = await ctx.person[ctx.config.delivery](
-                    {
-                        ...current.request,
-                        deadlineSeconds: ctx.timeoutMs / 1000,
-                        takesFocus: personConfigSchema.parse(ctx.areaConfig).dialog.takesFocus,
-                    },
+                    // The focus setting is the person area's; the window's own way reads it (`withFocusChoice`).
+                    { ...current.request, deadlineSeconds: ctx.timeoutMs / 1000 },
                     // The nested delivery stops at this action's deadline or the caller's cancel.
                     { timeoutMs: ctx.timeoutMs, signal: ctx.signal }
                 );
@@ -471,6 +520,7 @@ export function defineRequest<TArgs extends z.ZodType>(spec: {
                         via: value.via,
                         method: value.method,
                         picked: value.picked,
+                        remember: value.remember,
                     });
                 }
 

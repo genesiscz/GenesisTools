@@ -5,8 +5,11 @@ import SwiftUI
 @MainActor
 public enum UsageSettingsPages {
     public static let pageID = "usage.charts"
+    /// The page "AI accounts": which accounts each tool may use, and the notification after a run.
+    public static let accountsPageID = "usage.accounts"
 
-    public static func section(preferences: UsagePreferences? = nil) -> NativeSettingsSection {
+    /// `extra`: the pages a part adds to this section (the hub's "AI accounts"), so GenesisKit does not know it.
+    public static func section(preferences: UsagePreferences? = nil, extra: [NativeSettingsPage] = []) -> NativeSettingsSection {
         let preferences = preferences ?? .shared
         return NativeSettingsSection(
             id: "usage", title: "AI usage",
@@ -24,7 +27,7 @@ public enum UsageSettingsPages {
                         UsageChartSettings(preferences: preferences)
                     }
                 },
-            ], order: 36)
+            ] + extra, order: 36)
     }
 }
 

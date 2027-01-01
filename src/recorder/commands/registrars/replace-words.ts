@@ -20,8 +20,9 @@ export function register(program: Command): void {
             ) => {
                 try {
                     const answer = await recordingMovie(value).replaceWords({
-                        find: flags.find,
-                        replace: flags.replace,
+                        // The app starts this command, and macOS takes each accent of its arguments apart from the letter.
+                        find: flags.find.normalize("NFC"),
+                        replace: flags.replace.normalize("NFC"),
                         matchCase: flags.matchCase,
                         wholeWord: !flags.partOfWord,
                     });

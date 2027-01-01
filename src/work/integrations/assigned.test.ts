@@ -9,14 +9,16 @@ import { type GitHubReads, gitHubReads, type SearchAnswer } from "@app/github/li
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MacDatabaseError } from "@genesiscz/utils/macos/MacDatabase";
+import type { IncomingAsk, IncomingMail } from "@genesiscz/utils/macos/mail/incoming";
 import type { WaitingMail } from "@genesiscz/utils/macos/mail/waiting";
+import type { JudgeLine, JudgeVerdict } from "@genesiscz/utils/work/integrations/judge";
 import type { IntegrationConfig } from "@genesiscz/utils/work/integrations/shapes";
-import type { Integration, Page, RunTally } from "@genesiscz/utils/work/integrations/types";
+import type { Integration, Page, PageInput, RunTally } from "@genesiscz/utils/work/integrations/types";
 import { ghRunner } from "../triggers/github-pr";
 import { azureDevopsIntegration } from "./azure-devops";
 import { githubIntegration } from "./github";
 import { gitlabIntegration } from "./gitlab";
-import { mailIntegration } from "./mail";
+import { type MailApp, mailIntegration } from "./mail";
 
 type GhSpawn = { env?: Record<string, string | undefined> };
 
@@ -25,17 +27,24 @@ const at = (minute: number) => new Date(Date.UTC(2026, 11, 31, 8, minute)).toISO
 function configOf(scopes: string[], settings: Record<string, unknown> = {}): IntegrationConfig {
     const from = "2026-12-17";
     const places = Object.fromEntries(scopes.map((scope) => [scope, { project: "Shop", from }]));
-    return { enabled: true, project: "Home", from, scopes: places, settings, approvals: {} };
+    const ai = { callsPerDay: 40, about: "", notes: true };
+    return { enabled: true, project: "Home", from, scopes: places, settings, ai, approvals: {} };
 }
 
 /** Reads to the end, as the engine does, each time from the cursor of the page before. */
-async function read({ reads }: Integration, config: IntegrationConfig, limit = 25, looking = false) {
+async function read(
+    { reads }: Integration,
+    config: IntegrationConfig,
+    limit = 25,
+    { looking = false, judge }: Partial<Pick<PageInput, "looking" | "judge">> = {}
+) {
     const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
     const entries: Page["entries"][number][] = [];
     let cursor: unknown = null;
 
     for (let n = 0; n < 100; n++) {
-        const input = { config, cursor, since: null, limit, looking, signal: AbortSignal.timeout(2000), tally };
+        const signal = AbortSignal.timeout(2000);
+        const input = { config, cursor, since: null, limit, looking, signal, tally, outcomes: new Map(), judge };
         const page = await reads?.page(input, () => true);
 
         if (page?.kind !== "page") {
@@ -141,7 +150,7 @@ describe("github", () => {
     test("a look names a repository that nobody named, and files nothing of it", async () => {
         const other = { repository_url: "https://api.github.com/repos/other/tool" };
         const { asked, reads } = fake({ review: [row(1, second(1), other), row(2, second(2))] });
-        const { entries, tally } = await read(github(reads), config, 25, true);
+        const { entries, tally } = await read(github(reads), config, 25, { looking: true });
         expect(asked.filter((q) => q.includes("repo:"))).toEqual([]);
         expect(entries.map(({ title }) => title)).toEqual(["Review: change 2"]);
         expect([...tally.unnamed]).toEqual(["other/tool"]);
@@ -367,7 +376,7 @@ describe("gitlab", () => {
             "/api/v4/projects/acme%2Fweb/merge_requests",
         ]);
         asked.length = 0;
-        await read(gitlab(), configOf(["acme/web"]), 25, true);
+        await read(gitlab(), configOf(["acme/web"]), 25, { looking: true });
         expect(lists().sort()).toEqual(["/api/v4/issues", "/api/v4/merge_requests", "/api/v4/merge_requests"]);
         const { blocked } = await read(gitlab(), configOf(["acme/gone", "acme/old"]));
         expect(blocked?.kind === "blocked" && blocked.reason).toContain(
@@ -471,7 +480,7 @@ describe("azure devops", () => {
         expect(found.entries.map(({ origin }) => origin.key)).toEqual(["azure-devops:dev.azure.com/globex/1/assigned"]);
         expect(asked[0]).toContain("AND [System.TeamProject] IN ('Portal', 'Bob''s')");
         const look = fake(1);
-        await read(azureDevopsIntegration(look.reads), adoConfig(), 25, true);
+        await read(azureDevopsIntegration(look.reads), adoConfig(), 25, { looking: true });
         expect(look.asked[0]).not.toContain("TeamProject] IN");
     });
 
@@ -549,7 +558,11 @@ describe("mail", () => {
                     const page = rest.slice(0, limit);
                     return { mails: page, end: page.at(-1)?.rowid ?? null, more: rest.length > limit };
                 },
+                incoming: () => ({ mails: [], skipped: {}, end: null, more: false }),
+                sent: () => expect.unreachable(),
+                texts: async () => new Map(),
                 answer: () => ({ state: "waiting" }),
+                reply: () => expect.unreachable(),
                 close: () => state.closed++,
             }),
             (rowid) => `https://links.example.com/mail/show/${rowid}`
@@ -618,5 +631,122 @@ describe("mail", () => {
         }
 
         await expect(read(refused(new Error("malformed")), config)).rejects.toThrow("malformed");
+    });
+
+    describe("with a model that reads", () => {
+        const incoming = (row: number, extra: Partial<IncomingMail> = {}): IncomingMail => ({
+            rowid: row,
+            id: `<m${row}@example.org>`,
+            messageId: `<m${row}@example.org>`,
+            subject: "The offer",
+            sender: { name: "Ann Example", address: "ann@example.org" },
+            account: "ACC-1",
+            sentAt: new Date(at(row)).getTime() / 1000,
+            from: "person",
+            names: "to",
+            flagged: false,
+            written: 0,
+            recent: 1,
+            dropped: 0,
+            standing: [],
+            ...extra,
+        });
+        let asks: IncomingAsk[];
+        let opened: number[][];
+        let shown: JudgeLine[];
+
+        function box(mails: IncomingMail[], app: MailApp = { runs: () => true, start: async () => {} }) {
+            asks = [];
+            opened = [];
+            return mailIntegration(
+                async () => ({
+                    accounts: async () =>
+                        new Map([
+                            ["ACC-1", "work@example.com"],
+                            ["ACC-2", "home@example.com"],
+                        ]),
+                    sentFrom: async () => ["shared@example.com"],
+                    waiting: () => expect.unreachable(),
+                    incoming(ask) {
+                        asks.push(ask);
+                        return { mails, skipped: { promotion: 4 }, end: mails.at(-1)?.rowid ?? null, more: false };
+                    },
+                    async texts(rows) {
+                        opened.push([...rows]);
+                        return new Map(
+                            rows.map((row) => [row, `Can you send it?\n> older words\nhttps://t.example/${row}`])
+                        );
+                    },
+                    sent: () => expect.unreachable(),
+                    answer: () => ({ state: "waiting" }),
+                    reply: () => expect.unreachable(),
+                    close: () => {},
+                }),
+                () => null,
+                app
+            );
+        }
+
+        const says =
+            (verdict: Partial<JudgeVerdict>): PageInput["judge"] =>
+            async (lines) => {
+                shown = [...lines];
+                const no = { mine: false, title: null, due: null, urgent: false, reply: false, waits: false };
+                return { ok: true, verdicts: lines.map(() => ({ ...no, ...verdict })) };
+            };
+        const yes = says({ mine: true, title: "Send the offer to Ann", due: "2027-01-04", reply: true });
+
+        test("it gets the facts and the first words of a named account's mail, and of no other account's", async () => {
+            const integration = box([incoming(1, { written: 3, recent: 12 }), incoming(2, { account: "ACC-2" })]);
+            const got = await read(integration, configOf(["work@example.com"], { never: ["News.example"] }), 25, {
+                judge: yes,
+            });
+            expect(asks[0]).toMatchObject({ accounts: new Set(["ACC-1"]), never: ["news.example"], limit: 25 });
+            expect(opened).toEqual([[1]]);
+            expect(shown.map(({ text }) => text)).toEqual([
+                "[a person; sent to him; he wrote 3 mails to this address; 12 mails from it in 90 days]\nFrom: Ann Example <ann@example.org>\nCan you send it?",
+            ]);
+            expect(got.tally.counts).toEqual({ promotion: 4, "scope-not-named": 1 });
+            expect([...got.tally.unnamed]).toEqual(["home@example.com"]);
+            expect(got.entries).toMatchObject([
+                { title: "Send the offer to Ann", due: "2027-01-04", origin: { place: "The offer", quote: null } },
+            ]);
+            expect(ends(got)).toEqual([["mail", "answered", undefined, "finish"]]);
+        });
+
+        test("his answer ends only a task that an answer is all of, and a mailing has no answer to wait for", async () => {
+            const config = configOf(["work@example.com"]);
+            const pay = says({ mine: true, title: "Pay the bill" });
+            expect(ends(await read(box([incoming(1)]), config, 25, { judge: pay }))).toEqual([
+                ["mail", "answered", undefined, "note"],
+            ]);
+            const mailing = await read(box([incoming(1, { from: "mailing" })]), config, 25, { judge: yes });
+            expect(mailing.entries).toHaveLength(1);
+            expect(mailing.entries[0].watch).toBeUndefined();
+        });
+
+        test("a look opens no mail, and a mail without a text here says so to the model", async () => {
+            const integration = box([incoming(1)]);
+            const look = await read(integration, configOf(["work@example.com"]), 25, { judge: "not-asked" });
+            expect(look.tally.counts).toMatchObject({ "no-judge": 1 });
+            expect(opened).toEqual([]);
+        });
+
+        test("a closed Mail is said, or started behind the other windows when he wants that", async () => {
+            let started = 0;
+            let given: AbortSignal | undefined;
+            const start = async (signal: AbortSignal) => {
+                given = signal;
+                started++;
+            };
+            const signal = AbortSignal.timeout(1000);
+            const refresh = (settings: object) =>
+                box([], { runs: () => false, start }).reads?.refresh?.(signal, settings);
+            await expect(refresh({})).rejects.toThrow("Mail is closed");
+            expect(started).toBe(0);
+            await expect(refresh({ startMail: true })).rejects.toThrow("starts now");
+            expect(started).toBe(1);
+            expect(given).toBe(signal);
+        });
     });
 });

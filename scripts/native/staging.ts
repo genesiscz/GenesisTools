@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Turns the staging widget and Clicky faces on or off in the NORMAL GenesisTools.app on this machine, and simulates
+ * Turns the staged faces (the widget, Clicky and the Clips window) on or off in the NORMAL GenesisTools.app on this machine, and simulates
  * denied privacy permissions there.
  *
  *   bun scripts/native/staging.ts on|off|status|start
@@ -110,7 +110,7 @@ if (verb === "on" || verb === "off") {
         process.exit(1);
     }
 
-    console.log(`Staging widget and Clicky faces ${verb === "on" ? "ON" : "OFF"} for ${DOMAIN}.`);
+    console.log(`Staged faces (widget, Clicky, Clips) ${verb === "on" ? "ON" : "OFF"} for ${DOMAIN}.`);
     // Agents' instructions follow this (src/question/lib/inbox-guidance.ts); the refresh rewrites the hooks' state file.
     console.log(`Native inbox for agents: ${nativeInboxState({ refresh: true })}`);
     if (verb === "on") {

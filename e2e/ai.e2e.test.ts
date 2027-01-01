@@ -39,7 +39,7 @@ describe("tools ai", () => {
         it("config --help exits 0", async () => {
             const r = await execTool(["ai", "config", "--help"]);
             expect(r.exitCode).toBe(0);
-            expect(r.stdout).toContain("Configure");
+            expect(r.stdout).toContain("Manage AI accounts");
         });
     });
 });

@@ -57,6 +57,7 @@ export interface IntakeEntry {
     waitsFor?: string;
     /** The event outside that ends the item, or says something about it. */
     watch?: Pick<TriggerDef, "kind" | "target" | "on" | "arg" | "effect">;
+    severity?: Severity;
 }
 
 /** The wait params of add and edit. The store builds WaitingFor from them and stamps `since`; null clears a part. */
@@ -3031,7 +3032,7 @@ function decideTakeIn(cmd: Extract<WorkCommand, { verb: "take-in" }>, view: Stor
     const more = new Map<ItemId, string[]>();
 
     for (const entry of cmd.entries) {
-        const { origin, formerly, title, type, project, due, waitsFor, watch } = entry;
+        const { origin, formerly, title, type, project, due, waitsFor, watch, severity } = entry;
         const keys = [origin.key, ...formerly];
         const held =
             keys.map((key) => made.get(key)).find((id) => id !== undefined) ??
@@ -3055,6 +3056,7 @@ function decideTakeIn(cmd: Extract<WorkCommand, { verb: "take-in" }>, view: Stor
             state: "spotted",
             project,
             title,
+            ...(severity !== undefined ? { severity } : {}),
             tags: [],
             fields: {
                 origin: formerly.length > 0 ? { ...origin, also: [...formerly] } : origin,

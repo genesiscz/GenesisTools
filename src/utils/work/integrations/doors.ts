@@ -1,8 +1,10 @@
 /** The methods of the integrations and of the outbox: what each door calls, and what it answers. */
 import { randomUUID } from "node:crypto";
+import { formatLocalDate } from "@genesiscz/utils/date";
 import { errorMessage } from "@genesiscz/utils/error-message";
 import {
     workIntakeInstallCommand,
+    workIntakeRunCommand,
     workIntegrationUseCommand,
     workTriggersInstallCommand,
 } from "@genesiscz/utils/genesis-tools/tools/work";
@@ -22,6 +24,7 @@ import { itemOfEntry } from "../store/decide";
 import { sqlView } from "../store/view";
 import type { TriggerTask, TriggerTaskRemoval } from "../triggers/types";
 import { COMMENT } from "./comment";
+import type { JudgeCall } from "./judge";
 import {
     checkOut,
     type OutboxCall,
@@ -34,19 +37,40 @@ import {
     sendOut,
 } from "./outbox";
 import { type IntakeReport, intakeActor, runIntake } from "./run";
-import { configOf, type IntegrationChange, type IntegrationsFile, type ReadConfig, withChange } from "./settings";
-import type {
-    IntakeRunResult,
-    IntegrationConfig,
-    IntegrationRow,
-    IntegrationsResult,
-    IntegrationUseResult,
-    OutboxResult,
-    OutboxRow,
-    ReplyResult,
+import {
+    configOf,
+    type IntegrationChange,
+    type IntegrationsFile,
+    type ReadConfig,
+    readerOf,
+    withChange,
+} from "./settings";
+import {
+    aiSchema,
+    type IntakeRunResult,
+    type IntegrationConfig,
+    type IntegrationRow,
+    type IntegrationsResult,
+    type IntegrationUseResult,
+    type OutboxResult,
+    type OutboxRow,
+    type Reader,
+    type ReaderOption,
+    type ReadersResult,
+    type ReplyResult,
 } from "./shapes";
 import { intakeStore } from "./state";
 import type { Integration } from "./types";
+
+/** The models that this Mac can ask. */
+export interface ReaderPort {
+    call: JudgeCall;
+    /** Why this choice cannot read, in words; null when it can. */
+    problem(reader: Reader): Promise<string | null>;
+    options(): Promise<ReaderOption[]>;
+    /** What the owner wrote about himself and lets a model read; "" for nothing. */
+    notes(): Promise<string>;
+}
 
 /** What the machine gives: the table, the owner's file, and the daemon task. */
 export interface IntegrationPort {
@@ -54,6 +78,8 @@ export interface IntegrationPort {
     document(): JsonDocument<IntegrationsFile>;
     /** Who says yes to a text that goes out; null in a sandbox home, which sends nothing. */
     person(): OutboxPerson | null;
+    /** null in a home with no model. */
+    readers(): ReaderPort | null;
     /** False for a project whose items are on a server store. */
     isLocal(project: string): boolean;
     /** The daemon task "work-intake" is registered; null when the daemon config cannot be read. */
@@ -82,12 +108,17 @@ export function integrationOff(port: IntegrationPort | undefined): (id: string) 
 
 /** One run stops after this many pages, and the next one goes on from there. */
 const PAGES = 40;
+/** At the end of `--rest` stands the last thing or the limit of a day, not a number of pages. */
+const REST_PAGES = 10_000;
 const PAGE_SIZE = 25;
 /**
- * One run over all integrations: a new one starts every five minutes, and the daemon ends it after two. Nothing starts in
- * the second half, so a slow source does not leave the one behind it a few seconds to fail in.
+ * One run of the task, over all integrations: a new one starts every five minutes. The daemon waits longer than this,
+ * for the window of the vault. Nothing starts in the second half, so a slow source never leaves the one behind it a few
+ * seconds to fail in.
  */
-const RUN_LIMIT_MS = 100_000;
+export const RUN_LIMIT_MS = 100_000;
+/** A person waits for it. The lease is renewed with every page. */
+const REST_LIMIT_MS = 15 * 60_000;
 const SEND_LIMIT_MS = 30_000;
 
 interface Ask {
@@ -126,9 +157,13 @@ function readFile<T>(verb: string, port: IntegrationPort): { file: IntegrationsF
 function rowOf(
     integration: Integration,
     { config, problem }: ReadConfig,
-    { db }: Pick<WorkContext, "db">
+    { db, now }: Pick<WorkContext, "db" | "now">
 ): IntegrationRow {
-    const state = intakeStore(db).peek(integration.id);
+    const store = intakeStore(db);
+    const state = store.peek(integration.id);
+    const work = integration.reads?.ai ?? null;
+    const ai = config?.ai ?? aiSchema.parse({});
+    const today = formatLocalDate(new Date(now?.() ?? Date.now()));
     return {
         id: integration.id,
         label: integration.label,
@@ -144,6 +179,18 @@ function rowOf(
             title,
             level: config?.approvals[id] ?? "ask",
         })),
+        ai:
+            work === null
+                ? null
+                : {
+                      reader: readerOf(work, ai),
+                      chosen: ai.reader !== undefined,
+                      does: work.does,
+                      callsPerDay: ai.callsPerDay,
+                      today: store.judgeCalls(integration.id, today),
+                      about: ai.about,
+                      notes: ai.notes,
+                  },
         lastRun: state.lastRun?.toISOString() ?? null,
         outcome: state.outcome,
         problem: problem ?? state.problem,
@@ -218,6 +265,47 @@ export async function integrations({ ctx }: Ask): Promise<Reply<IntegrationsResu
     return okReply("integrations", { scheduled, integrations: rows }, withNotes(notes));
 }
 
+export async function readers({ ctx }: Ask): Promise<Reply<ReadersResult>> {
+    const port = ctx.ports.integrations;
+    return port === undefined
+        ? missing("readers")
+        : okReply("readers", { readers: (await port.readers()?.options()) ?? [] });
+}
+
+/** The ids behind the names that are new, or why they cannot be named. Names that are paths have none. */
+async function placesOf(
+    { id, label, reads }: Integration,
+    scopes: readonly string[],
+    db: WorkContext["db"]
+): Promise<{ learnt: ReadonlyMap<string, string> } | { refused: Diagnostic }> {
+    const bound = new Map(Object.entries(intakeStore(db).peek(id).bound));
+    const names = new Set(scopes.filter((name) => !bound.has(name)));
+
+    if (reads === null || reads.idsOf === null || names.size === 0) {
+        return { learnt: new Map() };
+    }
+
+    const learnt = await reads.idsOf({ names, bound });
+
+    if ("kind" in learnt) {
+        const { reason, fix } = learnt;
+        const help = fix === null ? "" : ` ${fix.sentence} ${fix.command}`;
+        return { refused: errorDiagnostic("PLACES_UNREADABLE", `${reason}${help}`, "scopes") };
+    }
+
+    const strange = [...names].filter((name) => !learnt.has(name));
+    const look = workIntakeRunCommand(id, "--dry-run");
+    return strange.length === 0
+        ? { learnt }
+        : {
+              refused: errorDiagnostic(
+                  "NO_SUCH_PLACE",
+                  `${label} has nothing with the name ${strange.map((name) => `"${name}"`).join(", ")} now. See the names: ${look}`,
+                  "scopes"
+              ),
+          };
+}
+
 export async function integrationUse(
     { integration: id, ...change }: IntegrationChange & { integration: string },
     { ctx, dryRun }: Ask
@@ -243,6 +331,24 @@ export async function integrationUse(
         const message =
             'Only the owner says what an integration may read. Ask him, then repeat with --owner-said "<his words>" (MCP: ownerSaid).';
         return failReply(verb, [errorDiagnostic("OWNER_REQUIRED", message)]);
+    }
+
+    if (change.ai !== undefined && integration.reads?.ai == null) {
+        const message = `${integration.label} has no work for a model.`;
+        return failReply(verb, [errorDiagnostic("NO_READER", message, "ai")]);
+    }
+
+    const reader = change.ai?.reader ?? null;
+    const unfit = reader === null ? null : ((await port.readers()?.problem(reader)) ?? null);
+
+    if (unfit !== null) {
+        return failReply(verb, [errorDiagnostic("READER_REFUSED", unfit, "ai")]);
+    }
+
+    const places = await placesOf(integration, Object.keys(change.scopes ?? {}), ctx.db);
+
+    if ("refused" in places) {
+        return failReply(verb, [places.refused]);
     }
 
     const document = port.document();
@@ -280,6 +386,7 @@ export async function integrationUse(
             );
         }
 
+        changed.settings = integration.stamp(changed.settings, formatLocalDate(now));
         const wrong = integration.settingsProblem(changed.settings);
 
         if (wrong !== null) {
@@ -315,6 +422,10 @@ export async function integrationUse(
             return failReply(verb, [outcome.refused]);
         }
 
+        if (!dryRun) {
+            intakeStore(ctx.db).bind(id, Object.keys(outcome.changed.scopes), places.learnt);
+        }
+
         const row = rowOf(integration, { config: outcome.changed, problem: null }, ctx);
         const notes = [
             ...taskNote(row.enabled, await port.scheduled()),
@@ -346,8 +457,8 @@ function reportOf({ preview, fix, ...report }: IntakeReport): IntakeRunResult["r
 }
 
 export async function intakeRun(
-    ask: { integration?: string; since?: string; force?: boolean },
-    { ctx, dryRun, limitMs = RUN_LIMIT_MS }: Ask & { limitMs?: number }
+    ask: { integration?: string; since?: string; force?: boolean; rest?: boolean },
+    { ctx, dryRun, limitMs }: Ask & { limitMs?: number }
 ): Promise<Reply<IntakeRunResult>> {
     const verb = "intakeRun";
     const port = ctx.ports.integrations;
@@ -380,15 +491,18 @@ export async function intakeRun(
 
     const view = sqlView(ctx.db);
     const store = intakeStore(ctx.db);
-    const signal = AbortSignal.timeout(limitMs);
+    const rest = ask.rest === true;
+    const limit = limitMs ?? (rest ? REST_LIMIT_MS : RUN_LIMIT_MS);
+    const signal = AbortSignal.timeout(limit);
     const began = performance.now();
     const reports: IntakeRunResult["reports"] = [];
     const left: string[] = [];
-    // The one that waits the longest goes first, so what this run leaves is the first of the next one.
+
+    // The one that waits the longest goes first, so what a full run leaves is the first of the next one.
     const lastRun = ({ id }: Integration) => store.peek(id).lastRun?.getTime() ?? 0;
 
     for (const integration of chosen.toSorted((a, b) => lastRun(a) - lastRun(b))) {
-        if (performance.now() - began > limitMs / 2) {
+        if (performance.now() - began > limit / 2) {
             left.push(integration.label);
             continue;
         }
@@ -412,15 +526,18 @@ export async function intakeRun(
                     const made = store.made(reply.data.changes);
                     return { made, known: command.entries.length - made };
                 },
+                judge: port.readers()?.call ?? null,
+                notes: async () => (await port.readers()?.notes()) ?? "",
                 owner: randomUUID(),
                 now: () => new Date(ctx.now?.() ?? Date.now()),
             },
             {
                 since: ask.since ?? null,
-                force: ask.force === true || ask.since !== undefined,
+                force: ask.force === true || ask.since !== undefined || rest,
                 dryRun,
                 signal,
-                pages: PAGES,
+                pages: rest ? REST_PAGES : PAGES,
+                rest,
                 limit: PAGE_SIZE,
             }
         );

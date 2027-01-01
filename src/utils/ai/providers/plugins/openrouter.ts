@@ -5,7 +5,9 @@ import { createOpenRouter, type OpenRouterChatSettings } from "@openrouter/ai-sd
 import { z } from "zod";
 import type { AccountEntry } from "../../config/schema";
 import { resolveCredential } from "../credentials";
+import { openRouterMedia, openRouterVideo } from "../openrouter-video";
 import type { BindContext, Capability, ProviderBinding, ProviderPlugin } from "../plugin-types";
+import { restVideoModel } from "../rest-video-model";
 
 /**
  * OpenRouter, as a provider rather than as an OpenAI-compatible endpoint.
@@ -30,7 +32,7 @@ const DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
 const APP_NAME = "GenesisTools";
 const APP_URL = "https://github.com/genesiscz/GenesisTools";
 
-const CAPABILITIES: Capability[] = ["chat", "summarize", "translate", "image", "embed", "transcribe"];
+const CAPABILITIES: Capability[] = ["chat", "summarize", "translate", "image", "video", "embed", "transcribe"];
 
 /**
  * OpenRouter's provider-routing controls.
@@ -166,6 +168,7 @@ export const openRouterPlugin: ProviderPlugin = {
     kind: "api-key",
     capabilities: new Set(CAPABILITIES),
     credential: { fields: ["apiKey"], envKeys: ["OPENROUTER_API_KEY"], required: ["apiKey"] },
+    media: openRouterMedia,
 
     async bind(ctx: BindContext): Promise<ProviderBinding> {
         const { apiKey } = await resolveCredential(ctx.account, this.credential);
@@ -206,6 +209,8 @@ export const openRouterPlugin: ProviderPlugin = {
             language: (modelId: string) => provider.chat(modelId, settings),
             embedding: (modelId: string) => provider.textEmbeddingModel(modelId),
             image: (modelId: string) => provider.imageModel(modelId),
+            video: (modelId: string) =>
+                restVideoModel(openRouterVideo({ apiKey, baseUrl: baseURL, transport: ctx.fetch }), modelId),
             transcription: (modelId: string) => whisper.transcription(modelId),
         };
     },

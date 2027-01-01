@@ -220,7 +220,7 @@ export interface ReplEngineOptions {
 export const RUN_TIMEOUT_MS = 30_000;
 /** The budget with a toolset whose calls render, export or record: an edit script ran past 30 s every time (round 5). */
 export const LONG_RUN_TIMEOUT_MS = 600_000;
-export const LONG_RUN_TOOLSETS = ["movies", "recorder", "editor"] as const;
+export const LONG_RUN_TOOLSETS = ["movies", "recorder", "editor", "clips"] as const;
 
 /** A run's default budget: 10 minutes when a toolset that renders or records is loaded, else 30 s. */
 export function runTimeoutFor(toolsets: readonly string[]): number {

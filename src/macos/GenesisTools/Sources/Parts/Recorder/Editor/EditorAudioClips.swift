@@ -65,21 +65,23 @@ struct DuckingSection: View {
     }
 
     @Bindable var model: EditorModel
+    @GenReduceMotion private var reduceMotion
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.duckingSection")
         let ducking = model.project.audio.ducking
         VStack(alignment: .leading, spacing: 8) {
             SwitchRow("Set the dip in dB", isOn: Binding(get: { ducking != nil }, set: { on in
                 model.setDucking(on ? { _ in } : nil)
-            }))
+            }).disclosing(reduceMotion: reduceMotion))
             .instantTooltip("The music drops by a set number of decibels under speech, with its own fade time and sources")
             .accessibilityIdentifier("recorder.audio.ducking")
             if let ducking {
-                SectionLabel(text: "Quieter by", value: ducking.db == 0 ? "Off" : "\(Int(ducking.db.rounded())) dB")
-                Slider(value: Binding(get: { ducking.db }, set: { value in model.setDucking { $0.db = value.rounded() } }), in: EditLimits.duckingDb)
-                    .accessibilityLabel("Music quieter under speech, in decibels")
-                    .accessibilityValue("\(Int(ducking.db.rounded())) dB")
-                    .accessibilityIdentifier("recorder.audio.ducking.db")
+                VStack(alignment: .leading, spacing: 8) {
+                InspectorSlider("Quieter by", words: { $0 == 0 ? "Off" : "\(Int($0.rounded())) dB" }, value: ducking.db, in: EditLimits.duckingDb,
+                                id: "recorder.audio.ducking.db", spoken: "Music quieter under speech, in decibels") { value in
+                    model.setDucking { $0.db = value.rounded() }
+                }
                 SectionLabel(text: "Dip and return", value: Self.fadeLabel(ducking.fadeMs))
                 GenSegmentedTabs("Dip time", items: Self.fadeValues(ducking.fadeMs).map { GenSegmentedTabs<Int>.Item($0, Self.fadeLabel($0)) },
                                  selection: Binding(get: { ducking.fadeMs }, set: { value in model.setDucking { $0.fadeMs = value } }),
@@ -88,8 +90,11 @@ struct DuckingSection: View {
                     .accessibilityIdentifier("recorder.audio.ducking.transcript")
                 SwitchRow("Under the voiceovers", isOn: Binding(get: { ducking.voiceovers }, set: { on in model.setDucking { $0.voiceovers = on } }))
                     .accessibilityIdentifier("recorder.audio.ducking.voiceovers")
+                }
+                .transition(.genReveal)
             }
         }
+        .clipped()
     }
 }
 
@@ -98,6 +103,7 @@ struct VoiceoverSection: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.voiceoverSection")
         let clips = model.project.audio.voiceovers ?? []
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: "Voiceovers", value: clips.isEmpty ? nil : "\(clips.count)")
@@ -119,6 +125,7 @@ private struct VoiceoverRow: View {
     @State private var missing = false
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.voiceoverRow")
         let plays = TimelineMap.outputTime(ofSource: clip.atUs, in: model.project)
         // A card's line plays where the export lays it: a card that went away or got shorter under it plays nothing.
         let cards = CardSpans(project: model.project, enabled: true)
@@ -131,8 +138,12 @@ private struct VoiceoverRow: View {
                 Image(systemName: missing ? "exclamationmark.triangle.fill" : "waveform")
                     .foregroundStyle(missing ? Color.orange : RecorderPalette.dim)
                     .accessibilityHidden(true)
-                Text(verbatim: name).lineLimit(1).truncationMode(.middle)
-                    .instantTooltip(missing ? "\(clip.file) is gone; it does not play" : clip.file)
+                if missing {
+                    Text(verbatim: name).lineLimit(1).truncationMode(.middle)
+                        .instantTooltip("\(clip.file) is gone; it does not play")
+                } else {
+                    PathLabel(path: clip.file, font: .body, showIcons: false, title: name, color: Color.primary)
+                }
                 Spacer()
                 if let card = clip.card {
                     // Round 3 (2026-11-08): a card's line plays only in the export, over its card.
@@ -156,14 +167,12 @@ private struct VoiceoverRow: View {
                 }
                 .accessibilityIdentifier("recorder.audio.voiceover.remove.\(clip.id)")
             }
-            Slider(value: Binding(get: { clip.volume }, set: { value in
+            InspectorSlider("Volume", words: NumberWords.percent, value: clip.volume, in: 0...2, step: 0.01, spoken: "\(name) volume") { value in
                 model.setAudio { audio in
                     guard let index = audio.voiceovers?.firstIndex(where: { $0.id == clip.id }) else { return }
-                    audio.voiceovers?[index].volume = (value * 20).rounded() / 20
+                    audio.voiceovers?[index].volume = value
                 }
-            }), in: 0...2)
-            .accessibilityLabel("\(name) volume")
-            .accessibilityValue("\(Int((clip.volume * 100).rounded())) percent")
+            }
         }
         .accessibilityElement(children: .contain)
         .liveRow()

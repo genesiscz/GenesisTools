@@ -1,6 +1,6 @@
 /**
- * Next steps of recorded meetings. The app that recorded a meeting writes them into its summary, so no model reads
- * anything here, and `personal` keeps it so: the compiler refuses a finding of this source that a model must judge.
+ * Next steps of recorded meetings. The app that recorded a meeting writes them into its summary, so the steps that name the
+ * owner need no model. One that the owner chose reads the steps that name nobody, and says how urgent the others are.
  */
 import type { NextStepsReader, RecordedMeeting, RecordedSummary, RecordMark } from "@app/meetings/lib/next-steps";
 import { isJsonParseError } from "@genesiscz/utils/json";
@@ -35,7 +35,10 @@ function stepHash(text: string): string {
         .slice(0, 16);
 }
 
-function stepsOf(raw: Raw, { me, others }: Settings): Finding<never, "personal">[] {
+const TASK = `Each row is a next step from the summary of a meeting, and "place" is the meeting.
+mine is true when the words show that the owner has to do it. mine is false when the words name another person, when it is for the whole team, and when nothing shows who does it.`;
+
+function stepsOf(raw: Raw, { me, others }: Settings): Finding<never>[] {
     const { record, recording, parts, title, start, summary } = raw;
     const withheld = (id: string, why: WithheldReason) => ({ kind: "withheld", id, why }) as const;
 
@@ -55,8 +58,22 @@ function stepsOf(raw: Raw, { me, others }: Settings): Finding<never, "personal">
             return withheld(id, "owner-not-known");
         }
 
+        const formerly = parts.map((part) => `${part}#${hash}`);
+        // The summary says it and cites no line, so there is no speaker and no quote. No link either: the one route to a
+        // meeting plays its sound.
+        const said = { who: null, place: title, quote: null, link: null, remote: null, at: start };
+
         if (who === null) {
-            return withheld(id, "unknown-person");
+            const owner = me.length > 0 ? ` The owner is ${me.join(" or ")}.` : "";
+            return {
+                kind: "maybe",
+                id,
+                formerly,
+                title: text,
+                text: `The summary names nobody for this step: ${text}${owner}`,
+                said,
+                otherwise: "unknown-person",
+            };
         }
 
         const mine = me.length > 0 ? me.some((name) => sameName(name, who.name)) : who.account;
@@ -68,12 +85,11 @@ function stepsOf(raw: Raw, { me, others }: Settings): Finding<never, "personal">
         return {
             kind: "item",
             id,
-            formerly: parts.map((part) => `${part}#${hash}`),
+            formerly,
             title: text,
+            text,
             type: "todo",
-            // The summary says it and cites no line, so there is no speaker and no quote. No link either: the one route
-            // to a meeting plays its sound.
-            said: { who: null, place: title, quote: null, link: null, remote: null, at: start },
+            said,
             ...(mine ? {} : { waitsFor: who.name }),
         };
     });
@@ -152,6 +168,11 @@ export function meetingsIntegration(load: () => Promise<NextStepsReader> = meeti
                 }
 
                 return { kind: "page", things, unreadable, end: records.at(-1) ?? null, more };
+            },
+            ai: {
+                by: "off",
+                does: "finds your steps among the ones that name nobody, and says which steps are urgent",
+                task: TASK,
             },
             find: stepsOf,
         },

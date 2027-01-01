@@ -4,6 +4,14 @@ import { attachReadonly, detachQuietly } from "@genesiscz/utils/database/attach"
 import { logger } from "@genesiscz/utils/logger";
 import { ENVELOPE_INDEX_PATH } from "@genesiscz/utils/macos/mail/constants";
 import type { MailDB } from "@genesiscz/utils/macos/mail/db-types";
+import { type IncomingAsk, type IncomingPage, readIncomingMails } from "@genesiscz/utils/macos/mail/incoming";
+import {
+    type MailReply,
+    mailReply,
+    readSentMails,
+    type SentAsk,
+    type SentPage,
+} from "@genesiscz/utils/macos/mail/sent";
 import type {
     AccountInfo,
     MailAttachment,
@@ -201,6 +209,21 @@ export class MailDatabase extends MacDatabase {
      */
     async selectStaleChunkIds(indexDb: Database, tableName: string): Promise<string[]> {
         return selectStaleMailChunkIds(indexDb, this.getDb(), tableName);
+    }
+
+    /** New mails that could need the owner (mail/incoming.ts). */
+    incomingMails(ask: IncomingAsk): IncomingPage {
+        return readIncomingMails(this.getDb(), ask);
+    }
+
+    /** Mails that he sent and that can be a promise or a question of his (mail/sent.ts). */
+    sentMails(ask: SentAsk): SentPage {
+        return readSentMails(this.getDb(), ask);
+    }
+
+    /** Whether somebody that the mail was for wrote in its thread after it. */
+    replyTo(own: readonly string[], messageId: string): MailReply {
+        return mailReply(this.getDb(), own, messageId);
     }
 
     /** The addresses he sends as, by his sent mailboxes (mail/waiting.ts). */

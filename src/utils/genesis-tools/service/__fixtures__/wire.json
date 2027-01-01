@@ -499,7 +499,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -518,7 +534,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": []
     }
@@ -570,7 +587,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -591,7 +624,8 @@
         "manual": "fixture",
         "picked": [
           "fixture"
-        ]
+        ],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -639,7 +673,23 @@
             "kind": "open-link",
             "label": "fixture",
             "url": "https://example.com/fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -658,7 +708,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -700,7 +751,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -740,7 +807,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -790,7 +873,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -837,7 +936,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -856,7 +971,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": []
     }
@@ -908,7 +1024,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -929,7 +1061,8 @@
         "manual": "fixture",
         "picked": [
           "fixture"
-        ]
+        ],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -977,7 +1110,23 @@
             "kind": "open-link",
             "label": "fixture",
             "url": "https://example.com/fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -996,7 +1145,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -1038,7 +1188,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -1078,7 +1244,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -1128,7 +1310,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -1167,7 +1365,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": []
     }
@@ -1196,7 +1395,8 @@
         "manual": "fixture",
         "picked": [
           "fixture"
-        ]
+        ],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -1233,7 +1433,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -1330,7 +1531,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -1349,7 +1566,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": []
     }
@@ -1400,7 +1618,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -1421,7 +1655,8 @@
         "manual": "fixture",
         "picked": [
           "fixture"
-        ]
+        ],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -1468,7 +1703,23 @@
             "kind": "open-link",
             "label": "fixture",
             "url": "https://example.com/fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -1487,7 +1738,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -1528,7 +1780,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -1567,7 +1835,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -1616,7 +1900,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ]
     },
@@ -1663,7 +1963,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -1685,7 +2001,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": []
     }
@@ -1737,7 +2054,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -1761,7 +2094,8 @@
         "manual": "fixture",
         "picked": [
           "fixture"
-        ]
+        ],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -1809,7 +2143,23 @@
             "kind": "open-link",
             "label": "fixture",
             "url": "https://example.com/fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -1831,7 +2181,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -1873,7 +2224,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -1916,7 +2283,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -1969,7 +2352,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -2019,7 +2418,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -2041,7 +2456,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": []
     }
@@ -2093,7 +2509,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -2117,7 +2549,8 @@
         "manual": "fixture",
         "picked": [
           "fixture"
-        ]
+        ],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -2165,7 +2598,23 @@
             "kind": "open-link",
             "label": "fixture",
             "url": "https://example.com/fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -2187,7 +2636,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -2229,7 +2679,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -2272,7 +2738,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -2325,7 +2807,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -2514,7 +3012,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -2536,7 +3050,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": []
     }
@@ -2588,7 +3103,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -2612,7 +3143,8 @@
         "manual": "fixture",
         "picked": [
           "fixture"
-        ]
+        ],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -2660,7 +3192,23 @@
             "kind": "open-link",
             "label": "fixture",
             "url": "https://example.com/fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -2682,7 +3230,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -2724,7 +3273,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -2767,7 +3332,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -2820,7 +3401,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -2870,7 +3467,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -2892,7 +3505,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": []
     }
@@ -2944,7 +3558,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -2968,7 +3598,8 @@
         "manual": "fixture",
         "picked": [
           "fixture"
-        ]
+        ],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -3016,7 +3647,23 @@
             "kind": "open-link",
             "label": "fixture",
             "url": "https://example.com/fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -3038,7 +3685,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -3080,7 +3728,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -3123,7 +3787,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -3176,7 +3856,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -3226,7 +3922,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -3248,7 +3960,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": []
     }
@@ -3300,7 +4013,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -3324,7 +4053,8 @@
         "manual": "fixture",
         "picked": [
           "fixture"
-        ]
+        ],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -3372,7 +4102,23 @@
             "kind": "open-link",
             "label": "fixture",
             "url": "https://example.com/fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -3394,7 +4140,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       },
       "skipped": [
         {
@@ -3436,7 +4183,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -3479,7 +4242,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -3532,7 +4311,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -18763,6 +19558,17 @@
               "watches": true,
               "settings": {},
               "actions": [],
+              "ai": {
+                "reader": {
+                  "by": "off"
+                },
+                "chosen": true,
+                "does": "fixture",
+                "callsPerDay": 1,
+                "today": 1,
+                "about": "fixture",
+                "notes": true
+              },
               "lastRun": "fixture",
               "outcome": "fixture",
               "problem": "fixture",
@@ -18774,7 +19580,11 @@
                 "made": 1,
                 "known": 1,
                 "counts": {},
-                "unnamed": []
+                "unnamed": [],
+                "behind": true,
+                "asked": "fixture",
+                "askedAt": "fixture",
+                "unreadable": 1
               }
             }
           ]
@@ -18861,6 +19671,20 @@
                   "level": "allow"
                 }
               ],
+              "ai": {
+                "reader": {
+                  "by": "account",
+                  "account": "fixture",
+                  "model": "fixture",
+                  "paid": true
+                },
+                "chosen": true,
+                "does": "fixture",
+                "callsPerDay": 1,
+                "today": 1,
+                "about": "fixture",
+                "notes": true
+              },
               "lastRun": null,
               "outcome": null,
               "problem": null,
@@ -18874,7 +19698,11 @@
                 "counts": {},
                 "unnamed": [
                   "fixture"
-                ]
+                ],
+                "behind": true,
+                "asked": "fixture",
+                "askedAt": "fixture",
+                "unreadable": 1
               }
             }
           ]
@@ -18931,12 +19759,168 @@
               "watches": true,
               "settings": {},
               "actions": [],
+              "ai": {
+                "reader": {
+                  "by": "proxy",
+                  "model": "fixture",
+                  "paid": true
+                },
+                "chosen": true,
+                "does": "fixture",
+                "callsPerDay": 1,
+                "today": 1,
+                "about": "fixture",
+                "notes": true
+              },
               "lastRun": "fixture",
               "outcome": "fixture",
               "problem": "fixture",
               "failures": 1,
               "since": "fixture",
               "lastRead": null
+            }
+          ]
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "subjects": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.integrations",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "scheduled": true,
+          "integrations": [
+            {
+              "id": "fixture",
+              "label": "fixture",
+              "privacy": "work",
+              "enabled": true,
+              "project": "fixture",
+              "from": "fixture",
+              "scopes": {},
+              "watches": true,
+              "settings": {},
+              "actions": [],
+              "ai": {
+                "reader": {
+                  "by": "jev",
+                  "paid": true
+                },
+                "chosen": true,
+                "does": "fixture",
+                "callsPerDay": 1,
+                "today": 1,
+                "about": "fixture",
+                "notes": true
+              },
+              "lastRun": "fixture",
+              "outcome": "fixture",
+              "problem": "fixture",
+              "failures": 1,
+              "since": "fixture",
+              "lastRead": {
+                "at": "fixture",
+                "read": 1,
+                "made": 1,
+                "known": 1,
+                "counts": {},
+                "unnamed": [],
+                "behind": true,
+                "asked": "fixture",
+                "askedAt": "fixture",
+                "unreadable": 1
+              }
+            }
+          ]
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "subjects": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.integrations",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "scheduled": true,
+          "integrations": [
+            {
+              "id": "fixture",
+              "label": "fixture",
+              "privacy": "work",
+              "enabled": true,
+              "project": "fixture",
+              "from": "fixture",
+              "scopes": {},
+              "watches": true,
+              "settings": {},
+              "actions": [],
+              "ai": null,
+              "lastRun": "fixture",
+              "outcome": "fixture",
+              "problem": "fixture",
+              "failures": 1,
+              "since": "fixture",
+              "lastRead": {
+                "at": "fixture",
+                "read": 1,
+                "made": 1,
+                "known": 1,
+                "counts": {},
+                "unnamed": [],
+                "behind": true,
+                "asked": "fixture",
+                "askedAt": "fixture",
+                "unreadable": 1
+              }
             }
           ]
         },
@@ -19022,6 +20006,324 @@
     }
   },
   {
+    "method": "work.readers",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "readers": []
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "subjects": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.readers",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "readers": [
+            {
+              "reader": {
+                "by": "off"
+              },
+              "title": "fixture",
+              "costs": "nothing",
+              "note": "fixture"
+            }
+          ]
+        },
+        "diagnostics": [
+          {
+            "code": "fixture",
+            "severity": "error",
+            "message": "fixture",
+            "field": "fixture",
+            "data": null
+          }
+        ],
+        "next": [
+          {
+            "do": "fixture",
+            "call": {
+              "method": "fixture",
+              "params": {}
+            },
+            "ask": "fixture"
+          }
+        ],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [
+            1
+          ],
+          "subjects": [
+            "fixture"
+          ],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.readers",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "readers": [
+            {
+              "reader": {
+                "by": "account",
+                "account": "fixture",
+                "model": "fixture",
+                "paid": true
+              },
+              "title": "fixture",
+              "costs": "nothing",
+              "note": null
+            }
+          ]
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "subjects": [],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.readers",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "readers": [
+            {
+              "reader": {
+                "by": "proxy",
+                "model": "fixture",
+                "paid": true
+              },
+              "title": "fixture",
+              "costs": "nothing",
+              "note": "fixture"
+            }
+          ]
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "subjects": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.readers",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "readers": [
+            {
+              "reader": {
+                "by": "jev",
+                "paid": true
+              },
+              "title": "fixture",
+              "costs": "nothing",
+              "note": "fixture"
+            }
+          ]
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "subjects": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.readers",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.readers",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "work.readers",
+    "params": {
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
     "method": "work.integrationUse",
     "params": {
       "integration": "fixture",
@@ -19029,6 +20331,14 @@
       "project": "fixture",
       "scopes": {},
       "settings": {},
+      "ai": {
+        "reader": {
+          "by": "off"
+        },
+        "callsPerDay": 1,
+        "about": "fixture",
+        "notes": true
+      },
       "approvals": {},
       "call": {
         "request": "fixture",
@@ -19057,6 +20367,17 @@
             "watches": true,
             "settings": {},
             "actions": [],
+            "ai": {
+              "reader": {
+                "by": "off"
+              },
+              "chosen": true,
+              "does": "fixture",
+              "callsPerDay": 1,
+              "today": 1,
+              "about": "fixture",
+              "notes": true
+            },
             "lastRun": "fixture",
             "outcome": "fixture",
             "problem": "fixture",
@@ -19068,7 +20389,11 @@
               "made": 1,
               "known": 1,
               "counts": {},
-              "unnamed": []
+              "unnamed": [],
+              "behind": true,
+              "asked": "fixture",
+              "askedAt": "fixture",
+              "unreadable": 1
             }
           },
           "file": "fixture"
@@ -19094,6 +20419,17 @@
       "project": "fixture",
       "scopes": {},
       "settings": {},
+      "ai": {
+        "reader": {
+          "by": "account",
+          "account": "fixture",
+          "model": "fixture",
+          "paid": true
+        },
+        "callsPerDay": 1,
+        "about": "fixture",
+        "notes": true
+      },
       "approvals": {},
       "call": {
         "request": "fixture",
@@ -19128,6 +20464,20 @@
                 "level": "allow"
               }
             ],
+            "ai": {
+              "reader": {
+                "by": "account",
+                "account": "fixture",
+                "model": "fixture",
+                "paid": true
+              },
+              "chosen": true,
+              "does": "fixture",
+              "callsPerDay": 1,
+              "today": 1,
+              "about": "fixture",
+              "notes": true
+            },
             "lastRun": null,
             "outcome": null,
             "problem": null,
@@ -19141,7 +20491,11 @@
               "counts": {},
               "unnamed": [
                 "fixture"
-              ]
+              ],
+              "behind": true,
+              "asked": "fixture",
+              "askedAt": "fixture",
+              "unreadable": 1
             }
           },
           "file": "fixture"
@@ -19198,6 +20552,16 @@
       "project": "fixture",
       "scopes": {},
       "settings": {},
+      "ai": {
+        "reader": {
+          "by": "proxy",
+          "model": "fixture",
+          "paid": true
+        },
+        "callsPerDay": 1,
+        "about": "fixture",
+        "notes": true
+      },
       "approvals": {},
       "call": {
         "request": "fixture",
@@ -19226,6 +20590,19 @@
             "watches": true,
             "settings": {},
             "actions": [],
+            "ai": {
+              "reader": {
+                "by": "proxy",
+                "model": "fixture",
+                "paid": true
+              },
+              "chosen": true,
+              "does": "fixture",
+              "callsPerDay": 1,
+              "today": 1,
+              "about": "fixture",
+              "notes": true
+            },
             "lastRun": "fixture",
             "outcome": "fixture",
             "problem": "fixture",
@@ -19263,6 +20640,180 @@
       "project": "fixture",
       "scopes": {},
       "settings": {},
+      "ai": {
+        "reader": {
+          "by": "jev",
+          "paid": true
+        },
+        "callsPerDay": 1,
+        "about": "fixture",
+        "notes": true
+      },
+      "approvals": {},
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "integration": {
+            "id": "fixture",
+            "label": "fixture",
+            "privacy": "work",
+            "enabled": true,
+            "project": "fixture",
+            "from": "fixture",
+            "scopes": {},
+            "watches": true,
+            "settings": {},
+            "actions": [],
+            "ai": {
+              "reader": {
+                "by": "jev",
+                "paid": true
+              },
+              "chosen": true,
+              "does": "fixture",
+              "callsPerDay": 1,
+              "today": 1,
+              "about": "fixture",
+              "notes": true
+            },
+            "lastRun": "fixture",
+            "outcome": "fixture",
+            "problem": "fixture",
+            "failures": 1,
+            "since": "fixture",
+            "lastRead": {
+              "at": "fixture",
+              "read": 1,
+              "made": 1,
+              "known": 1,
+              "counts": {},
+              "unnamed": [],
+              "behind": true,
+              "asked": "fixture",
+              "askedAt": "fixture",
+              "unreadable": 1
+            }
+          },
+          "file": "fixture"
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "subjects": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.integrationUse",
+    "params": {
+      "integration": "fixture",
+      "enabled": true,
+      "project": "fixture",
+      "scopes": {},
+      "settings": {},
+      "ai": {
+        "reader": null,
+        "callsPerDay": 1,
+        "about": "fixture",
+        "notes": true
+      },
+      "approvals": {},
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "integration": {
+            "id": "fixture",
+            "label": "fixture",
+            "privacy": "work",
+            "enabled": true,
+            "project": "fixture",
+            "from": "fixture",
+            "scopes": {},
+            "watches": true,
+            "settings": {},
+            "actions": [],
+            "ai": null,
+            "lastRun": "fixture",
+            "outcome": "fixture",
+            "problem": "fixture",
+            "failures": 1,
+            "since": "fixture",
+            "lastRead": {
+              "at": "fixture",
+              "read": 1,
+              "made": 1,
+              "known": 1,
+              "counts": {},
+              "unnamed": [],
+              "behind": true,
+              "asked": "fixture",
+              "askedAt": "fixture",
+              "unreadable": 1
+            }
+          },
+          "file": "fixture"
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "subjects": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.integrationUse",
+    "params": {
+      "integration": "fixture",
+      "enabled": true,
+      "project": "fixture",
+      "scopes": {},
+      "settings": {},
+      "ai": {
+        "reader": {
+          "by": "off"
+        },
+        "callsPerDay": 1,
+        "about": "fixture",
+        "notes": true
+      },
       "approvals": {},
       "call": {
         "request": "fixture",
@@ -19286,6 +20837,14 @@
       "project": "fixture",
       "scopes": {},
       "settings": {},
+      "ai": {
+        "reader": {
+          "by": "off"
+        },
+        "callsPerDay": 1,
+        "about": "fixture",
+        "notes": true
+      },
       "approvals": {},
       "call": {
         "request": "fixture",
@@ -19319,6 +20878,14 @@
       "project": "fixture",
       "scopes": {},
       "settings": {},
+      "ai": {
+        "reader": {
+          "by": "off"
+        },
+        "callsPerDay": 1,
+        "about": "fixture",
+        "notes": true
+      },
       "approvals": {},
       "call": {
         "request": "fixture",
@@ -20602,6 +22169,7 @@
       "integration": "fixture",
       "since": "2026-12-01",
       "force": true,
+      "rest": true,
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -20640,6 +22208,7 @@
       "integration": "fixture",
       "since": "2026-12-01",
       "force": true,
+      "rest": true,
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -20671,6 +22240,7 @@
                 "command": "fixture",
                 "sentence": "fixture"
               },
+              "nothingNamed": true,
               "preview": []
             }
           ]
@@ -20725,6 +22295,7 @@
       "integration": "fixture",
       "since": "2026-12-01",
       "force": true,
+      "rest": true,
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -20755,6 +22326,7 @@
               ],
               "problem": null,
               "fix": null,
+              "nothingNamed": true,
               "preview": [
                 {
                   "title": "fixture",
@@ -20793,6 +22365,7 @@
       "integration": "fixture",
       "since": "2026-12-01",
       "force": true,
+      "rest": true,
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -20813,6 +22386,7 @@
       "integration": "fixture",
       "since": "2026-12-01",
       "force": true,
+      "rest": true,
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -20843,6 +22417,7 @@
       "integration": "fixture",
       "since": "2026-12-01",
       "force": true,
+      "rest": true,
       "call": {
         "request": "fixture",
         "dryRun": true,
@@ -29968,6 +31543,1260 @@
     }
   },
   {
+    "method": "aiUse.ask",
+    "params": {
+      "id": "fixture",
+      "use": {
+        "tool": "fixture",
+        "toolTitle": "fixture",
+        "use": "fixture",
+        "title": "fixture",
+        "modelTitle": "fixture"
+      },
+      "about": "fixture",
+      "guess": {
+        "tokens": 0,
+        "from": "counted",
+        "runs": 1
+      },
+      "why": {
+        "kind": "first"
+      },
+      "accounts": [
+        {
+          "id": "fixture",
+          "name": "fixture",
+          "provider": "fixture",
+          "costs": "plan",
+          "room": "fixture",
+          "stopped": {
+            "id": "fixture",
+            "why": "limit",
+            "until": "fixture"
+          },
+          "usd": {
+            "about": 0,
+            "cap": 0
+          }
+        }
+      ],
+      "ticked": []
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "id": "fixture",
+        "status": "done",
+        "reason": "fixture",
+        "method": "click",
+        "via": "fixture",
+        "elevation": "fixture",
+        "note": "fixture",
+        "exitCode": -9007199254740991,
+        "outputTail": "fixture",
+        "verified": true,
+        "manual": "fixture",
+        "picked": [],
+        "remember": "fixture"
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "aiUse.ask",
+    "params": {
+      "id": "fixture",
+      "use": {
+        "tool": "fixture",
+        "toolTitle": "fixture",
+        "use": "fixture",
+        "title": "fixture",
+        "modelTitle": "fixture"
+      },
+      "about": "fixture",
+      "guess": null,
+      "why": {
+        "kind": "over"
+      },
+      "accounts": [
+        {
+          "id": "fixture",
+          "name": "fixture",
+          "provider": "fixture",
+          "costs": "plan",
+          "room": "fixture",
+          "stopped": {
+            "id": "fixture",
+            "why": "limit",
+            "until": "fixture"
+          },
+          "usd": {
+            "about": 0,
+            "cap": 0
+          }
+        }
+      ],
+      "ticked": [
+        "fixture"
+      ]
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "id": "fixture",
+        "status": "done",
+        "reason": null,
+        "method": "click",
+        "via": "fixture",
+        "elevation": null,
+        "note": null,
+        "exitCode": null,
+        "outputTail": "fixture",
+        "verified": null,
+        "manual": "fixture",
+        "picked": [
+          "fixture"
+        ],
+        "remember": "fixture"
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "aiUse.ask",
+    "params": {
+      "id": "fixture",
+      "use": {
+        "tool": "fixture",
+        "toolTitle": "fixture",
+        "use": "fixture",
+        "title": "fixture",
+        "modelTitle": "fixture"
+      },
+      "about": "fixture",
+      "guess": {
+        "tokens": 0,
+        "from": "counted",
+        "runs": 1
+      },
+      "why": {
+        "kind": "other-account"
+      },
+      "accounts": [
+        {
+          "id": "fixture",
+          "name": "fixture",
+          "provider": "fixture",
+          "costs": "plan",
+          "room": null,
+          "stopped": {
+            "id": "fixture",
+            "why": "limit",
+            "until": null
+          },
+          "usd": null
+        }
+      ],
+      "ticked": []
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "id": "fixture",
+        "status": "done",
+        "reason": "fixture",
+        "method": "click",
+        "via": "fixture",
+        "elevation": "fixture",
+        "note": "fixture",
+        "exitCode": -9007199254740991,
+        "outputTail": "fixture",
+        "verified": true,
+        "manual": "fixture",
+        "picked": [],
+        "remember": "fixture"
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "aiUse.ask",
+    "params": {
+      "id": "fixture",
+      "use": {
+        "tool": "fixture",
+        "toolTitle": "fixture",
+        "use": "fixture",
+        "title": "fixture",
+        "modelTitle": "fixture"
+      },
+      "about": "fixture",
+      "guess": {
+        "tokens": 0,
+        "from": "counted",
+        "runs": 1
+      },
+      "why": {
+        "kind": "stopped",
+        "accounts": []
+      },
+      "accounts": [
+        {
+          "id": "fixture",
+          "name": "fixture",
+          "provider": "fixture",
+          "costs": "plan",
+          "room": "fixture",
+          "stopped": null,
+          "usd": {
+            "about": 0,
+            "cap": 0
+          }
+        }
+      ],
+      "ticked": []
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "aiUse.ask",
+    "params": {
+      "id": "fixture",
+      "use": {
+        "tool": "fixture",
+        "toolTitle": "fixture",
+        "use": "fixture",
+        "title": "fixture",
+        "modelTitle": "fixture"
+      },
+      "about": "fixture",
+      "guess": {
+        "tokens": 0,
+        "from": "counted",
+        "runs": 1
+      },
+      "why": {
+        "kind": "stopped",
+        "accounts": [
+          {
+            "id": "fixture",
+            "why": "limit",
+            "until": "fixture"
+          }
+        ]
+      },
+      "accounts": [
+        {
+          "id": "fixture",
+          "name": "fixture",
+          "provider": "fixture",
+          "costs": "plan",
+          "room": "fixture",
+          "stopped": {
+            "id": "fixture",
+            "why": "limit",
+            "until": "fixture"
+          },
+          "usd": {
+            "about": 0,
+            "cap": 0
+          }
+        }
+      ],
+      "ticked": []
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "aiUse.ask",
+    "params": {
+      "id": "fixture",
+      "use": {
+        "tool": "fixture",
+        "toolTitle": "fixture",
+        "use": "fixture",
+        "title": "fixture",
+        "modelTitle": "fixture"
+      },
+      "about": "fixture",
+      "guess": {
+        "tokens": 0,
+        "from": "counted",
+        "runs": 1
+      },
+      "why": {
+        "kind": "stopped",
+        "accounts": [
+          {
+            "id": "fixture",
+            "why": "limit",
+            "until": null
+          }
+        ]
+      },
+      "accounts": [
+        {
+          "id": "fixture",
+          "name": "fixture",
+          "provider": "fixture",
+          "costs": "plan",
+          "room": "fixture",
+          "stopped": {
+            "id": "fixture",
+            "why": "limit",
+            "until": "fixture"
+          },
+          "usd": {
+            "about": 0,
+            "cap": 0
+          }
+        }
+      ],
+      "ticked": []
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "aiUse.askLater",
+    "params": {
+      "id": "fixture",
+      "use": {
+        "tool": "fixture",
+        "toolTitle": "fixture",
+        "use": "fixture",
+        "title": "fixture",
+        "modelTitle": "fixture"
+      },
+      "about": "fixture",
+      "guess": {
+        "tokens": 0,
+        "from": "counted",
+        "runs": 1
+      },
+      "why": {
+        "kind": "first"
+      },
+      "accounts": [
+        {
+          "id": "fixture",
+          "name": "fixture",
+          "provider": "fixture",
+          "costs": "plan",
+          "room": "fixture",
+          "stopped": {
+            "id": "fixture",
+            "why": "limit",
+            "until": "fixture"
+          },
+          "usd": {
+            "about": 0,
+            "cap": 0
+          }
+        }
+      ],
+      "ticked": []
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "id": "fixture",
+        "status": "done",
+        "reason": "fixture",
+        "method": "click",
+        "via": "fixture",
+        "elevation": "fixture",
+        "note": "fixture",
+        "exitCode": -9007199254740991,
+        "outputTail": "fixture",
+        "verified": true,
+        "manual": "fixture",
+        "picked": [],
+        "remember": "fixture"
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "aiUse.askLater",
+    "params": {
+      "id": "fixture",
+      "use": {
+        "tool": "fixture",
+        "toolTitle": "fixture",
+        "use": "fixture",
+        "title": "fixture",
+        "modelTitle": "fixture"
+      },
+      "about": "fixture",
+      "guess": null,
+      "why": {
+        "kind": "over"
+      },
+      "accounts": [
+        {
+          "id": "fixture",
+          "name": "fixture",
+          "provider": "fixture",
+          "costs": "plan",
+          "room": "fixture",
+          "stopped": {
+            "id": "fixture",
+            "why": "limit",
+            "until": "fixture"
+          },
+          "usd": {
+            "about": 0,
+            "cap": 0
+          }
+        }
+      ],
+      "ticked": [
+        "fixture"
+      ]
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "id": "fixture",
+        "status": "done",
+        "reason": null,
+        "method": "click",
+        "via": "fixture",
+        "elevation": null,
+        "note": null,
+        "exitCode": null,
+        "outputTail": "fixture",
+        "verified": null,
+        "manual": "fixture",
+        "picked": [
+          "fixture"
+        ],
+        "remember": "fixture"
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "aiUse.askLater",
+    "params": {
+      "id": "fixture",
+      "use": {
+        "tool": "fixture",
+        "toolTitle": "fixture",
+        "use": "fixture",
+        "title": "fixture",
+        "modelTitle": "fixture"
+      },
+      "about": "fixture",
+      "guess": {
+        "tokens": 0,
+        "from": "counted",
+        "runs": 1
+      },
+      "why": {
+        "kind": "other-account"
+      },
+      "accounts": [
+        {
+          "id": "fixture",
+          "name": "fixture",
+          "provider": "fixture",
+          "costs": "plan",
+          "room": null,
+          "stopped": {
+            "id": "fixture",
+            "why": "limit",
+            "until": null
+          },
+          "usd": null
+        }
+      ],
+      "ticked": []
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "id": "fixture",
+        "status": "done",
+        "reason": "fixture",
+        "method": "click",
+        "via": "fixture",
+        "elevation": "fixture",
+        "note": "fixture",
+        "exitCode": -9007199254740991,
+        "outputTail": "fixture",
+        "verified": true,
+        "manual": "fixture",
+        "picked": [],
+        "remember": "fixture"
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "aiUse.askLater",
+    "params": {
+      "id": "fixture",
+      "use": {
+        "tool": "fixture",
+        "toolTitle": "fixture",
+        "use": "fixture",
+        "title": "fixture",
+        "modelTitle": "fixture"
+      },
+      "about": "fixture",
+      "guess": {
+        "tokens": 0,
+        "from": "counted",
+        "runs": 1
+      },
+      "why": {
+        "kind": "stopped",
+        "accounts": []
+      },
+      "accounts": [
+        {
+          "id": "fixture",
+          "name": "fixture",
+          "provider": "fixture",
+          "costs": "plan",
+          "room": "fixture",
+          "stopped": null,
+          "usd": {
+            "about": 0,
+            "cap": 0
+          }
+        }
+      ],
+      "ticked": []
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "aiUse.askLater",
+    "params": {
+      "id": "fixture",
+      "use": {
+        "tool": "fixture",
+        "toolTitle": "fixture",
+        "use": "fixture",
+        "title": "fixture",
+        "modelTitle": "fixture"
+      },
+      "about": "fixture",
+      "guess": {
+        "tokens": 0,
+        "from": "counted",
+        "runs": 1
+      },
+      "why": {
+        "kind": "stopped",
+        "accounts": [
+          {
+            "id": "fixture",
+            "why": "limit",
+            "until": "fixture"
+          }
+        ]
+      },
+      "accounts": [
+        {
+          "id": "fixture",
+          "name": "fixture",
+          "provider": "fixture",
+          "costs": "plan",
+          "room": "fixture",
+          "stopped": {
+            "id": "fixture",
+            "why": "limit",
+            "until": "fixture"
+          },
+          "usd": {
+            "about": 0,
+            "cap": 0
+          }
+        }
+      ],
+      "ticked": []
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "aiUse.askLater",
+    "params": {
+      "id": "fixture",
+      "use": {
+        "tool": "fixture",
+        "toolTitle": "fixture",
+        "use": "fixture",
+        "title": "fixture",
+        "modelTitle": "fixture"
+      },
+      "about": "fixture",
+      "guess": {
+        "tokens": 0,
+        "from": "counted",
+        "runs": 1
+      },
+      "why": {
+        "kind": "stopped",
+        "accounts": [
+          {
+            "id": "fixture",
+            "why": "limit",
+            "until": null
+          }
+        ]
+      },
+      "accounts": [
+        {
+          "id": "fixture",
+          "name": "fixture",
+          "provider": "fixture",
+          "costs": "plan",
+          "room": "fixture",
+          "stopped": {
+            "id": "fixture",
+            "why": "limit",
+            "until": "fixture"
+          },
+          "usd": {
+            "about": 0,
+            "cap": 0
+          }
+        }
+      ],
+      "ticked": []
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "aiUse.list",
+    "params": {},
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "notice": {
+          "after": "each-run"
+        },
+        "tools": [],
+        "accounts": []
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "aiUse.list",
+    "params": {},
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "notice": {
+          "after": "each-run"
+        },
+        "tools": [
+          {
+            "tool": "fixture",
+            "title": "fixture",
+            "providers": [],
+            "pool": [],
+            "uses": []
+          }
+        ],
+        "accounts": [
+          {
+            "id": "fixture",
+            "name": "fixture",
+            "provider": "fixture",
+            "costs": "plan",
+            "stopped": "plan"
+          }
+        ]
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "aiUse.list",
+    "params": {},
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "notice": {
+          "after": "each-run"
+        },
+        "tools": [
+          {
+            "tool": "fixture",
+            "title": "fixture",
+            "providers": [
+              "fixture"
+            ],
+            "pool": [
+              {
+                "id": "fixture",
+                "name": "fixture"
+              }
+            ],
+            "uses": [
+              {
+                "use": "fixture",
+                "title": "fixture",
+                "state": "yes",
+                "until": "fixture",
+                "howLong": "fixture",
+                "accounts": []
+              }
+            ]
+          }
+        ],
+        "accounts": []
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "aiUse.list",
+    "params": {},
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "notice": {
+          "after": "each-run"
+        },
+        "tools": [
+          {
+            "tool": "fixture",
+            "title": "fixture",
+            "providers": [],
+            "pool": [],
+            "uses": [
+              {
+                "use": "fixture",
+                "title": "fixture",
+                "state": "yes",
+                "until": null,
+                "howLong": null,
+                "accounts": [
+                  {
+                    "id": "fixture",
+                    "name": "fixture"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "accounts": []
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "aiUse.list",
+    "params": {},
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "aiUse.list",
+    "params": {},
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "aiUse.list",
+    "params": {},
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "aiUse.takeBack",
+    "params": {
+      "tool": "fixture",
+      "use": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "taken": 1
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "aiUse.takeBack",
+    "params": {
+      "tool": "fixture",
+      "use": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "taken": 1
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "aiUse.takeBack",
+    "params": {
+      "tool": "fixture",
+      "use": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "taken": 1
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "aiUse.takeBack",
+    "params": {
+      "tool": "fixture",
+      "use": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "aiUse.takeBack",
+    "params": {
+      "tool": "fixture",
+      "use": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "aiUse.takeBack",
+    "params": {
+      "tool": "fixture",
+      "use": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "aiUse.setPool",
+    "params": {
+      "tool": "fixture",
+      "accounts": []
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "aiUse.setPool",
+    "params": {
+      "tool": "fixture",
+      "accounts": [
+        "fixture"
+      ]
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "aiUse.setPool",
+    "params": {
+      "tool": "fixture",
+      "accounts": []
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "aiUse.setPool",
+    "params": {
+      "tool": "fixture",
+      "accounts": []
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "aiUse.setPool",
+    "params": {
+      "tool": "fixture",
+      "accounts": []
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "aiUse.setPool",
+    "params": {
+      "tool": "fixture",
+      "accounts": []
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "aiUse.setNotice",
+    "params": {
+      "after": "each-run"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "aiUse.setNotice",
+    "params": {
+      "after": "each-run"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "aiUse.setNotice",
+    "params": {
+      "after": "each-run"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "aiUse.setNotice",
+    "params": {
+      "after": "each-run"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "aiUse.setNotice",
+    "params": {
+      "after": "each-run"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "aiUse.setNotice",
+    "params": {
+      "after": "each-run"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
     "method": "hello",
     "params": {
       "methods": [],
@@ -30292,7 +33121,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ]
       },
@@ -30328,7 +33173,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -30349,7 +33210,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -30401,7 +33263,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ]
       },
@@ -30454,7 +33332,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -30494,7 +33388,23 @@
                   "fromSec": 0,
                   "toSec": 1,
                   "track": "fixture"
-                }
+                },
+                "ticked": true,
+                "available": true,
+                "selectable": true
+              }
+            ],
+            "footnote": "fixture",
+            "picture": "fixture",
+            "pictureAccent": "fixture",
+            "remember": [
+              {
+                "id": "fixture",
+                "title": "fixture"
+              },
+              {
+                "id": "fixture",
+                "title": "fixture"
               }
             ],
             "createdAt": "2026-11-17T12:00:00.000Z",
@@ -30523,7 +33433,8 @@
         "manual": "fixture",
         "picked": [
           "fixture"
-        ]
+        ],
+        "remember": "fixture"
       }
     }
   },
@@ -30561,7 +33472,23 @@
               "kind": "open-link",
               "label": "fixture",
               "url": "https://example.com/fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ]
       },
@@ -30600,7 +33527,23 @@
               "kind": "open-link",
               "label": "fixture",
               "url": "https://example.com/fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -30657,7 +33600,23 @@
                   "fromSec": 0,
                   "toSec": 1,
                   "track": "fixture"
-                }
+                },
+                "ticked": true,
+                "available": true,
+                "selectable": true
+              }
+            ],
+            "footnote": "fixture",
+            "picture": "fixture",
+            "pictureAccent": "fixture",
+            "remember": [
+              {
+                "id": "fixture",
+                "title": "fixture"
+              },
+              {
+                "id": "fixture",
+                "title": "fixture"
               }
             ],
             "createdAt": "2026-11-17T12:00:00.000Z",
@@ -30679,7 +33638,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -30714,7 +33674,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ]
       },
@@ -30750,7 +33726,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -30793,7 +33785,23 @@
                   "kind": "open-link",
                   "label": "fixture",
                   "url": "https://example.com/fixture"
-                }
+                },
+                "ticked": true,
+                "available": true,
+                "selectable": true
+              }
+            ],
+            "footnote": "fixture",
+            "picture": "fixture",
+            "pictureAccent": "fixture",
+            "remember": [
+              {
+                "id": "fixture",
+                "title": "fixture"
+              },
+              {
+                "id": "fixture",
+                "title": "fixture"
               }
             ],
             "createdAt": "2026-11-17T12:00:00.000Z",
@@ -30820,7 +33828,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -30855,7 +33864,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ]
       },
@@ -30891,7 +33916,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -30920,7 +33961,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -30955,7 +33997,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ]
       },
@@ -30991,7 +34049,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -31020,7 +34094,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -31055,7 +34130,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ]
       },
@@ -31091,7 +34182,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -31106,7 +34213,8 @@
           "via": "fixture",
           "elevation": "fixture",
           "method": "click",
-          "picked": []
+          "picked": [],
+          "remember": "fixture"
         }
       ],
       "outcome": {
@@ -31121,7 +34229,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -31156,7 +34265,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ]
       },
@@ -31192,7 +34317,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -31209,7 +34350,8 @@
           "method": "click",
           "picked": [
             "fixture"
-          ]
+          ],
+          "remember": "fixture"
         }
       ],
       "outcome": {
@@ -31224,7 +34366,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -31259,7 +34402,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ]
       },
@@ -31295,7 +34454,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -31324,7 +34499,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -31359,7 +34535,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ]
       },
@@ -31395,7 +34587,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -31424,7 +34632,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -31459,7 +34668,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ]
       },
@@ -31495,7 +34720,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -31523,7 +34764,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -31558,7 +34800,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ]
       },
@@ -31594,7 +34852,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -31624,7 +34898,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -31659,7 +34934,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ]
       },
@@ -31695,7 +34986,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -31725,7 +35032,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -31760,7 +35068,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ]
       },
@@ -31796,7 +35120,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -31823,7 +35163,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -31858,7 +35199,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ]
       },
@@ -31894,7 +35251,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -31921,7 +35294,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -31960,7 +35334,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -31981,7 +35371,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -32037,7 +35428,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -32077,7 +35484,23 @@
                   "fromSec": 0,
                   "toSec": 1,
                   "track": "fixture"
-                }
+                },
+                "ticked": true,
+                "available": true,
+                "selectable": true
+              }
+            ],
+            "footnote": "fixture",
+            "picture": "fixture",
+            "pictureAccent": "fixture",
+            "remember": [
+              {
+                "id": "fixture",
+                "title": "fixture"
+              },
+              {
+                "id": "fixture",
+                "title": "fixture"
               }
             ],
             "createdAt": "2026-11-17T12:00:00.000Z",
@@ -32106,7 +35529,8 @@
         "manual": "fixture",
         "picked": [
           "fixture"
-        ]
+        ],
+        "remember": "fixture"
       }
     }
   },
@@ -32148,7 +35572,23 @@
               "kind": "open-link",
               "label": "fixture",
               "url": "https://example.com/fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -32205,7 +35645,23 @@
                   "fromSec": 0,
                   "toSec": 1,
                   "track": "fixture"
-                }
+                },
+                "ticked": true,
+                "available": true,
+                "selectable": true
+              }
+            ],
+            "footnote": "fixture",
+            "picture": "fixture",
+            "pictureAccent": "fixture",
+            "remember": [
+              {
+                "id": "fixture",
+                "title": "fixture"
+              },
+              {
+                "id": "fixture",
+                "title": "fixture"
               }
             ],
             "createdAt": "2026-11-17T12:00:00.000Z",
@@ -32227,7 +35683,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -32266,7 +35723,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -32309,7 +35782,23 @@
                   "kind": "open-link",
                   "label": "fixture",
                   "url": "https://example.com/fixture"
-                }
+                },
+                "ticked": true,
+                "available": true,
+                "selectable": true
+              }
+            ],
+            "footnote": "fixture",
+            "picture": "fixture",
+            "pictureAccent": "fixture",
+            "remember": [
+              {
+                "id": "fixture",
+                "title": "fixture"
+              },
+              {
+                "id": "fixture",
+                "title": "fixture"
               }
             ],
             "createdAt": "2026-11-17T12:00:00.000Z",
@@ -32336,7 +35825,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -32375,7 +35865,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -32404,7 +35910,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -32443,7 +35950,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -32472,7 +35995,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -32511,7 +36035,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -32526,7 +36066,8 @@
           "via": "fixture",
           "elevation": "fixture",
           "method": "click",
-          "picked": []
+          "picked": [],
+          "remember": "fixture"
         }
       ],
       "outcome": {
@@ -32541,7 +36082,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -32580,7 +36122,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -32597,7 +36155,8 @@
           "method": "click",
           "picked": [
             "fixture"
-          ]
+          ],
+          "remember": "fixture"
         }
       ],
       "outcome": {
@@ -32612,7 +36171,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -32651,7 +36211,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -32680,7 +36256,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -32719,7 +36296,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -32748,7 +36341,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -32787,7 +36381,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -32815,7 +36425,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -32854,7 +36465,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -32884,7 +36511,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -32923,7 +36551,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -32953,7 +36597,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -32992,7 +36637,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -33019,7 +36680,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -33058,7 +36720,23 @@
               "fromSec": 0,
               "toSec": 1,
               "track": "fixture"
-            }
+            },
+            "ticked": true,
+            "available": true,
+            "selectable": true
+          }
+        ],
+        "footnote": "fixture",
+        "picture": "fixture",
+        "pictureAccent": "fixture",
+        "remember": [
+          {
+            "id": "fixture",
+            "title": "fixture"
+          },
+          {
+            "id": "fixture",
+            "title": "fixture"
           }
         ],
         "createdAt": "2026-11-17T12:00:00.000Z",
@@ -33085,7 +36763,8 @@
         "outputTail": "fixture",
         "verified": true,
         "manual": "fixture",
-        "picked": []
+        "picked": [],
+        "remember": "fixture"
       }
     }
   },
@@ -33139,7 +36818,23 @@
                 "fromSec": 0,
                 "toSec": 1,
                 "track": "fixture"
-              }
+              },
+              "ticked": true,
+              "available": true,
+              "selectable": true
+            }
+          ],
+          "footnote": "fixture",
+          "picture": "fixture",
+          "pictureAccent": "fixture",
+          "remember": [
+            {
+              "id": "fixture",
+              "title": "fixture"
+            },
+            {
+              "id": "fixture",
+              "title": "fixture"
             }
           ],
           "createdAt": "2026-11-17T12:00:00.000Z",
@@ -33160,7 +36855,8 @@
           "outputTail": "fixture",
           "verified": true,
           "manual": "fixture",
-          "picked": []
+          "picked": [],
+          "remember": "fixture"
         }
       }
     ]
@@ -33218,7 +36914,23 @@
                 "fromSec": 0,
                 "toSec": 1,
                 "track": "fixture"
-              }
+              },
+              "ticked": true,
+              "available": true,
+              "selectable": true
+            }
+          ],
+          "footnote": "fixture",
+          "picture": "fixture",
+          "pictureAccent": "fixture",
+          "remember": [
+            {
+              "id": "fixture",
+              "title": "fixture"
+            },
+            {
+              "id": "fixture",
+              "title": "fixture"
             }
           ],
           "createdAt": "2026-11-17T12:00:00.000Z",
@@ -33258,7 +36970,23 @@
                     "fromSec": 0,
                     "toSec": 1,
                     "track": "fixture"
-                  }
+                  },
+                  "ticked": true,
+                  "available": true,
+                  "selectable": true
+                }
+              ],
+              "footnote": "fixture",
+              "picture": "fixture",
+              "pictureAccent": "fixture",
+              "remember": [
+                {
+                  "id": "fixture",
+                  "title": "fixture"
+                },
+                {
+                  "id": "fixture",
+                  "title": "fixture"
                 }
               ],
               "createdAt": "2026-11-17T12:00:00.000Z",
@@ -33287,7 +37015,8 @@
           "manual": "fixture",
           "picked": [
             "fixture"
-          ]
+          ],
+          "remember": "fixture"
         }
       }
     ]
@@ -33331,7 +37060,23 @@
                 "kind": "open-link",
                 "label": "fixture",
                 "url": "https://example.com/fixture"
-              }
+              },
+              "ticked": true,
+              "available": true,
+              "selectable": true
+            }
+          ],
+          "footnote": "fixture",
+          "picture": "fixture",
+          "pictureAccent": "fixture",
+          "remember": [
+            {
+              "id": "fixture",
+              "title": "fixture"
+            },
+            {
+              "id": "fixture",
+              "title": "fixture"
             }
           ],
           "createdAt": "2026-11-17T12:00:00.000Z",
@@ -33388,7 +37133,23 @@
                     "fromSec": 0,
                     "toSec": 1,
                     "track": "fixture"
-                  }
+                  },
+                  "ticked": true,
+                  "available": true,
+                  "selectable": true
+                }
+              ],
+              "footnote": "fixture",
+              "picture": "fixture",
+              "pictureAccent": "fixture",
+              "remember": [
+                {
+                  "id": "fixture",
+                  "title": "fixture"
+                },
+                {
+                  "id": "fixture",
+                  "title": "fixture"
                 }
               ],
               "createdAt": "2026-11-17T12:00:00.000Z",
@@ -33410,7 +37171,8 @@
           "outputTail": "fixture",
           "verified": true,
           "manual": "fixture",
-          "picked": []
+          "picked": [],
+          "remember": "fixture"
         }
       }
     ]
@@ -33451,7 +37213,23 @@
                 "fromSec": 0,
                 "toSec": 1,
                 "track": "fixture"
-              }
+              },
+              "ticked": true,
+              "available": true,
+              "selectable": true
+            }
+          ],
+          "footnote": "fixture",
+          "picture": "fixture",
+          "pictureAccent": "fixture",
+          "remember": [
+            {
+              "id": "fixture",
+              "title": "fixture"
+            },
+            {
+              "id": "fixture",
+              "title": "fixture"
             }
           ],
           "createdAt": "2026-11-17T12:00:00.000Z",
@@ -33494,7 +37272,23 @@
                     "kind": "open-link",
                     "label": "fixture",
                     "url": "https://example.com/fixture"
-                  }
+                  },
+                  "ticked": true,
+                  "available": true,
+                  "selectable": true
+                }
+              ],
+              "footnote": "fixture",
+              "picture": "fixture",
+              "pictureAccent": "fixture",
+              "remember": [
+                {
+                  "id": "fixture",
+                  "title": "fixture"
+                },
+                {
+                  "id": "fixture",
+                  "title": "fixture"
                 }
               ],
               "createdAt": "2026-11-17T12:00:00.000Z",
@@ -33521,7 +37315,8 @@
           "outputTail": "fixture",
           "verified": true,
           "manual": "fixture",
-          "picked": []
+          "picked": [],
+          "remember": "fixture"
         }
       }
     ]
@@ -33562,7 +37357,23 @@
                 "fromSec": 0,
                 "toSec": 1,
                 "track": "fixture"
-              }
+              },
+              "ticked": true,
+              "available": true,
+              "selectable": true
+            }
+          ],
+          "footnote": "fixture",
+          "picture": "fixture",
+          "pictureAccent": "fixture",
+          "remember": [
+            {
+              "id": "fixture",
+              "title": "fixture"
+            },
+            {
+              "id": "fixture",
+              "title": "fixture"
             }
           ],
           "createdAt": "2026-11-17T12:00:00.000Z",
@@ -33591,7 +37402,8 @@
           "outputTail": "fixture",
           "verified": true,
           "manual": "fixture",
-          "picked": []
+          "picked": [],
+          "remember": "fixture"
         }
       }
     ]
@@ -33632,7 +37444,23 @@
                 "fromSec": 0,
                 "toSec": 1,
                 "track": "fixture"
-              }
+              },
+              "ticked": true,
+              "available": true,
+              "selectable": true
+            }
+          ],
+          "footnote": "fixture",
+          "picture": "fixture",
+          "pictureAccent": "fixture",
+          "remember": [
+            {
+              "id": "fixture",
+              "title": "fixture"
+            },
+            {
+              "id": "fixture",
+              "title": "fixture"
             }
           ],
           "createdAt": "2026-11-17T12:00:00.000Z",
@@ -33661,7 +37489,8 @@
           "outputTail": "fixture",
           "verified": true,
           "manual": "fixture",
-          "picked": []
+          "picked": [],
+          "remember": "fixture"
         }
       }
     ]
@@ -33702,7 +37531,23 @@
                 "fromSec": 0,
                 "toSec": 1,
                 "track": "fixture"
-              }
+              },
+              "ticked": true,
+              "available": true,
+              "selectable": true
+            }
+          ],
+          "footnote": "fixture",
+          "picture": "fixture",
+          "pictureAccent": "fixture",
+          "remember": [
+            {
+              "id": "fixture",
+              "title": "fixture"
+            },
+            {
+              "id": "fixture",
+              "title": "fixture"
             }
           ],
           "createdAt": "2026-11-17T12:00:00.000Z",
@@ -33717,7 +37562,8 @@
             "via": "fixture",
             "elevation": "fixture",
             "method": "click",
-            "picked": []
+            "picked": [],
+            "remember": "fixture"
           }
         ],
         "outcome": {
@@ -33732,7 +37578,8 @@
           "outputTail": "fixture",
           "verified": true,
           "manual": "fixture",
-          "picked": []
+          "picked": [],
+          "remember": "fixture"
         }
       }
     ]
@@ -33773,7 +37620,23 @@
                 "fromSec": 0,
                 "toSec": 1,
                 "track": "fixture"
-              }
+              },
+              "ticked": true,
+              "available": true,
+              "selectable": true
+            }
+          ],
+          "footnote": "fixture",
+          "picture": "fixture",
+          "pictureAccent": "fixture",
+          "remember": [
+            {
+              "id": "fixture",
+              "title": "fixture"
+            },
+            {
+              "id": "fixture",
+              "title": "fixture"
             }
           ],
           "createdAt": "2026-11-17T12:00:00.000Z",
@@ -33790,7 +37653,8 @@
             "method": "click",
             "picked": [
               "fixture"
-            ]
+            ],
+            "remember": "fixture"
           }
         ],
         "outcome": {
@@ -33805,7 +37669,8 @@
           "outputTail": "fixture",
           "verified": true,
           "manual": "fixture",
-          "picked": []
+          "picked": [],
+          "remember": "fixture"
         }
       }
     ]
@@ -33846,7 +37711,23 @@
                 "fromSec": 0,
                 "toSec": 1,
                 "track": "fixture"
-              }
+              },
+              "ticked": true,
+              "available": true,
+              "selectable": true
+            }
+          ],
+          "footnote": "fixture",
+          "picture": "fixture",
+          "pictureAccent": "fixture",
+          "remember": [
+            {
+              "id": "fixture",
+              "title": "fixture"
+            },
+            {
+              "id": "fixture",
+              "title": "fixture"
             }
           ],
           "createdAt": "2026-11-17T12:00:00.000Z",
@@ -33875,7 +37756,8 @@
           "outputTail": "fixture",
           "verified": true,
           "manual": "fixture",
-          "picked": []
+          "picked": [],
+          "remember": "fixture"
         }
       }
     ]
@@ -33916,7 +37798,23 @@
                 "fromSec": 0,
                 "toSec": 1,
                 "track": "fixture"
-              }
+              },
+              "ticked": true,
+              "available": true,
+              "selectable": true
+            }
+          ],
+          "footnote": "fixture",
+          "picture": "fixture",
+          "pictureAccent": "fixture",
+          "remember": [
+            {
+              "id": "fixture",
+              "title": "fixture"
+            },
+            {
+              "id": "fixture",
+              "title": "fixture"
             }
           ],
           "createdAt": "2026-11-17T12:00:00.000Z",
@@ -33945,7 +37843,8 @@
           "outputTail": "fixture",
           "verified": true,
           "manual": "fixture",
-          "picked": []
+          "picked": [],
+          "remember": "fixture"
         }
       }
     ]
@@ -33986,7 +37885,23 @@
                 "fromSec": 0,
                 "toSec": 1,
                 "track": "fixture"
-              }
+              },
+              "ticked": true,
+              "available": true,
+              "selectable": true
+            }
+          ],
+          "footnote": "fixture",
+          "picture": "fixture",
+          "pictureAccent": "fixture",
+          "remember": [
+            {
+              "id": "fixture",
+              "title": "fixture"
+            },
+            {
+              "id": "fixture",
+              "title": "fixture"
             }
           ],
           "createdAt": "2026-11-17T12:00:00.000Z",
@@ -34014,7 +37929,8 @@
           "outputTail": "fixture",
           "verified": true,
           "manual": "fixture",
-          "picked": []
+          "picked": [],
+          "remember": "fixture"
         }
       }
     ]
@@ -34055,7 +37971,23 @@
                 "fromSec": 0,
                 "toSec": 1,
                 "track": "fixture"
-              }
+              },
+              "ticked": true,
+              "available": true,
+              "selectable": true
+            }
+          ],
+          "footnote": "fixture",
+          "picture": "fixture",
+          "pictureAccent": "fixture",
+          "remember": [
+            {
+              "id": "fixture",
+              "title": "fixture"
+            },
+            {
+              "id": "fixture",
+              "title": "fixture"
             }
           ],
           "createdAt": "2026-11-17T12:00:00.000Z",
@@ -34085,7 +38017,8 @@
           "outputTail": "fixture",
           "verified": true,
           "manual": "fixture",
-          "picked": []
+          "picked": [],
+          "remember": "fixture"
         }
       }
     ]
@@ -34126,7 +38059,23 @@
                 "fromSec": 0,
                 "toSec": 1,
                 "track": "fixture"
-              }
+              },
+              "ticked": true,
+              "available": true,
+              "selectable": true
+            }
+          ],
+          "footnote": "fixture",
+          "picture": "fixture",
+          "pictureAccent": "fixture",
+          "remember": [
+            {
+              "id": "fixture",
+              "title": "fixture"
+            },
+            {
+              "id": "fixture",
+              "title": "fixture"
             }
           ],
           "createdAt": "2026-11-17T12:00:00.000Z",
@@ -34156,7 +38105,8 @@
           "outputTail": "fixture",
           "verified": true,
           "manual": "fixture",
-          "picked": []
+          "picked": [],
+          "remember": "fixture"
         }
       }
     ]
@@ -34197,7 +38147,23 @@
                 "fromSec": 0,
                 "toSec": 1,
                 "track": "fixture"
-              }
+              },
+              "ticked": true,
+              "available": true,
+              "selectable": true
+            }
+          ],
+          "footnote": "fixture",
+          "picture": "fixture",
+          "pictureAccent": "fixture",
+          "remember": [
+            {
+              "id": "fixture",
+              "title": "fixture"
+            },
+            {
+              "id": "fixture",
+              "title": "fixture"
             }
           ],
           "createdAt": "2026-11-17T12:00:00.000Z",
@@ -34224,7 +38190,8 @@
           "outputTail": "fixture",
           "verified": true,
           "manual": "fixture",
-          "picked": []
+          "picked": [],
+          "remember": "fixture"
         }
       }
     ]
@@ -34265,7 +38232,23 @@
                 "fromSec": 0,
                 "toSec": 1,
                 "track": "fixture"
-              }
+              },
+              "ticked": true,
+              "available": true,
+              "selectable": true
+            }
+          ],
+          "footnote": "fixture",
+          "picture": "fixture",
+          "pictureAccent": "fixture",
+          "remember": [
+            {
+              "id": "fixture",
+              "title": "fixture"
+            },
+            {
+              "id": "fixture",
+              "title": "fixture"
             }
           ],
           "createdAt": "2026-11-17T12:00:00.000Z",
@@ -34292,7 +38275,8 @@
           "outputTail": "fixture",
           "verified": true,
           "manual": "fixture",
-          "picked": []
+          "picked": [],
+          "remember": "fixture"
         }
       }
     ]
@@ -34315,7 +38299,8 @@
       "outputTail": "fixture",
       "verified": true,
       "manual": "fixture",
-      "picked": []
+      "picked": [],
+      "remember": "fixture"
     }
   },
   {
@@ -34338,7 +38323,8 @@
       "manual": "fixture",
       "picked": [
         "fixture"
-      ]
+      ],
+      "remember": "fixture"
     }
   },
   {
@@ -34358,7 +38344,8 @@
       "outputTail": "fixture",
       "verified": true,
       "manual": "fixture",
-      "picked": []
+      "picked": [],
+      "remember": "fixture"
     }
   },
   {
@@ -34380,7 +38367,8 @@
       "manual": "fixture",
       "picked": [
         "fixture"
-      ]
+      ],
+      "remember": "fixture"
     }
   },
   {
@@ -34595,7 +38583,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -34614,7 +38618,8 @@
       "outputTail": "fixture",
       "verified": true,
       "manual": "fixture",
-      "picked": []
+      "picked": [],
+      "remember": "fixture"
     }
   },
   {
@@ -34664,7 +38669,23 @@
             "fromSec": 0,
             "toSec": 1,
             "track": "fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -34685,7 +38706,8 @@
       "manual": "fixture",
       "picked": [
         "fixture"
-      ]
+      ],
+      "remember": "fixture"
     }
   },
   {
@@ -34721,7 +38743,23 @@
             "kind": "open-link",
             "label": "fixture",
             "url": "https://example.com/fixture"
-          }
+          },
+          "ticked": true,
+          "available": true,
+          "selectable": true
+        }
+      ],
+      "footnote": "fixture",
+      "picture": "fixture",
+      "pictureAccent": "fixture",
+      "remember": [
+        {
+          "id": "fixture",
+          "title": "fixture"
+        },
+        {
+          "id": "fixture",
+          "title": "fixture"
         }
       ],
       "createdAt": "2026-11-17T12:00:00.000Z",
@@ -34740,7 +38778,8 @@
       "outputTail": "fixture",
       "verified": true,
       "manual": "fixture",
-      "picked": []
+      "picked": [],
+      "remember": "fixture"
     }
   }
 ]

@@ -1,5 +1,7 @@
 import { createWriteStream, existsSync, renameSync, statSync, truncateSync, type WriteStream } from "node:fs";
+import { abortableSleep } from "@genesiscz/utils/async";
 import { logger } from "@genesiscz/utils/logger";
+import { loadSignal, stopSignal } from "@genesiscz/utils/process/child-scope";
 
 export interface FileDownloadProgress {
     /** Bytes in the part file, earlier runs included. */
@@ -96,6 +98,7 @@ export async function downloadFile({
     const resumedFrom = sizeOf(part);
     let total: number | null = null;
     let failures = 0;
+    const stop = stopSignal(signal);
 
     while (true) {
         const have = sizeOf(part);
@@ -104,7 +107,7 @@ export async function downloadFile({
             break;
         }
 
-        if (signal?.aborted) {
+        if (stop?.aborted) {
             return { output, bytes: have, total, resumedFrom, complete: false };
         }
 
@@ -119,7 +122,7 @@ export async function downloadFile({
         try {
             const response = await fetch(url, {
                 headers: have > 0 ? { ...headers, range: `bytes=${have}-` } : headers,
-                signal: signal ? AbortSignal.any([signal, idle.signal]) : idle.signal,
+                signal: loadSignal(signal ? AbortSignal.any([signal, idle.signal]) : idle.signal),
             });
             touch();
             const range = parseContentRange(response.headers.get("content-range"));
@@ -183,7 +186,7 @@ export async function downloadFile({
                 });
             }
 
-            if (signal?.aborted) {
+            if (stop?.aborted) {
                 return { output, bytes: sizeOf(part), total, resumedFrom, complete: false };
             }
 
@@ -194,7 +197,10 @@ export async function downloadFile({
                 throw new Error(`The download failed ${failures} times in a row: ${String(error)}`);
             }
 
-            await Bun.sleep(retryDelayMs);
+            // A stop ends the wait at once; the top of the loop answers it.
+            await abortableSleep(retryDelayMs, stop).catch((reason: unknown) => {
+                logger.debug({ reason, output }, "Stopped while waiting to resume");
+            });
         } finally {
             clearTimeout(idleTimer);
         }

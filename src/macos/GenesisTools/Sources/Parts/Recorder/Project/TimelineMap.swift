@@ -167,9 +167,7 @@ enum TimelineMap {
     /// The target closest to `us` within `toleranceUs`, or nil when none is that close (the drag goes where the
     /// pointer is).
     static func snap(_ us: Int64, to targets: [Int64], toleranceUs: Int64) -> Int64? {
-        let nearest = targets.min { abs($0 - us) < abs($1 - us) }
-        guard let nearest, abs(nearest - us) <= toleranceUs else { return nil }
-        return nearest
+        TimelineSnap.nearest(us, to: targets, toleranceUs: toleranceUs)
     }
 
     /// Which side of the playhead a trim keeps: `[` keeps what follows it, `]` what came before.
@@ -353,16 +351,22 @@ enum ZoomCurve {
         let left = clockUs(fromUs: sourceUs, toUs: zoom.endUs, placed: placed) / 1000
         let inProgress = linkedIn || zoom.easeInMs <= 0 ? 1 : min(1, into / Double(zoom.easeInMs))
         let outProgress = linkedOut || zoom.easeOutMs <= 0 ? 1 : min(1, left / Double(zoom.easeOutMs))
+        return amount(comes: inProgress, left: outProgress)
+    }
+
+    /// How far a zoom is in, 0 to 1, when it is `comes` of its way in and has `left` of its way out before it.
+    static func amount(comes: Double, left: Double) -> Double {
         // In: fast, then a soft landing on the zoomed view. Out: a soft start and a soft landing on the whole frame
         // (smoothstep). `easeOut(outProgress)` held the zoom until its last few milliseconds and then snapped out; the
         // mirror of the zoom in, `1 - easeOut(1 - outProgress)`, left at full speed, which read as a snap at 300 to
         // 500 ms (round 3, 2026-11-08).
-        let release = 1 - outProgress
-        return min(easeOut(inProgress), 1 - release * release * (3 - 2 * release))
+        let release = 1 - left
+        return min(easeOut(comes), 1 - release * release * (3 - 2 * release))
     }
 
     /// The view of one zoom, `amount` of the way from the whole frame to its full scale and focus.
-    private static func shown(_ zoom: EditProject.Zoom, amount: Double, atSource sourceUs: Int64, cursor: CursorTrack?) -> View {
+    private static func shown(_ asked: EditProject.Zoom, amount: Double, atSource sourceUs: Int64, cursor: CursorTrack?) -> View {
+        let zoom = MotionKeys.placed(asked, atSourceUs: sourceUs)
         let scale = 1 + (zoom.scale - 1) * amount
         var focus = (x: zoom.focusX, y: zoom.focusY)
         // ±600 ms: the view glides after a quick move (about a tenth of the frame per 100 ms at most) instead of
