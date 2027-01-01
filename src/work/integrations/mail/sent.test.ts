@@ -96,7 +96,7 @@ function mailbox() {
         return row;
     };
 
-    let sentReads = 0;
+    const sentLimits: number[] = [];
     const reader: MailReader = {
         accounts: async () =>
             new Map([
@@ -107,7 +107,7 @@ function mailbox() {
         waiting: (ask) => readWaitingMails(db, ask),
         incoming: (ask) => readIncomingMails(db, ask),
         sent: (ask) => {
-            sentReads++;
+            sentLimits.push(ask.limit);
             return readSentMails(db, ask);
         },
         texts: async (rows) => new Map(rows.map((one) => [one, texts.get(one) ?? ""])),
@@ -119,7 +119,7 @@ function mailbox() {
         db,
         add,
         reader,
-        sentReads: () => sentReads,
+        sentLimits,
         integration: mailIntegration(
             async () => reader,
             () => null
@@ -171,8 +171,11 @@ async function read(
     const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
     const entries: Page["entries"][number][] = [];
     const asked: JudgeLine[] = [];
+    /** How many mails each page gave to the reader. */
+    const perPage: number[] = [];
     const call: PageInput["judge"] = async (lines) => {
         asked.push(...lines);
+        perPage.push(lines.length);
         return { ok: true, verdicts: lines.map(byWords) };
     };
     let cursor: unknown = from;
@@ -206,7 +209,7 @@ async function read(
         }
     }
 
-    return { entries, tally, asked };
+    return { entries, tally, asked, perPage };
 }
 
 describe("the mails that the owner sent", () => {
@@ -214,7 +217,7 @@ describe("the mails that the owner sent", () => {
         const box = mailbox();
         box.add({ at: 0, thread: 1, text: "ASK" });
         const got = await read(box, { settings: {} });
-        expect(box.sentReads()).toBe(0);
+        expect(box.sentLimits).toEqual([]);
         expect(got.entries).toEqual([]);
         expect(got.asked).toEqual([]);
     });
@@ -293,10 +296,21 @@ describe("the mails that the owner sent", () => {
             (await read(box, { outcomes })).entries.map(({ origin }) => origin.key);
         expect(new Set(await keys())).toEqual(new Set(["mail:wait:<m1@example.com>"]));
 
-        box.add({ from: ANN, at: 2, thread: 1 });
+        // Bob wrote, and the question was for Ann: it still waits.
+        box.add({ from: BOB, at: 2, thread: 1 });
         box.add({ at: 3, thread: 1, text: "ASK once more" });
         expect(await keys(new Map([["wait:<m1@example.com>", "waits"]]))).toEqual(["mail:wait:<m1@example.com>"]);
         expect(await keys(new Map([["wait:<m1@example.com>", "done"]]))).toEqual(["mail:wait:<m4@example.com>"]);
+    });
+
+    test("a question after the reply has a wait of its own, also while the one before it is not closed yet", async () => {
+        const box = mailbox();
+        box.add({ at: 0, thread: 1, text: "ASK" });
+        box.add({ from: ANN, at: 1, thread: 1 });
+        box.add({ at: 2, thread: 1, text: "ASK something else" });
+        const { entries } = await read(box, { outcomes: new Map([["wait:<m1@example.com>", "waits"]]) });
+        expect(entries.map(({ origin }) => origin.key)).toEqual(["mail:wait:<m3@example.com>"]);
+        expect(entries[0].watch?.target).toContain("m3@example.com");
     });
 
     test("with no model the sent mails are counted and none is read", async () => {
@@ -307,6 +321,24 @@ describe("the mails that the owner sent", () => {
         const got = await read(box, { judge: "none" });
         expect(got.tally.counts["sent-without-reader"]).toBe(1);
         expect(got.entries.every(({ origin }) => !origin.key.includes("wait:"))).toBe(true);
+    });
+
+    test("with no model the count is read in pages, and it names what the rules left out", async () => {
+        const box = mailbox();
+
+        for (let n = 1; n <= 5; n++) {
+            box.add({ at: n, thread: n });
+            box.add({ from: ANN, at: n, thread: 10 + n });
+        }
+
+        box.add({ at: 6, thread: 20, subject: "Out of office: the plan" });
+        box.add({ from: "news@example.org", at: 200, thread: 21, list: 5 });
+        const got = await read(box, { judge: "none", limit: 2 });
+        expect(got.tally.counts).toMatchObject({ "sent-without-reader": 5, "sent-automatic": 1 });
+        expect(new Set(box.sentLimits)).toEqual(new Set([2]));
+        expect(got.entries.map(({ origin }) => origin.place).toSorted()).toEqual(
+            [11, 12, 13, 14, 15].map((n) => `Thread ${n}`)
+        );
     });
 
     test("pages of both kinds of mail take each one once, in the order of the rows", async () => {
@@ -320,6 +352,7 @@ describe("the mails that the owner sent", () => {
         const rows = got.asked.map(({ place }) => Number(place.split(" ")[1]));
         expect(rows.toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
         expect(got.entries).toHaveLength(9);
+        expect(Math.max(...got.perPage)).toBe(2);
     });
 
     test("turned on later, it reads from that day, and off forgets the day", () => {

@@ -173,11 +173,18 @@ const NO_TEXT = "(the text is not on this Mac)";
 const person = ({ name, address }: { name: string | null; address: string }) => name ?? address;
 const waitKey = (messageId: string) => `wait:${messageId}`;
 
-/** One thread has one open wait: an earlier one that he has not closed takes this mail too. */
-const standingWait = ({ thread, waitId }: SentMail, outcomes: ReadonlyMap<string, Outcome>) =>
+/**
+ * One thread has one open wait: an earlier one that he has not closed takes this mail too. One whose reply is here ends
+ * by it, maybe only after this read, so it takes no later question.
+ */
+const standingWait = (
+    { thread, waitId }: SentMail,
+    outcomes: ReadonlyMap<string, Outcome>,
+    hasReply: (id: string) => boolean
+) =>
     thread.find((id) => {
         const outcome = outcomes.get(waitKey(id));
-        return outcome === "waits" || outcome === "open";
+        return (outcome === "waits" || outcome === "open") && !hasReply(id);
     }) ?? waitId;
 
 function bySent({ mail, url, text, waitId }: Raw & { by: "sent" }): Finding<"answer"> {
@@ -308,7 +315,7 @@ export function mailIntegration(
                     });
 
                     if (model === "none") {
-                        const { mails, end, more } = mail.waiting({
+                        const page = mail.waiting({
                             own,
                             after,
                             from,
@@ -316,19 +323,20 @@ export function mailIntegration(
                             never: unwanted,
                             limit,
                         });
-                        const things = mails.map((one) =>
-                            thingOf(one.waitId, { by: "rules", mail: one, ...placeOf(one) })
-                        );
                         // Only a model can tell a promise from thanks, so these are counted and none is opened.
-                        const unread =
-                            sent && end !== null ? sentOf(mail, end, Number.MAX_SAFE_INTEGER).mails.length : 0;
+                        const mine = sent && page.end !== null ? sentOf(mail, page.end, limit) : null;
+                        // The page ends where the first of the two reads had to stop.
+                        const end = mine?.more ? mine.end : page.end;
+                        const unread = mine?.mails.length ?? 0;
                         return {
                             kind: "page",
-                            things,
+                            things: page.mails
+                                .filter(({ rowid }) => end !== null && rowid <= end)
+                                .map((one) => thingOf(one.waitId, { by: "rules", mail: one, ...placeOf(one) })),
                             unreadable: [],
-                            ...(unread > 0 ? { skipped: { "sent-without-reader": unread } } : {}),
+                            skipped: { ...mine?.skipped, ...(unread > 0 ? { "sent-without-reader": unread } : {}) },
                             end: end === null ? null : { row: end },
-                            more,
+                            more: page.more || mine?.more === true,
                         };
                     }
 
@@ -384,6 +392,8 @@ export function mailIntegration(
                         })
                     );
 
+                    const hasReply = (id: string) => source.reply(own, id).state === "replied";
+
                     for (const one of mine?.mails ?? []) {
                         const text = texts.get(one.rowid) ?? null;
 
@@ -392,7 +402,7 @@ export function mailIntegration(
                             continue;
                         }
 
-                        const waitId = standingWait(one, outcomes);
+                        const waitId = standingWait(one, outcomes, hasReply);
                         things.push(thingOf(one.messageId, { by: "sent", mail: one, text, waitId, ...placeOf(one) }));
                     }
 
