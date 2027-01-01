@@ -44,6 +44,8 @@ export interface BrainSource {
     models: boolean;
     /** How far back it reads when the question names no day; null: everything. */
     days: number | null;
+    /** The same words can stand under several titles, so only the best of them is shown. */
+    repeats?: true;
     find(ask: SourceAsk): Promise<Found>;
 }
 
