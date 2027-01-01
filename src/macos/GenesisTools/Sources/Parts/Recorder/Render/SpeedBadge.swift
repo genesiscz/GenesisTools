@@ -4,6 +4,7 @@ import CoreImage
 /// fx B (round 4): the "⏩ 6x" badge drawn while a sped-up part plays (EditProject.AutoSpeed, the `speedUpWaits` and
 /// `autoSpeed` ops in src/utils/recording-editor/project.ts). It shows over every clip at 1.5x or faster, in a corner
 /// of the output, and fades in and out over 0.15 s at the edges of the span of touching clips that play at its speed.
+/// A slow clip that plays a part of the source a second time is an instant replay and shows "⏪ REPLAY".
 enum SpeedBadge {
     /// Slower parts get no badge: a 1.25x trim is not a speed-up a viewer needs told about.
     static let minimumSpeed = 1.5
@@ -24,7 +25,8 @@ enum SpeedBadge {
         for (index, clip) in clips.enumerated() {
             let end = start + clip.outputDurationUs
             if outUs < end {
-                guard clip.speed >= minimumSpeed else { return nil }
+                let replay = clip.speed < 1 && clips[..<index].contains { $0.fromUs < clip.toUs && $0.toUs > clip.fromUs }
+                guard clip.speed >= minimumSpeed || replay else { return nil }
                 var spanStart = start, spanEnd = end
                 for before in clips[..<index].reversed() {
                     guard before.speed == clip.speed else { break }
@@ -42,8 +44,9 @@ enum SpeedBadge {
         return nil
     }
 
-    /// "⏩ 6x", or "⏩ 2.5x" for a speed with a fraction.
+    /// "⏩ 6x", or "⏩ 2.5x" for a speed with a fraction; under 1x only a replay has a badge.
     static func label(_ speed: Double) -> String {
+        guard speed >= 1 else { return "⏪ REPLAY" }
         let rounded = (speed * 10).rounded() / 10
         let number = rounded == rounded.rounded() ? String(Int(rounded)) : String(format: "%.1f", rounded)
         return "⏩ \(number)x"

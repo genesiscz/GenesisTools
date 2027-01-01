@@ -1256,6 +1256,7 @@ describe("window", () => {
         const calls: string[] = [];
         const deps = (parts: string[]) => ({
             status: () => ({ built: true, stale: false, parts }),
+            stagedFacesOn: () => false,
             build: async () => {
                 calls.push("build");
             },

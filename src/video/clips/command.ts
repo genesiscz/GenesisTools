@@ -1,5 +1,5 @@
 import { mkdirSync, readdirSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { mapPool } from "@genesiscz/utils/async";
 import { parseNonNegativeInt } from "@genesiscz/utils/cli";
 import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
@@ -8,6 +8,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { parseSince } from "@genesiscz/utils/date";
 import {
     formatBytes,
+    formatCount,
     formatDuration,
     formatRelativeTime,
     formatTimecode,
@@ -19,6 +20,10 @@ import { logger, out } from "@genesiscz/utils/logger";
 import { escapeTerminalControls } from "@genesiscz/utils/string";
 import { createBoxTable, formatDotStatus, truncateDisplay } from "@genesiscz/utils/table";
 import type { Command } from "commander";
+import { registerChannelCommand } from "../channel/command";
+import { chatFileName, downloadChat, recordLiveChat } from "./chat";
+import { pickChatSource } from "./chat-sources";
+import { type ClipFileState, checkClipFiles, repairClipFiles, sayCheck } from "./check";
 import { type ClipDownloadRow, downloadClips } from "./download";
 import { regularFileBytes } from "./files";
 import {
@@ -33,8 +38,17 @@ import {
     updateManifestFile,
     visitOverlaps,
 } from "./manifest";
+import { liveProgressReporter, progressReporter } from "./progress";
 import { CLIP_PROVIDERS } from "./providers";
-import { CLIP_PROVIDER_IDS, CLIP_RANGES, type Clip, type ClipProvider, type ClipRange, type Vod } from "./types";
+import {
+    CHAT_SOURCE_IDS,
+    CLIP_PROVIDER_IDS,
+    CLIP_RANGES,
+    type Clip,
+    type ClipProvider,
+    type ClipRange,
+    type Vod,
+} from "./types";
 import { downloadVodPart } from "./vod";
 
 interface ListFlags {
@@ -59,7 +73,26 @@ interface VodFlags {
     to?: string;
     quality?: string;
     outDir: string;
+    jobs: string;
     force?: boolean;
+    progress?: boolean;
+    json?: boolean;
+}
+
+interface ChatFlags {
+    from?: string;
+    to?: string;
+    out?: string;
+    jobs: string;
+    force?: boolean;
+    progress?: boolean;
+    json?: boolean;
+    source?: string;
+    chatFile?: string;
+}
+
+interface CheckFlags {
+    jobs: string;
     json?: boolean;
 }
 
@@ -595,6 +628,84 @@ async function runManifest(provider: ClipProvider, dirInput: string, flags: Mani
     }
 }
 
+async function runCheck({
+    provider,
+    dirInput,
+    repair,
+    flags,
+}: {
+    provider: ClipProvider;
+    dirInput: string;
+    /** `clips repair`; without it nothing changes. */
+    repair: boolean;
+    flags: CheckFlags;
+}): Promise<void> {
+    const dir = resolve(dirInput);
+    const jobs = Math.max(1, parseNonNegativeInt(flags.jobs, "--jobs"));
+    const { files, unrecorded } = await withInterrupt(
+        async (signal) => {
+            const spinner = flags.json ? null : out.spinner();
+            spinner?.start(`Reading the ${provider.label} clips in ${dir}`);
+            const checked = await (repair ? repairClipFiles : checkClipFiles)({
+                provider,
+                dir,
+                jobs,
+                signal,
+                onFile: (row, done, total) =>
+                    spinner?.message(`${done}/${total}: ${escapeTerminalControls(row.title)}`),
+            });
+            spinner?.stop(`${checked.files.length} ${provider.label} clip files read`);
+            return checked;
+        },
+        { handleTermination: true }
+    );
+    const found = files.filter((row) => row.state !== "whole");
+    const count = (state: ClipFileState) => files.filter((row) => row.state === state).length;
+    const open = count("holes") + count("kept") + count("unreadable");
+
+    if (open > 0) {
+        process.exitCode = 1;
+    }
+
+    if (flags.json) {
+        out.result({ dir, read: files.length, whole: count("whole"), files: found, unrecorded });
+        return;
+    }
+
+    if (found.length > 0) {
+        const table = createBoxTable(["TITLE", "FILE", "FOUND"]);
+
+        for (const row of found) {
+            table.push([
+                truncateDisplay(escapeTerminalControls(row.title), 32),
+                row.file,
+                escapeTerminalControls(sayCheck(row)),
+            ]);
+        }
+
+        out.println(table.toString());
+    }
+
+    const parts = [
+        `${count("whole")} whole`,
+        ...(repair ? [`${count("repaired")} loaded again`, `${count("kept")} kept with holes`] : []),
+        ...(repair ? [] : [`${count("holes")} with holes`]),
+        ...(count("unreadable") > 0 ? [`${count("unreadable")} cannot be read`] : []),
+        ...(count("gone") > 0 ? [`${count("gone")} not in the folder`] : []),
+    ];
+    out.log.info(`${parts.join(", ")}.`);
+
+    if (count("holes") > 0) {
+        out.log.info(`Load them again: ${command(provider, "clips", "repair", dirInput)}`);
+    }
+
+    if (unrecorded.length > 0) {
+        out.log.warn(
+            `${unrecorded.length} clip files are not in the manifest, so nobody read them. Record them first: ${command(provider, "manifest", dirInput, "--backfill")}`
+        );
+    }
+}
+
 /** `1:02:03`, `62:03`, plain seconds or a duration (`90m`, `2h`), as seconds into the VOD. */
 function parseOffsetFlag(flag: string, value: string): number {
     const timecode = parseTimecode(value);
@@ -664,6 +775,7 @@ async function runDownloadVod(provider: ClipProvider, input: string | undefined,
     }
 
     const outDir = resolve(flags.outDir);
+    const jobs = Math.max(1, parseNonNegativeInt(flags.jobs, "--jobs"));
 
     await withInterrupt(
         async (signal) => {
@@ -710,10 +822,11 @@ async function runDownloadVod(provider: ClipProvider, input: string | undefined,
 
             mkdirSync(outDir, { recursive: true });
             readManifest(outDir);
-            const spinner = flags.json ? null : out.spinner();
-            spinner?.start(
-                `Cutting ${formatTimecode(fromSec)}-${formatTimecode(toSec)} of ${escapeTerminalControls(vod.title)} (${playback.variantName})`
-            );
+            const reporter = progressReporter({
+                title: `Cutting ${formatTimecode(fromSec)}-${formatTimecode(toSec)} of ${escapeTerminalControls(vod.title)} (${playback.variantName})`,
+                json: Boolean(flags.json),
+                progress: Boolean(flags.progress),
+            });
             const result = await downloadVodPart({
                 vod,
                 playback,
@@ -721,7 +834,10 @@ async function runDownloadVod(provider: ClipProvider, input: string | undefined,
                 toSec,
                 outDir,
                 force: Boolean(flags.force),
+                fetchPlaylist: provider.fetchPlaylist,
+                jobs,
                 signal,
+                onProgress: reporter.report,
             });
             const file = basename(result.output);
             const part = {
@@ -747,12 +863,143 @@ async function runDownloadVod(provider: ClipProvider, input: string | undefined,
             });
 
             if (flags.json) {
-                out.result({ ...part, status: result.status, output: result.output });
+                out.result({ ...part, status: result.status, output: result.output, holes: result.holes });
                 return;
             }
 
-            spinner?.stop(result.status === "saved" ? "Cut saved" : "Cut already there");
+            reporter.stop(result.status === "saved" ? "Cut saved" : "Cut already there");
             out.log.info(`${result.output} (${formatBytes(result.bytes)})`);
+
+            if (result.holes === null) {
+                out.log.warn("Whether this cut has holes was not written down: cut it again with --force to check");
+            }
+
+            for (const hole of result.holes ?? []) {
+                const span = `${formatTimecode(hole.fromSec)}-${formatTimecode(hole.toSec)}`;
+                const why = {
+                    lost: `is missing: ${provider.label} no longer has these parts`,
+                    muted: `has no sound: ${provider.label} muted it`,
+                    gap: "is missing in the file, although every part was loaded: the stream broke off there",
+                }[hole.kind];
+                out.log.warn(`${span} ${why}`);
+            }
+        },
+        { handleTermination: true }
+    );
+}
+
+async function runDownloadChat(provider: ClipProvider, input: string, flags: ChatFlags): Promise<void> {
+    const jobs = Math.max(1, parseNonNegativeInt(flags.jobs, "--jobs"));
+    const fromSec = flags.from === undefined ? 0 : parseOffsetFlag("--from", flags.from);
+    const toFlag = flags.to === undefined ? null : parseOffsetFlag("--to", flags.to);
+
+    await withInterrupt(
+        async (signal) => {
+            const vod = await vodFromInput(provider, input, signal);
+            const refusal = await provider.refusal(vod, signal);
+
+            if (refusal) {
+                throw new Error(refusal);
+            }
+
+            const toSec = Math.min(toFlag ?? vod.durationSec, vod.durationSec);
+            const isRanged = flags.from !== undefined || flags.to !== undefined;
+
+            if (vod.live && isRanged) {
+                throw new Error("A running stream is written down from its start: --from and --to work after it ends");
+            }
+
+            if (!vod.live && toSec <= fromSec) {
+                throw new Error(
+                    `The range ${formatTimecode(fromSec)}-${formatTimecode(toSec)} is empty or past the VOD's end (${formatTimecode(vod.durationSec)})`
+                );
+            }
+
+            const recording = {
+                vod,
+                file: flags.chatFile ? resolve(flags.chatFile) : undefined,
+                span: isRanged ? { fromSec, toSec } : undefined,
+            };
+            const prefer = await pickEnumFlag({
+                tool: toolCommand("video", provider.id),
+                subcommand: ["download-chat", input],
+                flag: "--source",
+                given: flags.source,
+                values: CHAT_SOURCE_IDS,
+            });
+
+            if (prefer === null) {
+                return;
+            }
+
+            const { source, why } = await pickChatSource(recording, { prefer, signal });
+            out.log.info(`Chat from ${source.title}: ${why}`);
+
+            if (vod.live) {
+                const output = resolve(flags.out ?? chatFileName({ vod, fromSec: 0, toSec: vod.durationSec }));
+                mkdirSync(dirname(output), { recursive: true });
+                const reporter = liveProgressReporter({
+                    title: `Live chat of ${escapeTerminalControls(vod.title)}`,
+                    json: Boolean(flags.json),
+                    progress: Boolean(flags.progress),
+                });
+                const saved = await recordLiveChat({
+                    recording,
+                    source,
+                    output,
+                    force: Boolean(flags.force),
+                    lookUp: () => provider.fetchVod(vod.id, signal),
+                    signal,
+                    onProgress: reporter.report,
+                });
+                reporter.stop(`${saved.messages} messages`);
+
+                if (flags.json) {
+                    out.result({ provider: provider.id, vodId: vod.id, vodPageUrl: vod.pageUrl, ...saved });
+                    return;
+                }
+
+                out.println(
+                    saved.status === "exists"
+                        ? `${saved.output} is there already and was not replaced. What was recorded stays beside it in .live; --force replaces the file.`
+                        : `${saved.messages} messages written to ${saved.output}`
+                );
+                return;
+            }
+
+            const output = resolve(flags.out ?? chatFileName({ vod, fromSec, toSec }));
+            mkdirSync(dirname(output), { recursive: true });
+            const reporter = progressReporter({
+                title: `Chat ${formatTimecode(fromSec)}-${formatTimecode(toSec)} of ${escapeTerminalControls(vod.title)}`,
+                json: Boolean(flags.json),
+                progress: Boolean(flags.progress),
+            });
+            const result = await downloadChat({
+                recording,
+                source,
+                fromSec,
+                toSec,
+                output,
+                force: Boolean(flags.force),
+                jobs,
+                signal,
+                onProgress: reporter.report,
+            });
+
+            if (flags.json) {
+                out.result({
+                    provider: provider.id,
+                    vodId: vod.id,
+                    vodPageUrl: vod.pageUrl,
+                    fromSec,
+                    toSec,
+                    ...result,
+                });
+                return;
+            }
+
+            reporter.stop(result.status === "saved" ? "Chat saved" : "Chat already there");
+            out.log.info(`${result.output} (${formatCount(result.messages, "message")}, ${formatBytes(result.bytes)})`);
         },
         { handleTermination: true }
     );
@@ -812,7 +1059,7 @@ function filterOptions(provider: ClipProvider, subcommand: Command): Command {
         .option("--json", "Print the result as JSON");
 }
 
-/** `tools video <provider> list-clips|download|vods|download-vod|manifest`, the same five for every provider. */
+/** `tools video <provider> list-clips|download|channel|vods|download-vod|download-chat|clips check|repair|manifest`, the same for every provider. */
 export function registerClipCommands(program: Command, provider: ClipProvider): void {
     const root = program.command(provider.id).description(`List and download ${provider.label} clips and VODs`);
 
@@ -847,6 +1094,20 @@ export function registerClipCommands(program: Command, provider: ClipProvider): 
         await runDownload(provider, inputs, flags);
     });
 
+    registerChannelCommand({
+        root,
+        label: provider.label,
+        read: async (input, signal) => {
+            const target = provider.parseTarget(input);
+
+            if (target.kind !== "channel") {
+                throw new Error(`"${input}" is not a ${provider.label} channel`);
+            }
+
+            return provider.readChannel(target.channel, signal);
+        },
+    });
+
     root.command("vods <channel>")
         .description("List a channel's streams and their VODs, with each VOD's access")
         .option("--json", "Print the result as JSON")
@@ -856,7 +1117,7 @@ export function registerClipCommands(program: Command, provider: ClipProvider): 
 
     root.command("download-vod [vod]")
         .description(
-            `Cut a VOD, or a part of it, into an MP4 (ffmpeg -c copy). [vod] is a VOD URL or id; with --clip it may be left out, and the cut is the clip's moment in its VOD plus --pad on each side. The cut is recorded in the folder's ${CLIPS_MANIFEST_FILE}.`
+            `Cut a VOD, or a part of it, into an MP4 (ffmpeg -c copy). [vod] is a VOD URL or id; with --clip it may be left out, and the cut is the clip's moment in its VOD plus --pad on each side. A cut of 10 minutes or more is saved in parts first: run the same command again to go on with a stopped one. The cut is recorded in the folder's ${CLIPS_MANIFEST_FILE}.`
         )
         .option("--clip <clip>", "Cut the VOD around this clip (a clip URL or id)")
         .option("--pad <duration>", "With --clip: extra time before and after the clip", "30s")
@@ -864,10 +1125,56 @@ export function registerClipCommands(program: Command, provider: ClipProvider): 
         .option("--to <time>", "End, into the VOD (default: the VOD's end)")
         .option("--quality <name>", "best (default), worst, a height such as 720p, or a variant name such as 720p60")
         .option("--out-dir <dir>", "Folder for the MP4", ".")
+        .option("--jobs <n>", "Parts of a long cut fetched at once", "6")
         .option("--force", "Cut again even when the file exists")
+        .option("--progress", "With --json: one JSON line per progress step on stderr")
         .option("--json", "Print the result as JSON")
         .action(async (vod: string | undefined, flags: VodFlags) => {
             await runDownloadVod(provider, vod, flags);
+        });
+
+    root.command("download-chat <vod>")
+        .description(
+            "Save the chat replay of a finished stream, or a part of it, as JSON lines: one message per line with its second in the VOD, the user, the text and the emotes. Run the same command again to go on with a stopped one."
+        )
+        .option("--from <time>", "Start, into the VOD: 1:02:03, 62:03, seconds or 90m")
+        .option("--to <time>", "End, into the VOD (default: the VOD's end)")
+        .option("--out <file>", "The file to write (default: named after the VOD, in this folder)")
+        .option("--jobs <n>", "Stretches of the chat read at once", "4")
+        .option(
+            "--source [id]",
+            `Where the chat comes from (${CHAT_SOURCE_IDS.join(", ")}; default: the fastest that fits)`
+        )
+        .option("--chat-file <file>", "A saved chat or a TwitchDownloader JSON file to read instead")
+        .option("--force", "Save it again even when the file exists")
+        .option("--progress", "With --json: one JSON line per progress step on stderr")
+        .option("--json", "Print where it was saved, and how many messages, as JSON")
+        .action(async (vod: string, flags: ChatFlags) => {
+            await runDownloadChat(provider, vod, flags);
+        });
+
+    const clips = root.command("clips").description("Look after the clips that are already saved");
+
+    clips
+        .command("check <dir>")
+        .description(
+            `Read every ${provider.label} clip that the folder's ${CLIPS_MANIFEST_FILE} names, and list the files that miss a part of their picture or sound. It exits with 1 when there are any, and changes nothing.`
+        )
+        .option("--jobs <n>", "Files at once", "3")
+        .option("--json", "Print what was found as JSON")
+        .action(async (dir: string, flags: CheckFlags) => {
+            await runCheck({ provider, dirInput: dir, repair: false, flags });
+        });
+
+    clips
+        .command("repair <dir>")
+        .description(
+            `Load each ${provider.label} clip with missing parts again beside the old file, check it, and only then put it in its place; a clip that the site no longer has keeps its file. It also brings the sizes in ${CLIPS_MANIFEST_FILE} up to date.`
+        )
+        .option("--jobs <n>", "Files at once", "3")
+        .option("--json", "Print what was found as JSON")
+        .action(async (dir: string, flags: CheckFlags) => {
+            await runCheck({ provider, dirInput: dir, repair: true, flags });
         });
 
     root.command("manifest <dir>")

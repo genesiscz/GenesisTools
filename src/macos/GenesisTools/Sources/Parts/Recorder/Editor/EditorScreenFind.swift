@@ -62,18 +62,23 @@ struct ScreenHitOps: Decodable, Equatable {
 /// `tools recorder find-screen`, the same door as the CLI and the REPL's `findOnScreen`. A click on a moment moves the
 /// playhead there.
 extension EditorModel {
-    /// The folder find-screen reads: the movie's own folder (a meeting's, or a library recording's).
+    /// The movie's own folder: a meeting's, a library recording's, or any folder that a movie lies in.
     var recordingFolder: URL { URL(fileURLWithPath: project.source.video).deletingLastPathComponent() }
 
+    /// What find-screen reads: the folder of a recording, and of any other movie the movie itself.
+    nonisolated static func searched(recordingFolder: URL, movie: URL) -> String {
+        FileManager.default.fileExists(atPath: recordingFolder.appendingPathComponent("recording.json").path) ? recordingFolder.path : movie.path
+    }
+
     /// The sentence for a recording that kept no screen text; the tab shows it at once, and a refused search says it too.
-    nonisolated static let noScreenText = "This movie has no screen text to search: Find reads a recording's movie or its frames, and neither is here."
+    nonisolated static let noScreenText = "There is nothing to read here: the movie is not in its place, and no frames of its recording were kept."
 
     /// Whether the recording has screen text to search: a frames recording or a meeting lists its frames in
-    /// recording.json, and a movie recording (no frames) has its `movie`, which find-screen reads with Vision. A movie
-    /// with no recording.json has none (find-screen refuses it). Nil when recording.json cannot be read as JSON, so the
+    /// recording.json, and a movie recording (no frames) has its `movie`, which find-screen reads with Vision, as it
+    /// reads a movie with no recording.json. Nil when recording.json cannot be read as JSON, so the
     /// search box stays and the door answers.
     nonisolated static func hasScreenText(recordingFolder: URL, movie: URL) -> Bool? {
-        guard let data = try? Data(contentsOf: recordingFolder.appendingPathComponent("recording.json")) else { return false }
+        guard let data = try? Data(contentsOf: recordingFolder.appendingPathComponent("recording.json")) else { return FileManager.default.fileExists(atPath: movie.path) }
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         if let frames = root["frames"] as? [Any], !frames.isEmpty { return true }
         return FileManager.default.fileExists(atPath: movie.path)
@@ -101,15 +106,16 @@ extension EditorModel {
             return
         }
         isSearchingScreen = true
+        let target = Self.searched(recordingFolder: recordingFolder, movie: URL(fileURLWithPath: project.source.video))
         // A movie's first search reads its screen once with Vision, which can take minutes; later ones read the cache.
-        ask("findOnScreen", ["text": text], recording: recordingFolder.path,
-            argv: ["recorder", "find-screen", recordingFolder.path, text, "--json"], timeout: 1800) { [weak self] result in
+        ask("findOnScreen", ["text": text], recording: target,
+            argv: ["recorder", "find-screen", target, text, "--json"], timeout: 1800) { [weak self] result in
             guard let self, revision == self.screenSearchRevision else { return }
             self.isSearchingScreen = false
             self.selectedScreenHit = nil
             switch result {
             case let .success(data):
-                guard let hits = try? JSONDecoder().decode([ScreenHit].self, from: data) else {
+                guard let hits = try? HubPerf.measure("recorder.screenFind.decode", "\(data.count) bytes", { try JSONDecoder().decode([ScreenHit].self, from: data) }) else {
                     self.screenHits = nil
                     self.screenSearchFailure = "The search answered something this window does not read."
                     return
@@ -198,16 +204,30 @@ extension EditorModel {
 /// The Find tab's content.
 struct ScreenFindInspector: View {
     @Bindable var model: EditorModel
-    @State private var pending: Task<Void, Never>?
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.screenFindInspector")
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Find on Screen").font(.system(size: 15, weight: .semibold))
+                Text("Find on Screen").font(RecorderSkin.title)
                 Text("Text that was on the screen while it recorded. A click on a moment goes there.")
                     .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            ScreenFindBox(model: model)
+            if model.screenTextKnown != false { ScreenFindResults(model: model) }
+        }
+    }
+}
+
+/// The search field, or why there is nothing to search.
+struct ScreenFindBox: View {
+    @Bindable var model: EditorModel
+    @State private var pending: Task<Void, Never>?
+
+    var body: some View {
+        let _ = RenderProbe.hit("recorder.screenFindBox")
+        Group {
             if model.screenTextKnown == false {
                 // No movie and no frames: no search box that can only ever answer "nothing".
                 Label {
@@ -220,7 +240,6 @@ struct ScreenFindInspector: View {
                 .accessibilityIdentifier("recorder.find.noText")
             } else {
                 searchBox
-                results
             }
         }
         .task { await model.learnScreenText() }
@@ -251,7 +270,14 @@ struct ScreenFindInspector: View {
             }
     }
 
-    @ViewBuilder private var results: some View {
+}
+
+/// The moments that show the text, and what can be done with the chosen one.
+struct ScreenFindResults: View {
+    @Bindable var model: EditorModel
+
+    var body: some View {
+        let _ = RenderProbe.hit("recorder.screenFindResults")
         if model.isSearchingScreen {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
@@ -314,6 +340,7 @@ private struct ScreenHitRow: View {
     let selected: Bool
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.screenHitRow")
         let out = hit.playsOut(in: model.project)
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
@@ -346,17 +373,18 @@ struct ScreenBoxOverlay: View {
     let clock: PlayheadClock
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.screenBoxOverlay")
         GeometryReader { geometry in
             let size = geometry.size
             let sourceUs = TimelineMap.sourceTime(atOutput: clock.outUs, in: model.project)
             if let index = model.selectedScreenHit, let hits = model.screenHits, hits.indices.contains(index),
                sourceUs >= hits[index].sourceUs, sourceUs < hits[index].untilUs {
                 let hit = hits[index]
-                let map = model.sourceToCanvas(atOutput: clock.outUs)
+                let places = model.moviePlaces(atOutput: clock.outUs)
                 ZStack(alignment: .topLeading) {
                     ForEach(Array(hit.boxes.enumerated()), id: \.offset) { index, box in
-                        let mapped = map.rect(CGRect(x: box.x, y: box.y, width: box.width, height: box.height)).intersection(map.shown)
-                        if !mapped.isNull {
+                        let found = CGRect(x: box.x, y: box.y, width: box.width, height: box.height)
+                        if let map = Looks.place(showing: found, in: places), case let mapped = map.rect(found).intersection(map.shown), !mapped.isNull {
                             let rect = CGRect(x: mapped.minX * size.width, y: mapped.minY * size.height,
                                               width: mapped.width * size.width, height: mapped.height * size.height)
                             RoundedRectangle(cornerRadius: 3)

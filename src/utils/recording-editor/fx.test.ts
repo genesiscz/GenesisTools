@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { describeFx, transitionJoins } from "./fx";
 import {
     applyOp,
@@ -7,8 +10,13 @@ import {
     type EditProject,
     editOpSchema,
     editProjectSchema,
+    savedProjectSchema,
     wholeProject,
 } from "./project";
+import { keptLooks, lookOf } from "./transition-data";
+import { sidesAt, transitionCases } from "./transition-sides";
+import { TRANSITIONS, type TransitionLook, transitionRow } from "./transitions";
+import { transitionLookSchema } from "./transitions/types";
 
 const source = { video: "/movies/demo.mp4", durationUs: 20_000_000, width: 1920, height: 1080 };
 
@@ -24,28 +32,41 @@ function cutProject(): EditProject {
     });
 }
 
+function libraryLook(id: string): TransitionLook {
+    const row = transitionRow(id);
+
+    if (!row) {
+        throw new Error(`no transition ${id}`);
+    }
+
+    return row.look;
+}
+
 describe("transitions", () => {
     test("an edit without them has a hard cut at every join, and a split joins nothing", () => {
         expect(transitionJoins(cutProject())).toEqual([
-            { clip: "c2", atUs: 5_000_000, kind: "none", ms: 300, halfUs: 0, own: false },
+            { clip: "c2", atUs: 5_000_000, kind: "none", look: "cut", ms: 300, halfUs: 0, own: false },
         ]);
         expect(editProjectSchema.parse(wholeProject(source)).transitions).toBeUndefined();
     });
 
     test("the default applies to every join; one join keeps its own until it is given the default back", () => {
         let project = applyOp(cutProject(), { op: "transition", kind: "crossfade" });
-        expect(project.transitions?.default).toEqual({ kind: "crossfade", ms: 300 });
+        expect(project.transitions?.default).toEqual({ look: "crossfade", kind: "crossfade", ms: 300 });
         project = applyOp(project, { op: "transition", clip: "c2", kind: "blur", ms: 600 });
         expect(describeProject(project, "/p/edit.json").transitions.joins).toEqual([
-            { clip: "c2", at: 5, kind: "blur", ms: 600, playsMs: 600, own: true },
+            { clip: "c2", at: 5, kind: "blur", look: "blur", ms: 600, playsMs: 600, own: true },
         ]);
         project = applyOp(project, { op: "transition", clip: "c2", kind: "default" });
-        expect(project.transitions).toEqual({ default: { kind: "crossfade", ms: 300 } });
+        expect(project.transitions).toEqual({
+            default: { look: "crossfade", kind: "crossfade", ms: 300 },
+            looks: { crossfade: libraryLook("crossfade") },
+        });
     });
 
-    test("a clip that starts no join and a default without a kind are refused with what to give", () => {
-        expect(() => applyOp(cutProject(), { op: "transition", clip: "c3", kind: "zoom" })).toThrow(
-            /joins start at clips: c2/
+    test("the first piece and a default without a kind are refused with what to give", () => {
+        expect(() => applyOp(cutProject(), { op: "transition", clip: "c1", kind: "zoom" })).toThrow(
+            /pieces after the first: c2, c3/
         );
         expect(() => applyOp(cutProject(), { op: "transition", kind: "default" })).toThrow(/give clip/);
         expect(() => editOpSchema.parse({ op: "transition", kind: "wipe" })).toThrow();
@@ -56,7 +77,7 @@ describe("transitions", () => {
         let project = applyOp(cutProject(), { op: "transition", clip: "c2", kind: "crossfade", ms: 800 });
         project = applyOp(project, { op: "cut", from: 8, to: 8.5 });
         expect(transitionJoins(project)).toEqual([
-            { clip: "c2", atUs: 5_000_000, kind: "crossfade", ms: 800, halfUs: 400_000, own: true },
+            { clip: "c2", atUs: 5_000_000, kind: "crossfade", look: "crossfade", ms: 800, halfUs: 400_000, own: true },
         ]);
         const stale = editProjectSchema.parse({
             ...cutProject(),
@@ -65,6 +86,78 @@ describe("transitions", () => {
         expect(applyOp(stale, { op: "transition", clip: "c9", kind: "default" }).transitions).toEqual({
             default: { kind: "none", ms: 300 },
         });
+    });
+
+    test("a piece that goes on from the one before plays a transition only with its own", () => {
+        const two = editProjectSchema.parse({
+            ...wholeProject(source),
+            clips: [
+                { id: "c1", fromUs: 0, toUs: 5_000_000 },
+                { id: "c2", fromUs: 5_000_000, toUs: 9_000_000 },
+            ],
+        });
+        const withDefault = applyOp(two, { op: "transition", look: "crossfade" });
+        expect(transitionJoins(withDefault)).toEqual([]);
+        const own = applyOp(two, { op: "transition", clip: "c2", look: "whip" });
+        expect(transitionJoins(own)).toEqual([
+            { clip: "c2", atUs: 5_000_000, kind: "crossfade", look: "whip", ms: 420, halfUs: 210_000, own: true },
+        ]);
+        expect(applyOp(own, { op: "transition", clip: "c2", kind: "default" }).transitions?.joins).toBeUndefined();
+    });
+
+    test("an edit saved with a kind plays the look of that name, and a second load changes nothing", () => {
+        const old = {
+            ...cutProject(),
+            transitions: { default: { kind: "crossfade", ms: 600 }, joins: { c9: { kind: "none", ms: 300 } } },
+        };
+        const loaded = savedProjectSchema.parse(old);
+        expect(loaded.transitions).toEqual({
+            default: { kind: "crossfade", look: "crossfade", ms: 600 },
+            joins: { c9: { kind: "none", look: "cut", ms: 300 } },
+            looks: { crossfade: libraryLook("crossfade") },
+        });
+        expect(savedProjectSchema.parse(SafeJSON.parse(SafeJSON.stringify(loaded), { strict: true }))).toEqual(loaded);
+        expect(transitionJoins(loaded).map((join) => [join.look, join.halfUs])).toEqual([["crossfade", 300_000]]);
+    });
+
+    test("a look by name brings its own length, a given length wins, and an edit keeps only the looks it plays", () => {
+        let project = applyOp(cutProject(), { op: "transition", look: "whip" });
+        expect(project.transitions?.default).toEqual({ look: "whip", kind: "crossfade", ms: 420 });
+        expect(Object.keys(project.transitions?.looks ?? {})).toEqual(["whip"]);
+        project = applyOp(project, { op: "transition", look: "dip-black", ms: 900 });
+        expect(project.transitions?.default.ms).toBe(900);
+        expect(Object.keys(project.transitions?.looks ?? {})).toEqual(["dip-black"]);
+        project = applyOp(project, { op: "transition", look: "cut" });
+        expect(project.transitions?.looks).toBeUndefined();
+        expect(transitionJoins(project).map((join) => join.halfUs)).toEqual([0]);
+        expect(() => applyOp(cutProject(), { op: "transition", look: "swirl" })).toThrow(/looks: cut, crossfade/);
+    });
+
+    test("a copy that switches a library look off stays", () => {
+        const from = { style: "crossfade", revision: 1 };
+        const off = { ...transitionRow("crossfade")?.look, ms: 0, from } as TransitionLook;
+        const edit = applyOp(cutProject(), { op: "transition", look: off });
+        expect(Object.values(edit.transitions?.looks ?? {}).map((look) => look.ms)).toEqual([0]);
+        const kept = keptLooks({ default: { look: "crossfade", ms: 300 }, looks: { crossfade: off } });
+        expect(kept.looks?.crossfade?.ms).toBe(0);
+    });
+
+    test("a look named like a member of every object is no look", () => {
+        const transitions = { default: { look: "constructor", ms: 300 }, looks: {} };
+        expect(lookOf(transitions, "constructor")).toBeUndefined();
+        expect(keptLooks(transitions).looks).toBeUndefined();
+        const withLooks = applyOp(cutProject(), { op: "transition", look: "whip" });
+        expect(() => applyOp(withLooks, { op: "transition", look: "constructor" })).toThrow(/no transition look/);
+    });
+
+    test("a whole look of its own is kept beside a library look of the same name", () => {
+        const slide = libraryLook("slide");
+        const own = { ...slide, ms: 800, from: { style: "slide", revision: 3 } };
+        let project = applyOp(cutProject(), { op: "transition", look: "slide" });
+        project = applyOp(project, { op: "transition", clip: "c2", look: own });
+        expect(project.transitions?.joins?.c2).toEqual({ look: "slide-2", kind: "crossfade", ms: 800 });
+        expect(project.transitions?.looks?.["slide-2"]).toEqual(own);
+        expect(project.transitions?.looks?.slide).toEqual(slide);
     });
 });
 
@@ -89,14 +182,14 @@ describe("a transition next to a short clip", () => {
             ["c", 5_300_000, 150_000],
         ]);
         expect(describeFx(project).transitions.joins).toEqual([
-            { clip: "b", at: 5, kind: "crossfade", ms: 1000, playsMs: 300, shortened: true },
-            { clip: "c", at: 5.3, kind: "crossfade", ms: 1000, playsMs: 300, shortened: true },
+            { clip: "b", at: 5, kind: "crossfade", look: "crossfade", ms: 1000, playsMs: 300, shortened: true },
+            { clip: "c", at: 5.3, kind: "crossfade", look: "crossfade", ms: 1000, playsMs: 300, shortened: true },
         ]);
         // Two long neighbours play the whole length.
         const long = shortMiddle(false);
         expect(transitionJoins(long).map((join) => join.halfUs)).toEqual([500_000]);
         expect(describeFx(long).transitions.joins).toEqual([
-            { clip: "c", at: 5, kind: "crossfade", ms: 1000, playsMs: 1000 },
+            { clip: "c", at: 5, kind: "crossfade", look: "crossfade", ms: 1000, playsMs: 1000 },
         ]);
     });
 
@@ -123,6 +216,72 @@ describe("a transition next to a short clip", () => {
         expect(boundaryWindows(shortMiddle(false), { aroundUs: 0 })).toEqual([[4_500_000, 5_500_000]]);
         const cut = editProjectSchema.parse({ ...shortMiddle(), transitions: { default: { kind: "none", ms: 300 } } });
         expect(boundaryWindows(cut)).toEqual([[4_800_000, 5_500_000]]);
+    });
+});
+
+describe("what the two sides of a transition draw", () => {
+    test("the shared cases are the values the rows give now", () => {
+        const stored = SafeJSON.parse(readFileSync(join(import.meta.dir, "transitions.cases.json"), "utf8"), {
+            strict: true,
+        });
+        expect(stored).toEqual(SafeJSON.parse(SafeJSON.stringify(transitionCases()), { strict: true }));
+    });
+
+    test("a bell never swings past what its number can be", () => {
+        const look = transitionLookSchema.parse({
+            ms: 600,
+            out: { blur: [0, 0, 0.3], opacity: [1, 1, 0], scale: [0.05, 0.05, 4] },
+        });
+        const { out } = sidesAt(look, 0.25);
+
+        expect(out.blur).toBe(0);
+        expect(out.opacity).toBe(1);
+        expect(out.scale).toBe(0.05);
+    });
+
+    test("a colour stays at most four fifths of the look's length", () => {
+        const look = transitionLookSchema.parse({
+            ms: 1000,
+            ease: "linear",
+            out: { opacity: [1, 0] },
+            through: { color: "#000000", holdMs: 900 },
+        });
+
+        expect(sidesAt(look, 0.05).out.opacity).toBeCloseTo(0.5, 6);
+    });
+
+    test("no row leaves a part of the frame empty, unless it goes through a colour", () => {
+        for (const row of TRANSITIONS.filter((row) => !row.look.through)) {
+            for (let step = 0; step <= 100; step++) {
+                const sides = sidesAt(row.look, step / 100);
+                // Each side covers [shift, shift + 1] of the width, and its scale widens that about its middle.
+                const spans = [sides.out, sides.in]
+                    .filter((side) => side.opacity > 0)
+                    .map((side) => [
+                        side.shiftX + 0.5 - Math.max(1, side.scale) / 2,
+                        side.shiftX + 0.5 + Math.max(1, side.scale) / 2,
+                    ])
+                    .sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0));
+                let covered = 0;
+
+                for (const [from = 0, to = 0] of spans) {
+                    if (from <= covered + 1e-9) {
+                        covered = Math.max(covered, to);
+                    }
+                }
+
+                expect([row.id, step, covered >= 1 - 1e-9]).toEqual([row.id, step, true]);
+            }
+        }
+    });
+
+    test("a three value range peaks at the join, and through keeps the sides apart", () => {
+        const blur = libraryLook("blur");
+        const dip = libraryLook("dip-black");
+
+        expect(sidesAt(blur, 0.5).out.blur).toBeCloseTo(0.018, 9);
+        expect(sidesAt(blur, 0).out.blur).toBeCloseTo(0, 9);
+        expect([sidesAt(dip, 0.5).out.opacity, sidesAt(dip, 0.5).in.opacity]).toEqual([0, 0]);
     });
 });
 

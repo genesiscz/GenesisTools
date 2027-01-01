@@ -1,0 +1,242 @@
+{
+    "methods": {
+        "browse.known": {
+            "params": {},
+            "result": {
+                "streamers": [
+                    {
+                        "slug": "streamer-a",
+                        "name": "Streamer A",
+                        "picture": null,
+                        "channels": [
+                            {
+                                "site": "twitch",
+                                "channel": "streamer-a"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        "browse.find": {
+            "params": {
+                "input": "streamer-a"
+            },
+            "result": {
+                "typed": "name",
+                "found": [
+                    {
+                        "site": "twitch",
+                        "channel": "streamer-a",
+                        "name": "Streamer A",
+                        "picture": null,
+                        "followers": 12000,
+                        "live": false,
+                        "url": "https://www.twitch.tv/streamer-a"
+                    }
+                ],
+                "missing": [
+                    {
+                        "site": "kick",
+                        "why": "Kick has no channel \"streamer-a\"."
+                    }
+                ],
+                "open": null,
+                "addresses": [],
+                "refused": []
+            }
+        },
+        "browse.clips": {
+            "params": {
+                "site": "kick",
+                "channel": "streamer-a",
+                "range": "week",
+                "sort": "views",
+                "cursor": null
+            },
+            "result": {
+                "head": {
+                    "site": "twitch",
+                    "channel": "streamer-a",
+                    "name": "Streamer A",
+                    "picture": null,
+                    "followers": 12000,
+                    "live": false,
+                    "url": "https://www.twitch.tv/streamer-a"
+                },
+                "clips": [
+                    {
+                        "site": "kick",
+                        "id": "clip_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                        "url": "https://kick.com/streamer-a/clips/clip_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                        "title": "A wall jump",
+                        "thumbnail": null,
+                        "durationSec": 31,
+                        "views": 420,
+                        "createdAt": "2026-12-27T19:10:00.000Z",
+                        "creator": "alice",
+                        "category": "Example Game",
+                        "mature": false,
+                        "play": "https://example.com/invented/clip.m3u8",
+                        "clipId": null
+                    }
+                ],
+                "next": "page-2",
+                "partial": null
+            }
+        },
+        "browse.streams": {
+            "params": {
+                "site": "twitch",
+                "channel": "streamer-a"
+            },
+            "result": {
+                "head": {
+                    "site": "twitch",
+                    "channel": "streamer-a",
+                    "name": "Streamer A",
+                    "picture": null,
+                    "followers": 12000,
+                    "live": false,
+                    "url": "https://www.twitch.tv/streamer-a"
+                },
+                "streams": [
+                    {
+                        "site": "twitch",
+                        "id": "2700000001",
+                        "url": "https://www.twitch.tv/videos/2700000001",
+                        "title": "Ranked evening",
+                        "startedAt": "2026-12-26T18:00:00.000Z",
+                        "durationSec": 14520,
+                        "live": false,
+                        "locked": null,
+                        "expiresAt": null,
+                        "here": false
+                    },
+                    {
+                        "site": "kick",
+                        "id": "11111111-2222-3333-4444-555555555555",
+                        "url": "https://kick.com/streamer-a/videos/11111111-2222-3333-4444-555555555555",
+                        "title": "For subscribers",
+                        "startedAt": "2026-12-24T18:00:00.000Z",
+                        "durationSec": 3600,
+                        "live": false,
+                        "locked": "This recording is for subscribers only, so it is left alone.",
+                        "expiresAt": "2027-01-23T18:00:00.000Z",
+                        "here": false
+                    }
+                ]
+            }
+        },
+        "browse.locked": {
+            "params": {
+                "site": "twitch",
+                "id": "2700000001"
+            },
+            "result": {
+                "locked": null
+            }
+        },
+        "browse.play": {
+            "params": {
+                "site": "twitch",
+                "id": "ExampleClipSlug-abc123"
+            },
+            "result": {
+                "url": "https://example.com/invented/clip.mp4"
+            }
+        },
+        "browse.take": {
+            "params": {
+                "want": "video",
+                "items": [
+                    {
+                        "url": "https://kick.com/streamer-a/clips/clip_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                        "title": "A wall jump"
+                    }
+                ],
+                "format": "16x9"
+            },
+            "result": {
+                "takeId": "20261228120000-ab12",
+                "jobs": [
+                    {
+                        "id": "job-9f8e7d6c",
+                        "kind": "browse.take",
+                        "label": "Making a video of 3 clips",
+                        "progress": 0.4,
+                        "state": "running",
+                        "message": "2 of 3: A wall jump",
+                        "details": null,
+                        "target": {
+                            "url": "20261228120000-ab12"
+                        },
+                        "result": null,
+                        "createdAt": "2026-12-28T12:00:00.000Z",
+                        "finishedAt": null
+                    }
+                ]
+            }
+        },
+        "browse.takes": {
+            "params": {},
+            "result": {
+                "takes": [
+                    {
+                        "version": 1,
+                        "id": "20261228120000-ab12",
+                        "createdAt": "2026-12-28T12:00:00.000Z",
+                        "want": "video",
+                        "title": null,
+                        "format": "16x9",
+                        "video": null,
+                        "items": [
+                            {
+                                "key": "i1",
+                                "url": "https://kick.com/streamer-a/clips/clip_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+                                "title": "A wall jump",
+                                "fromSec": null,
+                                "toSec": null,
+                                "state": "failed",
+                                "clipId": null,
+                                "error": "The site did not answer. Look at your network and try again."
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        "browse.retry": {
+            "params": {
+                "takeId": "20261228120000-ab12",
+                "key": "i1"
+            },
+            "result": {
+                "job": {
+                    "id": "job-9f8e7d6c",
+                    "kind": "browse.take",
+                    "label": "Making a video of 3 clips",
+                    "progress": 0.4,
+                    "state": "running",
+                    "message": "2 of 3: A wall jump",
+                    "details": null,
+                    "target": {
+                        "url": "20261228120000-ab12"
+                    },
+                    "result": null,
+                    "createdAt": "2026-12-28T12:00:00.000Z",
+                    "finishedAt": null
+                }
+            }
+        },
+        "browse.watch": {
+            "params": {
+                "site": "twitch",
+                "channel": "streamer-a"
+            },
+            "result": {
+                "slug": "streamer-a"
+            }
+        }
+    }
+}

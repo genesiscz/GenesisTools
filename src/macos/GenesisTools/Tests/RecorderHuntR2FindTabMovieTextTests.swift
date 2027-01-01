@@ -24,6 +24,16 @@ final class RecorderHuntR2FindTabMovieTextTests: XCTestCase {
         XCTAssertEqual(EditorModel.hasScreenText(recordingFolder: folder, movie: movie), true, "the movie is read with Vision")
     }
 
+    /// A film that somebody opens is no recording. Its picture is read all the same, by the movie and not by its folder.
+    func testAnyMovieCanBeSearched() throws {
+        let movie = folder.appendingPathComponent("film.mp4")
+        try Data([0]).write(to: movie)
+        XCTAssertEqual(EditorModel.hasScreenText(recordingFolder: folder, movie: movie), true)
+        XCTAssertEqual(EditorModel.searched(recordingFolder: folder, movie: movie), movie.path)
+        try Data("{}".utf8).write(to: folder.appendingPathComponent("recording.json"))
+        XCTAssertEqual(EditorModel.searched(recordingFolder: folder, movie: movie), folder.path)
+    }
+
     func testAMovieHitWithoutAFrameFileDecodesAndKeysOnItsTime() throws {
         let json = #"""
         [{"sec":1.5,"untilSec":3,"lines":["Notification sound"],"shown":true,

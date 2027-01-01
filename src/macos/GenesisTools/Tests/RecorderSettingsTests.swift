@@ -257,6 +257,10 @@ final class RecorderSettingsTests: XCTestCase {
         XCTAssertEqual(defaults.object(forKey: EditorModel.lanesShownKey) as? Int, 6)
         model.double(EditorModel.idleMinKey, 2).wrappedValue = 5
         XCTAssertEqual(defaults.object(forKey: EditorModel.idleMinKey) as? Double, 5, "the Clip tab reads a Double")
+        let tenths = IdleSecondsField.tenths(model.double(EditorModel.idleMinKey, 2))
+        XCTAssertEqual(tenths.wrappedValue, 50)
+        tenths.wrappedValue = 35
+        XCTAssertEqual(defaults.object(forKey: EditorModel.idleMinKey) as? Double, 3.5, "any number of seconds, not only three of them")
         model.bool(RecorderShortcuts.alwaysHeldKey, false).wrappedValue = true
         XCTAssertTrue(defaults.bool(forKey: RecorderShortcuts.alwaysHeldKey))
     }

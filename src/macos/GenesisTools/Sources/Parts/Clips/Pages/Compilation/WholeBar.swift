@@ -1,0 +1,145 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// What holds for the whole video: the notes, the joins, the music, and how loud the clips are.
+struct WholeBar: View {
+    let model: CompilationModel
+    let video: ClipsCompilation
+    let width: CGFloat
+    @Environment(\.clipsSkin) private var skin
+
+    var body: some View {
+        let _ = RenderProbe.hit("clips.wholeBar")
+        // Each name stands over its choice until the window is so wide that all six have their place beside it.
+        let isTight = width < 1240
+        HStack(alignment: .center, spacing: 6) {
+            part("Notes", isTight) { choice("Notes", notesTitle, items: noteItems) }
+            Spacer(minLength: 0)
+            if video.compilation.defaults.captions != nil {
+                part("Captions", isTight) { choice("Captions", captionsTitle, items: captionItems) }
+                Spacer(minLength: 0)
+            }
+            part("Joins", isTight) { choice("Joins", joinsTitle, items: joinItems) }
+            Spacer(minLength: 0)
+            part("Music", isTight) { choice("Music", musicTitle, symbol: "music.note", items: musicItems) }
+            Spacer(minLength: 0)
+            part("Same loudness", isTight) { choice("Loudness of every clip", Self.loudness(video.compilation.loudness.lufs).title, items: loudnessItems) }
+            if model.can(ClipsAPI.VideoAudience.name) {
+                Spacer(minLength: 0)
+                part("For", isTight) { VideoAudienceKey(model: model, video: video, isTight: isTight) }
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(width: width, height: 62)
+        .background(skin(.field), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("The whole video")
+    }
+
+    @ViewBuilder private func part(_ name: String, _ isTight: Bool, @ViewBuilder control: () -> some View) -> some View {
+        let label = Text(verbatim: name).font(ClipsFont.label(isTight ? 11.5 : 12.5)).foregroundStyle(skin(.second)).fixedSize().accessibilityHidden(true)
+        if isTight { VStack(alignment: .leading, spacing: 3) { label.padding(.leading, 4); control() } } else { HStack(spacing: 9) { label; control() } }
+    }
+
+    private func choice(_ name: String, _ title: String, symbol: String? = nil, items: @escaping () -> [MenuButtonItem]) -> some View {
+        MenuButton(style: PopStyle(), items: items) {
+            HStack(spacing: 6) {
+                if let symbol { Image(systemName: symbol).font(.system(size: 11, weight: .bold)).foregroundStyle(skin(.sound)) }
+                Text(verbatim: title).lineLimit(1).truncationMode(.tail)
+                Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold)).foregroundStyle(skin(.second))
+            }
+            // Six of them share the bar, and a long name gives way at its end.
+            .frame(maxWidth: max(76, (width - 32) / 6 - 30))
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .disabled(!model.can(ClipsAPI.CompilationSet.name))
+        .accessibilityLabel("\(name): \(title)")
+    }
+
+    // MARK: Notes and joins
+
+    private func title(_ shown: Set<String>, _ styles: [ClipsStyle], none: String) -> String {
+        guard let only = shown.first, shown.count == 1 else { return shown.isEmpty ? none : "Mixed" }
+        return only == ClipsCompilation.Note.none ? none : styles.first { $0.id == only }?.title ?? only
+    }
+
+    private var notesTitle: String { title(Set(video.entries.map(\.shows.note.style)), model.noteStyles, none: "None") }
+    private var joinsTitle: String { title(Set(video.entries.compactMap(\.shows.transition?.look)), model.joinStyles, none: "None") }
+
+    /// Who has a choice of his own keeps it, and the menu says how many do.
+    private func kept(_ count: Int) -> [MenuButtonItem] { count == 0 ? [] : [.divider, .note("\(NumberWords.of(count).capitalized) \(count == 1 ? "has its own and keeps it" : "have their own and keep it")")] }
+
+    private func noteItems() -> [MenuButtonItem] {
+        let now = video.compilation.defaults.note.style
+        guard !model.noteStyles.isEmpty else { return [.note("The looks come with the next update")] }
+        return model.noteStyles.map { style in .action(style.title, checked: style.id == now) { model.change(.allNotes(.init(style: style.id))) } }
+            + [.divider, .action("No Notes", checked: now == ClipsCompilation.Note.none) { model.change(.allNotes(.init(style: ClipsCompilation.Note.none))) }] + kept(video.entries.count { $0.note != nil })
+    }
+
+    private var captionMenu: CaptionMenu { CaptionMenu(library: model.captionStyles) }
+    private var captionsTitle: String {
+        let shown = Set(video.entries.compactMap(\.shows.captions?.style))
+        return shown.count > 1 ? "Mixed" : captionMenu.title(shown.first ?? video.compilation.defaults.captions?.style ?? ClipsCompilation.Captions.own)
+    }
+
+    private func captionItems() -> [MenuButtonItem] {
+        captionMenu.items(now: video.compilation.defaults.captions?.style) { model.change(.allCaptions(.init(style: $0))) } + kept(video.entries.count { $0.captions != nil })
+    }
+
+    private func joinItems() -> [MenuButtonItem] {
+        let now = video.compilation.defaults.transition.look
+        guard !model.joinStyles.isEmpty else { return [.note("The looks come with the next update")] }
+        return model.joinStyles.map { style in .action(style.title, checked: style.id == now, systemImage: JoinSign.symbol(style.id)) { model.change(.allJoins(.init(look: style.id, ms: nil))) } } + kept(video.entries.dropFirst().count { $0.transition != nil })
+    }
+
+    // MARK: Sound
+
+    private static let volumes: [(title: String, value: Double)] = [("Quiet, under the voices", 0.12), ("Beside the voices", 0.25), ("Loud", 0.5)]
+    private var musicTitle: String { video.compilation.music.map { URL(fileURLWithPath: $0.file).lastPathComponent } ?? "None" }
+
+    private func musicItems() -> [MenuButtonItem] {
+        let music = video.compilation.music
+        var items: [MenuButtonItem] = [.action(music == nil ? "Choose a File…" : "Another File…") { chooseMusic() }]
+        if let music {
+            items.append(.divider)
+            for volume in Self.volumes { items.append(.action(volume.title, checked: abs(volume.value - music.volume) < 0.02) { model.change(.music(.init(file: music.file, volume: volume.value))) }) }
+            items += [.divider, .action("Show the File") { PathOpener.reveal(music.file) }, .action("No Music") { model.change(.music(nil)) }]
+        }
+        return items
+    }
+
+    private func chooseMusic() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio]
+        panel.message = "The music under the whole video. You need the right to use it."
+        guard panel.runModal() == .OK, let file = panel.url else { return }
+        model.change(.music(.init(file: file.path, volume: video.compilation.music?.volume ?? Self.volumes[1].value)))
+    }
+
+    /// Every clip is brought to one loudness; this is which one.
+    static let loudnesses: [(title: String, lufs: Double, words: String)] = [("Quieter", -18, "Quieter"), ("Normal", -14, "Normal, as the sites play it"), ("Louder", -11, "Louder")]
+    static func loudness(_ lufs: Double) -> (title: String, lufs: Double, words: String) { loudnesses.first { abs($0.lufs - lufs) < 0.5 } ?? ("\(Int(lufs)) LUFS", lufs, "") }
+
+    private func loudnessItems() -> [MenuButtonItem] {
+        Self.loudnesses.map { one in .action("\(one.words) (\(Int(one.lufs)) LUFS)", checked: abs(one.lufs - video.compilation.loudness.lufs) < 0.5) { model.change(.loudness(one.lufs)) } } + [.divider, .note("Every clip is drawn again")]
+    }
+}
+
+/// A choice that opens a menu.
+struct PopStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        @Environment(\.clipsSkin) private var skin
+        @State private var isPointed = false
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+            configuration.label.font(ClipsFont.name(13)).foregroundStyle(skin(.text)).padding(.horizontal, 10).frame(height: 28)
+                .background(shape.fill(skin(.text).opacity(configuration.isPressed ? 0.17 : isPointed ? 0.13 : 0.085)))
+                .contentShape(shape).onHover { isPointed = $0 }
+        }
+    }
+}

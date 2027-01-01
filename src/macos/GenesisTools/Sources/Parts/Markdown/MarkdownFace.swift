@@ -9,7 +9,7 @@ import AppKit
 private let markdownInstance = SingleInstance(
     name: "markdown viewer",
     lockFile: NativePreview.hubFile("markdown.lock"),
-    notificationPrefix: NativePreview.namespace + ".markdown",
+    notificationPrefix: NativePreview.requestPrefix("markdown"),
     retryHint: "quit that one, then open the file again.",
     log: { HubPerf.log($0) }
 )

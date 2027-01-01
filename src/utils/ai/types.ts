@@ -160,6 +160,16 @@ export interface AITranscriptionProvider extends AIProvider {
     transcribeStream?(audio: Buffer, options?: TranscribeOptions): Promise<TranscriptionResult>;
 }
 
+/** A word that an engine spoke, with its place in the sound. */
+export interface SpokenWord {
+    word: string;
+    /** Seconds from the start of the sound. */
+    start: number;
+    end: number;
+    /** The time was worked out from the letters and not named by the engine. */
+    estimated?: boolean;
+}
+
 export interface TTSOptions {
     /** Provider-specific voice id (xai: "eve" | "ara" | "rex" | "sal" | "leo"). */
     voice?: string;
@@ -171,12 +181,18 @@ export interface TTSOptions {
     textNormalization?: boolean;
     /** Force WebSocket streaming path even if text fits in REST limit. */
     stream?: boolean;
+    /** Ask for the times of the words. An engine that cannot name them leaves `TTSResult.words` out. */
+    words?: true;
+    /** How often a failed request goes out. Cloud engines try three times by default, and a second one can be a second bill. */
+    tries?: number;
 }
 
 export interface TTSResult {
     audio: Buffer;
     /** Response Content-Type — used to pick the temp-file extension for playback. */
     contentType: string;
+    /** The times of the words, only when `TTSOptions.words` asked for them and the engine names them. */
+    words?: SpokenWord[];
 }
 
 export interface TTSVoice {

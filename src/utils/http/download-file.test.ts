@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { withScope } from "@genesiscz/utils/process/child-scope";
 import { downloadFile, parseContentRange, partFileFor } from "./download-file";
 
 const BODY = new Uint8Array(Array.from({ length: 300_000 }, (_, index) => index % 251));
@@ -136,5 +137,23 @@ describe("downloadFile", () => {
         await downloadFile({ url: `http://localhost:${server.port}/no-range`, headers: {}, output });
 
         expect(new Uint8Array(readFileSync(output))).toEqual(BODY);
+    });
+});
+
+describe("downloadFile inside a scope that ends", () => {
+    it("stops at once, although the caller handed no signal of its own", async () => {
+        const output = join(mkdtempSync(join(tmpdir(), "download-file-")), "video.mp4");
+        const scope = new AbortController();
+        stalls = 10;
+        ranges.length = 0;
+        setTimeout(() => scope.abort(), 100);
+
+        const result = await withScope({ onStart: () => undefined, signal: scope.signal }, () =>
+            downloadFile({ url: `http://localhost:${server.port}/stall`, headers: {}, output, retryDelayMs: 10 })
+        );
+        stalls = 0;
+
+        expect(result.complete).toBe(false);
+        expect(ranges).toHaveLength(1);
     });
 });

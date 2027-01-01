@@ -1,0 +1,8 @@
+{
+    "about": "An edit from before looks were data (captionsStyle: {kind, color}) and what both loaders make of it: text-look.test.ts and RecorderTextLookTests.swift read it.",
+    "cases": [
+        { "old": { "kind": "karaoke", "color": "#FF9F0A" }, "look": "karaoke", "color": "#FF9F0A" },
+        { "old": { "kind": "karaoke", "color": "#FFD60A" }, "look": "karaoke", "color": "#FFD60A" },
+        { "old": { "kind": "line", "color": "#FFD60A" }, "look": null, "color": null }
+    ]
+}

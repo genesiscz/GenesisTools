@@ -1,0 +1,137 @@
+import SwiftUI
+import XCTest
+@testable import GenesisToolsClips
+
+/// The page of a recording: what stands over the landscape, what a cut takes, and the way through the night.
+@MainActor
+final class ClipsRecordingTests: ClipsWindowCase {
+    static func spike(_ number: Int, _ from: Double, score: Double, state: String = "new") -> [String: Any] {
+        var spike: [String: Any] = ["number": number, "id": "m-\(number)", "fromSec": from, "toSec": from + 40, "score": score, "state": state, "summary": "the chat was fast"]
+        spike["reasons"] = ["the chat was fast"]
+        for empty in ["chatPercent", "laughed", "clips", "subs"] { spike[empty] = NSNull() }
+        return spike
+    }
+
+    static func activity(_ spikes: [[String: Any]], lanes: [[String: Any]] = []) -> [String: Any] {
+        let vod: [String: Any] = ["id": "rec-1", "url": "https://example.com/videos/1", "site": "twitch", "title": "A long night", "streamer": "alice-live", "durationSec": 18000]
+        return ["vod": vod, "stepSec": 100, "lanes": lanes, "clips": [Any](), "spikes": spikes]
+    }
+
+    private static func lane(_ id: String, _ values: [Double]) -> [String: Any] {
+        ["id": id, "label": id, "unit": "people", "values": values, "missing": NSNull(), "note": NSNull(), "usual": NSNull(), "threshold": NSNull()]
+    }
+
+    private func openRecording(_ clips: [[String: Any]], _ spikes: [[String: Any]], at second: Double? = nil, more: [String: Any] = [:]) async throws -> (ShellModel, RecordingModel, FixtureBackend) {
+        let chat = (0..<180).map { Double($0 % 9) }
+        var answers: [String: Any] = ["recording.activity": Self.activity(spikes, lanes: [Self.lane("chat", chat)]), "recording.candidates": ["candidates": [Any]()]]
+        answers.merge(more) { _, new in new }
+        let (shell, backend) = try await openShell(clips, more: answers)
+        shell.open(recording: "rec-1", at: second)
+        let recording = try XCTUnwrap(shell.recording)
+        try await until("the recording") { recording.activity.value != nil && (recording.isInFront || shell.chosen != nil) }
+        return (shell, recording, backend)
+    }
+
+    func testAMomentThatAClipHoldsIsThatClipAndASkippedOneIsGone() async throws {
+        let (shell, _, _) = try await openRecording([ClipsShellTests.card("a", at: 610)], [Self.spike(1, 600, score: 9), Self.spike(2, 4000, score: 5), Self.spike(3, 8000, score: 7, state: "dropped")])
+        XCTAssertEqual(shell.items.map(\.id), ["a", "m-2"])
+        XCTAssertEqual(shell.chosen, "a", "a clip that waits comes before a moment")
+    }
+
+    func testTheKeysWalkTheNightInItsOrder() async throws {
+        let (shell, recording, _) = try await openRecording([ClipsShellTests.card("a", at: 5000)], [Self.spike(1, 600, score: 9), Self.spike(2, 9000, score: 5)])
+        XCTAssertTrue(ShellKey.next.run(on: shell))
+        XCTAssertEqual(recording.moment, "m-2")
+        XCTAssertNil(shell.onStage, "the clip left the stage")
+        XCTAssertTrue(ShellKey.previous.run(on: shell))
+        XCTAssertEqual(shell.chosen, "a")
+        XCTAssertFalse(recording.isInFront)
+        ShellKey.previous.run(on: shell)
+        XCTAssertEqual(recording.moment, "m-1")
+        XCTAssertEqual(recording.range, 600...640)
+    }
+
+    func testSkipGoesOnAndUndoBringsTheMomentBack() async throws {
+        let (shell, recording, backend) = try await openRecording([], [Self.spike(1, 600, score: 9), Self.spike(2, 9000, score: 5)], more: ["candidate.set": ["candidate": ["id": "m-1", "fromSec": 600, "toSec": 640, "state": "dropped"]]])
+        XCTAssertEqual(recording.moment, "m-1", "the strongest one is in front")
+        XCTAssertTrue(ShellKey.drop.run(on: shell))
+        XCTAssertEqual(shell.items.map(\.id), ["m-2"])
+        XCTAssertEqual(recording.moment, "m-2")
+        XCTAssertEqual(shell.undoTitle, "Undo Skip")
+        shell.undo()
+        XCTAssertEqual(shell.items.map(\.id), ["m-1", "m-2"])
+        XCTAssertEqual(recording.moment, "m-1")
+        try await until("both saves") { backend.calls.filter { $0 == "candidate.set" }.count == 2 }
+    }
+
+    func testAPartByHandIsCutAsItStands() async throws {
+        let (shell, recording, backend) = try await openRecording([], [Self.spike(1, 600, score: 9)], at: 3000)
+        XCTAssertTrue(recording.isByHand, "no moment is near that second")
+        XCTAssertNil(recording.range)
+        shell.mark(3000...3050)
+        recording.take()
+        recording.trim(start: 3010)
+        XCTAssertEqual(recording.range, 3010...3050)
+        recording.trim(end: 3005)
+        XCTAssertEqual(recording.range, 3010...3012, "a handle never goes over the other one")
+        XCTAssertTrue(ShellKey.cut.run(on: shell))
+        XCTAssertTrue(recording.isCutting)
+        try await until("the cut") { backend.calls.contains("clip.cut") }
+    }
+
+    func testAClipOfTheRecordingLeadsBackToIt() async throws {
+        let (shell, recording, _) = try await openRecording([ClipsShellTests.card("laugh", at: 610)], [])
+        shell.open(clip: "laugh")
+        XCTAssertEqual(shell.inner, .clip("laugh"))
+        shell.close()
+        XCTAssertEqual(shell.inner, .recording("rec-1"))
+        XCTAssertTrue(shell.recording === recording)
+        shell.close()
+        XCTAssertNil(shell.inner)
+        XCTAssertNil(shell.recording)
+    }
+
+    func testARecordingNobodyLookedAtOffersToFindItsMoments() async throws {
+        let (shell, backend) = try await openShell([ClipsShellTests.card("a")])
+        backend.failures["recording.activity"] = ClipsFailure(sentence: "Nobody looked", code: -32001)
+        shell.open(recording: "rec-9")
+        let recording = try XCTUnwrap(shell.recording)
+        try await until("the answer") { recording.activity.failure != nil }
+        XCTAssertEqual(recording.activity.failure?.code, -32001)
+        XCTAssertTrue(shell.items.isEmpty)
+    }
+
+    func testNothingOverTheLandscapeCoversAnother() {
+        // Thirty moments and four clips in nine hours, most of them close together.
+        var items: [(id: String, isClip: Bool, x: CGFloat, weight: Double)] = []
+        for index in 0..<34 { items.append((id: "\(index)", isClip: index % 9 == 0, x: CGFloat(index * 37 % 704), weight: Double(index * 7 % 31))) }
+        let fields: [CGSize] = [CGSize(width: 704, height: 252), CGSize(width: 480, height: 150), CGSize(width: 1200, height: 330)]
+        for field in fields {
+            let width = field.width, ground = field.height
+            let places = RecordingLayout.places(items, in: width, top: 40, ground: ground)
+            XCTAssertEqual(places.count, items.count, "nothing is left out")
+            let tiles = places.filter(\.isTile), pluses = places.filter { !$0.crowd.isEmpty }
+            XCTAssertEqual(tiles.count + pluses.map(\.crowd.count).reduce(0, +), items.count, "each of the others is behind exactly one plus")
+            for (index, one) in pluses.enumerated() {
+                for other in pluses.dropFirst(index + 1) { XCTAssertFalse(one.frame.intersects(other.frame), "\(one) covers \(other)") }
+            }
+            XCTAssertGreaterThan(tiles.count, 3)
+            for (index, one) in tiles.enumerated() {
+                XCTAssertTrue(one.frame.minX >= 0 && one.frame.maxX <= width && one.frame.minY >= 40, "\(one)")
+                XCTAssertTrue(one.foot >= one.frame.minX && one.foot <= one.frame.maxX, "its line comes down under it")
+                for other in tiles.dropFirst(index + 1) { XCTAssertFalse(one.frame.intersects(other.frame), "\(one) covers \(other)") }
+            }
+        }
+    }
+
+    func testCountsStayWholeQuartersAndNeverCoverEachOther() {
+        let quarters: [Double] = [3, 0, 5, 4, 5, 0, 5, 8, 0, 7, 3, 0, 7, 1, 5, 2, 6, 4, 5, 4, 8]
+        let groups = RecordingLine.groups(quarters, step: 900, duration: 18429, bins: 21) { $0.reduce(0, +) }
+        XCTAssertEqual(groups.map(\.count), [3, 5, 4, 5, 5, 8, 7, 3, 7, 1, 5, 2, 6, 4, 5, 4, 8])
+        let long = RecordingLine.groups(quarters + quarters, step: 900, duration: 36858, bins: 21) { $0.reduce(0, +) }
+        XCTAssertEqual(long.map(\.count).reduce(0, +), Int(quarters.reduce(0, +)) * 2, "nothing is lost when two quarters go together")
+        let lefts = RecordingLines.places(groups.map { ($0.middle / 18429, $0.count) }, in: 626)
+        for (one, next) in zip(lefts, lefts.dropFirst()) { XCTAssertGreaterThanOrEqual(next - one, RecordingLines.chip - 0.01) }
+        XCTAssertLessThanOrEqual(try XCTUnwrap(lefts.last) + RecordingLines.chip, 626.01)
+    }
+}

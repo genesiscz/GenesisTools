@@ -270,6 +270,19 @@ describe("relaunchArgs", () => {
 });
 
 describe("stopService", () => {
+    /** A child that just started still has the command of its parent, and such a pid is not the service. */
+    async function untilItRuns(pid: number, command: string): Promise<void> {
+        const deadline = Date.now() + 5000;
+
+        while (classifyPid(pid, command).status !== "live") {
+            if (Date.now() > deadline) {
+                throw new Error(`the child never became "${command}" within 5 s`);
+            }
+
+            await Bun.sleep(20);
+        }
+    }
+
     const detached = (pid: number, command: string): ServiceRow => ({
         id: "sleeper",
         name: "sleeper",
@@ -314,8 +327,13 @@ describe("stopService", () => {
     test("a pid that still runs the inventory's command is stopped", async () => {
         const child = Bun.spawn(["sleep", "30"], { env: process.env });
 
-        expect(await stopService(detached(child.pid, "sleep 30"))).toMatchObject({ ok: true });
-        expect(await child.exited).not.toBe(0);
+        try {
+            await untilItRuns(child.pid, "sleep 30");
+            expect(await stopService(detached(child.pid, "sleep 30"))).toMatchObject({ ok: true });
+            expect(await child.exited).not.toBe(0);
+        } finally {
+            child.kill("SIGKILL");
+        }
     });
 
     test("a pid that ignores SIGTERM is killed, and the stop is verified", async () => {
@@ -323,15 +341,8 @@ describe("stopService", () => {
         const child = Bun.spawn(["sh", "-c", "trap '' TERM; exec sleep 30"], { env: process.env });
 
         try {
-            // Ready once the trap is set and the exec happened: the pid then runs the inventory's command line.
-            const deadline = Date.now() + 5000;
-            while (classifyPid(child.pid, "sleep 30").status !== "live") {
-                if (Date.now() > deadline) {
-                    throw new Error("the SIGTERM-ignoring fixture never exec'd sleep within 5 s");
-                }
-
-                await Bun.sleep(100);
-            }
+            // The trap is set by then too, because it comes before the exec.
+            await untilItRuns(child.pid, "sleep 30");
 
             const result = await stopService(detached(child.pid, "sleep 30"), { graceMs: 200, killGraceMs: 2000 });
 

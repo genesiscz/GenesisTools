@@ -1,0 +1,85 @@
+{
+    "methods": {
+        "post.plan": {
+            "params": {},
+            "result": {
+                "days": [
+                    {
+                        "day": "2026-01-02",
+                        "cards": [
+                            {
+                                "clipId": "streamer-a-moment-1",
+                                "at": "2026-01-02T18:00:00.000Z",
+                                "group": "waits",
+                                "usd": 0,
+                                "rows": [
+                                    {
+                                        "clipId": "streamer-a-moment-1",
+                                        "channelId": "mixed",
+                                        "platform": "youtube",
+                                        "at": "2026-01-02T18:00:00.000Z",
+                                        "state": "planned",
+                                        "group": "waits",
+                                        "title": "This Mac sends it at 18:00.",
+                                        "say": null,
+                                        "keeper": "mac",
+                                        "ai": false,
+                                        "url": null,
+                                        "look": null,
+                                        "usd": null,
+                                        "views": null,
+                                        "jobId": null,
+                                        "stopped": false,
+                                        "acts": [
+                                            "now",
+                                            "time",
+                                            "cancel"
+                                        ]
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                ],
+                "clock": {
+                    "daemon": true,
+                    "armed": true,
+                    "paused": false
+                },
+                "unreadable": []
+            }
+        },
+        "post.due": {
+            "params": {
+                "clipId": "streamer-a-moment-1",
+                "platform": "youtube"
+            },
+            "result": {
+                "job": {
+                    "id": "job-3",
+                    "kind": "post.start",
+                    "label": "Posting to YouTube",
+                    "progress": null,
+                    "state": "queued",
+                    "message": null,
+                    "target": {
+                        "clipId": "streamer-a-moment-1",
+                        "url": "youtube"
+                    },
+                    "result": null,
+                    "createdAt": "2026-01-02T10:00:00.000Z",
+                    "finishedAt": null
+                }
+            }
+        },
+        "queue.alarm": {
+            "params": {},
+            "result": {
+                "daemon": true,
+                "tasks": [
+                    "clips-post-planned"
+                ]
+            }
+        }
+    }
+}

@@ -5,14 +5,14 @@ import { join } from "node:path";
 import * as cli from "@genesiscz/utils/cli";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { audioLanesOf } from "@genesiscz/utils/recording-editor/audio-lanes";
-import { readProject, wholeProject, writeProject } from "@genesiscz/utils/recording-editor/project";
+import { editProjectSchema, readProject, wholeProject, writeProject } from "@genesiscz/utils/recording-editor/project";
 import { RpcSocketClient } from "@genesiscz/utils/rpc/socket-client";
 import { SERVICE_PROTOCOL } from "@genesiscz/utils/screen-recorder/service-link";
 import * as video from "@genesiscz/utils/video/process";
 import { createCanvas } from "@napi-rs/canvas";
 import * as edits from "./edit";
 import { EditSession } from "./edit-session";
-import { prepareFramesMovie, switchDisplay } from "./frames-movie";
+import { fitEditToPicture, prepareFramesMovie, switchDisplay } from "./frames-movie";
 import { audioOncePerSource, boxInFrame, boxInProxy, chosenPlan, framesForPlan, makeProxy, proxyCanvas } from "./proxy";
 import { findOnScreen } from "./screen-search";
 import { startRecorderService } from "./service";
@@ -654,6 +654,69 @@ async function withSoundRecording(
         rmSync(folder, { recursive: true, force: true });
     }
 }
+
+describe("an edit moved onto another proxy picture", () => {
+    it("moves what layers and marks show of the picture at every key, and counts only what it accepted", () => {
+        const old = { width: 64, height: 36 };
+        const to = { width: 64, height: 40, letterboxed: true };
+        const crop = { x: 0, y: 0, width: 0.5, height: 0.5 };
+        const layerKey = { atUs: 0, x: 0.5, y: 0.5, width: 0.4, crop };
+        const layer = {
+            kind: "video",
+            source: "movie",
+            file: "proxy.mp4",
+            startUs: 0,
+            endUs: 1_000_000,
+            x: 0.5,
+            y: 0.5,
+            width: 0.4,
+        };
+        const project = editProjectSchema.parse({
+            ...wholeProject({ video: "proxy.mp4", durationUs: 1_000_000, ...old }),
+            shapes: [
+                {
+                    id: "s1",
+                    kind: "box",
+                    startUs: 0,
+                    endUs: 1_000_000,
+                    x1: 0,
+                    y1: 0,
+                    x2: 0.5,
+                    y2: 0.5,
+                    track: [{ atUs: 0, ...crop }],
+                },
+            ],
+            layers: {
+                media: [
+                    { ...layer, id: "keys", track: [layerKey] },
+                    { ...layer, id: "both", crop, track: [layerKey] },
+                    { ...layer, id: "thin", crop: { x: 0, y: 0, width: 0.5, height: 0.01 } },
+                ],
+            },
+        });
+        const {
+            project: fitted,
+            moved,
+            unplaced,
+        } = fitEditToPicture(project, {
+            from: old,
+            to,
+            sizes: new Map([[1, old]]),
+            displayAt: () => 1,
+        });
+        const [keys, both, thin] = fitted.layers?.media ?? [];
+        const want = boxInProxy(crop, old, to);
+
+        expect(keys?.track?.[0].crop?.y).toBeCloseTo(want.y, 6);
+        expect(keys?.track?.[0].crop?.height).toBeCloseTo(want.height, 6);
+        expect(both?.crop?.y).toBeCloseTo(want.y, 6);
+        expect(both?.track?.[0].crop?.y).toBeCloseTo(want.y, 6);
+        expect(thin?.crop?.height).toBe(0.01);
+        expect(fitted.shapes?.[0].track?.[0].y).toBeCloseTo(want.y, 6);
+        // The mark and two layers moved; the crop that would be too thin stays and is named as left.
+        expect([moved, unplaced]).toEqual([3, 1]);
+    });
+});
 
 describe("recording sound facts", () => {
     test("a declared file missing on disk produces a source-specific check finding", async () => {

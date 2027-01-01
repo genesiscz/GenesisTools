@@ -17,7 +17,9 @@ enum EditOpDiff {
               // A voiceover clip added here has no file length yet; the window adds one with its own op.
               Set(ids(new.audio.voiceovers)).isSubset(of: ids(old.audio.voiceovers)),
               // A lens added or deleted sends its own `lens` or `unlens` op (the service names a new lens).
-              ids(old.lens?.items) == ids(new.lens?.items) else { return nil }
+              ids(old.lens?.items) == ids(new.lens?.items),
+              // A colour stretch made or removed sends its own op (the service names a new one).
+              ids(old.grade?.stretches) == ids(new.grade?.stretches) else { return nil }
         var ops: [EditOp] = []
         for (a, b) in pairs(old.zooms, new.zooms, \.id) where a != b { ops += zoom(a, b) }
         for (a, b) in pairs(old.redactions ?? [], new.redactions ?? [], \.id) where a != b { ops += redaction(a, b) }
@@ -41,7 +43,7 @@ enum EditOpDiff {
         }
         if old.export != new.export { ops.append(.exportSettings(export(old.export, new.export))) }
         if old.clicks != new.clicks { ops.append(.clicks(clicks(new.clicks))) }
-        if old.frame != new.frame { ops.append(.frame(frame(new.frame))) }
+        if old.frame != new.frame { ops.append(.frame(frame(new.frame, from: old.frame))) }
         if old.cursor != new.cursor { ops.append(.cursor(cursor(new.cursor ?? EditProject.Cursor()))) }
         if old.captions != new.captions { ops.append(.captions(captions(new.captions))) }
         if old.keys != new.keys { ops.append(.keys(keys(new.keys))) }
@@ -52,8 +54,10 @@ enum EditOpDiff {
         if old.transcript != new.transcript { ops += fixes(old.transcript?.fixes ?? [:], new.transcript?.fixes ?? [:]) }
         // R4 6 animated captions
         if old.captionsStyle != new.captionsStyle {
-            ops.append(.captionsStyle(new.captionsStyle.map { EditOp.CaptionsStyle(kind: $0.kind, color: $0.color, enabled: true) }
-                ?? EditOp.CaptionsStyle(enabled: false)))
+            // Without a kind the colour goes to the look that the captions have.
+            ops.append(.captionsStyle(new.captionsStyle.map {
+                EditOp.CaptionsStyle(kind: old.captionsLook == nil ? $0.kind : nil, color: $0.color, enabled: true)
+            } ?? EditOp.CaptionsStyle(enabled: false)))
         }
         // R4 10 progress bar
         if old.progress != new.progress {
@@ -90,6 +94,7 @@ enum EditOpDiff {
         // Round 4 fx-render: the transitions at cuts, the 3D tilt and the fields of each lens that stays.
         if old.transitions != new.transitions { ops += transitions(old.transitions, new.transitions) }
         if old.tilt != new.tilt { ops.append(.tilt(tilt(new.tilt))) }
+        ops += grade(old.grade, new.grade)
         for (a, b) in zip(old.lens?.items ?? [], new.lens?.items ?? []) where a != b { ops += lens(a, b) }
         return ops
     }
@@ -116,6 +121,7 @@ enum EditOpDiff {
             base.volume = 1
             base.name = nil
             base.mutedRanges = nil
+            if base.source == .movie { base.file = nil }
             switch base.source {
             case .music: base.muted = false
             case .voiceover:
@@ -138,10 +144,12 @@ enum EditOpDiff {
             expected.muted = b.muted
             expected.volume = b.volume
             expected.name = b.name
+            if b.source == .movie { expected.file = b.file }
             guard expected == b else { return nil }
             result.append(.audioLane(.init(id: b.id, muted: a.muted == b.muted ? nil : b.muted,
                                            volume: a.volume == b.volume ? nil : b.volume,
-                                           name: a.name == b.name ? nil : (b.name ?? ""))))
+                                           name: a.name == b.name ? nil : (b.name ?? ""),
+                                           file: a.file == b.file ? nil : (b.file ?? ""))))
         }
         return result
     }
@@ -153,13 +161,18 @@ enum EditOpDiff {
         guard newIDs.isSubset(of: oldIDs) else { return nil }
         var result: [EditOp] = before.filter { !newIDs.contains($0.id) }.map { .layerRemove(.init(id: $0.id)) }
         for (a, b) in pairs(before, after, \.id) where a != b {
-            guard a.file == b.file, a.kind == b.kind else { return nil }
+            guard a.file == b.file, a.kind == b.kind, a.source == b.source, a.look == b.look else { return nil }
             var op = EditOp.Layer(id: b.id)
             if a.x != b.x { op.x = b.x }
             if a.y != b.y { op.y = b.y }
             if a.width != b.width { op.width = b.width }
             if a.opacity != b.opacity { op.opacity = b.opacity }
+            if a.turn != b.turn { op.turn = b.turn ?? 0 }
             if a.shape != b.shape { op.shape = .some(b.shape) }
+            if a.corner != b.corner { op.corner = b.corner ?? 0 }
+            if a.soft != b.soft { op.soft = b.soft ?? 0 }
+            if a.shadow != b.shadow { op.shadow = b.shadow ?? 0 }
+            if a.crop != b.crop { op.crop = .some(b.crop) }
             if a.hidden != b.hidden { op.hidden = b.hidden }
             if a.name != b.name { op.name = b.name ?? "" }
             if a.startUs != b.startUs { op.startUs = b.startUs }
@@ -167,6 +180,10 @@ enum EditOpDiff {
             if a.videoStartMs != b.videoStartMs { op.videoStartMs = b.videoStartMs }
             if a.videoSound != b.videoSound { op.videoSound = b.videoSound }
             if a.loop != b.loop { op.loop = b.loop }
+            if a.behind != b.behind { op.behind = b.behind.flatMap { EditOp.LayerDepth(rawValue: $0.rawValue) } ?? EditOp.LayerDepth.none }
+            // A new place alone ends the movement there, and a new opacity or turn takes that out of the keys.
+            let isPlaced = (op.x ?? op.y ?? op.width ?? op.opacity ?? op.turn) != nil || op.crop != nil
+            if a.track != b.track || isPlaced && b.track != nil { op.track = .some(b.track) }
             result.append(.layer(op))
         }
         result += reorderedLayers(from: old, to: new).map(EditOp.layerMove)
@@ -261,11 +278,11 @@ enum EditOpDiff {
         return changes
     }
 
-    static func laneOrLayerUndoName(from old: EditProject, to new: EditProject, parts: [String]) -> (name: String, tab: InspectorTab?)? {
+    static func laneOrLayerUndoName(from old: EditProject, to new: EditProject, parts: [String]) -> (name: String, tool: EditorToolID?)? {
         if parts == ["camera"], old.layers == new.layers, var before = old.camera, let after = new.camera,
            before.show != after.show {
             before.show = after.show
-            if before == after { return (after.show ? "Show Camera" : "Hide Camera", .style) }
+            if before == after { return (after.show ? "Show Camera" : "Hide Camera", .picture) }
         }
         guard parts.allSatisfy({ $0 == "audio" }), old.audio.lanes != new.audio.lanes || old.layers != new.layers else { return nil }
         var oldAudio = old.audio
@@ -273,7 +290,7 @@ enum EditOpDiff {
         guard oldAudio == new.audio else { return nil }
         let changes = laneOrLayerChanges(from: old, to: new)
         guard changes.count == 1, let change = changes.first else { return nil }
-        return (change.name, change.layerID == nil ? .audio : nil)
+        return (change.name, change.layerID == nil ? .sound : nil)
     }
 
     /// Adds the named changes and returns whether a separate sound change still needs the feed's audio line.
@@ -314,6 +331,17 @@ enum EditOpDiff {
         return [.retime(EditOp.Retime(id: id, from: old.0 == new.0 ? nil : seconds(new.0), to: old.1 == new.1 ? nil : seconds(new.1)))]
     }
 
+    /// The keys that a change has to send, an empty list for none any more, or nil when the service has them. A thing that keeps
+    /// its length and moves in time takes its keys along there (`retime`), so they are counted from its old time. `isPlaced`:
+    /// the change also has a number that would end the movement or take that number out of the keys.
+    private static func track<Thing: KeyedThing, Key: MotionTimed & Equatable>(_ old: [Key]?, _ new: [Key]?, from a: Thing, to b: Thing, isPlaced: Bool) -> [Key]?
+        where Key: MotionMovable {
+        let by = b.startUs - a.startUs == b.endUs - a.endUs ? b.startUs - a.startUs : 0
+        let shifted = old?.map { $0.moved(by: by) }
+        guard new != old && new != shifted || isPlaced && new != nil else { return nil }
+        return (new ?? []).map { new == old ? $0 : $0.moved(by: -by) }
+    }
+
     private static func zoom(_ a: EditProject.Zoom, _ b: EditProject.Zoom) -> [EditOp] {
         var op = EditOp.SetZoom(id: b.id)
         if a.scale != b.scale { op.scale = b.scale }
@@ -321,6 +349,10 @@ enum EditOpDiff {
         if a.focusX != b.focusX || a.focusY != b.focusY { op.focus = EditOp.Point(x: b.focusX, y: b.focusY) }
         if a.easeInMs != b.easeInMs { op.easeInMs = b.easeInMs }
         if a.easeOutMs != b.easeOutMs { op.easeOutMs = b.easeOutMs }
+        // A new strength or aim alone ends the movement there, so the keys go with it.
+        if let track = track(a.track, b.track, from: a, to: b, isPlaced: op.scale != nil || op.focus != nil) {
+            op.track = track.map { EditOp.ZoomKey(at: seconds($0.atUs), scale: $0.scale, x: $0.x, y: $0.y, ease: $0.ease) }
+        }
         let set: [EditOp] = op == EditOp.SetZoom(id: b.id) ? [] : [.setZoom(op)]
         return set + retime(b.id, from: (a.startUs, a.endUs), to: (b.startUs, b.endUs))
     }
@@ -361,6 +393,15 @@ enum EditOpDiff {
         if a.animate != b.animate { op.animate = EditOp.Animate(kind: b.animate?.kind ?? .fade, ms: b.animate?.ms) }
         // R5 10 multi-line texts: both fields, so a block taken away goes back to the defaults.
         if a.block != b.block { op.block = EditProject.TextBlock(width: b.block?.width ?? 0.8, align: b.block?.align ?? .center) }
+        if a.behind != b.behind { op.behind = b.behind == nil ? EditOp.TextDepth.none : .person }
+        if a.opacity != b.opacity { op.opacity = b.opacity ?? 1 }
+        if a.turn != b.turn { op.turn = b.turn ?? 0 }
+        let isPlaced = (op.x ?? op.y ?? op.size ?? op.opacity ?? op.turn) != nil
+        if let track = track(a.track, b.track, from: a, to: b, isPlaced: isPlaced) {
+            op.track = track.isEmpty ? EditOp.OrNone.none : .some(track.map {
+                EditOp.Text.Key(at: seconds($0.atUs), x: $0.x, y: $0.y, size: $0.size, opacity: $0.opacity, turn: $0.turn, ease: $0.ease)
+            })
+        }
         let set: [EditOp] = op == EditOp.SetText(id: b.id) ? [] : [.setText(op)]
         return set + retime(b.id, from: (a.startUs, a.endUs), to: (b.startUs, b.endUs))
     }
@@ -450,15 +491,17 @@ enum EditOpDiff {
                              sound: clicks.sound ?? false)
     }
 
-    private static func frame(_ frame: EditProject.Frame?) -> EditOp.Frame {
+    private static func frame(_ frame: EditProject.Frame?, from old: EditProject.Frame?) -> EditOp.Frame {
         guard let frame else { return EditOp.Frame(enabled: false) }
         let background = EditOp.Frame.Background(kind: frame.background.kind, colors: frame.background.colors,
                                                  image: frame.background.image, blur: frame.background.blur)
         // R5 4 frame layouts: always sent, so a layout taken away goes back to centred at the fitted size.
         let layout = frame.layout ?? .init()
+        // An omitted camera path stays as it is, so one that was taken away is sent empty.
+        let path = layout.focusTrack ?? (old?.layout?.focusTrack == nil ? nil : [])
         return EditOp.Frame(enabled: true, aspect: frame.aspect ?? .source, fit: frame.fit ?? .contain, background: background,
                             padding: frame.padding, cornerRadius: frame.cornerRadius, shadow: frame.shadow,
-                            layout: EditOp.Frame.Layout(align: layout.align, scale: layout.scale, focus: layout.focus))
+                            layout: EditOp.Frame.Layout(align: layout.align, scale: layout.scale, focus: layout.focus, focusTrack: path))
     }
 
     private static func cursor(_ cursor: EditProject.Cursor) -> EditOp.Cursor {
@@ -491,23 +534,36 @@ enum EditOpDiff {
         return op == EditOp.Camera() ? nil : op
     }
 
-    /// The edit-wide transition when it changed, and one op per join whose own transition changed; a join that lost
-    /// its own takes the default back. No settings are a hard cut everywhere, as the service reads them.
+    /// The edit-wide transition when it or a number of its look changed, and one op per join whose own did; a join that
+    /// lost its own takes the default back. No settings are a hard cut everywhere, as the service reads them.
     private static func transitions(_ a: EditProject.Transitions?, _ b: EditProject.Transitions?) -> [EditOp] {
         let before = a ?? EditProject.Transitions(), after = b ?? EditProject.Transitions()
         var ops: [EditOp] = []
-        if before.default != after.default {
-            ops.append(.transition(EditOp.Transition(kind: choice(after.default.kind), ms: after.default.ms)))
+        let differs = { (old: EditProject.Transition, new: EditProject.Transition) in old != new || before.shape(of: old) != after.shape(of: new) }
+        if differs(before.default, after.default) {
+            ops.append(.transition(transitionOp(after.default, clip: nil, before: before, after: after)))
         }
         let old = before.joins ?? [:], new = after.joins ?? [:]
-        for clip in Set(old.keys).union(new.keys).sorted() where old[clip] != new[clip] {
+        for clip in Set(old.keys).union(new.keys).sorted() {
             if let join = new[clip] {
-                ops.append(.transition(EditOp.Transition(kind: choice(join.kind), ms: join.ms, clip: clip)))
+                guard old[clip].map({ differs($0, join) }) ?? true else { continue }
+                ops.append(.transition(transitionOp(join, clip: clip, before: before, after: after)))
             } else {
                 ops.append(.transition(EditOp.Transition(kind: .default, clip: clip)))
             }
         }
         return ops
+    }
+
+    /// A join of the first four looks travels as its kind, as an older service reads it, any other one as its look, and a
+    /// look whose numbers a hand changed as those numbers: the service names that copy.
+    private static func transitionOp(_ join: EditProject.Transition, clip: String?, before: EditProject.Transitions, after: EditProject.Transitions) -> EditOp.Transition {
+        let id = join.lookID
+        if let shape = after.looks?[id], shape != before.looks?[id], shape != EditProject.TransitionShape.legacy[id] {
+            return EditOp.Transition(look: .own(shape), ms: join.ms, clip: clip)
+        }
+        if let kind = join.kindShown { return EditOp.Transition(kind: choice(kind), ms: join.ms, clip: clip) }
+        return EditOp.Transition(look: .id(id), ms: join.ms, clip: clip)
     }
 
     private static func choice(_ kind: EditProject.TransitionKind) -> EditOp.TransitionChoice {
@@ -517,6 +573,20 @@ enum EditOpDiff {
         case .zoom: .zoom
         case .blur: .blur
         }
+    }
+
+    private static func grade(_ old: EditProject.Grade?, _ new: EditProject.Grade?) -> [EditOp] {
+        var ops: [EditOp] = []
+        let values = { (values: GradeValues, id: String?, from: Double?, to: Double?) -> EditOp in
+            .grade(EditOp.Grade(exposure: values.exposure, contrast: values.contrast, saturation: values.saturation, warmth: values.warmth, tint: values.tint, id: id, from: from, to: to))
+        }
+        if old?.all != new?.all {
+            if let all = new?.all { ops.append(values(all, nil, nil, nil)) } else { ops.append(.ungrade(EditOp.Ungrade())) }
+        }
+        for (a, b) in zip(old?.stretches ?? [], new?.stretches ?? []) where a != b {
+            ops.append(values(b.values, b.id, seconds(b.startUs), seconds(b.endUs)))
+        }
+        return ops
     }
 
     /// Every field, so the service's tilt is the window's; nil turns it off.

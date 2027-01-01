@@ -128,6 +128,10 @@ public final class ApprovalDialogModel: ObservableObject {
     /// The title for the rows still selected ("Delete 3 of 5 items for shop?"); nil keeps `title`.
     public var titleForSelection: ((_ selected: Int, _ total: Int) -> String)?
 
+    /// An SF Symbol drawn as the large picture, with `pictureAccent` small at its upper corner; nil keeps the app's icon.
+    public var picture: String?
+    public var pictureAccent: String?
+
     @Published public var rememberIndex = 0
     @Published public var showsDetails = false
     @Published public private(set) var answered = false
@@ -416,11 +420,13 @@ public struct ApprovalDialogView: View {
                 disposals
             }
 
-            Text(model.footnote)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 66)
+            if !model.footnote.isEmpty {
+                Text(model.footnote)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 66)
+            }
 
             remember
             if let finish = model.finish {
@@ -469,9 +475,26 @@ public struct ApprovalDialogView: View {
 
     private var icon: some View {
         ZStack(alignment: .bottomTrailing) {
-            Image(nsImage: NSApp?.applicationIconImage ?? NSImage())
-                .resizable()
-                .frame(width: 52, height: 52)
+            if let picture = model.picture {
+                Image(systemName: picture)
+                    .resizable()
+                    .scaledToFit()
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 44, height: 44)
+                    .frame(width: 52, height: 52)
+                    .overlay(alignment: .topTrailing) {
+                        if let accent = model.pictureAccent {
+                            Image(systemName: accent)
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .offset(x: 4, y: -2)
+                        }
+                    }
+            } else {
+                Image(nsImage: NSApp?.applicationIconImage ?? NSImage())
+                    .resizable()
+                    .frame(width: 52, height: 52)
+            }
             Image(systemName: model.symbol)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.white)

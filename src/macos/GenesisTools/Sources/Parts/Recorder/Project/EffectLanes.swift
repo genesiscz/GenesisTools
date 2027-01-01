@@ -19,6 +19,16 @@ enum EffectKind: String, Codable, CaseIterable, Identifiable {
         }
     }
 
+    /// The word at the left edge of a lane, where `title` has no room.
+    var laneWord: String {
+        switch self {
+        case .zoom, .spotlight, .text, .speed: title
+        case .hide: "Hide"
+        case .shape: "Mark"
+        case .cameraHide: "Camera off"
+        }
+    }
+
     var symbol: String {
         switch self {
         case .zoom: "plus.magnifyingglass"
@@ -57,6 +67,12 @@ struct EffectLane: Codable, Equatable, Identifiable {
         if let name, !name.isEmpty { return name }
         guard let kinds, !kinds.isEmpty else { return "Effects" }
         return EffectLanes.title(of: kinds)
+    }
+
+    /// The lane's own name, else the word of the first kind it holds.
+    var word: String {
+        if let name, !name.isEmpty { return name }
+        return kinds?.first?.laneWord ?? "Effects"
     }
 }
 

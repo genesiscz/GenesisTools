@@ -14,6 +14,16 @@
     "recordings.register",
     "recordings.live",
     "recording.call",
+    "styles.list",
+    "styles.get",
+    "styles.save",
+    "styles.copy",
+    "styles.forget",
+    "styles.restore",
+    "styles.export",
+    "styles.import",
+    "styles.pictures",
+    "styles.preview",
     "subscribe",
     "window.open",
     "window.show",
@@ -34,9 +44,13 @@
     "movie.speed",
     "movie.zoom",
     "movie.unzoom",
+    "movie.key",
+    "movie.unkey",
+    "movie.moveKey",
     "movie.redact",
     "movie.unredact",
     "movie.text",
+    "movie.look",
     "movie.untext",
     "movie.retime",
     "movie.fixLine",
@@ -57,6 +71,8 @@
     "movie.addLayer",
     "movie.layer",
     "movie.moveLayer",
+    "movie.moveClip",
+    "movie.splitText",
     "movie.removeLayer",
     "movie.apply",
     "movie.undo",
@@ -133,6 +149,8 @@
     "movie.setLens",
     "movie.unlens",
     "movie.tilt",
+    "movie.grade",
+    "movie.ungrade",
     "movie.privateData",
     "movie.hidePrivate",
     "movie.findText",
@@ -161,6 +179,7 @@
     "spotlight",
     "unredact",
     "text",
+    "look",
     "untext",
     "marker",
     "unmarker",
@@ -197,11 +216,16 @@
     "moveLane",
     "moveToLane",
     "setZoom",
+    "key",
+    "unkey",
+    "moveKey",
     "setRedaction",
     "setText",
+    "splitText",
     "setShape",
     "trim",
     "deleteClip",
+    "moveClip",
     "clipSpeed",
     "duplicate",
     "removeClickCircles",
@@ -219,6 +243,8 @@
     "setLens",
     "unlens",
     "tilt",
+    "grade",
+    "ungrade",
     "hidePrivate",
     "hideText",
     "cursorSmooth",
@@ -516,6 +542,12 @@
       "name": "Narration"
     },
     {
+      "op": "audioLane",
+      "id": "movie-0",
+      "name": "Voice only",
+      "file": "screen.voice.m4a"
+    },
+    {
       "op": "audioMute",
       "id": "mic",
       "from": 1,
@@ -541,12 +573,336 @@
       "width": 0.25
     },
     {
+      "op": "layerAdd",
+      "kind": "video",
+      "source": "movie",
+      "crop": {
+        "x": 0.739,
+        "y": 0,
+        "width": 0.261,
+        "height": 0.314
+      },
+      "name": "Face",
+      "x": 0.5,
+      "y": 0.19,
+      "width": 1
+    },
+    {
       "op": "layer",
       "id": "l1",
       "x": 0.2,
       "y": 0.8,
       "opacity": 0.6,
       "shape": "rounded"
+    },
+    {
+      "op": "layer",
+      "id": "l1",
+      "crop": {
+        "x": 0,
+        "y": 0,
+        "width": 0.5,
+        "height": 0.5
+      }
+    },
+    {
+      "op": "layer",
+      "id": "l1",
+      "crop": null
+    },
+    {
+      "op": "layer",
+      "id": "l1",
+      "track": null
+    },
+    {
+      "op": "layer",
+      "id": "l1",
+      "opacity": 0.4,
+      "turn": -12
+    },
+    {
+      "op": "layer",
+      "id": "l1",
+      "track": [
+        {
+          "atUs": 0,
+          "x": 0.5,
+          "y": 0.5,
+          "width": 0.4,
+          "opacity": 0,
+          "turn": 0
+        },
+        {
+          "atUs": 1000000,
+          "x": 0.5,
+          "y": 0.5,
+          "width": 0.4,
+          "opacity": 1,
+          "turn": 10,
+          "ease": "smooth"
+        }
+      ]
+    },
+    {
+      "op": "layerAdd",
+      "kind": "image",
+      "file": "logo.png",
+      "opacity": 0.8,
+      "turn": 15
+    },
+    {
+      "op": "key",
+      "id": "t1",
+      "at": 1.5,
+      "x": 0.4,
+      "size": 0.08,
+      "opacity": 0.5,
+      "turn": 10,
+      "ease": "linear"
+    },
+    {
+      "op": "key",
+      "id": "l1",
+      "at": 2,
+      "y": 0.3,
+      "width": 0.5
+    },
+    {
+      "op": "key",
+      "id": "z1",
+      "at": 2,
+      "scale": 2.2
+    },
+    {
+      "op": "unkey",
+      "id": "t1",
+      "at": 1.5
+    },
+    {
+      "op": "unkey",
+      "id": "t1"
+    },
+    {
+      "op": "moveKey",
+      "id": "t1",
+      "at": 1.5,
+      "to": 2
+    },
+    {
+      "op": "setText",
+      "id": "t1",
+      "opacity": 0.6,
+      "turn": -8
+    },
+    {
+      "op": "text",
+      "from": 1,
+      "to": 2,
+      "text": "Tilted",
+      "opacity": 0.6,
+      "turn": -8,
+      "track": [
+        {
+          "at": 1,
+          "x": 0.5,
+          "y": 0.5,
+          "size": 0.1,
+          "turn": 5,
+          "ease": "cut"
+        }
+      ]
+    },
+    {
+      "op": "zoom",
+      "from": 1,
+      "to": 3,
+      "target": "canvas",
+      "track": [
+        {
+          "scale": 1.2,
+          "x": 0.5,
+          "y": 0.5,
+          "at": 1
+        },
+        {
+          "scale": 2,
+          "x": 0.3,
+          "y": 0.4,
+          "ease": "linear",
+          "at": 2
+        }
+      ]
+    },
+    {
+      "op": "setZoom",
+      "id": "z1",
+      "track": []
+    },
+    {
+      "op": "layerAdd",
+      "kind": "video",
+      "source": "movie",
+      "name": "Look there",
+      "track": [
+        {
+          "atUs": 0,
+          "x": 0.5,
+          "y": 0.5,
+          "width": 1,
+          "crop": {
+            "x": 0.1,
+            "y": 0,
+            "width": 0.25,
+            "height": 1
+          }
+        },
+        {
+          "atUs": 400000,
+          "x": 0.5,
+          "y": 0.5,
+          "width": 1,
+          "crop": {
+            "x": 0.6,
+            "y": 0,
+            "width": 0.25,
+            "height": 1
+          }
+        }
+      ],
+      "width": 1
+    },
+    {
+      "op": "layerAdd",
+      "kind": "video",
+      "source": "movie",
+      "name": "Depth move",
+      "behind": "person",
+      "look": "depth",
+      "width": 1
+    },
+    {
+      "op": "shape",
+      "from": 1,
+      "to": 2,
+      "kind": "circle",
+      "start": {
+        "x": 0.2,
+        "y": 0.2
+      },
+      "end": {
+        "x": 0.3,
+        "y": 0.4
+      },
+      "track": [
+        {
+          "x": 0.2,
+          "y": 0.2,
+          "width": 0.1,
+          "height": 0.2,
+          "at": 1
+        },
+        {
+          "x": 0.5,
+          "y": 0.2,
+          "width": 0.1,
+          "height": 0.2,
+          "at": 2
+        }
+      ]
+    },
+    {
+      "op": "layerAdd",
+      "kind": "video",
+      "file": "other.mp4",
+      "videoStartMs": 3000,
+      "behind": "texts",
+      "endUs": 2000000,
+      "width": 1
+    },
+    {
+      "op": "layerAdd",
+      "kind": "video",
+      "source": "movie",
+      "name": "Backdrop",
+      "soft": 0.6,
+      "width": 1
+    },
+    {
+      "op": "layerAdd",
+      "kind": "video",
+      "source": "movie",
+      "crop": {
+        "x": 0.75,
+        "y": 0,
+        "width": 0.25,
+        "height": 0.25
+      },
+      "name": "Small camera",
+      "corner": 0.1,
+      "x": 0.4,
+      "y": 0.25,
+      "width": 0.5
+    },
+    {
+      "op": "layerAdd",
+      "kind": "video",
+      "source": "movie",
+      "name": "Round camera",
+      "shape": "circle",
+      "width": 0.4
+    },
+    {
+      "op": "layerAdd",
+      "kind": "video",
+      "source": "movie",
+      "name": "Cut out",
+      "behind": "person",
+      "width": 1
+    },
+    {
+      "op": "layer",
+      "id": "l1",
+      "behind": "person"
+    },
+    {
+      "op": "layer",
+      "id": "l1",
+      "behind": "none"
+    },
+    {
+      "op": "text",
+      "from": 1,
+      "to": 2,
+      "text": "HORN",
+      "size": 0.3,
+      "style": "plain",
+      "behind": "person"
+    },
+    {
+      "op": "setText",
+      "id": "t1",
+      "behind": "none"
+    },
+    {
+      "op": "frame",
+      "aspect": "9:16",
+      "fit": "cover",
+      "layout": {
+        "focusTrack": [
+          {
+            "atUs": 0,
+            "x": 0.5,
+            "y": 0.5
+          },
+          {
+            "atUs": 1500000,
+            "x": 0.8,
+            "y": 0.4,
+            "ease": "cut"
+          }
+        ]
+      }
     },
     {
       "op": "layerMove",
@@ -682,6 +1038,13 @@
       "style": "plate"
     },
     {
+      "op": "splitText",
+      "id": "t1",
+      "at": 2,
+      "resume": 3.5,
+      "into": "t1-rest"
+    },
+    {
       "op": "setShape",
       "id": "s1",
       "kind": "box",
@@ -706,6 +1069,11 @@
     {
       "op": "deleteClip",
       "clip": "c2"
+    },
+    {
+      "op": "moveClip",
+      "clip": "c2",
+      "to": 0
     },
     {
       "op": "clipSpeed",
@@ -779,7 +1147,105 @@
     },
     {
       "op": "captionsStyle",
+      "look": "outline"
+    },
+    {
+      "op": "captionsStyle",
       "enabled": false
+    },
+    {
+      "op": "text",
+      "from": 1,
+      "to": 2,
+      "text": "That was close",
+      "look": "outline",
+      "color": "#30D158",
+      "accent": {
+        "word": 2,
+        "color": "#FF3B30"
+      },
+      "words": [
+        {
+          "from": 1,
+          "to": 1.3
+        },
+        {
+          "from": 1.3,
+          "to": 1.5
+        },
+        {
+          "from": 1.5,
+          "to": 2
+        }
+      ],
+      "voice": "shout",
+      "speaker": 1,
+      "track": [
+        {
+          "at": 1,
+          "x": 0.5,
+          "y": 0.7
+        },
+        {
+          "at": 2,
+          "x": 0.4,
+          "y": 0.6
+        }
+      ]
+    },
+    {
+      "op": "setText",
+      "id": "t1",
+      "look": "plain",
+      "color": "none",
+      "accent": {
+        "word": 0
+      },
+      "words": "none",
+      "voice": "none",
+      "speaker": 0,
+      "track": "none"
+    },
+    {
+      "op": "look",
+      "id": "my-look",
+      "look": {
+        "type": {
+          "font": "rubik",
+          "weight": 800,
+          "italic": false,
+          "size": 1,
+          "case": "upper",
+          "spacing": 0,
+          "line": 1.12,
+          "slant": 0
+        },
+        "fill": {
+          "color": "#FFFFFF",
+          "angle": 90
+        },
+        "outline": [],
+        "card": {
+          "words": 4,
+          "letters": 22,
+          "lines": 2,
+          "stack": false,
+          "turn": 0
+        },
+        "show": "all",
+        "come": {
+          "how": "fade",
+          "by": "text",
+          "ms": 140,
+          "gapMs": 40,
+          "spring": 0.3
+        },
+        "speakers": [],
+        "leave": {
+          "how": "fade",
+          "ms": 120
+        }
+      }
     },
     {
       "op": "text",
@@ -1094,6 +1560,12 @@
           "height": 0.05
         }
       ]
+    },
+    {
+      "op": "grade"
+    },
+    {
+      "op": "ungrade"
     }
   ],
   "projects": [
@@ -1274,12 +1746,47 @@
         "transitions": {
           "default": {
             "kind": "crossfade",
+            "look": "crossfade",
             "ms": 300
           },
           "joins": {
             "c2": {
               "kind": "zoom",
+              "look": "zoom",
               "ms": 500
+            }
+          },
+          "looks": {
+            "crossfade": {
+              "ms": 300,
+              "ease": "smooth",
+              "out": {},
+              "in": {
+                "opacity": [
+                  0,
+                  1
+                ]
+              }
+            },
+            "zoom": {
+              "ms": 300,
+              "ease": "smooth",
+              "out": {
+                "scale": [
+                  1,
+                  1.6
+                ]
+              },
+              "in": {
+                "scale": [
+                  1.4,
+                  1
+                ],
+                "opacity": [
+                  0,
+                  1
+                ]
+              }
             }
           }
         },
@@ -1755,10 +2262,69 @@
             }
           }
         ],
-        "captionsStyle": {
-          "kind": "karaoke",
-          "color": "#FFD60A"
+        "looks": {
+          "karaoke": {
+            "title": "Karaoke",
+            "type": {
+              "font": "system",
+              "weight": 600,
+              "italic": false,
+              "size": 1,
+              "case": "typed",
+              "spacing": 0,
+              "line": 1.12,
+              "slant": 0
+            },
+            "fill": {
+              "color": "#FFFFFF",
+              "angle": 90
+            },
+            "outline": [],
+            "box": {
+              "around": "text",
+              "shape": "round",
+              "color": "#000000",
+              "angle": 90,
+              "opacity": 0.72,
+              "padX": 0.7,
+              "padY": 0.38,
+              "radius": 0.45
+            },
+            "card": {
+              "words": 0,
+              "letters": 0,
+              "lines": 0,
+              "stack": false,
+              "turn": 0
+            },
+            "show": "all",
+            "come": {
+              "how": "none",
+              "by": "text",
+              "ms": 140,
+              "gapMs": 40,
+              "spring": 0.3
+            },
+            "said": {
+              "fill": {
+                "color": "#FFD60A",
+                "angle": 90
+              },
+              "along": false,
+              "keep": true,
+              "size": 1,
+              "lift": 0,
+              "glide": false,
+              "before": 1
+            },
+            "speakers": [],
+            "leave": {
+              "how": "none",
+              "ms": 120
+            }
+          }
         },
+        "captionsLook": "karaoke",
         "markers": [
           {
             "id": "m1",
@@ -2175,6 +2741,407 @@
           },
           "aspect": "16:9"
         }
+      }
+    },
+    {
+      "name": "keys over time: a text, a layer and a zoom that move, fade and turn",
+      "project": {
+        "version": 1,
+        "source": {
+          "video": "/movies/screen.mp4",
+          "durationUs": 10000000,
+          "width": 1920,
+          "height": 1080
+        },
+        "clips": [
+          {
+            "id": "c1",
+            "fromUs": 0,
+            "toUs": 10000000,
+            "speed": 1
+          }
+        ],
+        "zooms": [
+          {
+            "id": "z1",
+            "startUs": 0,
+            "endUs": 4000000,
+            "scale": 1.5,
+            "mode": "manual",
+            "focusX": 0.5,
+            "focusY": 0.5,
+            "easeInMs": 450,
+            "easeOutMs": 450,
+            "track": [
+              {
+                "scale": 1.2,
+                "x": 0.5,
+                "y": 0.5,
+                "atUs": 0
+              },
+              {
+                "scale": 2,
+                "x": 0.3,
+                "y": 0.4,
+                "ease": "smooth",
+                "atUs": 2000000
+              },
+              {
+                "scale": 2,
+                "x": 0.7,
+                "y": 0.4,
+                "ease": "linear",
+                "atUs": 3000000
+              }
+            ],
+            "target": "canvas"
+          }
+        ],
+        "audio": {
+          "include": true,
+          "volume": 1,
+          "mutedTracks": []
+        },
+        "export": {
+          "codec": "h264",
+          "maxHeight": 0,
+          "output": ""
+        },
+        "texts": [
+          {
+            "id": "t1",
+            "startUs": 1000000,
+            "endUs": 6000000,
+            "text": "Title",
+            "x": 0.5,
+            "y": 0.2,
+            "size": 0.05,
+            "style": "plate",
+            "track": [
+              {
+                "atUs": 1000000,
+                "x": 0.2,
+                "y": 0.2,
+                "size": 0.04,
+                "opacity": 0,
+                "turn": 0
+              },
+              {
+                "atUs": 2000000,
+                "x": 0.6,
+                "y": 0.4,
+                "size": 0.08,
+                "opacity": 1,
+                "turn": 10,
+                "ease": "smooth"
+              },
+              {
+                "atUs": 4000000,
+                "x": 0.2,
+                "y": 0.4,
+                "size": 0.04,
+                "opacity": 1,
+                "turn": -10,
+                "ease": "linear"
+              },
+              {
+                "atUs": 5000000,
+                "x": 0.9,
+                "y": 0.9,
+                "size": 0.05,
+                "opacity": 0.5,
+                "turn": 90,
+                "ease": "cut"
+              }
+            ]
+          },
+          {
+            "id": "t2",
+            "startUs": 0,
+            "endUs": 4000000,
+            "text": "Old",
+            "x": 0.5,
+            "y": 0.5,
+            "size": 0.05,
+            "style": "plate",
+            "opacity": 0.8,
+            "turn": 4,
+            "track": [
+              {
+                "atUs": 0,
+                "x": 0,
+                "y": 0
+              },
+              {
+                "atUs": 4000000,
+                "x": 1,
+                "y": 0.4
+              }
+            ]
+          }
+        ],
+        "layers": {
+          "order": [],
+          "media": [
+            {
+              "id": "l1",
+              "kind": "image",
+              "file": "logo.png",
+              "startUs": 0,
+              "endUs": 3000000,
+              "x": 0.5,
+              "y": 0.5,
+              "width": 0.4,
+              "opacity": 1,
+              "hidden": false,
+              "videoStartMs": 0,
+              "videoSound": false,
+              "loop": false,
+              "track": [
+                {
+                  "atUs": 0,
+                  "x": 0.5,
+                  "y": 0.5,
+                  "width": 0.4,
+                  "opacity": 0,
+                  "turn": 0,
+                  "ease": "smooth"
+                },
+                {
+                  "atUs": 1000000,
+                  "x": 0.5,
+                  "y": 0.5,
+                  "width": 0.4,
+                  "opacity": 1,
+                  "turn": 10,
+                  "ease": "smooth"
+                }
+              ]
+            },
+            {
+              "id": "l2",
+              "kind": "image",
+              "file": "logo.png",
+              "startUs": 0,
+              "endUs": 3000000,
+              "x": 0.5,
+              "y": 0.5,
+              "width": 0.4,
+              "opacity": 0.6,
+              "turn": 20,
+              "hidden": false,
+              "videoStartMs": 0,
+              "videoSound": false,
+              "loop": false,
+              "track": [
+                {
+                  "atUs": 0,
+                  "x": 0.2,
+                  "y": 0.5,
+                  "width": 0.2
+                },
+                {
+                  "atUs": 2000000,
+                  "x": 0.6,
+                  "y": 0.5,
+                  "width": 0.4,
+                  "opacity": 1
+                }
+              ]
+            }
+          ]
+        },
+        "revision": 0
+      }
+    },
+    {
+      "name": "a vertical clip: a part of the movie above a picture with a camera path",
+      "project": {
+        "version": 1,
+        "source": {
+          "video": "/movies/screen.mp4",
+          "durationUs": 10000000,
+          "width": 1920,
+          "height": 1080
+        },
+        "clips": [
+          {
+            "id": "c1",
+            "fromUs": 0,
+            "toUs": 10000000,
+            "speed": 1
+          }
+        ],
+        "zooms": [],
+        "audio": {
+          "include": true,
+          "volume": 1,
+          "mutedTracks": []
+        },
+        "export": {
+          "codec": "h264",
+          "maxHeight": 0,
+          "output": ""
+        },
+        "frame": {
+          "aspect": "9:16",
+          "background": {
+            "kind": "gradient",
+            "colors": [
+              "#4F46E5",
+              "#DB2777"
+            ]
+          },
+          "padding": 0,
+          "cornerRadius": 0.012,
+          "shadow": true,
+          "layout": {
+            "align": "bottom",
+            "scale": 1.95,
+            "focusTrack": [
+              {
+                "atUs": 0,
+                "x": 0.4,
+                "y": 0.5
+              },
+              {
+                "atUs": 1500000,
+                "x": 0.6,
+                "y": 0.5,
+                "ease": "linear"
+              }
+            ]
+          }
+        },
+        "layers": {
+          "order": [
+            "lface0001"
+          ],
+          "media": [
+            {
+              "id": "lface0001",
+              "kind": "video",
+              "file": "movie.mp4",
+              "startUs": 0,
+              "endUs": 2000000,
+              "x": 0.5,
+              "y": 0.19,
+              "width": 1,
+              "opacity": 1,
+              "hidden": false,
+              "videoStartMs": 0,
+              "videoSound": false,
+              "loop": false,
+              "source": "movie",
+              "crop": {
+                "x": 0.739,
+                "y": 0,
+                "width": 0.261,
+                "height": 0.314
+              }
+            }
+          ]
+        },
+        "revision": 0
+      }
+    },
+    {
+      "name": "a word behind the person, a second video under the texts and a frozen frame",
+      "project": {
+        "version": 1,
+        "source": {
+          "video": "/movies/clip.mp4",
+          "durationUs": 10000000,
+          "width": 1920,
+          "height": 1080
+        },
+        "clips": [
+          {
+            "id": "c1",
+            "fromUs": 0,
+            "toUs": 5000000,
+            "speed": 1
+          },
+          {
+            "id": "c2",
+            "fromUs": 5000000,
+            "toUs": 5016668,
+            "speed": 0.02
+          },
+          {
+            "id": "c3",
+            "fromUs": 5016668,
+            "toUs": 10000000,
+            "speed": 1
+          }
+        ],
+        "zooms": [],
+        "audio": {
+          "include": true,
+          "volume": 1,
+          "mutedTracks": []
+        },
+        "export": {
+          "codec": "h264",
+          "maxHeight": 0,
+          "output": ""
+        },
+        "texts": [
+          {
+            "id": "t1",
+            "startUs": 1000000,
+            "endUs": 2000000,
+            "text": "HORN",
+            "x": 0.5,
+            "y": 0.12,
+            "size": 0.3,
+            "style": "plain",
+            "behind": "person"
+          }
+        ],
+        "layers": {
+          "order": [
+            "lother001",
+            "lcutout01"
+          ],
+          "media": [
+            {
+              "id": "lother001",
+              "kind": "video",
+              "file": "other.mp4",
+              "startUs": 3000000,
+              "endUs": 4000000,
+              "x": 0.5,
+              "y": 0.5,
+              "width": 0.35,
+              "opacity": 1,
+              "hidden": false,
+              "videoStartMs": 3000,
+              "videoSound": false,
+              "loop": false,
+              "behind": "texts"
+            },
+            {
+              "id": "lcutout01",
+              "kind": "video",
+              "file": "clip.mp4",
+              "startUs": 5000000,
+              "endUs": 5016668,
+              "x": 0.5,
+              "y": 0.5,
+              "width": 1,
+              "opacity": 1,
+              "hidden": false,
+              "videoStartMs": 0,
+              "videoSound": false,
+              "loop": false,
+              "source": "movie",
+              "behind": "person"
+            }
+          ]
+        },
+        "matte": "clip.mp4.matte.json",
+        "revision": 0
       }
     },
     {

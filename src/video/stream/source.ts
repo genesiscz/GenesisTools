@@ -7,6 +7,7 @@ import {
     parsePlaylist,
 } from "@genesiscz/utils/hls/playlist";
 import { logger } from "@genesiscz/utils/logger";
+import { loadSignal } from "@genesiscz/utils/process/child-scope";
 import { chooseQuality } from "@genesiscz/utils/video/choose-quality";
 
 /** A browser user agent for a bare playlist URL: some CDNs refuse Bun's own. */
@@ -83,11 +84,7 @@ export async function fetchPlaylist({
     headers: Record<string, string>;
     signal?: AbortSignal;
 }): Promise<HlsPlaylist> {
-    const timeout = AbortSignal.timeout(PLAYLIST_TIMEOUT_MS);
-    const response = await fetch(url, {
-        headers,
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
+    const response = await fetch(url, { headers, signal: loadSignal(signal, PLAYLIST_TIMEOUT_MS) });
 
     if (!response.ok) {
         throw new PlaylistHttpError(`Playlist ${safeUrl(url)} answered HTTP ${response.status}`, response.status);

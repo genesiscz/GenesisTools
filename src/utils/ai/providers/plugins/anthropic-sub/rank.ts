@@ -30,8 +30,20 @@ function tierOf(row: ScoredAccount): RankTier {
     return TIERS[row.tier];
 }
 
+/** The scorer's two dead ends. A full week is not one: it ends by itself. */
+function unusableOf(row: ScoredAccount, snapshot: AccountUsageSnapshot): RankedAccount["unusable"] {
+    if (row.subscriptionExpired) {
+        return "plan";
+    }
+
+    return row.group === "expired" || snapshot.needsLogin ? "login" : undefined;
+}
+
 function toRanked(row: ScoredAccount, snapshot: AccountUsageSnapshot, sessions: number): RankedAccount {
+    const unusable = unusableOf(row, snapshot);
+
     return {
+        ...(unusable ? { unusable } : {}),
         provider: snapshot.provider,
         accountId: snapshot.accountId,
         accountName: row.accountName,

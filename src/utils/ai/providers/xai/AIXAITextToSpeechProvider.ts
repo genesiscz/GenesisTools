@@ -3,7 +3,7 @@ import { rateLimitAwareDelay, retry } from "@genesiscz/utils/async";
 import type { AIProviderType } from "@genesiscz/utils/config/ai.types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { Storage } from "@genesiscz/utils/storage/storage";
-import { shouldRetrySynthesize } from "../synthesize-retry";
+import { shouldRetrySynthesize, speechRefused } from "../synthesize-retry";
 import { XAIClient } from "./XAIClient";
 
 const MAX_TTS_DELTA_CHARS = 15_000;
@@ -79,7 +79,7 @@ export class AIXAITextToSpeechProvider implements AITextToSpeechProvider {
         }
 
         return retry(() => this.synthesizeOnce(text, options), {
-            maxAttempts: 3,
+            maxAttempts: options?.tries ?? 3,
             getDelay: SYNTHESIZE_RETRY_DELAY,
             shouldRetry: shouldRetrySynthesize,
         });
@@ -109,7 +109,10 @@ export class AIXAITextToSpeechProvider implements AITextToSpeechProvider {
 
         if (!response.ok) {
             const errBody = await response.text().catch(() => "");
-            throw new Error(`xAI TTS failed: ${response.status} ${response.statusText} — ${errBody.slice(0, 500)}`);
+            throw speechRefused(
+                `xAI TTS failed: ${response.status} ${response.statusText} — ${errBody.slice(0, 500)}`,
+                response
+            );
         }
 
         const arrayBuffer = await response.arrayBuffer();

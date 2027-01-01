@@ -349,6 +349,37 @@
       ]
     },
     {
+      "name": "a sound file in the place of the movie's own track",
+      "audio": {
+        "lanes": [
+          {
+            "id": "movie-0",
+            "source": "movie",
+            "track": 0,
+            "file": "talk.voice.m4a",
+            "name": "Voice only"
+          }
+        ]
+      },
+      "facts": {
+        "movieTracks": 1,
+        "mixedFrom": []
+      },
+      "lanes": [
+        {
+          "id": "movie-0",
+          "source": "movie",
+          "track": 0,
+          "file": "talk.voice.m4a",
+          "name": "Voice only",
+          "offsetMs": 0,
+          "muted": false,
+          "volume": 1
+        }
+      ],
+      "movieTracksPlayed": []
+    },
+    {
       "name": "silent movie",
       "audio": {},
       "facts": {

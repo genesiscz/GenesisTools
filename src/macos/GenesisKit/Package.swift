@@ -32,6 +32,7 @@ let kitProducts: [Product] = [
     .library(name: "GenesisKitCharts", targets: ["GenesisKitCharts"]),
     .library(name: "GenesisKitOverlay", targets: ["GenesisKitOverlay"]),
     .library(name: "GenesisKitCamera", targets: ["GenesisKitCamera"]),
+    .library(name: "GenesisKitEditing", targets: ["GenesisKitEditing"]),
     .library(name: "GenesisKitPosture", targets: ["GenesisKitPosture"]),
     .library(name: "GenesisKitDisk", targets: ["GenesisKitDisk"]),
     // Test targets only: the one copy of the `tools` disk fixtures (KitFixture). The GenesisTools bun tests
@@ -68,6 +69,8 @@ let kitTargets: [Target] = [
     .target(name: "GenesisKitOverlay", dependencies: ["GenesisKit"], path: "Sources/GenesisKitOverlay"),
     // One webcam at low energy, without the pose and posture code: the recorder's camera bubble links only this.
     .target(name: "GenesisKitCamera", dependencies: ["GenesisKit"], path: "Sources/GenesisKitCamera"),
+    // The blocks an editor of a movie is put together from: the recording editor and the clip editor link it.
+    .target(name: "GenesisKitEditing", dependencies: ["GenesisKit"], path: "Sources/GenesisKitEditing"),
     .target(name: "GenesisKitPosture", dependencies: ["GenesisKit", "GenesisKitCamera"], path: "Sources/GenesisKitPosture"),
     .target(name: "GenesisKitDisk", dependencies: ["GenesisKit"], path: "Sources/GenesisKitDisk"),
     // Disk/: the frozen CLI contracts and real `tools` JSON output the disk decoders are tested against.
@@ -89,7 +92,8 @@ let kitTargets: [Target] = [
     .testTarget(
         name: "GenesisKitTests",
         dependencies: [
-            "GenesisKitBase", "GenesisKit", "GenesisKitCharts", "GenesisKitOverlay", "GenesisKitCamera", "GenesisKitPosture", "GenesisKitDisk",
+            "GenesisKitBase", "GenesisKit", "GenesisKitCharts", "GenesisKitOverlay", "GenesisKitCamera", "GenesisKitEditing", "GenesisKitPosture",
+            "GenesisKitDisk",
             "GenesisKitFixtures", "GenesisKitTestHooks", "GenesisKitTestSupport", "GenesisKitCatalog",
         ],
         path: "Tests/GenesisKitTests"

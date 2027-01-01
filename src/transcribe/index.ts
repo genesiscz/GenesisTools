@@ -8,6 +8,7 @@ import { formatUsd } from "@app/transcribe/lib/price";
 import { type PriceQuote, priceQuote, unsupportedYoutubeFlags } from "@app/transcribe/lib/quote";
 import { transcribeYoutubeSource } from "@app/transcribe/lib/youtube-source";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
+import { setLoadLimit } from "@genesiscz/utils/ai/local/load-limit";
 import { getAllProviders } from "@genesiscz/utils/ai/providers/index.ts";
 import { Transcriber } from "@genesiscz/utils/ai/tasks/Transcriber";
 import {
@@ -72,6 +73,8 @@ interface TranscribeFlags {
     speakers?: number;
     forceTranscribe?: boolean;
     priceOnly?: boolean;
+    maxLoad?: number;
+    threads?: number;
 }
 
 async function runTranscription(filePath: string, opts: TranscribeFlags): Promise<void> {
@@ -385,12 +388,26 @@ const program = new Command()
 
         return Number.isInteger(n) && n > 0 ? n : undefined;
     })
+    .option(
+        "--max-load <percent>",
+        "Local models: work at most this share of the time and rest between pieces (1 to 100)",
+        Number
+    )
+    .option("--threads <n>", "Local models: at most this many CPU threads", Number)
     .addHelpText(
         "after",
         `\nExamples:\n  $ ${toolCommand("transcribe")} meeting.m4a\n  $ ${toolCommand("transcribe")} https://youtu.be/dQw4w9WgXcQ\n  $ ${toolCommand("transcribe")} https://x.com/user/status/123 --provider deepgram\n  $ ${toolCommand("transcribe")} https://cdn.example.com/talk.mp4\n`
     )
     .action(
         async (file: string | undefined, opts: Omit<TranscribeFlags, "provider"> & { provider?: string | boolean }) => {
+            try {
+                setLoadLimit({ maxLoad: opts.maxLoad, threads: opts.threads });
+            } catch (error) {
+                out.error(pc.red(error instanceof Error ? error.message : String(error)));
+                process.exitCode = 1;
+                return;
+            }
+
             if (!file) {
                 if (opts.provider !== undefined && opts.provider !== false) {
                     out.error(pc.red("--provider needs a file or URL; without one the wizard asks for the provider."));

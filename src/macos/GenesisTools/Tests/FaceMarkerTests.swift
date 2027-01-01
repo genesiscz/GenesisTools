@@ -59,6 +59,13 @@ final class FaceMarkerTests: XCTestCase {
         XCTAssertFalse(NativeStaging.refuses(["--features", "--page", "general", "--headless"], facesEnabled: false))
         XCTAssertTrue(NativeStaging.refuses(["--widget", "--headless"], facesEnabled: false))
         XCTAssertFalse(NativeStaging.refuses(["--widget"], facesEnabled: true))
+        XCTAssertTrue(NativeStaging.refuses(["--clips"], facesEnabled: false))
+        XCTAssertTrue(NativeStaging.refuses(["--clips", "--no-activate"], facesEnabled: false))
+        XCTAssertTrue(NativeStaging.refuses(["--clips", "--snapshot"], facesEnabled: false), "with no path the window would open")
+        XCTAssertFalse(NativeStaging.refuses(["--clips", "--snapshot", "/tmp/fixture.png"], facesEnabled: false))
+        XCTAssertFalse(NativeStaging.refuses(["--clips", "--bench", "/tmp/fixture.json"], facesEnabled: false))
+        XCTAssertFalse(NativeStaging.refuses(["--clips"], facesEnabled: true))
+        XCTAssertEqual(AppParts.stagingRefusal(face: "--clips", facesEnabled: false), "Clips is in staging")
         // A window that starts a staged face says so instead of starting a child that exits at the gate unseen.
         XCTAssertEqual(AppParts.stagingRefusal(face: "--features", facesEnabled: false), "Settings are in staging")
         XCTAssertEqual(AppParts.stagingRefusal(face: "--widget", facesEnabled: false), "The widget is in staging")

@@ -43,6 +43,12 @@ describe("AIOpenAITextToSpeechProvider", () => {
         expect(ids).toContain("verse");
     });
 
+    test("listVoices() without a model in the call lists the voices of the configured model", async () => {
+        const p = new AIOpenAITextToSpeechProvider({ modelId: "gpt-4o-mini-tts" });
+        expect((await p.listVoices()).map((v) => v.id)).toContain("verse");
+        expect((await p.listVoices({ model: "tts-1" })).map((v) => v.id)).not.toContain("verse");
+    });
+
     // Live integration test — short utterance round-trip. Gated on RUN_REAL_APIS
     // as well as the key: a key being present in the environment is not consent
     // to spend it (and a key without the audio scope fails the whole suite).

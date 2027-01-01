@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { runTool, suggestEnumFlag } from "@genesiscz/utils/cli";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -205,7 +205,9 @@ program
                 return;
             }
 
-            const source = await runSource(code, opts.file);
+            // A path in place of the code was run as code and answered with a syntax error of the path itself.
+            const isScript = code !== undefined && /^\S+\.[cm]?[jt]sx?$/u.test(code) && existsSync(code);
+            const source = isScript ? await runSource(undefined, code) : await runSource(code, opts.file);
 
             if (source === undefined) {
                 process.exitCode = 1;

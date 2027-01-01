@@ -1,10 +1,53 @@
 import Foundation
+import GenesisKitEditing
 
 extension EditProject {
     static let cameraLayerID = "camera"
 
     struct MediaLayer: Codable, Equatable, Identifiable {
         enum Kind: String, Codable { case image, video }
+        /// `.movie`: the edit's own movie at the frame that plays; `file` then only names it.
+        enum Source: String, Codable { case movie }
+        /// `.texts`: under the captions and the texts. `.person`: there too, and the person of the movie stands in front
+        /// of it. With source `.movie` that is the cut-out look (MatteLook.cutOut). Nil: over everything.
+        enum Depth: String, Codable, CaseIterable { case texts, person }
+        /// What a layer with source `.movie` behind the person does; nil is `.cutOut` (MatteLook).
+        enum Look: String, Codable { case cutOut = "cut-out", depth }
+
+        /// One place of a layer that moves (MotionKeys).
+        struct Key: Codable, Equatable, MotionTimed {
+            var atUs: Int64
+            var x: Double
+            var y: Double
+            var width: Double
+            var crop: Crop?
+            /// Without one a key has the opacity and the turn of the layer.
+            var opacity: Double?
+            var turn: Double?
+            var ease: MotionEase?
+        }
+
+        /// A part of the source, 0...1 from its top left.
+        struct Crop: Codable, Equatable {
+            var x: Double
+            var y: Double
+            var width: Double
+            var height: Double
+
+            /// The part in `extent`, a Core Image rectangle (y from the bottom), in the whole pixels that lie inside it.
+            func rect(in extent: CGRect) -> CGRect {
+                let left = (extent.minX + x * extent.width - 0.01).rounded(.up)
+                let right = (extent.minX + (x + width) * extent.width + 0.01).rounded(.down)
+                let low = (extent.minY + (1 - y - height) * extent.height - 0.01).rounded(.up)
+                let high = (extent.minY + (1 - y) * extent.height + 0.01).rounded(.down)
+                return CGRect(x: left, y: low, width: max(0, right - left), height: max(0, high - low)).intersection(extent)
+            }
+
+            func exactRect(in extent: CGRect) -> CGRect {
+                CGRect(x: extent.minX + x * extent.width, y: extent.minY + (1 - y - height) * extent.height,
+                       width: width * extent.width, height: height * extent.height)
+            }
+        }
 
         var id: String
         var kind: Kind
@@ -12,15 +55,31 @@ extension EditProject {
         var startUs: Int64
         var endUs: Int64
         var x = 0.5, y = 0.5, width = 0.35, opacity = 1.0
+        /// Degrees, clockwise, about its middle; nil is straight.
+        var turn: Double?
         var shape: CameraShape?
         var hidden = false
         var name: String?
         var videoStartMs = 0
         var videoSound = false
         var loop = false
+        var source: Source?
+        var crop: Crop?
+        var behind: Depth?
+        var look: Look?
+        /// Rounds the corners of a layer that keeps its own shape, as a share of its shorter side.
+        var corner: Double?
+        /// 0...1: how blurred it is drawn, for a copy of the picture that only fills the canvas.
+        var soft: Double?
+        /// 0...1: how dark the soft shadow under it is, in the shape of what is seen.
+        var shadow: Double?
+        /// Its places over time, in time order; it wins over the place, the width and the crop, and over the opacity and the
+        /// turn where its keys say them.
+        var track: [Key]?
 
         var displayName: String {
             if let name, !name.isEmpty { return name }
+            if source == .movie { return "Part of the movie" }
             return URL(fileURLWithPath: file).lastPathComponent
         }
     }
@@ -144,12 +203,21 @@ extension EditProject.MediaLayer {
         y = try c.decodeIfPresent(Double.self, forKey: .y) ?? y
         width = try c.decodeIfPresent(Double.self, forKey: .width) ?? width
         opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? opacity
+        turn = try c.decodeIfPresent(Double.self, forKey: .turn)
         shape = try c.decodeIfPresent(EditProject.CameraShape.self, forKey: .shape)
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? hidden
         name = try c.decodeIfPresent(String.self, forKey: .name)
         videoStartMs = try c.decodeIfPresent(Int.self, forKey: .videoStartMs) ?? videoStartMs
         videoSound = try c.decodeIfPresent(Bool.self, forKey: .videoSound) ?? videoSound
         loop = try c.decodeIfPresent(Bool.self, forKey: .loop) ?? loop
+        source = try c.decodeIfPresent(Source.self, forKey: .source)
+        crop = try c.decodeIfPresent(Crop.self, forKey: .crop)
+        behind = try c.decodeIfPresent(Depth.self, forKey: .behind)
+        look = try c.decodeIfPresent(Look.self, forKey: .look)
+        corner = try c.decodeIfPresent(Double.self, forKey: .corner)
+        soft = try c.decodeIfPresent(Double.self, forKey: .soft)
+        shadow = try c.decodeIfPresent(Double.self, forKey: .shadow)
+        track = try c.decodeIfPresent([Key].self, forKey: .track)
     }
 }
 

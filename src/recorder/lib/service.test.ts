@@ -1233,6 +1233,35 @@ describe("a part export's chapters on every route", () => {
         expect(written[1]).toBe(written[0] ?? "");
     });
 
+    // A change saved while the movie renders must not move its chapters: they are the rendered edit's, on every route.
+    test("exportAs makes the chapters from the edit it rendered, not from one saved while it rendered", async () => {
+        const { path, root } = markedEdit("rs-finish-snapshot-");
+        const written = spyExport();
+        spyOn(serviceClient, "hostExport").mockImplementation(async ({ out }) => {
+            writeFileSync(out ?? "", "movie");
+            writeProject(path, { ...readProject(path), markers: [] });
+            return { ok: true, path: out ?? "" };
+        });
+
+        const whole = await edits.exportAs(path, { out: join(root, "whole.mp4") });
+        expect(whole.chapters).toBeGreaterThan(0);
+        expect(written[0]).toContain("title=Step 2");
+    });
+
+    test("exportAs hands a frames a second cap to the renderer", async () => {
+        const { path, root } = markedEdit("rs-export-fps-");
+        spyExport();
+        const asked: Array<number | undefined> = [];
+        spyOn(serviceClient, "hostExport").mockImplementation(async ({ out, fps }) => {
+            asked.push(fps);
+            writeFileSync(out ?? "", "movie");
+            return { ok: true, path: out ?? "" };
+        });
+
+        await edits.exportAs(path, { out: join(root, "capped.mp4"), fps: 12 });
+        expect(asked).toEqual([12]);
+    });
+
     test("chaptersOfPart folds a chapter under 1 s after the part start into the 0:00 chapter", () => {
         const chapters = [
             { at: 0, label: "Intro" },
@@ -2348,10 +2377,10 @@ describe("the movie method of every edit op", () => {
         }
 
         if (tag === "layerAdd") {
-            // addLayer infers kind from the file when the caller omits it.
+            // addLayer infers kind from the file when the caller omits it. A part of the movie (source) goes through apply.
             return z.strictObject({
-                layerFile: fields.shape.file,
-                options: fields.omit({ file: true }).partial({ kind: true }).optional(),
+                layerFile: z.string().min(1),
+                options: fields.omit({ file: true, source: true }).partial({ kind: true }).optional(),
             });
         }
 
@@ -2545,17 +2574,21 @@ describe("the protocol fixture the Swift host tests read", () => {
     });
 });
 
-describe("the inspector tabs", () => {
-    test("the tabs the service, the CLI and the REPL accept are the Swift editor's InspectorTab cases, in order", () => {
+describe("the tools of the editor", () => {
+    test("the tabs the service, the CLI and the REPL accept are the Swift editor's tools and its classic tabs", () => {
         // The Find tab reached the Swift editor after the service schema was written, so render.snapshot refused
         // tab "find" (2026-11-05). One list on each side; this test keeps them equal.
-        const swift = readFileSync(
-            join(moduleDir(import.meta), "../../macos/GenesisTools/Sources/Parts/Recorder/Editor/EditorModel.swift"),
-            "utf8"
+        const editor = join(moduleDir(import.meta), "../../macos/GenesisTools/Sources/Parts/Recorder/Editor");
+        const names = (file: string, list: RegExp) =>
+            (readFileSync(join(editor, file), "utf8").match(list)?.[1] ?? "").split(",").map((name) => name.trim());
+        const tools = names("RecorderTools.swift", /static let ids: \[EditorToolID\] = \[\.([a-z, .]+)\]/).map((name) =>
+            name.replace(/^\./, "")
         );
-        const cases = swift.match(/enum InspectorTab: String[^{]*\{\s*case ([a-z, ]+)\n/)?.[1];
-        expect(cases).toBeDefined();
-        expect(cases?.split(",").map((name) => name.trim())).toEqual([...EDITOR_TABS]);
+        const tabs = names("Model/EditorModelTypes.swift", /enum ClassicTab: String[^{]*\{\s*case ([a-z, ]+)\n/);
+        expect(tools).toContain("cut");
+        expect(tabs).toContain("clip");
+        const accepted: string[] = [...EDITOR_TABS];
+        expect(accepted).toEqual([...tools, ...tabs.filter((tab) => !tools.includes(tab))]);
     });
 });
 

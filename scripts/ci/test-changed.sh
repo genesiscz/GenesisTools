@@ -2,9 +2,12 @@
 # Bun follows imports for --changed. Hooks and workflow steps are read as files by their tests.
 set -euo pipefail
 base=${1:-}
+# TEST_SHARD=2/3: this runner takes the second third of the files. Unset or empty: all of them.
+shard=()
+if [[ -n "${TEST_SHARD:-}" ]]; then shard=("--shard=$TEST_SHARD"); fi
 full() {
-    echo "[ci] full test suite: $1"
-    exec bun run test
+    echo "[ci] full test suite${TEST_SHARD:+, part $TEST_SHARD}: $1"
+    exec bun run test ${shard[@]+"${shard[@]}"}
 }
 [[ -n "$base" && "$base" != "0000000000000000000000000000000000000000" ]] || full "no comparison base"
 if ! git cat-file -e "$base^{commit}" && ! git fetch --depth=1 origin "$base"; then
@@ -73,6 +76,11 @@ fixture_suites() {
                 echo src/utils/genesis-tools/areas/person/request.test.ts
                 continue
                 ;;
+            src/*/commands/registrars/__fixtures__/cli-contracts.json)
+                # One suite checks the command line of every tool, and it imports these files.
+                echo scripts/ci/registrar-tables.test.ts
+                continue
+                ;;
             src/macos/GenesisKit/Sources/GenesisKitFixtures/*)
                 # The TypeScript suites read these across the tree, by path or through src/macos/lib/kit-fixtures.ts.
                 suites=$(git grep -lE 'GenesisKitFixtures|kit-fixtures' -- '*.test.ts' '*.test.tsx') || return 1
@@ -104,6 +112,8 @@ fi
 status=0
 ignore=()
 file_readers() {
+    # Once is enough: the first part runs them for all.
+    [[ "${TEST_SHARD:-1/1}" == 1/* ]] || return 0
     # A missing completion marker in either run must still reach the workflow's hang guard.
     local log
     log=$(mktemp)
@@ -120,5 +130,5 @@ if (( ${#extra[@]} )); then
     for file in "${extra[@]}"; do ignore+=("--path-ignore-patterns=$file"); done
 fi
 echo "[ci] testing imports affected since $base"
-bun run test "--changed=$base" --pass-with-no-tests "${ignore[@]}" || exit $?
+bun run test "--changed=$base" --pass-with-no-tests ${shard[@]+"${shard[@]}"} "${ignore[@]}" || exit $?
 exit "$status"

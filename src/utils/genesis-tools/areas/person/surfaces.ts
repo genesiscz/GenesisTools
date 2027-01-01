@@ -19,18 +19,34 @@ import {
     requestOutcomeSchema,
     requestPlainText,
     requestWindowDeadline,
+    rowsCoveredWithoutTicks,
 } from "./request";
 import { DIALOG_SYSTEM, dialogEnvironment, PERSON_DIALOGS } from "./system-dialog";
 
 export type RequestContext = ActionContext<PersonRequest, Record<string, unknown>>;
 
+/**
+ * A question's window follows the person's focus setting, unless the caller said (a click on a notification). Read in
+ * the `person` area, so a question that another area asks follows it too.
+ */
+export function withFocusChoice(request: PersonRequest, areaConfig: Record<string, unknown>): PersonRequest {
+    return { ...request, takesFocus: request.takesFocus ?? personConfigSchema.parse(areaConfig).dialog.takesFocus };
+}
+
+/** How the second way, a process of the app for one window, starts it: behind, when the window must not take focus. */
+export function appProcessRequest(request: PersonRequest, areaConfig: Record<string, unknown>) {
+    const chosen = withFocusChoice(request, areaConfig);
+    return { request: chosen, background: chosen.takesFocus === false };
+}
+
 export async function presentInApp(ctx: RequestContext): Promise<RequestOutcome | Pass> {
     refuseHostEffectInTest("request.present", "Inject a request surface in tests.");
     const { windowSeconds, callTimeoutMs } = requestWindowDeadline(ctx.timeoutMs, ctx.args.deadlineSeconds);
+    const { request, background } = appProcessRequest(ctx.args, ctx.areaConfig);
     const reply = await ctx.app.rpc(
         "request.present",
-        { ...ctx.args, deadlineSeconds: windowSeconds },
-        { timeoutMs: callTimeoutMs }
+        { ...request, deadlineSeconds: windowSeconds },
+        { timeoutMs: callTimeoutMs, background }
     );
     return reply.ok
         ? { ...requestOutcomeSchema.parse(reply.result), via: "app-window", method: "click" as const }
@@ -74,12 +90,14 @@ export async function presentInSystemDialog(ctx: RequestContext): Promise<Reques
     if (answer === "failed") {
         return ctx.pass(`System dialog failed: ${stderr.trim() || `exit ${proc.exitCode}`}`);
     }
+    const picked = answer === "approved" ? rowsCoveredWithoutTicks(ctx.args) : undefined;
     return {
         id: ctx.args.id,
         status: answer === "approved" ? "done" : "declined",
         reason: null,
         via: "system-dialog",
         method: "click",
+        ...(picked ? { picked } : {}),
     };
 }
 
@@ -92,12 +110,15 @@ export async function presentInTerminal(ctx: RequestContext): Promise<RequestOut
     out.log.info(`${ctx.args.title}\n${requestPlainText(ctx.args)}`);
     try {
         const answer = await terminal.question("Acknowledge? [y/N] ", { signal });
+        const accepted = /^y(?:es)?$/i.test(answer.trim());
+        const picked = accepted ? rowsCoveredWithoutTicks(ctx.args) : undefined;
         return {
             id: ctx.args.id,
-            status: /^y(?:es)?$/i.test(answer.trim()) ? "done" : "declined",
+            status: accepted ? "done" : "declined",
             reason: null,
             via: "terminal",
             method: "terminal",
+            ...(picked ? { picked } : {}),
         };
     } catch (error) {
         if (!signal.aborted) {

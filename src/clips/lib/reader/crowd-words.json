@@ -1,0 +1,14 @@
+{
+    "about": "Words that a crowd likes, lower case without accents (foldChat). A star stands for any ending. Each group is one sign, counted against the usual of the evening.",
+    "happens": [
+        "umrel*", "umrem*", "zomrel*", "mrtv*", "zabil*", "zabij*", "zabit*", "smrt*", "wasted", "respawn*", "game over", "konec", "koniec",
+        "prohral*", "prohraj*", "prehral*", "vyhral*", "vyhraj*", "vyhra", "vybuch*", "bouch*", "spadl*", "spadol", "utec*", "utek*",
+        "policie", "policajt*", "polici*", "krev", "krv*", "nuz*", "kousl*", "kousnul*", "uhryz*", "strel*", "zastrel*", "bomb*",
+        "zlomil*", "rozbil*", "ukradl*", "ukradol", "vykrast", "nahac*", "nahy", "nahej", "nahat*"
+    ],
+    "disbelief": [
+        "to neni mozny", "to neni mozne", "neni mozny", "nie je mozne", "to nie je mozne", "co delas", "co robis", "co to je", "co to bylo",
+        "co to bolo", "to snad ne", "si delas srandu", "delas si srandu", "robis si srandu", "to si delas", "jezis*", "panebože", "paneboze",
+        "neverim", "never*", "to nemyslis", "vazne", "fakt jo", "dopic*", "do pic*", "ty hovado", "ty krav*", "tyjo", "ty jo"
+    ]
+}

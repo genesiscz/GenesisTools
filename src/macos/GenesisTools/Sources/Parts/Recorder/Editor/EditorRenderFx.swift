@@ -7,6 +7,7 @@ struct RenderFxSection: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.renderFxSection")
         VStack(alignment: .leading, spacing: 10) {
             TransitionsControls(model: model)
             Divider().padding(.vertical, 4)
@@ -23,27 +24,31 @@ struct RenderFxSection: View {
     }
 }
 
-private struct TransitionsControls: View {
+struct TransitionsControls: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.transitionsControls")
         let current = model.project.transitions?.default ?? EditProject.Transition()
         let joins = RenderFxSection.joinCount(model.project)
         let own = model.project.transitions?.joins?.count ?? 0
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: "Transitions at cuts", value: joins == 0 ? nil : Plural.count(joins, "cut"))
-            GenSegmentedTabs("Transition", items: [.init(EditProject.TransitionKind.none, "None"), .init(.crossfade, "Fade"),
+            // Optional ids: a look of its own has none of these segments, so none of them is marked.
+            GenSegmentedTabs("Transition", items: [.init(EditProject.TransitionKind?.some(.none), "None"), .init(.crossfade, "Fade"),
                                                    .init(.zoom, "Zoom"), .init(.blur, "Blur")],
-                             selection: Binding(get: { current.kind }, set: { kind in model.setTransitionKind(kind) }),
+                             selection: Binding(get: { current.kindShown }, set: { kind in if let kind { model.setTransitionKind(kind) } }),
                              minSegmentWidth: 44, identifier: "recorder.style.transition", fillsWidth: true)
                 .instantTooltip("What every cut does: a hard cut (None), a crossfade, a zoom through, or a blurred wipe")
-            if current.kind != .none {
-                SectionLabel(text: "Length", value: "\(current.ms) ms")
-                Slider(value: Binding(get: { Double(current.ms) }, set: { value in
+            if current.kindShown == nil {
+                Text(verbatim: "The cuts play \(model.project.transitions?.shape(of: current)?.title ?? current.lookID).")
+                    .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
+            }
+            if current.kindShown != EditProject.TransitionKind.none {
+                InspectorSlider("Length", words: NumberWords.ms, value: Double(current.ms), in: 100...1500,
+                                id: "recorder.style.transitionLength", spoken: "Transition length") { value in
                     model.setTransitionLength(Int((value / 50).rounded()) * 50)
-                }), in: 100...1500)
-                    .accessibilityLabel("Transition length")
-                    .accessibilityIdentifier("recorder.style.transitionLength")
+                }
             }
             if joins == 0 {
                 Text("This edit has no cut yet. Each cut you make gets the transition.")
@@ -58,22 +63,21 @@ private struct TransitionsControls: View {
     }
 }
 
-private struct TiltControls: View {
+struct TiltControls: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.tiltControls")
         let tilt = model.project.tilt
         VStack(alignment: .leading, spacing: 8) {
             SwitchRow("3D tilt", isOn: Binding(get: { tilt != nil }, set: { on in model.setTilt(on) }))
             .accessibilityIdentifier("recorder.style.tilt")
             .instantTooltip("Turns the framed picture slightly in 3D, drifting slowly, with a tilt in at the start and out at the end")
             if let tilt {
-                SectionLabel(text: "Strength", value: "\(Int((tilt.strength * 100).rounded()))%")
-                Slider(value: Binding(get: { tilt.strength }, set: { value in
-                    model.changeTilt { $0.strength = (value * 20).rounded() / 20 }
-                }), in: 0...1)
-                    .accessibilityLabel("Tilt strength")
-                    .accessibilityIdentifier("recorder.style.tiltStrength")
+                InspectorSlider("Strength", words: NumberWords.percent, value: tilt.strength, in: 0...1, step: 1.0 / 20,
+                                id: "recorder.style.tiltStrength", spoken: "Tilt strength") { value in
+                    model.changeTilt { $0.strength = value }
+                }
                 SwitchRow("Drift", isOn: Binding(get: { tilt.drift }, set: { on in model.changeTilt { $0.drift = on } }))
                 SwitchRow("Tilt in at the start", isOn: Binding(get: { tilt.tiltIn }, set: { on in model.changeTilt { $0.tiltIn = on } }))
                 SwitchRow("Tilt out at the end", isOn: Binding(get: { tilt.tiltOut }, set: { on in model.changeTilt { $0.tiltOut = on } }))
@@ -87,10 +91,11 @@ private struct TiltControls: View {
     }
 }
 
-private struct LensControls: View {
+struct LensControls: View {
     @Bindable var model: EditorModel
 
     var body: some View {
+        let _ = RenderProbe.hit("recorder.lensControls")
         let lenses = model.project.lens?.items ?? []
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: "Magnifier lens", value: lenses.isEmpty ? nil : Plural.count(lenses.count, "lens", "lenses"))
@@ -106,16 +111,12 @@ private struct LensControls: View {
                         Spacer(minLength: 4)
                         IconButton(systemName: "trash", tooltip: "Delete this lens", size: 11) { model.removeLens(lens.id) }
                     }
-                    SectionLabel(text: "Magnification", value: String(format: "%.1f×", lens.magnification))
-                    Slider(value: Binding(get: { lens.magnification }, set: { value in
-                        model.changeLens(lens.id) { $0.magnification = (value * 10).rounded() / 10 }
-                    }), in: 1.5...4)
-                        .accessibilityLabel("Lens \(index + 1) magnification")
-                    SectionLabel(text: "Size", value: "\(Int((lens.radius * 100).rounded()))%")
-                    Slider(value: Binding(get: { lens.radius }, set: { value in
-                        model.changeLens(lens.id) { $0.radius = (value * 100).rounded() / 100 }
-                    }), in: 0.04...0.4)
-                        .accessibilityLabel("Lens \(index + 1) size")
+                    InspectorSlider("Magnification", words: { String(format: "%.1f×", $0) }, value: lens.magnification, in: 1.5...4, step: 1.0 / 10,
+                                    spoken: "Lens \(index + 1) magnification") { value in
+                        model.changeLens(lens.id) { $0.magnification = value }
+                    }
+                    InspectorSlider("Size", words: NumberWords.percent, value: lens.radius, in: 0.04...0.4, step: 1.0 / 100,
+                                    spoken: "Lens \(index + 1) size") { value in model.changeLens(lens.id) { $0.radius = value } }
                     if model.cursor != nil {
                         SwitchRow("Follow the cursor", isOn: Binding(get: { lens.follow }, set: { on in model.changeLens(lens.id) { $0.follow = on } }))
                     }
@@ -133,7 +134,7 @@ extension EditorModel {
     func setTransitionKind(_ kind: EditProject.TransitionKind) {
         setLooks { project in
             var settings = project.transitions ?? EditProject.Transitions()
-            settings.default.kind = kind
+            settings.choose(kind)
             // Nothing to keep: a hard cut everywhere is the same as no settings.
             project.transitions = kind == .none && settings.joins == nil ? nil : settings
         }

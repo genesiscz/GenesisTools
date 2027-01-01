@@ -32,13 +32,7 @@ extension EditorModel {
     /// its first fully zoomed frame, so the preview shows what the panel changes.
     func selectEffect(_ item: EffectItem, seek moveHead: Bool = true) {
         selection = Self.selection(of: item)
-        switch item.kind {
-        case .zoom: tab = .zoom
-        case .hide, .spotlight: tab = .hide
-        case .text, .shape: tab = .text
-        case .speed: tab = .clip
-        case .cameraHide: tab = .style
-        }
+        if let owner = tool(of: selection) { tool = owner }
         guard moveHead, item.kind == .zoom, let zoom = project.zooms.first(where: { $0.id == item.id }) else { return }
         let now = TimelineMap.sourceTime(atOutput: clock.outUs, in: project)
         guard now < zoom.startUs || now >= zoom.endUs else { return }

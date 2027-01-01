@@ -40,6 +40,27 @@ final class RecorderHuntDragTagPlayedLengthTests: XCTestCase {
         XCTAssertEqual(TimelineMap.playedUs(fromUs: 4_200_000, toUs: 4_800_000, in: cut), 0, "all of it was cut")
     }
 
+    /// The card of a zoom in a movie with a trimmed start said "0:02.0 to 0:04.0" and below it "From 5 s".
+    func testTheNumbersOfACardCountInTheEditedMovie() {
+        let trimmed = project([EditProject.Clip(id: "a", fromUs: 3_000_000, toUs: 5_500_000),
+                               EditProject.Clip(id: "b", fromUs: 6_000_000, toUs: 10_000_000, speed: 2)])
+        let zoom = PlayedTimes(trimmed, startUs: 5_000_000, endUs: 7_000_000)
+        XCTAssertEqual(zoom.fromUs, 2_000_000)
+        XCTAssertEqual(zoom.lastsUs, 1_000_000, "half a second before the cut, and one second at double speed")
+        XCTAssertEqual(zoom.whole, 4.5)
+        // The number that stands there, sent again, changes nothing that can be seen.
+        XCTAssertEqual(zoom.moved(toUs: zoom.fromUs).startUs, 5_000_000)
+        XCTAssertEqual(zoom.end(afterUs: zoom.lastsUs), 7_000_000, accuracy: 2)
+        XCTAssertEqual(zoom.moved(toUs: 0).startUs, 3_000_000)
+        XCTAssertEqual(zoom.moved(toUs: 0).endUs, 5_000_000, "as long as before")
+        XCTAssertEqual(zoom.end(afterUs: 500_000), 5_500_000, "up to the cut and not over it")
+        XCTAssertEqual(zoom.end(afterUs: 9_000_000), 10_000_000, accuracy: 2)
+        // What is cut out altogether plays nowhere and keeps the seconds of the recording.
+        let gone = PlayedTimes(trimmed, startUs: 1_000_000, endUs: 2_000_000)
+        XCTAssertEqual([gone.fromUs, gone.lastsUs, gone.end(afterUs: 500_000)], [1_000_000, 1_000_000, 1_500_000])
+        XCTAssertEqual(gone.moved(toUs: 4_000_000).startUs, 4_000_000)
+    }
+
     func testTheInspectorLengthNamesTheRecordingLengthOnlyWhenTheTwoDiffer() {
         let fast = project([EditProject.Clip(id: "a", fromUs: 0, toUs: 4_000_000),
                             EditProject.Clip(id: "b", fromUs: 4_000_000, toUs: 10_000_000, speed: 2)])

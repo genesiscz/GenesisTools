@@ -27,6 +27,9 @@ final class AppFaceTableTests: XCTestCase {
         // The recorder is a menu bar item: no window, no link relay, never named by the quit question.
         Expected(argv: ["--recorder"], part: "recorder", window: false, quitFace: nil, quitName: nil, logged: true),
         Expected(argv: ["--meetings"], part: "meetings", window: true, quitFace: "--meetings", quitName: "Meetings", logged: true),
+        Expected(argv: ["--clips"], part: "clips", window: true, quitFace: "--clips", quitName: "Clips", logged: true),
+        // One scan that prints and ends: no window.
+        Expected(argv: ["--clips-scan"], part: "clips", window: false, quitFace: nil, quitName: nil, logged: true),
         Expected(argv: ["--link-relay"], part: nil, window: false, quitFace: nil, quitName: nil, logged: true),
         Expected(argv: ["--rpc", "{}"], part: nil, window: false, quitFace: nil, quitName: nil, logged: false),
         Expected(argv: ["--mic"], part: nil, window: false, quitFace: nil, quitName: nil, logged: false),
@@ -54,13 +57,13 @@ final class AppFaceTableTests: XCTestCase {
     }
 
     func testTheQuitQuestionListsTheFacesInItsOrder() {
-        XCTAssertEqual(PartQuit.faceOrder, ["--widget", "--features", "--hub", "--review", "--markdown", "--meetings", "--window", "--requests"])
+        XCTAssertEqual(PartQuit.faceOrder, ["--widget", "--features", "--hub", "--review", "--markdown", "--meetings", "--clips", "--window", "--requests"])
         XCTAssertEqual(Set(PartQuit.faceNames.keys), Set(PartQuit.faceOrder), "every named face has a place in the order")
     }
 
     func testEveryPartFaceFlagIsKnown() {
         XCTAssertEqual(
             Set(AppParts.partOfFace.keys),
-            ["--hub", "--review", "--widget", "--features", "--clicky", "--markdown", "--recorder", "--meetings"])
+            ["--hub", "--review", "--widget", "--features", "--clicky", "--markdown", "--recorder", "--meetings", "--clips", "--clips-scan"])
     }
 }

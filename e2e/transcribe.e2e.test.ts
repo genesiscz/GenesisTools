@@ -17,7 +17,7 @@ describe("tools transcribe", () => {
         it("--help exits 0 and shows description", async () => {
             const r = await execTool(["transcribe", "--help"]);
             expect(r.exitCode).toBe(0);
-            expect(r.stdout).toContain("Transcribe audio");
+            expect(r.stdout).toContain("Transcribe a local audio file");
         });
 
         it("--help shows all options", async () => {

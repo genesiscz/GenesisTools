@@ -260,6 +260,8 @@ function toTTSOptions(options: SpeakOptions | undefined): TTSOptions {
         format: options.format,
         textNormalization: options.textNormalization,
         stream: options.stream,
+        words: options.words,
+        tries: options.tries,
     };
 }
 

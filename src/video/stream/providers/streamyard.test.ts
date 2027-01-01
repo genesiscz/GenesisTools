@@ -1,7 +1,8 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { parseHar } from "@genesiscz/utils/hls/har";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { recordingOutputName } from "../recording";
+import { withScope } from "@genesiscz/utils/process/child-scope";
+import { awaitEventState, recordingOutputName } from "../recording";
 import { streamyard, webinarState } from "./streamyard";
 
 const API = "https://oa-api.streamyard.com/api/public/webinars/abc123";
@@ -86,5 +87,29 @@ describe("streamyard provider", () => {
         const [event] = streamyard.find(harWith([{ status: "complete" }]));
 
         expect(recordingOutputName(event)).toBe("example-com-event-3-Day-3-abc123.mp4");
+    });
+});
+
+describe("a wait for a recording inside a scope that ended", () => {
+    it("answers what it knows and does not wait on", async () => {
+        const scope = new AbortController();
+        const check = spyOn(streamyard, "check").mockImplementation(async () => {
+            scope.abort();
+            return { kind: "live" } as Awaited<ReturnType<typeof streamyard.check>>;
+        });
+
+        try {
+            const state = await withScope({ onStart: () => undefined, signal: scope.signal }, () =>
+                awaitEventState({
+                    event: { provider: streamyard.id } as Parameters<typeof awaitEventState>[0]["event"],
+                    waitMinutes: 5,
+                })
+            );
+
+            expect(state.kind).toBe("live");
+            expect(check).toHaveBeenCalledTimes(1);
+        } finally {
+            check.mockRestore();
+        }
     });
 });

@@ -1,0 +1,1070 @@
+{
+  "clip.list": {
+    "clips": [
+      {
+        "clipId": "studio-venuse",
+        "title": "Proč je Venuše teplejší než Merkur?",
+        "streamer": null,
+        "durationSec": 36,
+        "stage": "new",
+        "ready": true,
+        "step": null,
+        "atSec": null,
+        "recordingId": null,
+        "origin": "studio",
+        "decidedBy": null,
+        "why": [],
+        "main": "sound",
+        "marks": null,
+        "warnings": [],
+        "gone": null,
+        "poster": null,
+        "preview": null,
+        "sound": [
+          0.28,
+          0.36,
+          0.45,
+          0.51,
+          0.42,
+          0.29,
+          0.24,
+          0.23,
+          0.26,
+          0.25,
+          0.34,
+          0.39,
+          0.54,
+          0.66,
+          0.73,
+          0.81,
+          0.78,
+          0.74,
+          0.58,
+          0.43,
+          0.41,
+          0.32,
+          0.3,
+          0.3,
+          0.31,
+          0.43,
+          0.47,
+          0.48,
+          0.47,
+          0.37,
+          0.3,
+          0.23,
+          0.17,
+          0.18,
+          0.21,
+          0.17,
+          0.2,
+          0.19,
+          0.29,
+          0.31,
+          0.33,
+          0.41,
+          0.48,
+          0.53,
+          0.54,
+          0.47,
+          0.53,
+          0.43,
+          0.37,
+          0.32,
+          0.31,
+          0.2,
+          0.22,
+          0.2,
+          0.15,
+          0.24,
+          0.49,
+          0.89,
+          0.97,
+          0.77,
+          0.47,
+          0.25,
+          0.14,
+          0.14,
+          0.16,
+          0.24,
+          0.26,
+          0.26,
+          0.26,
+          0.35,
+          0.32,
+          0.42,
+          0.37,
+          0.29,
+          0.29,
+          0.31,
+          0.19,
+          0.18,
+          0.18,
+          0.13,
+          0.22,
+          0.17,
+          0.22,
+          0.14,
+          0.19,
+          0.25,
+          0.37,
+          0.48,
+          0.57,
+          0.46
+        ],
+        "cover": null,
+        "out": null,
+        "emote": null
+      }
+    ]
+  },
+  "clip.get": {
+    "clip": {
+      "id": "studio-venuse",
+      "title": "Proč je Venuše teplejší než Merkur?",
+      "streamer": null,
+      "movie": "/dev/null/venuse.mp4",
+      "durationSec": 36,
+      "source": {
+        "site": "file",
+        "url": null,
+        "fromSec": 0,
+        "toSec": 36
+      },
+      "candidateId": null
+    },
+    "facts": {
+      "scanned": false,
+      "webcam": null
+    },
+    "proposals": [],
+    "transcript": true,
+    "exports": [],
+    "titles": null,
+    "webcam": null
+  },
+  "studio.list": {
+    "videos": [
+      {
+        "id": "venuse",
+        "question": "Proč je Venuše teplejší než Merkur?",
+        "revision": 1,
+        "series": "science",
+        "language": "cs",
+        "sentences": 7,
+        "clipId": "studio-venuse"
+      },
+      {
+        "id": "mrak",
+        "question": "Kolik váží mrak?",
+        "revision": 1,
+        "series": "science",
+        "language": "cs",
+        "sentences": 9,
+        "clipId": null
+      },
+      {
+        "id": "led",
+        "question": "Proč led plave na vodě?",
+        "revision": 1,
+        "series": "science",
+        "language": "cs",
+        "sentences": 0,
+        "clipId": null
+      }
+    ],
+    "series": [
+      {
+        "version": 1,
+        "id": "science",
+        "title": "Science in a minute",
+        "language": "cs",
+        "about": "One question that a curious person has about something that everybody has seen. It starts with a fact that sounds wrong. Short sentences, plain words, one idea in each. It says how sure we are. It never says more than its sources do.",
+        "seconds": {
+          "min": 25,
+          "max": 50
+        },
+        "look": {
+          "words": "Strong flat colors, real pictures cut out as stickers, simple figures with faces, movement with weight.",
+          "pictures": [],
+          "colors": [
+            "#38a7f5",
+            "#20184d",
+            "#ffffff",
+            "#ffc93c",
+            "#ff7fb2"
+          ],
+          "captions": "clear"
+        },
+        "cast": [],
+        "voice": {
+          "accountId": "this-mac",
+          "provider": "macos",
+          "model": "system",
+          "name": "Daniel (English (UK))"
+        },
+        "makers": {
+          "picture": null,
+          "motionDraft": null,
+          "motion": null,
+          "writer": null,
+          "judge": null
+        },
+        "rules": {
+          "claims": "proved",
+          "sourcesForHook": 1,
+          "licences": [
+            "public-domain",
+            "cc0",
+            "cc-by",
+            "own"
+          ]
+        }
+      }
+    ],
+    "drawings": [
+      {
+        "id": "counter",
+        "title": "A number with its weight",
+        "values": {}
+      },
+      {
+        "id": "blocks",
+        "title": "So many of a known thing",
+        "values": {}
+      },
+      {
+        "id": "drops",
+        "title": "A lump breaks into drops",
+        "values": {}
+      },
+      {
+        "id": "cube",
+        "title": "So many in one cube",
+        "values": {}
+      },
+      {
+        "id": "ruler",
+        "title": "How far in one second",
+        "values": {}
+      },
+      {
+        "id": "arrows",
+        "title": "Two pushes on one thing",
+        "values": {}
+      },
+      {
+        "id": "journey",
+        "title": "A way that takes hours",
+        "values": {}
+      },
+      {
+        "id": "source-line",
+        "title": "Last words with the sources",
+        "values": {}
+      }
+    ]
+  },
+  "studio.get": {
+    "video": {
+      "version": 1,
+      "id": "venuse",
+      "revision": 12,
+      "question": "Proč je Venuše teplejší než Merkur?",
+      "series": {
+        "version": 1,
+        "id": "science",
+        "title": "Science in a minute",
+        "language": "cs",
+        "about": "One question that a curious person has about something that everybody has seen. It starts with a fact that sounds wrong. Short sentences, plain words, one idea in each. It says how sure we are. It never says more than its sources do.",
+        "seconds": {
+          "min": 25,
+          "max": 50
+        },
+        "look": {
+          "words": "Strong flat colors, real pictures cut out as stickers, simple figures with faces, movement with weight.",
+          "pictures": [],
+          "colors": [
+            "#38a7f5",
+            "#20184d",
+            "#ffffff",
+            "#ffc93c",
+            "#ff7fb2"
+          ],
+          "captions": "clear"
+        },
+        "cast": [],
+        "voice": {
+          "accountId": "this-mac",
+          "provider": "supertonic",
+          "model": "supertonic-3",
+          "name": "Supertonic F1"
+        },
+        "makers": {
+          "picture": null,
+          "motionDraft": null,
+          "motion": null,
+          "writer": null,
+          "judge": null
+        },
+        "rules": {
+          "claims": "proved",
+          "sourcesForHook": 1,
+          "licences": [
+            "public-domain",
+            "cc0",
+            "cc-by",
+            "own"
+          ]
+        }
+      },
+      "sources": [
+        {
+          "id": "m",
+          "url": "https://example.com/m",
+          "title": "Mercury: Facts",
+          "site": "NASA",
+          "sha": "m",
+          "readAt": "2026-12-28T06:00:00.000Z"
+        },
+        {
+          "id": "v",
+          "url": "https://example.com/v",
+          "title": "Venus: Facts",
+          "site": "NASA",
+          "sha": "v",
+          "readAt": "2026-12-28T06:00:00.000Z"
+        }
+      ],
+      "facts": [
+        {
+          "id": "f1",
+          "says": "Mercury is the closest planet to the Sun and not the hottest",
+          "source": "m",
+          "quote": "Despite its proximity to the Sun, Mercury is not the hottest planet in our solar system"
+        },
+        {
+          "id": "f2",
+          "says": "Mercury: 430 degrees by day, -180 by night",
+          "source": "m",
+          "quote": "Daytime temperatures can reach 430 degrees Celsius. Night temperatures can drop to 180 degrees below zero."
+        },
+        {
+          "id": "f3",
+          "says": "The surface of Venus has more than 460 degrees",
+          "source": "v",
+          "quote": "Venuše má na povrchu přes 460 stupňů Celsia, a to ve dne i v noci, takže je nejteplejší planetou"
+        },
+        {
+          "id": "f4",
+          "says": "The air of Venus is mostly carbon dioxide",
+          "source": "v",
+          "quote": "a thick atmosphere filled with the greenhouse gas carbon dioxide traps the heat"
+        },
+        {
+          "id": "f5",
+          "says": "The pressure is 93 times as high as on Earth",
+          "source": "v",
+          "quote": "The air pressure at the surface is 93 times that of Earth"
+        }
+      ],
+      "found": [
+        {
+          "id": "sun",
+          "kind": "picture",
+          "file": {
+            "path": "~clips/studio/venuse/found/sun.png",
+            "sha": "sun"
+          },
+          "title": "Slunce",
+          "author": null,
+          "archive": "NASA",
+          "page": "https://example.com/sun",
+          "licence": "public-domain",
+          "licenceText": "Public domain",
+          "readAt": "2026-12-28T06:00:00.000Z"
+        },
+        {
+          "id": "mercury",
+          "kind": "picture",
+          "file": {
+            "path": "~clips/studio/venuse/found/mercury.png",
+            "sha": "mercury"
+          },
+          "title": "Merkur",
+          "author": null,
+          "archive": "NASA",
+          "page": "https://example.com/mercury",
+          "licence": "public-domain",
+          "licenceText": "Public domain",
+          "readAt": "2026-12-28T06:00:00.000Z"
+        },
+        {
+          "id": "venus",
+          "kind": "picture",
+          "file": {
+            "path": "~clips/studio/venuse/found/venus.png",
+            "sha": "venus"
+          },
+          "title": "Venuše",
+          "author": null,
+          "archive": "NASA",
+          "page": "https://example.com/venus",
+          "licence": "public-domain",
+          "licenceText": "Public domain",
+          "readAt": "2026-12-28T06:00:00.000Z"
+        },
+        {
+          "id": "cloudy",
+          "kind": "picture",
+          "file": {
+            "path": "~clips/studio/venuse/found/cloudy.png",
+            "sha": "cloudy"
+          },
+          "title": "Venuše v mracích",
+          "author": null,
+          "archive": "NASA",
+          "page": "https://example.com/cloudy",
+          "licence": "public-domain",
+          "licenceText": "Public domain",
+          "readAt": "2026-12-28T06:00:00.000Z"
+        }
+      ],
+      "scenes": [
+        {
+          "id": "s1",
+          "say": "Merkur je Slunci nejblíž. A přesto není nejteplejší.",
+          "sayAs": null,
+          "spoken": null,
+          "shots": [
+            {
+              "id": "a",
+              "fromWord": 0,
+              "see": {
+                "from": "found",
+                "picture": "sun",
+                "move": "in"
+              }
+            }
+          ],
+          "claims": [
+            {
+              "part": "není nejteplejší",
+              "kind": "fact",
+              "facts": [
+                "f1"
+              ],
+              "sum": null
+            }
+          ],
+          "verdict": null,
+          "picked": {}
+        },
+        {
+          "id": "s2",
+          "say": "Ve dne má až 430 stupňů, v noci minus 180.",
+          "sayAs": "Ve dne má až čtyři sta třicet stupňů, v noci minus sto osmdesát.",
+          "spoken": null,
+          "shots": [
+            {
+              "id": "a",
+              "fromWord": 0,
+              "see": {
+                "from": "found",
+                "picture": "mercury",
+                "move": "in"
+              }
+            }
+          ],
+          "claims": [
+            {
+              "part": "430 stupňů, v noci minus 180",
+              "kind": "fact",
+              "facts": [
+                "f2"
+              ],
+              "sum": null
+            }
+          ],
+          "verdict": null,
+          "picked": {}
+        },
+        {
+          "id": "s3",
+          "say": "Venuše má přes 460. Ve dne i v noci.",
+          "sayAs": "Venuše má přes čtyři sta šedesát. Ve dne i v noci.",
+          "spoken": null,
+          "shots": [
+            {
+              "id": "a",
+              "fromWord": 0,
+              "see": {
+                "from": "found",
+                "picture": "venus",
+                "move": "in"
+              }
+            }
+          ],
+          "claims": [
+            {
+              "part": "přes 460",
+              "kind": "fact",
+              "facts": [
+                "f3"
+              ],
+              "sum": null
+            }
+          ],
+          "verdict": null,
+          "picked": {}
+        },
+        {
+          "id": "s4",
+          "say": "Může za to její vzduch, skoro samý oxid uhličitý.",
+          "sayAs": null,
+          "spoken": null,
+          "shots": [
+            {
+              "id": "a",
+              "fromWord": 0,
+              "see": {
+                "from": "found",
+                "picture": "cloudy",
+                "move": "in"
+              }
+            }
+          ],
+          "claims": [
+            {
+              "part": "oxid uhličitý",
+              "kind": "fact",
+              "facts": [
+                "f4"
+              ],
+              "sum": null
+            }
+          ],
+          "verdict": null,
+          "picked": {}
+        },
+        {
+          "id": "s5",
+          "say": "Teplo pustí dovnitř, ale ven už skoro ne.",
+          "sayAs": null,
+          "spoken": null,
+          "shots": [
+            {
+              "id": "a",
+              "fromWord": 0,
+              "see": {
+                "from": "drawing",
+                "drawing": "arrows",
+                "values": {
+                  "up": {
+                    "size": 0.3,
+                    "text": ""
+                  },
+                  "down": {
+                    "size": 0.8,
+                    "text": "teplo"
+                  }
+                }
+              }
+            }
+          ],
+          "claims": [],
+          "verdict": null,
+          "picked": {}
+        },
+        {
+          "id": "s6",
+          "say": "Tlak je tam 9krát větší než u nás.",
+          "sayAs": "Tlak je tam devětkrát větší než u nás.",
+          "spoken": null,
+          "shots": [
+            {
+              "id": "a",
+              "fromWord": 0,
+              "see": {
+                "from": "drawing",
+                "drawing": "counter",
+                "values": {
+                  "to": 9,
+                  "unit": "x"
+                }
+              }
+            }
+          ],
+          "claims": [
+            {
+              "part": "9krát větší",
+              "kind": "fact",
+              "facts": [
+                "f5"
+              ],
+              "sum": null
+            }
+          ],
+          "verdict": null,
+          "picked": {}
+        },
+        {
+          "id": "s7",
+          "say": "Poletíme tam? Ano, ale jen na chvíli.",
+          "sayAs": null,
+          "spoken": null,
+          "shots": [
+            {
+              "id": "a",
+              "fromWord": 0,
+              "see": {
+                "from": "motion",
+                "words": "Venus",
+                "cast": [],
+                "action": "The camera flies in"
+              }
+            }
+          ],
+          "claims": [],
+          "verdict": {
+            "key": "seen",
+            "by": "person",
+            "holds": true,
+            "quote": null
+          },
+          "picked": {}
+        }
+      ],
+      "music": null,
+      "built": {
+        "clipId": "studio-venuse",
+        "key": "k12",
+        "edit": "e",
+        "voices": [
+          {
+            "provider": "supertonic",
+            "model": "supertonic-3"
+          }
+        ],
+        "scenes": [
+          {
+            "id": "s1",
+            "fromUs": 0,
+            "toUs": 4881356,
+            "say": "Merkur je Slunci nejblíž. A přesto není nejteplejší."
+          },
+          {
+            "id": "s2",
+            "fromUs": 4881356,
+            "toUs": 10983051,
+            "say": "Ve dne má až 430 stupňů, v noci minus 180."
+          },
+          {
+            "id": "s3",
+            "fromUs": 10983051,
+            "toUs": 16474576,
+            "say": "Venuše má přes 460. Ve dne i v noci."
+          },
+          {
+            "id": "s4",
+            "fromUs": 16474576,
+            "toUs": 21966102,
+            "say": "Může za to její vzduch, skoro samý oxid uhličitý."
+          },
+          {
+            "id": "s5",
+            "fromUs": 21966102,
+            "toUs": 26847458,
+            "say": "Teplo pustí dovnitř, ale ven už skoro ne."
+          },
+          {
+            "id": "s6",
+            "fromUs": 26847458,
+            "toUs": 31728814,
+            "say": "Tlak je tam 9krát větší než u nás."
+          },
+          {
+            "id": "s7",
+            "fromUs": 31728814,
+            "toUs": 36000000,
+            "say": "Poletíme tam? Ano, ale jen na chvíli."
+          }
+        ]
+      }
+    },
+    "clipId": "studio-venuse",
+    "movie": "now",
+    "check": {
+      "seconds": 36,
+      "notes": [],
+      "scenes": [
+        {
+          "scene": "s1",
+          "say": "Merkur je Slunci nejblíž. A přesto není nejteplejší.",
+          "faults": [],
+          "seen": "nothing",
+          "open": [],
+          "heard": null,
+          "key": "key-s1",
+          "yes": null
+        },
+        {
+          "scene": "s2",
+          "say": "Ve dne má až 430 stupňů, v noci minus 180.",
+          "faults": [],
+          "seen": "numbers",
+          "open": [],
+          "heard": null,
+          "key": "key-s2",
+          "yes": null
+        },
+        {
+          "scene": "s3",
+          "say": "Venuše má přes 460. Ve dne i v noci.",
+          "faults": [],
+          "seen": "words",
+          "open": [],
+          "heard": null,
+          "key": "key-s3",
+          "yes": null
+        },
+        {
+          "scene": "s4",
+          "say": "Může za to její vzduch, skoro samý oxid uhličitý.",
+          "faults": [],
+          "seen": "nothing",
+          "open": [],
+          "heard": null,
+          "key": "key-s4",
+          "yes": null
+        },
+        {
+          "scene": "s5",
+          "say": "Teplo pustí dovnitř, ale ven už skoro ne.",
+          "faults": [],
+          "seen": "nothing",
+          "open": [],
+          "heard": null,
+          "key": "key-s5",
+          "yes": null
+        },
+        {
+          "scene": "s6",
+          "say": "Tlak je tam 9krát větší než u nás.",
+          "faults": [
+            {
+              "claim": "9krát větší",
+              "why": "No quote and no sum gives the number 9"
+            }
+          ],
+          "seen": "nothing",
+          "open": [],
+          "heard": null,
+          "key": "key-s6",
+          "yes": null
+        },
+        {
+          "scene": "s7",
+          "say": "Poletíme tam? Ano, ale jen na chvíli.",
+          "faults": [
+            {
+              "claim": null,
+              "why": "\"jen\" is a strong word and stands in no claim"
+            }
+          ],
+          "seen": "nothing",
+          "open": [],
+          "heard": null,
+          "key": "key-s7",
+          "yes": "person"
+        }
+      ]
+    },
+    "extras": null,
+    "needs": [
+      {
+        "scene": "s1",
+        "part": "voice",
+        "state": "have",
+        "why": null,
+        "costs": "free",
+        "maxUsd": null,
+        "credits": null,
+        "orderId": "mo_0",
+        "take": 1,
+        "path": "/dev/null/s1.wav",
+        "seconds": 4
+      },
+      {
+        "scene": "s2",
+        "part": "voice",
+        "state": "have",
+        "why": null,
+        "costs": "free",
+        "maxUsd": null,
+        "credits": null,
+        "orderId": "mo_1",
+        "take": 1,
+        "path": "/dev/null/s2.wav",
+        "seconds": 4
+      },
+      {
+        "scene": "s3",
+        "part": "voice",
+        "state": "have",
+        "why": null,
+        "costs": "free",
+        "maxUsd": null,
+        "credits": null,
+        "orderId": "mo_2",
+        "take": 1,
+        "path": "/dev/null/s3.wav",
+        "seconds": 4
+      },
+      {
+        "scene": "s4",
+        "part": "voice",
+        "state": "have",
+        "why": null,
+        "costs": "free",
+        "maxUsd": null,
+        "credits": null,
+        "orderId": "mo_3",
+        "take": 1,
+        "path": "/dev/null/s4.wav",
+        "seconds": 4
+      },
+      {
+        "scene": "s5",
+        "part": "voice",
+        "state": "have",
+        "why": null,
+        "costs": "free",
+        "maxUsd": null,
+        "credits": null,
+        "orderId": "mo_4",
+        "take": 1,
+        "path": "/dev/null/s5.wav",
+        "seconds": 4
+      },
+      {
+        "scene": "s6",
+        "part": "voice",
+        "state": "have",
+        "why": null,
+        "costs": "free",
+        "maxUsd": null,
+        "credits": null,
+        "orderId": "mo_5",
+        "take": 1,
+        "path": "/dev/null/s6.wav",
+        "seconds": 4
+      },
+      {
+        "scene": "s7",
+        "part": "voice",
+        "state": "have",
+        "why": null,
+        "costs": "free",
+        "maxUsd": null,
+        "credits": null,
+        "orderId": "mo_6",
+        "take": 1,
+        "path": "/dev/null/s7.wav",
+        "seconds": 4
+      },
+      {
+        "scene": "s7",
+        "part": "a/picture",
+        "state": "have",
+        "why": null,
+        "costs": "free",
+        "maxUsd": null,
+        "credits": null,
+        "orderId": "mo_p",
+        "take": 1,
+        "path": "/dev/null/p.png",
+        "seconds": null
+      },
+      {
+        "scene": "s7",
+        "part": "a/motion",
+        "state": "to-make",
+        "why": null,
+        "costs": "money",
+        "maxUsd": 0.16,
+        "credits": null,
+        "orderId": null,
+        "take": 1,
+        "path": null,
+        "seconds": 5
+      }
+    ],
+    "maxUsd": 0.16,
+    "limit": {
+      "usd": 0,
+      "heldUsd": 0
+    },
+    "post": {
+      "faults": [
+        {
+          "status": "missing",
+          "message": "6 sentences still need your yes beside the quotes"
+        }
+      ],
+      "credits": [
+        "Hlas vytvořila umělá inteligence.",
+        "Venus: Facts: https://example.com/v"
+      ],
+      "madeByAi": {
+        "made": true,
+        "reason": "a generated voice (Supertonic F1)"
+      }
+    }
+  },
+  "studio.still": {
+    "360": {
+      "by": "scene",
+      "s1": {
+        "path": "~/studio/sun.webp",
+        "atSec": 2,
+        "seconds": 4
+      },
+      "s2": {
+        "path": "~/studio/mercury.webp",
+        "atSec": 2,
+        "seconds": 4
+      },
+      "s3": {
+        "path": "~/studio/venus.webp",
+        "atSec": 2,
+        "seconds": 4
+      },
+      "s4": {
+        "path": "~/studio/cloudy.webp",
+        "atSec": 2,
+        "seconds": 4
+      },
+      "s5": {
+        "path": "~/studio/heat.webp",
+        "atSec": 2,
+        "seconds": 4
+      },
+      "s6": {
+        "path": "~/studio/pressure.webp",
+        "atSec": 2,
+        "seconds": 4
+      },
+      "s7": {
+        "path": "~/studio/flight.webp",
+        "atSec": 2,
+        "seconds": 4
+      }
+    },
+    "720": {
+      "by": "scene",
+      "s1": {
+        "path": "~/studio/sun.webp",
+        "atSec": 2,
+        "seconds": 4
+      },
+      "s2": {
+        "path": "~/studio/mercury.webp",
+        "atSec": 2,
+        "seconds": 4
+      },
+      "s3": {
+        "path": "~/studio/stage.webp",
+        "atSec": 2,
+        "seconds": 4
+      },
+      "s4": {
+        "path": "~/studio/cloudy.webp",
+        "atSec": 2,
+        "seconds": 4
+      },
+      "s5": {
+        "path": "~/studio/heat.webp",
+        "atSec": 2,
+        "seconds": 4
+      },
+      "s6": {
+        "path": "~/studio/pressure.webp",
+        "atSec": 2,
+        "seconds": 4
+      },
+      "s7": {
+        "path": "~/studio/flight.webp",
+        "atSec": 2,
+        "seconds": 4
+      }
+    },
+    "by": "width"
+  },
+  "studio.new": {
+    "as": "studio.get"
+  },
+  "studio.set": {
+    "as": "studio.get"
+  },
+  "studio.source": {
+    "as": "studio.get"
+  },
+  "studio.fact": {
+    "as": "studio.get"
+  },
+  "studio.verdict": {
+    "as": "studio.get"
+  },
+  "studio.accept": {
+    "as": "studio.get"
+  },
+  "studio.find": {
+    "as": "studio.get"
+  },
+  "studio.pick": {
+    "as": "studio.get"
+  },
+  "studio.make": {
+    "jobs": [],
+    "bill": {
+      "parts": [
+        {
+          "scene": "s7",
+          "part": "a/motion",
+          "state": "to-make",
+          "why": null,
+          "costs": "money",
+          "maxUsd": 0.16,
+          "credits": null,
+          "orderId": null,
+          "take": 1,
+          "path": null,
+          "seconds": 5
+        }
+      ],
+      "maxUsd": 0.16,
+      "quotaAccounts": [],
+      "fingerprint": "seen-by-a-person"
+    }
+  },
+  "studio.yes": {
+    "jobs": [
+      "job-paid"
+    ]
+  },
+  "studio.again": {
+    "jobId": "job-again"
+  },
+  "studio.build": {
+    "status": "started",
+    "jobId": "job-build",
+    "clipId": "studio-venuse"
+  },
+  "studio.write": {
+    "jobId": "job-write"
+  },
+  "studio.judge": {
+    "jobId": "job-judge"
+  }
+}

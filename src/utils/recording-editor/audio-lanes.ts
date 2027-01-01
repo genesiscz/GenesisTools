@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { z } from "zod";
 import { recordingItemId } from "./item-ids";
 import type { EditOp, EditProject, OpFacts } from "./project";
@@ -107,7 +109,7 @@ export function movieTracksPlayed(lanes: readonly AudioLane[], facts: AudioFacts
     for (const lane of lanes) {
         if (lane.file && facts.mixedFrom.some((input) => input.source === lane.source)) {
             excluded.add(0);
-        } else if (!lane.file && lane.track !== undefined && lane.muted) {
+        } else if (lane.track !== undefined && (lane.muted || lane.file)) {
             excluded.add(lane.track);
         }
     }
@@ -182,8 +184,35 @@ export function setAudioLane(
     op: Extract<EditOp, { op: "audioLane" }>,
     facts: OpFacts
 ): EditProject {
-    const { op: _op, id, ...change } = op;
-    return withLane({ project, id, facts, opName: "audioLane", change: (lane) => ({ ...lane, ...change }) });
+    const { op: _op, id, file, ...change } = op;
+    return withLane({
+        project,
+        id,
+        facts,
+        opName: "audioLane",
+        change: (lane) => {
+            const next = { ...lane, ...change };
+            return file === undefined ? next : withSoundFile({ lane: next, file, video: project.source.video });
+        },
+    });
+}
+
+/** The lane with a sound file in the place of the movie's own track, or with "" its own track again. */
+function withSoundFile({ lane, file, video }: { lane: AudioLane; file: string; video: string }): AudioLane {
+    if (lane.source !== "movie") {
+        throw new Error(`only the movie's own sound takes another file; ${lane.id} is the lane of a ${lane.source}`);
+    }
+
+    if (file === "") {
+        const { file: _file, name, ...own } = lane;
+        return name ? { ...own, name } : own;
+    }
+
+    if (!existsSync(resolve(dirname(video), file))) {
+        throw new Error(`the sound file ${file} is not beside ${video}`);
+    }
+
+    return { ...lane, file };
 }
 
 /** Mutes `fromUs` to `toUs` of lane `id` as a part of its own, in start order; an overlapping part keeps its id. */

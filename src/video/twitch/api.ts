@@ -1,18 +1,38 @@
 import { fetchWithCheckedRedirects, readResponseTextBounded } from "@genesiscz/utils/http/checked-response";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { loadSignal } from "@genesiscz/utils/process/child-scope";
 import { chooseQuality } from "@genesiscz/utils/video/choose-quality";
 import { z } from "zod";
 import { requireProviderMediaUrl, validateProviderPlaylist } from "../clips/files";
 import type { FetchedText } from "../clips/hls";
-import { CLIP_RANGES, type Clip, type ClipMedia, type ClipRange, type ClipTarget, type Vod } from "../clips/types";
+import {
+    type ChannelHead,
+    CLIP_RANGES,
+    type Clip,
+    type ClipMedia,
+    type ClipPage,
+    type ClipPageOptions,
+    type ClipRange,
+    type ClipTarget,
+    type Vod,
+} from "../clips/types";
 
 const GQL_URL = "https://gql.twitch.tv/gql";
 const USHER_URL = "https://usher.ttvnw.net/vod";
 /** The client id twitch.tv itself sends; GQL answers it without a login for public data. */
 const WEB_CLIENT_ID = "kimne78kx3ncx6brgo4mv6wki5h1ko";
+/**
+ * For lists: GQL refuses page 2 to the web client id without a browser's integrity token ("failed integrity check"). It
+ * pages for this id, the one TwitchDownloader sends (measured 2026-12-27: 760 clips and chat replay, no login).
+ */
+export const PAGING_CLIENT_ID = "kd1unb4b3q4t58fwlpcbzcbnm76a8fp";
 const REQUEST_TIMEOUT_MS = 20_000;
 const PAGE_SIZE = 100;
+/** A page of a list that a person scrolls. */
+const WALL_PAGE_SIZE = 40;
+/** A newest order reads at most so many pages of the most watched clips. */
+const NEWEST_PAGES = 3;
 const PLAYER_PARAMS = '{platform: "web", playerBackend: "mediaplayer", playerType: "site"}';
 
 /**
@@ -41,7 +61,7 @@ const RESERVED_PATHS = new Set(["directory", "videos", "search", "settings", "do
 const clipFields = `id slug title url viewCount durationSeconds createdAt thumbnailURL videoOffsetSeconds
     curator { login displayName } game { name } broadcaster { login displayName } video { id }
     videoQualities { quality frameRate sourceURL }`;
-const vodFields = "id title createdAt lengthSeconds status owner { login displayName }";
+const vodFields = "id title createdAt lengthSeconds status owner { login displayName profileImageURL(width: 150) }";
 
 const clipSchema = z.object({
     id: z.string(),
@@ -78,7 +98,7 @@ const vodSchema = z.object({
     lengthSeconds: z.number(),
     /** `RECORDING` while the stream is live. */
     status: z.string().nullish(),
-    owner: z.object({ login: z.string(), displayName: z.string() }).nullish(),
+    owner: z.object({ login: z.string(), displayName: z.string(), profileImageURL: z.string().nullish() }).nullish(),
 });
 
 const clipPageSchema = z.object({
@@ -176,24 +196,26 @@ export function parseTwitchTarget(input: string): ClipTarget {
     return { kind: "channel", channel: first.toLowerCase(), ...(isRange(range) ? { range } : {}) };
 }
 
-async function gql<T>({
+export async function gql<T>({
     query,
     pick,
+    clientId = WEB_CLIENT_ID,
     signal,
 }: {
     query: string;
+    /** `PAGING_CLIENT_ID` for a query with a cursor. */
+    clientId?: string;
     /** Takes the wanted part out of `data`. */
     pick: z.ZodType<T>;
     signal?: AbortSignal;
 }): Promise<T> {
-    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
     logger.debug({ query: query.slice(0, 200) }, "Twitch GQL request");
     const response = await fetch(GQL_URL, {
         method: "POST",
         redirect: "error",
-        headers: { "client-id": WEB_CLIENT_ID, "content-type": "application/json" },
+        headers: { "client-id": clientId, "content-type": "application/json" },
         body: SafeJSON.stringify({ query }),
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        signal: loadSignal(signal, REQUEST_TIMEOUT_MS),
     });
     const text = await readResponseTextBounded({
         response,
@@ -228,7 +250,7 @@ async function gql<T>({
     return parsed.data;
 }
 
-function literal(value: string): string {
+export function literal(value: string): string {
     return SafeJSON.stringify(value);
 }
 
@@ -253,7 +275,11 @@ function toClip(raw: z.infer<typeof clipSchema>): Clip {
         category: raw.game?.name ?? null,
         mature: false,
         streamId: raw.video?.id ?? null,
-        vodOffsetSec: raw.videoOffsetSeconds ?? null,
+        // Twitch's videoOffsetSeconds is where the clip ENDS in its recording (heard on 12 of 12 clips, 2026-12-28).
+        vodOffsetSec:
+            raw.videoOffsetSeconds === null || raw.videoOffsetSeconds === undefined
+                ? null
+                : Math.max(0, raw.videoOffsetSeconds - raw.durationSeconds),
     };
 }
 
@@ -270,6 +296,125 @@ function toVod(raw: z.infer<typeof vodSchema>, channel: string): Vod {
         // Twitch's VOD record says nothing about who may watch; its CDN refuses a subscriber-only VOD at the cut.
         access: "unknown",
         pageUrl: `https://www.twitch.tv/videos/${raw.id}`,
+        channelPicture: raw.owner?.profileImageURL ?? null,
+    };
+}
+
+/** One page of the channel's clips as Twitch orders them, with the cursor of the next. One request. */
+async function twitchClipEdges({
+    channel,
+    sort,
+    range,
+    cursor,
+    size,
+    signal,
+}: {
+    channel: string;
+    sort: TwitchClipSort;
+    range: ClipRange;
+    cursor: string | null;
+    size: number;
+    signal?: AbortSignal;
+}): Promise<{ clips: Clip[]; hasNextPage: boolean; cursor: string | null }> {
+    const after: string = cursor ? `, after: ${literal(cursor)}` : "";
+    const page: z.infer<typeof clipPageSchema> = await gql({
+        query: `query { user(login: ${literal(channel)}) { clips(first: ${size}${after}, criteria: { period: ${RANGE_PERIOD[range]}, sort: ${SORT_CRITERIA[sort]} }) { edges { cursor node { ${clipFields} } } pageInfo { hasNextPage } } } }`,
+        pick: clipPageSchema,
+        clientId: PAGING_CLIENT_ID,
+        signal,
+    });
+
+    if (!page.user) {
+        throw new TwitchApiError(`Twitch has no channel "${channel}"`, 404);
+    }
+
+    const { edges, pageInfo } = page.user.clips;
+    return {
+        clips: edges.map(({ node }) => toClip(node)),
+        hasNextPage: pageInfo.hasNextPage,
+        cursor: edges.at(-1)?.cursor ?? null,
+    };
+}
+
+/**
+ * One page for a list that a person scrolls. Twitch has no order by time, so a newest order reads the most watched pages
+ * of the range, at most `NEWEST_PAGES`, and says how many clips that covers when there are more.
+ */
+export async function twitchClipPage({ channel, sort, range, cursor, signal }: ClipPageOptions): Promise<ClipPage> {
+    if (sort === "views") {
+        const page = await twitchClipEdges({ channel, sort: "view", range, cursor, size: WALL_PAGE_SIZE, signal });
+
+        if (page.hasNextPage && (!page.cursor || page.cursor === cursor)) {
+            throw new TwitchApiError(`Twitch says more clips of ${channel} follow, but names no new cursor`, null);
+        }
+
+        return { clips: page.clips, next: page.hasNextPage ? page.cursor : null, partial: null };
+    }
+
+    const clips = new Map<string, Clip>();
+    let at: string | null = null;
+    const seen = new Set<string>();
+    let more = true;
+
+    for (let read = 0; read < NEWEST_PAGES && more; read++) {
+        const page: { clips: Clip[]; hasNextPage: boolean; cursor: string | null } = await twitchClipEdges({
+            channel,
+            sort: "view",
+            range,
+            cursor: at,
+            size: PAGE_SIZE,
+            signal,
+        });
+
+        for (const clip of page.clips) {
+            clips.set(clip.id, clip);
+        }
+
+        more = page.hasNextPage;
+
+        // A cursor that leads nowhere new ends the reading, and `more` stays: the list is cut.
+        if (!page.cursor || seen.has(page.cursor)) {
+            break;
+        }
+
+        seen.add(page.cursor);
+        at = page.cursor;
+    }
+
+    const newest = [...clips.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return { clips: newest, next: null, partial: more ? newest.length : null };
+}
+
+/** The head of a channel for a search by name. */
+export async function twitchChannelHead(channel: string, signal?: AbortSignal): Promise<ChannelHead> {
+    const { user } = await gql({
+        query: `query { user(login: ${literal(channel)}) { login displayName profileImageURL(width: 150) followers { totalCount } stream { id } } }`,
+        pick: z.object({
+            user: z
+                .object({
+                    login: z.string(),
+                    displayName: z.string(),
+                    profileImageURL: z.string().nullish(),
+                    followers: z.object({ totalCount: z.number() }).nullish(),
+                    stream: z.object({ id: z.string() }).nullish(),
+                })
+                .nullish(),
+        }),
+        signal,
+    });
+
+    if (!user) {
+        throw new TwitchApiError(`Twitch has no channel "${channel}"`, 404);
+    }
+
+    return {
+        provider: "twitch",
+        channel: user.login,
+        name: user.displayName,
+        picture: user.profileImageURL ?? null,
+        followers: user.followers?.totalCount ?? null,
+        live: Boolean(user.stream),
+        url: `https://www.twitch.tv/${user.login}`,
     };
 }
 
@@ -299,32 +444,35 @@ export async function listTwitchClips({
     let cursor: string | null = null;
     let pages = 0;
     const seen = new Set<string>();
+    const listed = new Set<string>();
 
     while (clips.length < max) {
-        const after: string = cursor ? `, after: ${literal(cursor)}` : "";
-        const page: z.infer<typeof clipPageSchema> = await gql({
-            query: `query { user(login: ${literal(channel)}) { clips(first: ${PAGE_SIZE}${after}, criteria: { period: ${RANGE_PERIOD[range]}, sort: ${SORT_CRITERIA[sort]} }) { edges { cursor node { ${clipFields} } } pageInfo { hasNextPage } } } }`,
-            pick: clipPageSchema,
+        const page: Awaited<ReturnType<typeof twitchClipEdges>> = await twitchClipEdges({
+            channel,
+            sort,
+            range,
+            cursor,
+            size: PAGE_SIZE,
             signal,
         });
-
-        if (!page.user) {
-            throw new TwitchApiError(`Twitch has no channel "${channel}"`, 404);
-        }
-
         pages++;
-        const { edges, pageInfo } = page.user.clips;
-        const found = edges.map((edge) => toClip(edge.node));
-        clips.push(...(since ? found.filter((clip) => Date.parse(clip.createdAt) >= since.getTime()) : found));
+
+        // Views change while the pages are read, so a clip can move onto the next page and come twice.
+        for (const clip of page.clips) {
+            if (!listed.has(clip.id) && (!since || Date.parse(clip.createdAt) >= since.getTime())) {
+                listed.add(clip.id);
+                clips.push(clip);
+            }
+        }
 
         // A date order reads every page, but keeps only the newest `limit` clips seen so far.
         if (sort === "date" && limit > 0 && clips.length > limit) {
             clips = clips.sort(newestFirst).slice(0, limit);
         }
 
-        const nextCursor: string | null = edges.at(-1)?.cursor ?? null;
+        const nextCursor: string | null = page.cursor;
 
-        if (clips.length >= max || !pageInfo.hasNextPage) {
+        if (clips.length >= max || !page.hasNextPage) {
             break;
         }
 
@@ -436,6 +584,7 @@ export async function listTwitchVods(channel: string, signal?: AbortSignal): Pro
                     })
                     .nullish(),
             }),
+            clientId: PAGING_CLIENT_ID,
             signal,
         });
         if (!page.user) {
@@ -444,7 +593,7 @@ export async function listTwitchVods(channel: string, signal?: AbortSignal): Pro
 
         const { edges, pageInfo } = page.user.videos;
         vods.push(...edges.map((edge) => toVod(edge.node, channel)));
-        if (!pageInfo.hasNextPage || edges.length === 0) {
+        if (!pageInfo.hasNextPage) {
             return vods;
         }
 

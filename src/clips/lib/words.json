@@ -1,0 +1,26 @@
+{
+    "bots": ["nightbot", "streamelements", "streamlabs", "moobot", "fossabot", "wizebot", "botrix", "kickbot", "kicklet", "soundalerts"],
+    "lists": {
+        "common": {
+            "laugh": ["x+d+", "x+d+d*x*", "(a?h[ae]){2,}h?", "(hi){2,}", "kekw?[a-z]*", "lulw?[a-z]?", "omegalul", "lm+a+o+", "lo+l+", "[😂🤣]+", "icant", "pepelaugh", "kekl[a-z]*"],
+            "shock": ["ww+", "wtf+", "omg+", "monkas", "pog+[a-z]*", "wow+", "holy", "cozeee*"],
+            "hype": ["gg+[a-z]*", "clap+[a-z]*"],
+            "clip": ["clipni(te)?", "clipit", "klipni(te)?", "klipnut[a-z]*", "klipuj(te)?"],
+            "clipPhrases": ["clip it", "clip that", "klip to"]
+        },
+        "cs": {
+            "laugh": ["bahaha[a-z]*", "cha(cha)+", "rip[a-z]{0,3}"],
+            "shock": ["jez+i[s]+", "ty vole", "tyvole", "co toto", "cotoje", "neveri[mt]?", "sus+", "ježiši"],
+            "hype": [],
+            "clip": [],
+            "clipPhrases": []
+        },
+        "sk": {
+            "laugh": [],
+            "shock": ["jezis", "boze", "pane boze", "co to", "vazne"],
+            "hype": [],
+            "clip": [],
+            "clipPhrases": []
+        }
+    }
+}
