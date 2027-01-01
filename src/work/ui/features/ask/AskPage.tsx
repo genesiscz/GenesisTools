@@ -4,7 +4,7 @@
  */
 import { BackendMarkdown } from "@app/work/ui/components/BackendLink";
 import { InlineError } from "@app/work/ui/components/Failure";
-import { MarkedText } from "@app/work/ui/components/MarkedText";
+import { Marked } from "@app/work/ui/components/MarkedText";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { MARKDOWN_CLASS, MARKDOWN_HEADING_OFFSET } from "@app/work/ui/features/detail/parts";
 import { formatDate } from "@app/work/ui/lib/dates";
@@ -14,7 +14,7 @@ import { Link } from "@tanstack/react-router";
 import { Input } from "@ui/arc/input/input";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { useEffect, useState } from "react";
-import { type BrainResults, callBrain, itemRefOf, marksOf } from "./brain";
+import { type BrainResults, callBrain, itemRefOf, markedParts } from "./brain";
 
 type Found = BrainResults["ask"];
 type Passage = Found["passages"][number];
@@ -77,6 +77,7 @@ export function AskPage({ question, onAsk }: { question: string | undefined; onA
                         type="submit"
                         size="sm"
                         variant="primary"
+                        className="h-10"
                         disabled={typed.trim() === "" || found.isFetching}
                     >
                         {found.isFetching ? "Looking…" : "Ask"}
@@ -121,7 +122,7 @@ export function AskPage({ question, onAsk }: { question: string | undefined; onA
                                 busy={written.isPending}
                                 onWrite={() => written.mutate(found.data.question)}
                             />
-                            <Passages found={shown} title={null} />
+                            <Passages found={shown} />
                             <LookedAt sources={shown.sources} />
                         </>
                     )}
@@ -178,8 +179,7 @@ function Written(props: {
     );
 }
 
-function Passages({ found, title }: { found: Found; title: string | null }) {
-    const marks = marksOf(found.words);
+function Passages({ found }: { found: Found }) {
     const labels = new Map(found.sources.map(({ id, label }) => [id, label]));
 
     if (found.passages.length === 0) {
@@ -187,8 +187,7 @@ function Passages({ found, title }: { found: Found; title: string | null }) {
     }
 
     return (
-        <section aria-label={title ?? "What was found"}>
-            {title !== null && <h2 className={HEADING}>{title}</h2>}
+        <section aria-label="What was found">
             {found.weak && <p className={QUIET}>Each of these holds less than half of the question.</p>}
             <ol className="m-0 list-none p-0">
                 {found.passages.map((passage) => (
@@ -196,7 +195,7 @@ function Passages({ found, title }: { found: Found; title: string | null }) {
                         key={passage.n}
                         passage={passage}
                         source={labels.get(passage.source) ?? passage.source}
-                        marks={marks}
+                        words={found.words}
                     />
                 ))}
             </ol>
@@ -204,10 +203,10 @@ function Passages({ found, title }: { found: Found; title: string | null }) {
     );
 }
 
-function PassageRow({ passage, source, marks }: { passage: Passage; source: string; marks: readonly string[] }) {
+function PassageRow({ passage, source, words }: { passage: Passage; source: string; words: readonly string[] }) {
     const { n, title, text, by, at, project, url, command } = passage;
     const ref = itemRefOf(url);
-    const name = <MarkedText text={title} words={marks} />;
+    const name = <Marked parts={markedParts(title, words)} />;
     const face = "min-w-0 text-left font-medium [overflow-wrap:anywhere]";
     const facts = [source, by, project, at === null ? null : formatDate(at, "day")].filter((fact) => fact !== null);
 
@@ -230,7 +229,7 @@ function PassageRow({ passage, source, marks }: { passage: Passage; source: stri
             <p className={`${QUIET} pl-7`}>{facts.join(" · ")}</p>
             {text !== "" && text !== title && (
                 <p className="m-0 pl-7 text-[0.8125rem] [overflow-wrap:anywhere]">
-                    <MarkedText text={text} words={marks} />
+                    <Marked parts={markedParts(text, words)} />
                 </p>
             )}
             {url === null && command !== null && (

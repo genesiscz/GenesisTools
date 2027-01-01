@@ -36,6 +36,7 @@ const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query
 const { CodeForm, JOIN_DEVICE_SCOPE } = await import("@app/work/ui/features/join/JoinScreen");
 const { ADD_PERSON_SCOPE, AddPerson, OneTimeCode } = await import("@app/work/ui/features/people/PeopleSettings");
 const { AskPage } = await import("@app/work/ui/features/ask/AskPage");
+const { markedParts } = await import("@app/work/ui/features/ask/brain");
 const { savedTokenServes } = await import("@app/work/ui/features/settings/ConnectionSettings");
 const { ReminderPanel } = await import("@app/work/ui/features/waits/ReminderPanel");
 const { WaitsPage } = await import("@app/work/ui/features/waits/WaitsPage");
@@ -249,6 +250,16 @@ describe("the saved token of the HTTP API", () => {
 });
 
 describe("the answer on the ask page", () => {
+    test("an asked word is marked whole, also in another form", () => {
+        const marked = (text: string, words: string[]) =>
+            markedParts(text, words)
+                .map((part) => (part.hit ? `[${part.text}]` : part.text))
+                .join("");
+
+        expect(marked("Fix the checkout total", ["checkout"])).toBe("Fix the [checkout] total");
+        expect(marked("O platbách: platby čekají", ["platba"])).toBe("O [platbách]: [platby] čekají");
+    });
+
     const passage = (n: number, source: string, title: string) => ({
         n,
         source,
