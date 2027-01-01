@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// GenesisTools --voices [--place new|settings|voice:<id>] [--no-activate]
+// GenesisTools --voices [--place new|recordings|settings|voice:<id>] [--no-activate]
 //   The Voices window: learn a voice from a recording of a person, hear it, and choose which profiles of `tools say`
 //   speak with it. Clips and every other tool take the voices from the same place. One per login session: a later launch
 //   hands its request to the running one and exits.
@@ -29,6 +29,7 @@ struct VoicesRequest: Equatable {
         }
         switch value("--place") {
         case "new": place = .new
+        case "recordings": place = .recordings
         case "settings": place = .settings
         case let word? where word.hasPrefix("voice:"): place = .voice(String(word.dropFirst(6)))
         default: break
@@ -225,7 +226,9 @@ struct FixtureVoicesClient: VoicesClient {
 
     private var refusal: AreaAnswer.Refusal { .init(message: "This is a picture of the window.") }
 
-    func state() async throws -> VoicesState { held }
+    func state(meetings: Bool) async throws -> VoicesState { held }
+    func collectFromMeetings(language: VoicesState.Language) async throws -> CollectedRecording { throw refusal }
+    func removeRecording(_ id: String) async throws { throw refusal }
     func learn(_ request: LearnRequest) async throws -> LearnedVoices { throw refusal }
     func stop() async throws { throw refusal }
     func sample(id: String, text: String?, language: VoicesState.Language) async throws -> VoiceSample { throw refusal }

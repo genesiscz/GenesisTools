@@ -26,12 +26,16 @@ struct NewVoicePage: View {
                 .padding(.vertical, 4)
                 .accessibilityElement(children: .combine)
                 RecordingRow(model: model, state: state)
+                if case .recorded = model.take {
+                    Toggle("I read the sentences above", isOn: $model.readAloud).toggleStyle(.checkbox)
+                }
             } header: {
                 Text("Read this aloud")
             } footer: {
-                Text(verbatim: "\(Int(state.speech.enough)) to \(Int(state.speech.atMost)) seconds in a quiet room, without music. You can drop a recording on this window too.")
+                Text(verbatim: "\(Int(state.speech.enough)) to \(Int(state.speech.atMost)) seconds in a quiet room, without music. You can drop a recording on this window too. The recording is kept under Recordings, where you can remove it.")
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if model.showsMeetings { MeetingsSection(model: model) }
             // What has no answer yet stands before the ways, which have one: so it is seen without a scroll.
             Section("The voice") {
                 TextField("Name", text: $model.name, prompt: Text("Name of the voice"))
@@ -96,6 +100,7 @@ private struct RecordingRow: View {
                 MicrophoneMenu(model: model)
                 Spacer(minLength: 0)
                 Button("Choose a recording…") { choosesFile = true }.buttonStyle(.kit(.soft)).fixedSize()
+                Button("From your meetings…") { Task { await model.showMeetings() } }.buttonStyle(.kit(.soft)).fixedSize()
             }
         }
         .frame(height: 38)
@@ -108,10 +113,47 @@ private struct RecordingRow: View {
         switch take {
         case .recorded: "Your recording"
         case .file(let file, _): file.lastPathComponent
+        case .library(let recording): "\(recording.from), \(recording.person)"
         }
     }
 
     static func clock(_ seconds: Double) -> String { String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60) }
+}
+
+/// Your voice out of the meetings: what is there, who is closed, and the one key that takes it.
+private struct MeetingsSection: View {
+    let model: VoicesModel
+
+    var body: some View {
+        let _ = RenderProbe.hit("voices.meetings")
+        Section {
+            if let meetings = model.meetings {
+                if let problem = meetings.problem { Text(verbatim: problem).foregroundStyle(.secondary) }
+                ForEach(meetings.people) { person in
+                    LabeledContent {
+                        Text(verbatim: "\(person.samples) samples, \(RecordingClock.text(person.seconds))").monospacedDigit()
+                    } label: {
+                        Text(verbatim: person.owner ? "\(person.name) (you)" : person.name)
+                        if let closed = person.closed { Text(verbatim: closed) }
+                    }
+                    .foregroundStyle(person.owner ? .primary : .secondary)
+                }
+                HStack {
+                    if model.isCollecting { Text("It reads the meetings…").font(.callout).foregroundStyle(.secondary) }
+                    Spacer()
+                    Button("Take your voice from the meetings") { Task { await model.collectFromMeetings() } }
+                        .buttonStyle(.kit(.soft)).fixedSize().disabled(model.isCollecting || meetings.own == nil)
+                }
+            } else {
+                PulsingDots(color: .secondary).accessibilityLabel("The meetings are read")
+            }
+        } header: {
+            Text("From your meetings")
+        } footer: {
+            Text("Only your own confirmed voice is taken, up to 3 minutes, and kept under Recordings. Play it above. It is learned on this Mac only.")
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
 }
 
 /// The only view that reads the level and the clock, which change many times a second.
@@ -201,10 +243,13 @@ private struct WayRowView: View {
             if let words { Text(verbatim: words) }
         }
         .toggleStyle(.checkbox)
-        .disabled(way.why != nil)
+        .disabled(way.why != nil || isKeptHome)
     }
 
+    private var isKeptHome: Bool { model.takeStaysHome && way.sendsTo != nil }
+
     private var words: String? {
+        if isKeptHome { return "Lines of your meetings never leave this Mac." }
         if let why = way.why { return why }
         let parts = [way.sendsTo.map { "The recording is sent to \($0)." }, way.missing.map { "Loads \($0.size) first." }, way.note]
         let said = parts.compactMap(\.self).joined(separator: " ")

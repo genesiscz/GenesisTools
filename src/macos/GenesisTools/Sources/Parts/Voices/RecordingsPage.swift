@@ -1,0 +1,86 @@
+import SwiftUI
+
+/// The library of spoken recordings: hear one, learn a voice from it again, or take it away.
+struct RecordingsPage: View {
+    @Bindable var model: VoicesModel
+    let state: VoicesState
+    @State private var asksToRemove: VoicesState.Recording?
+
+    var body: some View {
+        let _ = RenderProbe.hit("voices.recordings")
+        Form {
+            if let note = model.voiceNote { VoiceNoteLine(note: note) }
+            if state.recordings.isEmpty {
+                Text("No recording yet. Each recording that a voice is learned from is kept here.").foregroundStyle(.secondary)
+            }
+            ForEach(state.recordings) { recording in
+                Section {
+                    RecordingEntry(model: model, recording: recording) { asksToRemove = recording }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Recordings")
+        .navigationSubtitle("")
+        .confirmationDialog(
+            "Remove this recording of \(asksToRemove?.person ?? "")?",
+            isPresented: Binding(get: { asksToRemove != nil }, set: { if !$0 { asksToRemove = nil } }),
+            presenting: asksToRemove
+        ) { recording in
+            Button("Remove it", role: .destructive) { Task { await model.remove(recording) } }
+        } message: { _ in
+            Text("It goes to the trash, so it can be undone for a while. The voices that were learned from it stay.")
+        }
+    }
+}
+
+private struct RecordingEntry: View {
+    let model: VoicesModel
+    let recording: VoicesState.Recording
+    let remove: () -> Void
+
+    var body: some View {
+        let _ = RenderProbe.hit("voices.recordingEntry")
+        HStack(spacing: 12) {
+            // lint-rules-ignore: short list (<10 rows: one for each recording that a person made)
+            Button { model.play(recording) } label: {
+                Label(isPlaying ? "Stop" : "Play", systemImage: isPlaying ? "stop.fill" : "play.fill").frame(minWidth: 64)
+            }
+            .buttonStyle(.kit(.tinted, hue: .play))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: recording.person).fontWeight(.medium).lineLimit(1)
+                Text(verbatim: details).font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        Text(verbatim: recording.text.isEmpty ? "Nobody knows what is said in it." : recording.text)
+            .font(.callout)
+            .foregroundStyle(recording.text.isEmpty ? .secondary : .primary)
+            .lineLimit(3)
+            .textSelection(.enabled)
+        HStack {
+            if recording.staysOnThisMac { Text("Learned on this Mac only.").font(.callout).foregroundStyle(.secondary) }
+            Spacer()
+            Button("Remove…", action: remove).buttonStyle(.kit(.tinted, hue: .danger)).fixedSize().disabled(model.isBusy)
+            Button("Learn a voice from it") { model.learn(from: recording) }.buttonStyle(.kit(.soft)).fixedSize().disabled(model.isMaking)
+        }
+    }
+
+    private var isPlaying: Bool { model.player.playing == recording.id }
+
+    private var details: String {
+        let parts = [Self.day(recording.recordedAt), RecordingClock.text(recording.seconds), recording.from, recording.language]
+        return parts.joined(separator: " · ")
+    }
+
+    private static func day(_ written: String) -> String {
+        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        guard let date = try? format.parse(written) else { return written }
+        return date.formatted(date: .abbreviated, time: .shortened)
+    }
+}
+
+/// Minutes and seconds, as "2:05".
+enum RecordingClock {
+    static func text(_ seconds: Double) -> String { String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60) }
+}

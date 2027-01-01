@@ -25,6 +25,7 @@ struct VoicesView: View {
         } else if let state = model.state {
             switch model.place {
             case .voice: if let voice = model.voice { VoicePage(model: model, state: state, voice: voice).id(voice.id) }
+            case .recordings: RecordingsPage(model: model, state: state)
             case .settings: ModelsPage(model: model, state: state)
             case .new, nil: NewVoicePage(model: model, state: state)
             }
@@ -60,6 +61,7 @@ private struct VoicesSidebar: View {
                     if model.learning != nil { PulsingDots(color: .secondary).accessibilityLabel("A voice is being made") }
                 }
                 .tag(VoicesModel.Place.new)
+                Label("Recordings", systemImage: "waveform").tag(VoicesModel.Place.recordings)
                 HStack {
                     Label("Models and services", systemImage: "gearshape")
                     Spacer(minLength: 0)
@@ -132,7 +134,7 @@ private struct VoicePage: View {
         .confirmationDialog("Forget \(voice.name)?", isPresented: $asksToForget) {
             Button("Forget it", role: .destructive) { Task { await model.forget(voice) } }
         } message: {
-            Text(verbatim: "\(voice.heldAt.map { "It is deleted at \($0) too, and that cannot be undone." } ?? "It goes to the trash, so it can be undone for a while.") Each profile that speaks with it gets its earlier voice back. Sounds that were made with it stay.")
+            Text(verbatim: "\(voice.heldAt.map { "It is deleted at \($0) too, and that cannot be undone." } ?? "It goes to the trash, so it can be undone for a while.") Each profile that speaks with it gets its earlier voice back. Sounds that were made with it stay. Its recording stays under Recordings, where you can remove it.")
         }
     }
 

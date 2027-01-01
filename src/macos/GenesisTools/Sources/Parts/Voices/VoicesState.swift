@@ -127,7 +127,47 @@ struct VoicesState: Decodable, Equatable {
         let share: Double?
     }
 
+    /// A recording of the library of spoken recordings.
+    struct Recording: Decodable, Equatable, Identifiable {
+        let id: String
+        let person: String
+        let owner: Bool
+        let language: String
+        let languageCode: Language
+        let recordedAt: String
+        let savedAt: String
+        let seconds: Double
+        let from: String
+        /// It holds lines of work meetings, so no service can learn from it.
+        let staysOnThisMac: Bool
+        /// Empty: nobody knows what is said in it.
+        let text: String
+        let path: String
+        let voices: [String]
+    }
+
+    /// The people with a voice sample in meetings. Only the owner's voice can be taken.
+    struct MeetingPeople: Decodable, Equatable {
+        struct Person: Decodable, Equatable, Identifiable {
+            let name: String
+            let samples: Int
+            let seconds: Double
+            let owner: Bool
+            /// Why this voice cannot be taken. Nil: it is yours.
+            let closed: String?
+
+            var id: String { name }
+        }
+
+        let people: [Person]
+        let problem: String?
+        var own: Person? { people.first(where: \.owner) }
+    }
+
     var voices: [Voice]
+    var recordings: [Recording]
+    /// Nil until somebody asks: reading them takes time.
+    var meetings: MeetingPeople?
     var ways: [WayRow]
     var models: [Model]
     var services: [Service]
@@ -184,6 +224,13 @@ struct LearnedVoices: Decodable, Equatable {
 
     let voices: [Made]
     let failed: [Failed]
+}
+
+/// What was taken out of the meetings.
+struct CollectedRecording: Decodable, Equatable {
+    let id: String
+    let pieces: Int
+    let seconds: Double
 }
 
 struct VoiceSample: Decodable, Equatable {
