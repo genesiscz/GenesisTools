@@ -701,6 +701,43 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertNil(model.sheet)
     }
 
+    /// A video that is closed under the sheet gets its service and its shot back, and the one that opens is not touched.
+    func testAVideoThatClosesUnderThePriceSheetGetsItsServiceOfBeforeBack() async throws {
+        let (model, backend) = try await openStudio { self.services($0) }
+        let before = see(backend, 0)
+        backend.made = bill(0.04)
+        model.orderPicture("s1")
+        guard case .make(let order) = model.sheet else { return XCTFail("the sheet is up") }
+        try await until("the services") { order.picture != nil }
+        order.words = "a cloud over a town"
+        model.askPrice(of: order)
+        try await until("the price") { if case .priced = order.state { true } else { false } }
+        await model.settled()
+        XCTAssertTrue(model.owesTakeBack)
+        model.open("another")
+        let makers = { backend.names("studio.set").compactMap { ($0["change"] as? [String: Any])?["makers"] as? [String: Any] } }
+        try await until("the service of before") { makers().last?["picture"] is NSNull }
+        XCTAssertEqual(see(backend, 0)["from"] as? String, before["from"] as? String)
+        XCTAssertEqual(Set(backend.names("studio.set").compactMap { $0["videoId"] as? String }), ["venuse"])
+        XCTAssertNil(model.sheet)
+    }
+
+    func testFindOneOpensOnTheShotThatHasNoPhoto() async throws {
+        let (model, _) = try await openStudio { backend in
+            var scenes = backend.scenes
+            scenes[0]["shots"] = [
+                ["id": "a", "fromWord": 0, "see": ["from": "drawing"]],
+                ["id": "b", "fromWord": 2, "see": ["from": "found", "picture": "nothing-here", "move": "in"]],
+            ] as [[String: Any]]
+            backend.scenes = scenes
+        }
+        let row = try XCTUnwrap(model.rows.first)
+        XCTAssertTrue(row.lacksPhoto)
+        model.findPicture(row.id)
+        guard case .find(let finder) = model.sheet else { return XCTFail("the search is up") }
+        XCTAssertEqual(finder.shot, "b")
+    }
+
     func testAPriceThatComesForOldWordsIsNotOffered() async throws {
         let (model, backend) = try await openStudio { self.services($0) }
         backend.made = bill(0.04)

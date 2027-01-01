@@ -195,7 +195,8 @@ final class CompilationModel {
         }
         let rows = list.value?.compilations ?? []
         if !rows.contains(where: { $0.id == chosenVideo }) { chosenVideo = (rows.first { $0.state == .ready } ?? rows.first)?.id }
-        looks = looks.filter { id, _ in rows.contains { $0.id == id } }
+        // A plan that says another thing than its row is old, and In work goes by the plan.
+        looks = looks.filter { id, look in rows.contains { $0.id == id && ($0.made == nil || $0.made == look.made) } }
         for id in Set([inWork?.id, chosenVideo].compactMap { $0 }) { await look(at: id) }
     }
 

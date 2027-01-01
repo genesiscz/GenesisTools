@@ -5,6 +5,12 @@ import XCTest
 /// What a person decides in the Clips window, its keys, its timeline and its preview.
 @MainActor
 final class ClipsWindowTests: ClipsWindowCase {
+    /// Only a second that the service calls cut out loses its picture for good; any other failure can be tried again.
+    func testOnlyACutOutSecondHasNoPictureForGood() {
+        XCTAssertTrue(ClipsFailure(sentence: "This stands in a part that was cut out of the clip, so nothing of it can be seen.").saysCutOut)
+        XCTAssertFalse(ClipsFailure(sentence: "Clips did not answer. Try it again.").saysCutOut)
+    }
+
     // MARK: Decisions
 
     func testAcceptAndUndoAProposal() async throws {

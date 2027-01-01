@@ -51,7 +51,10 @@ extension StudioModel {
         choose(id)
         draft = nil
         HubMainBusy.measure("clips.studio.findSheet")
-        sheet = .find(PictureFinder(backend: backend, video: openId ?? "", scene: scene))
+        let finder = PictureFinder(backend: backend, video: openId ?? "", scene: scene)
+        // The shot that has no photo, so that a shot with a photo keeps it.
+        if let lacking = rows.first(where: { $0.id == id })?.lackingShot { finder.shot = lacking }
+        sheet = .find(finder)
     }
 
     /// The picture is taken into the video, with its page and its licence, and shows in that shot. One Undo takes it out of
