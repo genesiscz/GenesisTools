@@ -523,6 +523,32 @@ final class VoicesWindowTests: XCTestCase {
         XCTAssertEqual(client.calls, [load, "stop", load, load, "choose full-sound false", "remove full-sound"])
     }
 
+    /// A message at the foot of a page once made the content of the window as tall as the page. The list at the left was out of
+    /// sight then, and so was the message.
+    func testAMessageUnderALongPageLeavesTheWindowAsItIs() async throws {
+        func lists(in view: NSView) -> [NSScrollView] { view.subviews.flatMap { [$0 as? NSScrollView].compactMap { $0 } + lists(in: $0) } }
+        for place in [VoicesModel.Place.settings, .new] {
+            let (model, client, _) = try await opened()
+            let window = VoicesWindow.makeWindow(model: model, size: VoicesRequest([]).size)
+            window.orderInForSnapshot()
+            defer { window.orderOut(nil) }
+            model.go(place)
+            let content = try XCTUnwrap(window.contentView)
+            try await until("the list and the page") { lists(in: content).count >= 2 }
+            if place == .settings {
+                client.refusal = .init(message: "It is 2.2 GB, and only 1.0 GB are free on this disk.")
+                let owner = try XCTUnwrap(model.state?.models.first), part = try XCTUnwrap(owner.parts.first { $0.missing != nil })
+                await model.load(part, of: owner)
+                XCTAssertNotNil(model.voiceNote?.failure)
+            } else {
+                model.pretend(.failed)
+                XCTAssertNotNil(model.newNote?.failure)
+            }
+            try await Task.sleep(for: .milliseconds(600))
+            for list in lists(in: content) { XCTAssertLessThanOrEqual(list.frame.height, content.bounds.height, "\(place)") }
+        }
+    }
+
     func testAnAnswerFromBeforeALoadKeepsItsStopButton() async throws {
         let (model, client, _) = try await opened()
         let owner = try XCTUnwrap(model.state?.models.first)
