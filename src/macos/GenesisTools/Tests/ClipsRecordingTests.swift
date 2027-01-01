@@ -140,6 +140,32 @@ final class ClipsRecordingTests: ClipsWindowCase {
         try await draw(shell, as: "list")
     }
 
+    static let slur: [String: Any] = ["level": "red", "say": "A word in the song.", "marks": [["atSec": 612, "masked": "n…", "where": "song"]]]
+    static let unchecked: [String: Any] = ["level": "unknown", "say": "Nobody checked the words of this song.", "marks": [Any]()]
+
+    func testADangerousMomentCarriesItsMarkAndAnUncheckedSongIsNotRed() async throws {
+        var red = Self.candidate("m-1", nil, state: "new"), grey = Self.candidate("m-2", nil, state: "new")
+        red["danger"] = Self.slur
+        grey["danger"] = Self.unchecked
+        let (shell, recording, _) = try await openRecording([], [Self.spike(1, 600, score: 9), Self.spike(2, 4000, score: 5)], at: 600, more: ["recording.candidates": ["candidates": [red, grey]]])
+        XCTAssertEqual(recording.chosen?.danger?.isRed, true)
+        XCTAssertEqual(recording.activity.value?.spikes.last?.danger?.isRed, false)
+        XCTAssertEqual(DangerLine.words(try XCTUnwrap(recording.chosen?.danger?.marks.first), more: 1), "Says \"n…\" in the song, and 1 more place")
+        try await draw(shell, as: "danger-moment")
+        recording.choose(try XCTUnwrap(recording.activity.value?.spikes.last), plays: false)
+        try await draw(shell, as: "danger-unchecked")
+    }
+
+    func testAWayOutFromTheStageRunsWhenTheClipIsRead() async throws {
+        var card = ClipsShellTests.card("wrong-message", at: 610)
+        card["danger"] = Self.slur
+        let (shell, _, backend) = try await openRecording([card], [])
+        XCTAssertEqual(shell.card("wrong-message")?.danger?.isRed, true)
+        try await draw(shell, as: "danger-clip")
+        shell.wayOut(.hideWord, of: "wrong-message", at: 12)
+        try await until("the hidden word") { backend.calls.contains(ClipsAPI.TurnWords.name) }
+    }
+
     func testTheDigitsAreReadByTheirPlace() {
         XCTAssertEqual([18, 19, 20, 21, 23].map { ClipsLevelName.of(keyCode: $0) }, [.top, .good, .mid, .low, nil])
     }

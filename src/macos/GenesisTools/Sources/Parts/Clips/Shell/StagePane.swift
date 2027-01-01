@@ -31,6 +31,11 @@ struct StagePane<Keys: View, Over: View>: View {
                             if let lost = card.lost, card.gone == nil, ![.planned, .out].contains(shell.stage(of: card)) { LostNotice(shell: shell, card: card, lost: lost) }
                         }
                         .overlay { over.clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous)) }
+                        .overlay(alignment: .top) {
+                            if let danger = card.danger {
+                                DangerLine(danger: danger, play: { shell.player.seek($0); shell.player.play() }, take: { shell.wayOut($0, of: card.id, at: $1) }).padding(10)
+                            }
+                        }
                         .frame(width: clip.width, height: clip.height)
                         .offset(x: edge, y: 54)
                         .id(card.id)

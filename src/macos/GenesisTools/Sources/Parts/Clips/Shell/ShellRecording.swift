@@ -126,6 +126,12 @@ extension ShellModel {
         recording.byHand(part)
     }
 
+    /// A way out on the stage or beside the post: the clip opens, and the tool runs as soon as the clip is read.
+    func wayOut(_ way: DangerWay, of id: String, at second: Double) {
+        if inner != .clip(id) { open(clip: id) }
+        if work.clip.value?.clip.id == id { work.takeWayOut(way, at: second) } else { work.waitingWay = (id, way, second) }
+    }
+
     func walk(_ by: Int) {
         let rows = walked
         guard !rows.isEmpty else { return }

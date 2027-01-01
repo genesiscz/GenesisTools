@@ -23,6 +23,10 @@ struct MomentStage: View {
                 }
                 head.frame(width: clip.width, height: 34).offset(x: edge, y: 12)
                 StreamPicture(model: model, size: movie).offset(x: (place.size.width - movie.width) / 2, y: 54)
+                if let danger = model.chosen?.danger {
+                    DangerLine(danger: danger, play: { model.player.seek($0); model.player.play() })
+                        .frame(width: movie.width - 16).offset(x: (place.size.width - movie.width) / 2 + 8, y: 62)
+                }
                 if levels > 0, let moment = model.chosen {
                     LevelKeys(shell: shell, level: moment.level).frame(width: clip.width, height: LevelKeys.height).offset(x: edge, y: 54 + movie.height + 6)
                 }

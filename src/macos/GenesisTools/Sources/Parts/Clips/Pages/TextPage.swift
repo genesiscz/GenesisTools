@@ -23,6 +23,10 @@ struct TextPage: View {
                 HStack(alignment: .top, spacing: 32) {
                     ScrollView(.vertical) { TextColumn(shell: shell, post: post).padding(3).padding(.bottom, 26) }.scrollIndicators(.never).padding(-3).frame(width: left)
                     VStack(spacing: 0) {
+                        // Before a post it stands first.
+                        if let danger = card.danger {
+                            DangerLine(danger: danger, play: { shell.player.seek($0); shell.player.play() }, take: { shell.wayOut($0, of: card.id, at: $1) }).padding(.bottom, 10)
+                        }
                         ScrollView(.vertical) { SiteColumn(post: post, program: shell.program(of: card.id)).padding(.bottom, 16) }.scrollIndicators(.never)
                         SendBar(shell: shell, post: post, width: room - left)
                     }

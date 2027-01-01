@@ -24,6 +24,10 @@ struct CheckPage: View {
                 }
             }
         } chosen: {
+            // What can get the channel punished stands first, before every warning and rule.
+            if let danger = model.clip.value?.danger {
+                DangerLine(danger: danger, play: { model.show($0) }, take: { model.takeWayOut($0, at: $1) })
+            }
             ForEach(model.warned) { warning in
                 ToolSection(model.title(ofEffect: warning.effect)) {
                     Text(verbatim: warning.reason).font(ClipsFont.read(13)).lineSpacing(1.5).foregroundStyle(skin(.second)).fixedSize(horizontal: false, vertical: true)
