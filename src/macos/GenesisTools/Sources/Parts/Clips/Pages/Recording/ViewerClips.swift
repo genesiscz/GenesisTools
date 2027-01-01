@@ -19,7 +19,7 @@ struct ViewerClipsKeys: View {
                     .popover(isPresented: $showsList) { list(clips) }
             }
             if let page = spike.link.flatMap(URL.init) {
-                Button("Open at \(Self.site(activity.vod.site))") { NSWorkspace.shared.open(page) }.buttonStyle(.clipsKey())
+                Button("Open at \(Self.site(activity.vod.site))") { ClipsPage.open(page) }.buttonStyle(.clipsKey())
                     .instantTooltip("The recording at \(ClipsTime.clock(spike.fromSec)), in the browser")
             }
         }
@@ -63,7 +63,7 @@ private struct ViewerClipRow: View {
             Text(verbatim: says).font(ClipsFont.read(12)).monospacedDigit().foregroundStyle(skin(.second)).lineLimit(1).layoutPriority(1)
             Spacer(minLength: 4)
             IconButton(systemName: "arrow.up.right", tooltip: "Open this clip at its site", size: 12, tint: skin(.second)) {
-                if let url = URL(string: clip.url) { NSWorkspace.shared.open(url) }
+                ClipsPage.open(URL(string: clip.url))
             }
             IconButton(systemName: "arrow.right.to.line", tooltip: "Go to \(ClipsTime.clock(clip.atSec)) in the recording", size: 12, tint: skin(.second)) {
                 shell.go(toSecond: clip.atSec)

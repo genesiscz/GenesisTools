@@ -218,7 +218,7 @@ final class PostingModel {
         }
         if act.needsLook { return openText(card.clipId, act == .now || act == .retry ? nil : card.date) }
         if act == .open {
-            for address in card.rows.compactMap({ $0.url ?? $0.look }).compactMap(URL.init) { NSWorkspace.shared.open(address) }
+            for address in card.rows.compactMap({ $0.url ?? $0.look }).compactMap(URL.init) { ClipsPage.open(address) }
             return
         }
         Task {

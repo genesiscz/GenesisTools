@@ -1,5 +1,6 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { all, any, type Moment, reaction, type Scene, signal } from "../conditions";
 import { steadyMatte } from "../matte";
 import { defineParams, type ValuesOf } from "../params";
@@ -59,7 +60,7 @@ export class DepthMove extends ClipEffect<typeof PARAMS> {
                 },
                 personLayer(from, to, { name: "Depth move", look: "depth", ...place }),
             ],
-            does: `Stop the picture at ${from.toFixed(1)} s for ${own.hold} s while the camera moves towards the person and the room stays behind`,
+            does: `Stop the picture at ${clockAt(from)} for ${own.hold} s while the camera moves towards the person and the room stays behind`,
             fromSec: from,
             toSec: from + 0.4,
             quality: 0.85 + 0.15 * steady.score,

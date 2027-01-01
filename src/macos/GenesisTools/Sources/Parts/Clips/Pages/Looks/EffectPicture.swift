@@ -24,8 +24,11 @@ struct EffectPicture: View {
         "beat-cut": (.plain, .wave), "perfect-loop": (.game, .symbol("repeat")), "remix": (.plain, .wave), "private-blur": (.game, .blur), "two-sides": (.clip, .split), "call-split": (.head, .split), "everyone-reacts": (.head, .thirds),
         "music-warning": (.plain, .symbol("music.note")), "safe-zones": (.game, .symbol("iphone")), "do-not-clip": (.head, .symbol("hand.raised.fill")), "cut-warning": (.game, .symbol("scissors")),
         "own-captions": (.game, .symbol("captions.bubble.fill")), "sponsor-warning": (.plain, .symbol("tag.fill")), "casino-warning": (.plain, .symbol("suit.spade.fill")), "mail-warning": (.plain, .symbol("envelope.fill")),
-        "other-faces": (.plain, .symbol("person.3.fill")),
+        "other-faces": (.plain, .symbol("person.3.fill")), "good-part": (.clip, .symbol("scissors")),
     ]
+
+    /// The sign of an effect that has one of its own. The others have the sign of their kind.
+    static func sign(of effect: String) -> String? { if case .symbol(let name)? = table[effect]?.1 { name } else { nil } }
 
     let effect: ClipsEffect
     let card: ClipCard?

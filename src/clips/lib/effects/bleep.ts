@@ -5,6 +5,7 @@ import { PICTURE_WAYS, pictureWay } from "../audience/picture-ways";
 import { saidAt, saidRudely } from "../audience/said-rudely";
 import { FIRST_SOUND, SOUND_WAYS, soundWay } from "../audience/sound-ways";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import type { FactsFile } from "../facts";
 import { defineParams, type ParamOption, type ValuesOf } from "../params";
@@ -178,7 +179,7 @@ export class Bleep extends ClipEffect<typeof PARAMS> {
         const what = place.text ? `"${place.text}"` : place.censored ? "a rude word" : "what is heard";
         return {
             ops,
-            reason: `Hides ${what} at ${place.word.fromSec.toFixed(1)} s with ${sound.what}${drawn && picture.what ? ` and ${picture.what}` : ""}.`,
+            reason: `Hides ${what} at ${clockAt(place.word.fromSec)} with ${sound.what}${drawn && picture.what ? ` and ${picture.what}` : ""}.`,
             does: "",
             note: noteOf(place, own, picture.what !== null && !drawn),
             fromSec: place.fromSec,

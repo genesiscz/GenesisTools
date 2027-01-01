@@ -3,6 +3,7 @@ import { focusAt } from "@genesiscz/utils/recording-editor/focus-track";
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { planCamera } from "../camera-path";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import type { Box, FactsFile } from "../facts";
 import { factsOf } from "../facts";
@@ -235,7 +236,7 @@ const pointed = defineFact<Tracked>({
             // A person asked for it with a click, so nothing that the director found goes before it.
             score: 1,
             sure: 1,
-            say: `you pointed at it at ${tracked.fromSec.toFixed(1)} s and it was followed for ${(tracked.toSec - tracked.fromSec).toFixed(1)} s (certainty ${Math.round(tracked.score * 100)}%)`,
+            say: `you pointed at it at ${clockAt(tracked.fromSec)} and it was followed for ${(tracked.toSec - tracked.fromSec).toFixed(1)} s (certainty ${Math.round(tracked.score * 100)}%)`,
             data: tracked,
         })),
 });

@@ -91,7 +91,7 @@ struct WorkPanel: View {
                     WorkRow(shell: shell, clip: row.job.target.clipId, kind: row.job.kind, title: title(row), words: Self.words(row.job.state == .failed ? PlainWords.failed(row.job).sentence : row.detail, row.by.says)) {
                         if row.job.state == .failed, let detail = PlainWords.failed(row.job).detail { DetailKey(text: detail) }
                         if let path = row.job.result?.path, row.job.state == .done { Button("Show") { PathOpener.reveal(path) }.buttonStyle(.clipsKey()).instantTooltip("Show the file in Finder") }
-                        if row.job.state == .done, let address = address(row.job) { Button("Look") { NSWorkspace.shared.open(address) }.buttonStyle(.clipsKey()).instantTooltip("Open it on the site") }
+                        if row.job.state == .done, let address = address(row.job) { Button("Look") { ClipsPage.open(address) }.buttonStyle(.clipsKey()).instantTooltip("Open it on the site") }
                         if row.job.state == .failed || row.job.state == .cancelled { Button("Again") { model.again(row.job) }.buttonStyle(.clipsKey()).disabled(!model.can(ClipsAPI.JobAgain.name)) }
                     }
                 }

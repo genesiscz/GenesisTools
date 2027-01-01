@@ -105,7 +105,7 @@ struct EffectsPage: View {
             } else if let reason = words(tile) {
                 Text(verbatim: WhenSection.sentence(reason)).font(ClipsFont.read(10.5)).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center).padding(6).minimumScaleFactor(0.8)
             } else if stills.missing.contains(tile.id) || stills.reasons[tile.id] != nil {
-                Image(systemName: tint.symbol).font(.system(size: 22, weight: .semibold)).foregroundStyle(ToolNames[.effects].color)
+                Image(systemName: EffectPicture.sign(of: tile.effect) ?? tint.symbol).font(.system(size: 22, weight: .semibold)).foregroundStyle(ToolNames[.effects].color)
             } else {
                 ProgressView().controlSize(.small).environment(\.colorScheme, .dark)
             }

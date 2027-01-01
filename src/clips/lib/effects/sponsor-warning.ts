@@ -1,3 +1,4 @@
+import { clockAt } from "../clock-text";
 import { middleOf } from "../crop";
 import { factsOf } from "../facts";
 import { gameEnds, gameSignalsIn } from "../games/said";
@@ -62,7 +63,7 @@ export const sponsorWarning = new HeardWarning({
                 : "";
         const words =
             named.length > 0
-                ? `Sponsor words: ${mentions(named)}, first "${named[0].text}" ${named[0].where} at ${named[0].atSec.toFixed(1)} s. Somebody can only be talking about sponsors, so listen to it.`
+                ? `Sponsor words: ${mentions(named)}, first "${named[0].text}" ${named[0].where} at ${clockAt(named[0].atSec)}. Somebody can only be talking about sponsors, so listen to it.`
                 : "";
         return `${shown}${words}`.trim() + noted(context, /sponsor|sponzor|discount code/i);
     },

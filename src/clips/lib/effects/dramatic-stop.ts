@@ -1,4 +1,5 @@
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { all, defineFact, type Moment, rule, type Scene } from "../conditions";
 import type { FactOf, FactsFile } from "../facts";
 import { factsOf } from "../facts";
@@ -170,7 +171,7 @@ export class DramaticStop extends ClipEffect<typeof PARAMS> {
                       ]
                     : []),
             ],
-            does: `Stop ${context.music ? `the music ${context.music.name}` : "all sound"} at ${silence.from.toFixed(1)} s`,
+            does: `Stop ${context.music ? `the music ${context.music.name}` : "all sound"} at ${clockAt(silence.from)}`,
             note: context.music
                 ? `The music comes back ${own.stay ? "after" : "with"} these words.`
                 : "The words themselves stay as they are.",

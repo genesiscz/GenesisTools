@@ -1,5 +1,6 @@
 import { type ChatLineFact, liveLines } from "../chat-lines";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import { defineParams, type ValuesOf } from "../params";
 import { foldChat } from "../words";
@@ -229,7 +230,7 @@ export class VoteBar extends ClipEffect<typeof PARAMS> {
             ? series
             : {
                   ops: series.ops,
-                  does: `A bar with the votes of the chat from ${during.fromSec.toFixed(1)} s`,
+                  does: `A bar with the votes of the chat from ${clockAt(during.fromSec)}`,
                   ...during,
                   values: { ...series.values, left: pair[0], right: pair[1], when: during },
               };

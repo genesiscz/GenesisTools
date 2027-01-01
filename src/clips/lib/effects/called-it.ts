@@ -1,5 +1,6 @@
 import { writtenAt } from "../chat-lines";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import type { FactsFile } from "../facts";
 import { factsOf } from "../facts";
@@ -191,8 +192,8 @@ export class CalledIt extends ClipEffect<typeof PARAMS> {
             ops: made.map((item) => item.op),
             does: "",
             reason: quoted
-                ? `"${text}" was written ${Math.round(quoted.leadSec)} s before the moment at ${moment.peakSec.toFixed(1)} s. Check that it means this moment.`
-                : `Show "${text}" at ${moment.peakSec.toFixed(1)} s.`,
+                ? `"${text}" was written ${Math.round(quoted.leadSec)} s before the moment at ${clockAt(moment.peakSec)}. Check that it means this moment.`
+                : `Show "${text}" at ${clockAt(moment.peakSec)}.`,
             fromSec: own["at-start"] ? 0.2 : moment.peakSec,
             toSec: Math.min(facts.durationSec, moment.peakSec + own.stay),
             values: { ...made.at(-1)?.values, text, message: message?.id ?? null },

@@ -50,7 +50,7 @@ struct SharedDesk: View {
     var body: some View {
         let _ = RenderProbe.hit("clips.sharedDesk")
         VStack(alignment: .leading, spacing: 14) {
-            if let list { list }
+            if let list { list.padding(.horizontal, 3) }
             StreamPart(model: model).padding(.horizontal, list == nil ? 0 : 3)
         }
         .padding(.bottom, 8)

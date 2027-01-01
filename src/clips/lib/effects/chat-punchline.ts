@@ -1,5 +1,6 @@
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { shapeOf } from "../clip-shape";
+import { clockAt } from "../clock-text";
 import { CHAT_DELAY_SEC, defineFact, type Moment, near, type Scene, signal } from "../conditions";
 import { signalSource } from "../conditions/signal-adapters";
 import type { FactOf } from "../facts";
@@ -261,7 +262,7 @@ export class ChatPunchline extends ClipEffect<typeof PARAMS> {
 
         return {
             ops: [written.op],
-            does: `Show the chat message "${words}" at ${during.fromSec.toFixed(1)} s`,
+            does: `Show the chat message "${words}" at ${clockAt(during.fromSec)}`,
             ...during,
             values: { ...written.values, text: words, message: message?.id ?? null, when: during },
             options: { message: messages.slice(0, MOST_CHOICES).map((item) => ({ id: item.id, title: item.text })) },

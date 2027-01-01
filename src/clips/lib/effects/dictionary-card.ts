@@ -1,5 +1,6 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import {
     all,
     type Condition,
@@ -85,7 +86,7 @@ export class DictionaryCard extends ClipEffect<typeof TEXT> {
             ? written
             : {
                   ops: [written.op],
-                  does: `Show a dictionary card at ${during.fromSec.toFixed(1)} s`,
+                  does: `Show a dictionary card at ${clockAt(during.fromSec)}`,
                   note: own.text ? undefined : "A model wrote the meaning, so read it before you accept.",
                   ...during,
                   values: { ...written.values, text, when: during },

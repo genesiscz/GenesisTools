@@ -1,6 +1,7 @@
 import type { ChatLine } from "../chat-messages";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { shapeOf } from "../clip-shape";
+import { clockAt } from "../clock-text";
 import { CHAT_DELAY_SEC, defineFact, type Moment, near, type Scene, signal } from "../conditions";
 import type { FactOf } from "../facts";
 import { factsOf } from "../facts";
@@ -302,7 +303,7 @@ export class ChatStorm extends ClipEffect<typeof PARAMS> {
         const from = Number(ops[0].from);
         return {
             ops,
-            does: `Show ${messages} chat messages from ${from.toFixed(1)} s, each when it was written and the same words once`,
+            does: `Show ${messages} chat messages from ${clockAt(from)}, each when it was written and the same words once`,
             fromSec: from,
             toSec: Math.min(facts.durationSec, Math.max(...ops.map((op) => Number(op.to)))),
             quality: Math.min(1, 0.8 + messages / 60),
