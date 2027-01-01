@@ -1,6 +1,6 @@
 ---
 status: Accepted
-date: 2027-01-01 09:21
+date: 2027-01-01 10:56
 ---
 
 # The wake word is heard on this Mac only, behind a sound gate, and is off
@@ -9,15 +9,34 @@ A wake word means a microphone that stays open in a room. The dictation key open
 
 ## Decision
 
-1. **On this Mac only.** The listener's request always requires on-device recognition. A language without an on-device
-   model cannot be picked. A turn that the user set to Apple's server gets none of the sound the wake word heard.
+1. **The phrase is heard on this Mac only.** The listener's request always requires on-device recognition. A language
+   without an on-device model cannot be picked. The words after the phrase go the way of the dictation setting: when
+   that is Apple's server, the turn gets neither the sound the listener held nor the pre-roll of the dictation key.
 2. **A sound gate stands before the recognizer.** Loudness alone decides whether recognition runs, so silence costs no
-   recognition. A ring of a few seconds is the only sound held. Nothing is written to disk, to a log or to another
-   process.
-3. **Off by default**, and it closes the microphone while another app uses it, while the screen is locked or asleep,
-   while a dictation turn runs, and on battery unless the user says otherwise.
-4. **It does what the dictation key does**, through the same function, in the process that owns that key. It adds no way
+   recognition. A ring of a few seconds is the only sound held.
+3. **No word from before the phrase leaves the listener.** The turn gets the held sound from the end of the phrase.
+   The on-device recognizer gives the words' times only with its last result (a partial one carries zeros), so on a hit
+   the listener ends the audio of the recognition and waits for that result, at most 1 s, while the ring goes on.
+   Without a usable time the turn gets the sound from the moment of the hit on: a word of the same breath can be lost,
+   and none can leak. As a second safety the turn's text is cut at the phrase, near spellings of its last word
+   included, before it reaches the pill, the history or the state that the owner shares with other processes. The
+   turn's recognizer gets the phrase as a contextual string.
+4. **What is written.** The listener writes no sound and no word to disk, to a log or to another process. Its status
+   (off, resting and why, listening, heard) goes to `state.json` and the log. A turn it started is an ordinary
+   dictation turn from there: its text, without the phrase, is shown, shared through `state.json` while it runs, and
+   kept in the dictation history.
+5. **Off by default.** It rests with the microphone closed while another process records (also another face of
+   GenesisTools: `--mic`, a meeting, the recorder), while Voice Notes records, while the screen is locked or shows the
+   screen saver, while the Mac or its screens sleep, while a dictation turn runs, and on battery unless the user says
+   otherwise. When recognition or the microphone does not start, or macOS changes the audio engine, it rests, says why,
+   and tries again with a pause that doubles up to 60 s.
+6. **It does not rest while the Mac speaks.** There is no cheap sign of it: `tools say` keeps a log of its calls, not a
+   live state (a speaker that dies leaves its row "started"), and the app itself synthesizes no speech. A spoken
+   phrase can therefore start a turn.
+7. **It does what the dictation key does**, through the same function, in the process that owns that key. It adds no way
    to send anything. With no key to let go, silence ends the turn.
+8. **A recorded file can be run through it**: `GenesisTools --wake-file <file>` prints numbers only, never the words,
+   and refuses without the Speech Recognition grant instead of asking.
 
 ## Considered and rejected
 

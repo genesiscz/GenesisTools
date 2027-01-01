@@ -678,11 +678,20 @@ Clicky plays a short keyboard sound for each key press, from seven built-in synt
 
 The Sound page has a "Wake word" switch, off by default. While it is on, the process that owns dictation keeps the
 microphone open and listens for the phrase ("hey genesis" by default), then starts the turn the dictation key starts.
-Silence ends that turn. Recognition runs on this Mac only, a sound gate keeps it idle in silence, and only a ring of a
-few seconds is held. It closes the microphone while another app uses it, while the screen is locked or asleep, during a
-dictation turn, and on battery (a setting). It needs the Microphone and Speech Recognition grants, and dictation must be
-running (the widget or its settings window). The code is in `Flow/Wake/`; `tools jev wake` is a different gate, for
-`tools jev listen`.
+Silence ends that turn. The phrase is recognized on this Mac only, a sound gate keeps recognition idle in silence, and
+only a ring of a few seconds is held. The turn gets the held sound from the end of the phrase on, never from before it,
+and follows the dictation setting from there (with Apple's server it gets no held sound at all). The listener logs no
+word; its state goes to `state.json`, and the turn's own text goes where dictation's goes.
+
+It closes the microphone while another process records (also `--mic`, a meeting recording or the recorder), while Voice
+Notes records, while the screen is locked or shows the screen saver, while the Mac sleeps, during a dictation turn, and
+on battery (a setting). When recognition or the microphone does not start, it says why and tries again with a growing
+pause. It does not rest while the Mac speaks. It needs the Microphone and Speech Recognition grants, and dictation must
+be running (the widget or its settings window).
+
+The code is in `Flow/Wake/`. `GenesisTools --wake-file <audio file> [--phrase <words>] [--language <id>]` runs a
+recorded file through it and prints numbers only (`Flow/WakeFileProbe.swift`); it never asks for a grant.
+`tools jev wake` is a different gate, for `tools jev listen`.
 
 #### `ClickyModel`
 

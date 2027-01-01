@@ -63,9 +63,9 @@ extension FlowSession {
 
     func beginWakeTurn(audio: [AVAudioPCMBuffer], phrase: String) {
         guard phase == .idle || phase == .error else { return }
-        // A turn that may go to Apple's server gets none of what the wake word heard: it starts and listens.
-        let handsOver = !config.forceServerRecognition
-        wakeHandoff = handsOver ? audio : nil
+        // A turn that may go to Apple's server gets none of what the wake word heard: it starts and listens. Empty, not
+        // nil: the pre-roll holds sound from before the phrase.
+        wakeHandoff = config.forceServerRecognition ? [] : audio
         wakePhrase = phrase
         // The door of the dictation key.
         beginTurn()
@@ -89,7 +89,6 @@ extension FlowSession {
         wakeEnd?.cancel()
         let turn = turnNumber
         let silence = Double(wakeListener?.settings.silenceSeconds ?? WakeSettings().silenceSeconds)
-        let phrase = wakePhrase ?? ""
         wakeEnd = Task { @MainActor [weak self] in
             let started = Date()
             var changed = started
@@ -97,7 +96,7 @@ extension FlowSession {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard !Task.isCancelled, let self, self.turnNumber == turn, self.phase == .listening else { return }
-                let words = WakePhrase.strip(phrase, from: self.recognizer.partialText)
+                let words = self.recognizer.partialText
                 let now = Date()
                 if words != last {
                     last = words

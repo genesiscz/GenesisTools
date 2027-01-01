@@ -60,7 +60,7 @@ func registerLinkedParts() {
     AppParts.register(part: "hub", faces: ["--hub": runHub, "--review": runReview])
     #endif
     #if GENESIS_PART_WIDGET
-    AppParts.register(part: "widget", faces: ["--widget": runAgentWidget])
+    AppParts.register(part: "widget", faces: ["--widget": runAgentWidget, "--wake-file": runWakeFile])
     #endif
     #if GENESIS_PART_CLICKY
     AppParts.register(part: "clicky", faces: [:])

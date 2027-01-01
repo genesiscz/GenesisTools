@@ -169,6 +169,11 @@ public final class CompanionSpeechRecognizer: ObservableObject {
     /// empty although audio arrived.
     public var retryOnEmpty = true
 
+    /// Words the recognizer should expect in this hold.
+    var contextualStrings: [String] = []
+    /// Applied to all published text, so what it removes never reaches a view or another process.
+    var textFilter: ((String) -> String)?
+
     /// false = capture-only holds: the audio path, tail and hold report run,
     /// no recognition task starts. Tests use it where the runner has no Speech
     /// Recognition grant (starting a task there aborts the process).
@@ -410,7 +415,8 @@ public final class CompanionSpeechRecognizer: ObservableObject {
             let clip = CompanionHoldCapture.joined(capture.retainedBuffers(), padMs: 400)
             if let clip {
                 text = await Self.transcribe(
-                    buffer: clip, recognizer: recognizer, onDevice: onDevice, timeoutSeconds: 8)
+                    buffer: clip, recognizer: recognizer, onDevice: onDevice, timeoutSeconds: 8,
+                    contextualStrings: contextualStrings)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
             }
             guard hold == holdId else { return "" }
@@ -461,7 +467,7 @@ public final class CompanionSpeechRecognizer: ObservableObject {
     /// Puts recognized text in the current hold, as a recognition result would; tests have no recognizer.
     func recordRecognizedForTesting(_ text: String) {
         acc.update(text)
-        partialText = acc.text
+        publish(acc.text)
     }
 
     /// The audio finish() would retry with, oldest first.
@@ -503,9 +509,7 @@ public final class CompanionSpeechRecognizer: ObservableObject {
         }
         generation += 1
         let gen = generation
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        request.requiresOnDeviceRecognition = onDevice
+        let request = Self.streamingRequest(onDevice: onDevice, contextualStrings: contextualStrings)
         self.request = request
         box.set(request)
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
@@ -515,16 +519,28 @@ public final class CompanionSpeechRecognizer: ObservableObject {
         }
     }
 
+    static func streamingRequest(onDevice: Bool, contextualStrings: [String]) -> SFSpeechAudioBufferRecognitionRequest {
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        request.requiresOnDeviceRecognition = onDevice
+        request.contextualStrings = contextualStrings
+        return request
+    }
+
+    private func publish(_ text: String) {
+        partialText = textFilter?(text) ?? text
+    }
+
     private func handle(result: SFSpeechRecognitionResult?, error: Error?, generation gen: Int) {
         guard gen == generation else { return } // stale segment
 
         if let result {
             resultCount += 1
             acc.update(result.bestTranscription.formattedString)
-            partialText = acc.text
+            publish(acc.text)
             if result.isFinal {
                 acc.commit()
-                partialText = acc.text
+                publish(acc.text)
                 if isActive {
                     restartSegment(reason: "utterance final")
                 } else {
@@ -542,7 +558,7 @@ public final class CompanionSpeechRecognizer: ObservableObject {
                 FlowFocusLog.speech.warning("stt recognition error (0 results): \(error.localizedDescription)")
             }
             acc.commit()
-            partialText = acc.text
+            publish(acc.text)
             if isActive {
                 restartSegment(reason: "error \(error.localizedDescription)")
             } else {
@@ -579,7 +595,8 @@ public final class CompanionSpeechRecognizer: ObservableObject {
         buffer: AVAudioPCMBuffer,
         recognizer: SFSpeechRecognizer,
         onDevice: Bool,
-        timeoutSeconds: Double
+        timeoutSeconds: Double,
+        contextualStrings: [String] = []
     ) async -> String {
         guard speechAuthorized() else {
             FlowFocusLog.speech.error("File transcription requires Speech Recognition permission")
@@ -588,6 +605,7 @@ public final class CompanionSpeechRecognizer: ObservableObject {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = false
         request.requiresOnDeviceRecognition = onDevice
+        request.contextualStrings = contextualStrings
         if buffer.frameLength > 0 { request.append(buffer) }
         request.endAudio()
 

@@ -3,7 +3,12 @@ import SwiftUI
 /// The wake word on Clicky's page. It takes values, so a test can draw it.
 struct WakeSettingsCard: View {
     static let explanation = "Say the phrase and Clicky dictates, as if you held the dictation key. The microphone stays "
-        + "open, macOS shows its orange dot, and the sound is heard on this Mac only and never kept."
+        + "open, macOS shows its orange dot, and the phrase is heard on this Mac only. Nothing is kept."
+
+    static func detail(usesServer: Bool) -> String {
+        explanation + " The words after the phrase go the way of your dictation setting"
+            + (usesServer ? ", which sends them to Apple's server." : ".")
+    }
 
     @Binding var settings: WakeSettings
     /// Nil: this process has no dictation to ask.
@@ -11,13 +16,15 @@ struct WakeSettingsCard: View {
     /// The languages with an on-device model, and how many macOS lists; nil while they are read.
     var languages: [String]?
     var listed = 0
+    /// Dictation is set to Apple's server.
+    var usesServer = false
     var play: () -> Void
     @State private var phrase = ""
     @FocusState private var editingPhrase: Bool
 
     var body: some View {
         NativeSettingsCard {
-            NativeSettingsToggle("Wake word", detail: Self.explanation, identifier: "clicky.wake.enabled",
+            NativeSettingsToggle("Wake word", detail: Self.detail(usesServer: usesServer), identifier: "clicky.wake.enabled",
                                  isOn: $settings.enabled)
             if settings.enabled {
                 Text(statusSentence)
@@ -98,16 +105,20 @@ struct ClickyWakeSection: View {
     @State private var listed = 0
 
     var body: some View {
-        if let session = model.wakeSession {
-            Observed(session: session) { card(status: $0) }
-        } else {
-            card(status: nil)
+        Group {
+            if let session = model.wakeSession {
+                Observed(session: session) { card(status: $0.wakeStatus, usesServer: $0.config.forceServerRecognition) }
+            } else {
+                card(status: nil, usesServer: false)
+            }
         }
+        // A grant given while this window was away shows now.
+        .onAppear { model.wakeSession?.reloadWake(model.preferences.wakeWord) }
     }
 
-    private func card(status: WakeStatus?) -> some View {
+    private func card(status: WakeStatus?, usesServer: Bool) -> some View {
         WakeSettingsCard(settings: binding, status: status, languages: languages, listed: listed,
-                         play: { WakeChime.play() })
+                         usesServer: usesServer, play: { WakeChime.play() })
             .task {
                 let found = await Task.detached { AppleWakeRecognizer.onDeviceLanguages() }.value
                 languages = found.identifiers
@@ -141,8 +152,8 @@ struct ClickyWakeSection: View {
 
     private struct Observed<Content: View>: View {
         @ObservedObject var session: FlowSession
-        @ViewBuilder var content: (WakeStatus) -> Content
+        @ViewBuilder var content: (FlowSession) -> Content
 
-        var body: some View { content(session.wakeStatus) }
+        var body: some View { content(session) }
     }
 }

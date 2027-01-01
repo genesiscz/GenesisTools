@@ -574,6 +574,10 @@ public final class FlowSession: ObservableObject {
         startedAt = Date()
         lastError = nil
         lastInjected = nil
+        // A turn the wake word started hints its phrase, and shows no text that still holds it.
+        let phrase = wakePhrase
+        recognizer.contextualStrings = phrase.map { [$0] } ?? []
+        recognizer.textFilter = phrase.map { phrase in { WakePhrase.strip(phrase, from: $0) } }
 
         // Release the device before the recogniser claims it. The ring survives
         // `stop()`, so the history is still handed over — two engines fighting

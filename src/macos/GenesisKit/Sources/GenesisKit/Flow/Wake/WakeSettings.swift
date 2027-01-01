@@ -77,9 +77,12 @@ enum WakeRest: Equatable {
     case call
     case microphoneUseUnknown
     case locked
+    case screenSaver
     case asleep
     case battery
     case microphoneFailed
+    case microphoneChanged
+    case recognitionFailed
 
     var sentence: String {
         switch self {
@@ -88,12 +91,15 @@ enum WakeRest: Equatable {
             return "\(Self.languageName(id)) has no on-device speech model on this Mac, and the wake word never uses Apple's server."
         case .dictation(let reason): return reason
         case .turn: return "A dictation turn is running."
-        case .call: return "Another app uses the microphone."
+        case .call: return "Another app or recording uses the microphone."
         case .microphoneUseUnknown: return "macOS does not say which apps use the microphone."
         case .locked: return "The screen is locked."
+        case .screenSaver: return "The screen saver runs."
         case .asleep: return "The screens are asleep."
         case .battery: return "The Mac runs on battery."
-        case .microphoneFailed: return "The microphone did not open."
+        case .microphoneFailed: return "The microphone did not open. It tries again later."
+        case .microphoneChanged: return "The microphone changed. It opens again shortly."
+        case .recognitionFailed: return "Speech recognition did not start. It tries again later."
         }
     }
 

@@ -9,6 +9,7 @@ extension AppFaces {
         AppFace(flag: "--hub", aliases: [], part: "hub", window: true, quit: .init(name: "Hub", order: 30)),
         AppFace(flag: "--review", aliases: [], part: "hub", window: true, quit: .init(name: "Review", order: 40)),
         AppFace(flag: "--widget", aliases: [], part: "widget", window: true, quit: .init(name: "Widget", order: 10)),
+        AppFace(flag: "--wake-file", aliases: [], part: "widget", window: false, quit: nil),
         AppFace(flag: "--markdown", aliases: [], part: "markdown", window: true, quit: .init(name: "Markdown viewer", order: 50)),
         AppFace(flag: "--recorder", aliases: [], part: "recorder", window: false, quit: nil),
         AppFace(flag: "--meetings", aliases: [], part: "meetings", window: true, quit: .init(name: "Meetings", order: 60)),

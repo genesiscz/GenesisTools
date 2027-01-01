@@ -1,6 +1,13 @@
 import AVFoundation
 import Speech
 
+/// One recognized word with its place in the sound the recognition was fed, in seconds. A partial result carries zeros.
+struct WakeSegment: Equatable, Sendable {
+    var text: String
+    var start: Double
+    var duration: Double
+}
+
 /// One utterance in recognition. `append` is called on the audio thread.
 protocol WakeRecognition: AnyObject, Sendable {
     func append(_ buffer: AVAudioPCMBuffer)
@@ -13,15 +20,27 @@ protocol WakeRecognition: AnyObject, Sendable {
 @MainActor
 protocol WakeRecognizing {
     func supportsOnDevice(_ localeIdentifier: String) -> Bool
-    /// `heard` gets the whole text of the utterance so far; `ended` comes once, after the last one.
-    func begin(localeIdentifier: String, phrase: String, heard: @escaping @MainActor (String) -> Void,
+    /// `heard` gets the whole text of the utterance so far and its words; `ended` comes once, after the last one.
+    func begin(localeIdentifier: String, phrase: String, heard: @escaping @MainActor (String, [WakeSegment]) -> Void,
                ended: @escaping @MainActor () -> Void) throws -> WakeRecognition
 }
 
+/// What the listener asks of `SFSpeechRecognizer`, so a test can stand in for a language without a model.
+protocol WakeSpeechEngine: AnyObject {
+    var isAvailable: Bool { get }
+    var supportsOnDeviceRecognition: Bool { get }
+    func recognitionTask(with request: SFSpeechRecognitionRequest,
+                         resultHandler: @escaping (SFSpeechRecognitionResult?, Error?) -> Void) -> SFSpeechRecognitionTask
+}
+
+extension SFSpeechRecognizer: WakeSpeechEngine {}
+
 /// Apple's recognizer, on this Mac only. There is no path to the server: a language without a model is refused.
 struct AppleWakeRecognizer: WakeRecognizing {
+    var engine: (String) -> WakeSpeechEngine? = { SFSpeechRecognizer(locale: Locale(identifier: $0)) }
+
     func supportsOnDevice(_ localeIdentifier: String) -> Bool {
-        SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier))?.supportsOnDeviceRecognition ?? false
+        engine(localeIdentifier)?.supportsOnDeviceRecognition ?? false
     }
 
     /// Every language with an on-device model here, and how many macOS lists. Slow (one recognizer each): call it off
@@ -40,18 +59,21 @@ struct AppleWakeRecognizer: WakeRecognizing {
         return request
     }
 
-    func begin(localeIdentifier: String, phrase: String, heard: @escaping @MainActor (String) -> Void,
+    func begin(localeIdentifier: String, phrase: String, heard: @escaping @MainActor (String, [WakeSegment]) -> Void,
                ended: @escaping @MainActor () -> Void) throws -> WakeRecognition {
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier)),
+        guard let recognizer = engine(localeIdentifier),
               recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else {
             throw CompanionSpeechError.onDeviceUnavailable(localeIdentifier)
         }
         let request = Self.request(phrase: phrase)
         let task = recognizer.recognitionTask(with: request) { result, error in
             let text = result?.bestTranscription.formattedString
+            let words = result?.bestTranscription.segments.map {
+                WakeSegment(text: $0.substring, start: $0.timestamp, duration: $0.duration)
+            } ?? []
             let over = error != nil || (result?.isFinal ?? false)
             Task { @MainActor in
-                if let text { heard(text) }
+                if let text { heard(text, words) }
                 if over { ended() }
             }
         }
@@ -59,11 +81,11 @@ struct AppleWakeRecognizer: WakeRecognizing {
     }
 
     private final class Recognition: WakeRecognition, @unchecked Sendable {
-        private let recognizer: SFSpeechRecognizer
+        private let recognizer: WakeSpeechEngine
         private let request: SFSpeechAudioBufferRecognitionRequest
         private let task: SFSpeechRecognitionTask
 
-        init(recognizer: SFSpeechRecognizer, request: SFSpeechAudioBufferRecognitionRequest, task: SFSpeechRecognitionTask) {
+        init(recognizer: WakeSpeechEngine, request: SFSpeechAudioBufferRecognitionRequest, task: SFSpeechRecognitionTask) {
             self.recognizer = recognizer
             self.request = request
             self.task = task

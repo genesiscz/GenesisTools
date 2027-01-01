@@ -1,9 +1,11 @@
+import AppKit
 import CoreAudio
 import Foundation
 
 /// What the Mac does that keeps the listener quiet.
 struct WakeConditions: Equatable {
     var locked = false
+    var screenSaver = false
     var asleep = false
     var onBattery = false
     /// Nil: macOS does not say, and the listener then rests.
@@ -27,14 +29,27 @@ final class MacWakeSystem: WakeSystem {
     private let microphone = MicrophoneUseWatch()
     private var started = false
 
+    private let center: NotificationCenter
+    private var active: NSObjectProtocol?
+
+    init(center: NotificationCenter = .default) {
+        self.center = center
+    }
+
     var conditions: WakeConditions {
-        let reasons = gate.reasons
-        return WakeConditions(
+        Self.conditions(gate.reasons, otherAppUsesMicrophone: microphone.otherAppUsesMicrophone(),
+                        inputDevice: microphone.defaultInput())
+    }
+
+    static func conditions(_ reasons: Set<ActivityPauseReason>, otherAppUsesMicrophone: Bool?,
+                           inputDevice: UInt32) -> WakeConditions {
+        WakeConditions(
             locked: reasons.contains(.screenLocked) || reasons.contains(.sessionInactive),
+            screenSaver: reasons.contains(.screenSaver),
             asleep: reasons.contains(.screensAsleep) || reasons.contains(.systemSleep),
             onBattery: reasons.contains(.onBattery),
-            otherAppUsesMicrophone: microphone.otherAppUsesMicrophone(),
-            inputDevice: microphone.defaultInput())
+            otherAppUsesMicrophone: otherAppUsesMicrophone,
+            inputDevice: inputDevice)
     }
 
     func start() {
@@ -45,6 +60,11 @@ final class MacWakeSystem: WakeSystem {
         microphone.start()
         gate.onChange = { [weak self] _ in self?.onChange?() }
         microphone.onChange = { [weak self] in self?.onChange?() }
+        // A grant given or taken away in System Settings posts nothing; coming back to the app is the sign to look.
+        active = center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) {
+            [weak self] _ in
+            MainActor.assumeIsolated { self?.onChange?() }
+        }
     }
 
     func stop() {
@@ -54,6 +74,8 @@ final class MacWakeSystem: WakeSystem {
         gate.stop()
         microphone.onChange = nil
         microphone.stop()
+        if let active { center.removeObserver(active) }
+        active = nil
     }
 }
 
@@ -72,14 +94,16 @@ final class MicrophoneUseWatch {
     private var systemBlock: AudioObjectPropertyListenerBlock?
     private static let system = AudioObjectID(kAudioObjectSystemObject)
 
-    /// macOS's own listeners that stay on, and every face of this app (dictation's pre-roll holds the microphone).
-    static let notACall: Set<String> = ["com.apple.CoreSpeech", "com.apple.Siri", "com.genesiscz.genesistools"]
+    /// macOS's own listeners that stay on.
+    static let notACall: Set<String> = ["com.apple.CoreSpeech", "com.apple.Siri"]
 
-    static func anotherAppRecords(_ processes: [Process], ownPid: pid_t, ownBundle: String?) -> Bool {
+    /// `ownPid` is the process of the listener, which is also dictation's with its pre-roll. Every other process counts,
+    /// also another face of this app: it records for a meeting, a voice note or a terminal.
+    static func anotherProcessRecords(_ processes: [Process], ownPid: pid_t) -> Bool {
         processes.contains { process in
             guard process.recording, process.pid != ownPid else { return false }
             guard let bundle = process.bundleId else { return true }
-            return bundle != ownBundle && !notACall.contains(bundle)
+            return !notACall.contains(bundle)
         }
     }
 
@@ -129,7 +153,7 @@ final class MicrophoneUseWatch {
                     bundleId: Self.bundleId(object),
                     recording: (Self.number(object, kAudioProcessPropertyIsRunningInput) as UInt32? ?? 0) != 0)
         }
-        return Self.anotherAppRecords(processes, ownPid: getpid(), ownBundle: Bundle.main.bundleIdentifier)
+        return Self.anotherProcessRecords(processes, ownPid: getpid())
     }
 
     /// Listens to each process that came; one that ended takes its listener along.

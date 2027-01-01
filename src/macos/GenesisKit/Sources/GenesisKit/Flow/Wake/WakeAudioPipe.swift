@@ -15,6 +15,9 @@ final class WakeAudioPipe: @unchecked Sendable {
     private var bufferSeconds: Double = 0
     private var recognition: WakeRecognition?
     private var closed = false
+    /// Frames taken in since the microphone opened; a position in it names one moment of the sound.
+    private var written = 0
+    private var rate: Double = 0
     /// Set before the microphone opens; called on the audio thread.
     var gateChanged: (@Sendable (Bool) -> Void)?
 
@@ -38,6 +41,8 @@ final class WakeAudioPipe: @unchecked Sendable {
             bufferSeconds = seconds
             ring.configure(capacity: Int((Self.ringSeconds / seconds).rounded(.up)))
         }
+        rate = copy.format.sampleRate
+        written += Int(copy.frameLength)
         ring.append(copy)
         let change = gate.process(rms: rms, seconds: seconds)
         var ended: WakeRecognition?
@@ -56,14 +61,40 @@ final class WakeAudioPipe: @unchecked Sendable {
     }
 
     /// Feeds what the ring holds, then every later buffer. Under the lock, so a live buffer cannot overtake them.
-    /// False when the gate closed meanwhile.
-    func attach(_ next: WakeRecognition) -> Bool {
+    /// Returns the position of the first sound fed, or nil when the gate closed meanwhile.
+    @discardableResult
+    func attach(_ next: WakeRecognition) -> Int? {
         lock.lock()
         defer { lock.unlock() }
-        guard gate.isOpen, !closed else { return false }
-        for buffer in ring.snapshot() { next.append(buffer) }
+        guard gate.isOpen, !closed else { return nil }
+        var fed = 0
+        for buffer in ring.snapshot() {
+            next.append(buffer)
+            fed += Int(buffer.frameLength)
+        }
         recognition = next
-        return true
+        return written - fed
+    }
+
+    /// Stops feeding the recognition and hands it back, and keeps the ring whole: its last result is still to come.
+    func finish() -> WakeRecognition? {
+        lock.lock()
+        defer { lock.unlock() }
+        defer { recognition = nil }
+        return recognition
+    }
+
+    var sampleRate: Double {
+        lock.lock()
+        defer { lock.unlock() }
+        return rate
+    }
+
+    /// The seconds of sound taken in after `position`.
+    func seconds(since position: Int) -> Double {
+        lock.lock()
+        defer { lock.unlock() }
+        return rate > 0 ? Double(written - position) / rate : 0
     }
 
     /// The recognition ended by itself while the gate is open: what it heard must not reach the next one twice.
@@ -74,13 +105,39 @@ final class WakeAudioPipe: @unchecked Sendable {
         if bufferSeconds > 0 { ring.keep(newest: Int((Self.leadSeconds / bufferSeconds).rounded(.up))) }
     }
 
-    /// Hands over the ring for the turn and forgets everything; nothing is taken in afterwards.
-    func close() -> [AVAudioPCMBuffer] {
+    /// Forgets everything and takes nothing in afterwards. Hands over only the held sound from `position` on, which is
+    /// none without one: a word from before the phrase never leaves.
+    @discardableResult
+    func close(from position: Int? = nil) -> [AVAudioPCMBuffer] {
         lock.lock()
         defer { lock.unlock() }
         closed = true
         recognition = nil
-        return ring.drain()
+        let held = ring.drain()
+        guard let position else { return [] }
+        var start = written - held.reduce(0) { $0 + Int($1.frameLength) }
+        return held.compactMap { buffer in
+            let skip = position - start
+            start += Int(buffer.frameLength)
+            if skip <= 0 { return buffer }
+            return skip < Int(buffer.frameLength) ? Self.tail(of: buffer, after: skip) : nil
+        }
+    }
+
+    private static func tail(of buffer: AVAudioPCMBuffer, after frames: Int) -> AVAudioPCMBuffer? {
+        let count = Int(buffer.frameLength) - frames
+        guard let tail = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: AVAudioFrameCount(count)) else {
+            return nil
+        }
+        tail.frameLength = AVAudioFrameCount(count)
+        let bytes = Int(buffer.format.streamDescription.pointee.mBytesPerFrame)
+        let from = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
+        let to = UnsafeMutableAudioBufferListPointer(tail.mutableAudioBufferList)
+        for index in 0..<from.count {
+            guard let source = from[index].mData, let target = to[index].mData else { return nil }
+            memcpy(target, source + frames * bytes, count * bytes)
+        }
+        return tail
     }
 
     /// RMS of the first channel, full scale 1.

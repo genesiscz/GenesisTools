@@ -30,6 +30,15 @@ public protocol CompanionAudioSource: AnyObject {
     /// the audio thread.
     func start(onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws -> AVAudioFormat
     func stop()
+    /// macOS changed the running engine's device or format, which stops it. Only a source with an engine calls it.
+    var configurationChanged: (@MainActor () -> Void)? { get set }
+}
+
+public extension CompanionAudioSource {
+    var configurationChanged: (@MainActor () -> Void)? {
+        get { nil }
+        set {}
+    }
 }
 
 /// The microphone through a FRESH `AVAudioEngine` per hold.
@@ -47,6 +56,20 @@ public final class CompanionMicSource: CompanionAudioSource {
 
     private var engine: AVAudioEngine?
     public private(set) var deviceLabel = "system default"
+    public var configurationChanged: (@MainActor () -> Void)?
+    private var configurationObserver: NSObjectProtocol?
+
+    func watchConfiguration(of engine: AVAudioEngine) {
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self, weak engine] _ in
+            MainActor.assumeIsolated {
+                // The notice of the engine's own start comes late; that engine still runs.
+                guard engine?.isRunning != true else { return }
+                self?.configurationChanged?()
+            }
+        }
+    }
 
     public func start(onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws -> AVAudioFormat {
         stop()
@@ -92,11 +115,14 @@ public final class CompanionMicSource: CompanionAudioSource {
             throw error
         }
         self.engine = engine
+        watchConfiguration(of: engine)
         deviceLabel = "\(chosen?.label ?? "system default") \(Int(format.sampleRate))Hz/\(format.channelCount)ch"
         return format
     }
 
     public func stop() {
+        if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
+        configurationObserver = nil
         guard let engine else { return }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
