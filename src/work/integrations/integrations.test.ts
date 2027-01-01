@@ -2,15 +2,18 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { type NextStepsReader, nextStepsReader, type RecordedSummary } from "@app/meetings/lib/next-steps";
 import { saveSourceCopy } from "@app/meetings/lib/source-copy";
+import { getConfigPath, getTask } from "@genesiscz/utils/daemon/config";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MeetingStore, SOURCE_COPY_FOLDER } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { makeTempDir } from "@genesiscz/utils/paths";
+import { VAULT_UNLOCK_TIMEOUT_MS } from "@genesiscz/utils/security/keyring/app-gate";
 import type { WorkMethodName } from "@genesiscz/utils/work/api";
 import type { WorkDoorCall } from "@genesiscz/utils/work/door";
 import { workFormatters } from "@genesiscz/utils/work/formatters";
 import type { WorkResults } from "@genesiscz/utils/work/handlers";
+import { RUN_LIMIT_MS } from "@genesiscz/utils/work/integrations/doors";
 import type { IntegrationConfig } from "@genesiscz/utils/work/integrations/shapes";
 import type { RunTally } from "@genesiscz/utils/work/integrations/types";
 import { callWorkDoor } from "../doors";
@@ -18,6 +21,7 @@ import { updateStores } from "../lib/stores";
 import { TRIGGER_KINDS } from "../triggers";
 import { INTEGRATIONS } from ".";
 import { meetingsIntegration } from "./meetings";
+import { INTAKE_TASK_NAME, integrationPort } from "./port";
 
 const DOOR: WorkDoorCall = {
     caller: { kind: "surface", project: "Home", surface: "hub" },
@@ -83,6 +87,21 @@ describe("meetings through the door", () => {
 
     afterAll(() => {
         env.testing.set("GENESIS_TOOLS_HOME", before);
+    });
+
+    test("the scheduled task outlives the window of the vault, so a window that nobody answered is written down", async () => {
+        expect(getConfigPath().startsWith(env.tools.getHome())).toBe(true);
+        const port = integrationPort();
+
+        try {
+            await port.install({ dryRun: false });
+            // No integration starts after half of a run, so the window opens before that.
+            expect((await getTask(INTAKE_TASK_NAME))?.timeoutMs).toBeGreaterThan(
+                RUN_LIMIT_MS / 2 + VAULT_UNLOCK_TIMEOUT_MS
+            );
+        } finally {
+            await port.uninstall({ dryRun: false });
+        }
     });
 
     /** A record with its own copy of what the recording app answered. */
