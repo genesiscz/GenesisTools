@@ -635,7 +635,7 @@ describe("two who speak over two parts of the head layout", () => {
         ];
         const made = headCenter.build(
             { fromSec: 0, toSec: 12, peakSec: 0, score: 1, sure: 1, say: "", parts: [] },
-            { closer: 1, aside: 0, room: null, follow: true, both: true },
+            { closer: 1, aside: 0, room: null, follow: "always", both: true },
             { facts: factsWith(facts, 12), context: contextWith({ layout }) }
         );
         const starts =

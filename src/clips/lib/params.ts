@@ -66,6 +66,8 @@ export const effectParamSchema = z.discriminatedUnion("kind", [
         /** Empty: the clip gives them, in the proposal's `options`. */
         options: z.array(optionSchema).readonly(),
         default: z.string().nullable(),
+        /** Values that this control saved before it was a choice, by their text, and what each one means now. */
+        was: z.record(z.string(), z.string()).optional(),
     }),
     z.object({ ...base, kind: z.literal("switch"), default: z.boolean() }),
     z.object({
@@ -165,7 +167,8 @@ function insidePicture(box: Box): Box {
 
 /** The value as the control allows it: a number goes to the nearest one that fits. Undefined: it is no such value. */
 export function fitValue(param: EffectParam, value: unknown, options?: readonly ParamOption[]): ParamValue | undefined {
-    const parsed = VALUE_SCHEMAS[param.kind].safeParse(value);
+    const saved = param.kind === "choice" && typeof value !== "string" ? param.was?.[String(value)] : undefined;
+    const parsed = VALUE_SCHEMAS[param.kind].safeParse(saved ?? value);
 
     if (!parsed.success) {
         return undefined;

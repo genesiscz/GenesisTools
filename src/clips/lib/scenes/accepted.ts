@@ -188,7 +188,17 @@ function formsOf({ effect, ops, atSec, toSec }: Proposal, planned: readonly Layo
 
     // Where no part stands, the camera went with the head.
     const closer = frame?.op === "frame" ? (frame.layout?.scale ?? 1) : 1;
-    const view = closer === 1 ? {} : { view: { closer, aside: 0, still: track.length === 1, y: track[0].y } };
+    const view =
+        closer === 1
+            ? {}
+            : {
+                  view: {
+                      closer,
+                      aside: 0,
+                      follow: track.length === 1 ? ("still" as const) : ("always" as const),
+                      y: track[0].y,
+                  },
+              };
     const head: LayoutSpan = { kind: "head", fromSec: atSec, toSec, ...view };
     return forms
         .reduce<LayoutSpan[]>((spans, form) => spans.flatMap((span) => without(span, form)), [head])

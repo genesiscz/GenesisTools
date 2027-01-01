@@ -26,6 +26,8 @@ export const factSchema = z.discriminatedUnion("kind", [
         atSec,
         box: boxSchema,
         mouthOpen: z.number().nullable(),
+        /** The point between the eyes and the nose, 0..1. Absent in a scan of an older app. */
+        centre: z.object({ x: z.number(), y: z.number() }).optional(),
         /** Degrees that the face is turned: 0 into the camera, above 0 to the right side of the picture. */
         yaw: z.number().nullable().optional(),
         /** From where to where it reaches with cap, hair and headphones. Read from the cut-out of the person. */
