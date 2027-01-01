@@ -187,6 +187,7 @@ private struct TimelineFollowsPlayhead: ViewModifier {
         var offset: CGFloat = 0
         var us: Int64 = 0
         var room: Room?
+        var late: TimelineFollow.Late?
     }
 
     @available(macOS 15, *)
@@ -204,6 +205,8 @@ private struct TimelineFollowsPlayhead: ViewModifier {
                 .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x + $0.contentInsets.leading } action: { seen.offset = $1 }
                 .onChange(of: room, initial: true) { old, next in
                     seen.room = next
+                    // Its place is in points of the scale before.
+                    if old.scale != next.scale { seen.late = nil }
                     guard old.scale != next.scale, let offset = TimelineFollow.zoomed(from: old.scale.x(seen.us), to: next.scale.x(seen.us), offset: seen.offset,
                                                                                      viewport: next.viewport, content: next.content) else { return }
                     position.scrollTo(x: offset)
@@ -213,14 +216,16 @@ private struct TimelineFollowsPlayhead: ViewModifier {
                     watch.took = { moved(to: $0) }
                     watch.follow { clock.outUs }
                 }
+                .onDisappear { watch.stop() }
         }
 
         private func moved(to us: Int64) {
             let old = seen.us
             seen.us = us
             // A hand that holds the playhead moves it itself.
-            guard let room = seen.room, NSEvent.pressedMouseButtons & 1 == 0,
-                  let offset = TimelineFollow.page(from: room.scale.x(old), to: room.scale.x(us), offset: seen.offset, viewport: room.viewport, content: room.content)
+            guard let room = seen.room,
+                  let offset = TimelineFollow.follow(from: room.scale.x(old), to: room.scale.x(us), offset: seen.offset, viewport: room.viewport, content: room.content,
+                                                     isPressed: NSEvent.pressedMouseButtons & 1 != 0, late: &seen.late)
             else { return }
             position.scrollTo(x: offset)
         }
