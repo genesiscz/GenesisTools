@@ -17,6 +17,7 @@ import { findMoments, type Moment } from "./find-score";
 import { momentsOfHeatmap } from "./heatmap";
 import { type Loudness, readVodLoudness, savedLevels } from "./loudness";
 import { readSignals } from "./measure/results";
+import { UNRATED } from "./moment-level";
 import { byStep } from "./moment-order";
 import { asChosen, matcherFor, tasteStamp } from "./moment-taste";
 import { openRecording } from "./open-recording";
@@ -94,7 +95,14 @@ export function mergeCandidates(found: readonly Candidate[], before: readonly Ca
 }
 
 function toCandidates(moments: readonly Moment[], key: string, url: string): Candidate[] {
-    return moments.map((moment) => ({ ...moment, id: `${key}-${moment.fromSec}`, vodUrl: url, state: "new" }));
+    return moments.map((moment) => ({
+        ...moment,
+        id: `${key}-${moment.fromSec}`,
+        vodUrl: url,
+        state: "new",
+        level: UNRATED,
+        danger: null,
+    }));
 }
 
 type Found = Pick<CandidatesFile, "vod" | "words">;

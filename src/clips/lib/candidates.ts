@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { dangerSchema } from "./danger";
 import { changeJsonFile, readJsonFile } from "./json-file";
+import { levelOfSaved, momentLevelSchema, UNRATED } from "./moment-level";
 import { candidatesPath } from "./paths";
 import { toldSchema } from "./reader/reader-check";
 import { WORDS_FROM } from "./reader/words-from";
@@ -43,6 +45,10 @@ export const candidateSchema = z.object({
     /** What a person calls it: "spike 4". It stays with this moment, whatever a later look finds. */
     number: z.number().int().positive().optional(),
     state: z.enum(CANDIDATE_STATES),
+    /** How good it is (moment-level.ts). Missing in files before 2027-01-02: the loader fills it. */
+    level: momentLevelSchema.default(UNRATED),
+    /** A word that can get the channel punished (danger.ts); null when nothing was found. */
+    danger: dangerSchema.nullable().default(null),
 });
 export type Candidate = z.infer<typeof candidateSchema>;
 
@@ -83,6 +89,7 @@ function numbered(file: CandidatesFile, given = 0): CandidatesFile {
         lastNumber: last,
         candidates: file.candidates.map((candidate) => ({
             ...inTrueWords(candidate),
+            level: levelOfSaved(candidate),
             number: candidate.number ?? numbers.get(candidate.id),
         })),
     };

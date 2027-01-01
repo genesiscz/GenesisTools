@@ -1,5 +1,6 @@
 import { CLIP_PROVIDERS } from "@app/video/clips/providers";
 import { type Candidate, type CandidatesFile, changeCandidates, readCandidates } from "./candidates";
+import { UNRATED } from "./moment-level";
 import { noteRecording, seenVod } from "./recording";
 import { vodKey, vodSourceOf } from "./sites";
 import { slugOf } from "./slug";
@@ -76,6 +77,8 @@ export function addRangeCandidate(vodId: string, fromSec: number, toSec: number)
         reasons: ["Chosen by hand"],
         why: [],
         state: "new",
+        level: UNRATED,
+        danger: null,
     };
     const { candidates } = changeCandidates(vodId, (now = file) =>
         now.candidates.some((item) => item.id === id) ? now : { ...now, candidates: [...now.candidates, candidate] }

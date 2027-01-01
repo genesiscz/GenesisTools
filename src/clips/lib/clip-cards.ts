@@ -340,6 +340,7 @@ function cardOf(
         atSec: clip.source.site === "file" ? null : clip.source.fromSec,
         recordingId: recordingOf(clip, prepared),
         origin: originOf(clip, chosenFor),
+        danger: null,
         clippedBy: clip.clippedBy,
         decidedBy: decision
             ? decision.by.kind === "person"

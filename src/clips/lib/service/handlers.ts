@@ -322,6 +322,7 @@ async function clipDetail(clipId: string, format?: string): Promise<ClipDetail> 
 
     return {
         clip: { ...clip, title: nameOf(clip) },
+        danger: null,
         facts: {
             scanned: facts !== undefined,
             sensors: facts?.sensors ?? [],

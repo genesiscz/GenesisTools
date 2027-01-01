@@ -1,5 +1,7 @@
 import { defineMethod } from "@genesiscz/utils/api-descriptor";
 import { z } from "zod";
+import { candidateSchema } from "../../../candidates";
+import { MOMENT_LEVELS } from "../../../moment-level";
 import { REASONS, reasonChoiceSchema } from "../../../reasons";
 
 /** Where a value comes from. The later one wins: the app's own, what he wants for all streamers, and for this one. */
@@ -41,6 +43,13 @@ export const momentsSchema = z.object({
 export type Moments = z.infer<typeof momentsSchema>;
 
 export const momentsMethods = [
+    defineMethod({
+        name: "clips.momentLevel",
+        params: z.object({ moment: z.string().min(1), level: z.enum(MOMENT_LEVELS).nullable() }).strict(),
+        result: z.object({ candidate: candidateSchema }),
+        doc: "How good a moment of a recording is, as a person says it. top, good and mid keep it, low drops it, null takes it back and the finder guesses again.",
+        effect: "reversible",
+    }),
     defineMethod({
         name: "moments.get",
         params: z.object({ streamer: z.string().min(1) }).strict(),

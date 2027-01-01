@@ -24,6 +24,7 @@ import { findMoments } from "./find-score";
 import { momentsOfHeatmap } from "./heatmap";
 import { cutPointsOf } from "./measure/cut-points";
 import { type SignalsFile, saveSignals } from "./measure/results";
+import { UNRATED } from "./moment-level";
 import { byStep, stepOf } from "./moment-order";
 import { clipsDir } from "./paths";
 import { addRangeCandidate } from "./range-candidate";
@@ -182,6 +183,8 @@ describe("find moments", () => {
             reasons: [],
             why: [],
             state,
+            level: UNRATED,
+            danger: null,
         });
         const merged = mergeCandidates(
             [candidate("v-105", 105, "new")],
@@ -200,6 +203,8 @@ describe("find moments", () => {
             reasons: [],
             why: [],
             state: "new",
+            level: UNRATED,
+            danger: null,
             ...own,
         });
         const save = (candidates: Candidate[], recording = "kick-numbers") =>
@@ -540,6 +545,8 @@ describe("moments of a file with old places", () => {
             kind: "clipped",
             clipped: { fromSec: 1047, toSec: 1094 },
             state: "kept" as const,
+            level: UNRATED,
+            danger: null,
         };
         const found = { ...kept, id: "v-1000", fromSec: 1000, toSec: 1047, peakSec: 1033, state: "new" as const };
         const merged = mergeCandidates([found], [movedToClipStart(kept)]);
@@ -677,7 +684,7 @@ describe("the edges of a proposed moment", () => {
     test("a list that comes back without its numbers keeps the ones that were given", () => {
         const moment = (id: string, fromSec: number): Candidate => ({
             ...{ id, vodUrl: "https://kick.com/streamer-a/videos/x", fromSec, toSec: fromSec + 30 },
-            ...{ score: 1, reasons: [], why: [], state: "new" },
+            ...{ score: 1, reasons: [], why: [], state: "new", level: UNRATED, danger: null },
         });
         const file = {
             version: 1 as const,

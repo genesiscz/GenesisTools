@@ -7,6 +7,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { type ActivityInput, computeActivity, forRecordingPage, stepFor, withDecisions } from "./activity";
 import type { ChatEvent } from "./chat-signal";
 import { showClippers } from "./clipper";
+import { UNRATED } from "./moment-level";
 import { readSubEvents } from "./sub-events";
 
 const vod = {
@@ -54,6 +55,8 @@ function input(overrides: Partial<ActivityInput> = {}): ActivityInput {
                 reasons: ["quiet"],
                 why: [],
                 state: "new",
+                level: UNRATED,
+                danger: null,
             },
             {
                 id: "top",
@@ -64,6 +67,8 @@ function input(overrides: Partial<ActivityInput> = {}): ActivityInput {
                 reasons: ["people laughed"],
                 why: [],
                 state: "new",
+                level: UNRATED,
+                danger: null,
             },
         ],
         ...overrides,
