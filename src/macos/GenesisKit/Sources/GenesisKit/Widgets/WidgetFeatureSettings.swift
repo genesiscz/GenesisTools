@@ -255,9 +255,9 @@ private struct WidgetGeneralSettings: View {
                 Divider()
                 NativeSettingsSegmented(
                     "Working ring",
-                    detail: "How the ring of a working session moves. Smooth redraws the display the whole time an agent works.",
+                    detail: "How the ring of a working session moves. Smooth slows down by itself while nobody uses the Mac.",
                     identifier: "widget.workingMark",
-                    options: [NativeSettingsOption("steps", "Steps"), NativeSettingsOption("smooth", "Smooth"),
+                    options: [NativeSettingsOption("smooth", "Smooth"), NativeSettingsOption("steps", "Steps"),
                               NativeSettingsOption("still", "Still")],
                     selection: field(\.workingMark))
                 Divider()

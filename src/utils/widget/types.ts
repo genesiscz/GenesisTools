@@ -76,8 +76,8 @@ export const widgetPreferencesSchema = z.object({
     glassEffect: z.boolean().default(true),
     /** The widget panel's own background: "dark" (solid near-black), "glass", or "theme" (the app-wide theme). */
     panelBackground: z.enum(["dark", "glass", "theme"]).default("dark"),
-    /** How a working session's ring moves: a few positions a second, one at every display refresh, or not at all. */
-    workingMark: z.enum(["steps", "smooth", "still"]).default("steps"),
+    /** How a working session's ring moves: 30 positions a second (8 while nobody uses the Mac), always 8, or not at all. */
+    workingMark: z.enum(["smooth", "steps", "still"]).default("smooth"),
     /** The hover list's rows show their waiting question under the session. */
     previewQuestion: z.boolean().default(true),
     display: z.string().default(""),

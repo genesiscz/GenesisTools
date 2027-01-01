@@ -7,7 +7,8 @@ import SwiftUI
 /// re-evaluates the view graph and lays out the whole window. One working ring in the agent widget
 /// kept GenesisTools Preview at 23% CPU (2026-10-08). Here the turn is a layer animation, which the
 /// render server runs, so the app does no work between frames. WindowServer does: it draws the window again for every
-/// new position, so the turn has a few positions a second (`WorkingMotion`) and stops while nobody can see it.
+/// new position, so the turn has only the positions that an eye can tell apart (`WorkingMotion`), fewer while nobody uses
+/// the Mac, and none while nobody can see it.
 public struct SpinningArc: NSViewRepresentable {
     @GenReduceMotion private var reduceMotion
     @Environment(\.workingMotion) private var motion
@@ -41,7 +42,7 @@ public struct SpinningArc: NSViewRepresentable {
         private let arc = CAShapeLayer()
         private var period = 0.0
         private var spinning = false
-        private var motion = WorkingMotion.steps
+        private var motion = WorkingMotion.smooth
         private static let spinKey = "genesis.spin"
 
         override init(frame: NSRect) {
@@ -58,7 +59,7 @@ public struct SpinningArc: NSViewRepresentable {
         }
 
         func configure(color: CGColor, lineWidth: CGFloat, trim: ClosedRange<CGFloat>, period: Double, spinning: Bool,
-                       motion: WorkingMotion = .steps) {
+                       motion: WorkingMotion = .smooth) {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             arc.strokeColor = color
@@ -90,20 +91,12 @@ public struct SpinningArc: NSViewRepresentable {
 
         override func restartLoop() {
             arc.removeAnimation(forKey: Self.spinKey)
-            guard spinning, motion != .still, period > 0, seen else { return }
-            guard motion == .smooth else {
-                let count = LayerSteps.count(period: period)
-                let turn = (0..<count).map { -2 * Double.pi * Double($0) / Double(count) }
-                arc.add(LayerSteps.animation(keyPath: "transform.rotation.z", values: turn), forKey: Self.spinKey)
-                return
-            }
-            let spin = CABasicAnimation(keyPath: "transform.rotation.z")
-            spin.fromValue = 0
-            spin.toValue = -2 * Double.pi
-            spin.duration = period
-            spin.repeatCount = .infinity
-            spin.isRemovedOnCompletion = false
-            arc.add(spin, forKey: Self.spinKey)
+            guard spinning, motion != .still, period > 0, seen else { return MotionPace.shared.forget(self) }
+            let perSecond = motion.positionsPerSecond
+            let count = LayerSteps.count(period: period, perSecond: perSecond)
+            let turn = (0..<count).map { -2 * Double.pi * Double($0) / Double(count) }
+            arc.add(LayerSteps.animation(keyPath: "transform.rotation.z", values: turn, perSecond: perSecond), forKey: Self.spinKey)
+            if motion == .smooth { MotionPace.shared.follow(self) }
         }
     }
 }

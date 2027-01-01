@@ -30,7 +30,11 @@ are in [genesistools.md](genesistools.md)). Add a new entry at the end of its se
   `CABasicAnimation` has one at every refresh: three rings in a resting widget had their display redrawn 65 to 75
   times a second all day, at 0% CPU in the app. An endless mark uses `LayerSteps` (discrete values on one machine
   clock, so all marks step in one frame) and `LoopingLayerView` (stops when the window is covered or the displays
-  sleep). `preferredFrameRateRange` with a maximum of 30 changed nothing, 15 gave 26 a second, 12 discrete steps 14.
+  sleep). **Count the positions by what an eye can see, not by the lowest cost:** 8 a second moved the end of a 9 pt ring
+  by 2 pt and looked like a lag; 30 move it 0.6 pt. On a Mac in use, WindowServer took 145% of a core with 30 positions,
+  146% with 8 and 152% with a still ring (medians of 7 interleaved rounds, runs from 117 to 190%), so the three cannot be
+  told apart; every refresh read 170%. So `WorkingMotion.smooth` has 30, and `MotionPace` lowers it to 8 when nobody has
+  touched the Mac for 5 minutes, which is when a still display would save something (2027-01-01). `preferredFrameRateRange` with a maximum of 30 changed nothing, 15 gave 26 a second, 12 discrete steps 14.
   Measure redraws a second and the redrawn area too, never only the process (2026-12-31).
 
 ### A clear window with a system shadow is redrawn all the time

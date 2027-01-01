@@ -97,7 +97,7 @@ struct WidgetHostView: View {
         )
         .nativeSettingsAppearance(model.appearance)
         .widgetAccessibility(reduceMotion: model.reduceMotion, reduceTransparency: model.reduceTransparency)
-        .environment(\.workingMotion, WorkingMotion(rawValue: model.preferences.workingMark) ?? .steps)
+        .environment(\.workingMotion, WorkingMotion(rawValue: model.preferences.workingMark) ?? .smooth)
         // A file link in a card, a prompt or a transcript opens by Inbox behavior → Clicking a file link, never through
         // the system's openURL, which answered a plain `/Users/…/Note.md` link with Finder's "-50" alert (2026-11-01).
         .pathLinks(model.pathLinks)

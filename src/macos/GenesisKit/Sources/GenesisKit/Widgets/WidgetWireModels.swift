@@ -575,8 +575,8 @@ public struct WidgetPreferences: Codable, Equatable, Sendable {
     @WidgetInboxPreference public var markReadOn: String = "click"
     /// The hover list while an item was opened in it: "wide" (default, wider and taller until it closes) or "same".
     @WidgetInboxPreference public var previewEntryWidth: String = "wide"
-    /// How a working session's ring moves (`WorkingMotion`): "steps" (default), "smooth" or "still".
-    @WidgetInboxPreference public var workingMark: String = "steps"
+    /// How a working session's ring moves (`WorkingMotion`): "smooth" (default), "steps" or "still".
+    @WidgetInboxPreference public var workingMark: String = "smooth"
     /// The filter a session's inbox opens with: "all" (default), "inbox" or "decisions".
     public var inboxFilter: String
     /// The filter the inbox of every session opens with: "all" (default), "needs" or "unread".

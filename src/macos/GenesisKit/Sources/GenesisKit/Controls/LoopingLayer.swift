@@ -1,18 +1,26 @@
 import AppKit
 import SwiftUI
 
-/// How an endless "working" mark moves. WindowServer draws a mark's window again for every new position, and a smooth
-/// turn has one at every display refresh: three small rings in the collapsed widget had their display redrawn 65 to 75
-/// times a second all day, while the app itself showed 0% CPU (2026-12-31).
+/// How an endless "working" mark moves. WindowServer draws a mark's window again for every new position, and a plain
+/// layer animation has one at every display refresh: three small rings in the collapsed widget had their display redrawn
+/// 65 to 75 times a second all day, while the app itself showed 0% CPU (2026-12-31).
 public enum WorkingMotion: String, CaseIterable, Sendable {
-    /// `steps`: `stepsPerSecond` positions a second, every mark in the same display frame. `smooth`: every refresh.
-    case steps, smooth, still
+    /// `smooth`: `smoothPerSecond` positions a second while somebody uses the Mac, `stepsPerSecond` while nobody does.
+    /// `steps`: always `stepsPerSecond`. Every mark moves in the same display frame.
+    case smooth, steps, still
 
+    /// The end of a 9 pt ring moves 0.6 pt per position, so more cannot be seen. 8 a second moved it 2 pt, which looked
+    /// like a lag (2027-01-01).
+    public static let smoothPerSecond = 30.0
     public static let stepsPerSecond = 8.0
+
+    @MainActor var positionsPerSecond: Double {
+        self == .smooth && MotionPace.shared.isSomebodyHere ? Self.smoothPerSecond : Self.stepsPerSecond
+    }
 }
 
 private struct WorkingMotionKey: EnvironmentKey {
-    static let defaultValue = WorkingMotion.steps
+    static let defaultValue = WorkingMotion.smooth
 }
 
 extension EnvironmentValues {
@@ -24,13 +32,14 @@ extension EnvironmentValues {
 
 enum LayerSteps {
     /// The number of positions in one cycle of about `period` seconds.
-    static func count(period: Double) -> Int { max(2, Int((period * WorkingMotion.stepsPerSecond).rounded())) }
+    static func count(period: Double, perSecond: Double) -> Int { max(2, Int((period * perSecond).rounded())) }
 
     /// Holds each value for one step, endlessly. It begins at a whole cycle of the machine clock, so marks that start
     /// at different moments, in different windows or processes, still step in the same display frame.
-    static func animation(keyPath: String, values: [Double], now: CFTimeInterval = CACurrentMediaTime()) -> CAKeyframeAnimation {
+    static func animation(keyPath: String, values: [Double], perSecond: Double,
+                          now: CFTimeInterval = CACurrentMediaTime()) -> CAKeyframeAnimation {
         let animation = CAKeyframeAnimation(keyPath: keyPath)
-        let cycle = Double(values.count) / WorkingMotion.stepsPerSecond
+        let cycle = Double(values.count) / perSecond
         animation.calculationMode = .discrete
         animation.values = values
         animation.keyTimes = (0...values.count).map { NSNumber(value: Double($0) / Double(values.count)) }
@@ -39,6 +48,67 @@ enum LayerSteps {
         animation.isRemovedOnCompletion = false
         animation.beginTime = (now / cycle).rounded(.down) * cycle
         return animation
+    }
+}
+
+/// Whether somebody uses the Mac, for the marks that move smoothly only then. One timer waits for the moment when nobody
+/// has touched the Mac for `awayAfter`, and only while such a mark runs; after that the next input event ends the pause.
+@MainActor
+final class MotionPace {
+    /// Tests replace it.
+    static var shared = MotionPace()
+    static let awayAfter: TimeInterval = 300
+
+    private(set) var isSomebodyHere = true
+    private let idleSeconds: @MainActor () -> TimeInterval
+    private let marks = NSHashTable<LoopingLayerView>.weakObjects()
+    private var timer: Timer?
+    private var monitors: [Any] = []
+
+    init(idleSeconds: @escaping @MainActor () -> TimeInterval = { ActivityRecorder.idleSeconds() }) {
+        self.idleSeconds = idleSeconds
+    }
+
+    func follow(_ mark: LoopingLayerView) {
+        marks.add(mark)
+        if timer == nil, isSomebodyHere { look() }
+    }
+
+    func forget(_ mark: LoopingLayerView) { marks.remove(mark) }
+
+    /// Somebody there: look again when the pause could be long enough. Nobody: slow down and wait for an event.
+    func look() {
+        timer?.invalidate()
+        timer = nil
+        guard marks.anyObject != nil || !isSomebodyHere else { return }
+        let idle = idleSeconds()
+        guard idle < Self.awayAfter else { return become(here: false) }
+        let next = Timer(timeInterval: max(1, Self.awayAfter - idle), repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.look() }
+        }
+        next.tolerance = 30
+        RunLoop.main.add(next, forMode: .common)
+        timer = next
+        become(here: true)
+    }
+
+    private func become(here: Bool) {
+        guard here != isSomebodyHere else { return }
+        isSomebodyHere = here
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        if !here {
+            let input: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .scrollWheel, .keyDown]
+            let global = NSEvent.addGlobalMonitorForEvents(matching: input) { [weak self] _ in
+                MainActor.assumeIsolated { self?.look() }
+            }
+            let local = NSEvent.addLocalMonitorForEvents(matching: input) { [weak self] event in
+                MainActor.assumeIsolated { self?.look() }
+                return event
+            }
+            monitors = [global, local].compactMap { $0 }
+        }
+        marks.allObjects.forEach { $0.restartLoop() }
     }
 }
 

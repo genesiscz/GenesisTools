@@ -167,8 +167,8 @@ final class SpinningArcTests: XCTestCase {
         window.contentView = view
         let spin = try XCTUnwrap(arc.animation(forKey: "genesis.spin") as? CAKeyframeAnimation)
         XCTAssertEqual(spin.calculationMode, .discrete, "a smooth turn makes WindowServer redraw at every refresh")
-        XCTAssertEqual(spin.values?.count, 13)
-        XCTAssertEqual(spin.duration, 13 / WorkingMotion.stepsPerSecond)
+        XCTAssertEqual(spin.values?.count, 50)
+        XCTAssertEqual(spin.duration, 50 / WorkingMotion.smoothPerSecond)
         XCTAssertEqual(spin.repeatCount, .infinity)
         view.removeFromSuperview()
         XCTAssertNil(arc.animation(forKey: "genesis.spin"))
@@ -178,21 +178,48 @@ final class SpinningArcTests: XCTestCase {
         XCTAssertNil(arc.animation(forKey: "genesis.spin"))
         XCTAssertEqual(arc.strokeStart, 0.12)
         XCTAssertEqual(arc.strokeEnd, 0.78)
-        view.configure(color: NSColor.blue.cgColor, lineWidth: 2, trim: 0.12...0.78, period: 1.65, spinning: true, motion: .smooth)
-        XCTAssertNotNil(arc.animation(forKey: "genesis.spin") as? CABasicAnimation, "smooth is one setting away")
+        view.configure(color: NSColor.blue.cgColor, lineWidth: 2, trim: 0.12...0.78, period: 1.65, spinning: true, motion: .steps)
+        XCTAssertEqual((arc.animation(forKey: "genesis.spin") as? CAKeyframeAnimation)?.values?.count, 13, "fewer positions are one setting away")
         view.configure(color: NSColor.blue.cgColor, lineWidth: 2, trim: 0.12...0.78, period: 1.65, spinning: true, motion: .still)
         XCTAssertNil(arc.animation(forKey: "genesis.spin"))
     }
 
     func testMarksThatStartAtDifferentMomentsStepInTheSameFrame() {
-        let step = 1 / WorkingMotion.stepsPerSecond
-        for (count, now) in [(13, 1000.0), (13, 1000.07), (9, 98_765.432), (2, 0.4)] {
-            let animation = LayerSteps.animation(keyPath: "opacity", values: (0..<count).map(Double.init), now: now)
-            let steps = animation.beginTime / step
-            XCTAssertEqual(steps, steps.rounded(), accuracy: 1e-6, "a mark that begins between two steps adds its own redraws")
-            XCTAssertLessThanOrEqual(animation.beginTime, now)
-            XCTAssertEqual(animation.duration / Double(count), step, accuracy: 1e-9)
+        for perSecond in [WorkingMotion.smoothPerSecond, WorkingMotion.stepsPerSecond] {
+            let step = 1 / perSecond
+            for (count, now) in [(13, 1000.0), (50, 1000.07), (9, 98_765.432), (2, 0.4)] {
+                let animation = LayerSteps.animation(keyPath: "opacity", values: (0..<count).map(Double.init), perSecond: perSecond, now: now)
+                let steps = animation.beginTime / step
+                XCTAssertEqual(steps, steps.rounded(), accuracy: 1e-6, "a mark that begins between two steps adds its own redraws")
+                XCTAssertLessThanOrEqual(animation.beginTime, now)
+                XCTAssertEqual(animation.duration / Double(count), step, accuracy: 1e-9)
+            }
         }
+    }
+
+    func testASmoothRingSlowsDownWhileNobodyUsesTheMacAndIsSmoothAgainAtTheFirstInput() throws {
+        _ = NSApplication.shared
+        let (sees, shared) = (LoopingLayerView.sees, MotionPace.shared)
+        var idle = 0.0
+        LoopingLayerView.sees = { _ in true }
+        MotionPace.shared = MotionPace(idleSeconds: { idle })
+        defer { (LoopingLayerView.sees, MotionPace.shared) = (sees, shared) }
+        let window = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 40, height: 40),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let ring = SpinningArc.ArcView(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+        ring.configure(color: NSColor.blue.cgColor, lineWidth: 2, trim: 0.12...0.78, period: 1.65, spinning: true)
+        window.contentView = ring
+        let arc = try XCTUnwrap(ring.layer?.sublayers?.first)
+        let positions = { (arc.animation(forKey: "genesis.spin") as? CAKeyframeAnimation)?.values?.count }
+        XCTAssertEqual(positions(), 50)
+        idle = MotionPace.awayAfter
+        MotionPace.shared.look()
+        XCTAssertEqual(positions(), 13, "nobody there: 8 positions a second")
+        idle = 0
+        MotionPace.shared.look()
+        XCTAssertEqual(positions(), 50, "the first input brings the smooth turn back")
     }
 
     func testAMarkNobodyCanSeeStandsStillAndMovesAgainWhenItIsSeen() throws {

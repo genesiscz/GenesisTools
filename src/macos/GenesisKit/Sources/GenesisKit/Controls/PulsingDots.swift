@@ -53,12 +53,11 @@ public struct PulsingDots: NSViewRepresentable {
             var spacing: CGFloat
             var period: Double
             var stagger: Double
-            var motion = WorkingMotion.steps
+            var motion = WorkingMotion.smooth
         }
 
         private var style: Style?
         private var dots: [CALayer] = []
-        private static let pulseKey = "genesis.pulse"
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -102,40 +101,23 @@ public struct PulsingDots: NSViewRepresentable {
 
         override func restartLoop() {
             guard let style else { return }
-            let now = CACurrentMediaTime()
+            let runs = seen && style.period > 0
+            let perSecond = style.motion.positionsPerSecond
+            let steps = LayerSteps.count(period: max(style.period, 0.1) * 2, perSecond: perSecond)
             for (index, dot) in dots.enumerated() {
                 dot.removeAllAnimations()
                 // A static indicator stays legible when motion is disabled.
                 dot.transform = style.period > 0 ? CATransform3DMakeScale(0.55, 0.55, 1) : CATransform3DIdentity
                 dot.opacity = style.period > 0 ? 0.4 : 0.8
-                guard seen, style.period > 0 else { continue }
-                if style.motion == .steps {
-                    // Every dot shares the clock; the stagger is a whole number of steps.
-                    let steps = LayerSteps.count(period: style.period * 2)
-                    let shift = index * max(1, Int((style.stagger * WorkingMotion.stepsPerSecond).rounded())) % steps
-                    let rise = (0..<steps).map { (1 - cos(2 * .pi * Double(($0 + steps - shift) % steps) / Double(steps))) / 2 }
-                    for (path, low) in [("transform.scale", 0.55), ("opacity", 0.4)] {
-                        dot.add(LayerSteps.animation(keyPath: path, values: rise.map { low + (1 - low) * $0 }), forKey: path)
-                    }
-                    continue
+                guard runs else { continue }
+                // Every dot shares the clock; the stagger is a whole number of steps.
+                let shift = index * max(1, Int((style.stagger * perSecond).rounded())) % steps
+                let rise = (0..<steps).map { (1 - cos(2 * .pi * Double(($0 + steps - shift) % steps) / Double(steps))) / 2 }
+                for (path, low) in [("transform.scale", 0.55), ("opacity", 0.4)] {
+                    dot.add(LayerSteps.animation(keyPath: path, values: rise.map { low + (1 - low) * $0 }, perSecond: perSecond), forKey: path)
                 }
-                let scale = CABasicAnimation(keyPath: "transform.scale")
-                scale.fromValue = 0.55
-                scale.toValue = 1
-                let fade = CABasicAnimation(keyPath: "opacity")
-                fade.fromValue = 0.4
-                fade.toValue = 1
-                let pulse = CAAnimationGroup()
-                pulse.animations = [scale, fade]
-                pulse.duration = style.period
-                pulse.autoreverses = true
-                pulse.repeatCount = .infinity
-                pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                pulse.beginTime = now + Double(index) * style.stagger
-                pulse.fillMode = .backwards
-                pulse.isRemovedOnCompletion = false
-                dot.add(pulse, forKey: Self.pulseKey)
             }
+            if runs, style.motion == .smooth { MotionPace.shared.follow(self) } else { MotionPace.shared.forget(self) }
         }
     }
 }
