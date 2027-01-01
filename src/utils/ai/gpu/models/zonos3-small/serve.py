@@ -62,6 +62,10 @@ class Speech(BaseModel):
     response_format: Literal["wav", "pcm", "mp3", "opus", "flac"] = "wav"
     stream: bool = True
     seed: int | None = Field(None, ge=0, lt=2**63)
+    # Classifier-free guidance scales (1 = off), as in the authors' server. Absent: the engine's own default.
+    reference_cfg: float | None = Field(None, ge=1.0, le=5.0)
+    instruction_cfg: float | None = Field(None, ge=1.0, le=5.0)
+    tag_cfg: float | None = Field(None, ge=1.0, le=5.0)
 
 
 class Refused(Exception):
@@ -110,6 +114,9 @@ def start_speech(engine: Engine, body: Speech):
         language=body.language,
         sampling=sampling(body.seed),
         max_seconds=MAX_AUDIO_SECONDS,
+        **body.model_dump(include={"reference_cfg", "instruction_cfg"}, exclude_none=True),
+        # Measured in the trial: the engine's default of 1.5 gave no sound at all for "[whispering] ...".
+        tag_cfg=body.tag_cfg or 1.0,
     )
 
 
