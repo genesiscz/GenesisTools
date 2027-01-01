@@ -116,6 +116,24 @@ extension ClipsWindowModel {
         }
     }
 
+    /// Only the button under the sentence about broken words calls this. The service asks with the time first, as for a
+    /// clip without words, and the yes goes through the same button.
+    func hearAgain() {
+        guard let id = clipID else { return }
+        Task {
+            do {
+                let answer = try await backend.call(ClipsAPI.Transcribe.self, .init(clipId: id))
+                if let job = answer.job {
+                    heard(job)
+                } else if answer.status == "present" {
+                    await refreshClip(id)
+                } else if answer.status == "confirm", clipID == id {
+                    wordsQuestion = WordsQuestion(clip: id, seconds: answer.durationSec ?? 0, reason: answer.reason ?? "")
+                }
+            } catch { fail(error, "clip.transcribe") }
+        }
+    }
+
     func runCheck(caption: String?) {
         guard let id = clipID, let channel = checkChannel else { return }
         check = .loading

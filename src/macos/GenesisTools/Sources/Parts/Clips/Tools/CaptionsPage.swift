@@ -9,7 +9,7 @@ struct CaptionsPage: View {
         let _ = RenderProbe.hit("clips.captionsPage")
         let isOff = model.look?.captions.value == "off", item = model.chosenLine
         Group {
-            if let question = model.wordsQuestion, question.clip == model.clipID {
+            if let question = model.wordsQuestion, question.clip == model.clipID, model.clip.value?.brokenWords == nil {
                 ToolPage(.captions) { WordsBanner(question: question) { model.confirmTranscription() }.foregroundStyle(skin(.ink)) } chosen: { EmptyView() }
             } else {
                 LookPage(model.captionShelf) {
@@ -29,6 +29,39 @@ struct CaptionsPage: View {
     private struct Read: Equatable { let item: ClipsItem?; let undo: String?; let redo: String? }
 }
 
+/// One line about the words that came through broken, with the way to hear them again.
+struct BrokenWordsLine: View {
+    let model: ClipsWindowModel
+    let broken: ClipsBrokenWords
+    @Environment(\.clipsSkin) private var skin
+
+    var body: some View {
+        let _ = RenderProbe.hit("clips.brokenWords")
+        let isRunning = model.jobs.contains { $0.isOpen && $0.kind == ClipsAPI.Transcribe.name && $0.target.clipId == model.clipID }
+        if let question = model.wordsQuestion, question.clip == model.clipID {
+            WordsBanner(question: question, confirm: { model.confirmTranscription() }, putAway: { model.wordsQuestion = nil }).foregroundStyle(skin(.ink))
+        } else {
+            line(isRunning)
+        }
+    }
+
+    private func line(_ isRunning: Bool) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(skin(.warning)).accessibilityHidden(true)
+            Text(verbatim: broken.say).font(ClipsFont.read(12.5)).foregroundStyle(skin(.text)).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            if let again = broken.hearAgain {
+                VStack(spacing: 2) {
+                    Button(isRunning ? "Hearing it" : "Hear it again") { model.hearAgain() }.buttonStyle(.clipsKey()).fixedSize().disabled(isRunning)
+                        .instantTooltip("This Mac listens to it once more")
+                    Text(verbatim: "About \(ClipsBrokenWords.time(again.sec))").font(ClipsFont.read(11)).foregroundStyle(skin(.second)).fixedSize()
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
 /// Every line beside the clip. A click goes to it and chooses it.
 struct CaptionLines: View {
     let model: ClipsWindowModel
@@ -44,6 +77,7 @@ struct CaptionLines: View {
         let _ = RenderProbe.hit("clips.captionLines")
         let all = model.captionItems, words = find.trimmingCharacters(in: .whitespaces), lines = words.isEmpty ? all : all.filter { $0.title.localizedCaseInsensitiveContains(words) }
         VStack(alignment: .leading, spacing: 0) {
+            if let broken = model.clip.value?.brokenWords { BrokenWordsLine(model: model, broken: broken).padding(.bottom, 8) }
             DeskHead(all.isEmpty ? "No captions" : words.isEmpty ? Plural.count(all.count, "line") : "\(lines.count) of \(all.count) lines") {
                 if !all.isEmpty {
                     HStack(spacing: 6) {

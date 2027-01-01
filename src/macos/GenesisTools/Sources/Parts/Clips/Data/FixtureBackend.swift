@@ -222,6 +222,9 @@ final class FixtureBackend: ClipsBackend {
         }
     }
 
+    /// One field of a clip's detail, for a test.
+    func put(field: String, _ value: Any, clip: String) { put(field, value, clip: clip) }
+
     private func put(_ field: String, _ value: Any, clip: String) {
         guard var all = data["clips"] as? [String: Any], var one = all[clip] as? [String: Any] else { return }
         one[field] = value

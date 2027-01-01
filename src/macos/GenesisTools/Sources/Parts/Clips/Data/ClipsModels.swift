@@ -164,6 +164,18 @@ struct ClipsCandidate: Decodable, Equatable, Identifiable {
     var danger: ClipsDanger?
 }
 
+/// Words of the captions that came through broken, and whether this Mac can hear them again.
+struct ClipsBrokenWords: Decodable, Equatable {
+    struct Again: Decodable, Equatable { let sec: Double }
+    let broken: Int
+    let of: Int
+    let say: String
+    let hearAgain: Again?
+
+    /// "40 seconds", "2 minutes"
+    static func time(_ seconds: Double) -> String { seconds < 60 ? Plural.count(max(1, Int(seconds.rounded())), "second") : ClipsTime.spoken(seconds) }
+}
+
 struct ClipsProposal: Decodable, Equatable, Identifiable {
     enum State: String, Codable { case proposed, accepted, dropped }
     struct Variant: Decodable, Equatable, Identifiable { let id: String; let title: String; let reason: String }
@@ -275,6 +287,8 @@ struct ClipsDetail: Decodable, Equatable {
     let clip: Clip
     let facts: Facts
     var danger: ClipsDanger?
+    /// Nil when no caption word is broken.
+    var brokenWords: ClipsBrokenWords?
     var proposals: [ClipsProposal]
     let transcript: Bool
     let exports: [String]
@@ -313,7 +327,7 @@ struct ClipsDetail: Decodable, Equatable {
     }
 
     /// `words` is the window's own reading of the caption lines and never on the wire.
-    private enum CodingKeys: String, CodingKey { case clip, facts, danger, proposals, transcript, exports, titles, hook, post, webcam, notes, look, trim, told, spans, audience, effects, undo, redo, shape }
+    private enum CodingKeys: String, CodingKey { case brokenWords = "words", clip, facts, danger, proposals, transcript, exports, titles, hook, post, webcam, notes, look, trim, told, spans, audience, effects, undo, redo, shape }
 
     /// The words over the first seconds, whoever wrote them.
     struct Hook: Decodable, Equatable { let text: String; let fromSec: Double; let toSec: Double }

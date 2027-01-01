@@ -38,7 +38,7 @@ private struct WordsAlone: View {
     var body: some View {
         let _ = RenderProbe.hit("clips.wordsAlone")
         ToolPage(.words, says: model.wordsWords) {
-            if let question = model.wordsQuestion, question.clip == model.clipID { WordsBanner(question: question) { model.confirmTranscription() }.foregroundStyle(skin(.ink)) }
+            if let question = model.wordsQuestion, question.clip == model.clipID { WordsBanner(question: question, confirm: { model.confirmTranscription() }, putAway: model.clip.value?.brokenWords == nil ? nil : { model.wordsQuestion = nil }).foregroundStyle(skin(.ink)) }
         } chosen: {
             if let word = model.chosenWord { WordValues(model: model, word: word).id(word.index) }
             WordsOfClip(model: model, isAlone: true)
