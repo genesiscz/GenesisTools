@@ -28,7 +28,7 @@ import type { NotificationEvent } from "@genesiscz/utils/notifications/types";
 import { APICallError, RetryError } from "ai";
 import { guessTokens } from "./guess";
 import { unusableAccounts } from "./health";
-import { providerWord } from "./notice";
+import { clockTime, providerWord } from "./notice";
 import {
     endYes,
     QuestionGone,
@@ -169,6 +169,11 @@ interface Offered {
 function modelOf(entry: Offered, yes: Yes): OfferedModel {
     const named = yes.models?.[entry.account.id];
     return entry.models.find((model) => model.id === named) ?? entry.models[0];
+}
+
+/** When a limit ends, for a sort: an end that is not known comes last. */
+function endsAt(until: string | null | undefined): number {
+    return until ? Date.parse(until) : Number.MAX_SAFE_INTEGER;
 }
 
 function nextMidnight(from: Date): string {
@@ -350,7 +355,28 @@ export async function openAiUse(
         // Never a fresh read here: a question stands before the yes for the accounts it offers.
         const snapshots = await readings();
         const accounts: (ConsentAccount & { used: number })[] = offered.map((entry) => {
-            const limits = limitsOf(entry, entry.models[0], snapshots);
+            const now = deps.now();
+            // Models with room first, in their declared order; then the full ones, the soonest free first. So the
+            // first one is full only when all are, and then it says when the account is free again.
+            const shown = entry.models
+                .map((model) => ({ model, limits: limitsOf(entry, model, snapshots) }))
+                .sort((a, b) => {
+                    if (a.limits.full && b.limits.full) {
+                        return endsAt(a.limits.until) - endsAt(b.limits.until);
+                    }
+
+                    return Number(a.limits.full) - Number(b.limits.full);
+                });
+            const limits = shown[0].limits;
+            // An account with one model says its limit in the row itself.
+            const titleOf = ({ model, limits: own }: (typeof shown)[number]) => {
+                if (shown.length < 2 || !own.full) {
+                    return model.title;
+                }
+
+                const until = own.until ? ` until ${clockTime(own.until, now)}` : "";
+                return `${model.title}, at its limit${until}`.slice(0, 100);
+            };
             // The highest estimate of its models, so a pick never costs more than the row said.
             const usd = entry.models.flatMap((model) => (model.usd ? [model.usd] : []));
             const dearest = usd.sort((a, b) => b.about - a.about)[0] ?? null;
@@ -364,15 +390,18 @@ export async function openAiUse(
                     blocked(entry.account.id) ??
                     (limits.full ? { id: entry.account.id, why: "limit", until: limits.until } : null),
                 usd: dearest,
-                models: entry.models.map(({ id, title }) => ({ id, title })),
+                models: shown.map((offer) => ({ id: offer.model.id, title: titleOf(offer) })),
                 used: limits.used,
             };
         });
         // Free ones by their room, then the ones at a limit by when it ends, then the ones that cannot work.
         const group = (account: ConsentAccount) => (account.stopped ? (account.stopped.why === "limit" ? 1 : 2) : 0);
-        const end = (account: ConsentAccount) =>
-            account.stopped?.until ? Date.parse(account.stopped.until) : Number.MAX_SAFE_INTEGER;
-        accounts.sort((a, b) => group(a) - group(b) || end(a) - end(b) || (group(a) === 0 ? a.used - b.used : 0));
+        accounts.sort(
+            (a, b) =>
+                group(a) - group(b) ||
+                endsAt(a.stopped?.until) - endsAt(b.stopped?.until) ||
+                (group(a) === 0 ? a.used - b.used : 0)
+        );
 
         const usable = accounts.filter((account) => !account.stopped && account.costs === "plan");
         const pool = readConsent().tools[use.tool]?.pool ?? [];
@@ -395,8 +424,10 @@ export async function openAiUse(
         return known(outcome.remember ? (outcome.picked ?? [...ticked]) : [...ticked]);
     }
 
-    /** The model of each account that offered a pick: what the person picked, else the default. */
-    function pickedModels(outcome: RequestOutcome, ids: readonly string[]): Record<string, string> {
+    /** The model of each account that offered a pick: what the person picked, else the first one the question showed. */
+    function pickedModels(outcome: RequestOutcome, ids: readonly string[], request: string): Record<string, string> {
+        const rows = deps.journal().get(request)?.request.rows ?? [];
+
         return Object.fromEntries(
             ids.flatMap((id) => {
                 const entry = byId(id);
@@ -404,7 +435,9 @@ export async function openAiUse(
                     return [];
                 }
 
-                const picked = entry.models.find((model) => model.id === outcome.chosen?.[id]) ?? entry.models[0];
+                const offer = (model: string | undefined) => entry.models.find((candidate) => candidate.id === model);
+                const shownFirst = rows.find((row) => row.id === id)?.choice?.options[0]?.id;
+                const picked = offer(outcome.chosen?.[id]) ?? offer(shownFirst) ?? entry.models[0];
                 return [[id, picked.id] as const];
             })
         );
@@ -435,7 +468,7 @@ export async function openAiUse(
                         capUsd: money ? MONEY_CAP_USD : null,
                         via: outcome.via ?? "dialog",
                         at: answeredAt,
-                        models: pickedModels(outcome, ids),
+                        models: pickedModels(outcome, ids, request),
                     },
                 },
                 request
