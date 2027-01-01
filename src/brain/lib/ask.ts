@@ -212,10 +212,9 @@ function rank(asked: Question, deps: AskDeps, { terms, closed, pages }: Omit<Gat
 
     for (const { passage } of ranked) {
         const count = taken.get(passage.source) ?? 0;
-        // A session that was continued in another one holds the same words again.
         const same = `${passage.source} ${passage.text}`;
 
-        if (passages.length >= limit || count >= each || shown.has(same)) {
+        if (passages.length >= limit || count >= each || (deps.sources[passage.source].repeats && shown.has(same))) {
             continue;
         }
 

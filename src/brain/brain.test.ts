@@ -204,13 +204,36 @@ describe("a question to every source", () => {
             false,
             Array.from({ length: 20 }, (_, index) => passage(`Invoice ${index}`, `invoice ${index}`))
         );
-        const twice = source("Agent sessions", true, [passage("A", "invoice again"), passage("B", "invoice again")]);
+        const twice = {
+            ...source("Agent sessions", true, [passage("A", "invoice again"), passage("B", "invoice again")]),
+            repeats: true as const,
+        };
         const { passages } = await brain("owner", { mail: many, sessions: twice, work }).brain.call("ask", {
             question: "invoice",
             limit: 8,
         });
         expect(passages.filter(({ source: id }) => id === "mail")).toHaveLength(4);
         expect(passages.filter(({ source: id }) => id === "sessions")).toHaveLength(1);
+    });
+
+    test("items with no text, and mails of one sender, each stand on their own", async () => {
+        const items = source("Work items", true, [
+            passage("Rewrite the import", ""),
+            passage("The import is slow", ""),
+        ]);
+        const mails = source("Mail", false, [
+            passage("The import file", "Ada ada@example.com"),
+            passage("Your import", "Ada ada@example.com"),
+        ]);
+        const { passages } = await brain("owner", { work: items, mail: mails }).brain.call("ask", {
+            question: "import",
+        });
+        expect(passages.map(({ title }) => title).toSorted()).toEqual([
+            "Rewrite the import",
+            "The import file",
+            "The import is slow",
+            "Your import",
+        ]);
     });
 
     test("a question without a word, and a day that is none, are refused", async () => {
