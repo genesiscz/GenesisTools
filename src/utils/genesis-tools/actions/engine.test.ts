@@ -31,7 +31,7 @@ import {
     type NeedSpec,
 } from "@genesiscz/utils/genesis-tools/capability/needs";
 import { connectGenesisToolsService, genesisToolsSourceRoot } from "@genesiscz/utils/genesis-tools/service/clients";
-import { startGenesisToolsService } from "@genesiscz/utils/genesis-tools/service/host";
+import { callerIsAgent, startGenesisToolsService } from "@genesiscz/utils/genesis-tools/service/host";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { genesisAppBundlePath } from "@genesiscz/utils/macos/genesis-app";
 import { appNeedFixture } from "@genesiscz/utils/macos/testing/app-need";
@@ -1047,6 +1047,27 @@ describe("the service client", () => {
             client?.close();
             start.host.stop("test");
         }
+    });
+
+    test("an agent that says it is a person is still an agent, and the system is asked once for each connection", () => {
+        let asked = 0;
+        const reads = (harness: string | null) => ({
+            self: 0,
+            executable: () => "/usr/local/bin/bun",
+            behind: () => {
+                asked++;
+                return harness ? { harness, sessionId: null, by: "ancestor" as const, pid: 7 } : null;
+            },
+        });
+        const agent = { state: { caller: "person" as const }, peerPid: 4242 };
+        expect(callerIsAgent(agent, reads("claude-code"))).toBe(true);
+        expect(callerIsAgent(agent, reads(null))).toBe(true);
+        expect(asked).toBe(1);
+
+        const person = { state: { caller: "face" as const }, peerPid: 4243 };
+        expect(callerIsAgent(person, reads(null))).toBe(false);
+        expect(callerIsAgent({ state: { caller: "agent" }, peerPid: 4244 }, reads(null))).toBe(true);
+        expect(asked).toBe(2);
     });
 
     test("a refused hello closes the socket it opened", async () => {

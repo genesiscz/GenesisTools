@@ -2,30 +2,35 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SUPERTONIC_MEDIA } from "@genesiscz/utils/ai/catalog/media/supertonic";
 import type { MediaOffer } from "@genesiscz/utils/ai/catalog/media/types";
+import { downloadAnswer } from "@genesiscz/utils/cli/person-yes";
 import { htmlToText } from "@genesiscz/utils/markdown/html-to-text";
 import { createCanvas } from "@napi-rs/canvas";
 import { hasYes, proofOf, videoNeeds } from "./check";
 import { sourceNames } from "./cited";
+import { openDoor } from "./door";
 import { DRAWINGS, drawingNamed } from "./drawings";
 import { countedTo } from "./drawings/cube";
 import { checkSentence, faultsOf, numbersIn, sumOf } from "./evidence";
 import { placeScenes, stretchesOf } from "./layout";
 import { makeAgain, makeParts } from "./make";
 import { billOf, type Until } from "./needs";
+import { needRow } from "./overview";
 import { readyToPaint } from "./paint/canvas";
 import { creditsOf, madeByAiOf, postFaults, sourceLines } from "./post-rules";
 import { maySay, proofKey } from "./proof";
 import { SCIENCE } from "./science";
-import { giveVerdict, OtherWords, setScript } from "./script";
+import { giveVerdict, OtherWords, pickTake, setScript } from "./script";
 import { scriptKey } from "./script-key";
 import { panSideOf } from "./shots";
 import { voicedStretch } from "./sound";
 import { addFact, addSource, siteOf } from "./sources";
-import { captionWords, unspoken, voiceNeed, wordStarts, wordsKey } from "./spoken";
+import { captionWords, unspoken, voiceNeed, withCuesApart, wordStarts, wordsKey } from "./spoken";
 import { newVideo, readVideo, StaleRevision, studioDir } from "./store";
 import { fakeDoor, PAGE_ONE, PAGE_TWO, sentence, VOICE_ROW, videoWith, yesTo } from "./test-video";
 import type { Fact, See, StudioScene, StudioVideo } from "./types";
+import { voiceNameFor } from "./voice-model";
 
 let home: string;
 const before = process.env.GENESIS_TOOLS_HOME;
@@ -396,6 +401,48 @@ describe("where a sentence stands", () => {
 });
 
 describe("what a video needs", () => {
+    test("no part is ordered for a voice whose model is not on this Mac, and a video in Czech keeps that voice", async () => {
+        const { id, revision } = await newVideo({ series: "science", question: "Which voice?" });
+        const { verdict: _verdict, ...scene } = sentence("s1", "One cloud.");
+        const voice = { accountId: "this-mac", provider: "supertonic", model: "supertonic-3", name: "M1" };
+        await setScript({ videoId: id, revision, change: { scenes: [scene], voice } });
+        const real = await openDoor();
+        const absent = real.missing(voice);
+        expect(absent?.inTerminal).toMatch(/Supertonic 3 is not on this Mac yet. It is 380.*voice-model/);
+        expect(absent?.say).not.toContain("voice-model");
+        expect(real.missing(SCIENCE.voice)).toBeNull();
+
+        const door = fakeDoor(join(home, "absent"), real.offers);
+        door.missing = real.missing;
+        const { needs, made } = await makeParts({ videoId: id, until: "voice", door, signal });
+        expect([made, door.asked]).toEqual([[], []]);
+        expect(needs.map(({ state, why }) => [state, why])).toEqual([["asks", absent?.say ?? null]]);
+        expect(needs.map((need) => needRow(need).waitsForModel)).toEqual([true]);
+        await expect(
+            makeAgain({ videoId: id, scene: "s1", part: "voice", until: "voice", door, signal })
+        ).rejects.toThrow("not on this Mac yet");
+        expect(voiceNameFor(voice, "cs")).toBe("M1");
+        expect(voiceNameFor(SCIENCE.voice, "cs")).toBe("Zuzana");
+        // German is refused before the video is saved, not when the first sentence is spoken.
+        expect([voiceNameFor(voice, "de"), voiceNameFor(SCIENCE.voice, "de")]).toEqual([undefined, undefined]);
+
+        const spoken = { path: "/tmp/me.wav", sha: "a", of: "other words", by: "person" as const };
+        const old = { ...readVideo(id), scenes: [sentence("s1", "One cloud.", { spoken })] };
+        const [own] = videoNeeds(old, door, "voice");
+        expect(own?.why).toContain("speaks other words");
+        expect([own?.waitsForModel, own?.inTerminal]).toEqual([undefined, undefined]);
+    });
+
+    test("a download needs a yes: an agent and a program give it with the flag only", () => {
+        const answers = [
+            downloadAnswer({ yes: false, isAgent: false, isTty: true }),
+            downloadAnswer({ yes: false, isAgent: true, isTty: true }),
+            downloadAnswer({ yes: false, isAgent: false, isTty: false }),
+            downloadAnswer({ yes: true, isAgent: true, isTty: false }),
+        ];
+        expect(answers).toEqual(["ask", "refuse", "refuse", "load"]);
+    });
+
     const states = (video: StudioVideo, door: ReturnType<typeof fakeDoor>, until: Until = "draft") =>
         videoNeeds(video, door, until).map(({ scene, part, state }) => `${scene}/${part} ${state}`);
     const maker = { accountId: "acc_paid", provider: "xai", model: "picture" };
@@ -427,6 +474,37 @@ describe("what a video needs", () => {
             "s2/voice to-make",
         ]);
         expect(states(videoWith([sentence("s1", "It weighs 500 t.")]), door)).toEqual(["s1/voice write-as-spoken"]);
+    });
+
+    test("a cue is for the voice alone: no caption, no fault, no new yes, and a new take", async () => {
+        const plain = sentence("s1", "It weighs 500 t.", { sayAs: "It weighs five hundred tonnes." });
+        const cued = sentence("s1", "It weighs 500 t.", {
+            sayAs: "[whisper] It weighs *five hundred* tonnes. [pause 2s]",
+        });
+        const door = fakeDoor(join(home, "cues"));
+        expect(voiceNeed(cued)).toMatchObject({ is: "order", prompt: cued.sayAs });
+        expect(states(videoWith([cued]), door)).toEqual(["s1/voice to-make"]);
+        expect(proofKey({ scene: cued, facts: [] })).toBe(proofKey({ scene: plain, facts: [] }));
+        expect(scriptKey(videoWith([cued]))).not.toBe(scriptKey(videoWith([plain])));
+        const [seen, said] = [cued, plain].map((scene) =>
+            checkSentence({ scene, isHook: false, series: SCIENCE, facts: [], sources: [], text: () => "" })
+        );
+        expect(seen).toEqual(said);
+
+        // Whoever writes a cue into the captions means the voice.
+        const { id, revision } = await newVideo({ series: "science", question: "A whispered one" });
+        const { verdict: _verdict, ...scene } = sentence("s1", "[sad] One cloud.");
+        await setScript({ videoId: id, revision, change: { scenes: [scene] } });
+        expect(readVideo(id).scenes[0]).toMatchObject({ say: "One cloud.", sayAs: "[sad] One cloud." });
+
+        // The voice has words of its own: they get the cue that the captions begin with, and no other one is lost in silence.
+        const own = { say: "[whisper] It weighs 500 t.", sayAs: "It weighs five hundred tonnes." };
+        expect(withCuesApart(own)).toEqual({
+            say: "It weighs 500 t.",
+            sayAs: "[whisper] It weighs five hundred tonnes.",
+        });
+        expect(withCuesApart({ ...own, sayAs: "It [whisper] weighs much." }).sayAs).toBe("It [whisper] weighs much.");
+        expect(() => withCuesApart({ ...own, say: "It weighs [pause] 500 t." })).toThrow("Write the cue there");
     });
 
     test("a paid picture waits for a yes to the sentence, and a movement for its picture", () => {
@@ -630,7 +708,11 @@ describe("a video on the disk", () => {
         expect((await makeParts({ videoId: id, until: "voice", door, signal })).made).toEqual([]);
         await makeAgain({ videoId: id, scene: "s1", part: "voice", until: "voice", door, signal });
         expect(door.asked.map(({ take }) => take)).toEqual([1, 2]);
-        expect(videoNeeds(readVideo(id), door, "voice")[0]?.order?.take).toBe(2);
+        const [voice] = videoNeeds(readVideo(id), door, "voice").map(needRow);
+        expect([voice?.take, voice?.takes?.map(({ take }) => take)]).toEqual([2, [1, 2]]);
+        const older = voice?.takes?.[0]?.orderId ?? "";
+        await pickTake({ videoId: id, scene: "s1", part: "voice", orderId: older });
+        expect(videoNeeds(readVideo(id), door, "voice")[0]?.order?.id).toBe(older);
     });
 });
 
@@ -681,6 +763,15 @@ describe("before a post", () => {
             'The text of the post has to carry the line "Voice by a free engine."',
         ]);
         expect(madeByAiOf(video)).toEqual({ made: true, reason: `a generated voice (${SCIENCE.voice.name})` });
+    });
+
+    test("a post with a Supertonic voice has to say that the voice is made by AI, in its language", () => {
+        const voice = { accountId: "this-mac", provider: "supertonic", model: "supertonic-3", name: "F1" };
+        const spoken = { ...video, series: { ...SCIENCE, language: "cs", voice } };
+        const sky = "Sky by alice, CC BY 4.0, https://archive.test/sky";
+        const faults = (text: string) => postFaults(spoken, SUPERTONIC_MEDIA, text).map(({ message }) => message);
+        expect(faults(sky)).toEqual(['The text of the post has to carry the line "Hlas vytvořila umělá inteligence."']);
+        expect(faults(`Hlas vytvořila umělá inteligence. ${sky}`)).toEqual([]);
     });
 
     test("the voice of the movie counts, not a later choice, and a script that changed since has to be built again", () => {
@@ -755,7 +846,7 @@ describe("a drawing", () => {
         "before-after": { before: { icon: "sea", label: "salty" }, after: { icon: "drop", label: "fresh" } },
         who: { items: [{ icon: "river" }, { icon: "rock" }, { icon: "salt" }] },
     };
-    const drawn = (id: string, at: number) => {
+    const painted = (id: string, at: number, values = VALUES[id]) => {
         const canvas = createCanvas(1080, 1920);
         const frame = {
             at,
@@ -767,9 +858,10 @@ describe("a drawing", () => {
             picture: () => picture,
             sources: ["one.test"],
         };
-        drawingNamed(id).draw(canvas.getContext("2d"), frame, VALUES[id]);
-        return Bun.hash(canvas.data()).toString(16);
+        drawingNamed(id).draw(canvas.getContext("2d"), frame, values);
+        return canvas;
     };
+    const drawn = (id: string, at: number) => Bun.hash(painted(id, at).data()).toString(16);
 
     test("has values here, moves, and is the same picture at the same time", () => {
         for (const { id } of DRAWINGS) {
@@ -778,6 +870,19 @@ describe("a drawing", () => {
             expect(drawn(id, 1.5), id).toBe(middle);
         }
         // Every drawing is painted three times: a loaded Mac needed more than the usual 5 s for it.
+    }, 20_000);
+
+    test("the last words stay inside the picture while they swing in", () => {
+        const values = VALUES["source-line"];
+        const edges = (at: number, title: string) => {
+            const context = painted("source-line", at, { ...values, title }).getContext("2d");
+            return [0, 1076].map((x) => Bun.hash(context.getImageData(x, 600, 4, 400).data).toString(16));
+        };
+
+        // The swing is at its largest 0.25 s after the start.
+        for (const at of [0.17, 0.21, 0.25, 0.29, 0.33]) {
+            expect(edges(at, "Look up at the sky tonight."), `${at}`).toEqual(edges(at, ""));
+        }
     }, 20_000);
 });
 

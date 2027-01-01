@@ -238,3 +238,26 @@ export const recorderCommands = {
 export function clipsMatteCommand(movie: string): string {
     return `${toolCommand("clips scan --matte")} ${movie}`;
 }
+
+/** Shows the voice models that have to be loaded first, and loads one after a yes. */
+export function clipsVoiceModelCommand(): string {
+    return toolCommand("clips studio voice-model");
+}
+
+/** The voices that were learned from a recording. */
+export function voiceListCommand(): string {
+    return toolCommand("say voice list");
+}
+
+/** The cues that a text for a voice may hold, and which of them one voice performs. */
+export function voiceSyntaxCommand(): string {
+    return toolCommand("say syntax");
+}
+
+export function voiceForgetCommand(id: string): string {
+    return toolCommand("say", "voice", "forget", id, "--yes");
+}
+
+export function voicePartCommand(action: "load" | "remove", part: string): string {
+    return toolCommand("say", "voice", "models", `--${action}`, part, "--yes");
+}

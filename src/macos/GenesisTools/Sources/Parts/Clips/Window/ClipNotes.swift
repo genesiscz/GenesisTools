@@ -72,7 +72,7 @@ private struct ClaimRow: View {
                 HStack(spacing: 6) {
                     Image(systemName: check.verdict == "true" ? "checkmark.seal.fill" : "xmark.seal.fill").foregroundStyle(check.verdict == "true" ? skin(.sound, .sign) : skin(.live))
                     Text(check.verdict == "true" ? "You said it is true" : "You said it is false").foregroundStyle(skin(.text))
-                    if let page = URL(string: check.source) { Button("Open the page") { NSWorkspace.shared.open(page) }.buttonStyle(.clipsKey(.quiet)).instantTooltip(check.source) }
+                    if let page = URL(string: check.source) { Button("Open the page") { ClipsPage.open(page) }.buttonStyle(.clipsKey(.quiet)).instantTooltip(check.source) }
                 }
             } else {
                 HStack(spacing: 6) {

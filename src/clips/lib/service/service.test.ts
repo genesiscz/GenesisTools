@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { jsonItems, jsonMembers, skipJsonSpace } from "@genesiscz/utils/json-spans";
@@ -8,7 +8,7 @@ import { activitySchema } from "../activity";
 import { candidatesFileSchema } from "../candidates";
 import { locateCandidate } from "../cut";
 import { wordsForWindow } from "../for-window";
-import { transcriptPathFor } from "../paths";
+import { factsPathFor, transcriptPathFor } from "../paths";
 import { addRangeCandidate } from "../range-candidate";
 import { NewerPicture, StillLine } from "../still-line";
 import { readStreamerMemory } from "../streamer-memory";
@@ -169,6 +169,22 @@ test("the stage goes before a list, the newest picture first, and one that nobod
     expect(drawn).toEqual(["running", "newest", "tile"]);
 });
 
+test("a picture that is refused at once leaves the line to the next one", async () => {
+    let isStopped = true;
+    const line = new StillLine(() => {
+        if (isStopped) {
+            throw new Error("all work is stopped");
+        }
+
+        return Promise.resolve({ width: 9, height: 16 });
+    });
+    const { signal } = new AbortController();
+    const still = () => line.draw({ edit: "e.json", atSec: 0, out: "a.jpg", width: 90 }, signal);
+    await expect(still()).rejects.toThrow("all work is stopped");
+    isStopped = false;
+    expect(await still()).toEqual({ width: 9, height: 16 });
+});
+
 test("no sentence for a window names a command", () => {
     const said = [
         ["/x/a.mp4 was not scanned yet. Run: tools clips scan /x/a.mp4", "/x/a.mp4 was not scanned yet."],
@@ -254,6 +270,17 @@ describe("the clips service on its socket", () => {
         const cut = await call("clip.cut", { vodId: "twitch-1000001", candidateId: "twitch-1000001-1" });
         expect((await settled(cut.job.id)).result?.clipId).toBe(clip.id);
         expect((await call("clip.get", { clipId: clip.id })).transcript).toBe(true);
+        expect((await call("prepare.status", {})).runs).toEqual([]);
+
+        // A bare cut is prepared by itself, as a clip from Browse is.
+        const scanned = factsPathFor(movie);
+        renameSync(scanned, `${scanned}.away`);
+        const unprepared = await call("clip.cut", { vodId: "twitch-1000001", candidateId: "twitch-1000001-1" });
+        expect((await settled(unprepared.job.id)).state).toBe("done");
+        const [run] = (await call("prepare.status", {})).runs;
+        expect(run.source).toBe(`clip:${clip.id}`);
+        await settled(run.id);
+        renameSync(`${scanned}.away`, scanned);
         const range = addRangeCandidate("twitch-1000001", 200, 230);
         expect(locateCandidate(range.id).candidate.fromSec).toBe(200);
         const proposed = await call("clip.propose", { clipId: clip.id });
@@ -350,6 +377,12 @@ describe("the clips service on its socket", () => {
 
         const gallery = await call("captions.styles", { clipId: clip.id });
         expect(gallery.styles.length).toBeGreaterThanOrEqual(24);
+        // A clip that nobody scanned, such as a full video, wears none, and the styles are there all the same.
+        const facts = factsPathFor(clip.movie);
+        renameSync(facts, `${facts}.away`);
+        const bare = await call("captions.styles", { clipId: clip.id });
+        renameSync(`${facts}.away`, facts);
+        expect([bare.styles.length, bare.chosen, bare.phrase]).toEqual([gallery.styles.length, null, null]);
         expect(gallery.chosen).toBeNull();
         expect(gallery.follows.find((follow) => follow.id === "speaker")?.blocked).toContain("two people");
         const captions = { clipId: clip.id, styleId: "comic", follow: "face", changes: { color: "#30D158" } } as const;
@@ -410,6 +443,13 @@ describe("the clips service on its socket", () => {
         expect((await call("styles.import", { path: styleFile })).style.id).toBe("my-alice-green-2");
         expect(await call("styles.forget", { id: own.id })).toEqual({ removed: true });
         expect((await call("styles.restore", { id: own.id, revision: 1 })).style.revision).toBe(2);
+        const fontPath = join(
+            import.meta.dir,
+            "../../../utils/recording-editor/text-fonts/bangers/Bangers-Regular.ttf"
+        );
+        const hand = await call("styles.font.add", { path: fontPath, licence: "OFL", title: "Alice Hand" });
+        expect((await call("styles.font.list", {})).fonts.map((font) => font.family)).toEqual([hand.font.family]);
+        expect(await call("styles.font.remove", { family: hand.font.family })).toEqual({ removed: true });
         expect(Object.keys((await call("styles.pictures", { ids: [own.id] })).pictures)).toEqual([own.id]);
         expect((await call("styles.preview", { id: own.id, text: "Alice" })).picture).toContain("pictures");
         expect((await call("clip.get", { clipId: clip.id })).trim).toMatchObject({

@@ -36,7 +36,7 @@ public struct ToolNumbers: View {
     public var body: some View {
         let _ = RenderProbe.hit("kit.toolNumbers")
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 3) {
-            ForEach(rows) { row in if case .number(let number) = row.control { ToolNumberBox(row: row, number: number) } }
+            ForEach(rows) { row in if case .number(let number) = row.control { ToolNumberBox(row: row, number: number, room: columns > 3 ? 34 : 50) } }
         }
     }
 }
@@ -44,6 +44,8 @@ public struct ToolNumbers: View {
 private struct ToolNumberBox: View {
     let row: InspectorRow
     let number: InspectorRow.Number
+    /// Four boxes beside each other have room for four digits and a letter.
+    let room: CGFloat
     @Environment(\.editorSkin) private var skin
 
     var body: some View {
@@ -52,14 +54,14 @@ private struct ToolNumberBox: View {
     }
 
     private var box: some View {
-        HStack(spacing: 4) {
-            Text(verbatim: row.title).font(.system(size: 12)).foregroundStyle(skin.colors.dim).lineLimit(1).minimumScaleFactor(0.85)
+        HStack(spacing: room < 50 ? 1 : 4) {
+            Text(verbatim: row.title).font(.system(size: 12)).foregroundStyle(skin.colors.dim).lineLimit(1).minimumScaleFactor(0.85).layoutPriority(1)
             Spacer(minLength: 0)
-            InspectorNumberField(row.title, number).fontWeight(.bold).fontDesign(.rounded).foregroundStyle(skin.colors.text)
+            InspectorNumberField(row.title, number, width: room).fontWeight(.bold).fontDesign(.rounded).foregroundStyle(skin.colors.text)
                 .accessibilityLabel(row.spoken ?? row.title)
                 .accessibilityIdentifier(row.id)
         }
-        .padding(.horizontal, 9)
+        .padding(.horizontal, room < 50 ? 7 : 9)
         .frame(height: 28)
         .background(skin.colors.well, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .disabled(row.isOff)

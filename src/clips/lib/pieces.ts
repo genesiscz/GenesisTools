@@ -13,6 +13,8 @@ export interface Piece {
     id: string;
     fromSec: number;
     toSec: number;
+    /** Its place in what plays, from 1. Only when the pieces play in another order than the recording has them. */
+    plays?: number;
 }
 
 type Part = EditProject["clips"][number];
@@ -51,7 +53,12 @@ const pieceOf = (parts: Part[]): Piece => ({
     toSec: parts[parts.length - 1].toUs / 1e6,
 });
 
-export const piecesOf = (project: EditProject): Piece[] => pieceParts(project).map(pieceOf);
+export function piecesOf(project: EditProject): Piece[] {
+    const pieces = pieceParts(project).map(pieceOf);
+    const played = project.clips.map(({ id }) => id).filter((id) => pieces.some((piece) => piece.id === id));
+    const isInOrder = pieces.every((piece, index) => played[index] === piece.id);
+    return isInOrder ? pieces : pieces.map((piece) => ({ ...piece, plays: played.indexOf(piece.id) + 1 }));
+}
 
 export const cutOps = (fromSec: number, toSec: number): EditOp[] => [{ op: "cut", from: fromSec, to: toSec }];
 

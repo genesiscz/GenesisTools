@@ -21,7 +21,8 @@ final class CompilationModel {
     }
 
     /// draft: what plays here. finished: the file that goes out.
-    enum Order: Equatable { case draft, finished }
+    /// `.editor` is a draft that the recording editor opens when it is drawn.
+    enum Order: Equatable { case draft, finished, editor }
 
     let backend: ClipsBackend
     let player: ClipsPlayer
@@ -87,6 +88,10 @@ final class CompilationModel {
     @ObservationIgnored private var mustRead = false
     /// What the player has now, so that nothing loads twice.
     @ObservationIgnored var onStage: String?
+    /// That movie is from before the last change.
+    @ObservationIgnored var stageIsOld = false
+    /// The small movie of the whole video is drawn again when it is older than the video.
+    @ObservationIgnored var drawWhole: (ClipCard) -> Void = { _ in }
     /// The movie of a clip in the shape of its video, by entry. It is drawn when the clip is chosen the first time.
     var shapes: [String: String] = [:]
     /// The entry and the reading of the video for which the shape movie was asked last.
@@ -111,7 +116,7 @@ final class CompilationModel {
     /// The file is there some seconds before its job ends, and until then the room says what the job does.
     var isFinished: Bool { !isWorking && (open?.made.map { $0.kind == .finished } ?? (finished != nil)) }
     /// The finished file of a video of the list is that video.
-    func isFinished(_ row: ClipsCompilations.Row) -> Bool { looks[row.id]?.made.map { $0.kind == .finished } ?? (row.state == .ready) }
+    func isFinished(_ row: ClipsCompilations.Row) -> Bool { (looks[row.id]?.made ?? row.made).map { $0.kind == .finished } ?? (row.state == .ready) }
 
     /// The next step of a video of the list that has no finished file.
     func finish(_ id: String) {
@@ -135,6 +140,16 @@ final class CompilationModel {
     /// editor changes it in the shape of the video. The editor of a clip shows an upright picture and offers Keep and Drop.
     func editWhole() {
         guard let movie = card(open?.clipId)?.movie else { return tell(.init(text: "Draw the video first, then it can be changed there.")) }
+        // The editor shows the movie that is drawn, and an older one has other clips.
+        guard open?.state == .ready else {
+            guard !isWorking else { return tell(.init(text: "It is being drawn. It can be changed there when that is done.")) }
+            tell(.init(text: "The new parts are drawn first, then it opens there."))
+            return order(.editor)
+        }
+        openEditor(movie)
+    }
+
+    private func openEditor(_ movie: String) {
         player.pause()
         wentToWhole = true
         editMovie(movie)
@@ -410,7 +425,9 @@ final class CompilationModel {
     /// A new card has words at once, and its page opens.
     func add(_ kind: VideoCard.Kind) {
         guard let open else { return }
-        change(.card(kind, .first(kind, title: open.compilation.title)))
+        // "New video" in large letters is no intro: until it has a title, the first clip gives the words.
+        let title = open.named == false ? open.entries.first?.clip.title ?? open.compilation.title : open.compilation.title
+        change(.card(kind, .first(kind, title: title)))
         choose(kind.entry, byHand: false)
     }
 
@@ -449,17 +466,18 @@ extension CompilationModel {
         HubMainBusy.measure("clips.videos.order")
         // The yes goes with what was on the screen: more than that is asked about again.
         let seen = confirmed ? question.map { ClipsAPI.CompilationSeen(lost: $0.lost, touched: $0.touched) } : nil
+        let front = chosen
         (question, isAsking) = (nil, true)
         if let told { untell(told) }
         told = nil
         Task {
             await settled()
-            let method = order == .draft ? ClipsAPI.CompilationBuild.name : ClipsAPI.CompilationExport.name
+            let method = order != .finished ? ClipsAPI.CompilationBuild.name : ClipsAPI.CompilationExport.name
             do {
                 let span = HubPerf.begin("clips.videos.build", id, awaits: true)
                 defer { span.end() }
-                let answer = order == .draft ? try await backend.call(ClipsAPI.CompilationBuild.self, .init(id: id, quality: "draft", confirmed: confirmed ? true : nil, seen: seen))
-                    : try await backend.call(ClipsAPI.CompilationExport.self, .init(id: id, confirmed: confirmed ? true : nil, seen: seen))
+                let answer = order != .finished ? try await backend.call(ClipsAPI.CompilationBuild.self, .init(id: id, quality: "draft", confirmed: confirmed ? true : nil, seen: seen, front: front))
+                    : try await backend.call(ClipsAPI.CompilationExport.self, .init(id: id, confirmed: confirmed ? true : nil, seen: seen, front: front))
                 if let job = answer.jobId { orders[job] = order } else {
                     question = Question(order: order, words: answer.question ?? "Something that you changed in the editor would go.", lost: answer.lost ?? [], touched: answer.touched ?? [])
                 }
@@ -479,7 +497,11 @@ extension CompilationModel {
             tell(.init(text: "The video is finished.", link: .reveal(path), stays: true))
         }
         onStage = nil
-        Task { await read() }
+        let opens = orders[job.id] == .editor && job.state == .done ? openId : nil
+        Task {
+            await read()
+            if let opens, opens == openId, let movie = card(open?.clipId)?.movie { openEditor(movie) }
+        }
     }
 
     func stop() {

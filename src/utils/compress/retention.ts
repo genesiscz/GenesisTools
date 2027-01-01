@@ -7,11 +7,11 @@ import {
     openSync,
     readdirSync,
     rmSync,
-    statfsSync,
     unlinkSync,
     utimesSync,
 } from "node:fs";
 import { join } from "node:path";
+import { freeBytes } from "@genesiscz/utils/fs/free-bytes";
 import { sha256File } from "@genesiscz/utils/fs/hash";
 import type { FileIdentity } from "@genesiscz/utils/fs/identity-cache";
 import { logger } from "@genesiscz/utils/logger";
@@ -38,11 +38,6 @@ const DEFAULT_MIN_FREE_BYTES = 2 * 1024 ** 3;
 export function removePath(path: string): void {
     assertTestSafePath(path, "remove");
     rmSync(path, { recursive: true, force: true });
-}
-
-function freeBytes(path: string): number {
-    const stats = statfsSync(path);
-    return Number(stats.bavail) * Number(stats.bsize);
 }
 
 // ── folders: keep the newest N, pack the rest ────────────────────────────────────────────────────────────────────

@@ -2640,6 +2640,82 @@
       }
     },
     {
+      "method": "styles.font.add",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 201,
+        "method": "styles.font.add",
+        "params": {
+          "path": "/Users/alice/AliceHand.ttf",
+          "licence": "I bought it",
+          "title": "Alice Hand"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 201,
+        "result": {
+          "font": {
+            "family": "own-alice-hand",
+            "title": "Alice Hand",
+            "weight": 400,
+            "italic": false,
+            "file": "/Users/alice/.genesis-tools/styles/fonts/own-alice-hand-400-00000000.ttf",
+            "licence": "I bought it",
+            "addedAt": "2026-12-01T10:00:00.000Z"
+          },
+          "warnings": []
+        }
+      }
+    },
+    {
+      "method": "styles.font.list",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 202,
+        "method": "styles.font.list",
+        "params": {}
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 202,
+        "result": {
+          "fonts": [
+            {
+              "family": "own-alice-hand",
+              "title": "Alice Hand",
+              "weight": 400,
+              "italic": false,
+              "file": "/Users/alice/.genesis-tools/styles/fonts/own-alice-hand-400-00000000.ttf",
+              "licence": "I bought it",
+              "addedAt": "2026-12-01T10:00:00.000Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "styles.font.remove",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 203,
+        "method": "styles.font.remove",
+        "params": {
+          "family": "own-alice-hand"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 203,
+        "result": {
+          "removed": true
+        }
+      }
+    },
+    {
       "method": "styles.forget",
       "direction": "client→service",
       "request": {

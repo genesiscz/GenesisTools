@@ -206,7 +206,12 @@ tools ai consent pool clips work personal       # the accounts of a tool, in the
 tools ai consent notice each-run|background|off # when a use is told (a person only)
 ```
 
-The answers are in `~/.genesis-tools/ai/consent.json`, account ids only. `tools ai usage calls` shows what was used.
+The question says on each account row which model that account would use. An account with more than one model that is
+good enough for the work has a menu on its row, the first entry chosen. A surface without menus (terminal, system
+dialog) covers that first model.
+
+The answers are in `~/.genesis-tools/ai/consent.json`, account ids and picked models only. `tools ai usage calls` shows
+what was used.
 
 ### `ai gate`: hand a token to another app after approval
 
@@ -224,6 +229,9 @@ tools ai gate status                         # is the approval window reachable?
 
 - Providers: `anthropic-sub`, `openai-sub` (account tokens) and `xai`, `openai` (stored API keys). For `xai` and
   `openai` the `--account` flag is optional: an account that stores a key is picked, one tagged `gate-only` first.
+- The window offers: just this once, 1, 2, 4 or 8 hours, until the next local midnight, 1, 3, 7 or 30 days, and
+  always. A day is 24 hours from the answer. The vault-key window and the question whether a tool may use an AI account
+  offer the same list. For an account that costs money, each yes of that question also ends when its dollars are spent.
 - Without `--pid` the asking process is unidentified: the window says so, an allow is good once, and nothing is
   remembered. `--pid` must be a plain positive integer.
 - `request` is the only verb that spends anything: after you allow it, it may refresh the account's expired OAuth

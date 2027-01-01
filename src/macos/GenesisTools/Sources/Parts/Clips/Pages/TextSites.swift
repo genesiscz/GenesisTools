@@ -132,6 +132,7 @@ private struct RuleRow: View {
             Text(verbatim: finding.message.prefix(1).uppercased() + finding.message.dropFirst()).font(ClipsFont.read(12.5)).foregroundStyle(finding.status == "missing" ? skin(.text) : skin(.second)).fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
+        if let submit = finding.submit { SubmitKey(submit: submit).padding(.leading, 22) }
     }
 }
 
@@ -291,7 +292,7 @@ private struct SentLine: View {
                 }
                 FlowRow(gap: 8) {
                     if let address = (record.url ?? record.look).flatMap(URL.init), record.can(.open) || record.url != nil {
-                        Button(ClipsPostAct.open.title) { NSWorkspace.shared.open(address) }.buttonStyle(.clipsKey())
+                        Button(ClipsPostAct.open.title) { ClipsPage.open(address) }.buttonStyle(.clipsKey())
                     }
                     if record.can(.signin) { Button(ClipsPostAct.signin.title) { post.connect(site.platform) }.buttonStyle(.clipsKey(.main)) }
                     if record.can(.done) { Button(ClipsPostAct.done.title) { post.finish(site.platform, url: nil) }.buttonStyle(.clipsKey()) }
@@ -299,6 +300,10 @@ private struct SentLine: View {
                     if record.can(.ask) { Button(ClipsPostAct.ask.title) { post.askSites() }.buttonStyle(.clipsKey()) }
                     if record.can(.cancel) { Button(ClipsPostAct.cancel.title) { post.cancel(site.platform) }.buttonStyle(.clipsKey()) }
                     if record.can(.letgo) { Button(ClipsPostAct.letgo.title) { post.cancel(site.platform) }.buttonStyle(.clipsKey()) }
+                }
+                if record.state == "published", record.url == nil {
+                    Text("Paste its link, and the app counts the views.").font(ClipsFont.read(12.5)).foregroundStyle(skin(.second)).fixedSize(horizontal: false, vertical: true)
+                    PostLinkField { post.finish(site.platform, url: $0) }
                 }
             } else {
                 CutLine(share: nil).frame(height: 26)

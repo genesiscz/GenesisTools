@@ -64,7 +64,9 @@ export function madeFrom({
     return { kind: builtKeys ? "draft" : "none", changed };
 }
 
-export function madeOf(compilation: Compilation, plans: readonly PartPlan[]): Made {
+export const hasFinished = (id: string): boolean => existsSync(exportPath(id));
+
+export function madeOf(compilation: Compilation, plans: readonly { entry: { id: string }; key: string }[]): Made {
     const { id, entries } = compilation;
     const file = exportPath(id);
     const record = existsSync(file) ? readRecord(`${file}.made.json`) : null;

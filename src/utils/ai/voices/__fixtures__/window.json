@@ -1,0 +1,245 @@
+{
+    "voices": [
+        {
+            "id": "alice-exact-1a2b3c4d",
+            "name": "Alice (exact)",
+            "way": "exact",
+            "learner": "ZONOS3-Mini",
+            "provider": "zonos3",
+            "model": "zonos3-mini",
+            "language": "Czech",
+            "languageCode": "cs",
+            "learnedAt": "2026-12-30T16:20:00.000Z",
+            "heldAt": null,
+            "canListen": true,
+            "problem": null
+        },
+        {
+            "id": "alice-quick-5e6f7a8b",
+            "name": "Alice (quick)",
+            "way": "quick",
+            "learner": "ZONOS3-Mini",
+            "provider": "zonos3",
+            "model": "zonos3-mini",
+            "language": "Czech",
+            "languageCode": "cs",
+            "learnedAt": "2026-12-30T16:19:00.000Z",
+            "heldAt": null,
+            "canListen": true,
+            "problem": null
+        },
+        {
+            "id": "bob-held-9c0d1e2f",
+            "name": "Bob",
+            "way": "ElevenLabs",
+            "learner": "ElevenLabs",
+            "provider": "elevenlabs",
+            "model": "eleven_v4",
+            "language": "Slovak",
+            "languageCode": "sk",
+            "learnedAt": "2026-12-29T09:00:00.000Z",
+            "heldAt": "ElevenLabs",
+            "canListen": false,
+            "problem": null
+        }
+    ],
+    "ways": [
+        {
+            "id": "fingerprint",
+            "title": "Quick: the sound of the voice",
+            "learner": "ZONOS3-Mini",
+            "note": null,
+            "hint": "20 to 30 seconds in a quiet room, without music. The recording is not kept.",
+            "sendsTo": null,
+            "missing": null,
+            "why": null
+        },
+        {
+            "id": "codes",
+            "title": "Exact: the voice as it speaks in the recording",
+            "learner": "ZONOS3-Mini",
+            "note": "The files can go again afterwards.",
+            "hint": "20 to 30 seconds in a quiet room, without music. The recording is not kept.",
+            "sendsTo": null,
+            "missing": {
+                "bytes": 5580000000,
+                "size": "5.6 GB"
+            },
+            "why": null
+        },
+        {
+            "id": "elevenlabs",
+            "title": "ElevenLabs: learned at the service",
+            "learner": "ElevenLabs",
+            "note": "Takes one of the voices of your plan there.",
+            "hint": "1 to 2 minutes in a quiet room, without music. The recording is sent to elevenlabs.io.",
+            "sendsTo": "elevenlabs.io",
+            "missing": null,
+            "why": null
+        }
+    ],
+    "models": [
+        {
+            "id": "zonos3-mini",
+            "title": "ZONOS3-Mini",
+            "maker": "Zyphra",
+            "licence": "Apache 2.0",
+            "parameters": "800 million",
+            "languages": "43, with Czech, Slovak and English",
+            "about": "Learns a voice from one recording and speaks with it. Nothing leaves this Mac.",
+            "page": "https://huggingface.co/Zyphra/ZONOS3-Mini",
+            "folder": "/Users/alice/.genesis-tools/ai/local-models/zonos3-mini",
+            "here": {
+                "bytes": 1160861792,
+                "size": "1.2 GB"
+            },
+            "why": null,
+            "parts": [
+                {
+                    "id": "speak",
+                    "title": "Speaks",
+                    "about": "Every voice that it learned speaks with this part.",
+                    "size": {
+                        "bytes": 1115476064,
+                        "size": "1.1 GB"
+                    },
+                    "missing": null,
+                    "inUse": null,
+                    "stays": "Your voices speak with it."
+                },
+                {
+                    "id": "full-sound",
+                    "title": "Speaks with the full-size sound",
+                    "about": "Turns the voice into sound with a file that is five times larger. The same voices speak with it.",
+                    "size": {
+                        "bytes": 2199903264,
+                        "size": "2.2 GB"
+                    },
+                    "missing": {
+                        "bytes": 2199903264,
+                        "size": "2.2 GB"
+                    },
+                    "inUse": false,
+                    "stays": null
+                },
+                {
+                    "id": "fingerprint",
+                    "title": "Learns a voice the quick way",
+                    "about": "Takes the sound of the voice from the recording.",
+                    "size": {
+                        "bytes": 45385728,
+                        "size": "45.4 MB"
+                    },
+                    "missing": null,
+                    "inUse": null,
+                    "stays": null
+                },
+                {
+                    "id": "codes",
+                    "title": "Learns a voice the exact way",
+                    "about": "Takes the voice as it speaks in the recording.",
+                    "size": {
+                        "bytes": 5583346368,
+                        "size": "5.6 GB"
+                    },
+                    "missing": {
+                        "bytes": 5583346368,
+                        "size": "5.6 GB"
+                    },
+                    "inUse": null,
+                    "stays": null
+                }
+            ]
+        }
+    ],
+    "loading": null,
+    "services": [
+        {
+            "provider": "elevenlabs",
+            "title": "ElevenLabs",
+            "site": "elevenlabs.io",
+            "on": true,
+            "why": null
+        },
+        {
+            "provider": "zyphra",
+            "title": "ZONOS3-Small",
+            "site": "zyphra.com",
+            "on": false,
+            "why": null
+        }
+    ],
+    "profiles": [
+        {
+            "app": "default",
+            "speaksWith": "Zuzana, macOS",
+            "voiceId": null,
+            "asDefault": false
+        },
+        {
+            "app": "claude",
+            "speaksWith": "Alice (exact)",
+            "voiceId": "alice-exact-1a2b3c4d",
+            "asDefault": false
+        },
+        {
+            "app": "codex",
+            "speaksWith": "Zuzana, macOS",
+            "voiceId": null,
+            "asDefault": true
+        },
+        {
+            "app": "grok",
+            "speaksWith": "eve, xAI",
+            "voiceId": null,
+            "asDefault": false
+        }
+    ],
+    "reading": [
+        {
+            "language": "cs",
+            "title": "Czech",
+            "lines": [
+                "Dneska se podíváme na jednu věc, která zní úplně špatně, ale je to pravda.",
+                "Mrak, který vidíš nad hlavou, váží zhruba pět set tun.",
+                "To je asi jako sto slonů. A přesto nespadne. Jak je to možné?",
+                "Kapky jsou tak malé, že je vzduch skoro unese.",
+                "Padají pomaleji, než ty jdeš po schodech.",
+                "Napiš mi do komentářů, jestli bys to uhodl."
+            ],
+            "sample": "Ahoj, takhle zní můj hlas, když ho mluví počítač."
+        },
+        {
+            "language": "sk",
+            "title": "Slovak",
+            "lines": [
+                "Dnes sa pozrieme na jednu vec, ktorá znie úplne zle, ale je to pravda.",
+                "Mrak, ktorý vidíš nad hlavou, váži zhruba päťsto ton.",
+                "To je asi ako sto slonov. A predsa nespadne. Ako je to možné?",
+                "Kvapky sú také malé, že ich vzduch takmer unesie.",
+                "Padajú pomalšie, než ty ideš po schodoch.",
+                "Napíš mi do komentárov, či by si to uhádol."
+            ],
+            "sample": "Ahoj, takto znie môj hlas, keď ho hovorí počítač."
+        },
+        {
+            "language": "en",
+            "title": "English",
+            "lines": [
+                "Today we look at one thing that sounds completely wrong, and still it is true.",
+                "The cloud above your head weighs about five hundred tonnes.",
+                "That is about a hundred elephants. And it does not fall. How can that be?",
+                "The drops are so small that the air almost carries them.",
+                "They fall more slowly than you walk down the stairs.",
+                "Tell me in the comments if you would have guessed it."
+            ],
+            "sample": "Hello, this is how my voice sounds when a computer speaks with it."
+        }
+    ],
+    "speech": {
+        "atLeast": 5,
+        "enough": 20,
+        "atMost": 30
+    },
+    "learning": null
+}

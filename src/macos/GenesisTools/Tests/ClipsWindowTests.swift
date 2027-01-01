@@ -280,5 +280,7 @@ final class ClipsWindowTests: ClipsWindowCase {
         XCTAssertEqual(ClipsPage.at(3731, of: twitch).absoluteString, "https://www.twitch.tv/videos/1?t=1h2m11s")
         let kick = try XCTUnwrap(URL(string: "https://kick.com/video/1"))
         XCTAssertEqual(ClipsPage.at(3731, of: kick), kick)
+        XCTAssertTrue(ClipsPage.isWeb(kick))
+        for other in ["file:///etc/hosts", "genesis-tools://x", "https:", "x"].compactMap(URL.init) { XCTAssertFalse(ClipsPage.isWeb(other), other.absoluteString) }
     }
 }

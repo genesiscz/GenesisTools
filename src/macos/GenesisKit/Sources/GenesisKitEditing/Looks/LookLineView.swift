@@ -360,11 +360,13 @@ struct LookFittedName: View {
     let text: String
     let font: (CGFloat) -> Font
     let sizes: [CGFloat]
+    /// A name that fits in no size stands in so many lines.
+    var lines = 1
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             ForEach(sizes, id: \.self) { Text(verbatim: text).font(font($0)).lineLimit(1).fixedSize() }
-            Text(verbatim: text).font(font(sizes.last ?? 8)).lineLimit(1)
+            Text(verbatim: text).font(font(lines > 1 ? 10.5 : sizes.last ?? 8)).lineLimit(lines).lineSpacing(-1.5).minimumScaleFactor(lines > 1 ? 0.7 : 1)
         }
     }
 }

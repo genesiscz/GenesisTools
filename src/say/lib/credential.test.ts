@@ -7,7 +7,11 @@ import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
 import { APPROVAL_TIMEOUT_MS } from "@genesiscz/utils/ai/gate/approve";
 import { ai } from "@genesiscz/utils/ai/tasks/facade";
+import { bookSpeech } from "@genesiscz/utils/ai/tasks/speech-booking";
 import { queryUsage } from "@genesiscz/utils/ai/usage";
+import { speakForSay } from "@genesiscz/utils/ai/voices/say-voice";
+import { saveVoice } from "@genesiscz/utils/ai/voices/store";
+import type { LearnedVoice } from "@genesiscz/utils/ai/voices/types";
 import { env } from "@genesiscz/utils/env";
 import {
     _resetMasterKeyProviders,
@@ -20,10 +24,10 @@ import {
     checkSayAccountCredential,
     checkSayCredential,
     findSayAccount,
-    recordSayAccountUsage,
     SayAccountError,
     sayAccountKey,
 } from "./credential";
+import { speakWithProfile } from "./speak";
 
 // A copy: `mock.module` rewrites the live namespace, and the fake below calls the real execTool through it.
 const realCli = { ...(await import("@genesiscz/utils/cli")) };
@@ -184,7 +188,8 @@ describe("tools say: the xAI key", () => {
         env.testing.set("XAI_API_KEY", ENV_KEY);
         await addAccounts([ENV_ONLY]);
 
-        expect(await checkSayCredential({ provider: "xai", fallback: false })).toEqual({ kind: "ok" });
+        const check = await checkSayCredential({ provider: "xai", fallback: false });
+        expect(check).toEqual({ kind: "ok", accountId: ENV_ONLY.id });
         await expect(ai.synthesize("hello", { provider: "xai" })).rejects.toThrow(SPY_REFUSAL);
 
         expect(requests).toHaveLength(1);
@@ -200,7 +205,8 @@ describe("tools say: the xAI key", () => {
         ]);
         freshProcess();
 
-        expect(await checkSayCredential({ provider: "xai", fallback: false })).toEqual({ kind: "ok" });
+        const check = await checkSayCredential({ provider: "xai", fallback: false });
+        expect(check).toEqual({ kind: "ok", accountId: "acc_shop" });
         await expect(ai.synthesize("hello", { provider: "xai" })).rejects.toThrow(SPY_REFUSAL);
 
         expect(requests).toHaveLength(1);
@@ -261,7 +267,8 @@ describe("tools say: the OpenAI key", () => {
         ]);
         freshProcess();
 
-        expect(await checkSayCredential({ provider: "openai", fallback: false })).toEqual({ kind: "ok" });
+        const check = await checkSayCredential({ provider: "openai", fallback: false });
+        expect(check).toEqual({ kind: "ok", accountId: "acc_side" });
         await expect(ai.synthesize("hello", { provider: "openai" })).rejects.toThrow(SPY_REFUSAL);
 
         expect(requests).toHaveLength(1);
@@ -297,7 +304,7 @@ describe("tools say --account", () => {
         const check = await checkSayAccountCredential({ account, fallback: false });
 
         expect(account.provider).toBe("xai");
-        expect(check).toEqual({ kind: "ok", apiKey: SECOND_KEY });
+        expect(check).toEqual({ kind: "ok", apiKey: SECOND_KEY, accountId: account.entry.id });
         await expect(ai.synthesize("hello", { provider: "xai", apiKey: SECOND_KEY })).rejects.toThrow(SPY_REFUSAL);
         expect(requests[0].authorization).toBe(`Bearer ${SECOND_KEY}`);
     });
@@ -398,15 +405,95 @@ describe("tools say --account", () => {
         // synchronous reads alone and up to 9 s in a parallel run, past the 5 s test timeout.
         const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
 
-        await recordSayAccountUsage({ account: chosen, model: null, characters: 5 });
+        const booking = bookSpeech({ app: "say", provider: "xai", accountId: chosen.entry.id, text: "Hello" });
+        booking.onRequest({ model: "xai-tts", characters: 5, ms: 12 });
+        await booking.done();
 
         const result = queryUsage({ from: day, to: tomorrow, app: "say", accountId: "acc_work" });
         expect(result.events).toHaveLength(1);
         expect(result.events[0]).toMatchObject({
             provider: "xai",
             modelId: "xai-tts",
-            meta: { kind: "tts", characters: 5 },
+            meta: { kind: "tts", characters: 5, ms: 12 },
         });
+    });
+});
+
+describe("speakWithProfile with a learned voice", () => {
+    const learned = (voice: Pick<LearnedVoice, "id" | "provider" | "model" | "held">): void =>
+        saveVoice(
+            {
+                version: 1,
+                name: "Alice",
+                way: "test",
+                language: "cs",
+                learnedAt: "2026-12-30T12:00:00.000Z",
+                recording: { sha256: "0".repeat(64), seconds: 20 },
+                consent: { by: "person", kind: "own-voice", at: "2026-12-30T12:00:00.000Z" },
+                ...voice,
+            },
+            []
+        );
+
+    test("a voice of this Mac speaks for its profile, and the voice of macOS when it cannot", async () => {
+        learned({ id: "alice-1", provider: "zonos3", model: "zonos3-mini" });
+        await speakForSay({ app: "work", id: "alice-1" });
+        const speak = spyOn(ai, "speak").mockResolvedValue(undefined);
+
+        try {
+            await speakWithProfile({ text: "Ahoj", app: "work" });
+            expect(speak.mock.calls.map(([, how]) => [how?.provider, how?.voice, how?.language])).toEqual([
+                ["zonos3", "alice-1", "auto"],
+            ]);
+
+            speak.mockRejectedValueOnce(new Error("The program is not here"));
+            await speakWithProfile({ text: "Ahoj", app: "work" });
+            expect(speak.mock.calls.slice(1).map(([, how]) => [how?.provider, how?.voice])).toEqual([
+                ["zonos3", "alice-1"],
+                ["local", undefined],
+            ]);
+
+            speak.mockImplementationOnce(async (_text, how) => {
+                how?.onAudio?.();
+                throw new Error("The sound stopped");
+            });
+            await expect(speakWithProfile({ text: "Ahoj", app: "work" })).rejects.toThrow("The sound stopped");
+            expect(speak).toHaveBeenCalledTimes(4);
+        } finally {
+            speak.mockRestore();
+        }
+    });
+
+    test("a voice that an account holds speaks with the key of that account, which books it", async () => {
+        const key = "elevenlabs-fixture-from-vault";
+        await addAccounts([await vaultAccount({ id: "acc_voice", name: "voice", provider: "elevenlabs", key })]);
+        freshProcess();
+        learned({
+            id: "alice-2",
+            provider: "elevenlabs",
+            model: "eleven_v3",
+            held: { accountId: "acc_voice", voiceId: "v_alice" },
+        });
+        await speakForSay({ app: "work", id: "alice-2" });
+        const speak = spyOn(ai, "speak").mockImplementation(async (_text, how) => {
+            how?.onRequest?.({ model: how.model ?? "", characters: 4, ms: 12 });
+            how?.onAudio?.();
+        });
+
+        try {
+            await speakWithProfile({ text: "Ahoj", app: "work" });
+            const [, how] = speak.mock.calls[0] ?? [];
+            expect([how?.provider, how?.voice, how?.apiKey]).toEqual(["elevenlabs", "v_alice", key]);
+            expect(speak).toHaveBeenCalledTimes(1);
+            const range = {
+                from: new Date(Date.now() - 86_400_000).toISOString(),
+                to: new Date(Date.now() + 86_400_000).toISOString(),
+            };
+            const { events } = queryUsage({ ...range, app: "say", accountId: "acc_voice" });
+            expect(events).toMatchObject([{ provider: "elevenlabs", modelId: "eleven_v3" }]);
+        } finally {
+            speak.mockRestore();
+        }
     });
 });
 
@@ -424,13 +511,19 @@ describe("tools say: child processes", () => {
             ]);
             freshProcess();
 
-            expect(await checkSayCredential({ provider: "xai", fallback: false })).toEqual({ kind: "ok" });
+            expect(await checkSayCredential({ provider: "xai", fallback: false })).toEqual({
+                kind: "ok",
+                accountId: "acc_work",
+            });
             const work = await findSayAccount("work");
             expect(await checkSayAccountCredential({ account: work, fallback: false })).toEqual({
                 kind: "ok",
                 apiKey: VAULT_KEY,
+                accountId: "acc_work",
             });
-            await recordSayAccountUsage({ account: work, model: null, characters: 5 });
+            const booking = bookSpeech({ app: "say", provider: "xai", accountId: work.entry.id, text: "Hello" });
+            booking.onRequest({ model: "xai-tts", characters: 5, ms: 12 });
+            await booking.done();
 
             expect(spawnSync).not.toHaveBeenCalled();
             expect(spawn).not.toHaveBeenCalled();

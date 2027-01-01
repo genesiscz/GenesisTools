@@ -1,14 +1,14 @@
 import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import { buildActivity } from "../activity";
-import { askerOf, heldForLimit } from "../ai-uses";
+import { askedBy, heldForLimit } from "../ai-uses";
 import { AUDIENCES } from "../audience/levels";
 import type { Clip } from "../clip";
 import { lastChangeOf } from "../clip-exports";
 import { proposeAndGuard, proposeForMovie, viewersOf } from "../clip-proposals";
 import { transcribeArgs, transcriptionFailed } from "../clip-words";
 import { cutCandidate } from "../cut";
-import { actorSchema } from "../decision";
+import { type Actor, actorSchema } from "../decision";
 import { exportClip } from "../export-clip";
 import { readFacts } from "../facts";
 import { cleanTranscript } from "../heard-words";
@@ -20,7 +20,7 @@ import { transcriptPathFor } from "../paths";
 import { loadSettings } from "../prepare/settings";
 import { isRendered, planPreview, renderPreview } from "../preview";
 import { noteStageMovie } from "../stage-movie";
-import { makeTitles, titlesPathFor } from "../titles";
+import { type FirstRequest, makeTitles, sendsOf, titlesPathFor } from "../titles";
 import { trackThing } from "../tracked";
 import { followMove } from "../trim";
 import { addChat } from "./chat-watch";
@@ -46,6 +46,7 @@ export function registerClipRunners({
     deps,
     clipOf,
     checkPlans,
+    prepareClip,
     putIn,
 }: {
     jobs: JobQueue;
@@ -55,6 +56,8 @@ export function registerClipRunners({
     clipOf: (clipId: string) => Clip;
     /** A planned post of this clip that is another one now goes out no more. */
     checkPlans: (clipId: string, signal: AbortSignal) => Promise<void>;
+    /** Looks for faces, texts and sounds, and chooses the layout and the effects. */
+    prepareClip: (clip: Clip, by: Actor) => void;
     /** Puts in a change that waited for the scan. */
     putIn: (change: WaitingChange, signal: AbortSignal) => Promise<unknown>;
 }): void {
@@ -95,6 +98,12 @@ export function registerClipRunners({
         // Never transcribes: a person asks for that with clip.transcribe.
         const { clip } = await cutCandidate({ id: candidateId, ...how, transcribe: false, signal });
         changed({ what: "recording", id: vodId });
+
+        // A bare cut is no upright clip yet. One that was cut before keeps what somebody made of it.
+        if (!readFacts(clip.movie)) {
+            prepareClip(clip, how.by);
+        }
+
         return told(clip.id);
     });
     const scan = (movie: string, { signal, progress }: Pick<JobContext, "signal" | "progress">) =>
@@ -174,12 +183,13 @@ export function registerClipRunners({
     jobs.handle("clip.titles", titlesSchema, async ({ clipId: id, again }, { signal, by }) => {
         const clip = clipOf(id);
         const { durationSec, movie } = clip;
-        const door = () =>
+        const door = (first: FirstRequest) =>
             deps.titleDoor({
                 use: "titles",
-                about: `It writes three hooks and a title for "${clip.title}".`,
+                purpose: `Titles for the clip "${clip.title}".`,
+                sends: sendsOf(first),
                 counted: null,
-                asker: askerOf(by),
+                ...askedBy(by, "the Clips window, page Clips"),
                 signal,
             });
         await makeTitles({ movie, clip, durationSec, again, door, signal }).catch((error) => {
@@ -209,12 +219,13 @@ export function registerClipRunners({
             const clip = clipOf(id);
             const { movie, durationSec } = clip;
             const viewers = viewersOf(clip.source.chat);
-            const door = () =>
+            const door = (first: FirstRequest) =>
                 deps.titleDoor({
                     use: "notes",
-                    about: `It asks for ${NOTE_WORDS[kind]} for "${clip.title}".`,
+                    purpose: `It asks for ${NOTE_WORDS[kind]} for "${clip.title}".`,
+                    sends: sendsOf(first),
                     counted: null,
-                    asker: askerOf(by),
+                    ...askedBy(by, "the Clips window, page Clips"),
                     signal,
                 });
             await askNotes({ kind, movie, clip, durationSec, viewers, door, signal }).catch((error) => {

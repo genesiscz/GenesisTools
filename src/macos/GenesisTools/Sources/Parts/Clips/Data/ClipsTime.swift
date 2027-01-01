@@ -4,7 +4,8 @@ import Foundation
 enum ClipsTime {
     /// "1:02:11", "4:05".
     static func clock(_ seconds: Double) -> String {
-        let whole = max(0, Int(seconds.rounded(.down)))
+        // The player says 0.99999 for the picture of second 1.
+        let whole = max(0, Int((seconds + 0.002).rounded(.down)))
         let (hours, minutes, rest) = (whole / 3600, whole / 60 % 60, whole % 60)
         return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, rest) : String(format: "%d:%02d", minutes, rest)
     }

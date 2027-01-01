@@ -12,17 +12,25 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/storage";
 import { z } from "zod";
-import { type AiUse, HOW_LONG, type HowLong } from "./types";
+import { removeSendsFile, sendsPathOf } from "./sends-file";
+import { type AiUse, endOf, HOW_LONG, type HowLong } from "./types";
 
 const VERSION = 1;
-const HOUR_MS = 3_600_000;
-/** A "just this once" that nobody took yet: a late answer to the question holds this long. */
-const ONCE_HOURS = 24;
+
+/**
+ * The lengths a released program knows. It refuses the whole file for any other `howLong`, so a newer length goes
+ * into `span`, and `howLong` holds "today": `until` says the real end either way.
+ */
+const FIRST_HOW_LONG = ["once", "1h", "2h", "4h", "8h", "today", "always"] as const;
 
 const yesSchema = z.looseObject({
     id: z.string(),
     accounts: z.array(z.string()),
-    howLong: z.enum(HOW_LONG),
+    howLong: z.enum(FIRST_HOW_LONG),
+    /** A length outside `FIRST_HOW_LONG`. Read through {@link howLongOfYes}. */
+    span: z.string().optional(),
+    /** The model picked for an account that offered several, by account id. Absent: the default of the use. */
+    models: z.record(z.string(), z.string()).optional(),
     givenAt: z.string(),
     until: z.string().nullable(),
     capUsd: z.number().nullable(),
@@ -155,18 +163,16 @@ export function stateOf(file: ConsentFile, tool: string, use: string, now: Date)
     return { kind: "none", over: Boolean(entry?.yes) };
 }
 
-/** When a yes of this length ends; null = never. "today" ends at the next local midnight. */
-export function endOf(howLong: HowLong, now: Date): string | null {
-    if (howLong === "always") {
-        return null;
-    }
+export { endOf };
 
-    if (howLong === "today") {
-        return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString();
-    }
+/** The length the person chose. */
+export function howLongOfYes(yes: Yes): HowLong {
+    return HOW_LONG.find((entry) => entry === yes.span) ?? yes.howLong;
+}
 
-    const hours = howLong === "once" ? ONCE_HOURS : Number.parseInt(howLong, 10);
-    return new Date(now.getTime() + hours * HOUR_MS).toISOString();
+function savedHowLong(howLong: HowLong): Pick<Yes, "howLong" | "span"> {
+    const first = FIRST_HOW_LONG.find((entry) => entry === howLong);
+    return first ? { howLong: first } : { howLong: "today", span: howLong };
 }
 
 /** Every write: read under the lock, change, write whole. An unreadable file throws before anything is written. */
@@ -204,7 +210,13 @@ function useEntry(file: ConsentFile, use: AiUse): UseEntry {
 
 export async function saveOpen(use: AiUse, request: string): Promise<void> {
     await change((file) => {
-        useEntry(file, use).open = { request, at: new Date().toISOString() };
+        const entry = useEntry(file, use);
+        // The answer to a question that is replaced no longer counts, so its text goes.
+        if (entry.open && entry.open.request !== request) {
+            removeSendsFile(sendsPathOf(entry.open.request));
+        }
+
+        entry.open = { request, at: new Date().toISOString() };
     });
 }
 
@@ -215,7 +227,16 @@ export async function saveOpen(use: AiUse, request: string): Promise<void> {
 export async function saveAnswer(
     use: AiUse,
     answer:
-        | { yes: { accounts: string[]; howLong: HowLong; capUsd: number | null; via: string; at?: string } }
+        | {
+              yes: {
+                  accounts: string[];
+                  howLong: HowLong;
+                  capUsd: number | null;
+                  via: string;
+                  at?: string;
+                  models?: Record<string, string>;
+              };
+          }
         | { no: { until: string | null } },
     request?: string
 ): Promise<Yes | null> {
@@ -232,7 +253,7 @@ export async function saveAnswer(
             return null;
         }
 
-        const { accounts, howLong, capUsd, via } = answer.yes;
+        const { accounts, howLong, capUsd, via, models } = answer.yes;
         // A late answer counts from when it was given, not from when it is read. A yes after a take back is always
         // the later one, also in the same millisecond or after the clock went back.
         const answeredAt = answer.yes.at ? Date.parse(answer.yes.at) : now.getTime();
@@ -241,7 +262,8 @@ export async function saveAnswer(
         const yes: Yes = {
             id: `yes_${randomBytes(4).toString("hex")}`,
             accounts: [...accounts],
-            howLong,
+            ...(models && Object.keys(models).length > 0 ? { models } : {}),
+            ...savedHowLong(howLong),
             givenAt: given.toISOString(),
             until: endOf(howLong, given),
             capUsd,
@@ -288,7 +310,15 @@ export async function takeBack(tool: string, use?: string): Promise<TakenBack[]>
                 continue;
             }
 
-            taken.push({ use: name, accounts: entry.yes?.accounts ?? [], howLong: entry.yes?.howLong ?? null });
+            taken.push({
+                use: name,
+                accounts: entry.yes?.accounts ?? [],
+                howLong: entry.yes ? howLongOfYes(entry.yes) : null,
+            });
+            if (entry.open) {
+                removeSendsFile(sendsPathOf(entry.open.request));
+            }
+
             entry.yes = null;
             entry.open = null;
             entry.takenBackAt = new Date().toISOString();

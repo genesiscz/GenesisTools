@@ -26,6 +26,7 @@ import {
     voiceoverExportSpans,
     zoomsLinked,
 } from "./project";
+import { missingFontWarnings } from "./text-fonts";
 import { cardBox } from "./text-layout";
 import { layoutText } from "./text-metrics";
 import { musicDucking } from "./voiceovers";
@@ -35,6 +36,10 @@ import { musicDucking } from "./voiceovers";
  * (R6 9): the export already handles it (a hole the redaction joins close by themselves), said so nothing hides it.
  */
 export type EditIssueSeverity = "fix" | "check" | "note";
+
+/** What the editor writes into a new text until somebody types (addText(in:) in EditorModel+ElementLook.swift). */
+const STARTER_TEXTS: readonly string[] = ["Name\nWho it is", "Title"];
+export const isStarterText = (text: string): boolean => STARTER_TEXTS.includes(text.trim());
 
 export interface EditIssue {
     severity: EditIssueSeverity;
@@ -96,6 +101,10 @@ const SHORTEST_ZOOM_US = 600_000;
 export function checkProject(project: EditProject, facts: EditFacts): EditIssue[] {
     const issues: EditIssue[] = cutIssues(project, facts.recordedMarkers);
     issues.push(...layerAndLaneIssues(project, facts.audioFacts));
+
+    for (const message of missingFontWarnings(Object.values(project.looks ?? {}))) {
+        issues.push({ severity: "fix", kind: "font-missing", item: "fonts", message });
+    }
     const seconds = (us: number) => Math.round(us / 100_000) / 10;
     const span = (startUs: number, endUs: number) => `${seconds(startUs)} to ${seconds(endUs)} s`;
     const kept = (startUs: number, endUs: number) => keptUs(project, startUs, endUs) > 0;
@@ -235,6 +244,17 @@ export function checkProject(project: EditProject, facts: EditFacts): EditIssue[
                 action: { label: "Move After", ops: [{ op: "retime", id: over.id, at: after }] },
             });
         }
+    }
+
+    for (const note of texts.filter(({ text }) => isStarterText(text))) {
+        issues.push({
+            severity: "check",
+            kind: "text-starter",
+            item: `text ${note.id}`,
+            message: `A text still says "${note.text.replace(/\s*\n\s*/gu, " / ")}", the words that a new one starts with (${span(note.startUs, note.endUs)})`,
+            at: seconds(note.startUs),
+            target: { list: "texts", id: note.id },
+        });
     }
 
     const lift = captionLiftIssue(project, canvas, facts);

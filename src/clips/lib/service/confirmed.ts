@@ -39,11 +39,17 @@ const CONFIRMED_BY_PERSON: Partial<Record<ClipsMethod, (params: Record<string, u
     "night.set": () => true,
     // Money, and the word of a person that what a video claims is true.
     "studio.yes": () => true,
+    // Some hundred megabytes on his disk and his network.
+    "studio.loadVoice": (params) => params.confirmed === true,
+    // What a channel may show is a rule of the person.
+    "studio.series": (params) => params.licences !== undefined || params.madePictures !== undefined,
     "studio.verdict": () => true,
     "studio.accept": () => true,
     // Who does a kind of work when that costs something, and how much the app may spend.
     "who.set": (params) => params.confirmed === true,
     "who.limit": () => true,
+    // It deletes files, though only ones that a site still has.
+    "disk.clean": () => true,
     "studio.build": (params) => params.confirmed === true,
     "compilation.build": (params) => params.confirmed === true,
     "compilation.export": (params) => params.confirmed === true,
@@ -59,6 +65,7 @@ const ONLY_THE_WINDOW: ReadonlySet<string> = new Set<ClipsMethod>([
     "publisher.connect",
     "recording.read",
     "studio.yes",
+    "studio.loadVoice",
     "studio.build",
     "who.set",
     "who.limit",

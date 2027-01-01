@@ -41,6 +41,8 @@ const base = {
     part: z.enum(["size", "seam", "face", "game"]).optional(),
     /** The id of another control. This one does something only after that one was changed, so it can wait till then. */
     after: z.string().optional(),
+    /** The versions of the idea that use it ("arrow"). Absent: all of them. */
+    versions: z.array(z.string()).optional(),
 };
 
 /**

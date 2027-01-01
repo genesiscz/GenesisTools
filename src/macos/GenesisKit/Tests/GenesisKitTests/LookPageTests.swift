@@ -54,6 +54,7 @@ final class LookPageTests: XCTestCase {
         var scope: String? = "all"
         var changes: [LookChange] = []
         var saved: [String] = []
+        var copied: [String] = []
         var off: [String: String] = [:]
         var colors: [String] { ["#E8B04A", "#2F6B4F"] }
         var pictures: [String: CGImage] = [:]
@@ -72,7 +73,7 @@ final class LookPageTests: XCTestCase {
 
         func choose(_ style: LookStyle) { look = style.look.setting("from.style", to: .text(style.id)).setting("from.revision", to: .number(Double(style.revision))) }
         func save(as title: String, over: LookStyle?) { saved.append(title) }
-        func copy(_ style: LookStyle, as title: String) { saved.append(title) }
+        func copy(_ style: LookStyle, as title: String) { copied.append(title) }
         func rename(_ style: LookStyle, as title: String) { saved.append(title) }
         func restore(_ style: LookStyle, revision: Int) {}
         func forget(_ style: LookStyle) { styles?.removeAll { $0.id == style.id } }
@@ -108,6 +109,16 @@ final class LookPageTests: XCTestCase {
         return ["outline.0", "outline.1", "outline.2", "rows.0", "rows.1", "speakers.0", "speakers.1"].reduce(filled) { look, part in
             look.setting(part, to: LookStart.value(LookField.key(part)))
         }.setting("rows.0.box", to: LookStart.value("rows.#.box")).setting("rows.0.fill", to: LookStart.value("rows.#.fill"))
+    }
+
+    func testACopyOfAStyleTakesTheValuesThatWereChangedByHand() throws {
+        let shelf = try shelf(.text, "yellow-punch"), style = try XCTUnwrap(shelf.chosenStyle)
+        shelf.take(copyOf: style, as: "As it is")
+        XCTAssertEqual(shelf.copied, ["As it is"])
+        shelf.look = shelf.look?.setting("fill.color", to: .text("#12AB34"))
+        shelf.take(copyOf: style, as: "With my green")
+        XCTAssertEqual(shelf.saved, ["With my green"])
+        XCTAssertEqual(shelf.copied, ["As it is"])
     }
 
     func testACopiedLookTicksOnlyTheRowsThatCanTakeIt() {
@@ -507,7 +518,7 @@ final class LookPageTests: XCTestCase {
     }
 
     func testTheFontsAreTheOnesOfTheRenderer() {
-        XCTAssertEqual(LookFonts.shared.list.count, 23, "22 families and the Mac's own")
+        XCTAssertEqual(LookFonts.shared.list.filter { !$0.isOwn }.count, 23, "22 families and the Mac's own")
         XCTAssertEqual(LookFonts.shared.list.last?.id, "system")
         XCTAssertEqual(LookFonts.shared["system"]?.weights, [600], "the weight that the renderer draws it in")
         XCTAssertEqual(LookNumber.read("1:05.2"), 65.2)

@@ -12,7 +12,8 @@ import { type Look, type LookRole, lookOf, lookOps, roleOf, roleWord } from "../
 import { playedOnceUs } from "../edit-music";
 import { takeState } from "../edit-takes";
 import { readFacts } from "../facts";
-import { type AddedKind, addOps, valuesOf } from "../item-make";
+import type { AddedKind } from "../item-kinds";
+import { addOps, valuesOf } from "../item-make";
 import { type EditItem, isLine, itemsOf, type LayerTo, orderOps, removeItemOps, setOps, type Values } from "../items";
 import { faceEditPath } from "../paths";
 import type { Proposal, ProposalsFile } from "../proposals";
@@ -233,7 +234,7 @@ export function itemHandlers(parts: DoorParts) {
         "item.set": ({ values, ...at }: Shape & { id: string; values: Values }) =>
             changeItem(at, (item, { edit }) => ({ ops: setOps(item, values, edit), say: `Change of ${item.title}` })),
         "item.remove": (at: Shape & { id: string }) =>
-            changeItem(at, (item) => ({ ops: removeItemOps(item), say: `Without ${item.title}`, removed: true })),
+            changeItem(at, (item) => ({ ops: removeItemOps(item), say: `Take Out ${item.title}`, removed: true })),
         "item.order": ({ to, ...at }: Shape & { id: string; to: LayerTo }) =>
             changeItem(at, (item) => ({ ops: orderOps(item, to), say: `Order of ${item.title}` })),
         "item.get": ({ id, ...shape }: Shape & { id: string }) =>

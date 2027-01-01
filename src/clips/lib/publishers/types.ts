@@ -9,6 +9,8 @@ export type Disclosure = (typeof DISCLOSURES)[number];
 
 export const postFindingSchema = z.object({
     rule: z.string(),
+    /** With the rule "submit": the form or the address that the link goes to. */
+    submit: z.object({ how: z.enum(["form", "email"]), to: z.string() }).optional(),
     /** `missing` stops the post; `check` is for the person, because the tool cannot see it. */
     status: z.enum(["ok", "missing", "check"]),
     message: z.string(),

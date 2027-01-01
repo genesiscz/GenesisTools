@@ -24,10 +24,12 @@ const TAIL_SEC = 25;
 const MAX_CLIP_SEC = 75;
 const MERGE_GAP_SEC = 30;
 
+const against = (usual: number) => (usual > 0 ? `against ${usual} usually` : "usually nobody does");
+
 const PHRASES: Record<ReactionKind, (people: number, usual: number) => string> = {
-    laugh: (people, usual) => `${people} people laughed in chat, against ${usual} usually`,
-    shock: (people, usual) => `${people} people reacted with surprise, against ${usual} usually`,
-    hype: (people, usual) => `${people} people cheered, against ${usual} usually`,
+    laugh: (people, usual) => `${people} people laughed in chat, ${against(usual)}`,
+    shock: (people, usual) => `${people} people reacted with surprise, ${against(usual)}`,
+    hype: (people, usual) => `${people} people cheered, ${against(usual)}`,
     clip: (people) => `${people} people asked for a clip`,
 };
 
@@ -198,7 +200,7 @@ function scoreWindows(
         if ((!top || top === "clip") && reacted) {
             const count = window.reacting;
             const usual = Math.round(reaction.usual);
-            const say = `${count} people reacted in chat, against ${usual} usually`;
+            const say = `${count} people reacted in chat, ${against(usual)}`;
             const score = share(reaction.z, 12);
             why.push({ signal: "chat-reaction", reason: "chat", score, weight: PART.reaction, count, ...span, say });
         }
@@ -219,7 +221,7 @@ function scoreWindows(
 
         if ((loud?.z ?? 0) >= 2) {
             const score = share(loud?.z ?? 0, 6);
-            const say = `the sound was louder than usual (z ${(loud?.z ?? 0).toFixed(1)})`;
+            const say = `the sound was ${(loud?.z ?? 0) >= 4 ? "much " : ""}louder than usual`;
             why.push({ signal: "loudness", reason: "sound", score, weight: PART.loud, count: null, ...span, say });
         }
 

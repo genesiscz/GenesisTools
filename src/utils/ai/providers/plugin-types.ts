@@ -92,6 +92,16 @@ export interface MediaFeatures {
      * counted from the FIRST time that it was sent. "search": look into the service's own list. "ask": a person looks.
      */
     readonly repeat: { how: "same-key"; hours: number } | { how: "search" } | { how: "ask" };
+    /** For a model of this Mac whose files have to be loaded first. Nothing loads them by itself. */
+    readonly download?: {
+        present(): boolean;
+        load(input: {
+            signal?: AbortSignal;
+            onFile?: (file: { path: string }, place: number, of: number) => void;
+            /** How far it is, when the runtime can tell. */
+            onBytes?: (done: number, total: number) => void;
+        }): Promise<void>;
+    };
     /** Null: the answer was lost, or it is no answer that proves that nothing runs. */
     explain?(error: unknown): MediaFailure | null;
     /**

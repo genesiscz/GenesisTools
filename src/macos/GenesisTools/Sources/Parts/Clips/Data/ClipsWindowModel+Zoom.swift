@@ -40,6 +40,13 @@ extension ClipsWindowModel {
         return ClipsBox(x: at.x - width / 2, y: at.y - height / 2, width: width, height: height)
     }
 
+    /// The frame as it is drawn over the stream: it never leaves the picture. A zoom of the whole picture that lies over two
+    /// pieces would otherwise be taller than the stream, and lie over the list above it.
+    func drawn(_ box: ClipsBox) -> ClipsBox {
+        let left = min(1, max(0, box.x)), top = min(1, max(0, box.y))
+        return ClipsBox(x: left, y: top, width: max(0, min(1, box.x + box.width) - left), height: max(0, min(1, box.y + box.height) - top))
+    }
+
     /// A zoom with keys shows its frame at the playhead, and any other one at its start.
     private func zoomSecond(_ item: ClipsItem) -> Double { item.motion == nil ? item.fromSec : item.keySecond(player.second) }
 

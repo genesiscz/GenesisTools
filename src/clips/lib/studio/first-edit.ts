@@ -65,6 +65,12 @@ export function captionLines(scenes: readonly SaidScene[]): ParamValues {
     };
 }
 
+/** The Studio drew the whole picture itself, so no window asks where the camera of a streamer stands in it. */
+const pictureFact = ({ durationSec }: Clip): FactOf<"scene"> => ({
+    ...{ kind: "scene", fromSec: 0, toSec: durationSec, camera: null, overlays: [] },
+    ...{ sure: 1, ended: "clip-ended" },
+});
+
 /** The words of the voice take the place of the ones before; what other sensors found is read again with the next scan. */
 export function saveWords(clip: Clip, scenes: readonly SaidScene[]): void {
     const { movie, durationSec } = clip;
@@ -73,7 +79,7 @@ export function saveWords(clip: Clip, scenes: readonly SaidScene[]): void {
         version: sensor.version,
         input: sensor.stamp?.({ movie, clip }),
     }));
-    saveFacts({ version: 1, movie, durationSec, sensors, facts: wordFacts(scenes) });
+    saveFacts({ version: 1, movie, durationSec, sensors, facts: [pictureFact(clip), ...wordFacts(scenes)] });
 }
 
 const musicOps = ({ music, found }: StudioVideo): EditOp[] => {

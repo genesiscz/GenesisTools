@@ -72,10 +72,10 @@ struct MomentStage: View {
                 Button { if isSkipped { shell.bringBack(moment) } else { shell.skip(moment) } } label: { KeyLabel(title: isSkipped ? "Bring back" : "Skip", letter: "D") }
                     .buttonStyle(.clipsKey(.room, .large, fills: true)).frame(width: (clip.width - 10) * (isSkipped ? 0.45 : 0.36))
             } else {
-                Button { model.markStart() } label: { KeyLabel(title: "Start", letter: "I") }.buttonStyle(.clipsKey(.room, .large, fills: true))
-                Button { model.markEnd() } label: { KeyLabel(title: "End", letter: "O") }.buttonStyle(.clipsKey(.room, .large, fills: true))
+                Button { model.markStart() } label: { KeyLabel(title: "Start", letter: "I") }.buttonStyle(.clipsKey(.room, .large, fills: true)).frame(width: (clip.width - 20) * 0.3)
+                Button { model.markEnd() } label: { KeyLabel(title: "End", letter: "O") }.buttonStyle(.clipsKey(.room, .large, fills: true)).frame(width: (clip.width - 20) * 0.3)
             }
-            Button { model.cut() } label: { KeyLabel(title: !model.isCutting ? "Make the clip" : model.waits != nil ? "Waits" : "Cutting", letter: "C") }.buttonStyle(.clipsKey(.main, .large, fills: true)).disabled(model.range == nil || model.isCutting)
+            Button { model.cut() } label: { KeyLabel(title: !model.isCutting ? model.chosen == nil ? "Make it" : "Make the clip" : model.waits != nil ? "Waits" : "Cutting", letter: "C") }.buttonStyle(.clipsKey(.main, .large, fills: true)).disabled(model.range == nil || model.isCutting)
         }
     }
 }
@@ -115,7 +115,7 @@ private struct StreamPicture: View {
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(.white.opacity(0.28), lineWidth: 0.5))
         .contentShape(Rectangle())
         .clockTask({ Look(second: Int(player.second), isReady: player.status == .ready, camera: model.camera) }) {
-            if player.status == .ready { await model.sight.look(at: player, camera: model.camera, aspect: aspect) }
+            if player.status == .ready { await model.sight.look(at: player, camera: model.camera, isSure: model.isCameraSure, aspect: aspect) }
         }
         .onTapGesture { player.toggle() }
         .accessibilityElement()

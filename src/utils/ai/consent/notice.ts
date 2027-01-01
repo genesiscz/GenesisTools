@@ -3,6 +3,8 @@
  * request, and only "today or another day" of a time looks at the clock (`now`).
  */
 import type { NoticeInput } from "@genesiscz/utils/genesis-tools/areas/person/request";
+import { aiConsentRevokeCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
+import { sourcesWords, startedByWords } from "./facts";
 import { type ConsentAccount, type ConsentRequest, HOW_LONG, type HowLong, type StoppedAccount } from "./types";
 
 const PROVIDER_WORDS: Record<string, string> = {
@@ -11,13 +13,17 @@ const PROVIDER_WORDS: Record<string, string> = {
     "grok-sub": "Grok",
 };
 
-const HOW_LONG_TITLES: Record<HowLong, string> = {
+export const HOW_LONG_TITLES: Record<HowLong, string> = {
     once: "Just this once",
     "1h": "For 1 hour",
     "2h": "For 2 hours",
     "4h": "For 4 hours",
     "8h": "For 8 hours",
     today: "Today until midnight",
+    "1d": "For 1 day",
+    "3d": "For 3 days",
+    "7d": "For 7 days",
+    "30d": "For 30 days",
     always: "Always",
 };
 
@@ -32,18 +38,34 @@ function roughly(tokens: number): string {
     return Number(tokens.toPrecision(2)).toLocaleString("en-US");
 }
 
-function tokensLine(guess: ConsentRequest["guess"]): string {
+function tokensWords(guess: ConsentRequest["guess"]): string {
     if (!guess) {
-        return "Nobody knows yet, it is the first time";
+        return "tokens not known yet";
     }
 
     if (guess.from === "counted") {
-        return `About ${roughly(guess.tokens)} (counted from the text)`;
+        return `about ${roughly(guess.tokens)} tokens`;
     }
 
     const runs = guess.runs ?? 5;
-    return `About ${roughly(guess.tokens)} (as its last ${runs === 1 ? "run" : `${runs} runs`})`;
+    return `about ${roughly(guess.tokens)} tokens (as its last ${runs === 1 ? "run" : `${runs} runs`})`;
 }
+
+/**
+ * "3 notes, 2 mails, about 960 tokens": what goes out, and how much. A text that does not exist yet, with nothing
+ * counted, says only what kind of thing goes out ("new mails").
+ */
+function sendsLine({ sends, guess }: ConsentRequest): string {
+    const counted = sourcesWords(sends.sources);
+    const kinds = "later" in sends.text ? sends.sources.map((source) => source.many).join(", ") : "";
+    const what = counted ?? (kinds || null);
+    const tokens = counted === null && kinds && guess === null ? null : tokensWords(guess);
+    const words = [what, tokens].filter((part) => part !== null).join(", ");
+    return `${words[0].toUpperCase()}${words.slice(1)}`.slice(0, 500);
+}
+
+const TURNS = "The ticked accounts are used in turn: the first until its limit, then the next.";
+const TAKE_BACK = `You take a yes back in Settings, AI usage, AI accounts, or with ${aiConsentRevokeCommand()}.`;
 
 function dollars(amount: number): string {
     return `$${amount.toFixed(2)}`;
@@ -72,8 +94,16 @@ function stoppedLine(stopped: StoppedAccount, now: Date): string {
         : "At its limit, when it ends is not known";
 }
 
-function accountDetail(account: ConsentAccount, now: Date): string | null {
+/** The one model every account would answer with, when none of them offers a pick; else null. */
+function sharedModel(accounts: readonly ConsentAccount[]): string | null {
+    const titles = new Set(accounts.flatMap((account) => account.models.map((model) => model.title)));
+    return titles.size === 1 && accounts.every((account) => account.models.length === 1) ? [...titles][0] : null;
+}
+
+/** `model` is the title the row says; null for an account with a menu (the menu says it) or one that cannot work. */
+function accountDetail(account: ConsentAccount, model: string | null, now: Date): string | null {
     const parts = [
+        model,
         account.costs === "money" && account.usd
             ? `Costs real money: about ${dollars(account.usd.about)}, and it stops near ${dollars(account.usd.cap)} for this yes`
             : null,
@@ -113,7 +143,7 @@ function stoppedReason(request: ConsentRequest, stopped: StoppedAccount[], now: 
             ? `"${name}" is at its limit until ${clockTime(account.until, now)}.`
             : `"${name}" is at its limit, when it ends is not known.`;
     });
-    return [...lines, `Not finished yet: ${request.about}`].join("\n");
+    return [...lines, `Not finished yet: ${request.purpose}`].join("\n");
 }
 
 function stoppedTitle(word: string, stopped: readonly StoppedAccount[]): string {
@@ -135,7 +165,7 @@ export function consentNotice(request: ConsentRequest, now: Date = new Date()): 
     const { use, accounts, why } = request;
     const word = providerWord(accounts);
     let title = `${use.toolTitle} wants to use your ${word} account`;
-    let reason = request.about;
+    let reason = request.purpose;
     if (why.kind === "stopped") {
         title = stoppedTitle(word, why.accounts);
         reason = stoppedReason(request, why.accounts, now);
@@ -155,15 +185,18 @@ export function consentNotice(request: ConsentRequest, now: Date = new Date()): 
         .sort((a, b) => position(a) - position(b))
         .slice(0, folded.length ? MAX_ROWS - 1 : MAX_ROWS)
         .map((account) => {
-            const detail = accountDetail(account, now);
+            // An expired plan or a dead login uses no model. One at a limit takes its turn when the limit ends.
+            const usable = !account.stopped || account.stopped.why === "limit";
+            const pickable = usable && account.models.length > 1;
+            const detail = accountDetail(account, usable && !pickable ? account.models[0].title : null, now);
             return {
                 id: account.id,
                 title: account.name.slice(0, 200),
                 ...(detail ? { detail } : {}),
                 ticked: ticked.has(account.id),
                 available: !account.stopped,
-                // An expired plan or a dead login. One at a limit takes its turn when the limit ends.
-                ...(account.stopped && account.stopped.why !== "limit" ? { selectable: false } : {}),
+                ...(usable ? {} : { selectable: false }),
+                ...(pickable ? { choice: { label: "Model", options: account.models } } : {}),
             };
         });
     if (folded.length) {
@@ -182,10 +215,15 @@ export function consentNotice(request: ConsentRequest, now: Date = new Date()): 
 
     const cap = Math.max(0, ...accounts.map((account) => (account.costs === "money" ? (account.usd?.cap ?? 0) : 0)));
     const hasMoney = accounts.some((account) => account.costs === "money");
-    const remember = HOW_LONG.filter((howLong) => !hasMoney || howLong !== "always").map((howLong) => ({
+    // "Always" for a paid account too: its yes ends at the cap, whatever its length.
+    const remember = HOW_LONG.map((howLong) => ({
         id: howLong,
         title: hasMoney ? `${HOW_LONG_TITLES[howLong]}, up to about ${dollars(cap)}` : HOW_LONG_TITLES[howLong],
     }));
+
+    const model = sharedModel(accounts);
+    const { text } = request.sends;
+    const later = "later" in text ? text.later : null;
 
     return {
         kind: "notice",
@@ -193,15 +231,19 @@ export function consentNotice(request: ConsentRequest, now: Date = new Date()): 
         title: title.slice(0, 200),
         reason,
         fields: [
-            { label: "Tokens", value: tokensLine(request.guess) },
-            { label: "Model", value: use.modelTitle },
+            { label: "Asked by", value: startedByWords(request.startedBy).slice(0, 500) },
+            { label: "Yes is for", value: `${use.toolTitle}: ${use.covers}`.slice(0, 500) },
+            ...(use.notCovered.length ? [{ label: "Not for", value: use.notCovered.join(", ").slice(0, 500) }] : []),
+            { label: "Sends", value: sendsLine(request) },
+            ...(later ? [{ label: "The text", value: later }] : []),
+            ...(model ? [{ label: "Model", value: model }] : []),
             { label: "Cost", value: costLine(accounts) },
         ],
+        ...("file" in text ? { textFile: { title: "The text that is sent", ...text } } : {}),
         buttons: { confirm: "Use it", decline: "Not now" },
         rows,
         remember,
-        footnote:
-            rows.length > 1 ? "The ticked accounts are used in turn: the first until its limit, then the next." : "",
+        footnote: rows.length > 1 ? `${TURNS} ${TAKE_BACK}` : TAKE_BACK,
         picture: "person.crop.circle",
         pictureAccent: "sparkles",
     };

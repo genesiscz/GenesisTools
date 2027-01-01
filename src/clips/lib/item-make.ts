@@ -1,13 +1,13 @@
-import { type EditOp, type EditProject, editOpSchema } from "@genesiscz/utils/recording-editor/project";
+import { canvasShape, type EditOp, type EditProject, editOpSchema } from "@genesiscz/utils/recording-editor/project";
+import { drawnTexts } from "./agent/checks/evidence";
+import type { AddedKind } from "./item-kinds";
 import { type EditItem, type Values, withOwnLook } from "./items";
+import { type Looks, looksOf, overlap, type Span, type TextOp, textBox } from "./place-text";
 
 /**
  * New elements by hand, the values that an element has now, and what "the look" of one means when it is copied to others.
  * The keys are the ones that `setOps` takes, so what is read can be written back.
  */
-
-export const ADDED_KINDS = ["text", "zoom", "redaction", "shape", "layer", "voiceover"] as const;
-export type AddedKind = (typeof ADDED_KINDS)[number];
 
 interface Maker {
     op: EditOp["op"];
@@ -34,6 +34,37 @@ const MAKERS: Record<AddedKind, Maker> = {
 /** Layers that show the movie lie over the source picture, so a zoom of that picture would be seen by nobody. */
 const isLaidOut = (edit: EditProject) => edit.layers?.media.some(({ source }) => source === "movie") ?? false;
 
+/** How far up and down a text looks for a free height, and how far it goes in one step. */
+const HEIGHTS = { top: 0.08, bottom: 0.9, step: 0.02 };
+/** Two texts that only just do not touch are read as one. */
+const AIR = 0.01;
+
+/**
+ * Where a text stands that nobody gave a height: at the usual one, and above it when another text is there in its time.
+ * Most captions stand at that height too. When everything above is taken it goes below, and else it stays.
+ */
+function freeHeight(edit: EditProject, text: TextOp, during: Span, own: Looks): number {
+    const shape = canvasShape(edit);
+    const canvas = { width: shape.width * 1080, height: shape.height * 1080 };
+    const looks: Looks = new Map([...Object.entries(edit.looks ?? {}), ...own]);
+    const others = drawnTexts(edit).filter(
+        ({ note }) => note.startUs / 1_000_000 < during.toSec && during.fromSec < note.endUs / 1_000_000
+    );
+    const isFree = (y: number) => {
+        const box = textBox(text, { x: text.x ?? 0.5, y }, canvas, looks);
+        const room = { ...box, y: box.y - AIR, height: box.height + 2 * AIR };
+        return (
+            room.y >= HEIGHTS.top &&
+            room.y + room.height <= HEIGHTS.bottom &&
+            !others.some((other) => overlap(room, other.box))
+        );
+    };
+    const usual = text.y ?? 0.5;
+    const steps = Array.from({ length: Math.ceil(1 / HEIGHTS.step) }, (_, index) => index * HEIGHTS.step);
+    const heights = [...steps.map((step) => usual - step), ...steps.map((step) => usual + step)];
+    return Math.round((heights.find(isFree) ?? usual) * 1000) / 1000;
+}
+
 /** An end nearer than this is no element that a person could see or take. */
 const SHORTEST_SEC = 0.2;
 
@@ -59,7 +90,13 @@ export function addOps(
         throw new Error(`The editor cannot add this: ${why.join("; ")}`);
     }
 
-    return { ops: [...own.ops, parsed.data], say: `Add ${maker.title}` };
+    const op = parsed.data;
+
+    if (op.op === "text" && values.y === undefined) {
+        op.y = freeHeight(edit, op, { fromSec: from, toSec: to }, looksOf(own.ops));
+    }
+
+    return { ops: [...own.ops, op], say: `Add ${maker.title}` };
 }
 
 const byId = <T extends { id: string }>(rows: readonly T[] | undefined, id: string) =>

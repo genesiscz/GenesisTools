@@ -26,6 +26,7 @@ import {
 import type { Clip } from "../clip";
 import { nameOf } from "../clip-name";
 import type { ClipState } from "../clip-state";
+import { NotScanned } from "../not-scanned";
 import { forgetOwnStyle, readOwnStyles, saveOwnStyle } from "../own-styles";
 import { checkValues, mergeValues, type ParamValues, paramValuesSchema } from "../params";
 import { setStage } from "../stage";
@@ -65,6 +66,12 @@ function shownLook(styleId: string, changes: ParamValues, whole: unknown): TextL
 }
 
 /** What the clip has now, and who said so. */
+/** The styles without a clip that shows them. */
+const NO_CLIP: Awaited<ReturnType<typeof chosenIn>> = {
+    ...{ chosen: null, example: null, phrase: null },
+    follows: FOLLOWS.map((follow) => ({ ...follow, blocked: null })),
+};
+
 async function chosenIn(
     clip: Clip,
     { input, file }: ClipState
@@ -141,19 +148,27 @@ export function captionHandlers({
         return { clipId, path: plan.movie };
     });
 
+    /** What the clip wears. The styles are there for a clip too that nobody scanned, such as a full video. */
+    const ofClip = async ({ clipId, format }: { clipId: string; format?: string }) => {
+        const clip = clipOf(clipId);
+
+        try {
+            return await chosenIn(clip, await doors.state({ clipId, format }));
+        } catch (error) {
+            if (error instanceof NotScanned) {
+                return NO_CLIP;
+            }
+
+            throw error;
+        }
+    };
+
     return {
         "captions.styles": ({ clipId, format }: { clipId?: string; format?: string }) =>
             answered(async () => {
                 const styles = captionStyles(readOwnStyles());
                 drawMissing(styles);
-                const now = clipId
-                    ? await chosenIn(clipOf(clipId), await doors.state({ clipId, format }))
-                    : {
-                          chosen: null,
-                          example: null,
-                          phrase: null,
-                          follows: FOLLOWS.map((follow) => ({ ...follow, blocked: null })),
-                      };
+                const now = clipId ? await ofClip({ clipId, format }) : NO_CLIP;
                 return {
                     groups: STYLE_GROUPS.filter((group) => styles.some((style) => style.group === group.id)),
                     styles: styles.map(rowOf),

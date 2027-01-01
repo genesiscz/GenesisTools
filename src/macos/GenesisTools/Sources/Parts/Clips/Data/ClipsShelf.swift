@@ -21,6 +21,8 @@ final class ClipsShelf: StyleShelf {
 
     init(model: ClipsWindowModel, library: LookLibrary) { (self.model, self.library, use) = (model, library, library.use) }
 
+    var fontDoor: LookFontDoor? { LookFontDoor(library) { ($0 as? ClipsFailure)?.sentence ?? $0.localizedDescription } }
+
     // MARK: Reading
 
     /// The chosen element has other values: another one was chosen, or something changed it.
@@ -53,7 +55,7 @@ final class ClipsShelf: StyleShelf {
         let look = style.copyForAnEdit
         guard let element else {
             let words: ClipsJSON = .text(use == .note ? model.noteStart : model.textStart)
-            return model.add(.text, ["text": words, "look": look.json, "x": .number(use == .note ? 0.42 : 0.5), "y": .number(use == .note ? 0.62 : 0.7), "size": .number(use == .note ? 0.05 : 0.06)], for: use == .note ? 4 : 3,
+            return model.add(.text, ["text": words, "look": look.json, "x": .number(use == .note ? 0.42 : 0.5), "size": .number(use == .note ? 0.05 : 0.06)], for: use == .note ? 4 : 3,
                              named: use == .note ? "Note" : "Text")
         }
         held = look

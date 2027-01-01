@@ -53,6 +53,7 @@ struct ClipCell: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
         .accessibilityAddTraits(isChosen ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { shell.choose(card.id) }
         .accessibilityAction(named: "Keep") { shell.decide(card.id, .kept) }
         .accessibilityAction(named: "Drop") { shell.decide(card.id, .dropped) }
         .accessibilityAction(named: "Change") { shell.open(clip: card.id) }
@@ -119,7 +120,7 @@ struct ClipCell: View {
     private var words: some View {
         VStack(alignment: .leading, spacing: 1) {
             // A name says what happens, and its second half is the joke, so it gets a second line and no three dots.
-            Text(verbatim: card.title).font(ClipsFont.name(13.5)).foregroundStyle(card.isShown ? skin(.text) : skin(.second)).lineLimit(isLarge ? 2 : 1).multilineTextAlignment(.leading)
+            Text(verbatim: ClipsWords.title(card.title)).font(ClipsFont.name(13.5)).foregroundStyle(card.isShown ? skin(.text) : skin(.second)).lineLimit(isLarge ? 2 : 1).multilineTextAlignment(.leading)
             if setting == .row || setting == .ready || !card.ready {
                 // A narrow card says the same in fewer words, and never half a word.
                 // No ForEach in here: two equal sentences have one id, and ViewThatFits stops the app for that.

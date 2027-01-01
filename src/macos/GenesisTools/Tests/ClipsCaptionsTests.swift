@@ -136,6 +136,17 @@ final class ClipsCaptionsTests: ClipsWindowCase {
         XCTAssertFalse(model.waits(later, in: proposal), "it comes while the hand still moves the first one")
     }
 
+    func testAValueOfOneVersionWaitsForThatVersion() async throws {
+        let model = try await openWindow(try fixture(), clip: "the-bridge")
+        let proposal = try XCTUnwrap(model.hook), versions = try XCTUnwrap(proposal.variants).map(\.id)
+        let row: [String: Any] = ["id": "length", "label": "Length of the arrow", "kind": "number", "versions": [versions[1]]]
+        let length = try JSONDecoder().decode(ClipsParam.self, from: JSONSerialization.data(withJSONObject: row))
+        model.chosenVariants[proposal.id] = versions[0]
+        XCTAssertTrue(model.waits(length, in: proposal))
+        model.chosenVariants[proposal.id] = versions[1]
+        XCTAssertFalse(model.waits(length, in: proposal))
+    }
+
     func testAnEffectIsShownAtItsBestSecond() async throws {
         let model = try await openWindow(try fixture(), clip: "the-bridge")
         let proposal = try XCTUnwrap(model.proposals.first { $0.effect == "punch-in" }), best = try XCTUnwrap(proposal.seenAtSec)

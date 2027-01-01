@@ -7,7 +7,7 @@ import { readProposals } from "../proposals";
 import { firstSentence } from "./first-sentence";
 import { type PartPlan, planParts } from "./parts";
 import { linesBeside, spokenLines } from "./sound";
-import { readCompilation } from "./store";
+import { isNamed, readCompilation } from "./store";
 import type { Compilation } from "./types";
 import { chaptersNow } from "./view";
 
@@ -24,7 +24,6 @@ const MOST_TITLE = 100;
 const MOST_TITLES = 6;
 /** Sentences over the chapters. */
 const MOST_INTRO = 3;
-const UNNAMED = "New compilation";
 
 export interface VideoPost {
     title: string;
@@ -81,7 +80,7 @@ export function writePost(
     words: readonly ClipWords[],
     chapters: string
 ): Omit<VideoPost, "title" | "saved" | "made" | "text" | "ofEntry"> & { madeText: string } {
-    const own = title === UNNAMED || title.trim() === "" ? null : title;
+    const own = isNamed(title) ? title : null;
     const titles = unique(
         [own, ...words.map((w) => w.hook), ...words.map((w) => w.name), ...words.map((w) => w.said)],
         language

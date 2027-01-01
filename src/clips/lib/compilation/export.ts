@@ -9,7 +9,7 @@ import { knownClip } from "../clip";
 import type { ExportSound } from "../export-loudness";
 import { movieLoudness } from "../loudness";
 import { clipDir } from "../paths";
-import { type BuildRequest, buildCompilation, clipIdOf, movieOf } from "./build";
+import { type BuildRequest, buildCompilation, clipIdOf, masterOf, movieOf } from "./build";
 import { madeOf, noteFinished } from "./made";
 import { type BuildMeasured, bytesOf, stopwatch } from "./measure";
 import { planParts } from "./parts";
@@ -40,9 +40,20 @@ export async function exportCompilation(request: Omit<BuildRequest, "quality">):
     const version = atLeast && own ? await planVersion(own, atLeast) : null;
     const before = readCompilation(id);
     const isFinished = version !== null && madeOf(before, await planParts(before)).kind === "finished";
+    // Once there is a draft, the editor, the cards and the list show it. An old one would stand there beside the new file.
+    const hasDraft = masterOf(before)?.quality === "draft";
+    const draftShare = hasDraft ? 0.15 : 0;
+
+    if (hasDraft) {
+        await buildCompilation({
+            ...{ ...plain, quality: "draft" },
+            progress: (share, say) => progress?.(share * draftShare, say),
+        });
+    }
+
     const { clipId, measured } = await buildCompilation({
         ...{ ...plain, ...(version ? { atLeast } : {}) },
-        progress: (share, say) => progress?.(share * 0.7, say),
+        progress: (share, say) => progress?.(draftShare + share * (0.7 - draftShare), say),
     });
     progress?.(0.7, "Drawing the notes and transitions");
     const { full, fps } = formatNamed(readCompilation(id).format);

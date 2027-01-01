@@ -27,7 +27,7 @@ public struct ToolTiles<Choice: Identifiable, Picture: View>: View {
 
     public var body: some View {
         let _ = RenderProbe.hit("kit.toolTiles")
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: isNamed ? 8 : 9) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: columns), spacing: isNamed ? 8 : 9) {
             ForEach(choices) { choice in
                 ToolTile(title: title(choice), isOn: choice.id == chosen, height: height, isNamed: isNamed, act: { pick(choice) }) { picture(choice) }.rowLive(true)
             }
@@ -57,8 +57,8 @@ private struct ToolTile<Picture: View>: View {
                     .clipShape(shape)
                     .overlay { if isOn { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(skin.colors.text, lineWidth: 3).padding(-5.5) } }
                 if isNamed {
-                    Text(verbatim: title).font(.system(size: 12, weight: isOn ? .bold : .semibold, design: .rounded)).foregroundStyle(isOn ? skin.colors.text : skin.colors.dim).lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                    Text(verbatim: title).font(.system(size: 12, weight: isOn ? .bold : .semibold, design: .rounded)).foregroundStyle(isOn ? skin.colors.text : skin.colors.dim).lineLimit(2).multilineTextAlignment(.center)
+                        .lineSpacing(-1).minimumScaleFactor(0.8).padding(.horizontal, -4)
                 }
             }
             .contentShape(Rectangle())

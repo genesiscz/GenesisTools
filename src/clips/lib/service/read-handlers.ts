@@ -2,12 +2,13 @@ import { RpcError } from "@genesiscz/utils/rpc/errors";
 import { appGateKey } from "@genesiscz/utils/security/keyring/app-gate";
 import { z } from "zod";
 import { buildActivity } from "../activity";
-import { askerOf, heldForLimit } from "../ai-uses";
+import { askedBy, heldForLimit } from "../ai-uses";
 import { readCandidates } from "../candidates";
 import type { Actor } from "../decision";
 import { wordsNote } from "../reader/moments";
 import { planReading, type ReadMomentsInput, readMoments, wordsOfRecording } from "../reader/read-moments";
 import { shareOfWords } from "../reader/track";
+import { type FirstRequest, sendsOf } from "../titles";
 import { openTitleDoor } from "../titles-door";
 import { refusedByVault } from "../vault-refused";
 import { claudeNow } from "../who";
@@ -31,13 +32,14 @@ export const LIVE_READING: ReadingDeps = {
     words: wordsOfRecording,
     async run({ by, ...input }) {
         const { vodId, track, signal } = input;
-        const door = () => {
+        const door = (first: FirstRequest) => {
             const { inputTokens, outputTokens } = planReading(vodId, track);
             return openTitleDoor({
                 use: "read",
-                about: `It reads the words of "${streamName(vodId)}" and chooses the moments.`,
+                purpose: `It reads the words of "${streamName(vodId)}" and chooses the moments.`,
+                sends: sendsOf(first),
                 counted: inputTokens + outputTokens,
-                asker: askerOf(by),
+                ...askedBy(by, "the Clips window, page Recording"),
                 signal,
             });
         };

@@ -1,3 +1,4 @@
+import { everyPercent } from "@genesiscz/utils/ai/local/artifacts/model-files";
 import { openOrders } from "@genesiscz/utils/ai/media/drive";
 import { finishOrder } from "@genesiscz/utils/ai/media/make";
 import { billItem, type MediaOrder, type OrderState } from "@genesiscz/utils/ai/media/order";
@@ -17,10 +18,14 @@ import { billOf, type Need, type OrderDoor, UNTIL, type Until } from "../studio/
 import { endGoneOrders, GONE, isWanted, placeOf } from "../studio/orders";
 import { needRow, studioDetail } from "../studio/overview";
 import { acceptExtras, giveVerdict, pickTake, type ScriptChange, setScript } from "../studio/script";
+import { searchPictures } from "../studio/search";
+import { type SeriesChange, setSeries } from "../studio/series";
 import { addFact, addSource, type LoadPage, loadPage } from "../studio/sources";
 import { stillOfShot } from "../studio/stills";
 import { listSeries, listVideos, newVideo, readVideo } from "../studio/store";
 import type { StudioVideo } from "../studio/types";
+import { downloadOf, offersWithModel } from "../studio/voice-model";
+import { studioVoices } from "../studio/voices";
 import type { HandlerContext } from "./handlers";
 import type { SavedJob } from "./job-store";
 import type { JobQueue } from "./jobs";
@@ -32,8 +37,12 @@ const { log } = logger.scoped("clips-service");
 export interface StudioDeps {
     openDoor(): Promise<OrderDoor>;
     loadPage: LoadPage;
+    /** The free archives of pictures. */
+    search: typeof searchPictures;
+    /** The model of a voice that has to be on this Mac first. */
+    download: typeof downloadOf;
 }
-export const LIVE_STUDIO: StudioDeps = { openDoor, loadPage };
+export const LIVE_STUDIO: StudioDeps = { openDoor, loadPage, search: searchPictures, download: downloadOf };
 
 async function answered<T>(work: () => Promise<T>): Promise<T> {
     try {
@@ -65,6 +74,7 @@ const partParams = z
 /** An order that was sent and that a stop left open. */
 const orderParams = z.object({ videoId: z.string(), orderId: z.string(), beside: z.literal(true) }).strict();
 const buildParams = z.object({ videoId: z.string(), confirmed: z.boolean(), reviewed: z.string().optional() }).strict();
+const voiceParams = z.object({ provider: z.string(), model: z.string() }).strict();
 
 async function makePart(
     asked: z.infer<typeof partParams> | z.infer<typeof orderParams>,
@@ -82,10 +92,15 @@ async function makePart(
 
     const { take, costs, beside: _beside, ...name } = asked;
     const door = await openDoor();
-    const { wish, state, why } = needOf(name, door);
+    const { wish, state, why, waitsForModel } = needOf(name, door);
 
     if (wish.costs !== "free" && !costs) {
         throw new Error("This part costs something now, so a person has to say yes to its bill first");
+    }
+
+    // Nothing is ordered for a voice that cannot speak here: the engine would name it by its id.
+    if (state === "asks" && waitsForModel) {
+        throw new Error(why ?? "This voice cannot speak on this Mac");
     }
 
     if (state === "claims-open") {
@@ -172,6 +187,18 @@ export function studioHandlers({
         return { clipId: clip.id, path: clip.movie };
     });
 
+    jobs.handle("voice.load", voiceParams, async ({ provider, model }, { signal, progress }) => {
+        const download = deps.download(provider);
+
+        if (!download) {
+            throw new Error(`The voice model ${provider}/${model} has nothing to load`);
+        }
+
+        await download.load({ signal, onBytes: everyPercent((share) => progress(share)) });
+        changed({ what: "studio", id: null });
+        return {};
+    });
+
     /** One job for each part. A voice of this Mac waits in the one heavy lane, an order at a service beside it. */
     const startParts = (
         { videoId, until, by }: { videoId: string; until: Until; by: Actor },
@@ -220,6 +247,7 @@ export function studioHandlers({
                 values: z.toJSONSchema(values, { io: "input" }),
             })),
         }),
+        "studio.series": (params: SeriesChange) => answered(() => setSeries(params)),
         "studio.new": ({
             series = "science",
             ...wanted
@@ -240,6 +268,10 @@ export function studioHandlers({
             ),
         "studio.fact": (params: { videoId: string; source: string; says: string; quote: string; id?: string }) =>
             answered(() => settled(addFact(params).then(({ video }) => video))),
+        "studio.search": (
+            { videoId, words }: { videoId: string; words: string },
+            { signal }: { signal: AbortSignal }
+        ) => answered(async () => deps.search({ words, licences: readVideo(videoId).series.rules.licences, signal })),
         "studio.find": (
             { licenceText, ...params }: Omit<Parameters<typeof addFound>[0], "licenceText"> & { licenceText?: string },
             { signal }: { signal: AbortSignal }
@@ -278,13 +310,16 @@ export function studioHandlers({
             {
                 videoId,
                 until = "draft",
+                only,
                 fingerprint,
-            }: { videoId: string; until?: Until; fingerprint: string; confirmed: true },
+            }: { videoId: string; until?: Until; only?: string[]; fingerprint: string; confirmed: true },
             { by }: HandlerContext
         ) =>
             answered(async () => {
                 const door = await deps.openDoor();
-                const needs = videoNeeds(readVideo(videoId), door, until);
+                const needs = videoNeeds(readVideo(videoId), door, until).filter(
+                    ({ scene }) => !only || only.includes(scene)
+                );
                 const { wishes } = billOf(needs);
                 await giveYes(wishes, fingerprint);
                 return {
@@ -294,6 +329,29 @@ export function studioHandlers({
                         door
                     ),
                 };
+            }),
+        "studio.voices": ({ language }: { language: string }) =>
+            answered(async () => ({ voices: await studioVoices({ language, find: deps.download }) })),
+        "studio.loadVoice": (
+            { provider, model }: { provider: string; model: string; confirmed: true },
+            { by }: HandlerContext
+        ) =>
+            answered(async () => {
+                const offer = offersWithModel().find((row) => row.provider === provider && row.model === model);
+
+                if (!offer) {
+                    throw new Error(`No voice needs a model of ${provider}/${model}`);
+                }
+
+                const job = jobs.add({
+                    kind: "voice.load",
+                    key: `voice.load:${provider}/${model}`,
+                    label: `Loading the voice model ${offer.title}`,
+                    target: { url: `${provider}/${model}` },
+                    params: { provider, model } satisfies z.infer<typeof voiceParams>,
+                    by: by(),
+                });
+                return { jobId: job.id };
             }),
         "studio.again": (
             { videoId, scene, part }: { videoId: string; scene: string; part: string },

@@ -20,7 +20,7 @@ struct PostPage: View {
     }
 
     private var back: some View {
-        Button("Back to the board", action: model.closePost).buttonStyle(.clipsKey()).instantTooltip("Back to the board (Esc)")
+        Button("Back to the video", action: model.closePost).buttonStyle(.clipsKey()).instantTooltip("Back to the video (Esc)")
     }
 
     private func loaded(_ post: VideoPost) -> some View {

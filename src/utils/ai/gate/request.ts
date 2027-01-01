@@ -303,7 +303,7 @@ export async function requestAccountAccess(request: GateRequest, deps: GateDeps 
     // Set on a fresh allow that is worth remembering; written to disk only after the token below
     // actually resolves, so a broken or removed key never leaves behind a grant that skips the
     // next approval anyway (the credential it would skip approval FOR is the one that just failed).
-    let pendingGrant: { rememberSeconds: number; method: ApprovalMethod } | null = null;
+    let pendingGrant: { rememberSeconds: number; rememberUntil?: number; method: ApprovalMethod } | null = null;
 
     if (remembered) {
         grantedUntil = remembered.until;
@@ -323,14 +323,19 @@ export async function requestAccountAccess(request: GateRequest, deps: GateDeps 
             throw new GateDeniedError("denied", `Access to "${account.name}" was denied: ${decision.reason}`);
         }
 
-        await audit("allowed", `${decision.method}, remember ${decision.rememberSeconds}s, ${tokenKind}`);
+        const remember =
+            decision.rememberUntil === undefined
+                ? `${decision.rememberSeconds}s`
+                : `until ${new Date(decision.rememberUntil).toISOString()}`;
+        await audit("allowed", `${decision.method}, remember ${remember}, ${tokenKind}`);
 
         if (decision.rememberSeconds > 0 && !identity.verified) {
             log.warn({ client: identity.name }, "unverified client: allowed once, not remembered");
         }
 
         if (decision.rememberSeconds > 0 && identity.verified) {
-            pendingGrant = { rememberSeconds: decision.rememberSeconds, method: decision.method };
+            const { rememberSeconds, rememberUntil, method } = decision;
+            pendingGrant = { rememberSeconds, rememberUntil, method };
         }
     }
 
@@ -351,7 +356,7 @@ export async function requestAccountAccess(request: GateRequest, deps: GateDeps 
     }
 
     if (pendingGrant) {
-        grantedUntil = now() + pendingGrant.rememberSeconds * 1000;
+        grantedUntil = pendingGrant.rememberUntil ?? now() + pendingGrant.rememberSeconds * 1000;
         await rememberGrant({
             key: identity.key,
             clientName: identity.name,

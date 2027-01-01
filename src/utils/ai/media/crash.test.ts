@@ -108,6 +108,9 @@ function start({ id }: MediaOrder, how: How = "ask", quoteUsd?: number) {
     return Bun.spawn(["bun", file, ...args], {
         stdout: "pipe",
         stderr: "inherit",
+        // In the process group of a test worker, macOS leaves a child asleep after SIGCONT, so it gets a session of its
+        // own. Seen in every run with such a group and in none without; the cause below Bun is not known.
+        detached: true,
         env: { ...process.env, GENESIS_TOOLS_HOME: home },
     });
 }

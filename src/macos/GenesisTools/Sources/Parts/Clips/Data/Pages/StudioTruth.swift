@@ -46,20 +46,77 @@ enum StudioNumbers {
     ]
 
     /// The sentence with its digits and units in words, as a first idea for the person. Nil when the voice reads it as it is.
-    static func spoken(_ say: String, _ language: String) -> String? {
-        let format = NumberFormatter(), short = String(language.prefix(2))
+    /// The cues that `earlier` began with stay before the new words.
+    static func spoken(_ say: String, _ language: String, opening earlier: String? = nil) -> String? {
+        let text = SpeechCue.opening(of: earlier ?? "") + SpeechCue.between(say) { inWords($0, language) }
+        return text == say ? nil : text
+    }
+
+    /// The words of the voice with another number at one place of the sentence, so that their cues stay. Nil when nobody can know which
+    /// words are this number: the voice does not say every number of the sentence in its order and as it is written here, or it says
+    /// this one twice.
+    static func renumbered(_ spoken: String, of say: String, at place: Int, to right: Double, _ language: String) -> String? {
+        let numbers = found(in: say, language)
+        guard numbers.indices.contains(place), let new = word(right, language) else { return nil }
+        let ofNumbers = numberWords(language)
+        /// "jedna" is a part of "dvacet jedna", and "one hundred" of "one hundred one".
+        let isPart = { (range: Range<String.Index>) -> Bool in
+            let earlier = spoken[..<range.lowerBound].split(whereSeparator: isGap).last?.drop { !$0.isLetter }
+            let later = spoken[range.upperBound...].split(whereSeparator: isGap).first?.prefix { $0.isLetter }
+            return [earlier, later].contains { $0.map { ofNumbers.contains($0.lowercased()) } ?? false }
+        }
+        let first = { (value: Double, start: String.Index) -> Range<String.Index>? in
+            guard let old = word(value, language) else { return nil }
+            let pattern = #"(?<![\p{L}\p{N}-])\#(NSRegularExpression.escapedPattern(for: old))(?![\p{L}\p{N}-])"#
+            var start = start
+            while let range = spoken.range(of: pattern, options: .regularExpression, range: start..<spoken.endIndex) {
+                if !isPart(range) { return range }
+                start = range.upperBound
+            }
+            return nil
+        }
+        var said: [Range<String.Index>] = []
+        for number in numbers {
+            guard let range = first(number.value, said.last?.upperBound ?? spoken.startIndex) else { return nil }
+            said.append(range)
+        }
+        var start = spoken.startIndex
+        while let range = first(numbers[place].value, start) {
+            guard said.contains(where: { $0.overlaps(range) }) else { return nil }
+            start = range.upperBound
+        }
+        return spoken.replacingCharacters(in: said[place], with: new)
+    }
+
+    private static func isGap(_ sign: Character) -> Bool { sign.isWhitespace || sign == "-" }
+
+    /// The words that a language writes its numbers with. Two of them side by side belong to one number.
+    private static func numberWords(_ language: String) -> Set<String> {
+        var values = (0...20).map(Double.init) + (3...9).map { Double($0 * 10) } + (1...9).map { Double($0 * 100) }
+        for unit in [1e3, 1e6, 1e9] { values += [unit, unit * 2, unit * 5] }
+        // The word of the comma: "celá", "celých", "point".
+        values += [1.5, 2.5, 5.5]
+        return Set(values.compactMap { word($0, language) }.flatMap { $0.lowercased().split(whereSeparator: isGap).map(String.init) })
+    }
+
+    private static func word(_ value: Double, _ language: String) -> String? {
+        let format = NumberFormatter()
         format.locale = Locale(identifier: language)
         format.numberStyle = .spellOut
+        return format.string(from: NSNumber(value: value))?.replacingOccurrences(of: "\u{00AD}", with: "")
+    }
+
+    private static func inWords(_ say: String, _ language: String) -> String {
         var text = say
         for number in found(in: say, language).reversed() {
-            guard let words = format.string(from: NSNumber(value: number.value)) else { continue }
-            text.replaceSubrange(number.range, with: words.replacingOccurrences(of: "\u{00AD}", with: ""))
+            guard let words = word(number.value, language) else { continue }
+            text.replaceSubrange(number.range, with: words)
         }
-        for (unit, words) in (units[short] ?? [:]).sorted(by: { $0.key.count > $1.key.count }) {
+        for (unit, words) in (units[String(language.prefix(2))] ?? [:]).sorted(by: { $0.key.count > $1.key.count }) {
             let edge = #"(?<![\p{L}\p{N}'’-])\#(NSRegularExpression.escapedPattern(for: unit))(?![\p{L}\p{N}'’/-])"#
             text = text.replacingOccurrences(of: edge, with: words, options: .regularExpression)
         }
-        return text == say ? nil : text
+        return text
     }
 }
 
@@ -119,6 +176,8 @@ struct StudioRow: Equatable, Identifiable {
     let sign: Sign
     let line: String
     let picture: String
+    /// A shot names a photo of an archive, and nobody took that photo in.
+    let lacksPhoto: Bool
     let price: Price
     let proofs: [Proof]
     let fixes: [Fix]
@@ -197,7 +256,8 @@ extension StudioRow {
 
         let shots = scene.shots, seconds = needs.first(where: \.isMotion)?.seconds ?? Self.seconds(of: scene)
         let kinds = shots.map { Self.kind(of: $0, seconds: seconds, found: video.found) }
-        picture = kinds.count > 1 && Set(kinds).count > 1 ? "\(kinds.count) pictures" : kinds.first ?? "No picture"
+        lacksPhoto = kinds.contains(Self.noPhoto)
+        picture = lacksPhoto ? Self.noPhoto : kinds.count > 1 && Set(kinds).count > 1 ? "\(kinds.count) pictures" : kinds.first ?? "No picture"
         trouble = Self.trouble(needs)
         needsWords = needs.contains { $0.state == "write-as-spoken" }
         id = scene.id
@@ -216,9 +276,11 @@ extension StudioRow {
         return title.isEmpty ? source.site : "\(source.site), \(title)"
     }
 
+    private static let noPhoto = "A photo is missing"
+
     private static func kind(of see: ClipsJSON, seconds: Double, found: [ClipsStudio.Found]) -> String {
         switch see["from"]?.string {
-        case "found": found.first { $0.id == see["picture"]?.string }.map { "\($0.archive) photo" } ?? "A photo is missing"
+        case "found": found.first { $0.id == see["picture"]?.string }.map { "\($0.archive) photo" } ?? noPhoto
         case "drawing": "Drawn here"
         case "made": "Made picture"
         case "motion": "Moving, \(Int(seconds.rounded(.up))) s"
@@ -228,9 +290,11 @@ extension StudioRow {
     }
 
     private static func trouble(_ needs: [ClipsStudio.Need]) -> Trouble? {
-        guard let need = needs.first(where: { ["asks", "no-maker"].contains($0.state) }) else { return nil }
+        guard let need = needs.first(where: { ["asks", "no-maker"].contains($0.state) && $0.waitsForModel != true }) else { return nil }
         let what = need.part == "voice" ? "voice" : need.isMotion ? "moving picture" : "picture"
         if need.state == "no-maker" { return Trouble(part: need.part, words: "Nobody makes this \(what) yet. Choose a photo for it.", canRepeat: false) }
+        // Nothing was tried yet, so there is nothing to try again: the reason says what is in the way.
+        if need.state == "asks", need.orderId == nil, let why = need.why { return Trouble(part: need.part, words: why, canRepeat: false) }
         return Trouble(part: need.part, words: "The \(what) did not work. \(need.why ?? "")".trimmingCharacters(in: .whitespaces), canRepeat: need.isFree)
     }
 
@@ -256,14 +320,19 @@ extension StudioRow {
     /// The sentence with the number of the page in the place of the wrong one, in its words and in what they claim.
     static func fixed(_ scene: StudioScene, _ fix: Fix, _ language: String) -> StudioScene {
         /// The wrong number inside the claim, when the text holds the claim; else its first place.
-        let put = { (text: String) -> String in
-            let found = StudioNumbers.found(in: text, language).filter { $0.value == fix.wrong }
-            let claim = text.range(of: fix.part)
-            guard let wrong = found.first(where: { number in claim.map { $0.lowerBound <= number.range.lowerBound && number.range.upperBound <= $0.upperBound } ?? false }) ?? found.first else { return text }
-            return text.replacingCharacters(in: wrong.range, with: StudioNumbers.written(fix.right, language))
+        let place = { (text: String) -> Int? in
+            let found = StudioNumbers.found(in: text, language), wrong = found.indices.filter { found[$0].value == fix.wrong }
+            guard let claim = text.range(of: fix.part) else { return wrong.first }
+            return wrong.first { claim.lowerBound <= found[$0].range.lowerBound && found[$0].range.upperBound <= claim.upperBound } ?? wrong.first
         }
-        let say = put(scene.say)
-        return scene.says(say, as: StudioNumbers.spoken(say, language)).claiming(scene.claimFields.map { claim in
+        let put = { (text: String) -> String in
+            guard let place = place(text) else { return text }
+            return text.replacingCharacters(in: StudioNumbers.found(in: text, language)[place].range, with: StudioNumbers.written(fix.right, language))
+        }
+        let say = put(scene.say), cued = scene.sayAs.flatMap { SpeechCue.plain($0) == $0 ? nil : $0 }
+        let kept = cued.flatMap { cued in place(scene.say).flatMap { StudioNumbers.renumbered(cued, of: scene.say, at: $0, to: fix.right, language) } }
+        let spoken = kept ?? StudioNumbers.spoken(say, language, opening: cued)
+        return scene.says(say, as: spoken).claiming(scene.claimFields.map { claim in
             claim["part"]?.string == fix.part ? claim.setting("part", .text(put(fix.part))) : claim
         })
     }

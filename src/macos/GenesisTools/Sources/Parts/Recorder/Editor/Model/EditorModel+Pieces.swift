@@ -17,16 +17,29 @@ extension EditorModel {
         }
     }
 
-    /// The piece that follows this one in the movie and in the edit, so that both can be one; nil when they are not in that order.
+    /// The piece that follows this one in the movie and in the edit, so that both can be one. Nil when they are not in that
+    /// order, and when a part between them already plays at another place: one piece of both would play it twice.
     func pieceToJoin(_ id: String, next: Bool) -> (first: EditProject.Clip, second: EditProject.Clip)? {
         guard let at = project.clips.firstIndex(where: { $0.id == id }), project.clips.indices.contains(at + (next ? 1 : -1)) else { return nil }
         let first = project.clips[next ? at : at - 1], second = project.clips[next ? at + 1 : at]
-        return first.toUs <= second.fromUs ? (first, second) : nil
+        let hole = first.toUs..<max(first.toUs, second.fromUs)
+        guard first.toUs <= second.fromUs, hole.isEmpty || !project.clips.contains(where: { $0.fromUs < hole.upperBound && $0.toUs > hole.lowerBound }) else { return nil }
+        return (first, second)
     }
 
     /// One piece of two: what was cut out between them plays again, at the speed of the first one.
     func joinPieces(_ pair: (first: EditProject.Clip, second: EditProject.Clip)) {
-        edit(Self.joinOps(pair.first, pair.second)) { [weak self] _, _ in self?.selection = .clip(pair.first.id) }
+        edit(Self.joinOps(pair.first, pair.second)) { [weak self] _, _ in
+            self?.selection = .clip(pair.first.id)
+            if let said = Self.joinSays(pair.first, pair.second) { self?.show(said, error: false) }
+        }
+    }
+
+    /// What one piece of two changes beside that: what comes back, and a speed that is gone.
+    nonisolated static func joinSays(_ first: EditProject.Clip, _ second: EditProject.Clip) -> String? {
+        let back = second.fromUs - first.toUs
+        let said = [back > 0 ? "\(EditorModel.seconds(back)) between them play again" : nil, first.speed == second.speed ? nil : "all of it plays at \(speedLabel(first.speed))"].compactMap { $0 }
+        return said.isEmpty ? nil : "One piece now: \(said.joined(separator: ", and "))."
     }
 
     nonisolated static func joinOps(_ first: EditProject.Clip, _ second: EditProject.Clip) -> [EditOp] {

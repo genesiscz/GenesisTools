@@ -1025,6 +1025,53 @@
   "studio.pick": {
     "as": "studio.get"
   },
+  "studio.series": {"version":1,"id":"deep-sea","title":"Deep sea","language":"en","about":"One question that a curious person has about something that everybody has seen. It starts with a fact that sounds wrong. Short sentences, plain words, one idea in each. It says how sure we are. It never says more than its sources do.","seconds":{"min":25,"max":50},"look":{"words":"Strong flat colors, real pictures cut out as stickers, simple figures with faces, movement with weight.","pictures":[],"colors":["#38a7f5","#20184d","#ffffff","#ffc93c","#ff7fb2"],"captions":"clear"},"cast":[],"voice":{"accountId":"this-mac","provider":"macos","model":"system","name":"Daniel (English (UK))"},"makers":{"picture":null,"motionDraft":null,"motion":null,"writer":null,"judge":null},"rules":{"claims":"proved","sourcesForHook":2,"licences":["public-domain","cc0"],"madePictures":"never"}},
+    "studio.search": {
+    "pictures": [
+      {
+        "title": "Venus in false colour",
+        "author": "NASA JPL",
+        "archive": "NASA",
+        "page": "https://images.nasa.gov/details/PIA00001",
+        "from": "https://example.org/venus.jpg",
+        "thumbnail": "~/studio/venus.webp",
+        "licence": "public-domain",
+        "licenceText": "NASA media usage guidelines"
+      },
+      {
+        "title": "Mercury, the side that faces away",
+        "author": "NASA",
+        "archive": "NASA",
+        "page": "https://images.nasa.gov/details/PIA00002",
+        "from": "https://example.org/mercury.jpg",
+        "thumbnail": "~/studio/mercury.webp",
+        "licence": "public-domain",
+        "licenceText": "NASA media usage guidelines"
+      },
+      {
+        "title": "Thick clouds from above",
+        "author": "Alice Example",
+        "archive": "Openverse",
+        "page": "https://example.org/photos/clouds",
+        "from": "https://example.org/cloudy.jpg",
+        "thumbnail": "~/studio/cloudy.webp",
+        "licence": "cc-by",
+        "licenceText": "CC BY 2.0"
+      },
+      {
+        "title": "The Sun",
+        "author": null,
+        "archive": "Openverse",
+        "page": "https://example.org/photos/sun",
+        "from": "https://example.org/sun.jpg",
+        "thumbnail": "~/studio/sun.webp",
+        "licence": "cc0",
+        "licenceText": "CC0 1.0"
+      }
+    ],
+    "leftOut": 7,
+    "failed": []
+  },
   "studio.make": {
     "jobs": [],
     "bill": {
@@ -1052,6 +1099,27 @@
     "jobs": [
       "job-paid"
     ]
+  },
+  "studio.voices": {
+    "voices": [
+      {
+        "voice": { "accountId": "this-mac", "provider": "supertonic", "model": "supertonic-3", "name": "F1" },
+        "title": "Woman, Supertonic 3",
+        "group": "post",
+        "note": "A post says that the voice is made by AI.",
+        "missing": { "bytes": 398960003, "size": "380.5 MB", "model": "Supertonic 3" }
+      },
+      {
+        "voice": { "accountId": "this-mac", "provider": "supertonic", "model": "supertonic-3", "name": "M1" },
+        "title": "Man, Supertonic 3",
+        "group": "post",
+        "note": "A post says that the voice is made by AI.",
+        "missing": { "bytes": 398960003, "size": "380.5 MB", "model": "Supertonic 3" }
+      }
+    ]
+  },
+  "studio.loadVoice": {
+    "jobId": "job-voice"
   },
   "studio.again": {
     "jobId": "job-again"

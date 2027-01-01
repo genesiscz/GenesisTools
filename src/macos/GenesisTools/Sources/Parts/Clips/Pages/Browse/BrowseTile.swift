@@ -52,6 +52,9 @@ struct BrowseTile: View {
         .id(clip.id)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+        // A press without a pointer adds it to the choice or takes it out, as with ⌘ held.
+        .accessibilityAction { model.click(clip.id, shift: false, command: true) }
+        .accessibilityAction(named: "Look at it") { model.looks = clip.id }
     }
 
     private func mark(_ words: String) -> some View {
@@ -80,7 +83,7 @@ struct BrowseLook: View {
                 }
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                Text(verbatim: clip.title).font(ClipsFont.part(17)).foregroundStyle(skin(.text)).lineLimit(2)
+                Text(verbatim: ClipsWords.title(clip.title)).font(ClipsFont.part(17)).foregroundStyle(skin(.text)).lineLimit(2)
                 HStack(spacing: 10) {
                     Text(verbatim: "\(BrowseWords.length(clip.durationSec)) · \(BrowseWords.count(clip.views)) views").font(ClipsFont.read(12.5)).foregroundStyle(skin(.second))
                     Spacer(minLength: 0)

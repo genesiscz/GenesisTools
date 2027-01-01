@@ -11,6 +11,10 @@ export interface UsageTag {
     about: string;
     /** The ids of the work items that the call was for. */
     items?: readonly string[];
+    /** Who started the run, in words: "You, in the hub, page Ask". */
+    startedBy?: string;
+    /** What the model got, in words: "3 notes, 2 mails". */
+    reads?: string;
 }
 
 /** What an emitter may say in `meta` beside the tag. Each one is optional, and a reader takes an absent one as not known. */

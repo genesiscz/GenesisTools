@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { usdText } from "@genesiscz/utils/ai/media/order";
+import { registerVoiceCommands } from "@genesiscz/utils/ai/voices/commands";
 import { isInteractive, suggestEnumFlag } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
@@ -18,12 +19,15 @@ import { ASK_ABOUT_HAND_EDIT } from "../lib/studio/hand-edit";
 import { makeAgain, makeParts } from "../lib/studio/make";
 import { type Need, UNTIL, type Until } from "../lib/studio/needs";
 import { newRecordings, pickTake, type ScriptChange, setScript } from "../lib/studio/script";
+import { searchPictures } from "../lib/studio/search";
+import { type SeriesChange, setSeries } from "../lib/studio/series";
 import { addFact, addSource } from "../lib/studio/sources";
 import { stillOfShot } from "../lib/studio/stills";
 import { listSeries, listVideos, newVideo, readVideo } from "../lib/studio/store";
 import { LICENCES } from "../lib/studio/types";
 import { askEverything } from "./studio-ask";
 import { checkLines, videoLines } from "./studio-lines";
+import { registerVoiceModel } from "./studio-voice";
 import { registerWriter } from "./studio-writer";
 
 interface JsonFlag {
@@ -45,11 +49,11 @@ function untilOf(value: string | true | undefined, usual: Until): Until | null {
     return known ?? null;
 }
 
-const needRow = ({ scene, part, state, why, wish, order }: Need) => ({
+const needRow = ({ scene, part, state, why, inTerminal, wish, order }: Need) => ({
     scene,
     part,
     state,
-    why,
+    why: inTerminal ?? why,
     costs: wish.costs,
     maxUsd: wish.quote.maxUsd,
     order: order?.id ?? null,
@@ -59,8 +63,8 @@ const needRow = ({ scene, part, state, why, wish, order }: Need) => ({
 function needsTable(needs: readonly Need[]): string {
     const table = createBoxTable(["SENTENCE", "PART", "STATE", "WHY"], { rowRules: false });
 
-    for (const { scene, part, state, why } of needs) {
-        table.push([scene, part, state, why ?? ""]);
+    for (const { scene, part, state, why, inTerminal } of needs) {
+        table.push([scene, part, state, inTerminal ?? why ?? ""]);
     }
 
     return needs.length > 0 ? table.toString() : "Nothing is missing: every picture is drawn by code or found.";
@@ -106,7 +110,7 @@ function registerScript(studio: Command): void {
             );
         });
 
-    studio
+    const kinds = studio
         .command("series")
         .description("the kinds of videos, and the drawings that a shot can name")
         .option("--json", "print as JSON")
@@ -126,13 +130,65 @@ function registerScript(studio: Command): void {
             show(flags, { series, drawings }, lines.join("\n"));
         });
 
+    const changes: Array<[string, string]> = [
+        ["--language <code>", "the language of its videos, as cs"],
+        ["--voice <name>", "a voice of the series' maker, or one that you learned"],
+        ["--look <words>", "how its made pictures look"],
+        ["--licences <list>", "the licences that it takes, with commas: public-domain,cc0,cc-by,own"],
+        ["--made-pictures <rule>", "allowed or never: may a service make pictures for it"],
+    ];
+    const saveKind = async (change: SeriesChange, command: Command) => {
+        const { json, look, licences, madePictures, ...flags } = command.optsWithGlobals();
+
+        if (madePictures !== undefined && madePictures !== "allowed" && madePictures !== "never") {
+            throw new Error("--made-pictures is allowed or never");
+        }
+
+        const isRule = licences !== undefined || madePictures !== undefined;
+
+        if (isRule && refuseWithoutPerson("A rule about the pictures that a kind of video may take")) {
+            return;
+        }
+
+        const series = await setSeries({
+            ...flags,
+            ...change,
+            ...(look ? { look: { words: look } } : {}),
+            ...(licences ? { licences: String(licences).split(",") } : {}),
+            ...(madePictures ? { madePictures } : {}),
+        });
+        show({ json }, series, `${series.id}  ${series.title} (${series.language}, voice ${series.voice.name})`);
+    };
+    const made = kinds
+        .command("new <title>")
+        .description("a new kind of video, made from another one")
+        .option("--from <id>", "the kind that it begins as", "science")
+        .option("--id <id>", "its name; else made from the title")
+        .action((title: string, _flags: unknown, command: Command) => saveKind({ title }, command));
+    const changed = kinds
+        .command("set <id>")
+        .description("change a kind of video; no video that exists changes")
+        .option("--title <title>", "its new title")
+        .action((id: string, _flags: unknown, command: Command) => saveKind({ id }, command));
+
+    for (const command of [made, changed]) {
+        for (const [flag, words] of changes) {
+            command.option(flag, words);
+        }
+
+        command.option("--json", "print as JSON");
+    }
+
     studio
         .command("new <question>")
         .description("start a video that answers a question")
         .option("--series <id>", "the kind of video", "science")
         .option("--id <id>", "its name; else made from the question")
         .option("--language <code>", "another language than the series has, as cs")
-        .option("--voice <name>", "another voice of this Mac")
+        .option(
+            "--voice <name>",
+            "another voice of the series' maker, as Zuzana or M1, or the name of a voice that you learned"
+        )
         .option("--json", "print as JSON")
         .action(
             async (
@@ -203,6 +259,26 @@ function registerProof(studio: Command): void {
             const { source, says, quote, id: factId } = flags;
             const { video, fact } = await addFact({ videoId: id, source, says, quote, id: factId });
             show(flags, { revision: video.revision, fact }, `${fact.id}  ${fact.says}`);
+        });
+
+    studio
+        .command("search <video> <words>")
+        .description("find a picture in the free archives, under a licence that the series takes")
+        .option("--json", "print as JSON")
+        .action(async (id: string, words: string, flags: JsonFlag) => {
+            const answer = await withInterrupt((signal) =>
+                searchPictures({ words, licences: readVideo(id).series.rules.licences, signal })
+            );
+            const lines = answer.pictures.flatMap(({ title, author, archive, licence, page, from }) => [
+                `${title}  (${archive}, ${licence}${author ? `, ${author}` : ""})`,
+                `    page ${page}`,
+                `    file ${from}`,
+            ]);
+            show(
+                flags,
+                answer,
+                [...lines, ...answer.failed, `${answer.leftOut} left out for their licence`].join("\n")
+            );
         });
 
     studio
@@ -298,7 +374,7 @@ function registerMaking(studio: Command): void {
 
     studio
         .command("make <video>")
-        .description("make the parts that cost nothing: the voice of this Mac")
+        .description("make the parts that cost nothing: the voice made on this Mac")
         .option("--until [step]", UNTIL.join(", "))
         .option("--only <sentences>", "only these, as s1,s4")
         .option("--json", "print as JSON")
@@ -426,4 +502,6 @@ export function registerStudioCommand(program: Command): void {
     registerProof(studio);
     registerWriter(studio);
     registerMaking(studio);
+    registerVoiceModel(studio);
+    registerVoiceCommands(studio);
 }

@@ -116,8 +116,16 @@ function layoutNow(state: ClipState, stage: Stage, { fromSec, toSec, boxes }: Sc
         return "camera-full";
     }
 
+    // A drawn video and a full one of many clips have the shape of the clip already: nothing is cut out of a stream.
+    const origin = state.clip?.origin?.kind;
+    const isMade = origin === "studio" || origin === "compilation";
+
     // Nobody arranged it: the effect "The whole picture" shows all of it, else the middle fills the picture.
-    return stage.look.layout === "whole" || isWholePicture(state) ? "whole" : boxes.game ? "game-full" : "camera-full";
+    if (isMade || stage.look.layout === "whole" || isWholePicture(state)) {
+        return "whole";
+    }
+
+    return boxes.game ? "game-full" : "camera-full";
 }
 
 const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);

@@ -1,4 +1,5 @@
 import { protocolVersion } from "@app/recorder/lib/service-protocol";
+import { canonicalAgent } from "@genesiscz/utils/agent/recipient";
 import type { WatcherOptions } from "@genesiscz/utils/fs/watcher";
 import { logger } from "@genesiscz/utils/logger";
 import { setProcessScope } from "@genesiscz/utils/process/child-scope";
@@ -16,7 +17,9 @@ import { pausedNow } from "../auto";
 import { listClips } from "../clip";
 import type { Actor } from "../decision";
 import { clearHalfExports } from "../export-clip";
+import { removeOldMovies } from "../old-movies";
 import { clipsDir } from "../paths";
+import { countDueViews } from "../publishers/view-counts";
 import { readyMark } from "../stop-mark";
 import { ONLY_HE } from "../work-here";
 import { type Caller, callerBehind, refusal } from "./confirmed";
@@ -56,6 +59,9 @@ export interface ClipsServiceOptions {
     ownsProcess?: boolean;
     /** What tells about files that other programs write; a test brings its own. */
     subscribe?: WatcherOptions["subscribe"];
+    /** When the views that are due are looked for the first time; a service that only runs in a test does not look. */
+    viewsAfterMs?: number;
+    viewsEveryMs?: number;
 }
 
 export interface ClipsService {
@@ -74,10 +80,13 @@ const AT_ONCE: ReadonlySet<string> = new Set<ClipsMethod>([
     ...(["queue.pause", "job.cancel", "job.first", "prepare.stop"] as const),
     ...(["work.get", "work.list", "job.list", "prepare.status"] as const),
     // These wait for a job or a site, and the page reads the rest of the recording meanwhile.
-    ...(["recording.activity", "recording.stream"] as const),
+    ...(["recording.activity", "recording.stream", "publication.count"] as const),
 ]);
 
 const MAC_MS = 3_000;
+/** Soon after a window opened, and then once an hour. */
+const VIEWS_AFTER_MS = 20_000;
+const VIEWS_EVERY_MS = 60 * 60_000;
 
 /** The queue looks after each change of a job, and the facts of the Mac cost two programs each time. */
 function recently(read: () => Promise<MacNow>): MacReader {
@@ -107,7 +116,7 @@ function once<T>(read: () => T): () => T {
 /** An agent is named with its harness. Somebody whom the system does not name counts as no person. */
 const actorOf = ({ kind, name }: Caller): Actor => ({
     kind: kind === "person" ? "person" : "agent",
-    name: kind === "person" ? null : name,
+    name: kind === "person" ? null : (canonicalAgent(name) ?? name),
     session: null,
 });
 
@@ -158,6 +167,34 @@ export async function startClipsService(options: ClipsServiceOptions = {}): Prom
     const deps = { ...LIVE_DEPS, ...options.deps };
     const runs = new PrepareRuns({ jobs, deps: deps.prepare, changed, moved: (run) => host?.emit("prepare", run) });
     const table = clipsHandlers({ jobs, runs, changed, deps, version: () => version, mac });
+    let unwatched: Promise<void> | undefined;
+    const viewsEnd = new AbortController();
+    let viewsTimer: ReturnType<typeof setTimeout> | undefined;
+    const viewsLater = (ms: number) => {
+        viewsTimer = setTimeout(async () => {
+            if (!jobs.macSeen()?.offline) {
+                await countDueViews({
+                    read: deps.readViews,
+                    signal: viewsEnd.signal,
+                    counted: ({ channelId }) => changed({ what: "channels", id: channelId }),
+                }).catch((error) => log.warn({ error }, "the views were not counted"));
+            }
+
+            // Once a day, and only when the person switched it on.
+            await removeOldMovies()
+                .then((gone) => {
+                    for (const id of gone) {
+                        changed({ what: "clip", id });
+                    }
+                })
+                .catch((error) => log.warn({ error }, "old movies were not removed"));
+
+            if (!viewsEnd.signal.aborted) {
+                viewsLater(options.viewsEveryMs ?? VIEWS_EVERY_MS);
+            }
+        }, ms);
+        viewsTimer.unref();
+    };
     const start = await startServiceHost<object>({
         dir: options.dir ?? clipsServiceDir(),
         label: "clips service",
@@ -205,8 +242,10 @@ export async function startClipsService(options: ClipsServiceOptions = {}): Prom
         },
         sourceRoot: options.sourceRoot,
         onStopping: () => {
+            viewsEnd.abort();
+            clearTimeout(viewsTimer);
             jobs.close();
-            void outside.stop();
+            unwatched = outside.stop();
         },
     });
 
@@ -228,10 +267,21 @@ export async function startClipsService(options: ClipsServiceOptions = {}): Prom
         log.warn({ error }, "the open orders of the Studio could not go on")
     );
     await outside.start();
+    const viewsAfter = options.viewsAfterMs ?? (options.ownsProcess ? VIEWS_AFTER_MS : undefined);
+
+    if (viewsAfter !== undefined) {
+        viewsLater(viewsAfter);
+    }
+
     log.info({ methods: table.methods.length }, "clips service methods");
+    // Who waits for the end may delete the folder then, and Linux cannot let go of a folder that is gone.
+    const stopped = host.stopped.then(async (reason) => {
+        await unwatched;
+        return reason;
+    });
     return {
         status: "started",
-        service: { entry: host.entry, jobs, stop: host.stop, stopped: host.stopped },
+        service: { entry: host.entry, jobs, stop: host.stop, stopped },
     };
 }
 

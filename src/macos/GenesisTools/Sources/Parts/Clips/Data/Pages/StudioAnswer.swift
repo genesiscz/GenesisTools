@@ -18,6 +18,9 @@ struct ClipsStudioList: Decodable, Equatable {
         let title: String
         let language: String
         let voice: ClipsStudio.Voice
+        struct Look: Decodable, Equatable { let words: String }
+        var look: Look? = nil
+        var rules: ClipsStudio.Series.Rules? = nil
     }
 
     let videos: [Row]
@@ -45,7 +48,39 @@ struct ClipsStudio: Decodable, Equatable {
         var short: String { name.split(separator: " (").first.map(String.init) ?? name }
     }
 
-    struct Series: Decodable, Equatable { let id: String; let title: String; let language: String; var voice: Voice }
+    /// A voice of this Mac that a post may use, or one that was made from a recording: a row of studio.voices.
+    struct VoiceChoice: Decodable, Equatable {
+        struct Missing: Decodable, Equatable { let bytes: Double; let size: String; let model: String }
+        let voice: Voice
+        /// "Woman, Supertonic 3"
+        let title: String
+        /// "post": a post may use it. "own": made from a recording.
+        let group: String
+        let note: String?
+        /// The model that is not on this Mac yet.
+        let missing: Missing?
+
+        func names(_ other: Voice) -> Bool { voice.provider == other.provider && voice.model == other.model && voice.name == other.name }
+    }
+
+    struct Series: Decodable, Equatable {
+        struct Rules: Decodable, Equatable { let licences: [String]; var madePictures: String? = nil }
+        struct Maker: Decodable, Equatable {
+            let accountId: String
+            let provider: String
+            let model: String
+            /// As "Who does what" names the same choice.
+            var choice: String { "\(accountId)/\(provider)/\(model)" }
+        }
+        struct Makers: Decodable, Equatable { let picture: Maker?; let motion: Maker? }
+        let id: String
+        let title: String
+        let language: String
+        var voice: Voice
+        var rules: Rules? = nil
+        /// Who makes the pictures of this video. One service for all of them.
+        var makers: Makers? = nil
+    }
     struct Source: Decodable, Equatable, Identifiable { let id: String; let url: String; let title: String; let site: String }
     struct Fact: Decodable, Equatable, Identifiable { let id: String; let says: String; let source: String; let quote: String }
 
@@ -112,8 +147,12 @@ struct ClipsStudio: Decodable, Equatable {
         let costs: String
         let maxUsd: Double?
         let orderId: String?
+        struct Take: Decodable, Equatable, Identifiable { let orderId: String; let take: Int; let path: String; var id: String { orderId } }
+        var takes: [Take]? = nil
         let path: String?
         let seconds: Double?
+        /// It waits for nothing but a voice model that is not on this Mac. The line under the voice says it once for all sentences.
+        let waitsForModel: Bool?
 
         var isFree: Bool { costs == "free" }
         var isThere: Bool { state == "have" }
@@ -137,6 +176,10 @@ struct ClipsStudio: Decodable, Equatable {
     let movie: String?
     let check: Check
     var extras: Extras? = nil
+    /// The name of the learned voice of the video, also when it is gone.
+    var voiceName: String? = nil
+    /// Why the voice of the video cannot speak on this Mac.
+    var voiceProblem: String? = nil
     let needs: [Need]
     let maxUsd: Double
     let limit: Limit
@@ -155,6 +198,8 @@ struct StudioScene: Decodable, Equatable, Identifiable {
 
     private(set) var fields: [String: ClipsJSON]
     let id: String
+
+    mutating func set(_ name: String, _ value: ClipsJSON) { fields[name] = value }
 
     init(from decoder: Decoder) throws { try self.init(fields: decoder.singleValueContainer().decode([String: ClipsJSON].self)) }
 
@@ -208,7 +253,7 @@ struct StudioScene: Decodable, Equatable, Identifiable {
         next.fields["say"] = .text(say)
         next.fields["sayAs"] = spoken.map(ClipsJSON.text) ?? .null
         // A later picture may not begin after the last word.
-        let words = say.split(whereSeparator: \.isWhitespace).count
+        let words = SpeechCue.plain(say).split(whereSeparator: \.isWhitespace).count
         next.fields["shots"] = .list((fields["shots"]?.items ?? []).filter { ($0["fromWord"]?.amount ?? 0) < Double(max(1, words)) })
         return next
     }
@@ -254,9 +299,26 @@ extension ClipsAPI {
         typealias Result = ClipsStudioList
     }
 
+    /// Makes a kind of video from another one, or changes one.
+    enum StudioSeries: ClipsMethod {
+        static let name = "studio.series"
+        struct Params: Encodable {
+            struct Look: Encodable { let words: String }
+            var id: String?
+            var from: String?
+            var title: String?
+            var language: String?
+            var voice: String?
+            var look: Look?
+            var licences: [String]?
+            var madePictures: String?
+        }
+        typealias Result = ClipsStudioList.Series
+    }
+
     enum StudioNew: ClipsMethod {
         static let name = "studio.new"
-        struct Params: Encodable { let question: String; var language: String?; var voice: String?; var id: String? }
+        struct Params: Encodable { let question: String; var series: String?; var language: String?; var voice: String?; var id: String? }
         typealias Result = ClipsStudio
     }
 
@@ -269,7 +331,7 @@ extension ClipsAPI {
     /// The revision is the one that was read; the service refuses an older one.
     enum StudioSet: ClipsMethod {
         static let name = "studio.set"
-        struct Change: Encodable { var scenes: [[String: ClipsJSON]]?; var voice: ClipsStudio.Voice? }
+        struct Change: Encodable { var scenes: [[String: ClipsJSON]]?; var voice: ClipsStudio.Voice?; var makers: [String: String?]? }
         struct Params: Encodable { let videoId: String; let revision: Int; let change: Change }
         typealias Result = ClipsStudio
     }
@@ -309,7 +371,7 @@ extension ClipsAPI {
     /// Makes what costs nothing. What costs something comes back as a bill, and nothing of it was sent.
     enum StudioMake: ClipsMethod {
         static let name = "studio.make"
-        typealias Params = StudioRef
+        struct Params: Encodable { let videoId: String; var only: [String]? }
         struct Bill: Decodable, Equatable { let parts: [ClipsStudio.Need]; let maxUsd: Double; let quotaAccounts: [String]; let fingerprint: String }
         struct Result: Decodable { let jobs: [String]; let bill: Bill? }
     }
@@ -317,13 +379,84 @@ extension ClipsAPI {
     /// The yes of a person to the bill that he read. Only the key with the price on it sends it.
     enum StudioYes: ClipsMethod {
         static let name = "studio.yes"
-        struct Params: Encodable { let videoId: String; let fingerprint: String; let confirmed = true }
+        struct Params: Encodable { let videoId: String; let fingerprint: String; var only: [String]?; let confirmed = true }
         struct Result: Decodable { let jobs: [String] }
+    }
+
+    enum StudioVoiceList: ClipsMethod {
+        static let name = "studio.voices"
+        struct Params: Encodable { let language: String }
+        struct Result: Decodable { let voices: [ClipsStudio.VoiceChoice] }
+    }
+
+    /// The yes of a person to a download. Only the key beside the size sends it.
+    enum StudioLoadVoice: ClipsMethod {
+        static let name = "studio.loadVoice"
+        struct Params: Encodable { let provider: String; let model: String; let confirmed = true }
+        struct Result: Decodable { let jobId: String }
     }
 
     enum StudioAgain: ClipsMethod {
         static let name = "studio.again"
         struct Params: Encodable { let videoId: String; let scene: String; let part: String }
+        struct Result: Decodable { let jobId: String }
+    }
+
+    /// Pictures of the free archives, under licences that the series takes.
+    enum StudioSearch: ClipsMethod {
+        static let name = "studio.search"
+        struct Params: Encodable { let videoId: String; let words: String }
+        struct Picture: Decodable, Equatable, Identifiable {
+            let title: String
+            let author: String?
+            let archive: String
+            let page: String
+            let from: String
+            /// A small picture: an address, or a file in a picture of the window.
+            let thumbnail: String
+            let licence: String
+            let licenceText: String
+            var id: String { from }
+        }
+
+        struct Result: Decodable, Equatable { let pictures: [Picture]; let leftOut: Int; let failed: [String] }
+    }
+
+    /// Takes a picture into the video, with its page and its licence as they are now.
+    enum StudioFind: ClipsMethod {
+        static let name = "studio.find"
+        struct Params: Encodable {
+            let videoId: String
+            let id: String
+            let from: String
+            let title: String
+            let author: String?
+            let archive: String
+            let page: String
+            let licence: String
+            let licenceText: String
+
+            @MainActor
+            init(videoId: String, id: String, picture: PictureFinder.Taken) {
+                (self.videoId, self.id, from, title, author) = (videoId, id, picture.from, picture.title, picture.author)
+                (archive, page, licence, licenceText) = (picture.archive, picture.page, picture.licence, picture.licenceText)
+            }
+        }
+
+        typealias Result = ClipsStudio
+    }
+
+    /// From the question to a script, with the Claude plan. The job says each step.
+    enum StudioWrite: ClipsMethod {
+        static let name = "studio.write"
+        struct Params: Encodable { let videoId: String; var again: Bool? }
+        struct Result: Decodable { let jobId: String }
+    }
+
+    /// A second look at every sentence beside its page.
+    enum StudioJudge: ClipsMethod {
+        static let name = "studio.judge"
+        typealias Params = StudioRef
         struct Result: Decodable { let jobId: String }
     }
 

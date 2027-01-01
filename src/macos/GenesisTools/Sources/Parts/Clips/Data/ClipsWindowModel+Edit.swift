@@ -19,8 +19,9 @@ extension ClipsWindowModel {
         return detail
     }
 
-    /// A control that does nothing before another one was changed waits until then.
+    /// A control that does nothing before another one was changed waits until then, and one of another version for that one.
     func waits(_ param: ClipsParam, in proposal: ClipsProposal) -> Bool {
+        if let versions = param.versions, let chosen = variant(of: proposal), !versions.contains(chosen) { return true }
         guard let first = param.after else { return false }
         let moved = edit.draft?.proposal == proposal.id && edit.draft?.values[first] != nil
         return !moved && (proposal.tuned?[first] ?? nil) == nil
@@ -96,7 +97,7 @@ extension ClipsWindowModel {
                 if let made = answer.made { self.choose(made: made) }
                 self.edit.ended(sent)
                 self.deskReads()
-                if let warning = answer.warnings.first { self.notice = Notice(text: warning) }
+                if let warning = answer.warnings.first { self.notice = Notice(text: warning) } else if self.notice?.isError == true { self.notice = nil }
             } catch {
                 self.edit.ended(sent, failed: true)
                 if ClipsService.failure(error, of: name).code == Self.changedByHand {
@@ -136,7 +137,8 @@ extension ClipsWindowModel {
     }
 
     func set(_ part: ClipsLook.Part, to value: String) {
-        guard var shown = clip.value, let choice = shown.look?[part], choice.value != value,
+        // Before a scan the clip has its first values and shows none of them: a press on one of them starts the scan.
+        guard var shown = clip.value, let choice = shown.look?[part], choice.value != value || part == .layout && !shown.facts.scanned,
               let option = choice.options.first(where: { $0.id == value }), option.blocked == nil else { return }
         // The tile answers in the same frame; the picture follows as soon as the service has it.
         shown.look?[part].value = value
@@ -307,6 +309,11 @@ extension ClipsWindowModel {
     }
 
     func chance(of effect: String) -> ClipsChance? { clip.value?.effects?.first { $0.effect == effect } }
+
+    /// Why a person cannot put an effect in here; nil when he can.
+    func whyNotByHand(_ effect: String) -> String? {
+        chance(of: effect)?.notByHand ?? (Self.warnings.contains(effect) ? "It only warns, so there is nothing to put in" : nil)
+    }
 
     /// The effects that are not in the clip and are no idea for it either.
     var absent: [ClipsChance] {

@@ -25,6 +25,7 @@ struct ClipsStreamerPage: Decodable, Equatable {
     let neverCutOut: Bool?
     /// Other names of his that a person put to him.
     var names: [String]?
+    var namesClippers: Bool?
 }
 
 struct ClipsRecordingRow: Decodable, Equatable, Identifiable {

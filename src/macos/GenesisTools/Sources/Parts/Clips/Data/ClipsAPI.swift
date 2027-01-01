@@ -193,6 +193,21 @@ enum ClipsAPI {
         struct Result: Decodable { let publication: ClipsPublication }
     }
 
+    /// Reads the views of one post from its link now. `counted` is false when the site shows no number.
+    enum CountViews: ClipsMethod {
+        static let name = "publication.count"
+        static let patience = 75.0
+        struct Params: Encodable { let clipId: String; let platform: String }
+        struct Result: Decodable { let publication: ClipsPublication; let counted: Bool }
+    }
+
+    /// The number a person read on the page of the post.
+    enum WriteViews: ClipsMethod {
+        static let name = "publication.views"
+        struct Params: Encodable { let clipId: String; let platform: String; let count: Int }
+        struct Result: Decodable { let publication: ClipsPublication }
+    }
+
     enum Effects: ClipsMethod {
         static let name = "effects.list"
         struct Params: Encodable { var streamer: String? }

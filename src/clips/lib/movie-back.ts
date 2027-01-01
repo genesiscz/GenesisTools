@@ -68,6 +68,27 @@ function whyNotLoad(clip: Clip): string | null {
     return recording?.access === "subscribers" ? "Only subscribers may watch its recording." : null;
 }
 
+/** So long a site has to keep the recording after the movie went, so that a change of mind still finds it. */
+const STAYS_MS = 14 * 86_400_000;
+
+/** "Load it again" works now and for two more weeks: the app knows the page, and the site keeps the recording so long. */
+export function canLoadLater(clip: Clip, now: Date): boolean {
+    if (whyNotLoad(clip) !== null) {
+        return false;
+    }
+
+    const { url } = clip.source;
+
+    if (!url || viewersClipOf(url) || isShort(url)) {
+        return true;
+    }
+
+    const source = vodSourceOf(url);
+    const goesAt = readRecording(vodKey(source))?.goesAt?.at;
+    // Twitch and Kick remove a recording after some weeks, and do not always say when. An unknown end is no promise.
+    return goesAt ? Date.parse(goesAt) > now.getTime() + STAYS_MS : source.site === "youtube";
+}
+
 /** What the window says and offers about a clip whose movie is not where it was; null when it is there. */
 export function movieMissing(clip: Clip): MovieMissing | null {
     if (!movieGone(clip)) {

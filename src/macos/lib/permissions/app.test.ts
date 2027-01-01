@@ -1301,7 +1301,17 @@ describe("an install is stale only when the code it links changed", () => {
             const legacyHash = "c4cdaea45ba34a58";
             expect(sourceHash(app)).toBe(legacyHash);
             expect(
-                sourceHash(app, ["clicky", "clips", "features", "hub", "markdown", "meetings", "recorder", "widget"])
+                sourceHash(app, [
+                    "clicky",
+                    "clips",
+                    "features",
+                    "hub",
+                    "markdown",
+                    "meetings",
+                    "recorder",
+                    "voices",
+                    "widget",
+                ])
             ).toBe(legacyHash);
         } finally {
             rmSync(dirname(app), { recursive: true, force: true });

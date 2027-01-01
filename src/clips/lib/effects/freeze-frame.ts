@@ -1,4 +1,5 @@
 import { type Built, BY_HAND, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import {
     all,
     any,
@@ -212,7 +213,7 @@ export class FreezeFrame extends ClipEffect<typeof PARAMS> {
         const text = written && !("refused" in written) ? written : null;
         return {
             ops: [freeze, ...zooms, ...inBand, ...(text ? [text.op] : [])],
-            does: `Stop the picture for ${own.hold} s at ${from.toFixed(1)} s${text ? ` and show the word "${word}"` : ""}`,
+            does: `Stop the picture for ${own.hold} s at ${clockAt(from)}${text ? ` and show the word "${word}"` : ""}`,
             fromSec: from,
             toSec: from + 0.4,
             quality: text ? 1 : 0.85,

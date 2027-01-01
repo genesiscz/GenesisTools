@@ -72,6 +72,12 @@ export function needOf({ videoId, scene, part, until }: PartName, door: OrderDoo
 /** The next take of a part. Named before it is made, so that a stop and a second start make one take and not two. */
 export function nextTake(name: PartName, door: OrderDoor): Wish & { take: number } {
     const { wish } = needOf(name, door);
+    const absent = door.unusable?.({ provider: wish.provider, name: wish.ask.voice }) ?? door.missing(wish);
+
+    if (absent) {
+        // The window strips the sentence with the command (wordsForWindow).
+        throw new Error(absent.inTerminal);
+    }
 
     if (wish.costs !== "free") {
         throw new Error("This part costs something, so a person has to say yes to its bill first");

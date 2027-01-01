@@ -196,6 +196,25 @@ final class RecorderCutPageTests: XCTestCase {
         XCTAssertNotNil(ordered.pieceToJoin("c", next: false))
         let turned = model([.init(id: "b", fromUs: 5_000_000, toUs: 9_000_000), .init(id: "a", fromUs: 0, toUs: 4_000_000)])
         XCTAssertNil(turned.pieceToJoin("b", next: true), "one piece plays forwards")
+        // "b" was moved behind "c": one piece of "a" and "c" would play it a second time.
+        let moved = model([.init(id: "a", fromUs: 0, toUs: 4_000_000), .init(id: "c", fromUs: 9_000_000, toUs: 20_000_000), .init(id: "b", fromUs: 5_000_000, toUs: 9_000_000)])
+        XCTAssertNil(moved.pieceToJoin("a", next: true))
+        XCTAssertNil(moved.pieceToJoin("c", next: false))
+        XCTAssertNil(moved.pieceToJoin("b", next: false))
+        XCTAssertNil(EditorModel.joinSays(.init(id: "b", fromUs: 5_000_000, toUs: 9_000_000), .init(id: "c", fromUs: 9_000_000, toUs: 20_000_000)))
+        XCTAssertEqual(EditorModel.joinSays(.init(id: "a", fromUs: 0, toUs: 4_000_000, speed: 2), .init(id: "b", fromUs: 5_000_000, toUs: 9_000_000)),
+                       "One piece now: 1.0 s between them play again, and all of it plays at 2×.")
+    }
+
+    func testAPressOnAPieceAndThenSplitLeavesNoPieceOfNothing() {
+        let (model, link) = link()
+        model.clock.outUs = 4_050_000
+        model.splitAtPlayhead()
+        XCTAssertEqual(link.sentTags, [])
+        XCTAssertEqual(model.notice, "The playhead is at the edge of a piece. Put it where the piece shall be split.")
+        model.clock.outUs = 6_000_000
+        model.splitAtPlayhead()
+        XCTAssertEqual(link.sentTags, ["split"])
     }
 
     func testAWordThatTakesAPauseWithItSaysSo() {

@@ -287,6 +287,7 @@ final class ClipsWindowModel {
     }
 
     func heard(_ job: ClipsJob) {
+        if !job.isOpen { ClipsPictures.shared.lookAgain() }
         // The picture itself shows how its preview goes.
         if job.kind == ClipPreview.jobKind { return preview.heard(job) }
         // Nobody waits for it, but how far the ends of the clip can go is known from now on.
@@ -309,6 +310,7 @@ final class ClipsWindowModel {
         case .failed:
             let told = PlainWords.failed(job)
             notice = Notice(text: told.sentence, isError: true, kind: job.kind, detail: told.detail)
+            if job.kind == "clip.scan", let id = job.target.clipId { goOnWithoutChange(id) }
         case .cancelled: notice = Notice(text: "\(job.label) was cancelled.")
         case .done: finished(job)
         case .queued, .running: break

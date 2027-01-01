@@ -1,3 +1,4 @@
+import { plainWords } from "@genesiscz/utils/ai/cues/read";
 import { compareQuantities, type NumberLanguage, type Quantity, quantitiesIn } from "@genesiscz/utils/text/quantities";
 import { UNREAD_FORMULA } from "@genesiscz/utils/text/unread";
 import { drawingNamed } from "./drawings";
@@ -197,7 +198,9 @@ function strangeWords(shots: StudioScene["shots"], language: string, known: read
  */
 export function checkSentence(input: SentenceInput): SentenceCheck {
     const { scene, isHook, series, facts, elsewhere = [] } = input;
-    const { say, sayAs, claims, shots = [] } = scene;
+    const { say, claims, shots = [] } = scene;
+    // A cue such as "[sad]" says nothing about the matter.
+    const sayAs = scene.sayAs ? plainWords(scene.sayAs) : null;
     const { language, rules } = series;
     const known = knownLanguage(language);
     const faults: Fault[] = [];
@@ -220,7 +223,7 @@ export function checkSentence(input: SentenceInput): SentenceCheck {
         }
     }
 
-    const isOther = sayAs !== null && sayAs !== undefined && spelled(sayAs) !== spelled(say);
+    const isOther = sayAs !== null && spelled(sayAs) !== spelled(say);
     // In a language whose number words nobody here knows, a person reads both.
     const heard = isOther ? (known ? heardAgainst(say, sayAs, known) : { faults: [], differs: true }) : null;
     heard?.faults.map(whole);

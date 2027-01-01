@@ -43,7 +43,7 @@ struct SourcePart: View {
             RoundedRectangle(cornerRadius: 2).fill(skin(.third)).frame(width: 3)
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: "“\(proof.quote)”").font(ClipsFont.read(13.5)).lineSpacing(3).foregroundStyle(skin(.text)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                Button { if let address = URL(string: proof.url) { NSWorkspace.shared.open(address) } } label: {
+                Button { ClipsPage.open(URL(string: proof.url)) } label: {
                     HStack(spacing: 4) {
                         Text(verbatim: proof.name).lineLimit(1).truncationMode(.middle)
                         Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .bold))
@@ -94,6 +94,9 @@ struct SourcePart: View {
                 .buttonStyle(.clipsKey(row.fixes.isEmpty && !addsPage && row.trouble == nil && row.heard == nil ? .main : .plain)).disabled(!model.can(ClipsAPI.StudioVerdict.name))
         }
         Button("Change the words") { model.edit(row.id) }.buttonStyle(.clipsKey())
+        if model.canFindPictures { Button("Find a picture") { model.findPicture(row.id) }.buttonStyle(.clipsKey()) }
+        if !model.takes(of: row.id).isEmpty { Button("Older takes") { model.showTakes(row.id) }.buttonStyle(.clipsKey()) }
+        if model.canOrderPictures { Button("Let a service make it") { model.orderPicture(row.id) }.buttonStyle(.clipsKey()) }
         if row.fixes.isEmpty, !addsPage, model.can(ClipsAPI.StudioFact.name) { Button("Add a page") { addsPage = true }.buttonStyle(.clipsKey()) }
     }
 }

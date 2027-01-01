@@ -1,5 +1,6 @@
 import { type Built, ClipEffect, type Refused } from "../clip-effect";
 import { shapeOf } from "../clip-shape";
+import { clockAt } from "../clock-text";
 import { all, any, inside, layout, type Moment, not, reaction, rule, type Scene, signal } from "../conditions";
 import type { ValuesOf } from "../params";
 import { zoomBuilt, zoomOn, zoomParams } from "./punch-in";
@@ -52,9 +53,7 @@ export class SlowPush extends ClipEffect<typeof PARAMS> {
             values,
             scene
         );
-        return "refused" in zoom
-            ? zoom
-            : zoomBuilt(zoom, `Come slowly closer to the face at ${zoom.from.toFixed(1)} s`);
+        return "refused" in zoom ? zoom : zoomBuilt(zoom, `Come slowly closer to the face at ${clockAt(zoom.from)}`);
     }
 }
 

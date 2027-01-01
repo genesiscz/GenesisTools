@@ -111,6 +111,8 @@ struct KeyedLabel: View {
             Text(title)
             Text(verbatim: key).font(.system(size: 10, weight: .medium, design: .rounded)).opacity(0.65)
         }
+        // One thing with one name; else each of the two words takes the name.
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
     }
 }

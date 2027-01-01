@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { SECRET_FLAG, SECRET_NAME } from "../cli/secret-names";
+import { privateArgs, SECRET_FLAG, SECRET_NAME } from "../cli/secret-names";
 
 /**
  * One line per bun process of this repository: which script it runs, where, and for which agent session.
@@ -65,18 +65,19 @@ function isShownPath(arg: string, previous: string): boolean {
 export function shownArgs(args: readonly string[]): string[] {
     let words = 0;
     let flagSeen = false;
+    const hidden = privateArgs(args);
 
     return args.map((arg, index) => {
         const previous = args[index - 1] ?? "";
 
-        if (arg.startsWith("-")) {
+        if (arg.startsWith("-") && hidden.get(index) !== 0) {
             flagSeen = true;
             const name = /^--?[A-Za-z][\w-]*/.exec(arg)?.[0] ?? "-";
             const shown = arg.startsWith("--") ? name : name.slice(0, 2);
             return shown.length < arg.length ? `${shown}…` : shown;
         }
 
-        if (CREDENTIAL_SHAPE.test(arg) || namesASecret(previous)) {
+        if (hidden.has(index) || CREDENTIAL_SHAPE.test(arg) || namesASecret(previous)) {
             return "…";
         }
 

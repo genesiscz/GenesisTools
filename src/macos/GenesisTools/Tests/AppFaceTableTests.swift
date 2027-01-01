@@ -28,8 +28,10 @@ final class AppFaceTableTests: XCTestCase {
         Expected(argv: ["--recorder"], part: "recorder", window: false, quitFace: nil, quitName: nil, logged: true),
         Expected(argv: ["--meetings"], part: "meetings", window: true, quitFace: "--meetings", quitName: "Meetings", logged: true),
         Expected(argv: ["--clips"], part: "clips", window: true, quitFace: "--clips", quitName: "Clips", logged: true),
-        // One scan that prints and ends: no window.
+        Expected(argv: ["--voices"], part: "voices", window: true, quitFace: "--voices", quitName: "Voices", logged: true),
+        // One scan, or one sentence, that prints and ends: no window.
         Expected(argv: ["--clips-scan"], part: "clips", window: false, quitFace: nil, quitName: nil, logged: true),
+        Expected(argv: ["--speak-file"], part: "voices", window: false, quitFace: nil, quitName: nil, logged: true),
         Expected(argv: ["--link-relay"], part: nil, window: false, quitFace: nil, quitName: nil, logged: true),
         Expected(argv: ["--rpc", "{}"], part: nil, window: false, quitFace: nil, quitName: nil, logged: false),
         Expected(argv: ["--mic"], part: nil, window: false, quitFace: nil, quitName: nil, logged: false),
@@ -57,13 +59,13 @@ final class AppFaceTableTests: XCTestCase {
     }
 
     func testTheQuitQuestionListsTheFacesInItsOrder() {
-        XCTAssertEqual(PartQuit.faceOrder, ["--widget", "--features", "--hub", "--review", "--markdown", "--meetings", "--clips", "--window", "--requests"])
+        XCTAssertEqual(PartQuit.faceOrder, ["--widget", "--features", "--hub", "--review", "--markdown", "--meetings", "--clips", "--voices", "--window", "--requests"])
         XCTAssertEqual(Set(PartQuit.faceNames.keys), Set(PartQuit.faceOrder), "every named face has a place in the order")
     }
 
     func testEveryPartFaceFlagIsKnown() {
         XCTAssertEqual(
             Set(AppParts.partOfFace.keys),
-            ["--hub", "--review", "--widget", "--features", "--clicky", "--markdown", "--recorder", "--meetings", "--clips", "--clips-scan"])
+            ["--hub", "--review", "--widget", "--features", "--clicky", "--markdown", "--recorder", "--meetings", "--clips", "--clips-scan", "--voices", "--speak-file"])
     }
 }

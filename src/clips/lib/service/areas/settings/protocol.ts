@@ -66,6 +66,15 @@ export const diskRowSchema = z.object({
 });
 export type DiskRow = z.infer<typeof diskRowSchema>;
 
+const oldMovies = z.object({
+    on: z.boolean(),
+    /** How many movies would go now. */
+    count: z.number().int().nonnegative(),
+    bytes: z.number().nonnegative(),
+    dropDays: z.number().int(),
+    outDays: z.number().int(),
+});
+
 export const settingsMethods = [
     defineMethod({
         name: "who.get",
@@ -106,8 +115,17 @@ export const settingsMethods = [
             bytes: z.number().nonnegative(),
             freeBytes: z.number().nonnegative(),
             folder: z.string(),
+            /** The movies of dropped clips and of clips that are out, which the app can load again. */
+            oldMovies,
         }),
-        doc: "How much of the disk the clips, the recordings and the proof pictures of each streamer use. Nothing is deleted here.",
+        doc: "How much of the disk the clips, the recordings and the proof pictures of each streamer use, and what the clean-up of old movies would free. Nothing is deleted here.",
         effect: "read",
+    }),
+    defineMethod({
+        name: "disk.clean",
+        params: z.object({ on: z.boolean() }).strict(),
+        result: oldMovies,
+        doc: "Switches the clean-up of old movies on or off. On, the app removes the movie of a dropped clip after dropDays and of a clip that is out after outDays, once a day, and only a movie that can be loaded again from its site. Only a person switches it, because it deletes.",
+        effect: "reversible",
     }),
 ] as const;

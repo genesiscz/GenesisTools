@@ -1,5 +1,6 @@
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { all, any, heShows, type Moment, rule, type Scene, signal, withWitnesses } from "../conditions";
 import { signalSource } from "../conditions/signal-adapters";
 import type { Box } from "../facts";
@@ -158,7 +159,7 @@ export class ReactionFirst extends ClipEffect<typeof PARAMS> {
         };
         return {
             ops: [{ op: "speed", from, to, factor: 1, replayAt: 0 }, face, label.op],
-            does: `Start with the face close from ${from.toFixed(1)} s`,
+            does: `Start with the face close from ${clockAt(from)}`,
             note: `Then the clip plays from its start with "${text}" in the picture, and nothing is left out.`,
             fromSec: start,
             toSec: start + (to - from),

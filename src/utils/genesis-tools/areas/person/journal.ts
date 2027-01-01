@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { removeSendsFile } from "@genesiscz/utils/ai/consent/sends-file";
 import { watchFileFeed } from "@genesiscz/utils/fs/file-feed-watcher";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -47,6 +48,8 @@ export const requestEventSchema = z.discriminatedUnion("type", [
         method: z.enum(["click", "touch-id", "password", "terminal"]),
         /** The rows the person left ticked (a request with `rows`); absent covers every row. */
         picked: z.array(z.string()).optional(),
+        /** The chosen option of each row with a menu, by row id. */
+        chosen: z.record(z.string(), z.string()).optional(),
         /** The chosen "how long" (a request with `remember`). */
         remember: z.string().optional(),
     }),
@@ -136,6 +139,7 @@ function step(fold: Fold, entry: RequestEvent): void {
                 elevation: entry.elevation,
                 method: entry.method,
                 ...(entry.picked ? { picked: entry.picked } : {}),
+                ...(entry.chosen ? { chosen: entry.chosen } : {}),
                 ...(entry.remember ? { remember: entry.remember } : {}),
             };
             break;
@@ -270,6 +274,7 @@ export interface RequestJournal {
             via?: string;
             method?: "click" | "terminal" | "touch-id" | "password";
             picked?: string[];
+            chosen?: Record<string, string>;
             remember?: string;
         }
     ): Promise<RequestOutcome>;
@@ -454,6 +459,18 @@ export function createRequestJournal(
         // one transition together.
         appendFileSync(fileOf(id), `\n${lines}\n`, { mode: 0o600 });
         emit(id);
+
+        if (events.some((event) => event.type !== "posted" && event.type !== "delivered")) {
+            dropEndedText(id);
+        }
+    }
+
+    /** A request that ended needs its text no more, however it ended. */
+    function dropEndedText(id: string): void {
+        const view = read(id);
+        if (view?.request.textFile && view.outcome.status !== "pending") {
+            removeSendsFile(view.request.textFile.file);
+        }
     }
 
     /** The view in journal `name`, or null when it cannot be read or holds another request. */
@@ -664,6 +681,7 @@ export function createRequestJournal(
                         elevation: null,
                         method: detail.method ?? "click",
                         ...(detail.picked ? { picked: detail.picked } : {}),
+                        ...(detail.chosen ? { chosen: detail.chosen } : {}),
                         ...(detail.remember ? { remember: detail.remember } : {}),
                     };
                     // An acceptance whose finish was lost is completed, never accepted a second time.

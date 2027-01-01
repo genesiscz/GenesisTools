@@ -5,6 +5,7 @@ import { computeEdit, openProject } from "@app/recorder/lib/edit";
 import { exportAnswerSchema, exportArgv, type FaceRun, faceAnswer } from "@app/recorder/lib/library";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { heavyTurn } from "@genesiscz/utils/process/heavy-turn";
+import { formatOfAspect } from "@genesiscz/utils/recording-editor/formats";
 import {
     canvasShape,
     type EditOp,
@@ -19,18 +20,29 @@ import {
 } from "@genesiscz/utils/recording-editor/project";
 import { z } from "zod";
 import type { Clip } from "./clip";
+import { clipFormat } from "./clip-format";
 import { layoutsUnder } from "./director-rules";
 import { drawnBy } from "./drawn-by";
 import { portraitFrame } from "./effects/portrait";
 import { readJsonFile, writeJsonFile } from "./json-file";
 import { holesStamp, movieHoles } from "./movie-holes";
+import { movieMark } from "./movie-mark";
 import { clipDir } from "./paths";
 import { type Proposal, readProposals } from "./proposals";
 import { choose, parseChoice } from "./variants";
 import { renewVoice } from "./voice";
 
-/** Small on purpose: a person judges the cut, the text and the zoom, and the Mac stays cool. */
-export const PREVIEW_LOOK = { width: 360, height: 640, fps: 30 };
+/** Small on purpose: a person judges the cut, the text and the zoom, and the Mac stays cool. An upright one is 360x640. */
+const PREVIEW_PIXELS = 360 * 640;
+const even = (pixels: number) => Math.round(pixels / 2) * 2;
+
+/** The size of a preview: the shape that the export has, with as many pixels for each shape. */
+export function previewLook(project: Pick<EditProject, "frame">): { width: number; height: number; fps: number } {
+    const { width, height } = clipFormat(project).full;
+    const share = Math.sqrt(PREVIEW_PIXELS / (width * height));
+    return { width: even(width * share), height: even(height * share), fps: 30 };
+}
+
 /** What plays before and after an effect, so it is seen against the plain picture. */
 const AROUND_US = 1_000_000;
 /** An effect longer than this is judged over the whole clip. */
@@ -100,10 +112,15 @@ async function applied(project: EditProject, ops: readonly EditOp[]): Promise<Ed
     return ops.length > 0 ? (await computeEdit({ project, ops, fresh: true })).project : project;
 }
 
-/** An edit without a layout is exported upright, so whatever shows it shows that too. */
-export async function upright(edit: EditProject): Promise<EditProject> {
-    return isUpright(edit) ? edit : applied(edit, [UPRIGHT]);
+/** Somebody gave the clip a shape: it is upright, or it has another format, as a wide video of many clips does. */
+export const hasShape = (project: EditProject): boolean =>
+    isUpright(project) || formatOfAspect(project.frame?.aspect) !== undefined;
+
+/** An edit without a shape is exported upright, so whatever shows it shows that too. */
+export async function inItsShape(edit: EditProject): Promise<EditProject> {
+    return hasShape(edit) ? edit : applied(edit, [UPRIGHT]);
 }
+
 /**
  * Two edits with one key render the same pictures, by the app that draws them now. The edit is read back as it is saved, so an accepted effect has the
  * key of its preview. The ids are made anew each time and draw nothing, but the order of the layers names them, so each
@@ -111,7 +128,7 @@ export async function upright(edit: EditProject): Promise<EditProject> {
  */
 export function editKey(project: EditProject): string {
     const saved = parseProject(projectFileText({ ...project, revision: 0, updatedBy: undefined }), "preview");
-    const text = SafeJSON.stringify([saved, PREVIEW_LOOK, drawnBy()], { strict: true });
+    const text = SafeJSON.stringify([saved, previewLook(saved), drawnBy()], { strict: true });
     const ids = [...new Set([...text.matchAll(/"id":("[^"]*")/g)].map((match) => match[1]))];
     const numbered = ids.reduce((rest, id, index) => rest.replaceAll(id, `"#${index}"`), text);
     return Bun.hash(numbered).toString(16);
@@ -131,20 +148,27 @@ function proposalOf(clip: Clip, name: string): Proposal {
 }
 
 /** What the preview shows: the edit as it is, or with one open proposal in it. The edit on disk never changes. */
+/**
+ * A video of clips is joined again under the same edit: another colour of its intro changes no second and no note. So its
+ * pictures belong to that one movie. The movie of a clip stays as it was loaded.
+ */
+export const joinedMark = ({ origin, movie }: Clip): string | undefined =>
+    origin?.kind === "compilation" ? (movieMark(movie)?.replaceAll(/\D+/g, "-") ?? undefined) : undefined;
+
 export async function planPreview(clip: Clip, proposalId?: string): Promise<PreviewPlan> {
     const opened = await openProject(clip.movie);
     const proposal = proposalId ? proposalOf(clip, proposalId) : null;
     const isOpen = proposal !== null && proposal.state !== "accepted";
     const under = isOpen ? layoutsUnder(readProposals(clip.movie)?.proposals ?? [], [proposal]) : [];
     const edit = await applied(opened.project, isOpen ? [...under, proposal].flatMap(({ ops }) => ops) : []);
-    const project = await upright(edit);
+    const project = await inItsShape(edit);
     const isPart = proposal && proposal.toSec - proposal.atSec <= LONGEST_PART_SEC;
     const shown = isPart ? partAround(proposal, project) : project;
     const dir = join(clipDir(clip.id), "previews");
     await movieHoles(clip.movie);
     await renewVoice(shown);
     // A movie that lost parts, and the same one loaded again, are not the same picture and sound.
-    const key = [editKey(shown), holesStamp(clip.movie)].filter(Boolean).join("-");
+    const key = [editKey(shown), holesStamp(clip.movie), joinedMark(clip)].filter(Boolean).join("-");
     const own = isPart ? proposal.id.replaceAll(/[^\w-]/g, "-") : proposal ? "whole-try" : "whole";
     // Accepting an effect makes the whole edit what its try already shows.
     const slot = [own, "whole", "whole-try"].find((name) => savedKey(join(dir, `${name}.json`)) === key) ?? own;
@@ -176,7 +200,7 @@ export async function renderPreview(
     const fresh = join(dir, `${slot}.new-${randomUUID().slice(0, 8)}.mp4`);
 
     try {
-        const argv = exportArgv(plan.edit, fresh, PREVIEW_LOOK);
+        const argv = exportArgv(plan.edit, fresh, previewLook(plan.project));
         const run = await heavyTurn("Clips renders a preview", () => render(argv, signal), { signal });
         const answer = faceAnswer(run, exportAnswerSchema, "export");
 

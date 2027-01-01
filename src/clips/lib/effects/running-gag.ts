@@ -1,6 +1,7 @@
 import { type ArchiveEntry, loadEntries, sentencesOf } from "../archive";
 import { sameRecording } from "../archive-opposite";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { type Condition, defineFact, type FactCondition, type Moment, type Scene } from "../conditions";
 import type { FactsFile } from "../facts";
 import type { ValuesOf } from "../params";
@@ -122,7 +123,7 @@ export class RunningGag extends ClipEffect<typeof TEXT> {
             ? written
             : {
                   ops: [written.op],
-                  does: `Count the running gag at ${during.fromSec.toFixed(1)} s`,
+                  does: `Count the running gag at ${clockAt(during.fromSec)}`,
                   ...during,
                   values: { ...written.values, text, when: during },
               };

@@ -71,17 +71,23 @@ struct EffectsPage: View {
     private var chosen: String? { model.effectInHand?.id ?? model.selectedAbsent }
 
     private var tiles: [Tile] {
-        let there = model.blocks.map { Tile(effect: $0.effect, proposal: $0.id) }, can = model.absent.filter { why($0.effect) == nil && !ClipsWindowModel.warnings.contains($0.effect) }.map { Tile(effect: $0.effect, proposal: nil) }
+        let there = model.blocks.map { Tile(effect: $0.effect, proposal: $0.id) }, can = model.absent.filter { why($0.effect) == nil }.map { Tile(effect: $0.effect, proposal: nil) }
         guard showsAll else {
             let count = model.isWide ? 6 : 4, first = Array((there + can).prefix(count))
             guard let own = there.first(where: { $0.id == chosen }), !first.contains(where: { $0.id == own.id }) else { return first }
             return [own] + first.prefix(count - 1)
         }
-        let cannot = model.absent.filter { why($0.effect) != nil || ClipsWindowModel.warnings.contains($0.effect) }.map { Tile(effect: $0.effect, proposal: nil) }, words = filter.trimmingCharacters(in: .whitespaces)
+        let cannot = model.absent.filter { why($0.effect) != nil }.map { Tile(effect: $0.effect, proposal: nil) }, words = filter.trimmingCharacters(in: .whitespaces)
         return (there + can + cannot).filter { words.isEmpty || model.title(ofEffect: $0.effect).localizedCaseInsensitiveContains(words) || model.about($0.effect)?.localizedCaseInsensitiveContains(words) == true }
     }
 
-    private func why(_ effect: String) -> String? { stills.reasons[effect] ?? model.chance(of: effect)?.notByHand }
+    private func why(_ effect: String) -> String? { stills.reasons[effect] ?? model.whyNotByHand(effect) }
+
+    /// What stands on a tile without a picture: why it cannot be put in, or what a warning found.
+    private func words(_ tile: Tile) -> String? {
+        guard let id = tile.proposal else { return why(tile.effect) }
+        return model.warned.first { $0.id == id }?.reason
+    }
 
     private func pick(_ tile: Tile) {
         if tile.id == chosen { return model.letGo() }
@@ -96,10 +102,10 @@ struct EffectsPage: View {
             Color(red: 0.067, green: 0.067, blue: 0.078)
             if let picture = stills.pictures[tile.id] {
                 Color.clear.overlay { Image(decorative: picture, scale: 1).resizable().aspectRatio(contentMode: .fill) }.clipped()
-            } else if tile.proposal == nil, let reason = why(tile.effect) {
+            } else if let reason = words(tile) {
                 Text(verbatim: WhenSection.sentence(reason)).font(ClipsFont.read(10.5)).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center).padding(6).minimumScaleFactor(0.8)
             } else if stills.missing.contains(tile.id) || stills.reasons[tile.id] != nil {
-                Image(systemName: tint.symbol).font(.system(size: 22, weight: .semibold)).foregroundStyle(ToolNames[.effects].color)
+                Image(systemName: EffectPicture.sign(of: tile.effect) ?? tint.symbol).font(.system(size: 22, weight: .semibold)).foregroundStyle(ToolNames[.effects].color)
             } else {
                 ProgressView().controlSize(.small).environment(\.colorScheme, .dark)
             }
@@ -108,7 +114,7 @@ struct EffectsPage: View {
             guard stills.turn > 0 else { return }
             if let id = tile.proposal, let there = model.blocks.first(where: { $0.id == id }) {
                 stills.ask(.init(key: tile.id, effect: tile.effect, reference: model.reference(there), second: there.seenAtSec ?? there.atSec))
-            } else if model.chance(of: tile.effect)?.notByHand == nil { stills.ask(.init(key: tile.id, effect: tile.effect)) }
+            } else if model.whyNotByHand(tile.effect) == nil { stills.ask(.init(key: tile.id, effect: tile.effect)) }
         }
         .onDisappear { stills.forget(tile.id) }
     }
@@ -154,7 +160,7 @@ private struct EffectValues: View {
                 EffectMore(model: model, proposal: proposal)
             }
             ToolSection("Why here") { note(proposal.reason) }
-            if let chance = model.chance(of: proposal.effect), chance.when != nil { ToolSection { WhenSection(model: model, chance: chance) } }
+            if let chance = model.chance(of: proposal.effect), chance.when != nil { ToolSection { WhenSection(model: model, chance: chance, shown: proposal) } }
             ToolSection {
                 VStack(spacing: 9) {
                     if isIn, model.variant(of: proposal) == proposal.variant {

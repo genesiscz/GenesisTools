@@ -27,6 +27,7 @@ extension StudioModel {
     var next: Next? {
         guard let studio, !rows.isEmpty else { return nil }
         if isWorking { return .working(workWords, share: workShare) }
+        if let writing { return .working(writing.kind == .write ? "Claude is writing" : "Claude is reading", share: writing.share) }
         // The chosen sentence comes first, so that the key is about what a person looks at.
         let order = rows.filter { $0.id == chosen } + rows.filter { $0.id != chosen }
         if let row = order.first(where: { $0.sign == .wrong }) { return .fix(row.id) }
@@ -113,7 +114,7 @@ extension StudioModel {
     /// The voice first, and then the movie, without a second click. All of it costs nothing.
     func make() {
         guard let id = openId, !isWorking else { return }
-        guard can(ClipsAPI.StudioBuild.name), can(ClipsAPI.StudioMake.name) else { return tell("Making the video needs the next update of GenesisTools.", true) }
+        guard can(ClipsAPI.StudioBuild.name), can(ClipsAPI.StudioMake.name) else { return tell(.init(.newerService("Making the video"))) }
         (question, wantsMovie) = (nil, true)
         HubMainBusy.measure("clips.studio.make")
         start(ClipsAPI.StudioMake.name) { [self] in
@@ -124,7 +125,7 @@ extension StudioModel {
 
     /// Asks for jobs and waits for them. They may have ended before the call that started them was answered, so nothing goes on
     /// before the answer.
-    private func start(_ method: String, _ jobs: @escaping () async throws -> [String]) {
+    func start(_ method: String, _ jobs: @escaping () async throws -> [String]) {
         (failure, isAsking) = (nil, true)
         Task {
             do {
@@ -141,7 +142,7 @@ extension StudioModel {
         }
     }
 
-    private func wait(for started: [String]) { waiting.formUnion(Set(started).subtracting(ended)) }
+    func wait(for started: [String]) { waiting.formUnion(Set(started).subtracting(ended)) }
 
     /// Every voice and every picture had its turn: the movie, or the reason why there is none.
     private func goOn() async {
@@ -188,11 +189,15 @@ extension StudioModel {
     /// A new connection heard nothing in between, so what is still made is asked for again.
     func lost() {
         (jobs, waiting, wantsMovie) = ([:], [], false)
+        writing = nil
+        (voiceLoads, voiceAsked) = ([:], nil)
     }
 
     func hear(_ job: ClipsJob) {
         if job.kind == ClipPreview.jobKind { return preview.heard(job) }
+        if job.kind == "voice.load" { return heardVoice(job) }
         guard job.kind.hasPrefix("studio."), let studio, job.target.clipId == studio.clipId else { return }
+        if Writing.Kind(rawValue: job.kind) != nil { return heardWriter(job) }
         if job.isOpen {
             jobs[job.id] = job
             return
@@ -249,7 +254,7 @@ extension StudioModel {
 
     /// The first look draws the clip with its captions, as it would be posted.
     func play() {
-        guard part != nil else { return tell(movie == nil ? "There is no movie yet. \"Make the video\" makes one." : "These words are new, so the movie does not have them yet.", false) }
+        guard part != nil else { return tell(.init(text: movie == nil ? "There is no movie yet. \"Make the video\" makes one." : "These words are new, so the movie does not have them yet.")) }
         if preview.shown == nil, preview.failure == nil, !preview.isRendering, can(ClipsAPI.Preview.name) {
             preview.ask(for: nil, plays: true, after: .zero)
         } else if !preview.isRendering { player.toggle() }

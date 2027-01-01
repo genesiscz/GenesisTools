@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import GenesisKitBase
 import GenesisKitTestSupport
 import SwiftUI
 import Vision
@@ -19,6 +20,7 @@ final class RequestPresentTests: XCTestCase {
         var request = try JSONDecoder().decode(RequestPresentParams.self, from: JSONSerialization.data(withJSONObject: params))
         // The fixture fills every field; a plain request says nothing about its own look.
         request.footnote = nil
+        request.textFile = nil
         request.picture = nil
         request.pictureAccent = nil
         return request
@@ -76,7 +78,7 @@ final class RequestPresentTests: XCTestCase {
     static func question(_ notice: [String: Any]) throws -> RequestPresentParams {
         let rows = try JSONSerialization.jsonObject(with: Data(contentsOf: fixtureURL)) as? [[String: Any]] ?? []
         var params = try XCTUnwrap(rows.first { $0["method"] as? String == "request.present" }?["params"] as? [String: Any])
-        for key in ["actions", "footnote", "picture", "pictureAccent"] { params[key] = nil }
+        for key in ["actions", "footnote", "textFile", "picture", "pictureAccent"] { params[key] = nil }
         params.merge(notice) { _, new in new }
         let fixtureKind = (rows.first { $0["method"] as? String == "request.present" }?["params"] as? [String: Any])?["kind"]
         params["kind"] = fixtureKind
@@ -117,6 +119,46 @@ final class RequestPresentTests: XCTestCase {
         XCTAssertEqual(results.first?.remember, "2h")
     }
 
+    private static let modelQuestion: [String: Any] = [
+        "id": "q-models", "title": "Notes wants to use your AI account", "reason": "It writes a text.",
+        "buttons": ["confirm": "Use it", "decline": "Not now"],
+        "rows": [
+            ["id": "acc_work", "title": "work", "ticked": true,
+             "choice": ["label": "Model",
+                        "options": [["id": "sonnet", "title": "Claude Sonnet 5.6"], ["id": "opus", "title": "Claude Opus 5.5"]]]],
+            ["id": "acc_side", "title": "personal", "ticked": false],
+        ],
+        "remember": [["id": "once", "title": "Just this once"], ["id": "2h", "title": "For 2 hours"]],
+    ]
+
+    func testARowWithAModelMenuStartsOnTheFirstModelAndAnswersWithThePickedOne() throws {
+        let panel = FakeRequestPanel()
+        let presenter = RequestPresenter(panel: panel, clock: ManualClock().clock, activate: {}, actionContext: FakeActions().context)
+        var results: [RequestPresentResult] = []
+        presenter.enqueue(try Self.question(Self.modelQuestion)) { results.append($0) }
+        let model = try XCTUnwrap(panel.shown.last)
+        XCTAssertEqual(model.checks.map(\.choices.count), [2, 0])
+        XCTAssertEqual(model.choices, ["acc_work": "sonnet"], "today's model is chosen at first")
+
+        model.choices["acc_work"] = "opus"
+        model.allow()
+        XCTAssertEqual(results.first?.picked, ["acc_work"])
+        XCTAssertEqual(results.first?.chosen, ["acc_work": "opus"])
+    }
+
+    func testAnUntickedRowSendsNoModel() throws {
+        let panel = FakeRequestPanel()
+        let presenter = RequestPresenter(panel: panel, clock: ManualClock().clock, activate: {}, actionContext: FakeActions().context)
+        var results: [RequestPresentResult] = []
+        presenter.enqueue(try Self.question(Self.modelQuestion)) { results.append($0) }
+        let model = try XCTUnwrap(panel.shown.last)
+        model.setSelected(id: "acc_work", false)
+        model.setSelected(id: "acc_side", true)
+        model.allow()
+        XCTAssertEqual(results.first?.picked, ["acc_side"])
+        XCTAssertNil(results.first?.chosen)
+    }
+
     func testARequestThatSaysNothingAboutItsLookKeepsTheWindowAsItWas() throws {
         let check = ApprovalCheck(id: "a", title: "A")
         XCTAssertNil(check.dimmed)
@@ -145,6 +187,79 @@ final class RequestPresentTests: XCTestCase {
 
         notice["footnote"] = "The ticked accounts are used in turn."
         XCTAssertEqual(RequestWindowContent.build(try Self.question(notice)).footnote, "The ticked accounts are used in turn.")
+    }
+
+    func testAnAccountQuestionShowsItsFactsInTheCallersOrder() throws {
+        let labels = ["Asked by", "Yes is for", "Not for", "Sends", "Cost"]
+        let request = try Self.question(Self.accountQuestion.merging(
+            ["fields": labels.map { ["label": $0, "value": "Invented \($0)"] }]) { _, new in new })
+        let model = RequestWindowContent.build(request)
+        XCTAssertEqual(model.purpose, "It writes a script.")
+        XCTAssertEqual(model.facts.map(\.label), labels)
+        XCTAssertNil(model.text)
+    }
+
+    func testTheTextThatIsSentIsReadOnlyWhenItsPartOpens() throws {
+        let home = try Self.temporaryHome()
+        let file = try Self.sendsFile(in: home, "one.txt", "Invented mail: lunch is at noon.")
+        setenv(GenesisToolsHome.variable, home.path, 1)
+        defer { unsetenv(GenesisToolsHome.variable) }
+        let request = try Self.question(Self.accountQuestion.merging(
+            ["textFile": ["title": "The text that is sent", "file": file.path, "bytes": 3800, "words": 702]]) { _, new in new })
+        let model = RequestWindowContent.build(request)
+        XCTAssertEqual(model.text?.title, "The text that is sent")
+        XCTAssertEqual(model.text?.size, "\(ByteFormat.file(3800)), about 700 words")
+        XCTAssertEqual(SendsFile.size(bytes: 137, words: 23), "about 20 words")
+        XCTAssertEqual(SendsFile.size(bytes: 5, words: 1), "1 word")
+        XCTAssertEqual(SendsFile.size(bytes: 61_000, words: 10_420), "\(ByteFormat.file(61_000)), about 10,000 words")
+        XCTAssertNil(model.openedText)
+        model.setShowsText(true)
+        XCTAssertEqual(model.openedText, "Invented mail: lunch is at noon.")
+        model.setShowsText(false)
+        XCTAssertNil(model.openedText)
+        try FileManager.default.removeItem(at: file)
+        model.setShowsText(true)
+        XCTAssertEqual(model.openedText, "The text is no longer there: the question ended.")
+    }
+
+    func testOnlyAFileOfTheSendsFolderIsRead() throws {
+        let home = try Self.temporaryHome()
+        let inside = try Self.sendsFile(in: home, "inside.txt", "inside")
+        let outside = home.appendingPathComponent("outside.txt")
+        try "a file of the person".write(to: outside, atomically: true, encoding: .utf8)
+        let folder = inside.deletingLastPathComponent()
+        let link = folder.appendingPathComponent("link.txt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+
+        XCTAssertEqual(SendsFile.read(inside.path, home: home.path), "inside")
+        XCTAssertNil(SendsFile.read(outside.path, home: home.path))
+        XCTAssertNil(SendsFile.read(link.path, home: home.path))
+        XCTAssertNil(SendsFile.read(folder.path + "/../../../outside.txt", home: home.path))
+        XCTAssertNil(SendsFile.read(folder.path + "/gone.txt", home: home.path))
+    }
+
+    func testTheModelMenuSaysWhichModelIsRecommended() throws {
+        let options = [["id": "sonnet", "title": "Claude Sonnet 5.6, recommended"], ["id": "opus", "title": "Claude Opus 5.5"]]
+        let request = try Self.question(Self.accountQuestion.merging(
+            ["rows": [["id": "acc_work", "title": "work", "ticked": true, "choice": ["label": "Model", "options": options]]]]
+        ) { _, new in new })
+        let model = RequestWindowContent.build(request)
+        XCTAssertEqual(model.checks.first?.choices.map(\.title), options.compactMap { $0["title"] })
+        XCTAssertEqual(model.choices["acc_work"], "sonnet")
+    }
+
+    private static func temporaryHome() throws -> URL {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("sends-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        return home
+    }
+
+    private static func sendsFile(in home: URL, _ name: String, _ text: String) throws -> URL {
+        let folder = GenesisToolsHome.url("ai/sends", isDirectory: true, in: home.path)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(name)
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        return file
     }
 
     func testAQuestionWithNoTickAtAllSaysSoAtOnceAndNotNowSendsNoTime() throws {

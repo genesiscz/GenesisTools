@@ -37,6 +37,11 @@ const PEAK_CEILING = 0.97; // -0.3 dBFS — alimiter ceiling that prevents inter
 const MAX_GAIN_DB = 24;
 const MIN_TEMPO = 0.25;
 const MAX_TEMPO = 4;
+/**
+ * ffplay ends when it has handed over its last buffer, not when that buffer was heard, so the end of a word is lost: what
+ * waits in its queue, and more on a wireless speaker. This silence is lost in its place.
+ */
+const SILENT_END_SEC = 0.5;
 
 export async function playBuffer(audio: Buffer, contentType: string, opts?: PlayOptions): Promise<void> {
     if (audio.length === 0) {
@@ -101,22 +106,20 @@ function afplayVolume(opts: PlayOptions | undefined): number {
 }
 
 /**
- * Build ffplay argument list for streaming stdin.
- * PCM16 24kHz mono (audio/pcm) needs explicit format hints — ffplay cannot
- * auto-detect raw PCM from stdin with no magic bytes.
+ * The arguments of ffplay for sound on stdin. The filters stand in the input and not in `-af`, because ffplay never
+ * flushes `-af` at the end: a silence behind the sound would not come, and what a filter still holds would be lost.
+ * PCM16 24kHz mono (audio/pcm) names its form, because raw PCM has no magic bytes. (Two backslashes: the graph and then
+ * the filter each take one away.)
  */
-function ffplayArgs(opts: PlayOptions | undefined, contentType?: string): string[] {
+export function ffplayArgs(opts: PlayOptions | undefined, contentType?: string): string[] {
     const userVol = userVolumeLinear(opts?.volume);
     const gainDb = clampGainDb(opts?.gainDb);
     const tempo = clampTempo(opts?.tempo);
-    const filter = buildFilterChain(userVol, gainDb, tempo);
-    const base = ["-hide_banner", "-nodisp", "-autoexit", "-loglevel", "error", "-af", filter];
-
-    if (contentType?.includes("pcm")) {
-        return [...base, "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", "-"];
-    }
-
-    return [...base, "-i", "-"];
+    const form = contentType?.includes("pcm")
+        ? ":format_name=s16le:format_opts=sample_rate=24000\\\\:ch_layout=mono"
+        : "";
+    const graph = `amovie=pipe\\\\:0${form},${buildFilterChain(userVol, gainDb, tempo)}`;
+    return ["-hide_banner", "-nodisp", "-autoexit", "-loglevel", "error", "-f", "lavfi", "-i", graph];
 }
 
 /**
@@ -143,10 +146,7 @@ function buildFilterChain(userVolumeLinearValue: number, gainDb: number, tempo: 
         }
     }
 
-    if (parts.length === 0) {
-        return "anull";
-    }
-
+    parts.push(`apad=pad_dur=${SILENT_END_SEC}`);
     return parts.join(",");
 }
 
@@ -185,6 +185,15 @@ function clampTempo(t: number | undefined): number {
     return Math.max(MIN_TEMPO, Math.min(MAX_TEMPO, t));
 }
 
+/** Its messages are not read, so a sound that nobody heard is at least in the log. */
+async function heard(proc: { exited: Promise<number> }): Promise<void> {
+    const code = await proc.exited;
+
+    if (code !== 0) {
+        logger.warn({ code }, "[playback] ffplay did not play the sound");
+    }
+}
+
 async function runFfplayWithBuffer(audio: Buffer, opts: PlayOptions | undefined, contentType?: string): Promise<void> {
     const proc = Bun.spawn(["ffplay", ...ffplayArgs(opts, contentType)], {
         stdin: "pipe",
@@ -202,7 +211,7 @@ async function runFfplayWithBuffer(audio: Buffer, opts: PlayOptions | undefined,
     await sink.end();
 
     if (opts?.wait) {
-        await proc.exited;
+        await heard(proc);
     }
 }
 
@@ -235,7 +244,7 @@ async function runFfplayWithStream(
 
     if (opts?.wait) {
         await finish();
-        await proc.exited;
+        await heard(proc);
     } else {
         finish().catch((err) => logger.debug(`playStream pump error: ${err}`));
     }

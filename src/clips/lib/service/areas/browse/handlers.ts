@@ -18,6 +18,7 @@ import { cutCandidate } from "../../../cut";
 import { type Actor, actorSchema } from "../../../decision";
 import { addRangeCandidate } from "../../../range-candidate";
 import { providerOfUrl, vodKey, vodSourceOf } from "../../../sites";
+import { streamTitle } from "../../../stream-title";
 import type { TickDeps } from "../../../tick";
 import type { HandlerContext, HandlerDeps } from "../../handlers";
 import type { JobQueue } from "../../jobs";
@@ -87,7 +88,7 @@ async function addressOf(
         if (target.kind === "vod") {
             const vod = await provider.fetchVod(target.id, signal);
             const locked = await sources.locked(site, vod.id, signal);
-            return { ...row, title: vod.title, durationSec: vod.durationSec, locked };
+            return { ...row, title: streamTitle(vod.title), durationSec: vod.durationSec, locked };
         }
     } catch (error) {
         signal.throwIfAborted();
@@ -223,7 +224,7 @@ export function browseHandlers({
                         return null;
                     }),
                 ]);
-                return { head, streams };
+                return { head, streams: streams.map((stream) => ({ ...stream, title: streamTitle(stream.title) })) };
             }),
         "browse.locked": ({ site, id }, { signal }) =>
             told(async () => ({

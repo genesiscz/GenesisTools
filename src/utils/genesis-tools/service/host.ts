@@ -19,6 +19,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { JSON_RPC_ERRORS, RpcError } from "@genesiscz/utils/rpc/errors";
 import { type ServiceHost, startServiceHost } from "@genesiscz/utils/rpc/service-host";
 import type { RpcCall, RpcConnection } from "@genesiscz/utils/rpc/socket-server";
+import { type CallerHello, type VerifiedCallerReads, verifiedHello } from "@genesiscz/utils/rpc/verified-caller";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { isTestProcess } from "@genesiscz/utils/test-process";
 import { z } from "zod";
@@ -37,6 +38,21 @@ import { genesisToolsServiceDir, type ServiceDoor, serviceActionDeadlineMs } fro
 interface FaceState {
     methods: string[];
     caller: "person" | "agent" | "face";
+    /** Whether an agent runs the process at the other end. Read once, when an action asks. */
+    agentBehind?: boolean;
+}
+
+/** A caller names itself, so what the system shows behind its connection counts too: see `verifiedHello`. */
+export function callerIsAgent(
+    { state, peerPid }: Pick<RpcConnection<Pick<FaceState, "caller" | "agentBehind">>, "state" | "peerPid">,
+    reads?: VerifiedCallerReads
+): boolean {
+    if (state.caller === "agent") {
+        return true;
+    }
+
+    state.agentBehind ??= verifiedHello<CallerHello>({ role: "window" }, peerPid, reads).harness !== undefined;
+    return state.agentBehind;
 }
 
 /** What a handler gets: the connection it answers, and a signal that aborts at its deadline or the caller's cancel. */
@@ -175,7 +191,7 @@ export async function startGenesisToolsService(
         ...deps,
         // A caller's first notification joins the burst queue; the service's own runs (deps) post theirs directly.
         service: { ...door, queueNotice: queueFirstNotice },
-        facts: { ...deps.facts, isAgent: () => connection.state.caller === "agent", hasTerminal: () => false },
+        facts: { ...deps.facts, isAgent: () => callerIsAgent(connection), hasTerminal: () => false },
     });
     const handlers: Record<string, RpcHandler<MethodDescriptor, ServiceCall>> = {};
     for (const [area, definition] of Object.entries(areas)) {
@@ -269,6 +285,7 @@ export async function startGenesisToolsService(
                     via: outcome.via,
                     method: outcome.method,
                     picked: outcome.picked,
+                    chosen: outcome.chosen,
                     remember: outcome.remember,
                 });
             }

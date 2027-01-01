@@ -8,7 +8,7 @@ import {
     servedBy,
     type Wish,
 } from "@genesiscz/utils/ai/media/order";
-import { spokenForm, unspoken, voiceNeed } from "./spoken";
+import { spokenForm, unspoken, voiceNeed, voiceText } from "./spoken";
 import type { Maker, StudioScene, StudioVideo } from "./types";
 
 export const UNTIL = ["voice", "pictures", "draft", "final"] as const;
@@ -48,6 +48,10 @@ export interface OrderDoor {
     refusal(order: MediaOrder): string | null;
     /** Whether the made file is still there as it was made. */
     hasFile(file: FileRef): boolean;
+    /** Why this maker cannot start: its model is not on this Mac yet. Null when nothing has to be loaded. */
+    missing(maker: Pick<Maker, "provider" | "model">): { say: string; inTerminal: string } | null;
+    /** Why this voice cannot speak here at all: it was forgotten, or it was learned on another Mac. */
+    unusable?(maker: { provider: string; name?: string }): { say: string; inTerminal: string } | null;
     /** Places the wish and drives it to its end, or to the point where a person has to say something. */
     make(wish: Wish, signal: AbortSignal): Promise<MediaOrder>;
 }
@@ -59,9 +63,18 @@ export interface Need {
     wish: Wish;
     /** The order that serves it, whatever its state. */
     order: MediaOrder | null;
+    /** The made answers to this very ask, when there is more than one to choose from. */
+    takes?: readonly MediaOrder[];
     state: NeedState;
     /** One sentence for the person when it does not simply go on. */
     why: string | null;
+    /** The same for the terminal, when it can name a command there. */
+    inTerminal?: string;
+    /**
+     * It waits for nothing but its voice: a model that is not here (one load serves every part), or a learned voice that
+     * cannot speak here. Said once under the voice, never on each sentence.
+     */
+    waitsForModel?: true;
 }
 const WORDS_PER_SECOND = 2.7;
 export const guessedSeconds = (say: string) => Math.max(1.2, say.split(/\s+/).length / WORDS_PER_SECOND);
@@ -78,6 +91,8 @@ export function needsOf(input: {
 }): Need[] {
     const { video, door, until, mayPay } = input;
     const orders = door.orders();
+    /** By the scope of the part: where there is a choice. */
+    const choices = new Map<string, MediaOrder[]>();
     const { voice, makers, cast, look, language } = video.series;
     const need = (scene: StudioScene, part: string, maker: Maker | null, ask: MediaAsk): Need => {
         const full = { ...ask, ...(maker?.size ? { size: maker.size } : {}) };
@@ -113,6 +128,12 @@ export function needsOf(input: {
         const served = servedBy(orders, plain);
         const answers = orders.filter(({ recipe }) => recipe === served.recipe);
         const there = answers.filter((order) => !isLost(order));
+        const made = there.filter(({ state, file }) => state === "ready" && file !== null);
+
+        if (made.length > 1) {
+            choices.set(plain.scope, made);
+        }
+
         // A person's choice counts as long as it is an answer to this very ask.
         const chosen = there.find((order) => order.id === scene.picked[part]);
         const usual = servedBy(there, { ...plain, ...(chosen ? { take: chosen.take } : {}) });
@@ -121,6 +142,18 @@ export function needsOf(input: {
         const take = hasLost ? Math.max(...answers.map((item) => item.take)) + 1 : usual.take;
         // The take stands in the wish, so that a bill names the part that is really made.
         const wish: Wish = { ...plain, take };
+
+        // A voice that is gone is said by its name, whatever an older try of this part wrote. A made file stays.
+        const gone =
+            ask.kind === "speech" && maker ? door.unusable?.({ provider: maker.provider, name: ask.voice }) : null;
+
+        const isMade = order?.state === "ready";
+        const isWorking = order !== null && !rests(order) && ORDER_NEEDS[order.state] === "working";
+
+        if (gone && !isMade && !isWorking) {
+            const { say: why, inTerminal } = gone;
+            return { scene: scene.id, part, wish, order, state: "asks", why, inTerminal, waitsForModel: true };
+        }
 
         if (order && !rests(order)) {
             return {
@@ -131,6 +164,14 @@ export function needsOf(input: {
                 state: ORDER_NEEDS[order.state],
                 why: order.why?.text ?? null,
             };
+        }
+
+        // No order is placed for a model that is not here: it would fail, and a failed one stays failed.
+        const absent = maker && door.missing(maker);
+
+        if (absent) {
+            const { say: why, inTerminal } = absent;
+            return { scene: scene.id, part, wish, order, state: "asks", why, inTerminal, waitsForModel: true };
         }
 
         // The limit and the yes of now count, and not the ones of the last try.
@@ -156,11 +197,15 @@ export function needsOf(input: {
               };
     };
 
-    return video.scenes.flatMap((scene) => {
-        const words = spokenForm(scene);
+    const parts = video.scenes.flatMap((scene) => {
         const own = voiceNeed(scene);
-        const made = need(scene, "voice", voice, { kind: "speech", prompt: words, voice: voice.name, language });
-        const digits = unspoken(words);
+        const made = need(scene, "voice", voice, {
+            kind: "speech",
+            prompt: voiceText(scene),
+            voice: voice.name,
+            language,
+        });
+        const digits = unspoken(spokenForm(scene));
         const sound: Need =
             own.is === "own-is-old"
                 ? {
@@ -168,6 +213,9 @@ export function needsOf(input: {
                       order: null,
                       state: "asks",
                       why: "The own recording speaks other words than the sentence has now",
+                      // The load of a model does not repair a recording.
+                      waitsForModel: undefined,
+                      inTerminal: undefined,
                   }
                 : made.state === "to-make" && digits.length > 0
                   ? {
@@ -218,6 +266,11 @@ export function needsOf(input: {
             ];
         });
         return own.is === "own" ? shots : [sound, ...shots];
+    });
+
+    return parts.map((part) => {
+        const takes = choices.get(part.wish.scope);
+        return takes ? { ...part, takes } : part;
     });
 }
 

@@ -341,7 +341,7 @@ describe("warnings", () => {
     test("a cut inside a laugh or a sentence is named, a finished one is not", () => {
         const laugh: Fact = { kind: "sound", fromSec: 28.5, toSec: 30, label: "laugh", score: 0.9 };
         expect(warningsOf([laugh]).map((item) => item.reason)).toEqual([
-            "The cut at 30.0 s ends inside a laugh. Let it finish.",
+            "The cut at 0:30.0 ends inside a laugh. Let it finish.",
         ]);
         expect(warningsOf(speech(28.8, "Hotovo. A pak jsem"))[0].reason).toContain("middle of a sentence");
         expect(warningsOf(speech(28.8, "A pak jsem odešel."))).toEqual([]);
@@ -495,7 +495,9 @@ describe("accept and drop", () => {
         onlyTheZoom();
         const [zoom] = of((await proposeForMovie(movie)).proposals, "punch-in");
         const other = { ...zoom, id: "punch-in-77", atSec: zoom.atSec + 0.1 };
-        expect(() => mayStand(other, [zoom])).toThrow(/^"[A-Z][^"]+" at [\d.]+ s and "[A-Z][^"]+" at [\d.]+ s change/u);
+        expect(() => mayStand(other, [zoom])).toThrow(
+            /^"[A-Z][^"]+" at \d+:\d\d\.\d and "[A-Z][^"]+" at \d+:\d\d\.\d change/u
+        );
     });
 
     test("drop leaves the edit alone, is remembered for the streamer and does not come back", async () => {

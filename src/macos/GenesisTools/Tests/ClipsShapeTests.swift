@@ -102,6 +102,8 @@ final class ClipsShapeTests: ClipsWindowCase {
         XCTAssertEqual(cuts[0].parts.map(\.place.minX), [0.5, 0], "the two stand as they sit in the stream")
         XCTAssertEqual(cuts[1].parts[0].place, CGRect(x: 0.7, y: 0, width: 0.3, height: 1), "his face is on the other side")
         XCTAssertEqual(ClipsWords.layout("two-halves"), "Two people")
+        XCTAssertEqual(ClipsWords.title("We played for 100 000 Kč in 20 min"), "We played for 100\u{00A0}000\u{00A0}Kč in 20 min")
+        XCTAssertEqual(ClipsWords.title("Top 10 2026 clips"), "Top 10 2026 clips")
     }
 
     func testAChangeOfASharedToolIsAStepOfTheShape() async throws {

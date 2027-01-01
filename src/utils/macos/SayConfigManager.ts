@@ -3,7 +3,24 @@ import { dirname, join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { atomicWriteFileSync, Storage } from "@genesiscz/utils/storage/storage.ts";
 
-export type SayProvider = "macos" | "xai" | "openai" | "elevenlabs";
+/** "zonos3" speaks with a voice that was learned on this Mac. */
+export type SayProvider = "macos" | "xai" | "openai" | "elevenlabs" | "zonos3" | "zyphra";
+
+/** They speak on this Mac: no key, no price. */
+export const LOCAL_PROVIDERS: ReadonlySet<SayProvider> = new Set(["macos", "zonos3"]);
+
+/** What a person can pick for any text. A voice of ZONOS3-Mini is picked by its own name. A new service is one row. */
+export const PICKED_PROVIDERS = {
+    macos: { title: "macOS", about: "on this Mac, free" },
+    xai: { title: "xAI", about: "cloud, needs an account or XAI_API_KEY" },
+    openai: { title: "OpenAI", about: "cloud, needs an account or OPENAI_API_KEY" },
+    elevenlabs: { title: "ElevenLabs", about: "cloud, needs an account or ELEVENLABS_API_KEY" },
+    zyphra: { title: "Zyphra", about: "cloud, needs an account or ZYPHRA_API_KEY" },
+} as const satisfies Record<Exclude<SayProvider, "zonos3">, { title: string; about: string }>;
+
+export type PickedProvider = keyof typeof PICKED_PROVIDERS;
+
+export const pickedProviders = (): PickedProvider[] => Object.keys(PICKED_PROVIDERS) as PickedProvider[];
 
 export interface SayAppConfig {
     name: string;
@@ -88,7 +105,7 @@ export function isSettableField(s: string): s is SettableField {
     return (SETTABLE_FIELDS as readonly string[]).includes(s);
 }
 
-function stripUndefined<T extends object>(o: T): Partial<T> {
+export function stripUndefined<T extends object>(o: T): Partial<T> {
     const out: Partial<T> = {};
 
     for (const k of Object.keys(o) as (keyof T)[]) {
@@ -357,7 +374,12 @@ export class SayConfigManager {
         await this.save(c);
     }
 
-    async patchApp(name: string, patch: Partial<Omit<SayAppConfig, "name">>): Promise<SayAppConfig> {
+    /** Sets the fields of `patch` and clears the ones in `unset`, in one write. */
+    async patchApp(
+        name: string,
+        patch: Partial<Omit<SayAppConfig, "name">>,
+        unset: readonly SettableField[] = []
+    ): Promise<SayAppConfig> {
         const c = await this.load();
         let app = c.apps.find((a) => a.name === name);
 
@@ -368,27 +390,12 @@ export class SayConfigManager {
 
         Object.assign(app, stripUndefined(patch));
 
+        for (const field of unset) {
+            app[field] = null as never;
+        }
+
         await this.save(c);
         return app;
-    }
-
-    async unsetAppFields(name: string, fields: readonly SettableField[]): Promise<void> {
-        if (fields.length === 0) {
-            return;
-        }
-
-        const c = await this.load();
-        const app = c.apps.find((a) => a.name === name);
-
-        if (!app) {
-            return;
-        }
-
-        for (const f of fields) {
-            app[f] = null as never;
-        }
-
-        await this.save(c);
     }
 
     async deleteApp(name: string): Promise<void> {

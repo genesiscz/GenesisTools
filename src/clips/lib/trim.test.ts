@@ -158,6 +158,16 @@ describe("the pieces of a clip", () => {
         expect(() => joinOps(whole(30), 12)).toThrow("no cut at this second");
     });
 
+    test("pieces in another order keep their seconds, and each one says its place", () => {
+        const two = applyOps(whole(30), splitOps(whole(30), 12));
+        expect(piecesOf(two).some((piece) => "plays" in piece)).toBe(false);
+        const turned = { ...two, clips: two.clips.toReversed() };
+        expect(piecesOf(turned).map(({ fromSec, plays }) => [fromSec, plays])).toEqual([
+            [0, 2],
+            [12, 1],
+        ]);
+    });
+
     test("an effect that plays slower or once more is no cut", () => {
         const slow = applyOps(whole(30), [{ op: "speed", from: 10, to: 12, factor: 0.5 }]);
         expect(spans(slow)).toEqual([[0, 30]]);

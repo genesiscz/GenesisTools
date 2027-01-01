@@ -1,5 +1,6 @@
 import { heldBeside } from "@genesiscz/utils/ai/media/gate";
 import { listOrders, readLimit } from "@genesiscz/utils/ai/media/store";
+import { voiceLabel } from "@genesiscz/utils/ai/voices/own-voice";
 import { z } from "zod";
 import { clipIdOf, movieOf } from "./build";
 import { checkVideo, videoNeeds } from "./check";
@@ -20,13 +21,18 @@ export const needRowSchema = z.object({
     credits: z.number().nullable(),
     orderId: z.string().nullable(),
     take: z.number().int().nullable(),
+    /** The made takes of the part, when there is more than one. studio.set chooses one in the picked field of the sentence. */
+    takes: z.array(z.object({ orderId: z.string(), take: z.number().int(), path: z.string() })).optional(),
     /** The made file and how long it is. */
     path: z.string().nullable(),
     seconds: z.number().nullable(),
+    /** It waits for nothing but a model that is not on this Mac: said once for the video, not on each sentence. */
+    waitsForModel: z.literal(true).optional(),
 });
 export type NeedRow = z.infer<typeof needRowSchema>;
 
-export const needRow = ({ scene, part, state, why, wish, order }: Need): NeedRow => ({
+export const needRow = ({ scene, part, state, why, wish, order, takes, waitsForModel }: Need): NeedRow => ({
+    ...(takes ? { takes: takes.map(({ id, take, file }) => ({ orderId: id, take, path: file?.path ?? "" })) } : {}),
     scene,
     part,
     state,
@@ -38,6 +44,7 @@ export const needRow = ({ scene, part, state, why, wish, order }: Need): NeedRow
     take: order?.take ?? null,
     path: order?.file?.path ?? null,
     seconds: order?.file?.seconds ?? null,
+    ...(waitsForModel ? { waitsForModel } : {}),
 });
 
 export const studioDetailSchema = z.object({
@@ -77,6 +84,10 @@ export const studioDetailSchema = z.object({
      */
     extras: z.object({ key: z.string(), parts: z.array(z.string()), yes: z.boolean() }).nullable(),
     needs: z.array(needRowSchema),
+    /** The name of the learned voice of the video, also when it is gone. Not there for another voice. */
+    voiceName: z.string().optional(),
+    /** Why the voice of the video cannot speak on this Mac, in one sentence. */
+    voiceProblem: z.string().optional(),
     /** The most that the open parts would cost now. */
     maxUsd: z.number(),
     limit: z.object({ usd: z.number(), heldUsd: z.number() }),
@@ -88,6 +99,13 @@ export const studioDetailSchema = z.object({
     }),
 });
 export type StudioDetail = z.infer<typeof studioDetailSchema>;
+
+function voiceOf({ series }: StudioVideo, door: OrderDoor) {
+    const { provider, name } = series.voice;
+    const label = voiceLabel(provider, name);
+    const problem = door.unusable?.(series.voice)?.say;
+    return { ...(label === name ? {} : { voiceName: label }), ...(problem ? { voiceProblem: problem } : {}) };
+}
 
 /** Everything that a window or an agent needs to know about a video. It is worked out each time and never saved. */
 export async function studioDetail(video: StudioVideo, door: OrderDoor, until: Until = "draft"): Promise<StudioDetail> {
@@ -101,6 +119,7 @@ export async function studioDetail(video: StudioVideo, door: OrderDoor, until: U
         check: checkVideo(video, needs),
         extras: extras && { ...extras, yes: isAccepted(video, extras) },
         needs: needs.map(needRow),
+        ...voiceOf(video, door),
         maxUsd: billOf(needs).maxUsd,
         limit: { usd: limit.usd, heldUsd: heldBeside(listOrders(), limit) },
         post: {

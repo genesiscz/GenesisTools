@@ -1,6 +1,7 @@
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { shapeOf } from "../clip-shape";
+import { clockAt } from "../clock-text";
 import { defineFact, itHappened, type Moment, type Scene } from "../conditions";
 import { type SignalId, signalSource } from "../conditions/signal-adapters";
 import { type FactsFile, factsOf } from "../facts";
@@ -245,7 +246,7 @@ export class GoodPart extends ClipEffect<typeof PARAMS> {
     readonly params = PARAMS;
     readonly when = quietSides;
 
-    build(moment: Moment, own: ValuesOf<typeof PARAMS>, scene: Scene): Built | Refused {
+    build(_moment: Moment, own: ValuesOf<typeof PARAMS>, scene: Scene): Built | Refused {
         const { mode } = scene.context.look;
         const lead = own.lead ?? inMode(GOOD_PART.lead, mode);
         const tail = own.tail ?? inMode(GOOD_PART.tail, mode);
@@ -267,7 +268,7 @@ export class GoodPart extends ClipEffect<typeof PARAMS> {
         const taken = whole.toSec - whole.fromSec - (part.toSec - part.fromSec - gone);
         return {
             ops,
-            does: `Keep ${part.fromSec.toFixed(1)} to ${part.toSec.toFixed(1)} s${part.holes.map((hole) => `, without ${hole.fromSec.toFixed(1)} to ${hole.toSec.toFixed(1)} s`).join("")}`,
+            does: `Keep ${clockAt(part.fromSec)} to ${clockAt(part.toSec)}${part.holes.map((hole) => `, without ${clockAt(hole.fromSec)} to ${clockAt(hole.toSec)}`).join("")}`,
             // What the clip has then depends on every other cut, so only what this one takes is always true.
             note: `It takes ${taken.toFixed(1)} s out.`,
             fromSec: part.fromSec,

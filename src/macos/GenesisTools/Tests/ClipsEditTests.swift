@@ -110,14 +110,15 @@ final class ClipsEditTests: ClipsWindowCase {
         XCTAssertNil(model.undoTitle)
     }
 
+    private func setScanned(_ isDone: Bool, in backend: FixtureBackend) throws {
+        var clip = try XCTUnwrap(backend.entry("clips", "the-bridge") as? [String: Any])
+        clip["facts"] = (clip["facts"] as? [String: Any] ?? [:]).merging(["scanned": isDone]) { _, new in new }
+        backend.put(whole: clip, clip: "the-bridge")
+    }
+
     func testAChangeOnAClipThatNobodyScannedStartsTheScanAndGoesInAfterIt() async throws {
         let backend = try fixture()
-        func scanned(_ isIt: Bool) throws {
-            var clip = try XCTUnwrap(backend.entry("clips", "the-bridge") as? [String: Any])
-            clip["facts"] = (clip["facts"] as? [String: Any] ?? [:]).merging(["scanned": isIt]) { _, new in new }
-            backend.put(whole: clip, clip: "the-bridge")
-        }
-        try scanned(false)
+        try setScanned(false, in: backend)
         let model = try await openClip(backend)
         model.set(.zooms, to: "none")
         await model.changing?.value
@@ -126,10 +127,25 @@ final class ClipsEditTests: ClipsWindowCase {
         XCTAssertEqual(model.look?.zooms.value, "few")
         let scan = try XCTUnwrap(model.jobs.first { $0.kind == "clip.scan" })
         XCTAssertTrue(scan.isOpen)
-        try scanned(true)
+        try setScanned(true, in: backend)
         backend.onSignal?(.job(ClipsJob(id: scan.id, kind: scan.kind, label: scan.label, progress: 1, state: .done, message: nil, target: scan.target, result: nil)))
         XCTAssertEqual(model.undoTitle, "Undo Zooms: None", "the service has put it in, so it can be taken back")
         XCTAssertNil(model.notice)
+        try await until("the effects are looked for") { backend.calls.contains("clip.propose") }
+    }
+
+    /// The layout that a clip starts with was the one key of three that did nothing before a scan.
+    func testALayoutThatTheClipHasAlreadyIsLookedForBeforeAScan() async throws {
+        let backend = try fixture()
+        try setScanned(false, in: backend)
+        let model = try await openClip(backend), now = try XCTUnwrap(model.look?.layout.value)
+        model.set(.layout, to: now)
+        await model.changing?.value
+        let scan = try XCTUnwrap(model.jobs.first { $0.kind == "clip.scan" && $0.isOpen })
+        // The layout cannot stand there, and the face is known now: the clip goes on to its effects.
+        try setScanned(true, in: backend)
+        backend.onSignal?(.job(ClipsJob(id: scan.id, kind: scan.kind, label: scan.label, progress: 1, state: .failed, message: "The camera fills the picture here, so there is no game to show.", target: scan.target, result: nil)))
+        XCTAssertNil(model.undoTitle, "nothing went in")
         try await until("the effects are looked for") { backend.calls.contains("clip.propose") }
     }
 

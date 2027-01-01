@@ -56,7 +56,7 @@ package enum FaceLaunch {
     }
 
     /// A build run outside its bundle (`.build/debug/GenesisTools`) cannot be started by Launch Services.
-    private static var inBundle: Bool {
+    static var inBundle: Bool {
         Bundle.main.bundlePath.hasSuffix(".app")
     }
 

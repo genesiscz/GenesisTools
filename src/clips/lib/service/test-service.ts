@@ -43,6 +43,7 @@ export const quietClock = {
     },
     arm: async () => undefined,
     disarm: async () => undefined,
+    views: async () => undefined,
 };
 /** Night on a Mac with room and power. Only "Stop all" is read from the settings. */
 export const quietMac = {

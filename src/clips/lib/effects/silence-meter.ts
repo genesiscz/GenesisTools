@@ -1,4 +1,5 @@
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { all, type Moment, rule, type Scene, signal } from "../conditions";
 import { factsOf } from "../facts";
 import { defineParams, type ValuesOf } from "../params";
@@ -91,7 +92,7 @@ export class SilenceMeter extends ClipEffect<typeof PARAMS> {
 
         return {
             ops: written.ops,
-            does: `Count the silence from ${start.toFixed(1)} s`,
+            does: `Count the silence from ${clockAt(start)}`,
             note: factsOf(facts, "word").some((word) => word.estimated)
                 ? "The word times are estimated, so check them with the voice."
                 : undefined,

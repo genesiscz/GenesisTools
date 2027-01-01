@@ -1,13 +1,13 @@
 import { CLIP_PROVIDERS } from "@app/video/clips/providers";
-import { formatDuration } from "@genesiscz/utils/format";
 import { type CandidatesFile, readCandidates } from "../candidates";
 import { viewersOf } from "../clip-context";
 import { findCandidates } from "../find";
 import { readVodLoudness } from "../loudness";
 import { clipsDir } from "../paths";
+import { plainLength } from "../plain-length";
 import { readRecording } from "../recording";
 import { vodSourceOf } from "../sites";
-import { type TitleDoor, withoutViewers } from "../titles";
+import { type FirstRequest, type TitleDoor, withoutViewers } from "../titles";
 import { planOf, type Reading, readRecordingWords, savedReading } from "./reader";
 import { type NoTrack, type RecordingTrack, savedTrack, trackOf } from "./recording-track";
 
@@ -69,7 +69,7 @@ const thousands = (count: number) => `${Math.max(1, Math.round(count / 1000))} t
 export function planReading(vodId: string, track: RecordingTrack): ReadingPlan {
     const { durationSec } = fileOf(vodId).vod;
     const plan = planOf({ lines: track.lines, language: track.language, fromSec: 0, toSec: durationSec });
-    const length = formatDuration(durationSec, "s", "hms");
+    const length = plainLength(durationSec);
     return {
         ...plan,
         isDone: Boolean(savedReading(vodId)?.moments),
@@ -80,7 +80,7 @@ export function planReading(vodId: string, track: RecordingTrack): ReadingPlan {
 export interface ReadMomentsInput {
     vodId: string;
     track: RecordingTrack;
-    door(): Promise<TitleDoor>;
+    door(first: FirstRequest): Promise<TitleDoor>;
     onProgress?(share: number, say: string): void;
     signal?: AbortSignal;
 }

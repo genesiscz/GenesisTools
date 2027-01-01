@@ -97,8 +97,10 @@ struct ClipsParam: Decodable, Equatable, Identifiable {
     let part: Part?
     /// Another control that has to be changed first; without it this one does nothing.
     let after: String?
+    /// The versions of the idea that use it; nil is all of them.
+    let versions: [String]?
 
-    private enum Keys: String, CodingKey { case id, label, help, kind, main, `default`, maxChars, min, max, step, unit, options, of, part, after }
+    private enum Keys: String, CodingKey { case id, label, help, kind, main, `default`, maxChars, min, max, step, unit, options, of, part, after, versions }
 
     /// A newer service can know a kind or a part that this window does not draw; the clip opens all the same.
     init(from decoder: Decoder) throws {
@@ -121,6 +123,7 @@ struct ClipsParam: Decodable, Equatable, Identifiable {
         of = try word(.of)
         part = try word(.part)
         after = try fields.decodeIfPresent(String.self, forKey: .after)
+        versions = try fields.decodeIfPresent([String].self, forKey: .versions)
     }
 
     var isMain: Bool { main == true }

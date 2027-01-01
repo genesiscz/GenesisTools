@@ -13,6 +13,7 @@ import { plainError } from "./plain-error";
 import type { WhoChoice, WhoJob, WhoRow } from "./service/areas/settings/protocol";
 import { SCIENCE } from "./studio/science";
 import { type Maker, makerSchema } from "./studio/types";
+import { missingModel } from "./studio/voice-model";
 import { savedTitleAccount, saveTitleAccount, TITLE_MODEL, TITLE_PROVIDER, titleAccount } from "./titles-door";
 
 /** Who makes the parts of a new video when its series names nobody: `clips/who.json`. A person chose each of them. */
@@ -82,13 +83,15 @@ function optionsFor(job: MakerJob, accounts: readonly AccountEntry[]): Option[] 
 
             // The licence word for word stands beside the video that uses the voice; here one plain sentence is enough.
             const mayNot = plugin.kind === "local" ? "Apple does not let you publish this voice." : voice?.why;
+            const absent = missingModel(offer);
             const note = [
+                absent?.say,
                 voice && !voice.publish ? mayNot : null,
                 endsAt ? `The service ends this model on ${endsAt}.` : null,
             ].filter(Boolean);
             const as = (accountId: string, account: string | null, costs: WhoChoice["costs"]): Option => {
                 const maker = { accountId, provider, model, ...(sizeOf(offer) ? { size: sizeOf(offer) } : {}) };
-                const price = priceOf(offer, costs);
+                const price = `${priceOf(offer, costs)}${absent ? `, ${absent.size} to load` : ""}`;
                 return {
                     maker,
                     choice: { id: idOf(maker), title, account, costs, price, note: note.join(" ") || null },
@@ -135,6 +138,18 @@ function makerRow(job: MakerJob, accounts: readonly AccountEntry[]): WhoRow {
                   ? null
                   : "Nobody is chosen.";
     return { job, now, why, choices: options.map(({ choice }) => choice), mayBeNobody: job !== "voice" };
+}
+
+/** The maker behind a choice of the list, such as "account/provider/model". A choice that is gone is refused. */
+export async function makerOfChoice(job: "pictures" | "motion", id: string): Promise<Maker> {
+    const store = await AiConfigStore.readOnly();
+    const option = optionsFor(job, store.accounts({ enabled: true })).find((item) => item.choice.id === id);
+
+    if (!option) {
+        throw new Error("This service is not there any more. Choose another one.");
+    }
+
+    return option.maker;
 }
 
 /** Titles and hooks: only a Claude subscription, and only this model (the owner's decision 4). */
@@ -209,6 +224,11 @@ export async function chooseWho(job: WhoJob, id: string | null, { confirmed }: {
     if (choice && choice.costs !== "free" && !confirmed) {
         const what = choice.costs === "plan" ? "uses up your plan" : `costs ${choice.price}`;
         throw new PriceNotSeen(`"${choice.title}" ${what}. Say yes to it first.`);
+    }
+
+    // A series names its own voice, so nothing is saved here and a choice that looks taken would be a lie.
+    if (job === "voice" && id !== idOf(SCIENCE.voice)) {
+        throw new Error("A video takes its voice from its series, so this list only shows which voices there are.");
     }
 
     if (job === "titles" && choice) {

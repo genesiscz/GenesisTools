@@ -242,7 +242,12 @@ async function runInWorkingDir({
 }: RunInWorkingDirOptions): Promise<RunResult> {
     const proc = Bun.spawn(argv, {
         cwd,
-        env: { ...inherited, PATH: taskPath(inherited.PATH) },
+        env: {
+            ...inherited,
+            PATH: taskPath(inherited.PATH),
+            GENESIS_TOOLS_TASK: task.name,
+            GENESIS_TOOLS_TASK_EVERY: task.every,
+        },
         stdout: "pipe",
         stderr: "pipe",
         stdin: "ignore",

@@ -415,7 +415,8 @@ describe("Stop all", () => {
         await until("the renderer", () => calls().some((line) => line.startsWith("renderer")));
         await stopAll();
         await until("the renderer is ended", () => !descendantPids(child.pid).some(lives), 10_000);
-        expect(readdirSync(join(clipDir("v-1"), "exports"))).toEqual([]);
+        // The service removes it after it heard of the end, which is a moment later.
+        await until("the half movie is gone", () => readdirSync(join(clipDir("v-1"), "exports")).length === 0);
         writeFileSync(clipsDir("finish"), "");
         await goOn();
         await until("the export", () => !jobsNow().some(isOpen));
@@ -555,7 +556,13 @@ describe("the parts of a video", () => {
     async function studio(change: Partial<OrderDoor> = {}) {
         const { queue } = queueWith();
         const door = { ...fakeDoor(join(folder, "made")), ...change };
-        const deps = { openDoor: async () => door, loadPage: () => Promise.reject(new Error("no page")) };
+        const loadPage = () => Promise.reject(new Error("no page"));
+        const deps = {
+            openDoor: async () => door,
+            loadPage,
+            download: () => undefined,
+            search: async () => ({ pictures: [], leftOut: 0, failed: [] }),
+        };
         const handlers = studioHandlers({ jobs: queue, changed: () => undefined, deps });
         return { queue, door, handlers };
     }
@@ -723,6 +730,9 @@ test("a job that another program adds starts without a call, and each file tells
     expect(changeOfPath("clips/v-1/movie.mp4.levels.json")).toBeUndefined();
     expect(changeOfPath("vods/kick-1/near/1-2.json")).toBeUndefined();
     expect(changeOfPath("clips/v-1/posts/x.json")).toEqual({ what: "post", id: "v-1" });
+    expect(changeOfPath("studio/clouds/video.json")).toEqual({ what: "studio", id: "clouds" });
+    expect(changeOfPath("studio/clouds/parts/a.json")).toBeUndefined();
+    expect(changeOfPath("series/science/series.json")).toEqual({ what: "studio", id: null });
 }, 40_000);
 
 test("old clips get the hill of their sound behind the first list, once, and a clip that cannot be heard stops nobody", async () => {

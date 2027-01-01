@@ -1,5 +1,6 @@
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import { type FactOf, factsOf } from "../facts";
 import { clamp } from "../layout";
@@ -188,7 +189,7 @@ export class EmoteRain extends ClipEffect<typeof PARAMS> {
         });
         return {
             ops,
-            does: `${art.name} rains at ${from.toFixed(1)} s`,
+            does: `${art.name} rains at ${clockAt(from)}`,
             fromSec: from,
             toSec: Math.min(facts.durationSec, from + own.stay),
             values: { drops, emote: art.name },

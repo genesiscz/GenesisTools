@@ -138,7 +138,7 @@ extension TimelinePainter {
     }
 
     private func drawSign(_ bar: TimelineContent.Bar, at middle: CGPoint, isInk: Bool, _ context: CGContext) {
-        guard let image = MainActor.assumeIsolated({ TimelineSkin.sign(bar.tint.symbol, isInk: isInk) }) else { return }
+        guard let image = MainActor.assumeIsolated({ TimelineSkin.sign(bar.own ?? bar.tint.symbol, isInk: isInk) }) else { return }
         image.draw(in: CGRect(x: middle.x - image.size.width / 2, y: middle.y - image.size.height / 2, width: image.size.width, height: image.size.height),
                    from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }

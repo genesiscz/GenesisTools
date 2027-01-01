@@ -325,6 +325,31 @@ describe("start and end", () => {
         expect(texts([proposal])).toEqual(["PŘED\no 2 h 14 min dřív", "PO"]);
         expect(EFFECTS.some((effect) => effect.id === "before-after")).toBe(true);
     });
+
+    test("the words of before and after keep off a hook that stands at the line between the halves", () => {
+        const before = {
+            version: 1 as const,
+            earlierMovie: "/movies/first.mp4",
+            earlierFromSec: 2,
+            fromSec: 0,
+            seconds: 6,
+            apartSec: null,
+            source: { width: 1920, height: 1080 },
+        };
+        const hook = { effect: "hook", box: { x: 0.15, y: 0.38, width: 0.7, height: 0.09 }, fromSec: 0, toSec: 5 };
+        const effect = new BeforeAfter(() => ({ before, face: { box: HEAD, isWindow: false } }));
+        const placesOf = (standing: Array<typeof hook>) =>
+            effect
+                .propose(factsWith([]), contextWith({ standing }))[0]
+                .ops.flatMap((op) => (op.op === "text" && op.y !== undefined ? [op.y] : []));
+
+        const [first, second] = placesOf([]);
+        const [moved, same] = placesOf([hook]);
+
+        expect(first).toBeCloseTo(0.435, 2);
+        expect(moved).toBeLessThan(hook.box.y);
+        expect(same).toBe(second);
+    });
 });
 
 describe("places and times that have to be the right ones", () => {

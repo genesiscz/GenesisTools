@@ -67,6 +67,8 @@ interface FaceRecord {
 
 /** Flags that make a face a one-shot scripted run: it ends on its own and must never come back. */
 const SCRIPTED_FLAGS = new Set(["--snapshot", "--bench", "--headless"]);
+/** With these the recorder draws without a window. For other faces `--sheet` opens one. */
+const RECORDER_DRAWS = new Set(["--still", "--sheet", "--export", "--looks"]);
 
 export function facesRecordDir(): string {
     return join(genesisAppDir(), "faces");
@@ -82,7 +84,8 @@ export function windowFaceKind(argv: string[]): WindowFaceKind | null {
         return null;
     }
 
-    return faceOfFirstArgument(argv[0] ?? "")?.reopen ?? null;
+    const kind = faceOfFirstArgument(argv[0] ?? "")?.reopen ?? null;
+    return kind === "recorder" && argv.some((arg) => RECORDER_DRAWS.has(arg)) ? null : kind;
 }
 
 /**

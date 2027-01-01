@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { requireRecorderPart, runFaceProcess } from "@app/recorder/lib/library";
+import { startedHere } from "@genesiscz/utils/ai/consent/started-here";
 import { execTool } from "@genesiscz/utils/cli/tools";
 import { logger } from "@genesiscz/utils/logger";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
@@ -18,7 +19,7 @@ import { transcriptPathFor } from "../paths";
 import { isRendered, type PreviewSpan, planPreview, renderPreview } from "../preview";
 import type { ProposalsFile } from "../proposals";
 import { scanMovie } from "../scan";
-import { makeTitles, type TitlesFile } from "../titles";
+import { type FirstRequest, makeTitles, sendsOf, type TitlesFile } from "../titles";
 import { openTitleDoor } from "../titles-door";
 import { followMove } from "../trim";
 import { levelsOf } from "../trim-levels";
@@ -138,12 +139,14 @@ export const LIVE_PREPARE: PrepareDeps = {
     },
     async titles(clip, signal) {
         const { movie, durationSec } = clip;
-        const door = () =>
+        const door = (first: FirstRequest) =>
             openTitleDoor({
                 use: "titles",
-                about: `It writes three hooks and a title for "${clip.title}".`,
+                purpose: `Titles for the clip "${clip.title}".`,
+                sends: sendsOf(first),
                 counted: null,
-                asker: "background",
+                startedBy: startedHere(),
+                wait: false,
                 signal,
             });
         return (await makeTitles({ movie, clip, durationSec, door, signal })).file;

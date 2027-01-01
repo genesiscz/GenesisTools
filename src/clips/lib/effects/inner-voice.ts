@@ -1,5 +1,6 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { type Condition, defineFact, type FactCondition, type Moment, type Scene } from "../conditions";
 import { type Notes, readNotes } from "../notes";
 import type { ValuesOf } from "../params";
@@ -83,7 +84,7 @@ export class InnerVoice extends ClipEffect<typeof TEXT> {
             ? written
             : {
                   ops: [written.op],
-                  does: `Write a made-up thought at ${during.fromSec.toFixed(1)} s, marked as the inner voice`,
+                  does: `Write a made-up thought at ${clockAt(during.fromSec)}, marked as the inner voice`,
                   ...during,
                   values: { ...written.values, text: thought, when: during },
               };

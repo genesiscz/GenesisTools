@@ -1,5 +1,6 @@
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { type Built, ClipEffect } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import type { LayoutSpan } from "../layout";
 import { listed } from "../moments";
@@ -68,7 +69,7 @@ export const wideParts = defineFact<Laid[]>({
 /** The layers of the laid stretches, and the sentence that says what was done. */
 export function laidParts(spans: readonly Laid[], context: Scene["context"], picture: string): Built {
     const named = [...Map.groupBy(spans, ({ layout }) => layout)].map(([layout, own]: [LayoutId, Laid[]]) => {
-        const times = own.map(({ fromSec, toSec }) => `${fromSec.toFixed(1)} to ${toSec.toFixed(1)} s`);
+        const times = own.map(({ fromSec, toSec }) => `${clockAt(fromSec)} to ${clockAt(toSec)}`);
         return `"${layoutRow(layout).title}" (${listed(times)})`;
     });
     return {

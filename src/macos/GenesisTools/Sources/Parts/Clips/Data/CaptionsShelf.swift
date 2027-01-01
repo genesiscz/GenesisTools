@@ -21,6 +21,7 @@ final class CaptionsShelf: StyleShelf {
     init(model: ClipsWindowModel) { (self.model, library) = (model, model.library(.caption)) }
 
     var styles: [LookStyle]? { library.styles }
+    var fontDoor: LookFontDoor? { LookFontDoor(library) { ($0 as? ClipsFailure)?.sentence ?? $0.localizedDescription } }
     func picture(of style: LookStyle) -> CGImage? { library.picture(of: style) }
     func seen(_ styles: [LookStyle]) { library.seen(styles, word: model.strongWord) }
 

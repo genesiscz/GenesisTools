@@ -12,6 +12,23 @@ extension StudioModel {
         case "fixed": if let row, let first = row.fixes.first { fix(row.id, first) }
         case "bill": readBill()
         case "make": make()
+        case "rewrite": askWrite()
+        case "kind": editKind(new: true)
+        case "takes": if let chosen { showTakes(chosen) }
+        case "order": if let chosen { orderPicture(chosen) }
+        case "priced":
+            if let chosen { orderPicture(chosen) }
+            if case .make(let order) = sheet {
+                order.words = "A thick cloud over a hot planet, seen from above"
+                Task {
+                    while order.picture == nil, order.servicesFailure == nil { try? await Task.sleep(for: .milliseconds(100)) }
+                    askPrice(of: order)
+                }
+            }
+        case "find": if let chosen { findPicture(chosen) }
+        case "found": if let chosen { findPicture(chosen); if case .find(let finder) = sheet { finder.words = "venus"; finder.search() } }
+        case "own": if let chosen { findPicture(chosen); if case .find(let finder) = sheet { finder.place = .own } }
+        case "writing": if let studio { writing = Writing(kind: .write, jobId: "job-write", words: "Reading en.wikipedia.org", before: studio.video.scenes) }
         default: break
         }
     }
@@ -43,23 +60,54 @@ extension StudioModel {
     }
 
     func edit(_ id: String?) {
-        guard can(ClipsAPI.StudioSet.name) else { return tell("Changing a sentence needs the next update of GenesisTools.", true) }
+        guard can(ClipsAPI.StudioSet.name) else { return tell(.init(.newerService("Changing a sentence"))) }
+        readCues()
         guard let id else {
             HubMainBusy.measure("clips.studio.newSentence")
             return draft = Draft(scene: nil, say: "")
         }
         guard let scene = studio?.video.scenes.first(where: { $0.id == id }) else { return }
         choose(id)
+        if let cued = Self.cued(scene, language) { return draft = Draft(scene: id, say: cued) }
         draft = Draft(scene: id, say: scene.say, spoken: scene.sayAs ?? StudioNumbers.spoken(scene.say, language), isSpokenOwn: scene.sayAs != nil)
+    }
+
+    /// The sentence with its cues, when the voice reads the same words as the captions show. It is typed in one field then, and
+    /// the service keeps the cues out of the captions. Only digits need a second field.
+    private static func cued(_ scene: StudioScene, _ language: String) -> String? {
+        guard let own = scene.sayAs, own != scene.say, StudioNumbers.spoken(scene.say, language) == nil, SpeechCue.plain(own) == SpeechCue.plain(scene.say) else { return nil }
+        return own
+    }
+
+    func readCues() {
+        guard let voice = studio?.video.series.voice, voice != cuesVoice else { return }
+        (voiceCues, cuesVoice, cuesFailure) = ([], voice, nil)
+        Task {
+            do {
+                let cues = try await voices.cues(voice)
+                if cuesVoice == voice { voiceCues = cues }
+            } catch {
+                // It can be asked for again, with the key beside the reason or with the next sentence.
+                if cuesVoice == voice { (cuesVoice, cuesFailure) = (nil, ClipsService.failure(error, of: "voices.cues")) }
+                HubPerf.log("clips.studio.cues: \(error.localizedDescription)")
+            }
+        }
     }
 
     func type(_ say: String) {
         guard var now = draft, now.say != say else { return }
         now.say = say
-        let idea = StudioNumbers.spoken(say, language)
+        let idea = StudioNumbers.spoken(say, language, opening: Self.ownOpening(draft)), isRead = StudioNumbers.spoken(say, language) == nil
         // Older spoken words under a new sentence would let the voice say something else than the captions.
-        if idea == nil || !now.isSpokenOwn || now.scene.flatMap({ id in studio?.video.scenes.first { $0.id == id } })?.sayAs == now.spoken { (now.spoken, now.isSpokenOwn) = (idea, false) }
+        if isRead || !now.isSpokenOwn || now.scene.flatMap({ id in studio?.video.scenes.first { $0.id == id } })?.sayAs == now.spoken { (now.spoken, now.isSpokenOwn) = (idea, false) }
         draft = now
+    }
+
+    /// The cues before the words of the voice that do not stand in the caption too. Those of the caption come with its words.
+    private static func ownOpening(_ draft: Draft?) -> String {
+        let all = SpeechCue.opening(of: draft?.spoken ?? ""), typed = SpeechCue.opening(of: draft?.say ?? "")
+        if all.hasSuffix(typed) { return String(all.dropLast(typed.count)) }
+        return all.hasPrefix(typed) ? String(all.dropFirst(typed.count)) : all
     }
 
     func type(spoken: String) {
@@ -76,9 +124,9 @@ extension StudioModel {
             let language = language
             change("Change a Sentence") { scenes in
                 scenes.map { scene in
-                    guard scene.id == id, scene.say != say || scene.sayAs != spoken else { return scene }
+                    guard scene.id == id, scene.say != say || scene.sayAs != spoken, spoken != nil || Self.cued(scene, language) != say else { return scene }
                     return scene.says(say, as: spoken).claiming(scene.claimFields.map { claim in
-                        claim.setting("part", .text(StudioNumbers.follow(claim["part"]?.string ?? "", from: scene.say, to: say, language)))
+                        claim.setting("part", .text(StudioNumbers.follow(claim["part"]?.string ?? "", from: scene.say, to: SpeechCue.plain(say), language)))
                     })
                 }
             }
@@ -157,20 +205,22 @@ extension StudioModel {
 
     /// The chosen sentence as its voice spoke it for the movie.
     private var spokenFile: String? { studio?.needs.first { $0.scene == chosen && $0.part == "voice" && $0.isThere }?.path }
-    var canListen: Bool { studio?.video.series.voice.isOfThisMac == true || spokenFile != nil }
+    var canListen: Bool { studio?.video.scenes.isEmpty == false && (studio?.video.series.voice.isOfThisMac == true || spokenFile != nil) }
 
     func listen() {
         HubMainBusy.measure("clips.studio.listen")
         guard let studio else { return }
         player.pause()
-        if !studio.video.series.voice.isOfThisMac, let spokenFile { return voices.play(spokenFile) }
         let scene = studio.video.scenes.first { $0.id == chosen } ?? studio.video.scenes.first
-        voices.speak(scene.map { $0.sayAs ?? $0.say } ?? studio.video.question, studio.video.series.voice)
+        let words = scene.map { $0.sayAs ?? $0.say } ?? studio.video.question, plain = SpeechCue.plain(words)
+        // A voice of this Mac that speaks at once does not follow the cues; the one that was made for the movie does.
+        if !studio.video.series.voice.isOfThisMac || plain != words, let spokenFile { return voices.play(spokenFile) }
+        voices.speak(plain, studio.video.series.voice)
     }
 
     private func call<M: ClipsMethod>(_ method: M.Type, _ params: @escaping (String) -> M.Params) where M.Result == ClipsStudio {
         guard let id = openId else { return }
-        guard can(M.name) else { return tell("This needs the next update of GenesisTools.", true) }
+        guard can(M.name) else { return tell(.init(.newerService("This"))) }
         Task {
             // The words that are on screen are the ones that the answer is about.
             await settled()

@@ -138,6 +138,18 @@ const PARTS = [
         afterPartsList: true,
         summary: `the Clips window, and the sensors of ${toolCommand("clips")}: webcam box, heads, text, sounds and beats of a clip (staging)`,
     },
+    {
+        id: "voices",
+        // `--speak-file` writes one sentence of a macOS voice with the times of its words, and ends.
+        faces: [
+            { flag: "--voices", window: true, reopen: "voices", quit: { name: "Voices", order: 75 } },
+            { flag: "--speak-file", window: false },
+        ],
+        bundleSteps: [],
+        staging: true,
+        afterPartsList: true,
+        summary: `the Voices window: learn your own voice for ${toolCommand("say")} and the clips (staging)`,
+    },
 ] as const satisfies readonly AppPart[];
 
 /**

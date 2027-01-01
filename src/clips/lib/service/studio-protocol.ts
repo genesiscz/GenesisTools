@@ -3,7 +3,9 @@ import { z } from "zod";
 import { UNTIL } from "../studio/needs";
 import { needRowSchema, studioDetailSchema } from "../studio/overview";
 import { scriptChangeSchema } from "../studio/script";
+import { searchAnswerSchema } from "../studio/search";
 import { foundSchema, LICENCES, seriesSchema } from "../studio/types";
+import { studioVoiceSchema } from "../studio/voices";
 
 /** Videos that are made from a script. Every change of one answers it as `studio.get` does. */
 
@@ -34,6 +36,31 @@ export const studioMethods = [
         }),
         doc: "Every video of the Studio, the kinds of videos (series), and the drawings that a shot can name with their values.",
         effect: "read",
+    }),
+    defineMethod({
+        name: "studio.series",
+        params: z
+            .object({
+                id: id.optional(),
+                from: id.optional(),
+                title: z.string().min(1).optional(),
+                language: id.optional(),
+                voice: id.optional(),
+                look: z
+                    .object({
+                        words: z.string().optional(),
+                        colors: z.array(z.string()).min(2).max(5).optional(),
+                        captions: z.string().nullable().optional(),
+                    })
+                    .strict()
+                    .optional(),
+                licences: z.array(z.string()).min(1).optional(),
+                madePictures: z.enum(["allowed", "never"]).optional(),
+            })
+            .strict(),
+        result: seriesSchema,
+        doc: "Makes a kind of video from another one (from and title), or changes one (id): title, language, voice, look, the allowed licences and whether pictures may be made. No video changes: each holds its own copy.",
+        effect: "reversible",
     }),
     defineMethod({
         name: "studio.new",
@@ -85,6 +112,15 @@ export const studioMethods = [
         result: studioDetailSchema,
         doc: "A row of the fact sheet: what is true, and the passage that says it, word for word. A quote that the source does not hold is refused with the nearest passage.",
         effect: "reversible",
+    }),
+    defineMethod({
+        name: "studio.search",
+        params: z
+            .object({ videoId: id, words: z.string().min(1), kind: z.literal("picture").default("picture") })
+            .strict(),
+        result: searchAnswerSchema,
+        doc: "Searches free archives (Openverse, NASA) for a picture. It answers only pictures under a licence that the series takes and says how many were left out, and which archive did not answer. Take one with studio.find.",
+        effect: "read",
     }),
     defineMethod({
         name: "studio.find",
@@ -173,10 +209,31 @@ export const studioMethods = [
     defineMethod({
         name: "studio.yes",
         params: z
-            .object({ videoId: id, until: until.optional(), fingerprint: z.string(), confirmed: z.literal(true) })
+            .object({
+                videoId: id,
+                until: until.optional(),
+                /** The same sentences as in the studio.make that answered the bill. */
+                only: z.array(id).optional(),
+                fingerprint: z.string(),
+                confirmed: z.literal(true),
+            })
             .strict(),
         result: z.object({ jobs: z.array(z.string()) }),
         doc: "The yes of a person to exactly the bill that he saw, and then its parts are made. It never raises the spending limit. An agent must never send it.",
+        effect: "destructive",
+    }),
+    defineMethod({
+        name: "studio.voices",
+        params: z.object({ language: id }).strict(),
+        result: z.object({ voices: z.array(studioVoiceSchema) }),
+        doc: "The free voices of this Mac that speak this language, with what a post says about each and the model that is still missing. The voices of the system are not in the list.",
+        effect: "read",
+    }),
+    defineMethod({
+        name: "studio.loadVoice",
+        params: z.object({ provider: id, model: id, confirmed: z.literal(true) }).strict(),
+        result: job,
+        doc: "Loads the model of a voice to this Mac, after a person saw how large it is and said yes. An agent must never send it.",
         effect: "destructive",
     }),
     defineMethod({

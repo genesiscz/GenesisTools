@@ -1,5 +1,6 @@
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import {
     all,
     any,
@@ -294,7 +295,7 @@ export class InstantReplay extends ClipEffect<typeof PARAMS> {
                 ...(own.sign ? [{ op: "autoSpeed", badge: true } as const] : []),
                 ...(face ? [face] : []),
             ],
-            does: `Show ${fromSec.toFixed(1)} to ${toSec.toFixed(1)} s ${often} at ${own.speed} times the speed${face ? ", then his face close" : ""}`,
+            does: `Show ${clockAt(fromSec)} to ${clockAt(toSec)} ${often} at ${own.speed} times the speed${face ? ", then his face close" : ""}`,
             fromSec: back,
             toSec: back + (own.times * (toSec - fromSec)) / own.speed,
             values: { when: range, stop },

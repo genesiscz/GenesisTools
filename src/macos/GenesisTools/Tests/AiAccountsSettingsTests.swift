@@ -127,6 +127,9 @@ final class AiAccountsSettingsTests: XCTestCase {
         let clock = UsageFormat.clock(UsageTime.date(until), now: now)
         XCTAssertEqual(AiAccountsStore.stateText(use("yes", until: until, howLong: "1h"), now: now), "Until \(clock)")
         XCTAssertEqual(AiAccountsStore.stateText(use("yes", howLong: "once"), now: now), "Just this once")
+        let month = now.addingTimeInterval(30 * 86_400)
+        XCTAssertEqual(AiAccountsStore.stateText(use("yes", until: UsageTime.iso(month), howLong: "30d"), now: now),
+                       "Until \(UsageFormat.day(month))")
         XCTAssertEqual(AiAccountsStore.stateText(use("over"), now: now), "Over")
         XCTAssertEqual(AiAccountsStore.stateText(use("open"), now: now), "Asked, waiting for you")
         XCTAssertEqual(AiAccountsStore.stateText(use("no", until: until), now: now), "Not now, until \(clock)")

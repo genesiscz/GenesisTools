@@ -254,6 +254,22 @@ describe("redactArgv", () => {
     });
 });
 
+describe("a command whose words are private", () => {
+    it("keeps no path of a recording, also where a message says it again", () => {
+        const args = ["studio", "voice", "learn", "/Users/alice/talk.wav", "--way", "fingerprint"];
+        expect(redactArgv(args)).toEqual(["studio", "voice", "learn", "[redacted]", "--way", "[redacted]"]);
+        expect(redactRunText("no file /Users/alice/talk.wav", args, {})).toBe("no file [redacted]");
+    });
+
+    it("keeps no name that is written with an equals sign", () => {
+        const args = ["studio", "voice", "learn", "talk.wav", "--name=Alice", "--written-consent"];
+        expect(redactArgv(args).slice(3)).toEqual(["[redacted]", "--name=[redacted]", "--written-consent"]);
+        expect(redactRunText("Alice has no voice", args, {})).toBe("[redacted] has no voice");
+        // The same words of another command stay.
+        expect(redactArgv(["studio", "voice", "list", "--name=Alice"])).toContain("--name=Alice");
+    });
+});
+
 describe("secret option aliases", () => {
     const program = new Command("wakeup").option("-v, --verbose", "verbose").option("--log <file>", "log file");
     program

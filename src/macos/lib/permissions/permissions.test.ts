@@ -1343,8 +1343,8 @@ describe("app parts", () => {
 
     it("reads a manifest from before parts existed as a full build, and no manifest as nothing", () => {
         expect(installedParts(undefined)).toEqual([]);
-        // Clips is younger than the list of parts, so an old build never had it and its next build does not add it.
-        expect(installedParts({})).toEqual(ALL_PART_IDS.filter((id) => id !== "clips").sort());
+        // These two are younger than the list of parts, so an old build never had them and its next build does not add them.
+        expect(installedParts({})).toEqual(ALL_PART_IDS.filter((id) => id !== "clips" && id !== "voices").sort());
         expect(partsForBuild({ installed: installedParts({}) })).not.toContain("clips");
         expect(partsForBuild({ installed: [], add: ["hub", "recorder"] })).not.toContain("clips");
         expect(installedParts({ parts: [] })).toEqual([]);

@@ -98,6 +98,8 @@ private struct EffectMoments: View {
     let model: ClipsWindowModel
     let proposal: ClipsProposal
     @State private var pictures: [Int: CGImage] = [:]
+    /// A moment that is cut out of the clip has no picture, and its place goes.
+    @State private var without: Set<Int> = []
     @Environment(\.clipsSkin) private var skin
 
     private struct Asked: Equatable { let id: String; let from: Double; let to: Double; let values: [String: ClipsValue?]?; let variant: String? }
@@ -106,7 +108,7 @@ private struct EffectMoments: View {
         let _ = RenderProbe.hit("clips.effectMoments")
         let seconds = Self.seconds(proposal)
         HStack(alignment: .top, spacing: 12) {
-            ForEach(Array(seconds.enumerated()), id: \.offset) { index, second in
+            ForEach(Array(seconds.enumerated()).filter { !without.contains($0.offset) }, id: \.offset) { index, second in
                 Button { model.show(second) } label: {
                     VStack(alignment: .leading, spacing: 7) {
                         ZStack {
@@ -127,12 +129,14 @@ private struct EffectMoments: View {
             Spacer(minLength: 0)
         }
         .task(id: Asked(id: proposal.id, from: proposal.atSec, to: proposal.toSec, values: proposal.values, variant: model.variant(of: proposal))) {
-            pictures = [:]
+            (pictures, without) = ([:], [])
             await model.pictures(andLayouts: false, within: .seconds(3))
             for (index, second) in seconds.enumerated() {
                 guard !Task.isCancelled, let id = model.clipID else { return }
-                guard let answer = try? await model.backend.call(ClipsAPI.Still.self, .init(clipId: id, id: model.reference(proposal), atSec: second, width: 280)) else { continue }
-                let image = await ClipEdit.read(answer.path)
+                guard let answer = try? await model.backend.call(ClipsAPI.Still.self, .init(clipId: id, id: model.reference(proposal), atSec: second, width: 280)), let image = await ClipEdit.read(answer.path) else {
+                    if !Task.isCancelled { without.insert(index) }
+                    continue
+                }
                 if !Task.isCancelled { pictures[index] = image }
             }
         }

@@ -3,6 +3,28 @@ import Combine
 import Foundation
 import Darwin
 
+/// The one folder a request may name a text file in (`src/utils/ai/consent/sends-file.ts` writes there). The journal
+/// names the path, and a request must not make the window show another file of the person.
+enum SendsFile {
+    /// "about 20 words" for a short text, "4 kB, about 700 words" from 1 kB on: a person thinks in words.
+    static func size(bytes: Int, words: Int) -> String {
+        let step = words < 100 ? 10 : Int(pow(10, floor(log10(Double(words))) - 1))
+        let rough = (words + step / 2) / step * step
+        let said = words < 10
+            ? "\(words) \(words == 1 ? "word" : "words")"
+            : "about \(rough.formatted(.number.locale(Locale(identifier: "en_US")))) words"
+        return bytes < 1000 ? said : "\(ByteFormat.file(Int64(bytes))), \(said)"
+    }
+
+    static func read(_ path: String, home: String = GenesisToolsHome.home()) -> String? {
+        let folder = GenesisToolsHome.url("ai/sends", isDirectory: true, in: home).resolvingSymlinksInPath()
+        // With every link resolved, a link in the folder that leads out of it is outside.
+        let file = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        guard file.deletingLastPathComponent().path == folder.path else { return nil }
+        return try? String(contentsOf: file, encoding: .utf8)
+    }
+}
+
 @MainActor
 enum RequestWindowContent {
     /// The footnote of a request that declares neither buttons nor actions: it is a plain notice.
@@ -33,6 +55,11 @@ enum RequestWindowContent {
             checks: checks)
         // A row that says `ticked: false` starts empty; one that says nothing starts ticked.
         model.selected = Set((params.rows ?? []).filter { $0.ticked != false && $0.selectable != false }.map(\.id))
+        model.text = params.textFile.map { file in
+            ApprovalText(title: file.title, size: SendsFile.size(bytes: file.bytes, words: file.words)) {
+                SendsFile.read(file.file)
+            }
+        }
         model.picture = params.picture
         model.pictureAccent = params.pictureAccent
         return model
@@ -42,7 +69,9 @@ enum RequestWindowContent {
     static func checks(_ params: RequestPresentParams, rowButtons: [String: RequestActionButton]) -> [ApprovalCheck] {
         (params.rows ?? []).map { row in
             ApprovalCheck(id: row.id, title: row.title, quote: row.quote, detail: row.detail, link: rowButtons[row.id]?.link,
-                          dimmed: row.available.map { !$0 }, selectable: row.selectable ?? true)
+                          dimmed: row.available.map { !$0 }, selectable: row.selectable ?? true,
+                          choices: (row.choice?.options ?? []).map { ApprovalChoice(id: $0.id, title: $0.title) },
+                          choiceLabel: row.choice?.label ?? "")
         }
     }
 
@@ -108,7 +137,7 @@ final class RequestPresenter {
     private var head = 0
     private var cancelTimeout: (() -> Void)?
     /// Answers the open request and closes its window, once: what Allow, Deny and its deadline call.
-    private var finishActive: ((RequestPresentResultStatus, String?, [String]?, String?) -> Void)?
+    private var finishActive: ((RequestPresentResultStatus, String?, [String]?, [String: String]?, String?) -> Void)?
     var onIdle: (() -> Void)?
     var onBusy: (() -> Void)?
 
@@ -135,7 +164,7 @@ final class RequestPresenter {
     /// request ended elsewhere, so an answer here would count for nothing. Another id changes nothing.
     func end(_ id: String, reason: String) {
         if active == id {
-            finishActive?(.value3, reason, nil, nil)
+            finishActive?(.value3, reason, nil, nil, nil)
             return
         }
         guard let index = pending[head...].firstIndex(where: { $0.params.id == id }) else { return }
@@ -225,7 +254,7 @@ final class RequestPresenter {
             model?.refresh(items: [], summary: picked.isEmpty ? "Choose an account" : nil)
         }
         var answered = false
-        let finish: (RequestPresentResultStatus, String?, [String]?, String?) -> Void = { [weak self] status, reason, picked, remember in
+        let finish: (RequestPresentResultStatus, String?, [String]?, [String: String]?, String?) -> Void = { [weak self] status, reason, picked, chosen, remember in
             guard !answered, let self else { return }
             answered = true
             // A clip still playing stops with the window, and the checks that still wait never start.
@@ -237,24 +266,26 @@ final class RequestPresenter {
             panel.close()
             active = nil
             finishActive = nil
-            entry.completion(RequestPresentResult(id: params.id, status: status, reason: reason, picked: picked, remember: remember))
+            entry.completion(RequestPresentResult(id: params.id, status: status, reason: reason, picked: picked,
+                                                  chosen: chosen, remember: remember))
             showNext()
         }
         // A request with rows answers done with the rows still ticked, in their order; none ticked cannot confirm.
         model.onAllow = { [weak model] _ in
             let index = model?.rememberIndex ?? 0
             let remember = params.remember.flatMap { $0.indices.contains(index) ? $0[index].id : nil }
-            guard let rows = params.rows, !rows.isEmpty else { return finish(.value0, nil, nil, remember) }
+            guard let rows = params.rows, !rows.isEmpty else { return finish(.value0, nil, nil, nil, remember) }
             let picked = rows.map(\.id).filter { model?.selected.contains($0) ?? false }
             guard !picked.isEmpty else { return }
-            finish(.value0, nil, picked, remember)
+            let chosen = (model?.choices ?? [:]).filter { picked.contains($0.key) }
+            finish(.value0, nil, picked, chosen.isEmpty ? nil : chosen, remember)
         }
         model.onDeny = { [weak model] in
             let note = model?.denyNote ?? ""
-            finish(.value2, note.isEmpty ? nil : note, nil, nil)
+            finish(.value2, note.isEmpty ? nil : note, nil, nil, nil)
         }
         finishActive = finish
-        cancelTimeout = clock.after(remaining) { finish(.value4, "The window wait ended; the request stays open.", nil, nil) }
+        cancelTimeout = clock.after(remaining) { finish(.value4, "The window wait ended; the request stays open.", nil, nil, nil) }
         // The person area owns notice sound/repetition; generic approval reminders would post a second notice.
         panel.present(model, reminders: false)
         if params.takesFocus ?? true { activate() }

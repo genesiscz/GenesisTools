@@ -25,6 +25,9 @@ extension ClipsPlan {
 extension ShellModel {
     func program(of clip: String) -> String? { card(clip)?.streamer.flatMap { slug in streamers.first { $0.slug == slug }?.program } }
 
+    /// Where the programme of this clip's streamer wants the link.
+    func submit(of clip: String) -> ClipsSubmit? { card(clip)?.streamer.flatMap { slug in streamers.first { $0.slug == slug }?.submit } }
+
     func linkSays(_ post: ClipsPlan.Card) -> (words: String, isMissing: Bool)? {
         guard post.group == .out else { return nil }
         if let sent = post.rows.compactMap({ ClipsTime.date($0.submittedAt) }).max() { return ("Link sent \(ClipsTime.date(sent))", false) }

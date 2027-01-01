@@ -1,5 +1,6 @@
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { all, type Moment, reaction, rule, type Scene } from "../conditions";
 import type { FactOf } from "../facts";
 import { factsOf } from "../facts";
@@ -179,7 +180,7 @@ export class Rewind extends ClipEffect<typeof PARAMS> {
         const estimated = words.some((word) => word.estimated && word.toSec > from && word.fromSec < at);
         return {
             ops: rewindOps(from, at, own),
-            does: `Run back from ${at.toFixed(1)} to ${from.toFixed(1)} s with a scratch${sentence ? ` and play "${sentence.text}" again` : ""}`,
+            does: `Run back from ${clockAt(at)} to ${clockAt(from)} with a scratch${sentence ? ` and play "${sentence.text}" again` : ""}`,
             note: `The clip gets ${(own.back + at - from).toFixed(1)} s longer.${
                 estimated ? " The word times are estimated, so check where it starts." : ""
             }`,

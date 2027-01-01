@@ -1,3 +1,5 @@
+import { logger } from "@genesiscz/utils/logger";
+import { countDueViews } from "./publishers/view-counts";
 import { readMacNow } from "./service/mac-now";
 import { launchClipsService } from "./service/service";
 import type { TickDeps } from "./tick";
@@ -11,4 +13,7 @@ export const LIVE_TICK: TickDeps = {
     start: async () => (await launchClipsService()).status !== "failed",
     arm: armTick,
     disarm: disarmTick,
+    views: async (signal) => {
+        await countDueViews({ signal }).catch((error) => logger.warn({ error }, "[clips] the views were not counted"));
+    },
 };

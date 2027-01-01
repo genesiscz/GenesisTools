@@ -8,6 +8,7 @@ export type AIProvider =
     | "google"
     | "groq"
     | "elevenlabs"
+    | "zyphra"
     | "huggingface"
     | "xai" // API key (xai-...)
     | "grok-sub"; // Grok CLI subscription (JWT live-read from ~/.grok/auth.json; the Grok CLI owns refresh)
@@ -127,7 +128,10 @@ export type AIProviderType =
     | "gladia"
     | "xai"
     | "elevenlabs"
-    | "macos";
+    | "macos"
+    | "supertonic"
+    | "zonos3"
+    | "zyphra";
 export type AITask = "transcribe" | "translate" | "summarize" | "classify" | "embed" | "sentiment" | "tts";
 
 /** All provider types that route to a cloud API (including the "cloud" auto-select alias) */
@@ -141,6 +145,7 @@ export const CLOUD_PROVIDER_TYPES: ReadonlySet<AIProviderType> = new Set([
     "gladia",
     "xai",
     "elevenlabs",
+    "zyphra",
 ]);
 
 export function isCloudProvider(type: AIProviderType): boolean {

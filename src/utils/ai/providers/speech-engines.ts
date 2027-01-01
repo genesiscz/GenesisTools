@@ -1,8 +1,12 @@
+import { withCues } from "../cues/perform";
 import type { AITextToSpeechProvider } from "../types";
 import { AIMacOSTextToSpeechProvider } from "./AIMacOSTextToSpeechProvider";
+import { AISupertonicTextToSpeechProvider } from "./AISupertonicTextToSpeechProvider";
+import { AIZonos3TextToSpeechProvider } from "./AIZonos3TextToSpeechProvider";
 import { AIElevenLabsTextToSpeechProvider } from "./elevenlabs/AIElevenLabsTextToSpeechProvider";
 import { AIOpenAITextToSpeechProvider } from "./openai/AIOpenAITextToSpeechProvider";
 import { AIXAITextToSpeechProvider } from "./xai/AIXAITextToSpeechProvider";
+import { AIZyphraTextToSpeechProvider } from "./zyphra/AIZyphraTextToSpeechProvider";
 
 /**
  * Plugin id → the full-fat TTS engine behind it.
@@ -29,9 +33,12 @@ import { AIXAITextToSpeechProvider } from "./xai/AIXAITextToSpeechProvider";
  */
 const ENGINES: Record<string, (options: SpeechEngineOptions) => AITextToSpeechProvider> = {
     macos: () => new AIMacOSTextToSpeechProvider(),
+    supertonic: () => new AISupertonicTextToSpeechProvider(),
+    zonos3: () => new AIZonos3TextToSpeechProvider(),
     xai: ({ apiKey }) => new AIXAITextToSpeechProvider({ apiKey }),
     openai: ({ apiKey, modelId }) => new AIOpenAITextToSpeechProvider({ apiKey, modelId }),
     elevenlabs: ({ apiKey, modelId }) => new AIElevenLabsTextToSpeechProvider({ apiKey, modelId }),
+    zyphra: ({ apiKey, modelId }) => new AIZyphraTextToSpeechProvider({ apiKey, modelId }),
 };
 
 export interface SpeechEngineOptions {
@@ -44,12 +51,13 @@ export interface SpeechEngineOptions {
     modelId?: string;
 }
 
-/** The engine for a plugin id, or undefined when that provider does not speak. */
+/** The engine for a plugin id, or undefined when that provider does not speak. It reads the cues in a text: see `cues/`. */
 export function speechEngineFor(
     providerId: string,
     options: SpeechEngineOptions = {}
 ): AITextToSpeechProvider | undefined {
-    return ENGINES[providerId]?.(options);
+    const engine = ENGINES[providerId]?.(options);
+    return engine && withCues(engine);
 }
 
 /** Plugin ids this table can build an engine for. */

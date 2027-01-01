@@ -18,7 +18,12 @@ export const SCIENCE: Series = {
     cast: [],
     voice: { accountId: "this-mac", provider: "macos", model: "system", name: "Daniel (English (UK))" },
     makers: { picture: null, motionDraft: null, motion: null, writer: null, judge: null },
-    rules: { claims: "proved", sourcesForHook: 2, licences: ["public-domain", "cc0", "cc-by", "own"] },
+    rules: {
+        claims: "proved",
+        sourcesForHook: 2,
+        licences: ["public-domain", "cc0", "cc-by", "own"],
+        madePictures: "allowed",
+    },
 };
 
 /** The voice of this Mac for a language, for a try. */

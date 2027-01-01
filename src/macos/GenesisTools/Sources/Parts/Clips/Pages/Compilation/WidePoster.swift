@@ -67,8 +67,13 @@ struct WidePoster: View, Equatable {
 
     private var framed: some View {
         let edge = max(3, (size.height * 0.036).rounded())
+        let wide = size.width - edge * 2, tall = size.height - edge * 2
+        // A long clip shows only a band of its picture, and a face stands in the upper half of it.
+        let whole = max(tall, wide * 9 / 16)
         return ClipsPicture(filling: face.wide, pixels: max(size.width, size.height) * 2)
-            .frame(width: size.width - edge * 2, height: size.height - edge * 2)
+            .frame(width: wide, height: whole)
+            .offset(y: (tall - whole) * 0.2)
+            .frame(width: wide, height: tall, alignment: .top)
             .background(.black)
             .clipShape(RoundedRectangle(cornerRadius: corner - edge, style: .continuous))
             .offset(x: edge, y: edge)

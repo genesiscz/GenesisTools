@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readManifest } from "@app/video/clips/manifest";
+import { startedHere } from "@genesiscz/utils/ai/consent/started-here";
 import { logger } from "@genesiscz/utils/logger";
 import { buildActivity } from "../activity";
 import type { CandidatesFile } from "../candidates";
@@ -12,6 +13,7 @@ import { soundLevels } from "../loudness";
 import { planReading, readMoments, wordsOfRecording } from "../reader/read-moments";
 import { savedReading } from "../reader/reader";
 import { readsByItself } from "../settings";
+import { type FirstRequest, sendsOf } from "../titles";
 import { openTitleDoor } from "../titles-door";
 import { groupViewerClips, viewerReasons, viewerScore, viewerTitles, viewerWhy } from "../viewer-moments";
 import type { RatedMoment } from "./choose";
@@ -53,14 +55,16 @@ async function readWords({ vod, words }: CandidatesFile, signal?: AbortSignal): 
             return false;
         }
 
-        const door = () => {
+        const door = (first: FirstRequest) => {
             const { inputTokens, outputTokens } = planReading(vod.id, track);
             return openTitleDoor({
                 use: "read",
-                about: `It reads the words of "${vod.title}" and chooses the moments.`,
+                purpose: `It reads the words of "${vod.title}" and chooses the moments.`,
+                sends: sendsOf(first),
                 counted: inputTokens + outputTokens,
+                startedBy: startedHere(),
                 // A preparation, also in the night, waits for nobody.
-                asker: "background",
+                wait: false,
                 signal,
             });
         };

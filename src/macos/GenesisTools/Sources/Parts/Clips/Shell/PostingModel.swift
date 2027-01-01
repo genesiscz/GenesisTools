@@ -30,6 +30,8 @@ final class PostingModel {
     var chosen: String?
     /// The kept clip that the arrows marked in the week.
     var picked: String?
+    /// Posts that a person just called out and that have no link, so nobody can count their views. Asked about one by one.
+    private(set) var linkless: [ClipsPlanRow] = []
     /// Hours that were given a moment ago and that no plan has yet.
     @ObservationIgnored var given: [Date] = []
     @ObservationIgnored private var turn = 0
@@ -209,6 +211,20 @@ final class PostingModel {
         return first.acts.compactMap(ClipsPostAct.init).filter { act in card.rows.allSatisfy { $0.acts.contains(act.rawValue) } }
     }
 
+    /// The link of a post that is out; nil is "not now".
+    func give(link: String?, to row: ClipsPlanRow) {
+        guard let link else { return linkless.removeAll { $0.id == row.id } }
+        Task {
+            do {
+                _ = try await backend.call(ClipsAPI.FinishPost.self, .init(clipId: row.clipId, platform: row.platform, url: link))
+                linkless.removeAll { $0.id == row.id }
+            } catch {
+                tell(ClipsService.failure(error, of: ClipsAPI.FinishPost.name))
+            }
+            await read()
+        }
+    }
+
     func act(_ act: ClipsPostAct, on card: ClipsPlan.Card) {
         HubMainBusy.measure("clips.posting.act")
         if act == .signin, let row = card.rows.first(where: { $0.acts.contains(act.rawValue) }), let account = accounts().first(where: { $0.id == row.channelId }) {
@@ -218,7 +234,7 @@ final class PostingModel {
         }
         if act.needsLook { return openText(card.clipId, act == .now || act == .retry ? nil : card.date) }
         if act == .open {
-            for address in card.rows.compactMap({ $0.url ?? $0.look }).compactMap(URL.init) { NSWorkspace.shared.open(address) }
+            for address in card.rows.compactMap({ $0.url ?? $0.look }).compactMap(URL.init) { ClipsPage.open(address) }
             return
         }
         Task {
@@ -229,7 +245,9 @@ final class PostingModel {
                     switch act {
                     case .cancel, .letgo: _ = try await backend.call(ClipsAPI.CancelPost.self, .init(clipId: row.clipId, platform: row.platform))
                     case .stop: if let job = row.jobId { _ = try await backend.call(ClipsAPI.CancelJob.self, .init(jobId: job)) }
-                    case .done: _ = try await backend.call(ClipsAPI.FinishPost.self, .init(clipId: row.clipId, platform: row.platform, url: nil))
+                    case .done:
+                        let post = try await backend.call(ClipsAPI.FinishPost.self, .init(clipId: row.clipId, platform: row.platform, url: nil)).post
+                        if post.url == nil, !linkless.contains(where: { $0.id == row.id }) { linkless.append(row) }
                     case .gone: _ = try await backend.call(ClipsAPI.ForgetPost.self, .init(clipId: row.clipId, platform: row.platform))
                     case .ask: _ = try await backend.call(ClipsAPI.PostStatus.self, .init(clipId: row.clipId, ask: true))
                     default: break

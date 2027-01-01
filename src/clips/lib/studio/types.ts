@@ -41,12 +41,20 @@ export const seriesSchema = z.looseObject({
         claims: z.enum(["proved", "free"]),
         sourcesForHook: z.number().int(),
         licences: z.array(z.string()),
+        /** Whether a service may make pictures and movements for it. */
+        madePictures: z.enum(["allowed", "never"]).default("allowed"),
     }),
 });
 export type Series = z.infer<typeof seriesSchema>;
 
 /** A voice that is heard in a movie, as the row of the catalog names it. */
-export const usedVoiceSchema = z.object({ provider: z.string(), model: z.string(), name: z.string().default("") });
+export const usedVoiceSchema = z.object({
+    provider: z.string(),
+    model: z.string(),
+    name: z.string().default(""),
+    /** Learned from a recording of a person. It stays here when the voice is forgotten, so a post still says it. */
+    learned: z.literal(true).optional(),
+});
 export type UsedVoice = z.infer<typeof usedVoiceSchema>;
 /** Nobody noted the voice. No row of the catalog has this name, so nothing with it is posted. */
 const UNKNOWN_VOICE: UsedVoice = { provider: "", model: "", name: "" };

@@ -102,6 +102,8 @@ export const JOB_KINDS = [
     /** The writer and the reading judge of a video that is made from a script. Both ask the model of the subscription. */
     "studio.write",
     "studio.judge",
+    /** Loads the model of a voice to this Mac. Its `target.url` is `<provider>/<model>`. */
+    "voice.load",
     /** Renders the clips of a compilation that changed and joins all of them. Its `target.url` is the compilation. */
     "compilation.build",
     /** The finished file of a compilation. */
@@ -498,7 +500,12 @@ export const clipsApi = defineApi({
             result: z.object({
                 verdict: z.enum(["ready", "refused", "no-rules"]),
                 findings: z.array(
-                    z.object({ rule: z.string(), status: z.enum(["ok", "missing", "check"]), message: z.string() })
+                    z.object({
+                        rule: z.string(),
+                        status: z.enum(["ok", "missing", "check"]),
+                        message: z.string(),
+                        submit: z.object({ how: z.enum(["form", "email"]), to: z.string() }).optional(),
+                    })
                 ),
                 suggestedCaption: z.string(),
                 /** The file that was checked: the newest export, else the clip's movie. */
@@ -612,13 +619,17 @@ export const clipsApi = defineApi({
         }),
         defineMethod({
             name: "prepare.words",
-            params: z.object({ sourceId: id, confirmed: z.literal(true).optional() }),
+            params: z.object({
+                sourceId: id,
+                also: z.array(id).max(200).optional(),
+                confirmed: z.literal(true).optional(),
+            }),
             result: z.discriminatedUnion("status", [
                 z.object({ status: z.literal("present") }),
                 z.object({ status: z.literal("confirm"), words: missingWordsSchema, question: z.string() }),
                 z.object({ status: z.literal("started"), run: prepareRunSchema }),
             ]),
-            doc: "The words of all prepared clips that have none, as one question; with confirmed: true, which a person gives, it transcribes them one after the other and adds the titles, hooks and captions to clips nobody changed.",
+            doc: "The words of all prepared clips that have none, as one question, also for the other sources in `also`; with confirmed: true, which a person gives, it transcribes them one after the other and adds the titles, hooks and captions to clips nobody changed.",
             effect: "reversible",
             reaches: ["user"],
         }),
@@ -640,6 +651,20 @@ export const clipsApi = defineApi({
             }),
             result: z.object({ publication: publicationSchema }),
             doc: "Records by hand that a clip was published. Nothing is posted.",
+            effect: "reversible",
+        }),
+        defineMethod({
+            name: "publication.count",
+            params: z.object({ clipId: id, platform: z.enum(CLIP_PLATFORMS) }),
+            result: z.object({ publication: publicationSchema, counted: z.boolean() }),
+            doc: "Reads the views of one published clip now, from its public link. counted is false when the site gives no number; then a person writes it with publication.views.",
+            effect: "reversible",
+        }),
+        defineMethod({
+            name: "publication.views",
+            params: z.object({ clipId: id, platform: z.enum(CLIP_PLATFORMS), count: z.number().int().nonnegative() }),
+            result: z.object({ publication: publicationSchema }),
+            doc: "Writes the view count that somebody read on the page of the post, for a site that gives none.",
             effect: "reversible",
         }),
         defineMethod({

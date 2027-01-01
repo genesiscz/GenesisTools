@@ -45,7 +45,9 @@ export class StillLine {
         }
 
         this.isDrawing = true;
-        this.render(picture.request, picture.signal)
+        // A refusal can come before there is a promise ("Stop all"), and the line stood still after it for good.
+        const drawn = async () => this.render(picture.request, picture.signal);
+        drawn()
             .then(picture.done, picture.failed)
             .finally(() => {
                 this.isDrawing = false;

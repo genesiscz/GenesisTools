@@ -299,16 +299,17 @@ export function formatElapsedDhM(deltaMs: number): string {
 /**
  * Format bytes to human-readable size string.
  * Sub-KB values show no decimals; larger values show 1 decimal place.
+ * With a step of 1000 it is the size that Finder and most download pages show.
  */
-export function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number, step: 1000 | 1024 = 1024): string {
     const units = ["B", "KB", "MB", "GB", "TB"];
-    if (bytes < 1024) {
+    if (bytes < step) {
         return `${bytes} B`;
     }
     let size = bytes;
     let i = 0;
-    while (size >= 1024 && i < units.length - 1) {
-        size /= 1024;
+    while (size >= step && i < units.length - 1) {
+        size /= step;
         i++;
     }
     return `${size.toFixed(1)} ${units[i]}`;
@@ -479,9 +480,17 @@ export function tsvLine(cells: ReadonlyArray<string | number | undefined | null>
 
 /**
  * Seconds as `H:MM:SS`, the form a video player and `ffmpeg -ss` both read (`5:21:35`). Fractions are cut.
- * `hours: "auto"` leaves out a zero hour (`21:35`), as a player's clock does.
+ * `hours: "auto"` leaves out a zero hour (`21:35`), as a player's clock does. `tenths` keeps the nearest tenth (`21:35.4`).
  */
-export function formatTimecode(totalSeconds: number, options: { hours?: "always" | "auto" } = {}): string {
+export function formatTimecode(
+    totalSeconds: number,
+    options: { hours?: "always" | "auto"; tenths?: boolean } = {}
+): string {
+    if (options.tenths) {
+        const tenths = Math.max(0, Math.round(totalSeconds * 10));
+        return `${formatTimecode(Math.floor(tenths / 10), { hours: options.hours })}.${tenths % 10}`;
+    }
+
     const whole = Math.max(0, Math.floor(totalSeconds));
     const hours = Math.floor(whole / 3600);
     const minutes = Math.floor((whole % 3600) / 60);

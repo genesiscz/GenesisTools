@@ -61,12 +61,14 @@ struct EndsBox: View {
         let _ = RenderProbe.hit("clips.endsBox")
         let span = pull?.span ?? entry.played, whole = entry.clip.durationSec
         RoomBox(title: "Start and end") {
-            Text(verbatim: "\(pull == nil ? ClipsTime.clock((span.toSec - span.fromSec).rounded()) : ClipsTime.fine(span.toSec - span.fromSec)) of \(ClipsTime.clock(whole))").font(ClipsFont.label(13)).monospacedDigit().foregroundStyle(skin(.second))
+            Text(verbatim: "\(pull == nil ? ClipsTime.clock((span.toSec - span.fromSec).rounded()) : ClipsTime.fine(span.toSec - span.fromSec)) of \(ClipsTime.clock(whole.rounded()))").font(ClipsFont.label(13)).monospacedDigit().foregroundStyle(skin(.second))
         } content: {
             GeometryReader { place in
                 let width = place.size.width, height = place.size.height, scale = width / max(0.1, whole), left = span.fromSec * scale, right = span.toSec * scale
                 ZStack(alignment: .topLeading) {
+                    // The playhead is taller than the strip, and a strip without a height of its own grew with it.
                     FilmstripCanvas(filmstrip: model.strip.film, span: 0..<Int64(sec: max(0.1, whole)))
+                        .frame(height: height)
                         .overlay(alignment: .leading) { Color.black.opacity(0.62).frame(width: left) }
                         .overlay(alignment: .trailing) { Color.black.opacity(0.62).frame(width: max(0, width - right)) }
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

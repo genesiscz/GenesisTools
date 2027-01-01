@@ -194,8 +194,9 @@ export interface AppManifest extends AppSourceInfo {
  * - `launcher-config`: a bun caller's `--config=<checkout>/src/utils/bun/launcher.bunfig.toml` is the checkout's own
  *   (VaultUnlock.swift `ownConfig`), and a bun caller without any `--config=` can only be allowed once.
  * - `text-looks`: the recorder draws texts with a look, and `--recorder --looks <file>` makes pictures of looks.
+ * - `speak-file`: `--speak-file` writes a sentence of a macOS voice and prints when each of its words is spoken.
  */
-export const APP_ACCEPTS: readonly AppCapability[] = ["launcher-config", "text-looks"];
+export const APP_ACCEPTS: readonly AppCapability[] = ["launcher-config", "text-looks", "speak-file"];
 
 export interface SignatureInfo {
     /** "adhoc" or the certificate authority line */

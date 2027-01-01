@@ -1,5 +1,6 @@
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import type { FactOf, FactsFile } from "../facts";
 import { factsOf } from "../facts";
@@ -202,7 +203,7 @@ export class PerfectLoop extends ClipEffect<typeof PARAMS> {
         const gone = words.length > 0 ? `the last ${lost} words are gone` : "nobody knows which words are gone";
         return {
             ops,
-            does: `End the clip at ${pair.toSec.toFixed(1)} s${cutsStart ? ` and start it at ${pair.fromSec.toFixed(1)} s` : ""}`,
+            does: `End the clip at ${clockAt(pair.toSec)}${cutsStart ? ` and start it at ${clockAt(pair.fromSec)}` : ""}`,
             note: `The clip then has ${(pair.toSec - pair.fromSec).toFixed(1)} s${lost > 0 ? `, but ${gone}` : ""}.${guessed ? " The word times are estimated, so check that no word is cut." : ""}`,
             fromSec: pair.toSec,
             toSec: Math.max(end, pair.toSec + 0.1),

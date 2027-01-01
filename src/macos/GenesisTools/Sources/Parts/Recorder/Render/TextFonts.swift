@@ -1,9 +1,10 @@
 import AppKit
 import CoreText
 import Foundation
+import GenesisKitEditing
 
-/// The bundled fonts of the looks (src/utils/recording-editor/text-fonts, all under the SIL Open Font License) and the
-/// measures of their letters, read from the same table that text-layout.ts reads.
+/// The fonts of the looks (the bundled ones of src/utils/recording-editor/text-fonts, all under the SIL Open Font License,
+/// and his own) with the measures of their letters, from the same tables that text-layout.ts reads (FontTables).
 final class TextFonts: @unchecked Sendable {
     struct Font {
         var family: String
@@ -16,59 +17,42 @@ final class TextFonts: @unchecked Sendable {
         fileprivate var advances: [Double]
         fileprivate var tops: [Double]
         fileprivate var bottoms: [Double]
+        /// Where a character stands in the three lists above.
+        fileprivate var index: [Character: Int]
     }
 
-    static let shared = TextFonts(folder: folder())
+    static let shared = TextFonts(tables: .shared)
 
-    private let folder: URL?
-    private let index: [Character: Int]
-    private let fonts: [Font]
+    private let tables: FontTables
     private let lock = NSLock()
     private var loaded: [String: CGFont] = [:]
+    private var known: (stamp: String, fonts: [Font])?
 
-    private struct Table: Decodable {
-        struct Row: Decodable {
-            var family: String
-            var weight: Int
-            var italic: Bool
-            var file: String
-            var capHeight: Double
-            var other: Double
-            var advances: String
-            var tops: String
-            var bottoms: String
-        }
+    init(tables: FontTables) { self.tables = tables }
 
-        var chars: String
-        var fonts: [Row]
-    }
-
-    init(folder: URL?) {
-        self.folder = folder
-        let table = folder.flatMap { try? Data(contentsOf: $0.appendingPathComponent("fonts.json")) }
-            .flatMap { try? JSONDecoder().decode(Table.self, from: $0) }
-        index = Dictionary((table?.chars ?? "").enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+    private func fonts() -> [Font] {
+        let current = tables.current()
+        lock.lock()
+        defer { lock.unlock() }
+        if let known, known.stamp == current.stamp { return known.fonts }
         let numbers = { (list: String) in list.split(separator: " ").map { (Double($0) ?? 0) / 1000 } }
-        fonts = (table?.fonts ?? []).map {
-            Font(family: $0.family, weight: $0.weight, italic: $0.italic, file: $0.file, capHeight: $0.capHeight / 1000,
-                 other: $0.other / 1000, advances: numbers($0.advances), tops: numbers($0.tops), bottoms: numbers($0.bottoms))
+        let fonts = current.tables.flatMap { table in
+            let index = Dictionary(table.chars.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+            return table.fonts.map {
+                Font(family: $0.family, weight: $0.weight, italic: $0.italic, file: table.folder.appendingPathComponent($0.file).path,
+                     capHeight: $0.capHeight / 1000, other: $0.other / 1000, advances: numbers($0.advances), tops: numbers($0.tops),
+                     bottoms: numbers($0.bottoms), index: index)
+            }
         }
-    }
-
-    /// Contents/Resources/text-fonts of the app, else the checkout that this binary was built from.
-    private static func folder() -> URL? {
-        var places = [Bundle.main.resourceURL?.appendingPathComponent("text-fonts")]
-        if let asked = ProcessInfo.processInfo.environment["GENESIS_TEXT_FONTS_DIR"] { places.insert(URL(fileURLWithPath: asked), at: 0) }
-        var up = URL(fileURLWithPath: #filePath)
-        while up.path.count > 1, up.lastPathComponent != "src" { up.deleteLastPathComponent() }
-        places.append(up.appendingPathComponent("utils/recording-editor/text-fonts"))
-        return places.compactMap { $0 }.first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("fonts.json").path) }
+        known = (current.stamp, fonts)
+        return fonts
     }
 
     /// The file of a family that is nearest in weight; one that leans the wrong way counts as far away (textFont).
     func font(_ letters: TextLook.Letters) -> Font {
+        let fonts = fonts()
         let inter = fonts.first ?? Font(family: "system", weight: 600, italic: false, file: nil, capHeight: 0.73, other: 0.75,
-                                        advances: [], tops: [], bottoms: [])
+                                        advances: [], tops: [], bottoms: [], index: [:])
         if letters.font == "system" {
             var system = inter
             system.family = "system"
@@ -82,7 +66,7 @@ final class TextFonts: @unchecked Sendable {
 
     func width(of character: Character, in font: Font, px: Double) -> Double {
         if font.file == nil { return systemWidth(character, px: px) }
-        guard let at = index[character], font.advances[at] >= 0 else { return font.other * px }
+        guard let at = font.index[character], font.advances[at] >= 0 else { return font.other * px }
         return font.advances[at] * px
     }
 
@@ -91,7 +75,7 @@ final class TextFonts: @unchecked Sendable {
     func bottom(of character: Character, in font: Font) -> Double { extent(character, font, font.bottoms) ?? 0.2 }
 
     private func extent(_ character: Character, _ font: Font, _ list: [Double]) -> Double? {
-        guard let at = index[character], !list.isEmpty, font.advances[at] >= 0 else { return nil }
+        guard let at = font.index[character], !list.isEmpty, font.advances[at] >= 0 else { return nil }
         return list[at]
     }
 
@@ -126,7 +110,7 @@ final class TextFonts: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if let known = loaded[file] { return known }
-        guard let url = folder?.appendingPathComponent(file), let data = CGDataProvider(url: url as CFURL), let font = CGFont(data) else {
+        guard let data = CGDataProvider(url: URL(fileURLWithPath: file) as CFURL), let font = CGFont(data) else {
             return nil
         }
         loaded[file] = font

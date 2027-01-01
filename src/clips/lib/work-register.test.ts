@@ -279,7 +279,7 @@ describe("what a page asks for", () => {
         const { id } = jobs?.add({ kind: "prepare", label: "Clips of the night", target: {}, ...run }) ?? { id: "" };
         const by = (jobId: string) => jobs?.saved().find(({ job }) => job.id === jobId)?.by;
         await page.call("job.first", { jobId: id });
-        expect(by(id)).toMatchObject({ kind: "agent", name: "claude-code" });
+        expect(by(id)).toMatchObject({ kind: "agent", name: "claude" });
 
         jobs?.cancel(id);
         const again = await page.call<{ job: Job }>("job.again", { jobId: id });
@@ -547,7 +547,6 @@ test("every door into the clips goes through the register: a job, a call, a comm
         "handlers.ts lookNow",
         "jobs.ts this.run",
         "jobs.ts withoutScope",
-        "service.ts outside.stop",
         "studio-handlers.ts stopOrder",
     ]);
 });
