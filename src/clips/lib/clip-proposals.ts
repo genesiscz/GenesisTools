@@ -257,7 +257,7 @@ async function putAside(movie: string, ids: readonly string[], to: "dropped" | "
     const { warnings } = await commit(state, {
         remove: fresh.filter((proposal) => proposal.state === "accepted"),
         add: [],
-        say: `Without ${stepName(fresh)}`,
+        say: `Take Out ${stepName(fresh)}`,
         file: {
             ...state.file,
             // A thing that a person had put there himself is gone when he takes it out.

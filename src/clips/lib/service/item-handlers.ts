@@ -233,7 +233,7 @@ export function itemHandlers(parts: DoorParts) {
         "item.set": ({ values, ...at }: Shape & { id: string; values: Values }) =>
             changeItem(at, (item, { edit }) => ({ ops: setOps(item, values, edit), say: `Change of ${item.title}` })),
         "item.remove": (at: Shape & { id: string }) =>
-            changeItem(at, (item) => ({ ops: removeItemOps(item), say: `Without ${item.title}`, removed: true })),
+            changeItem(at, (item) => ({ ops: removeItemOps(item), say: `Take Out ${item.title}`, removed: true })),
         "item.order": ({ to, ...at }: Shape & { id: string; to: LayerTo }) =>
             changeItem(at, (item) => ({ ops: orderOps(item, to), say: `Order of ${item.title}` })),
         "item.get": ({ id, ...shape }: Shape & { id: string }) =>
