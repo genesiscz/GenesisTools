@@ -4,7 +4,19 @@ import Foundation
 struct ClipsWorkList: Decodable, Equatable {
     struct Wait: Decodable, Equatable { let code: String; let say: String; let until: String? }
     struct Step: Decodable, Equatable { let at: Int; let of: Int; let text: String }
-    struct Actor: Decodable, Equatable { let kind: String; let name: String? }
+    struct Actor: Decodable, Equatable {
+        let kind: String
+        let name: String?
+
+        /// Who did it, when that was not he himself.
+        var says: String? {
+            switch kind {
+            case "app": "By itself."
+            case "agent": name.map { "By an agent, \($0)." } ?? "By an agent."
+            default: nil
+            }
+        }
+    }
 
     struct Row: Decodable, Equatable, Identifiable {
         let job: ClipsJob

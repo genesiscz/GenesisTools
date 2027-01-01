@@ -8,7 +8,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { formatNamed } from "@genesiscz/utils/recording-editor/formats";
 import type { EditProject } from "@genesiscz/utils/recording-editor/project";
 import { RpcError } from "@genesiscz/utils/rpc/errors";
-import { readActivity, withDecisions } from "../activity";
+import { forRecordingPage, readActivity, withDecisions } from "../activity";
 import { addClip } from "../add";
 import { levelNamed } from "../audience/levels";
 import { shownAudience } from "../audience/shown";
@@ -442,7 +442,7 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
                 throw notFound("Nobody looked for the moments of this recording yet.");
             }
 
-            return withCleanTitle(withDecisions(now, readCandidates(vodId)?.candidates ?? []));
+            return withCleanTitle(forRecordingPage(withDecisions(now, readCandidates(vodId)?.candidates ?? [])));
         },
         "recording.candidates": async ({ vodId }, { by }) => {
             const file = candidatesOf(vodId);

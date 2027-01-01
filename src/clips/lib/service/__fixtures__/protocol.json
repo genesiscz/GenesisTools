@@ -1023,6 +1023,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": false,
                             "stretch": false
@@ -1174,6 +1175,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": false,
                             "stretch": false
@@ -1290,6 +1292,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -1337,6 +1340,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -2055,6 +2059,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -2572,6 +2577,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -4384,6 +4390,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -4901,6 +4908,7 @@
                             }
                         ],
                         "changed": true,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -5418,6 +5426,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -6067,6 +6076,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -6655,6 +6665,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -7170,6 +7181,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -7691,6 +7703,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -8410,6 +8423,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": false,
                             "stretch": false
@@ -8561,6 +8575,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": false,
                             "stretch": false
@@ -8677,6 +8692,7 @@
                             }
                         ],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true
@@ -8713,6 +8729,7 @@
                         "variant": "laughs",
                         "params": [],
                         "changed": false,
+                        "namesClippers": false,
                         "may": {
                             "move": false,
                             "stretch": false
@@ -15594,6 +15611,7 @@
                             }
                         ],
                         "changed": true,
+                        "namesClippers": false,
                         "may": {
                             "move": true,
                             "stretch": true

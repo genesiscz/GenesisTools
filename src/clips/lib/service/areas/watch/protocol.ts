@@ -58,6 +58,8 @@ export const streamerPageSchema = z.object({
     neverCutOut: z.boolean(),
     /** Other names of his that a person put to him: the one of his YouTube channel. */
     names: z.array(z.string()).default([]),
+    /** Whether a note may name the viewer who clipped a moment of his (compilation.clippers). */
+    namesClippers: z.boolean().default(false),
 });
 export type StreamerPage = z.infer<typeof streamerPageSchema>;
 

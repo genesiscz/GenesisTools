@@ -113,6 +113,8 @@ struct ClipsActivity: Decodable, Equatable {
         let title: String
         let views: Int
         let url: String
+        /// Who made it, only where the streamer allows the names.
+        var by: String?
     }
 
     struct Spike: Decodable, Equatable, Identifiable {
@@ -128,6 +130,8 @@ struct ClipsActivity: Decodable, Equatable {
         let clips: Int?
         let subs: Int?
         let reasons: [String]
+        /// The recording at the start of this moment, at its site.
+        var link: String?
     }
 
     let vod: Vod

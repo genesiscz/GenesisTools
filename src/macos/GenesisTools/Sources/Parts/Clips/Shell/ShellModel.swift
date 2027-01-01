@@ -437,6 +437,20 @@ final class ShellModel {
         }
     }
 
+    func nameClippers(_ slug: String, _ shown: Bool) {
+        HubMainBusy.measure("clips.streamer.clippers")
+        Task {
+            do {
+                let span = HubPerf.begin("clips.streamer.clippers", slug, awaits: true)
+                defer { span.end() }
+                try await backend.run("compilation.clippers", ["streamer": .text(slug), "shown": .flag(shown)])
+                await readPage()
+            } catch {
+                work.notice = .init(ClipsService.failure(error, of: "compilation.clippers"))
+            }
+        }
+    }
+
     // MARK: The clip on the stage
 
     /// The clips of the page in front, in the order the keys walk them.

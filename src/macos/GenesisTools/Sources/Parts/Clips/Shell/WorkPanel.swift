@@ -67,7 +67,7 @@ struct WorkPanel: View {
                 }
             }
             ForEach(waits) { row in
-                WorkRow(shell: shell, clip: row.job.target.clipId, kind: row.job.kind, title: row.job.label, words: [Self.what(row.job.kind), row.says].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")) {
+                WorkRow(shell: shell, clip: row.job.target.clipId, kind: row.job.kind, title: row.job.label, words: Self.words(Self.what(row.job.kind), row.says, row.by.says)) {
                     if row.first {
                         Text("next").font(ClipsFont.name(13)).foregroundStyle(skin(.second))
                     } else if row.waits?.code == "disk" {
@@ -88,7 +88,7 @@ struct WorkPanel: View {
             if !ended.isEmpty {
                 Text("Done today").font(ClipsFont.name(13)).foregroundStyle(skin(.second)).padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 2)
                 ForEach(ended) { row in
-                    WorkRow(shell: shell, clip: row.job.target.clipId, kind: row.job.kind, title: title(row), words: row.job.state == .failed ? PlainWords.failed(row.job).sentence : row.detail ?? "") {
+                    WorkRow(shell: shell, clip: row.job.target.clipId, kind: row.job.kind, title: title(row), words: Self.words(row.job.state == .failed ? PlainWords.failed(row.job).sentence : row.detail, row.by.says)) {
                         if row.job.state == .failed, let detail = PlainWords.failed(row.job).detail { DetailKey(text: detail) }
                         if let path = row.job.result?.path, row.job.state == .done { Button("Show") { PathOpener.reveal(path) }.buttonStyle(.clipsKey()).instantTooltip("Show the file in Finder") }
                         if row.job.state == .done, let address = address(row.job) { Button("Look") { NSWorkspace.shared.open(address) }.buttonStyle(.clipsKey()).instantTooltip("Open it on the site") }
@@ -105,6 +105,8 @@ struct WorkPanel: View {
         guard job.kind.hasPrefix("post."), let site = job.target.url else { return nil }
         return shell.card(job.target.clipId)?.out?.first { $0.platform == site }?.url.flatMap(URL.init)
     }
+
+    private static func words(_ parts: String?...) -> String { parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ") }
 
     /// What a job is for, when its name does not say it.
     private static func what(_ kind: String) -> String? { kind == ClipsAPI.LoadAhead.jobKind ? "Some seconds around it, so that you can make it longer." : nil }
@@ -142,6 +144,7 @@ private struct WorkHero: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: row.job.label).font(ClipsFont.part(16)).foregroundStyle(skin(.text)).lineLimit(2)
                     if !row.says.isEmpty { Text(verbatim: row.says).font(ClipsFont.read(13)).foregroundStyle(row.stuck == nil ? skin(.second) : skin(.warning)).lineLimit(2) }
+                    if let who = row.by.says { Text(verbatim: who).font(ClipsFont.read(12.5)).foregroundStyle(skin(.second)) }
                 }
                 Spacer(minLength: 0)
                 if let left = row.leftSec { Text(verbatim: ClipsTime.length(max(60, (left / 60).rounded(.up) * 60))).font(ClipsFont.name(14)).monospacedDigit().foregroundStyle(skin(.text)) }

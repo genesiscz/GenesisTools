@@ -3,6 +3,7 @@ import { logger } from "@genesiscz/utils/logger";
 import type { z } from "zod";
 import { readCandidates } from "./candidates";
 import type { ClipCard } from "./clip-card";
+import { showsClippers } from "./clipper";
 import { hillsOf } from "./hills";
 import { clipsDir } from "./paths";
 import { channelsOf, profileNamed } from "./prepare/source";
@@ -129,6 +130,7 @@ export async function streamerPage(name: string, cards: readonly ClipCard[]): Pr
         face: [...heads].sort((a, b) => b.quality - a.quality)[0] ?? null,
         neverCutOut: memory.cutout === "never",
         names: namesOf(slug),
+        namesClippers: showsClippers(slug),
     };
 }
 

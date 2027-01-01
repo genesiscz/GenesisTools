@@ -3165,6 +3165,7 @@
      "durationSec": 48,
      "title": "The car goes over the bridge",
      "views": 4749,
+     "by": "viewer-one",
      "url": "https://example.com/clip/206"
     },
     {
@@ -3361,6 +3362,7 @@
     {
      "number": 1,
      "id": "twitch-9000000001-22225",
+     "link": "https://example.com/videos/9000000001?t=22225",
      "fromSec": 22225,
      "toSec": 22310,
      "score": 12.8,
@@ -3378,6 +3380,7 @@
     {
      "number": 2,
      "id": "twitch-9000000001-12805",
+     "link": "https://example.com/videos/9000000001?t=12805",
      "fromSec": 12805,
      "toSec": 12886,
      "score": 11.6,
@@ -3427,6 +3430,7 @@
     {
      "number": 5,
      "id": "twitch-9000000001-3925",
+     "link": "https://example.com/videos/9000000001?t=3925",
      "fromSec": 3925,
      "toSec": 3996,
      "score": 8.8,
@@ -3622,6 +3626,7 @@
     {
      "id": "twitch-9000000001-3925",
      "vodUrl": "https://example.com/videos/9000000001",
+     "link": "https://example.com/videos/9000000001?t=3925",
      "fromSec": 3925,
      "toSec": 3996,
      "score": 8.8,
@@ -3827,6 +3832,7 @@
       }
      ],
      "changed": false,
+     "namesClippers": true,
      "may": {
       "move": false,
       "stretch": false
@@ -4430,6 +4436,7 @@
       }
      ],
      "changed": false,
+     "namesClippers": true,
      "may": {
       "move": false,
       "stretch": false
@@ -4551,6 +4558,7 @@
       }
      ],
      "changed": false,
+     "namesClippers": true,
      "may": {
       "move": true,
       "stretch": true
@@ -4598,6 +4606,7 @@
        }
       ]
      },
+     "namesClippers": true,
      "may": {
       "move": true,
       "stretch": true
@@ -4663,6 +4672,7 @@
      "params": [],
      "values": {},
      "changed": false,
+     "namesClippers": true,
      "may": {
       "move": false,
       "stretch": false
@@ -4739,6 +4749,7 @@
       }
      },
      "changed": false,
+     "namesClippers": true,
      "may": {
       "move": true,
       "stretch": true
@@ -4760,6 +4771,7 @@
      "params": [],
      "values": {},
      "changed": false,
+     "namesClippers": true,
      "may": {
       "move": false,
       "stretch": false

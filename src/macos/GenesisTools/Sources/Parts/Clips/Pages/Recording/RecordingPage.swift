@@ -228,6 +228,7 @@ struct RecordingPanel: View {
             HStack(spacing: 8) {
                 Button { shell.go(toSecond: model.isInFront ? model.player.second : shell.onStage?.atSec ?? 0) } label: { KeyLabel(title: "Cut another part by hand", symbol: "scissors", letter: "I O") }
                     .buttonStyle(.clipsKey(.plain)).instantTooltip("Drag over the landscape, or press I at the start and O at the end")
+                ViewerClipsKeys(shell: shell, activity: activity, spike: spikeInFront)
                 if activity.lane("chat") == nil {
                     Button { model.find() } label: { KeyLabel(title: model.lookJob == nil ? "Read the chat" : "Reading the chat", symbol: "bubble.left") }.buttonStyle(.clipsKey(.plain)).disabled(model.lookJob != nil)
                         .instantTooltip(activity.lanes.first { $0.id == "chat" }?.missing ?? "The chat was not read yet")
@@ -241,6 +242,14 @@ struct RecordingPanel: View {
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(skin(.field), in: RoundedRectangle(cornerRadius: ClipsMeasure.panelCorner, style: .continuous))
+    }
+
+    /// The moment in front, also when the stage shows the clip that was cut of it.
+    private var spikeInFront: ClipsActivity.Spike? {
+        if model.isByHand { return nil }
+        if let chosen = model.chosen { return chosen }
+        guard let second = shell.onStage?.atSec else { return nil }
+        return activity.spikes.first { second >= $0.fromSec && second < $0.toSec }
     }
 
     @ViewBuilder private var main: some View {
