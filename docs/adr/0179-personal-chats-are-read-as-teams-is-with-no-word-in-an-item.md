@@ -22,11 +22,12 @@ field for a task, so the work is the one of Teams (ADR 0176). The words are priv
 4. **The position is a row and what stood there.** A row id alone is no position after another database came back: the
    reader then starts at the first day, and the origin key stops a second item. A saved row that is gone says the same,
    also when only its message was deleted. The model then reads those lines again, within its limit of a day.
-5. **A name belongs to one chat, in Teams too.** The first read after the owner gave a name keeps the id of its chat
-   beside the saved position (`intake_state.bound`), not in the settings. It is kept before a line of the chat is opened
-   or downloaded, and a run that cannot keep it reads nothing. Another chat of that name never answers to it,
-   also when the first one is gone: it is listed with its mark, and the run counts the name whose chat is gone. A name
-   that leaves the settings loses its id.
+5. **A name belongs to one chat, in Teams too.** The command that takes the name from the owner looks up the id of its
+   chat and keeps it beside the saved position (`intake_state.bound`), not in the settings. A name that no chat has is
+   refused. A read opens only names with an id, so a name that came into the file by hand waits until he gives it again.
+   To learn the id at the first read was rejected: the name could move to another chat before that. Another chat of that
+   name never answers to it, also when the first one is gone: it is listed with its mark, and the run counts the name
+   whose chat is gone. A name that leaves the settings loses its id.
 6. **Telegram goes to the network only for a run in which a model reads**, and syncs only the named chats. One run
    downloads at most 500 messages of a chat, from the first day on, and the history keeps what is left as a gap for the
    next run. Its local history is opened read-only, because opening the store of the tool migrates it, which a look must

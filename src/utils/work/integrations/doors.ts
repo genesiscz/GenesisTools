@@ -4,6 +4,7 @@ import { formatLocalDate } from "@genesiscz/utils/date";
 import { errorMessage } from "@genesiscz/utils/error-message";
 import {
     workIntakeInstallCommand,
+    workIntakeRunCommand,
     workIntegrationUseCommand,
     workTriggersInstallCommand,
 } from "@genesiscz/utils/genesis-tools/tools/work";
@@ -271,6 +272,40 @@ export async function readers({ ctx }: Ask): Promise<Reply<ReadersResult>> {
         : okReply("readers", { readers: (await port.readers()?.options()) ?? [] });
 }
 
+/** The ids behind the names that are new, or why they cannot be named. Names that are paths have none. */
+async function placesOf(
+    { id, label, reads }: Integration,
+    scopes: readonly string[],
+    db: WorkContext["db"]
+): Promise<{ learnt: ReadonlyMap<string, string> } | { refused: Diagnostic }> {
+    const bound = new Map(Object.entries(intakeStore(db).peek(id).bound));
+    const names = new Set(scopes.filter((name) => !bound.has(name)));
+
+    if (reads === null || reads.idsOf === null || names.size === 0) {
+        return { learnt: new Map() };
+    }
+
+    const learnt = await reads.idsOf({ names, bound });
+
+    if ("kind" in learnt) {
+        const { reason, fix } = learnt;
+        const help = fix === null ? "" : ` ${fix.sentence} ${fix.command}`;
+        return { refused: errorDiagnostic("PLACES_UNREADABLE", `${reason}${help}`, "scopes") };
+    }
+
+    const strange = [...names].filter((name) => !learnt.has(name));
+    const look = workIntakeRunCommand(id, "--dry-run");
+    return strange.length === 0
+        ? { learnt }
+        : {
+              refused: errorDiagnostic(
+                  "NO_SUCH_PLACE",
+                  `${label} has nothing with the name ${strange.map((name) => `"${name}"`).join(", ")} now. See the names: ${look}`,
+                  "scopes"
+              ),
+          };
+}
+
 export async function integrationUse(
     { integration: id, ...change }: IntegrationChange & { integration: string },
     { ctx, dryRun }: Ask
@@ -308,6 +343,12 @@ export async function integrationUse(
 
     if (unfit !== null) {
         return failReply(verb, [errorDiagnostic("READER_REFUSED", unfit, "ai")]);
+    }
+
+    const places = await placesOf(integration, Object.keys(change.scopes ?? {}), ctx.db);
+
+    if ("refused" in places) {
+        return failReply(verb, [places.refused]);
     }
 
     const document = port.document();
@@ -381,7 +422,7 @@ export async function integrationUse(
         }
 
         if (!dryRun) {
-            intakeStore(ctx.db).unbind(id, Object.keys(outcome.changed.scopes));
+            intakeStore(ctx.db).bind(id, Object.keys(outcome.changed.scopes), places.learnt);
         }
 
         const row = rowOf(integration, { config: outcome.changed, problem: null }, ctx);

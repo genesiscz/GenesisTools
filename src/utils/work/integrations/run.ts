@@ -16,6 +16,9 @@ import type { Counts, Integration, RunTally } from "./types";
 export const INTAKE_TICK_MINUTES = 5;
 /** A model answers in seconds, not in milliseconds, so a run reads fewer pages of such a source. */
 const JUDGED_PAGES = 4;
+const NAME_AGAIN = `--scopes '{"<name>": "<project>"}'`;
+const UNKNOWN_NAMES =
+    "Nobody knows which place stands behind a name that you gave, so it is not read until you name it again.";
 const TAKEN_OVER = "Another run took over. What was filed stays, and the next run goes on.";
 /** After so many answers in a row that do not read, the next such lines are counted and passed over. */
 const GIVE_UP_AFTER = 2;
@@ -182,8 +185,12 @@ export async function runIntake(
 
     const started = now();
     const reader = readerOf(reads.ai, config.ai);
-    const current = readWith(config, reader.by !== "off");
-    const { lastRun: last, lastRead, readWith: before, failures } = store.peek(id);
+    const { lastRun: last, lastRead, readWith: before, failures, bound: kept } = store.peek(id);
+    const bound = new Map(Object.entries(kept).filter(([name]) => Object.hasOwn(config.scopes, name)));
+    // A name with no id could be another place by now: the file was changed by hand, or an older build kept no id.
+    const known = Object.entries(config.scopes).filter(([name]) => reads.idsOf === null || bound.has(name));
+    const unknown = Object.keys(config.scopes).length - known.length;
+    const current = readWith(config, reader.by !== "off", bound);
     // A place that the owner has just named, and a read that is not at its end, do not wait.
     const goesOn = lastRead?.behind === true && failures < TRY_AT_ONCE;
     const atOnce = goesOn || (before !== null && before !== current);
@@ -202,28 +209,15 @@ export async function runIntake(
 
     const since = options.since ?? row.since;
     // Nobody named what may be read. A person who asks still gets the names, so there is something to pick from.
-    const onlyNames = off || (reads.needsScope && Object.keys(config.scopes).length === 0);
-    const opens = onlyNames ? { ...config, scopes: {} } : config;
+    const onlyNames = off || (reads.needsScope && known.length === 0);
+    const opens = { ...config, scopes: onlyNames ? {} : Object.fromEntries(known) };
     let cursor = options.since === null && !onlyNames && row.readWith === current ? row.cursor : null;
     const looks = dryRun || onlyNames;
     const previewed = new Set<string>();
     const keysOf = ({ origin, formerly }: IntakeEntry) => [origin.key, ...formerly];
     // A name that left the settings is forgotten, also by a run that reads nothing.
-    const bound = new Map(Object.entries(row.bound).filter(([name]) => Object.hasOwn(config.scopes, name)));
-    const keepBound = () => store.bind(id, { owner, now: now() }, bound);
-
-    const bind = (learnt: ReadonlyMap<string, string>) => {
-        for (const [name, placeId] of learnt) {
-            bound.set(name, placeId);
-        }
-
-        if (!looks && !keepBound()) {
-            throw new Error(TAKEN_OVER);
-        }
-    };
-
-    if (!dryRun && bound.size < Object.keys(row.bound).length) {
-        keepBound();
+    if (!dryRun && bound.size < Object.keys(kept).length) {
+        store.bind(id, Object.keys(config.scopes));
     }
 
     const most = reader.by === "off" || looks || options.rest ? options.pages : Math.min(options.pages, JUDGED_PAGES);
@@ -276,7 +270,6 @@ export async function runIntake(
                     // Asked for each page: the page before could have filed the same thing.
                     outcomes: store.outcomes(id),
                     bound,
-                    bind,
                     giveUp: unreadable >= GIVE_UP_AFTER,
                     ...(judge ? { judge } : {}),
                 },
@@ -362,7 +355,9 @@ export async function runIntake(
 
         report.problem = off
             ? "It is off, so it names the places and opens none of them."
-            : "Nobody named what it may read, so nothing is read.";
+            : unknown > 0
+              ? UNKNOWN_NAMES
+              : "Nobody named what it may read, so nothing is read.";
         const project = deps.config === null ? "--project <project> " : "";
         const named = Object.keys(config.scopes).length > 0;
         report.fix = {
@@ -370,12 +365,19 @@ export async function runIntake(
                 id,
                 [
                     ...(deps.config === null || off ? [`--enabled true ${project}`.trim()] : []),
-                    ...(named ? [] : [`--scopes '{"<name>": "<project>"}'`]),
+                    ...(named && unknown === 0 ? [] : [NAME_AGAIN]),
                 ].join(" ")
             ),
-            sentence: named
-                ? "Turn it on when it may read the places that are named."
-                : "Name each place that may be read, with the project of its items.",
+            sentence:
+                named && unknown === 0
+                    ? "Turn it on when it may read the places that are named."
+                    : "Name each place that may be read, with the project of its items.",
+        };
+    } else if (unknown > 0 && report.problem === null) {
+        report.problem = UNKNOWN_NAMES;
+        report.fix = {
+            command: workIntegrationUseCommand(id, NAME_AGAIN),
+            sentence: "Name each place that may be read, with the project of its items.",
         };
     }
 

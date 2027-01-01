@@ -6,9 +6,10 @@ import { TGClient } from "@app/telegram/lib/TGClient";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import type { JudgeLine, JudgeLines } from "@genesiscz/utils/work/integrations/judge";
 import { aiSchema, type IntegrationConfig } from "@genesiscz/utils/work/integrations/shapes";
-import type { PageInput, RunTally } from "@genesiscz/utils/work/integrations/types";
+import type { RunTally } from "@genesiscz/utils/work/integrations/types";
 import bigInt from "big-integer";
 import { Api } from "telegram";
+import { namedIds } from "../chats.testing";
 import { type TelegramDeps, telegramIntegration } from "./index";
 import { openTelegram, syncChats } from "./reader";
 
@@ -87,13 +88,12 @@ async function read(
         with: own = {} as Partial<TelegramDeps>,
         cursor = null as unknown,
         model = judge as JudgeLines | "not-asked" | null,
-        bound = new Map<string, string>(),
-        bind = (() => {}) as PageInput["bind"],
+        bound = undefined as ReadonlyMap<string, string> | undefined,
     } = {}
 ) {
     const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
-    const { reads } = telegramIntegration({ ...deps(), ...own });
-    const got = await reads?.page(
+    const telegram = telegramIntegration({ ...deps(), ...own });
+    const got = await telegram.reads?.page(
         {
             config: setup,
             cursor,
@@ -103,8 +103,7 @@ async function read(
             signal: AbortSignal.timeout(5000),
             tally,
             outcomes: new Map(),
-            bound,
-            bind,
+            bound: bound ?? (await namedIds(telegram, setup.scopes)),
             ...(model ? { judge: model } : {}),
         },
         () => true
@@ -187,22 +186,10 @@ describe("a named chat", () => {
         expect([...tally.unnamed].filter((name) => name.startsWith("Eva Invented ("))).toHaveLength(1);
     });
 
-    test("the id of a name is kept before its chat is downloaded, and nothing is downloaded without it", async () => {
-        const order: unknown[] = [];
-        const sync: TelegramDeps["sync"] = async (ids) => {
-            order.push(ids);
-            return "synced";
-        };
-        await page(config(["Eva Invented"]), { with: { sync }, bind: (learnt) => order.push([...learnt]) });
-        expect(order.slice(0, 2)).toEqual([[["Eva Invented", EVA]], [EVA]]);
+    test("nothing is downloaded or read for a name that has no id", async () => {
+        const { entries } = await page(config(["Eva Invented"]), { bound: new Map() });
 
-        const refused = read(config(["Eva Invented"]), {
-            bind: () => {
-                throw new Error("not kept");
-            },
-        });
-        await expect(refused).rejects.toThrow("not kept");
-        expect(syncs).toEqual([]);
+        expect([entries, syncs, asked]).toEqual([[], [], []]);
     });
 
     test("two chats with one name need the name with its end", async () => {

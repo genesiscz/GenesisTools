@@ -3,7 +3,14 @@
  * page of one read. Each one brings a reader of its own copy on this Mac. A message has no field for a task, so each line
  * of a named chat is a "maybe" for the model.
  */
-import type { Finding, ReadContext, ReadPage, Thing } from "@genesiscz/utils/work/integrations/types";
+import type {
+    Blocked,
+    Finding,
+    NamesAsk,
+    ReadContext,
+    ReadPage,
+    Thing,
+} from "@genesiscz/utils/work/integrations/types";
 
 /** A pasted log is no ask, and its first words say what it is. */
 const TEXT_MAX = 1_500;
@@ -121,16 +128,16 @@ export function uniqueNames<T extends { id: string }>(chats: readonly T[], shown
     }
 }
 
-type ChatNames = Pick<ReadContext<unknown, unknown>, "named" | "bound" | "bind">;
+type ChatNames = Pick<ReadContext<unknown, unknown>, "named" | "bound">;
 
 /**
- * The chats of a reader under the names the owner gave. A name belongs to the chat that had it at the first read after he
- * gave it (`bound`, by name): that chat answers to it whatever it is called now, and another chat of that name never
- * does, also when the first one is gone. The id is kept here, before the caller opens or downloads a line.
+ * The chats of a reader under the names the owner gave. A name belongs to the chat that had it when he gave it (`bound`,
+ * by name): that chat answers to it whatever it is called now, and another chat of that name never does, also when the
+ * first one is gone. A name without an id opens nothing.
  */
 export function scopedChats<C extends ChatPlace>(
     chats: ChatReader<C>,
-    { named, bound, bind }: ChatNames
+    { named, bound }: ChatNames
 ): {
     all: C[];
     /** The chats that a name of `named` opens. */
@@ -162,19 +169,30 @@ export function scopedChats<C extends ChatPlace>(
 
         return { ...chat, name: marked(chat.name, hash, length) };
     });
-    const answers = all.filter(({ name }) => named.has(name));
     const there = new Set(listed.map(({ id }) => id));
-    const learnt = new Map(answers.filter(({ name }) => !bound.has(name)).map(({ name, id }) => [name, id]));
-
-    if (learnt.size > 0) {
-        bind(learnt);
-    }
 
     return {
         all,
-        answers,
+        answers: all.filter(({ id }) => saved.has(id)),
         gone: held.filter(([, id]) => !there.has(id)).map(([name]) => name),
     };
+}
+
+/** The ids behind these names now (`ReadsSpec.idsOf`). It closes the chats, and it opens no message. */
+export function chatIds<C extends ChatPlace>(
+    chats: ChatReader<C> | Blocked,
+    { names, bound }: NamesAsk
+): ReadonlyMap<string, string> | Blocked {
+    if ("kind" in chats) {
+        return chats;
+    }
+
+    try {
+        const { all } = scopedChats(chats, { named: names, bound });
+        return new Map(all.filter(({ name }) => names.has(name)).map(({ name, id }) => [name, id]));
+    } finally {
+        chats.close();
+    }
 }
 
 const clip = (text: string) => (text.length <= TEXT_MAX ? text : `${text.slice(0, TEXT_MAX - 1)}…`);

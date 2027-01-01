@@ -24,7 +24,7 @@ export interface IntakeRow {
     problem: string | null;
     failures: number;
     lastRead: LastRead | null;
-    /** The id that each named scope had at its first read, by name (`ReadContext.bound`). */
+    /** The id that each scope had when the owner named it, by name (`ReadContext.bound`). */
     bound: Record<string, string>;
 }
 
@@ -59,10 +59,8 @@ export interface IntakeStore {
         lease: { owner: string; now: Date },
         saved: { cursor: unknown; readWith: string; since: string | null }
     ): boolean;
-    /** Keeps the ids of the named scopes. False when the lease is lost. */
-    bind(integration: string, lease: { owner: string; now: Date }, bound: ReadonlyMap<string, string>): boolean;
-    /** Forgets the id of each name that is not in `named`. */
-    unbind(integration: string, named: readonly string[]): void;
+    /** Keeps the ids of these new names, and forgets the id of each name that is not in `named`. */
+    bind(integration: string, named: readonly string[], learnt?: ReadonlyMap<string, string>): void;
     /** Counts one call of the model on this day; false when the limit is reached. */
     countJudge(integration: string, day: string, limit: number): boolean;
     /** Takes the last one back, because nothing was sent. */
@@ -124,24 +122,16 @@ export function intakeStore(db: Database): IntakeStore {
             return moved.changes > 0;
         },
 
-        bind(integration, { owner, now }, bound) {
-            const kept = db.run(
-                `UPDATE intake_state SET bound = ?
-                 WHERE integration = ? AND lease_owner = ? AND lease_until > ?`,
-                [SafeJSON.stringify(Object.fromEntries(bound), { strict: true }), integration, owner, now.toISOString()]
-            );
-            return kept.changes > 0;
-        },
-
-        unbind(integration, named) {
+        bind: db.transaction((integration, named, learnt = new Map()) => {
             const { bound } = peek(integration);
             const kept = Object.entries(bound).filter(([name]) => named.includes(name));
 
-            if (kept.length < Object.keys(bound).length) {
-                const saved = SafeJSON.stringify(Object.fromEntries(kept), { strict: true });
+            if (learnt.size > 0 || kept.length < Object.keys(bound).length) {
+                const saved = SafeJSON.stringify(Object.fromEntries([...kept, ...learnt]), { strict: true });
+                db.run("INSERT OR IGNORE INTO intake_state (integration) VALUES (?)", [integration]);
                 db.run("UPDATE intake_state SET bound = ? WHERE integration = ?", [saved, integration]);
             }
-        },
+        }),
 
         countJudge(integration, day, limit) {
             const counted = db.run(

@@ -13,6 +13,7 @@ import { openWorkDb } from "@genesiscz/utils/work/store/db";
 import { itemOfEntry } from "@genesiscz/utils/work/store/decide";
 import { sqlView } from "@genesiscz/utils/work/store/view";
 import type { ChatReader } from "../chats";
+import { namedIds } from "../chats.testing";
 import { imessageIntegration } from "./index";
 import { openImessage } from "./reader";
 
@@ -128,8 +129,8 @@ async function page(
     { cursor = null as unknown, model = judge as JudgeLines | "not-asked" | null, limit = 25 } = {}
 ) {
     const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
-    const { reads } = imessageIntegration(open);
-    const got = await reads?.page(
+    const messages = imessageIntegration(open);
+    const got = await messages.reads?.page(
         {
             config: setup,
             cursor,
@@ -139,6 +140,7 @@ async function page(
             signal: AbortSignal.timeout(5000),
             tally,
             outcomes: new Map(),
+            bound: await namedIds(messages, setup.scopes),
             ...(model ? { judge: model } : {}),
         },
         () => true
@@ -152,13 +154,10 @@ async function page(
 }
 
 /** The whole engine over an in-memory work store, with a model that calls each "please" a task. */
-function engine(during: { opens?: (db: Database) => void; asks?: (db: Database) => void } = {}) {
+function engine() {
     const db = openWorkDb(":memory:");
     const store = intakeStore(db);
-    const integration = imessageIntegration(async () => {
-        during.opens?.(db);
-        return open();
-    });
+    const integration = imessageIntegration(open);
     const ctx = {
         db,
         actor: intakeActor("imessage"),
@@ -173,7 +172,6 @@ function engine(during: { opens?: (db: Database) => void; asks?: (db: Database) 
     };
     const call: JudgeCall = async ({ lines }) => {
         asked.push([...lines]);
-        during.asks?.(db);
         const verdicts = lines.map(({ text }, index) => ({
             ref: `m${index}`,
             mine: text.includes("please"),
@@ -184,7 +182,14 @@ function engine(during: { opens?: (db: Database) => void; asks?: (db: Database) 
         }));
         return { ok: true, reply: { lines: verdicts } };
     };
-    const run = (scopes: string[]) =>
+    const bound = () => store.peek("imessage").bound;
+    /** What the door does when the owner names these chats. */
+    const name = async (scopes: string[]) => {
+        const held = new Map(Object.entries(bound()));
+        const fresh = scopes.filter((scope) => !held.has(scope)).map((scope) => [scope, true]);
+        store.bind("imessage", scopes, await namedIds(integration, Object.fromEntries(fresh), held));
+    };
+    const read = (scopes: string[]) =>
         runIntake(
             integration,
             {
@@ -217,7 +222,11 @@ function engine(during: { opens?: (db: Database) => void; asks?: (db: Database) 
                 limit: 25,
             }
         );
-    return { db, run, bound: () => store.peek("imessage").bound };
+    const run = async (scopes: string[]) => {
+        await name(scopes);
+        return read(scopes);
+    };
+    return { db, run, read, bound };
 }
 
 const sent = () => asked.flat().map(({ text }) => text);
@@ -351,9 +360,6 @@ describe("a named chat", () => {
     test("a name stays with the chat that had it first, also when that chat is gone", async () => {
         const { db, run, bound } = engine();
         await run(["Eva Invented"]);
-        // A position saved before the names were kept: the next run keeps them.
-        db.run("UPDATE intake_state SET bound = NULL");
-        await run(["Eva Invented"]);
         expect(bound()).toEqual({ "Eva Invented": EVA });
 
         store([
@@ -384,26 +390,24 @@ describe("a named chat", () => {
         db.close();
     });
 
-    test("a name is kept before a model reads a line of its chat", async () => {
-        const kept: unknown[] = [];
-        const { db, run } = engine({
-            asks: (held) =>
-                kept.push(held.query("SELECT bound FROM intake_state WHERE integration = 'imessage'").get()),
+    test("a name that has no id opens no line, and it is read from the first day once he names it again", async () => {
+        const { db, run, read, bound } = engine();
+        await run(["Petr Invented"]);
+        asked = [];
+        selected = [];
+        // The file was changed by hand, or an older build kept no id.
+        expect(await read(["Petr Invented", "Eva Invented"])).toMatchObject({
+            made: 0,
+            problem: expect.stringContaining("until you name it again"),
+            fix: { command: expect.stringContaining("--scopes") },
         });
-        await run(["Eva Invented"]);
+        expect(sent().join()).not.toContain("Eva Invented");
+        db.run("UPDATE intake_state SET bound = NULL");
+        selected = [];
+        expect(await read(["Eva Invented"])).toMatchObject({ outcome: "blocked", made: 0 });
+        expect([bound(), selected]).toEqual([{}, []]);
 
-        expect(kept).toEqual([{ bound: `{"Eva Invented":"${EVA}"}` }]);
-        db.close();
-    });
-
-    test("a run that cannot keep the name of a chat reads no line of it", async () => {
-        const { db, run, bound } = engine({
-            opens: (held) => held.run("UPDATE intake_state SET lease_owner = 'run-2'"),
-        });
-
-        expect(await run(["Eva Invented"])).toMatchObject({ outcome: "failed", made: 0 });
-        expect(asked).toEqual([]);
-        expect(bound()).toEqual({});
+        expect(await run(["Eva Invented"])).toMatchObject({ outcome: "ran", made: 2, problem: null });
         db.close();
     });
 

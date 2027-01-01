@@ -93,6 +93,7 @@ export function defineIntegration<
                                     await reads.refresh?.(signal, parsed.data);
                                 }
                             },
+                  idsOf: reads.idsOf?.bind(reads) ?? null,
                   ai: reads.ai ?? null,
                   page: (input, isLocal) => readPage({ spec, reads, input, isLocal }),
               }
@@ -201,7 +202,6 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
         from: dayStart(since ?? days.sort()[0] ?? config.from),
         named: new Set(Object.keys(config.scopes)),
         bound: ask.input.bound ?? new Map(),
-        bind: ask.input.bind ?? (() => {}),
         model: judge === undefined ? "none" : judge === "not-asked" ? judge : "reads",
         outcomes: ask.input.outcomes,
         limit,
