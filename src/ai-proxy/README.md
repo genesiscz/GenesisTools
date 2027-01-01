@@ -708,6 +708,9 @@ the owner key.
   subscriptions). Only the owner key can. A client's attempt gets
   `403 {"type":"forbidden","code":"provider_not_allowed"}`, and a config that grants a subscription provider to a
   client refuses to boot.
+- **A caller can refuse to pay.** With the header `x-ai-proxy-access: subscriptions` a request whose route ends at an account
+  that costs money for each call gets `403 {"type":"forbidden","code":"metered_not_allowed"}`, and nothing is sent. The
+  proxy looks at the account that it has just picked, so a change of the accounts cannot slip in between.
 - **Scope:** `allowedProviders` (set with `clients add --provider`) lists the provider types a client may use.
   Omitted means every non-subscription provider.
 - **Quotas:** `monthlyTokenCap` and `monthlyCostCapUsd` are enforced per UTC month against `usage/clients.json`. An

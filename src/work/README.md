@@ -550,7 +550,7 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   back to what the integration says: `account` for `mail` and `teams`, no model for the others. There a model that you choose
   only adds the day and the urgency, and for `meetings` it also reads the steps that name nobody. A model never decides
   that work of yours is none. `about` is what matters to you, in your words, and every call carries it. One call reads up
-  to 25 rows, 40 calls a day at most (`callsPerDay`). What the model did not read (no yes yet, the limit of the day, an
+  to 25 rows, 40 calls a day unless `callsPerDay` says another number. What the model did not read (no yes yet, the limit of the day, an
   error) waits for the next run. A dry run asks no model and counts the rows. The first call also opens the window of the
   vault, because `tools work` needs the key of your account. Without a yes there nothing is sent, and the background asks
   again after a day, also when nobody was there to answer. To answer it now, run

@@ -79,6 +79,8 @@ export interface JudgeAsk {
     system: string;
     prompt: string;
     signal: AbortSignal;
+    /** Before each request after the first one, such as one on the next account: false when the limit of the day is reached. */
+    another(): boolean;
 }
 export type JudgeCall = (ask: JudgeAsk) => Promise<{ ok: true; reply: JudgeReply } | JudgeStopped>;
 
@@ -186,7 +188,8 @@ export function judgeWith(ask: {
         }
 
         const prompt = judgePrompt(lines);
-        const answer = await call({ integration, label, does, reader, lines, task, system, prompt, signal });
+        const another = () => budget.take();
+        const answer = await call({ integration, label, does, reader, lines, task, system, prompt, signal, another });
 
         if (answer.ok) {
             return { ok: true, verdicts: verdictsOf(answer.reply, lines.length) };

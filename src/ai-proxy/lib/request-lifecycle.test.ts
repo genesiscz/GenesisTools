@@ -12,6 +12,7 @@ import { createRuntime, startAiProxyServer } from "@app/ai-proxy/lib/server";
 import { createSessionRecord } from "@app/ai-proxy/lib/sessions/records";
 import { getAiProxyStorage, resetAiProxyStorage } from "@app/ai-proxy/lib/storage";
 import type { AiProxyConfig } from "@app/ai-proxy/lib/types";
+import { PROXY_ACCESS_HEADER } from "@genesiscz/utils/ai/proxy/access";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 
@@ -20,6 +21,8 @@ import { SafeJSON } from "@genesiscz/utils/json";
 
 const PROXY_KEY = "test-proxy-key-0123456789abcdef";
 const MODEL = "work/grok/grok-test";
+/** A login that costs nothing for each call. */
+const SEAT_MODEL = "seat/grok/grok-test";
 const THROWING_MODEL = "grok-throws";
 
 interface UpstreamCall {
@@ -105,10 +108,13 @@ const DOORS = {
 type DoorName = keyof typeof DOORS;
 const DOOR_NAMES = Object.keys(DOORS) as DoorName[];
 
-async function post(path: string, init: { key: string; body?: string }): Promise<{ status: number; json: unknown }> {
+async function post(
+    path: string,
+    init: { key: string; body?: string; headers?: Record<string, string> }
+): Promise<{ status: number; json: unknown }> {
     const res = await fetch(`${baseUrl}${path}`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${init.key}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${init.key}`, "Content-Type": "application/json", ...init.headers },
         body: init.body,
     });
     const text = await res.text();
@@ -143,6 +149,7 @@ beforeAll(async () => {
                 apiKey: "xai-test-key-not-real-2",
                 baseUrl: "http://127.0.0.1:9",
             },
+            { name: "seat", provider: "grok-subscription", providerSlug: "grok", enabled: true },
         ],
     };
 
@@ -360,6 +367,27 @@ describe("model doors: a routed request reaches the provider", () => {
         expect(res.status).toBe(200);
         expect(res.json).toMatchObject({ object: "response", status: "completed" });
     });
+});
+
+describe("model doors: a caller that allows subscriptions only", () => {
+    for (const door of DOOR_NAMES) {
+        it(`${door}: an account that costs money is refused before anything is sent, and a subscription is not`, async () => {
+            const before = upstreamCalls.length;
+            const ask = (model: string) =>
+                post(DOORS[door].path, {
+                    key: PROXY_KEY,
+                    body: SafeJSON.stringify(DOORS[door].body(model)),
+                    headers: { [PROXY_ACCESS_HEADER]: "subscriptions" },
+                });
+            const refused = await ask(MODEL);
+            expect(refused.status).toBe(403);
+            expect(SafeJSON.stringify(refused.json)).toContain("costs money for each call");
+            expect(upstreamCalls).toHaveLength(before);
+
+            // This home has no login, so the seat gets through the gate and then has no provider.
+            expect((await ask(SEAT_MODEL)).status).toBe(503);
+        });
+    }
 });
 
 describe("model doors: a session key", () => {

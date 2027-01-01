@@ -57,6 +57,10 @@ export function describeAccountCredential(account: AiProxyAccountConfig): Accoun
     };
 }
 
+/** Nobody knows who pays for a provider that this build does not know, so it costs money until the owner says so. */
+export const costsMoney = ({ source, billed }: Pick<AccountCredentialDescription, "source" | "billed">) =>
+    billed || source === "unknown";
+
 export function accountConfigFingerprint(account: AiProxyAccountConfig): string {
     const configuredKey = account.apiKey?.trim();
 
