@@ -413,6 +413,7 @@ final class StudioModel {
     var redoTitle: String? { undone.last.map { "Redo \($0.title)" } }
 
     func undo() {
+        guard writing?.kind != .write else { return tell(.init(text: "Claude is writing this video. Stop it to undo a change.")) }
         guard let step = steps.popLast() else { return }
         HubMainBusy.measure("clips.studio.undo")
         undone.append(step)
@@ -420,6 +421,7 @@ final class StudioModel {
     }
 
     func redo() {
+        guard writing?.kind != .write else { return tell(.init(text: "Claude is writing this video. Stop it to redo a change.")) }
         guard let step = undone.popLast() else { return }
         HubMainBusy.measure("clips.studio.redo")
         steps.append(step)

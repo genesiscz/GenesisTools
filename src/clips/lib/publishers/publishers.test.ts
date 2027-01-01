@@ -12,6 +12,8 @@ import { setPaused } from "../auto";
 import { readChannels, saveChannels } from "../channels";
 import { readClip, saveClip } from "../clip";
 import { newCompilation } from "../compilation/store";
+import { startClipsService } from "../service/service";
+import { QUIET_MAC, quietClock } from "../service/test-service";
 import { profilesDir, setProfilesDir } from "../settings";
 import { connectAccount, disconnectAccount, listPublishers } from "./accounts";
 import { hashtagsOf, mentionsOf } from "./caption-parts";
@@ -563,6 +565,57 @@ describe("publications", () => {
         const counts = listPublications().find((row) => row.clipId === other)?.views;
         expect(seen).toHaveLength(4);
         expect(counts?.map(({ count }) => count)).toEqual([70, 70]);
+    });
+
+    test("a number is not written to a link that was given while the site was asked", async () => {
+        saveTestClip(10);
+        recordPublished({ ...where, url });
+        const read = async () => {
+            recordPublished({ ...where, url: `${url}9` });
+            return 70;
+        };
+
+        const at = Date.parse("2026-02-01T00:00:00.000Z");
+        expect(await countDueViews({ read, now: () => at })).toEqual({ asked: 1, counted: 0 });
+        expect(listPublications().flatMap((row) => row.views)).toEqual([]);
+    });
+
+    test("the service looks at the network when the views are due, also when no job made it look", async () => {
+        saveTestClip(10);
+        recordPublished({ ...where, url });
+        let isOffline = true;
+        const mac = {
+            read: async () => ({ ...QUIET_MAC, at: Date.now(), offline: isOffline }),
+            forget: () => undefined,
+        };
+        const asked = Promise.withResolvers<string>();
+        const start = await startClipsService({
+            dir: join(home, "svc"),
+            idleMs: 0,
+            mac,
+            viewsAfterMs: 500,
+            viewsEveryMs: 100,
+            deps: {
+                clock: quietClock,
+                posting: posting.deps,
+                readViews: async (link) => {
+                    asked.resolve(link);
+                    return 5;
+                },
+            },
+        });
+
+        if (start.status !== "started") {
+            throw new Error("another service answered");
+        }
+
+        try {
+            isOffline = false;
+            expect(await asked.promise).toBe(url);
+        } finally {
+            start.service.stop("test");
+            await start.service.stopped;
+        }
     });
 
     test("that two programs record at once are all there", async () => {

@@ -247,7 +247,12 @@ export function studioHandlers({
                 values: z.toJSONSchema(values, { io: "input" }),
             })),
         }),
-        "studio.series": (params: SeriesChange) => answered(() => setSeries(params)),
+        "studio.series": (params: SeriesChange) =>
+            answered(async () => {
+                const series = await setSeries(params);
+                changed({ what: "studio", id: null });
+                return series;
+            }),
         "studio.new": ({
             series = "science",
             ...wanted

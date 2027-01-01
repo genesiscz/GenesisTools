@@ -2,6 +2,7 @@ import type { FileRef, MediaAsk, MediaOffer } from "@genesiscz/utils/ai/catalog/
 import { quoteMedia } from "@genesiscz/utils/ai/catalog/media/types";
 import {
     type CostClass,
+    covers,
     fingerprintOf,
     type MediaOrder,
     type OrderState,
@@ -128,14 +129,18 @@ export function needsOf(input: {
         const served = servedBy(orders, plain);
         const answers = orders.filter(({ recipe }) => recipe === served.recipe);
         const there = answers.filter((order) => !isLost(order));
-        const made = there.filter(({ state, file }) => state === "ready" && file !== null);
+        const made = there.filter(
+            (order) => order.state === "ready" && order.file !== null && covers(order, plain.ask.seconds)
+        );
 
         if (made.length > 1) {
             choices.set(plain.scope, made);
         }
 
-        // A person's choice counts as long as it is an answer to this very ask.
-        const chosen = there.find((order) => order.id === scene.picked[part]);
+        // A person's choice counts as long as it is an answer to this very ask, and long enough for the sentence of now.
+        const chosen = there.find(
+            (order) => order.id === scene.picked[part] && (order.state !== "ready" || covers(order, plain.ask.seconds))
+        );
         const usual = servedBy(there, { ...plain, ...(chosen ? { take: chosen.take } : {}) });
         const hasLost = usual.order === null && answers.length > there.length;
         const { order } = usual;

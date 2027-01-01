@@ -155,7 +155,7 @@ struct PublicationRow: View {
     let item: ClipsPublication
     let title: String
     @State private var isCounting = false
-    @State private var refusal: String?
+    @State private var answer: ClipsWindowModel.ViewCount?
     @State private var typed = ""
     @Environment(\.clipsSkin) private var skin
 
@@ -163,15 +163,22 @@ struct PublicationRow: View {
     /// These two often show a number only to a person.
     private var mayHideNumbers: Bool { item.platform == "instagram" || item.platform == "tiktok" }
     private var hint: String? {
-        if let refusal { return refusal }
+        if case .gaveNone(let words) = answer { return words }
         guard mayHideNumbers, item.views.isEmpty else { return nil }
         return "\(ClipsWords.site(item.platform)) may give no number. Read it on the post and write it here."
     }
 
     static func number(_ count: Int) -> String { count.formatted(.number.locale(Locale(identifier: "en_US"))) }
-    /// "12,300", "12 300" and "12300" are one number; anything else is none.
+    /// The field stays for a site that hides its number, so that a later count can be written too.
+    private var asksNumber: Bool { mayHideNumbers || (answer != nil && answer != .counted) }
+
+    /// "12,300", "12 300" and "12300" are one number; "1.5" and anything else is none.
     static func count(_ text: String) -> Int? {
-        Int(text.filter { !$0.isWhitespace && $0 != "," && $0 != "." }).flatMap { $0 >= 0 ? $0 : nil }
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let groups = typed.split(omittingEmptySubsequences: false) { $0.isWhitespace || $0 == "," || $0 == "." }
+        guard let first = groups.first, !first.isEmpty, groups.count == 1 || (first.count <= 3 && groups.dropFirst().allSatisfy { $0.count == 3 }),
+              Set(typed.filter { !$0.isNumber }).count <= 1, groups.allSatisfy({ $0.allSatisfy { $0.isASCII && $0.isNumber } }) else { return nil }
+        return Int(groups.joined())
     }
 
     var body: some View {
@@ -197,6 +204,11 @@ struct PublicationRow: View {
             }
             if let hint {
                 Text(verbatim: hint).font(ClipsFont.read(12.5)).foregroundStyle(skin(.second)).fixedSize(horizontal: false, vertical: true)
+            }
+            if case .failed(let failure) = answer {
+                FailureInline(failure.report("Count the views"), form: .compact, identifier: "clips-views-failure") { countNow() }
+            }
+            if asksNumber {
                 HStack(spacing: 8) {
                     WrappingField(title: "Number of views", prompt: "1200", text: $typed, done: write)
                     Button("Save number", action: write).buttonStyle(.clipsKey()).disabled(Self.count(typed) == nil)
@@ -208,7 +220,7 @@ struct PublicationRow: View {
     private func countNow() {
         isCounting = true
         Task {
-            refusal = await model.countViews(of: item)
+            answer = await model.countViews(of: item)
             isCounting = false
         }
     }
@@ -217,6 +229,6 @@ struct PublicationRow: View {
         guard let count = Self.count(typed) else { return }
         model.writeViews(of: item, count: count)
         typed = ""
-        refusal = nil
+        answer = nil
     }
 }

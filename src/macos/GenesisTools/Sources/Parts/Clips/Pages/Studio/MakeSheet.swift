@@ -1,3 +1,4 @@
+import GenesisKit
 import SwiftUI
 
 /// A made or a moving picture for one shot. The price stands on the key, and nothing is sent before that key.
@@ -39,15 +40,18 @@ struct MakeSheet: View {
                 if order.isMoving { menu("Movement by", order.motions, $order.motionChoice) }
                 if let warning = order.warning { note(warning) }
                 if let failure = order.servicesFailure {
-                    HStack(spacing: 10) {
-                        note(failure.sentence)
-                        Button("Try again") { order.readServices() }.buttonStyle(.clipsKey()).fixedSize()
-                    }
+                    FailureInline(failure.report("Read your services"), form: .compact, identifier: "clips-services-failure") { order.readServices() }
                 } else if order.pictures == nil { note("Reading your services") }
             }
             .padding(.top, 14)
-            Text(verbatim: line).font(ClipsFont.read(13.5)).foregroundStyle(skin(isLoud ? .warning : .second)).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, minHeight: 38, alignment: .topLeading).padding(.top, 14)
+            Group {
+                if case .failed(let failure) = order.state, order.stop(limit: model.studio?.limit) == nil {
+                    FailureInline(failure.report("Ask the price"), form: .compact, identifier: "clips-price-failure") { model.askPrice(of: order) }
+                } else {
+                    Text(verbatim: line).font(ClipsFont.read(13.5)).foregroundStyle(skin(isLoud ? .warning : .second)).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 38, alignment: .topLeading).padding(.top, 14)
             HStack(spacing: 10) {
                 Spacer(minLength: 0)
                 Button("Not now") { model.closeSheet() }.buttonStyle(.clipsKey(.plain, .panel)).keyboardShortcut(.cancelAction)
