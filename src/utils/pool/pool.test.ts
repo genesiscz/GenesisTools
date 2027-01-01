@@ -6,7 +6,9 @@ import { env } from "@genesiscz/utils/env";
 import { getGenesisToolsConfigPath } from "@genesiscz/utils/GenesisTools/config";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { PowerSnapshot } from "@genesiscz/utils/macos/power";
+import { decide } from "@genesiscz/utils/power/decide";
 import { emptyPolicy } from "@genesiscz/utils/power/policy";
+import { readSharedSnapshot } from "@genesiscz/utils/power/reading";
 import { isMac } from "@genesiscz/utils/test/skip";
 import { COMMAND_LINES } from "./__fixtures__/command-lines";
 import { agentVariables, sessionVariables } from "./agent";
@@ -173,6 +175,54 @@ describe("the mode", () => {
         expect(modeOf({ ...calm, presence: { ok: false, reason: "no answer" } })).toBe("here");
         const battery = { ...ac, value: { ...ac.value, source: "battery" as const } };
         expect(modeOf({ ...calm, battery, presence: presence(11 * 60) })).toBe("low");
+    });
+
+    test("a mode and a gate with one preset of the owner hold at the same moment", () => {
+        const power = {
+            ...emptyPolicy(),
+            presets: { careful: { holdWhen: [{ batteryBelow: 60 }, { inUse: 5 }] } },
+            tooling: { gates: { "daemon.*": { preset: "careful" } } },
+        };
+        const policy = {
+            state: "on" as const,
+            modes: { careful: { when: { preset: "careful" }, cores: 4, felt: 2 } },
+        };
+        const at = (percent: number): PowerSnapshot["signals"]["battery"] => ({
+            ok: true,
+            value: {
+                ...ac.value,
+                battery: { percent, state: "charging", minutesToEmpty: null, minutesToFull: null, cycleCount: null },
+            },
+        });
+
+        for (const [percent, idle, held] of [
+            [40, 3_600, true],
+            [80, 60, true],
+            [80, 3_600, false],
+        ] as const) {
+            const snapshot = { at: now, signals: { ...calm, battery: at(percent), presence: presence(idle) } };
+            const verdict = decide({
+                gate: "daemon.backup",
+                inputs: { policy: power, pauses: { pauses: {} }, problems: [], revision: "test" },
+                snapshot,
+                overrides: { force: false, ci: false, outer: null },
+                now,
+            });
+            const { mode } = roomNow({ policy, power, mac: snapshot, chosen: null });
+            expect({ percent, idle, gate: !verdict.run, pool: mode.name === "careful" }).toEqual({
+                percent,
+                idle,
+                gate: held,
+                pool: held,
+            });
+        }
+    });
+
+    test("a waiter takes the reading that another process made a moment ago", async () => {
+        const path = join(mkdtempSync(join(tmpdir(), "power-reading-")), "mac.json");
+        const shared = { at: Date.now(), signals: { presence: presence(777) } };
+        writeFileSync(path, SafeJSON.stringify(shared));
+        expect(await readSharedSnapshot(["presence"], { path, maxAgeMs: 60_000 })).toEqual(shared);
     });
 
     test("a choice by hand wins until its time is over", () => {

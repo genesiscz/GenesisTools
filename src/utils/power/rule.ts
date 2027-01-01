@@ -19,7 +19,7 @@ export type ConditionsMatch =
     /** `unknown`: the conditions that could not be answered, each with its reasons. */
     | { matched: null; unknown: { condition: PowerCondition; reasons: string[] }[] };
 
-/** The first condition that holds. What an unanswered one means is the caller's choice: a gate runs. */
+/** The first condition that holds. What an unanswered one means is the caller's choice: a gate runs, the pool is careful. */
 export function firstMatch(conditions: readonly PowerCondition[], snapshot: PowerSnapshot): ConditionsMatch {
     const unknown: { condition: PowerCondition; reasons: string[] }[] = [];
     for (const condition of conditions) {

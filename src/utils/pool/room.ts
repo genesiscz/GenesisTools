@@ -1,12 +1,7 @@
-import { mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { SafeJSON } from "@genesiscz/utils/json";
-import { logger } from "@genesiscz/utils/logger";
-import { type PowerSignalName, type PowerSnapshot, readPowerSignals } from "@genesiscz/utils/macos/power";
-import { conditionSignals, emptySnapshot, evaluateCondition } from "@genesiscz/utils/power";
-import { presetDef } from "@genesiscz/utils/power/policy";
-import type { GateRule, PowerCondition, PowerPolicy } from "@genesiscz/utils/power/types";
-import { atomicWriteFileSync, isMissingFileError } from "@genesiscz/utils/storage/atomic-file";
+import { firstMatch, ruleConditions, signalsOf } from "@genesiscz/utils/power/rule";
+import type { PowerSignalName } from "@genesiscz/utils/power/signals";
+import type { PowerSnapshot } from "@genesiscz/utils/power/snapshot";
+import type { PowerPolicy } from "@genesiscz/utils/power/types";
 import { modesOf, type PoolMode, type PoolPolicy } from "./policy";
 import type { Room } from "./turns";
 
@@ -26,57 +21,9 @@ export interface RoomNow {
     room: Room;
 }
 
-function conditionsOf(rule: GateRule, power: PowerPolicy): PowerCondition[] {
-    return [...("holdWhen" in rule ? rule.holdWhen : (presetDef(power, rule.preset)?.holdWhen ?? []))];
-}
-
 /** The power signals that the modes ask for. Nothing else is read. */
 export function modeSignals(modes: readonly PoolMode[], power: PowerPolicy): PowerSignalName[] {
-    return [...new Set(modes.flatMap(({ when }) => (when ? conditionsOf(when, power).flatMap(conditionSignals) : [])))];
-}
-
-const READING_MS = 5_000;
-
-function isSnapshot(value: unknown): value is PowerSnapshot {
-    return (
-        typeof value === "object" &&
-        value !== null &&
-        "at" in value &&
-        typeof value.at === "number" &&
-        "signals" in value &&
-        typeof value.signals === "object" &&
-        value.signals !== null
-    );
-}
-
-/** One reading of the Mac for every waiter: one of them reads (about 60 ms), the others take its file for 5 s. */
-export async function readMac(signals: readonly PowerSignalName[], path: string): Promise<PowerSnapshot> {
-    const at = Date.now();
-
-    if (signals.length === 0) {
-        return emptySnapshot(at);
-    }
-
-    try {
-        const before: unknown = SafeJSON.parse(readFileSync(path, "utf8"), { strict: true });
-
-        if (isSnapshot(before) && at >= before.at && at - before.at < READING_MS) {
-            const known = new Set(Object.keys(before.signals));
-
-            if (signals.every((name) => known.has(name))) {
-                return before;
-            }
-        }
-    } catch (error) {
-        if (!isMissingFileError(error)) {
-            logger.debug({ error, path }, "pool: the last reading of the Mac could not be used");
-        }
-    }
-
-    const snapshot = await readPowerSignals(signals);
-    mkdirSync(dirname(path), { recursive: true });
-    atomicWriteFileSync(path, SafeJSON.stringify(snapshot));
-    return snapshot;
+    return signalsOf(modes.flatMap(({ when }) => (when ? (ruleConditions(power, when) ?? []) : [])));
 }
 
 /** Pure: the mode and its room, from the config, one reading and the choice by hand. */
@@ -104,17 +51,17 @@ function fittingMode(modes: readonly PoolMode[], power: PowerPolicy, mac: PowerS
             return { mode, because: "no other mode fits" };
         }
 
-        for (const condition of conditionsOf(mode.when, power)) {
-            const result = evaluateCondition(condition, mac);
+        const result = firstMatch(ruleConditions(power, mode.when) ?? [], mac);
 
-            if (result.match) {
-                return { mode, because: result.reasons.join(" and ") };
-            }
+        if (result.matched) {
+            return { mode, because: result.reasons.join(" and ") };
+        }
 
-            // A Mac that does not say whether somebody is there is treated as if somebody were.
-            if (condition.inUse !== undefined && result.unknown.length > 0) {
-                return { mode, because: result.unknown.join(" and ") };
-            }
+        // A Mac that does not say whether somebody is there is treated as if somebody were.
+        const unsure = result.unknown.find(({ condition }) => condition.inUse !== undefined);
+
+        if (unsure) {
+            return { mode, because: unsure.reasons.join(" and ") };
         }
     }
 

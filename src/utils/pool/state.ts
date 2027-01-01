@@ -3,11 +3,15 @@ import { getGenesisToolsConfigPath } from "@genesiscz/utils/GenesisTools/config"
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { parsePolicy } from "@genesiscz/utils/power/policy";
+import { readSharedSnapshot } from "@genesiscz/utils/power/reading";
 import type { PowerPolicy } from "@genesiscz/utils/power/types";
 import { isMissingFileError } from "@genesiscz/utils/storage/atomic-file";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { modesOf, type ReadPolicy, readPoolPolicy } from "./policy";
-import { type ChosenMode, modeSignals, type RoomNow, readMac, roomNow } from "./room";
+import { type ChosenMode, modeSignals, type RoomNow, roomNow } from "./room";
+
+/** Every waiter of these 5 s uses one reading of the Mac. */
+const READING_MS = 5_000;
 
 export const poolDir = (...parts: string[]): string => genesisToolsDir("pool", ...parts);
 export const ticketsDir = (): string => poolDir("tickets");
@@ -70,6 +74,7 @@ function isChosen(value: unknown): value is ChosenMode {
 
 /** The mode of this moment and what it gives away. */
 export async function readRoom(config: PoolConfig = readPoolConfig()): Promise<RoomNow> {
-    const mac = await readMac(modeSignals(modesOf(config.policy), config.power), poolDir("mac.json"));
+    const signals = modeSignals(modesOf(config.policy), config.power);
+    const mac = await readSharedSnapshot(signals, { path: poolDir("mac.json"), maxAgeMs: READING_MS });
     return roomNow({ policy: config.policy, power: config.power, mac, chosen: readChosen() });
 }

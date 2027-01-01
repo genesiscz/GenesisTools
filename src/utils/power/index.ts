@@ -80,7 +80,7 @@ export {
     withSeededGates,
 } from "./policy";
 export { BUILTIN_PRESETS, isBuiltinPreset } from "./presets";
-export { emptySnapshot, failedSnapshot, wholeReadFailure } from "./reading";
+export { emptySnapshot, failedSnapshot, readSharedSnapshot, wholeReadFailure } from "./reading";
 export { type ConditionsMatch, firstMatch, ruleConditions, signalsOf } from "./rule";
 export { detectorOf, POWER_SIGNAL_NAMES, type PowerSignalName, type PowerSignals, readPowerSignals } from "./signals";
 export { type PowerSnapshot, signalValue } from "./snapshot";

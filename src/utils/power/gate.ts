@@ -312,6 +312,8 @@ export function recordCheckRun(input: {
         outcome: input.outcome,
         source,
         percent,
+        // The pool measures the command that started this check (`pool.run`), so `tools pool times` counts it once.
+        ...(env.pool.getJob() ? { turn: true } : {}),
     };
     metrics.record(POWER_METRICS_PROJECT, "check.run", input.durationMs, dims, {
         where: input.caller?.where,

@@ -1,4 +1,9 @@
-import type { PowerSignalName } from "./signals";
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
+import { atomicWriteFileSync, isMissingFileError } from "@genesiscz/utils/storage/atomic-file";
+import { type PowerSignalName, readPowerSignals } from "./signals";
 import type { PowerSignalReads, PowerSnapshot } from "./snapshot";
 
 /** An empty reading: no signal was needed. */
@@ -25,4 +30,49 @@ export function wholeReadFailure(snapshot: PowerSnapshot): string | null {
 
     const failed = reads.find((read) => !read.ok);
     return failed && !failed.ok ? failed.reason : null;
+}
+
+function isSnapshot(value: unknown): value is PowerSnapshot {
+    return (
+        typeof value === "object" &&
+        value !== null &&
+        "at" in value &&
+        typeof value.at === "number" &&
+        "signals" in value &&
+        typeof value.signals === "object" &&
+        value.signals !== null
+    );
+}
+
+/** One reading for many processes: the first reads the Mac (about 60 ms), the others take its file for `maxAgeMs`. */
+export async function readSharedSnapshot(
+    signals: readonly PowerSignalName[],
+    { path, maxAgeMs }: { path: string; maxAgeMs: number }
+): Promise<PowerSnapshot> {
+    const at = Date.now();
+
+    if (signals.length === 0) {
+        return emptySnapshot(at);
+    }
+
+    try {
+        const before: unknown = SafeJSON.parse(readFileSync(path, "utf8"), { strict: true });
+
+        if (isSnapshot(before) && at >= before.at && at - before.at < maxAgeMs) {
+            const known = new Set(Object.keys(before.signals));
+
+            if (signals.every((name) => known.has(name))) {
+                return before;
+            }
+        }
+    } catch (error) {
+        if (!isMissingFileError(error)) {
+            logger.debug({ error, path }, "power: the last shared reading could not be used");
+        }
+    }
+
+    const snapshot = await readPowerSignals(signals);
+    mkdirSync(dirname(path), { recursive: true });
+    atomicWriteFileSync(path, SafeJSON.stringify(snapshot));
+    return snapshot;
 }

@@ -79,6 +79,7 @@ function spoolEvents(metric: string): Array<{ metric: string; value: number; dim
 afterEach(() => {
     env.testing.unset("GT_POWER");
     env.testing.unset("GT_POWER_DECIDED");
+    env.testing.unset("GT_POOL_JOB");
 });
 
 describe("store", () => {
@@ -253,6 +254,7 @@ describe("gate doors", () => {
         });
         const check = spoolEvents("check.run").filter((event) => event.dims?.gate === "run.test.suite");
         expect(check.at(-1)).toMatchObject({ value: 0, dims: { outcome: "held", trigger: "run", check: "test" } });
+        expect(check.at(-1)?.dims).not.toHaveProperty("turn");
     });
 
     test("a held job skips with exit 0; a run gate hands GT_POWER_DECIDED to its work", async () => {
@@ -302,6 +304,8 @@ describe("gate doors", () => {
     });
 
     test("a work that throws is recorded as a failed check.run and the error reaches the caller", async () => {
+        // Below a job of `tools pool`, which measures the whole command: the event says so.
+        env.testing.set("GT_POOL_JOB", "1.session");
         await expect(
             runGated(
                 {
@@ -315,7 +319,7 @@ describe("gate doors", () => {
             )
         ).rejects.toThrow("lint crashed");
         const check = spoolEvents("check.run").filter((event) => event.dims?.gate === "run.lint-biome");
-        expect(check.at(-1)?.dims).toMatchObject({ outcome: "fail", source: "battery", percent: 42 });
+        expect(check.at(-1)?.dims).toMatchObject({ outcome: "fail", source: "battery", percent: 42, turn: true });
     });
 
     test("a finished check never waits for the battery read beside it", async () => {
