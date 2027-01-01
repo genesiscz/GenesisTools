@@ -6,9 +6,14 @@ extension EditorModel {
     /// Source seconds of the playhead, as the ops take them.
     var playheadSourceSeconds: Double { EditOpDiff.seconds(TimelineMap.sourceTime(atOutput: clock.outUs, in: project)) }
 
+    /// A press on a piece puts the playhead a little behind its start, and a split there left a piece of 0.0 s in the list.
+    private static let splitEdgeUs: Int64 = 60_000
+
     func splitAtPlayhead() {
-        guard TimelineMap.canSplit(project, atOutput: clock.outUs) else {
-            show("Nothing to split here: the playhead is at the edge of a clip.", error: false)
+        let at = TimelineMap.sourceTime(atOutput: clock.outUs, in: project)
+        guard TimelineMap.canSplit(project, atOutput: clock.outUs), let piece = TimelineMap.clip(atOutput: clock.outUs, in: project)?.clip,
+              at - piece.fromUs >= Self.splitEdgeUs, piece.toUs - at >= Self.splitEdgeUs else {
+            show("The playhead is at the edge of a piece. Put it where the piece shall be split.", error: false)
             return
         }
         edit([.split(EditOp.Split(at: playheadSourceSeconds))])
