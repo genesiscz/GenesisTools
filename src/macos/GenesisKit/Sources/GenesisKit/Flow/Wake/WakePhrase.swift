@@ -61,9 +61,10 @@ public enum WakePhrase {
         return nil
     }
 
-    /// The text after the phrase with its own capitals and punctuation, for the turn the phrase started. The turn's own
-    /// recognizer may spell the last word a little differently, or hear only that word at the start. Text with none of
-    /// that comes back whole.
+    /// The text without the phrase at its start, with its own capitals and punctuation, for the turn the phrase started.
+    /// The turn's sound begins where the phrase ends, so its own recognizer hears at most the phrase or its last words
+    /// there, the last one sometimes spelled a little differently. The same phrase further on is what the person
+    /// dictates, and the words before it are theirs.
     public static func strip(_ phrase: String, from text: String) -> String {
         let wanted = normalize(phrase).split(separator: " ").map(String.init)
         guard !wanted.isEmpty else { return text }
@@ -81,21 +82,15 @@ public enum WakePhrase {
             if index == text.endIndex { break }
             index = text.index(after: index)
         }
-        let lastWord = wanted[wanted.count - 1]
-        func after(_ index: Int) -> String {
-            String(text[words[index].end...].drop { $0.isWhitespace || $0.isPunctuation })
+        // The whole phrase first, then what is left of it when the sound was cut inside it.
+        for left in (0..<wanted.count).map({ wanted[$0...] }) where words.count >= left.count {
+            let last = words[left.count - 1]
+            let lastWord = wanted[wanted.count - 1]
+            // A phrase of one word is matched as it is: its near spellings are ordinary words.
+            guard zip(words, left.dropLast()).allSatisfy({ $0.word == $1 }),
+                  last.word == lastWord || (wanted.count > 1 && isNear(last.word, lastWord)) else { continue }
+            return String(text[last.end...].drop { $0.isWhitespace || $0.isPunctuation })
         }
-        if words.count >= wanted.count {
-            for first in 0...(words.count - wanted.count)
-            where (0..<wanted.count - 1).allSatisfy({ words[first + $0].word == wanted[$0] }) {
-                let last = first + wanted.count - 1
-                // A single word is matched as it is: its near spellings are ordinary words.
-                if words[last].word == lastWord || (wanted.count > 1 && isNear(words[last].word, lastWord)) {
-                    return after(last)
-                }
-            }
-        }
-        if let head = words.first, head.word == lastWord || isNear(head.word, lastWord) { return after(0) }
         return text
     }
 

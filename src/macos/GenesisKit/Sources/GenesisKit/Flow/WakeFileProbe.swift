@@ -32,6 +32,8 @@ public enum WakeFileProbe {
         }
     }
 
+    struct RecognitionFailed: Error { let times: Int }
+
     static let usage = "usage: GenesisTools --wake-file <audio file> [--phrase <words>] [--language <id>]"
 
     static func parse(_ arguments: [String]) -> Options? {
@@ -42,7 +44,8 @@ public enum WakeFileProbe {
         while let next = rest.popFirst() {
             switch next {
             case "--phrase":
-                guard let value = rest.popFirst(), !WakePhrase.normalize(value).isEmpty else { return nil }
+                guard let value = rest.popFirst(), !value.hasPrefix("-"), !WakePhrase.normalize(value).isEmpty
+                else { return nil }
                 phrase = value
             case "--language":
                 guard let value = rest.popFirst(), !value.hasPrefix("-") else { return nil }
@@ -83,6 +86,8 @@ public enum WakeFileProbe {
         do {
             print(line(try await report(options, recognizer: recognizer)))
             return 0
+        } catch let error as RecognitionFailed {
+            return refuse("The speech recognizer failed \(error.times) times, so this says nothing about the phrase.", 1)
         } catch {
             return refuse("The file could not be read: \(error.localizedDescription)", 1)
         }
@@ -124,6 +129,8 @@ public enum WakeFileProbe {
             waited += 0.1
         }
         listener.stop()
+        // A phrase that was heard is heard. None after a failure is no answer.
+        if !report.heard, listener.recognitionsFailed > 0 { throw RecognitionFailed(times: listener.recognitionsFailed) }
         report.processorSeconds = processorSeconds() - before
         return report
     }

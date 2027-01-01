@@ -23,6 +23,8 @@ final class WakeListener {
     private(set) var settings = WakeSettings()
     /// How often a recognition began, for the cost and for the tests.
     private(set) var recognitionsBegun = 0
+    /// How often one failed, at its start or later. A file that was read with failures says nothing about its words.
+    private(set) var recognitionsFailed = 0
 
     private let source: CompanionAudioSource
     private let recognizer: WakeRecognizing
@@ -51,9 +53,13 @@ final class WakeListener {
     /// Bumps with each recognition and each close; a late callback of an older one changes nothing.
     private var generation = 0
     private var emptyEnds = 0
-    /// Recognitions in a row that failed with nothing heard.
+    /// Recognitions in a row that failed before they had worked.
     private var failedEnds = 0
     private static let tries = 3
+    /// The running recognition gave words. After this much sound too it works, also when it then fails: words alone say
+    /// little, because a recognizer that gives some and breaks each time would never rest.
+    private var gaveWords = false
+    private static let workedSeconds: Double = 10
     private var supported: (locale: String, value: Bool)?
 
     /// Runs `work` once after the given seconds; the returned closure cancels it.
@@ -238,6 +244,7 @@ final class WakeListener {
         let current = generation
         recognition?.cancel()
         recognition = nil
+        gaveWords = false
         do {
             let next = try recognizer.begin(
                 localeIdentifier: settings.localeIdentifier, phrase: settings.phrase,
@@ -252,6 +259,7 @@ final class WakeListener {
             }
         } catch {
             FlowFocusLog.flow.error("wake: recognition did not start: \(error.localizedDescription)")
+            recognitionsFailed += 1
             fail(.recognitionFailed)
         }
     }
@@ -261,8 +269,7 @@ final class WakeListener {
         // Somebody speaks: the tries are for sound that is no speech.
         if !WakePhrase.normalize(text).isEmpty {
             emptyEnds = 0
-            failedEnds = 0
-            failures = 0
+            gaveWords = true
         }
         guard WakePhrase.remainder(after: settings.phrase, in: text) != nil else { return }
         let fed = pending?.fed ?? pipe.seconds(since: recognitionStart)
@@ -306,13 +313,15 @@ final class WakeListener {
         // No usable time came: the sound from the hit on, never from before it.
         if let pending { return hand(over: pending.position, timed: false) }
         recognition = nil
-        failedEnds = failed ? failedEnds + 1 : 0
+        if failed { recognitionsFailed += 1 }
+        let worked = !failed || (gaveWords && pipe.seconds(since: recognitionStart) >= Self.workedSeconds)
+        failedEnds = worked ? 0 : failedEnds + 1
+        if worked { failures = 0 }
         // One failure can be an unclear voice. A row of them is a recognizer that does not work.
         if failedEnds > Self.tries {
             failedEnds = 0
             return fail(.recognitionFailed)
         }
-        if !failed { failures = 0 }
         pipe.detach()
         // Apple ends a task after about a minute and on a pause of its own. Sound that is no speech ends it empty again
         // and again, so one opening of the gate gets a few tries.

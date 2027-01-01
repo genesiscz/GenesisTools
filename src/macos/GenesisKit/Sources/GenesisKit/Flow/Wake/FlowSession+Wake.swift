@@ -30,6 +30,8 @@ extension FlowSession {
         wakeListener = listener
         listener.statusChanged = { [weak self] status in self?.wakeStatus = status }
         listener.heard = { [weak self] audio, phrase in self?.beginWakeTurn(audio: audio, phrase: phrase) }
+        // Before the settings, which open the microphone: dictation that is off keeps it closed from the start.
+        updateWake()
         listener.apply(settings)
         wakeStatus = listener.status
         // A publisher sends before the value is stored, so each one brings its new value along.

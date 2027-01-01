@@ -130,6 +130,11 @@ enum WakeSound {
         }
     }
 
+    static func write(_ buffers: [AVAudioPCMBuffer], to url: URL) throws {
+        let file = try AVAudioFile(forWriting: url, settings: format.settings)
+        for buffer in buffers { try file.write(from: buffer) }
+    }
+
     static func silence(_ seconds: Double) -> [AVAudioPCMBuffer] { tone(rms: 0.001, seconds: seconds) }
     static func speech(_ seconds: Double) -> [AVAudioPCMBuffer] { tone(rms: 0.08, seconds: seconds) }
 }
@@ -197,7 +202,7 @@ final class WakePhraseTests: XCTestCase {
 
     func testStripKeepsTheTextsOwnCapitalsAndPunctuation() {
         XCTAssertEqual(WakePhrase.strip("hey genesis", from: "Hey Genesis, Call Anna at 5 p.m."), "Call Anna at 5 p.m.")
-        XCTAssertEqual(WakePhrase.strip("hey genesis", from: "um hey genesis"), "")
+        XCTAssertEqual(WakePhrase.strip("hey genesis", from: "Hey genesis"), "")
         XCTAssertEqual(WakePhrase.strip("hey genesis", from: "Call Anna."), "Call Anna.")
     }
 }
@@ -244,14 +249,18 @@ final class WakePipeTests: XCTestCase {
         XCTAssertNil(end([]))
     }
 
-    func testATurnsTextNeverReturnsWordsBeforeTheFoundPhrase() {
+    func testATurnsTextLosesThePhraseAtItsStartAndNothingElse() {
         func strip(_ text: String) -> String { WakePhrase.strip("hey genesis", from: text) }
-        XCTAssertEqual(strip("The code is four two. Hey Genesys, call Anna."), "call Anna.")
+        XCTAssertEqual(strip("Hey Genesys, call Anna."), "call Anna.")
+        XCTAssertEqual(strip("Write hey genesis on the box."), "Write hey genesis on the box.")
+        XCTAssertEqual(strip("Hey Genesis, write hey genesis on the box."), "write hey genesis on the box.")
         XCTAssertEqual(strip("Genesis, call Anna."), "call Anna.")
         XCTAssertEqual(strip("Genesys call Anna."), "call Anna.")
         XCTAssertEqual(strip("The genesis of it."), "The genesis of it.")
         XCTAssertEqual(strip("Call Anna."), "Call Anna.")
-        XCTAssertEqual(WakePhrase.strip("genesis", from: "the genesys report"), "the genesys report")
+        XCTAssertEqual(WakePhrase.strip("ok my genesis", from: "My genesis, call Anna."), "call Anna.")
+        XCTAssertEqual(WakePhrase.strip("genesis", from: "Genesis, call Anna."), "call Anna.")
+        XCTAssertEqual(WakePhrase.strip("note", from: "Vote for this proposal."), "Vote for this proposal.")
     }
 }
 
@@ -351,9 +360,34 @@ final class WakeListenerTests: XCTestCase {
         recognizer.fails = false
         source.play(WakeSound.silence(3) + WakeSound.speech(0.5))
         recognizer.sessions[0].hear("good morning")
+        recognizer.sessions[0].finish()
         recognizer.fails = true
         source.play(WakeSound.silence(3) + WakeSound.speech(0.5))
-        XCTAssertEqual(clock.pauses.last, 1, "a recognition that heard something ends the row")
+        XCTAssertEqual(clock.pauses.last, 1, "a recognition that came to its end ends the row")
+    }
+
+    func testWordsBeforeEachFailureDoNotHoldOffThePause() {
+        let listener = listener()
+        source.play(WakeSound.silence(1) + WakeSound.speech(0.5))
+        for _ in 0..<4 {
+            recognizer.sessions.last?.hear("and then")
+            recognizer.sessions.last?.finish(failed: true)
+        }
+        XCTAssertEqual(listener.status, WakeStatus(.resting, reason: WakeRest.recognitionFailed.sentence))
+        XCTAssertEqual(recognizer.sessions.count, 4)
+        XCTAssertEqual(listener.recognitionsFailed, 4)
+    }
+
+    func testARecognitionThatWorkedForAWhileAndThenFailsIsNoReasonToRest() {
+        let listener = listener()
+        source.play(WakeSound.silence(1) + WakeSound.speech(0.5))
+        for _ in 0..<6 {
+            recognizer.sessions.last?.hear("and then we went home")
+            source.play(WakeSound.speech(10))
+            recognizer.sessions.last?.finish(failed: true)
+        }
+        XCTAssertEqual(listener.status.state, .listening)
+        XCTAssertTrue(clock.pauses.isEmpty)
     }
 
     func testARecognitionThatFailsAfterItsStartRestsTooAndSaysWhy() {
@@ -629,19 +663,19 @@ final class WakeTurnTests: XCTestCase {
         session.stop()
     }
 
-    /// A turn on whose text nothing from before the phrase may appear: the history, the pill and the shared state.
-    func testNoWordFromBeforeThePhraseReachesTheTextThePillOrTheSharedState() async {
+    /// The phrase at the start of a turn's text appears nowhere: not in the history, the pill or the shared state.
+    func testThePhraseAtTheStartReachesNeitherTheTextNorThePillNorTheSharedState() async {
         let session = dictation()
         var typed: [String] = []
         session.injectEffect = { typed.append($0); return .injected }
         session.beginWakeTurn(audio: [], phrase: "hey genesis")
         XCTAssertEqual(session.recognizer.contextualStrings, ["hey genesis"])
-        session.recognizer.recordRecognizedForTesting("The code is four two. Hey Genesys, call")
+        session.recognizer.recordRecognizedForTesting("Hey Genesys, call")
         XCTAssertEqual(session.recognizer.partialText, "call")
         XCTAssertEqual(session.liveSnapshot.partialText, "call")
-        await session.completeTurn(raw: "The code is four two. Hey Genesys, call Anna.")
-        XCTAssertEqual(typed, ["call Anna."])
-        XCTAssertEqual(session.history.first?.rawText, "call Anna.")
+        await session.completeTurn(raw: "Hey Genesys, call Anna about hey genesis.")
+        XCTAssertEqual(typed, ["call Anna about hey genesis."])
+        XCTAssertEqual(session.history.first?.rawText, "call Anna about hey genesis.")
         session.beginTurn(captureCurrentTarget: false)
         XCTAssertTrue(session.recognizer.contextualStrings.isEmpty, "a turn of the key has no hint and no cut")
         session.recognizer.recordRecognizedForTesting("hey genesis stays")
@@ -702,6 +736,22 @@ final class WakeTurnTests: XCTestCase {
         session.recognizer.recordRecognizedForTesting("call Anna")
         for _ in 0..<40 where session.phase == .listening { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertNotEqual(session.phase, .listening)
+        session.stop()
+    }
+
+    func testDictationThatIsOffKeepsTheMicrophoneClosedFromTheStart() {
+        let session = dictation()
+        session.config.enabled = false
+        let source = WakeFakeSource()
+        var settings = WakeSettings()
+        settings.enabled = true
+        session.attachWake(settings: settings, listener: WakeListener(
+            source: source, recognizer: WakeFakeRecognizer(), system: WakeFakeSystem(), permitted: { true },
+            chime: {}))
+        XCTAssertEqual(source.starts, 0)
+        XCTAssertEqual(session.wakeStatus.state, .resting)
+        session.config.enabled = true
+        XCTAssertEqual(source.starts, 1)
         session.stop()
     }
 
@@ -921,7 +971,8 @@ final class WakeFileProbeTests: XCTestCase {
         XCTAssertEqual(WakeFileProbe.parse(["a.aiff"]), .init(path: "a.aiff"))
         XCTAssertEqual(WakeFileProbe.parse(["--language", "en-GB", "a.aiff", "--phrase", "ok genesis"]),
                        .init(path: "a.aiff", phrase: "ok genesis", locale: "en-GB"))
-        for wrong in [[], ["--phrase", "x"], ["a", "b"], ["a", "--phrase"], ["a", "--phrase", "!"], ["a", "--loud"]] {
+        for wrong in [[], ["--phrase", "x"], ["a", "b"], ["a", "--phrase"], ["a", "--phrase", "!"], ["a", "--loud"],
+                      ["a", "--phrase", "--language"]] {
             XCTAssertNil(WakeFileProbe.parse(wrong), "\(wrong)")
         }
     }
@@ -935,6 +986,20 @@ final class WakeFileProbeTests: XCTestCase {
         XCTAssertEqual(lines.count, 1)
         XCTAssertTrue(lines[0].contains("not allowed"))
         XCTAssertTrue(recognizer.sessions.isEmpty)
+    }
+
+    /// Each recognition of this one breaks, so the file says nothing about its words.
+    func testARecognitionThatFailedIsNotReportedAsAPhraseThatIsNotThere() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("wake-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try WakeSound.write(WakeSound.silence(0.3) + WakeSound.speech(0.5), to: file)
+        let recognizer = WakeFakeRecognizer()
+        recognizer.fails = true
+        var lines: [String] = []
+        let code = await WakeFileProbe.run([file.path], authorized: { true }, recognizer: recognizer,
+                                           print: { lines.append($0) })
+        XCTAssertEqual(code, 1)
+        XCTAssertTrue(lines.joined().contains("recognizer failed"), lines.joined())
     }
 
     func testTheLineCarriesEveryFieldAndNoWords() throws {

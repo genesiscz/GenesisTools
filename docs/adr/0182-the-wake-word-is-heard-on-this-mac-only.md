@@ -18,9 +18,10 @@ A wake word means a microphone that stays open in a room. The dictation key open
    The on-device recognizer gives the words' times only with its last result (a partial one carries zeros), so on a hit
    the listener ends the audio of the recognition and waits for that result, at most 1 s, while the ring goes on.
    Without a usable time the turn gets the sound from the moment of the hit on: a word of the same breath can be lost,
-   and none can leak. As a second safety the turn's text is cut at the phrase, near spellings of its last word
-   included, before it reaches the pill, the history or the state that the owner shares with other processes. The
-   turn's recognizer gets the phrase as a contextual string.
+   and none can leak. As a second safety the phrase, or its last words, is cut from the start of the turn's text, near
+   spellings of the last word included, before the text reaches the pill, the history or the state that the owner
+   shares with other processes. The same phrase further on stays, with the words before it: the person dictates them.
+   The turn's recognizer gets the phrase as a contextual string.
 4. **What is written.** The listener writes no sound and no word to disk, to a log or to another process. Its status
    (off, resting and why, listening, heard) goes to `state.json` and the log. A turn it started is an ordinary
    dictation turn from there: its text, without the phrase, is shown, shared through `state.json` while it runs, and
@@ -28,8 +29,8 @@ A wake word means a microphone that stays open in a room. The dictation key open
 5. **Off by default.** It rests with the microphone closed while another process records (also another face of
    GenesisTools: `--mic`, a meeting, the recorder), while Voice Notes records, while the screen is locked or shows the
    screen saver, while the Mac or its screens sleep, while a dictation turn runs, and on battery unless the user says
-   otherwise. When the microphone does not open, when recognition does not start or fails four times in a row with
-   nothing heard, or when macOS changes the audio engine, it rests, says why, and tries again with a pause that doubles
+   otherwise. When the microphone does not open, when recognition does not start or fails four times in a row before
+   it gave words for ten seconds, or when macOS changes the audio engine, it rests, says why, and tries again with a pause that doubles
    up to 60 s.
 6. **It does not rest while the Mac speaks.** There is no cheap sign of it: `tools say` keeps a log of its calls, not a
    live state (a speaker that dies leaves its row "started"), and the app itself synthesizes no speech. A spoken
