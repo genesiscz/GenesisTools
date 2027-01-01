@@ -190,9 +190,14 @@ final class ClipsCheckTests: ClipsWindowCase {
         try await until("the picture") { seen.picture == .shown(path: "/dev/null/still.jpg", atSec: 4.5) }
         try await until("the number") { seen.fit != nil }
         XCTAssertEqual(seen.fit.map(EffectSeen.says), "Fits 2 of your 3 clips. 1 is not read yet.")
+        XCTAssertEqual(shell.player.second, 0)
+        shell.put(effect: "behind", into: card.id)
+        try await until("the effect") { backend.asked["effect.add"] != nil }
+        XCTAssertEqual(backend.asked["effect.add"]?["atSec"] as? Double, 4.5, "it goes in at the second that the picture shows")
+        XCTAssertNil(seen.refusal)
         backend.failures["proposal.still"] = ClipsFailure(sentence: "“Behind” cannot stand there: this clip has no words")
         seen.again()
-        try await until("the reason") { seen.picture == .refused("“Behind” cannot stand there: this clip has no words") }
+        try await until("the reason") { seen.refusal == "“Behind” cannot stand there: this clip has no words" }
         let asked = backend.calls.count { $0 == "proposal.still" }
         seen.look(at: all[1], on: card)
         XCTAssertEqual(seen.picture, .none, "a sound has nothing to see")

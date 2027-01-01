@@ -62,6 +62,7 @@ final class FixtureBackend: ClipsBackend {
 
     func run(_ method: String, _ params: [String: ClipsJSON]) async throws {
         calls.append(method)
+        asked[method] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(params)) as? [String: Any] ?? [:]
         if let failure = failures[method] { throw failure }
     }
 

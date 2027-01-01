@@ -23,7 +23,7 @@ struct EffectOnStage: View {
                         Image(systemName: "hand.raised.fill").font(.system(size: 34, weight: .semibold))
                         Text(verbatim: why).font(ClipsFont.name(16)).lineSpacing(3).multilineTextAlignment(.center)
                     }
-                    .foregroundStyle(.white).padding(28).frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.72)).transition(.opacity)
+                    .foregroundStyle(.white).padding(28).frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.84)).transition(.opacity)
                 }
             }
         }

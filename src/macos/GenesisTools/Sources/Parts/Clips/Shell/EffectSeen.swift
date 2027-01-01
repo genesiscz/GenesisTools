@@ -31,6 +31,10 @@ final class EffectSeen {
     private let backend: ClipsBackend
     private(set) var picture = Picture.none
     private(set) var fit: ClipsAPI.EffectFit.Result?
+    /// Why the effect cannot stand in this clip, nil when it can.
+    var refusal: String? { if case .refused(let why) = picture { why } else { nil } }
+    /// The second that the picture over the stage shows.
+    var second: Double? { if case .shown(_, let second) = picture { second } else { nil } }
     private(set) var question: Question?
     /// Moves when the same picture was drawn again with other values, so that the file is read anew.
     private(set) var turn = 0

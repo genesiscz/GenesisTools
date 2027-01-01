@@ -16,12 +16,14 @@ struct LayoutsTab: View {
         }
     }
 
+    private func name(_ slug: String) -> String { shell.streamers.first { $0.slug == slug }?.name ?? slug }
+
     private func loaded(_ look: ClipsStart) -> some View {
         let count = CGFloat(StartModel.layouts.count), width = ((size.width - 18 * (count - 1)) / count).rounded(.down)
         // The tiles have the shape of a phone and leave room for the panel under them.
         let height = min(width * 16 / 9, max(180, size.height - 390)), tile = CGSize(width: min(width, (height * 9 / 16).rounded()), height: height.rounded())
         return VStack(alignment: .leading, spacing: 0) {
-            Text("Every new clip starts like this. The clip itself can always have another one.").font(ClipsFont.read(14)).foregroundStyle(skin(.second)).lineLimit(1).padding(.top, 16)
+            Text(verbatim: "Every new clip\(model.streamer.map { " of \(name($0))" } ?? "") starts like this. The clip itself can always have another one.").font(ClipsFont.read(14)).foregroundStyle(skin(.second)).lineLimit(1).padding(.top, 16)
             HStack(alignment: .top, spacing: 18) {
                 ForEach(StartModel.layouts, id: \.id) { layout in LayoutChoice(shell: shell, still: model.stills[layout.id], refused: model.refused[layout.id], layout: layout, size: tile, isChosen: layout.id == look.layout, isWalked: layout.id == model.pointedLayout) { model.set("layout", .text(layout.id)) } }
             }
