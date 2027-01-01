@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import { MailDatabase, selectStaleMailChunkIds } from "./MailDatabase";
-import { type FindOutcome, type IncomingAsk, mailGist, readIncomingMails } from "./mail/incoming";
+import { type FindOutcome, type IncomingAsk, mailGist, readIncomingMails, seriesOf } from "./mail/incoming";
 import { mailAnswer, readWaitingMails, sentFrom, type WaitingAsk } from "./mail/waiting";
 
 function setupIndex(db: Database): void {
@@ -259,6 +259,7 @@ describe("mails that wait for the owner's answer", () => {
         after: null,
         from: new Date(START * 1000),
         waitSeconds: DAY,
+        never: [],
         limit: 50,
         ...over,
     });
@@ -392,6 +393,20 @@ describe("mails that wait for the owner's answer", () => {
         expect(threads(box.db, { after: page.end })).toEqual(["Thread 3 (stranger)"]);
     });
 
+    it("gives no place of the page to a sender that he left out, and goes on after its mails", () => {
+        const box = mailbox();
+        box.add({ from: "bot@mail.example.net", at: 1, thread: 1 });
+        box.add({ from: "Ann@example.org", at: 2, thread: 2 });
+        const kept = box.add({ from: "bob@example.org", at: 3, thread: 3 });
+        const last = box.add({ from: "bot@mail.example.net", at: 4, thread: 4 });
+        later(box);
+        const never = ["example.net", "ann@example.org"];
+        const first = readWaitingMails(box.db, ask({ limit: 1, never }));
+        expect(first.mails.map(({ rowid }) => rowid)).toEqual([kept]);
+        expect(first.more).toBe(false);
+        expect(first.end).toBeGreaterThanOrEqual(last);
+    });
+
     it("reads nothing without an address of the owner, and nothing from before the first day", () => {
         const box = mailbox();
         box.add({ from: "ann@example.org", at: 0, thread: 1 });
@@ -470,6 +485,36 @@ describe("mails that wait for the owner's answer", () => {
             ]);
             // Also when the first one came in an earlier read.
             expect(subjects(box.db, { after: 1, limit: 1 })).toEqual(["Build 813 is fixed"]);
+        });
+
+        it("takes a number for a part of the notice only when it surely counts", () => {
+            const same = [
+                ["Build 812 failed", "Build 813 failed"],
+                ["Release version 2.4.1 is out", "Release version 2.5.0 is out"],
+                ["Job #41 done", "Job #42 done"],
+                ["Nightly copy 2026-12-30 done", "Nightly copy 2026-12-31 done"],
+                ["Report of 30. 12. 2026", "Report of 1. 1. 2027"],
+                ["Cron ran at 03:00", "Cron ran at 04:15"],
+                ["Disk 91% full", "Disk 93% full"],
+                ["Upload of 12.5 MB failed", "Upload of 3 GB failed"],
+                ["Usage of Dec 30", "Usage of Dec 31"],
+            ];
+            const different = [
+                ["Disk full on node 12", "Disk full on node 13"],
+                ["Order 1001", "Order 1002"],
+                ["Invoice 2026-12-31 for contract 5", "Invoice 2026-12-31 for contract 6"],
+                ["Host 10.0.0.1:80 is down", "Host 10.0.0.2:80 is down"],
+                ["Host 10.1.5.7 is down", "Host 10.2.5.7 is down"],
+                ["Rebuild 5 of the index", "Rebuild 6 of the index"],
+            ];
+
+            for (const [one, other] of same) {
+                expect(seriesOf(one)).toBe(seriesOf(other));
+            }
+
+            for (const [one, other] of different) {
+                expect(seriesOf(one)).not.toBe(seriesOf(other));
+            }
         });
 
         it("reads a mail once, however many mailboxes show it, and not again after a move", () => {

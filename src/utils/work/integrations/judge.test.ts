@@ -1,6 +1,7 @@
 /** The engine with a model in it: a fake one, so what is proved here is what is asked, counted, filed and left for later. */
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { formatLocalDate } from "@genesiscz/utils/date";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
 import { type WorkContext, write } from "../service";
@@ -165,7 +166,7 @@ const titles = () =>
         .query<{ title: string }, []>("SELECT title FROM items ORDER BY rowid")
         .all()
         .map(({ title }) => title);
-const today = () => intakeStore(db).judgeCalls("chats", "2026-12-31");
+const today = () => intakeStore(db).judgeCalls("chats", formatLocalDate(NOW));
 
 beforeEach(() => {
     db = openWorkDb(":memory:");
@@ -311,6 +312,38 @@ describe("when it does not answer", () => {
         const passed = await run(stops("unreadable"), {}, often);
         expect(passed).toMatchObject({ outcome: "ran", counts: { "not-judged": 2 } });
         expect(await run(model, {}, often)).toMatchObject({ read: 0, made: 0 });
+        // The next line gets its own tries.
+        say("do three");
+        expect(await run(stops("unreadable"), {}, often)).toMatchObject({ outcome: "failed" });
+        expect(await run(model, {}, often)).toMatchObject({ made: 1 });
+    });
+
+    test("an answer that reads starts the count again, also between the pages of one run", async () => {
+        say("do one", "do two", "do three");
+        const onePerPage = { pages: 2, limit: 1 };
+        const readThenNot = (): JudgeCall => {
+            let calls = 0;
+            return (ask) => (calls++ === 0 ? model(ask) : stops("unreadable")(ask));
+        };
+        await run(stops("unreadable"), {}, often);
+        await run(stops("unreadable"), {}, often);
+        const got = await run(readThenNot(), onePerPage, often);
+        expect(got).toMatchObject({ outcome: "failed", made: 1 });
+        expect(got.counts["not-judged"]).toBeUndefined();
+        expect(intakeStore(db).peek("chats").lastRead?.unreadable).toBe(1);
+    });
+
+    test("a request that went out counts in the limit of the day, also when a wait follows it", async () => {
+        say("do one");
+        const afterSend: JudgeCall = async () => ({
+            ok: false,
+            stop: "waits",
+            reason: "limit",
+            fix: null,
+            sent: true,
+        });
+        expect(await run(afterSend)).toMatchObject({ outcome: "blocked" });
+        expect(today()).toBe(1);
     });
 
     test("a broken line is never passed over because the network was away", async () => {
@@ -399,6 +432,22 @@ test("a window that nobody answered comes back after a day, and at once for a pe
     expect(await run(model, auto, other, later(50))).toMatchObject({ outcome: "ran", made: 1 });
 });
 
+test("a run that has nothing to ask keeps the question that got no yes", async () => {
+    lines.push({ n: 1, text: "sign it", sure: "read" });
+    const noYes: JudgeCall = async (ask) => {
+        asked.push(ask);
+        return { ok: false, stop: "waits", reason: "no yes", fix: null, asked: true };
+    };
+    const later = (hours: number) => new Date(NOW.getTime() + hours * 3_600_000);
+    const auto = { force: false };
+    await run(noYes, auto);
+    lines.push({ n: 2, text: "file it", sure: true });
+    expect(await run(noYes, auto, CONFIG, later(1))).toMatchObject({ outcome: "ran", made: 1 });
+    say("do two");
+    expect(await run(noYes, auto, CONFIG, later(2))).toMatchObject({ outcome: "blocked" });
+    expect(asked).toHaveLength(1);
+});
+
 test("the copy is refreshed before a run, and an old copy still reads", async () => {
     say("do one");
     await run();
@@ -425,7 +474,8 @@ describe("the reader that the owner chose", () => {
         expect(asked.map(({ reader }) => reader)).toEqual([{ by: "proxy", model: "acme/small" }, { by: "account" }]);
         expect(asked.map(({ system }) => system.includes("Only bills."))).toEqual([true, false]);
         expect(asked[0]).toMatchObject({ integration: "chats", label: "Chats", does: "finds your tasks" });
-        expect(asked[0].task).toStartWith("A row that begins with do is a task.\nToday is 2026-12-31 Thu.");
+        const day = `${formatLocalDate(NOW)} ${NOW.toLocaleDateString("en-US", { weekday: "short" })}`;
+        expect(asked[0].task).toStartWith(`A row that begins with do is a task.\nToday is ${day}.`);
         expect(context.model).toBe("reads");
     });
 

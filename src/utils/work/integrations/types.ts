@@ -224,6 +224,8 @@ export interface Page {
     more: boolean;
     /** The model did not answer: the cursor stands before the first line that it did not read. */
     stopped: JudgeStopped | null;
+    /** What the model said to this page: an answer that reads, one that does not, or none (not asked, or no answer). */
+    answer: "read" | "unreadable" | null;
 }
 
 /** What one run has seen, over all its pages: each thing, and each reason for a fact, counts once. */

@@ -30,7 +30,7 @@ export function ReaderSetting(props: {
     label: string;
     ai: NonNullable<IntegrationRow["ai"]>;
     disabled: boolean;
-    onChange: (change: AiChange) => void;
+    onChange: (change: AiChange) => Promise<unknown>;
 }) {
     const { label, ai, disabled, onChange } = props;
     const read = useQuery(READERS);
@@ -110,11 +110,16 @@ export function ReaderSetting(props: {
                             disabled={disabled}
                             onChange={(event) => setAbout(event.currentTarget.value)}
                             onBlur={() => {
-                                if (about !== undefined && about.trim() !== ai.about) {
-                                    onChange({ about: about.trim() });
+                                if (about === undefined || about.trim() === ai.about) {
+                                    setAbout(undefined);
+                                    return;
                                 }
 
-                                setAbout(undefined);
+                                // The text stays until it is saved. The row shows a failure, and the text stays then.
+                                onChange({ about: about.trim() }).then(
+                                    () => setAbout((now) => (now === about ? undefined : now)),
+                                    () => undefined
+                                );
                             }}
                         />
                     </label>

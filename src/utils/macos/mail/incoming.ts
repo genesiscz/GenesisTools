@@ -9,6 +9,7 @@ import {
     answersIn,
     type Clause,
     firstSince,
+    leftOut,
     mailboxesOf,
     mailboxOf,
     marks,
@@ -111,12 +112,30 @@ const SAME_DAYS = 21;
 const STANDING_SHOWN = 3;
 const ROWS = 500;
 
-/** "Build 812 failed" and "Build 813 failed" are one notice that comes again. */
-const seriesOf = (subject: string | null) => (subject ?? "").toLowerCase().replace(/\d+/g, "#").trim();
+/** No digit may touch a match, so a part of an address ("10.0.0.1:80") is no date and no time. */
+const VOLATILE = [
+    // A counter: "#41".
+    /(?<=#\s?)\d+/g,
+    // Dates.
+    /(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)/g,
+    /(?<![\d.])\d{1,2}\.\s?\d{1,2}\.(?:\s?\d{4})?(?!\.?\d)/g,
+    /(?<![\d/])\d{1,2}\/\d{1,2}\/\d{2,4}(?![\d/])/g,
+    /(?<!\p{L})(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) \d{1,2}(?:st|nd|rd|th)?(?:,? \d{4})?(?![\p{L}\d])/gu,
+    // Times, percentages and sizes.
+    /(?<![\d.:])\d{1,2}:\d{2}(?::\d{2})?(?![\d]|[.:]\d)/g,
+    /(?<![\d.,])\d+(?:[.,]\d+)?\s?%/g,
+    /(?<![\p{L}\d.,])\d+(?:[.,]\d+)?\s?(?:bytes|[kmgt]i?b)(?![\p{L}\d])/gu,
+    // The number of a run: "build 812", "version 2.4.1".
+    /(?<=(?<![\p{L}\d])(?:build|run|job|pipeline|workflow|attempt|deploy|deployment|release|version|backup|report)\s*(?:#|no\.?|number)?\s*:?\s*v?)\d+(?:\.\d+)*/gu,
+];
 
-function leftOut(address: string, never: readonly string[]): boolean {
-    const [, domain = ""] = address.split("@");
-    return never.some((one) => (one.includes("@") ? one === address : domain === one || domain.endsWith(`.${one}`)));
+/**
+ * What makes two subjects one notice that comes again. Only a number that surely counts is blanked. Any other number can
+ * name the thing ("node 12", "Order 1001"), and an alert that is not read is worse than one more row for the reader.
+ */
+export function seriesOf(subject: string | null): string {
+    const plain = (subject ?? "").toLowerCase().trim();
+    return VOLATILE.reduce((key, volatile) => key.replace(volatile, "*"), plain);
 }
 
 interface Finds {

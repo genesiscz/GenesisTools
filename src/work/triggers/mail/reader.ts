@@ -1,4 +1,7 @@
-/** Mail.app as the mail trigger and the mail integration read it. It loads on the first read only. */
+/**
+ * Mail.app as the mail trigger and the mail integration read it. It loads on the first read only. The index of the files
+ * of the mails lives as long as the process; a mail that it does not hold makes it walk again, once for a read.
+ */
 import type { EmlxBodyExtractor } from "@app/macos/lib/mail/emlx";
 import type { MailDatabase } from "@genesiscz/utils/macos/MailDatabase";
 import type { IncomingAsk, IncomingPage } from "@genesiscz/utils/macos/mail/incoming";
@@ -21,8 +24,6 @@ export interface MailReader {
 
 /** One for the process: a run can check many mails, and each of these objects waits for the end of the process. */
 let shared: MailDatabase | undefined;
-/** Where the file of each mail is: one walk over Mail's folders (0.7 s) for a run. */
-let bodies: Promise<EmlxBodyExtractor> | undefined;
 /** The accounts come from a count over all mails, so the mails of one run share it. */
 const accountsOnce = readOnce<ReadonlyMap<string, string>>();
 const sentFromOnce = readOnce<readonly string[]>();
@@ -38,6 +39,48 @@ export async function ownerAddresses(
     const [accounts, sent] = await Promise.all([mail.accounts(), mail.sentFrom()]);
     return [...new Set([...accounts.values(), ...sent, ...aliases.map((address) => address.toLowerCase())])];
 }
+
+/** Where the file of each mail is. One walk over Mail's folders takes 0.7 s. */
+type Bodies = Pick<EmlxBodyExtractor, "getEmlxPath" | "parseEmlxFile">;
+
+export function textReader(walk: () => Promise<Bodies>): MailReader["texts"] {
+    let held: Promise<Bodies> | undefined;
+
+    return async (rowids) => {
+        const texts = new Map<number, string>();
+
+        if (rowids.length === 0) {
+            return texts;
+        }
+
+        // An index that this call built is as new as can be.
+        let fresh = held === undefined;
+        held ??= walk();
+        let bodies = await held;
+
+        for (const rowid of rowids) {
+            let path = bodies.getEmlxPath(rowid);
+
+            // Mail can have stored this mail after the walk.
+            if (path === null && !fresh) {
+                fresh = true;
+                held = walk();
+                bodies = await held;
+                path = bodies.getEmlxPath(rowid);
+            }
+
+            const text = path === null ? null : await bodies.parseEmlxFile(path);
+
+            if (text !== null) {
+                texts.set(rowid, text);
+            }
+        }
+
+        return texts;
+    };
+}
+
+const textsOnThisMac = textReader(async () => (await import("@app/macos/lib/mail/emlx")).EmlxBodyExtractor.create());
 
 export async function openMail(): Promise<MailReader> {
     refuseHostEffectInTest(
@@ -60,27 +103,7 @@ export async function openMail(): Promise<MailReader> {
         sentFrom: () => sentFromOnce("sent", async () => db.sentFrom()),
         waiting: (ask) => db.waitingMails(ask),
         incoming: (ask) => db.incomingMails(ask),
-        async texts(rowids) {
-            const texts = new Map<number, string>();
-
-            if (rowids.length === 0) {
-                return texts;
-            }
-
-            bodies ??= (await import("@app/macos/lib/mail/emlx")).EmlxBodyExtractor.create();
-            const extractor = await bodies;
-
-            for (const rowid of rowids) {
-                const path = extractor.getEmlxPath(rowid);
-                const text = path === null ? null : await extractor.parseEmlxFile(path);
-
-                if (text !== null) {
-                    texts.set(rowid, text);
-                }
-            }
-
-            return texts;
-        },
+        texts: textsOnThisMac,
         answer: (own, messageId) => db.answerTo(own, messageId),
         close: () => db.close(),
     };

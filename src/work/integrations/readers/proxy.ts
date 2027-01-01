@@ -36,22 +36,23 @@ export const costsMoney = ({ source, billed }: { source: string; billed: boolean
 /** The ai-proxy loads for a real question only: every `tools work` command imports the table of the readers. */
 const live: ProxyDeps = {
     async route(model) {
-        const [{ loadConfig }, { resolveProxyRoute }, { describeAccountCredential }] = await Promise.all([
+        const [{ loadConfigFresh }, { resolveProxyRoute }, { describeAccountCredential }] = await Promise.all([
             import("@app/ai-proxy/lib/config"),
             import("@app/ai-proxy/lib/account-model-ref"),
             import("@app/ai-proxy/lib/account-config"),
         ]);
-        const { account } = await resolveProxyRoute(model, (await loadConfig()).accounts);
+        // Read again each time, as the proxy does: a copy kept in this process can name an account that costs nothing.
+        const { account } = await resolveProxyRoute(model, (await loadConfigFresh()).accounts);
         return { billed: costsMoney(describeAccountCredential(account)) };
     },
     async models() {
-        const [{ loadConfig }, { describeAccountCredential }, { AiProxyClient }] = await Promise.all([
+        const [{ loadConfigFresh }, { describeAccountCredential }, { AiProxyClient }] = await Promise.all([
             import("@app/ai-proxy/lib/config"),
             import("@app/ai-proxy/lib/account-config"),
             import("@genesiscz/utils/ai/proxy/AiProxyClient"),
         ]);
         // The proxy that runs knows its models by heart (1 s); to build its catalog here asks each provider (3 minutes).
-        const [{ accounts }, ids] = await Promise.all([loadConfig(), new AiProxyClient().models()]);
+        const [{ accounts }, ids] = await Promise.all([loadConfigFresh(), new AiProxyClient().models()]);
         return accounts.flatMap((account) => {
             const own = ids.filter((id) => id.startsWith(`${account.name}/`));
             const paid = costsMoney(describeAccountCredential(account));

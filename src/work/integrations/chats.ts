@@ -69,27 +69,30 @@ export type ChatRaw<C extends ChatPlace = ChatPlace> = ChatLine<C> & {
 };
 
 /**
- * Two chats with one name would let a yes for the one open the other, so both then carry the end of their id, and a chat
- * that was named without it is not read until the owner names it again.
+ * Two chats with one name would let a yes for the one open the other, so both then carry a mark of their id, and a chat
+ * that was named without it is not read until the owner names it again. No two of these are equal, also when a chat is
+ * called what another one got with its mark.
  */
 export function uniqueNames<T extends { id: string }>(chats: readonly T[], shown: (chat: T) => string): string[] {
-    const names = chats.map((chat) => shown(chat).replace(/\s+/g, " ").trim());
-    const times = new Map<string, number>();
+    const hashes = chats.map(({ id }) => new Bun.CryptoHasher("sha256").update(id).digest("hex"));
+    let names = chats.map((chat) => shown(chat).replace(/\s+/g, " ").trim());
 
-    for (const name of names) {
-        times.set(name, (times.get(name) ?? 0) + 1);
-    }
+    // The mark grows in each further round, so also two ids that share its start come apart.
+    for (let length = 6; ; length += 6) {
+        const times = new Map<string, number>();
 
-    return chats.map(({ id }, index) => {
-        const name = names[index] ?? "";
-
-        if (name !== "" && times.get(name) === 1) {
-            return name;
+        for (const name of names) {
+            times.set(name, (times.get(name) ?? 0) + 1);
         }
 
-        const tail = new Bun.CryptoHasher("sha256").update(id).digest("hex").slice(0, 6);
-        return `${name || "A chat"} (${tail})`;
-    });
+        if (names.every((name) => name !== "" && times.get(name) === 1)) {
+            return names;
+        }
+
+        names = names.map((name, index) =>
+            name !== "" && times.get(name) === 1 ? name : `${name || "A chat"} (${hashes[index]?.slice(0, length)})`
+        );
+    }
 }
 
 const clip = (text: string) => (text.length <= TEXT_MAX ? text : `${text.slice(0, TEXT_MAX - 1)}…`);
@@ -109,6 +112,9 @@ export function spoken({ who, mine, mentionsMe, chat, text }: ChatLine, me: stri
     return clip(`${from} to ${to}: ${text ?? ""}`);
 }
 
+/** With `toMeOnly` no model reads what a group says without a mention of the owner, also not as context. */
+const notForHim = ({ chat, mentionsMe }: ChatLine, toMeOnly: boolean) => toMeOnly && !chat.direct && !mentionsMe;
+
 export function chatFindings<C extends ChatPlace>(
     raw: ChatRaw<C> | null,
     rules: {
@@ -126,10 +132,10 @@ export function chatFindings<C extends ChatPlace>(
         return [];
     }
 
-    const { chat, who, mine, mentionsMe, text, at, me, before, after } = raw;
+    const { chat, who, mine, text, at, me, before, after } = raw;
     const id = rules.idOf?.(raw) ?? `${chat.id}/${raw.id}`;
 
-    if (rules.toMeOnly && !chat.direct && !mentionsMe) {
+    if (notForHim(raw, rules.toMeOnly === true)) {
         return [{ kind: "withheld", id, why: "another-person" }];
     }
 
@@ -155,11 +161,18 @@ export function chatFindings<C extends ChatPlace>(
 }
 
 /** The first line of a chat gets what stood before it, and the last one what came after it. */
-function withContext<C extends ChatPlace>(chats: ChatReader<C>, lines: readonly ChatLine<C>[]): ChatRaw<C>[] {
+function withContext<C extends ChatPlace>(
+    chats: ChatReader<C>,
+    lines: readonly ChatLine<C>[],
+    toMeOnly: boolean
+): ChatRaw<C>[] {
     const byChat = Map.groupBy(lines, ({ chat }) => chat.id);
     const words = (line: ChatLine<C> | undefined, side: "before" | "after") => {
         const beside = line === undefined || line.text === null ? [] : chats.beside(line, side, BESIDE);
-        return beside.map((one) => spoken(one, chats.me)).join("\n");
+        return beside
+            .filter((one) => !notForHim(one, toMeOnly))
+            .map((one) => spoken(one, chats.me))
+            .join("\n");
     };
     const context = new Map<ChatLine<C>, Pick<ChatRaw<C>, "before" | "after">>();
 
@@ -193,9 +206,11 @@ export function chatPage<C extends ChatPlace>(
         limit: number;
         personal: boolean;
         model: ReadContext<unknown, unknown>["model"];
+        /** As `chatFindings` has it, for the lines around the ones that are read. */
+        toMeOnly?: boolean;
     }
 ): ReadPage<ChatCursor, ChatRaw<C> | null> {
-    const { cursor, from, named, limit, personal, model } = ask;
+    const { cursor, from, named, limit, personal, model, toMeOnly = false } = ask;
     const markAt = (row: number) => chats.markAt?.(row) ?? null;
     const position = (row: number): ChatCursor => {
         const mark = markAt(row);
@@ -213,7 +228,7 @@ export function chatPage<C extends ChatPlace>(
         .map(({ id, name }) => ({ id, after: position(row), scope: name, at: from.toISOString(), raw: null }));
     const opens = !personal || model === "reads";
     const lines = chats.lines({ chats: all.filter(({ name }) => named.has(name)), row, from, limit, opens });
-    const read = withContext(chats, lines).map((raw) => ({
+    const read = withContext(chats, lines, toMeOnly).map((raw) => ({
         id: `${raw.chat.id}/${raw.id}`,
         after: position(raw.row),
         scope: raw.chat.name,
