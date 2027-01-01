@@ -5,7 +5,8 @@
 import { logger } from "@genesiscz/utils/logger";
 import { iMessagesDatabase, messageTextFromRow } from "@genesiscz/utils/macos/iMessagesDatabase";
 import { contactKey, MacContactsDatabase } from "@genesiscz/utils/macos/MacContactsDatabase";
-import { type ChatLine, type ChatPlace, type ChatReader, uniqueNames } from "../chats";
+import { refuseHostEffectInTest } from "@genesiscz/utils/test-process";
+import { type ChatKeep, type ChatLine, type ChatPlace, type ChatReader, isKept, uniqueNames } from "../chats";
 
 const OFFERED_DAYS = 60;
 const DAY_MS = 86_400_000;
@@ -30,6 +31,7 @@ export interface Names {
  * unique over every chat, and one query for each of them takes seconds.
  */
 function contactNames(): Names {
+    refuseHostEffectInTest("the owner's contacts", "Give openImessage names of your own in tests.");
     const contacts = new MacContactsDatabase();
     let known: Map<string, string> | undefined;
 
@@ -86,6 +88,11 @@ class IntakeMessagesAt extends IntakeMessages {
 
 export function openImessage(options: { now?: Date; path?: string; names?: () => Names } = {}): ChatReader {
     const { now = new Date(), path, names: openNames = contactNames } = options;
+
+    if (path === undefined) {
+        refuseHostEffectInTest("the owner's own messages", "Give openImessage a path of your own in tests.");
+    }
+
     const database = path === undefined ? new IntakeMessages() : new IntakeMessagesAt(path);
     const db = database.handle();
     const names = openNames();
@@ -119,7 +126,7 @@ export function openImessage(options: { now?: Date; path?: string; names?: () =>
     );
 
     // Names are made unique over every chat, so a name does not change when a namesake falls silent.
-    const chats = (): ChatPlace[] => {
+    const chats = (keep?: ChatKeep): ChatPlace[] => {
         const since = toApple(now.getTime() - OFFERED_DAYS * DAY_MS);
         // The date stands in the join, so no message row is read for it.
         const found = db
@@ -144,19 +151,12 @@ export function openImessage(options: { now?: Date; path?: string; names?: () =>
             return rest > 0 ? `${first} and ${rest} more` : first;
         });
 
-        return found.flatMap(({ id, style, people, last }, index) =>
-            last >= since
-                ? [
-                      {
-                          id,
-                          name: shown[index] ?? id,
-                          direct: style !== GROUP,
-                          // The database lists the others, and the owner is one more.
-                          people: people.length + 1,
-                      },
-                  ]
-                : []
-        );
+        return found.flatMap(({ id, style, people, last }, index) => {
+            const name = shown[index] ?? id;
+            // The database lists the others, and the owner is one more.
+            const chat = { id, name, direct: style !== GROUP, people: people.length + 1 };
+            return last >= since || isKept(keep, chat) ? [chat] : [];
+        });
     };
 
     const lineOf = (chat: ChatPlace, row: LineRow): ChatLine => {
@@ -205,15 +205,17 @@ export function openImessage(options: { now?: Date; path?: string; names?: () =>
                     return chat === undefined ? [] : [lineOf(chat, found)];
                 });
         },
-        beside({ chat, at }, side, limit) {
+        // By the stored date and the row: `at` of a line has milliseconds only, and the database holds nanoseconds.
+        beside({ chat, row }, side, limit) {
             const [compare, order] = side === "before" ? ["<", "DESC"] : [">", "ASC"];
             const found = db
                 .query<LineRow, [string, number, number]>(
-                    `${select(true)} WHERE c.chat_identifier = ? AND m.date ${compare} ? AND ${said}
-                        ORDER BY m.date ${order} LIMIT ?`
+                    `${select(true)} WHERE c.chat_identifier = ?
+                        AND (m.date, m.ROWID) ${compare} (SELECT date, ROWID FROM message WHERE ROWID = ?) AND ${said}
+                        ORDER BY m.date ${order}, m.ROWID ${order} LIMIT ?`
                 )
-                .all(chat.id, toApple(Date.parse(at)), limit)
-                .map((row) => lineOf(chat, row))
+                .all(chat.id, row, limit)
+                .map((one) => lineOf(chat, one))
                 .filter(({ text }) => text !== "");
             return side === "before" ? found.reverse() : found;
         },

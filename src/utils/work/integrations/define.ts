@@ -200,6 +200,7 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
         cursor: cursor?.data ?? null,
         from: dayStart(since ?? days.sort()[0] ?? config.from),
         named: new Set(Object.keys(config.scopes)),
+        bound: ask.input.bound ?? new Map(),
         model: judge === undefined ? "none" : judge === "not-asked" ? judge : "reads",
         outcomes: ask.input.outcomes,
         limit,
@@ -221,6 +222,11 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
     for (const id of page.unreadable) {
         look(id);
         count(tally, "not-readable", id);
+    }
+
+    for (const name of page.gone ?? []) {
+        look(`gone ${name}`);
+        count(tally, "named-gone", name);
     }
 
     for (const [reason, more] of Object.entries(page.skipped ?? {})) {
@@ -274,12 +280,12 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
     }
 
     if (stopped === null) {
-        return { kind: "page", entries, cursor: page.end, more: page.more, stopped, answer };
+        return { kind: "page", entries, cursor: page.end, more: page.more, stopped, answer, bound: page.bound };
     }
 
     // The next run goes on at the first line that no model read. Nothing before it means: stay where this page began.
     const read = stopped.at === null ? page.end : (page.things[stopped.at - 1]?.after ?? null);
-    return { kind: "page", entries, cursor: read, more: false, stopped: stopped.why, answer };
+    return { kind: "page", entries, cursor: read, more: false, stopped: stopped.why, answer, bound: page.bound };
 }
 
 /** A finding with the place of its thing in the page. */

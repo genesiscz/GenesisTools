@@ -615,21 +615,18 @@ export class TeamsCache {
         return rows.map((row) => ({ row: Number(row.copy_row), message: mapMessageRow(row) }));
     }
 
-    /** The messages of people next to a time in a chat, in the order in which they were written. */
-    messagesBeside(ask: {
-        conversationId: string;
-        time: number;
-        side: "before" | "after";
-        limit: number;
-    }): MessageRow[] {
+    /** The messages of people next to one message of a chat, in the order in which they were written. */
+    messagesBeside(ask: { conversationId: string; id: string; side: "before" | "after"; limit: number }): MessageRow[] {
         const [sign, order] = ask.side === "before" ? ["<", "DESC"] : [">", "ASC"];
         const rows = this.db
             .query(
                 `SELECT * FROM messages
-                 WHERE conversation_id = ? AND original_arrival_time ${sign} ? AND ${WRITTEN_BY_PEOPLE}
-                 ORDER BY original_arrival_time ${order} LIMIT ?`
+                 WHERE conversation_id = ?1 AND (original_arrival_time, rowid) ${sign}
+                       (SELECT original_arrival_time, rowid FROM messages WHERE conversation_id = ?1 AND id = ?2)
+                   AND ${WRITTEN_BY_PEOPLE}
+                 ORDER BY original_arrival_time ${order}, rowid ${order} LIMIT ?3`
             )
-            .all(ask.conversationId, ask.time, ask.limit) as Array<Record<string, unknown>>;
+            .all(ask.conversationId, ask.id, ask.limit) as Array<Record<string, unknown>>;
         const mapped = rows.map(mapMessageRow);
         return ask.side === "before" ? mapped.reverse() : mapped;
     }

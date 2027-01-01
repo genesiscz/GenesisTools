@@ -3,9 +3,15 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
-import type { JudgeLine, JudgeLines } from "@genesiscz/utils/work/integrations/judge";
+import type { JudgeCall, JudgeLine, JudgeLines } from "@genesiscz/utils/work/integrations/judge";
+import { intakeActor, runIntake } from "@genesiscz/utils/work/integrations/run";
 import { aiSchema, type IntegrationConfig } from "@genesiscz/utils/work/integrations/shapes";
+import { intakeStore } from "@genesiscz/utils/work/integrations/state";
 import type { RunTally } from "@genesiscz/utils/work/integrations/types";
+import { write } from "@genesiscz/utils/work/service";
+import { openWorkDb } from "@genesiscz/utils/work/store/db";
+import { itemOfEntry } from "@genesiscz/utils/work/store/decide";
+import { sqlView } from "@genesiscz/utils/work/store/view";
 import type { ChatReader } from "../chats";
 import { imessageIntegration } from "./index";
 import { openImessage } from "./reader";
@@ -14,15 +20,23 @@ const NOW = new Date("2026-12-31T12:00:00.000Z");
 const EVA = "+420111000111";
 const PETR = "+420222000222";
 const SECOND_PETR = "+420333000333";
+const SECOND_EVA = "+420444000444";
 const day = (n: number, minute = 0) => Date.UTC(2026, 11, n, 9, minute);
 const apple = (ms: number) => (ms / 1000 - 978_307_200) * 1_000_000_000;
-const CONTACTS: Record<string, string> = { [EVA]: "Eva Invented", [PETR]: "Petr", [SECOND_PETR]: "Petr" };
+const CONTACTS: Record<string, string> = {
+    [EVA]: "Eva Invented",
+    [PETR]: "Petr",
+    [SECOND_PETR]: "Petr",
+    [SECOND_EVA]: "Eva Invented",
+};
 
 interface Said {
     guid: string;
     chat: string;
     text: string;
     time: number;
+    /** Nanoseconds after `time`, which the database keeps and a line does not. */
+    nanos?: number;
     mine?: boolean;
     /** Deleted in Messages: the row stays and no chat holds it. */
     deleted?: boolean;
@@ -45,7 +59,7 @@ function store(said: Said[], file = path): void {
     db.run("CREATE TABLE IF NOT EXISTS chat_message_join (chat_id INTEGER, message_id INTEGER, message_date INTEGER)");
     db.run("CREATE TABLE IF NOT EXISTS chat_handle_join (chat_id INTEGER, handle_id INTEGER)");
 
-    for (const { guid, chat, text, time, mine = false, deleted, retracted, reaction } of said) {
+    for (const { guid, chat, text, time, nanos = 0, mine = false, deleted, retracted, reaction } of said) {
         db.run("INSERT OR IGNORE INTO handle (id) VALUES (?)", [chat]);
         db.run("INSERT OR IGNORE INTO chat (chat_identifier, display_name, style) VALUES (?, '', 45)", [chat]);
         const chatId = db
@@ -59,11 +73,11 @@ function store(said: Said[], file = path): void {
         const row = db.run(
             `INSERT INTO message (guid, text, handle_id, date, is_from_me, associated_message_type, item_type, date_retracted)
                 VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
-            [guid, text, handle?.id ?? 0, apple(time), mine ? 1 : 0, reaction ? 2000 : 0, retracted ? 1 : 0]
+            [guid, text, handle?.id ?? 0, apple(time) + nanos, mine ? 1 : 0, reaction ? 2000 : 0, retracted ? 1 : 0]
         );
 
         if (!deleted) {
-            const joined = [chatId?.id ?? 0, Number(row.lastInsertRowid), apple(time)];
+            const joined = [chatId?.id ?? 0, Number(row.lastInsertRowid), apple(time) + nanos];
             db.run("INSERT INTO chat_message_join VALUES (?, ?, ?)", joined);
         }
     }
@@ -136,6 +150,73 @@ async function page(
 
     return { ...got, tally };
 }
+
+/** The whole engine over an in-memory work store, with a model that calls each "please" a task. */
+function engine() {
+    const db = openWorkDb(":memory:");
+    const store = intakeStore(db);
+    const integration = imessageIntegration(open);
+    const ctx = {
+        db,
+        actor: intakeActor("imessage"),
+        project: "Home",
+        ports: {
+            delivery: {
+                place: async () => null,
+                deliver: async () => ({ outcome: "unknown" as const, to: null, at: "" }),
+            },
+        },
+        now: () => NOW.toISOString(),
+    };
+    const call: JudgeCall = async ({ lines }) => {
+        asked.push([...lines]);
+        const verdicts = lines.map(({ text }, index) => ({
+            ref: `m${index}`,
+            mine: text.includes("please"),
+            title: "Do the thing",
+            due: null,
+            urgent: false,
+            reply: false,
+        }));
+        return { ok: true, reply: { lines: verdicts } };
+    };
+    const run = (scopes: string[]) =>
+        runIntake(
+            integration,
+            {
+                store,
+                config: config(scopes),
+                isLocal: () => true,
+                holds: (entry) => itemOfEntry("imessage", entry, sqlView(db)) !== null,
+                async takeIn(command) {
+                    const reply = await write(ctx, command);
+
+                    if (!reply.ok) {
+                        throw new Error(reply.diagnostics.map(({ message }) => message).join("; "));
+                    }
+
+                    const made = store.made(reply.data.changes);
+                    return { made, known: command.entries.length - made };
+                },
+                judge: call,
+                notes: async () => "",
+                owner: "run-1",
+                now: () => NOW,
+            },
+            {
+                since: null,
+                force: true,
+                dryRun: false,
+                signal: AbortSignal.timeout(5000),
+                pages: 10,
+                rest: true,
+                limit: 25,
+            }
+        );
+    return { db, run, bound: () => store.peek("imessage").bound };
+}
+
+const sent = () => asked.flat().map(({ text }) => text);
 
 beforeEach(() => {
     path = join(makeTempDir("imessage-source"), "chat.db");
@@ -240,9 +321,105 @@ describe("a named chat", () => {
                 time: day(20, n),
             }))
         );
+        // It has no message at the saved row.
+        const db = new Database(path);
+        db.run("DELETE FROM message WHERE ROWID = ?", [(first.cursor as { row: number }).row]);
+        db.close();
         const again = await page(setup, { cursor: first.cursor });
 
-        expect(again.entries).toHaveLength(12);
+        expect(again.entries).toHaveLength(11);
+    });
+
+    // The price of a deleted message at the saved row: the model reads the lines again, within its limit of a day.
+    test("a deleted message at the saved position reads from the first day again, and makes no second item", async () => {
+        const { db, run } = engine();
+        expect(await run(["Eva Invented"])).toMatchObject({ made: 2, known: 0 });
+        store([{ guid: "later", chat: PETR, text: "not named", time: day(19) }]);
+        const messages = new Database(path);
+        messages.run("DELETE FROM message WHERE guid = 'other2'");
+        messages.close();
+
+        expect(await run(["Eva Invented"])).toMatchObject({ made: 0, known: 2 });
+        expect(asked).toHaveLength(2);
+        db.close();
+    });
+
+    test("a name stays with the chat that had it first, also when that chat is gone", async () => {
+        const { db, run, bound } = engine();
+        await run(["Eva Invented"]);
+        // A position saved before the names were kept: the next run keeps them.
+        db.run("UPDATE intake_state SET bound = NULL");
+        await run(["Eva Invented"]);
+        expect(bound()).toEqual({ "Eva Invented": EVA });
+
+        store([
+            { guid: "namesake", chat: SECOND_EVA, text: "open the door, please", time: day(19) },
+            { guid: "more", chat: EVA, text: "ring me, please", time: day(19, 1) },
+        ]);
+        expect(await run(["Eva Invented", "Nobody Invented"])).toMatchObject({ made: 1 });
+        expect(sent()).not.toContain("Eva Invented to the owner: open the door, please");
+
+        const messages = new Database(path);
+        messages.run(
+            "DELETE FROM chat_message_join WHERE chat_id = (SELECT ROWID FROM chat WHERE chat_identifier = ?)",
+            [EVA]
+        );
+        messages.close();
+        store([{ guid: "late", chat: SECOND_EVA, text: "bring the code, please", time: day(20) }]);
+        const gone = await run(["Eva Invented"]);
+
+        expect(gone).toMatchObject({ made: 0, counts: { "named-gone": 1 } });
+        expect(sent().filter((text) => text.includes("bring the code"))).toEqual([]);
+        const [marked] = gone.unnamed.filter((name) => name.startsWith("Eva Invented ("));
+        expect(marked).toBeDefined();
+        expect(bound()).toEqual({ "Eva Invented": EVA });
+
+        expect(await run(["Eva Invented", marked ?? ""])).toMatchObject({ made: 2 });
+        await run([marked ?? ""]);
+        expect(bound()).toEqual({ [marked ?? ""]: SECOND_EVA });
+        db.close();
+    });
+
+    test("the lines beside a message are told apart below a millisecond", () => {
+        path = join(makeTempDir("imessage-close"), "chat.db");
+        store(
+            ["first", "anchor", "last"].map((guid, n) => ({
+                guid,
+                chat: EVA,
+                text: guid,
+                time: day(18),
+                nanos: 100_000 + n * 300_000,
+            }))
+        );
+        const reader = openImessage({ now: NOW, path, names: () => ({ of: (one) => one, close: () => {} }) });
+        const lines = reader.lines({ chats: reader.chats(), row: 0, from: new Date(day(17)), limit: 9, opens: true });
+        const anchor = lines.find(({ id }) => id === "anchor");
+
+        expect(anchor).toBeDefined();
+
+        if (anchor) {
+            expect(reader.beside(anchor, "before", 3).map(({ id }) => id)).toEqual(["first"]);
+            expect(reader.beside(anchor, "after", 3).map(({ id }) => id)).toEqual(["last"]);
+        }
+
+        reader.close();
+    });
+
+    test("a chat that was named is listed also when it is silent for months", () => {
+        const reader = openImessage({
+            now: new Date("2027-08-01T12:00:00.000Z"),
+            path,
+            names: () => ({ of: (one) => one, close: () => {} }),
+        });
+
+        expect(reader.chats()).toEqual([]);
+        expect(reader.chats({ names: new Set(), ids: new Set([EVA]) }).map(({ id }) => id)).toEqual([EVA]);
+        reader.close();
+    });
+
+    test("a direct open refuses the owner's own messages and contacts in a test", () => {
+        expect(() => openImessage()).toThrow("messages is refused in a test process");
+        expect(() => openImessage({ path })).toThrow("contacts is refused in a test process");
     });
 
     test("small pages lose nothing", async () => {
