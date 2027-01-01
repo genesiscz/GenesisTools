@@ -244,7 +244,9 @@ export function timeText({
     now?: Date;
 }): string {
     if (readsRelative({ kind, text, room })) {
-        return room === "cell" ? cellAge(at, now) : formatDate(at, "relative", now);
+        // A change is never ahead of now: a page's clock is up to a minute behind a row that changed just now.
+        const from = !PLAN_DAYS.has(kind) && new Date(at) > now ? new Date(at) : now;
+        return room === "cell" ? cellAge(at, from) : formatDate(at, "relative", from);
     }
 
     const isDay = /^\d{4}-\d{2}-\d{2}$/.test(at);
