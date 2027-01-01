@@ -5,6 +5,7 @@ import type { AIProviderType } from "@genesiscz/utils/config/ai.types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { APICallError } from "ai";
 import { z } from "zod";
+import { type SpeechAsk, toldRequest } from "../speech-request";
 import { shouldRetrySynthesize, speechRefused } from "../synthesize-retry";
 import { logRefusal } from "../voice-service";
 import { ZYPHRA_CUES } from "./cues";
@@ -31,7 +32,7 @@ export interface AIZyphraTextToSpeechProviderOptions {
     /** Of the account that was chosen. Absent: the accounts are asked. */
     apiKey?: string;
     modelId?: string;
-    site?: Pick<ZyphraClient, "fetch" | "isConfigured">;
+    site?: Pick<ZyphraClient, "fetch" | "isConfigured" | "requireKey">;
 }
 
 /**
@@ -77,7 +78,7 @@ function shouldRetry(error: unknown): boolean {
 export class AIZyphraTextToSpeechProvider implements AITextToSpeechProvider {
     readonly type: AIProviderType = "zyphra";
     readonly cues: MarkedCues = ZYPHRA_CUES;
-    private readonly site: Pick<ZyphraClient, "fetch" | "isConfigured">;
+    private readonly site: Pick<ZyphraClient, "fetch" | "isConfigured" | "requireKey">;
     private readonly modelId: string;
 
     constructor({ apiKey, modelId, site }: AIZyphraTextToSpeechProviderOptions = {}) {
@@ -94,7 +95,7 @@ export class AIZyphraTextToSpeechProvider implements AITextToSpeechProvider {
     }
 
     async synthesize(text: string, options?: TTSOptions): Promise<TTSResult> {
-        return retry(() => this.synthesizeOnce(text, options), {
+        return retry(() => toldRequest(this.askOf(text, options), () => this.synthesizeOnce(text, options)), {
             maxAttempts: options?.tries ?? 3,
             getDelay: SYNTHESIZE_RETRY_DELAY,
             shouldRetry,
@@ -126,6 +127,15 @@ export class AIZyphraTextToSpeechProvider implements AITextToSpeechProvider {
         }
 
         return SafeJSON.parse(await response.text(), { strict: true });
+    }
+
+    private askOf(text: string, options?: TTSOptions): SpeechAsk {
+        return {
+            model: this.modelId,
+            characters: text.length,
+            onRequest: options?.onRequest,
+            before: () => this.site.requireKey(),
+        };
     }
 
     private async synthesizeOnce(text: string, options?: TTSOptions): Promise<TTSResult> {

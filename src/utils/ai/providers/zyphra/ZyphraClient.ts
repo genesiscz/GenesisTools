@@ -14,7 +14,7 @@ export class ZyphraClient {
         this.explicitKey = apiKey?.trim() || undefined;
     }
 
-    private async requireKey(): Promise<string> {
+    async requireKey(): Promise<string> {
         return this.explicitKey ?? (await providerApiKey(ZYPHRA_PROVIDER_ID));
     }
 

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { AccountEntry } from "../../config/schema";
+import type { SpeechRequest } from "../../types";
 import { personConsent } from "../../voices/consent";
 import { forgetVoice, learnVoice } from "../../voices/learn";
 import { ownVoiceState } from "../../voices/own-voice";
@@ -61,8 +62,9 @@ afterEach(() => {
 });
 
 /** The whole site: a request that no answer stands for fails the test, and none can leave this Mac. */
-const site: Pick<ZyphraClient, "fetch" | "isConfigured"> = {
+const site: Pick<ZyphraClient, "fetch" | "isConfigured" | "requireKey"> = {
     isConfigured: async () => true,
+    requireKey: async () => "fixture-key",
     fetch: async (path, init) => {
         const line = `${init?.method ?? "GET"} ${path}`;
         asked.push({ line, body: init?.body, signal: init?.signal });
@@ -213,7 +215,10 @@ describe("speaking with ZONOS3-Small", () => {
             response_format: "wav",
             text_norm: null,
         });
-        await speaker.synthesize("Hi", { language: "en" });
+        const requests: SpeechRequest[] = [];
+        await speaker.synthesize("Hi", { language: "en", onRequest: (request) => requests.push(request) });
+        expect(requests).toMatchObject([{ model: "zyphra/ZONOS3-Small", characters: 2 }]);
+        expect(requests[0]?.failed).toBeUndefined();
         expect(sent()).toMatchObject({ text_norm: "en_us" });
     });
 

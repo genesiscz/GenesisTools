@@ -23,6 +23,8 @@ import {
     DEFAULT_APP_NAME,
     isSettableField,
     LOCAL_PROVIDERS,
+    PICKED_PROVIDERS,
+    pickedProviders,
     type SayAppConfig,
     SayConfigManager,
     type SayProvider,
@@ -70,7 +72,9 @@ interface SayOptions {
 
 const program = new Command()
     .name("say")
-    .description("Text-to-speech with pluggable backends (macOS, xAI Grok, OpenAI). Supports per-app config profiles.")
+    .description(
+        "Text-to-speech with pluggable backends (macOS, xAI Grok, OpenAI, ElevenLabs, Zyphra). Supports per-app config profiles."
+    )
     .argument(
         "[message...]",
         `Text to speak (omit to read --file or open the config TUI). It may hold cues for the voice, such as "[pause 0.5s]" or "[whisper]": ${toolCommand("say syntax")}`
@@ -92,7 +96,7 @@ const program = new Command()
     .option("--app <name>", "App profile to load (and required target for --save)")
     .option("--mute", "Mute (requires --save to persist)")
     .option("--unmute", "Unmute (requires --save to persist)")
-    .option("--provider <name>", "TTS backend: macos, xai, openai (defaults to profile or macos)")
+    .option("--provider <name>", `TTS backend: ${pickedProviders().join(", ")} (defaults to profile or macos)`)
     .option(
         "--account <id|name>",
         `AI account whose key speaks (${toolCommand("ai config account list")}). Picks the provider when --provider is not given; a gate-only account asks ${toolCommand("ai gate")}.`
@@ -1043,14 +1047,8 @@ async function printVoiceList(filter?: SayProvider): Promise<void> {
     );
 
     for (const [providerType, voices] of Object.entries(grouped)) {
-        const label =
-            providerType === "macos"
-                ? "macOS"
-                : providerType === "xai"
-                  ? "xAI"
-                  : providerType === "openai"
-                    ? "OpenAI"
-                    : providerType;
+        const picked = pickedProviders().find((id) => id === providerType);
+        const label = picked ? PICKED_PROVIDERS[picked].title : providerType;
         out.println();
         out.println(pc.bold(pc.cyan(`[${label}] (${voices.length} voices)`)));
 
@@ -1178,11 +1176,7 @@ async function manageTextOverridesTUI(mgr: SayConfigManager): Promise<void> {
 
         const provider = await p.select<SayProvider>({
             message: "Route to which provider?",
-            options: [
-                { value: "macos", label: "macos (local, free)" },
-                { value: "xai", label: "xai (cloud, requires X_AI_API_KEY)" },
-                { value: "openai", label: "openai (cloud, requires OPENAI_API_KEY)" },
-            ],
+            options: pickedProviders().map((id) => ({ value: id, label: `${id} (${PICKED_PROVIDERS[id].about})` })),
             cancel: "back",
         });
 
@@ -1452,7 +1446,7 @@ async function promptField(field: SettableField, profile: SayAppConfig): Promise
     }
 
     if (field === "provider") {
-        return promptEnum(field, profile, ["macos", "xai", "openai"]);
+        return promptEnum(field, profile, pickedProviders());
     }
 
     if (field === "format") {
