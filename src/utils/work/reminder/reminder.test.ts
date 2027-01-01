@@ -308,6 +308,10 @@ describe("reminderDraft", () => {
         expect(reminderLanguage(["Doplniť údaje, čo nie je jasné"])).toBe("sk");
         // One sign on each side is a tie, which Czech letters keep Czech.
         expect(reminderLanguage(["Poslať a nastavit přístup"])).toBe("cs");
+        // A noun in "t" is no Czech verb, and a noun in "ť" is no Slovak one.
+        expect(reminderLanguage(["Poslať audit"])).toBe("sk");
+        expect(reminderLanguage(["Skontrolovať limit a budget", "Účet"])).toBe("sk");
+        expect(reminderLanguage(["Opravit síť"])).toBe("cs");
     });
 
     test("covers the named items, and refuses what does not wait for the person", async () => {
