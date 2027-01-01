@@ -7,7 +7,7 @@ import { detectMediaType } from "@ai-sdk/provider-utils";
 import type { FileRef, MediaAsk } from "@genesiscz/utils/ai/catalog/media/types";
 import type { FailureCode, MediaFailure, MediaFeatures } from "@genesiscz/utils/ai/providers/plugin-types";
 import { NotSentError } from "@genesiscz/utils/ai/providers/rest-video-model";
-import type { TTSOptions, TTSResult } from "@genesiscz/utils/ai/types";
+import type { SpeechRequest, TTSOptions, TTSResult } from "@genesiscz/utils/ai/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { APICallError, experimental_getVideoStatus, experimental_startVideo, generateImage, RetryError } from "ai";
@@ -298,9 +298,13 @@ export function speechMaker({ synthesize, measure, features }: SpeechParts): Mak
         async start({ order: { ask, costs } }) {
             const { voice, language } = ask;
             let result: TTSResult;
+            let credits: number | undefined;
+            const onRequest = (request: SpeechRequest) => {
+                credits = request.credits;
+            };
 
             try {
-                result = await synthesize(ask.prompt, { voice, language, words: true, tries: 1 });
+                result = await synthesize(ask.prompt, { voice, language, words: true, tries: 1, onRequest });
             } catch (error) {
                 if (costs === "free") {
                     const text = error instanceof Error ? error.message : String(error);
@@ -312,7 +316,7 @@ export function speechMaker({ synthesize, measure, features }: SpeechParts): Mak
 
             const { audio, contentType, words } = result;
             const seconds = await measure(audio, contentType);
-            return { is: "landed", piece: { data: { bytes: audio }, mediaType: contentType, seconds, words } };
+            return { is: "landed", piece: { data: { bytes: audio }, mediaType: contentType, seconds, words, credits } };
         },
     };
 }

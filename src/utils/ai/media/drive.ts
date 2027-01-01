@@ -8,6 +8,7 @@ import { dayFilePath, utcDayOf } from "@genesiscz/utils/ai/usage/paths";
 import { logger } from "@genesiscz/utils/logger";
 import { admitNow, isPermit, nextStep, type Permit, quoteOf, type Repeat, refusedStart, reserve } from "./gate";
 import type { MediaOrder } from "./order";
+import { chargeUnknown } from "./person";
 import { keepFile, listOrders, readOrder, saveOrder, withOrder } from "./store";
 
 /** What a maker brings: the file or its address. */
@@ -19,6 +20,8 @@ export interface Piece {
     words?: SpokenWord[];
     /** What the service says that it charged. */
     usd?: number | null;
+    /** The same in its own unit. */
+    credits?: number;
 }
 
 /** What a start answers. It names the order of the service or brings the bytes, so nothing that was paid hangs on an address. */
@@ -120,23 +123,53 @@ function hasRow(id: string, at: Date): boolean {
     return existsSync(path) && readFileSync(path, "utf8").includes(id);
 }
 
+const MADE = { speech: "voice", image: "picture", video: "movie" } as const;
+
+/** What the usage log says about an order beside its price. The time of one that a crash cut is not known. */
+function metaOf(
+    { id, scope, ask, quote, usedCredits, file, sentAt, endedAt, state, why }: MediaOrder,
+    crashed: boolean
+) {
+    const words = ask.prompt.replace(/\s+/g, " ").trim();
+    const credits = usedCredits ?? quote.credits;
+    const isTimed = !crashed && sentAt !== null && endedAt !== null;
+    return {
+        kind: ask.kind,
+        orderId: id,
+        scope,
+        use: MADE[ask.kind],
+        run: id,
+        about: `It makes a ${MADE[ask.kind]}: "${words.length > 80 ? `${words.slice(0, 80)}…` : words}".`,
+        ...(ask.kind === "speech" ? { characters: ask.prompt.length } : {}),
+        ...(ask.kind === "image" && file ? { images: 1 } : {}),
+        ...(file?.seconds ? { seconds: file.seconds } : {}),
+        ...(credits === null ? {} : { credits }),
+        ...(isTimed ? { ms: Math.max(0, Date.parse(endedAt) - Date.parse(sentAt)) } : {}),
+        ...(state === "failed" ? { failed: why?.text ?? "It failed." } : {}),
+    };
+}
+
 /** One row in the usage log for what an account paid. This Mac pays nothing, so it gets no row and no "unpriced" event. */
 async function book(order: MediaOrder, app: string, crashed: boolean): Promise<MediaOrder> {
-    const { costs, cost, quote, accountId, provider, model: modelId, scope, id, ask } = order;
+    const { costs, cost, accountId, provider, model: modelId } = order;
     const at = new Date(order.endedAt ?? now());
 
     // A crash between the row and "booked" must not write a second row.
-    if (costs !== "free" && !(crashed && hasRow(id, at))) {
-        const credits = quote.credits === null ? {} : { credits: quote.credits };
+    if (costs !== "free" && !(crashed && hasRow(order.id, at))) {
         const paid = costs === "money" && cost ? { costUsd: cost.usd, costSource: cost.source } : {};
-        const meta = { kind: ask.kind, orderId: id, scope, ...credits };
+        const meta = metaOf(order, crashed);
         await recordUsage({ at, app, accountId, provider, modelId, inputTokens: 0, outputTokens: 0, ...paid, meta });
     }
 
     return saveOrder({ ...order, booked: true });
 }
 
-const toBook = ({ state, cost, booked }: MediaOrder) => !booked && (state === "ready" || (cost?.usd ?? 0) > 0);
+/** Sent, and it brought nothing. While nobody knows if it was paid, it waits for the person who settles it. */
+const isLoss = (order: MediaOrder) =>
+    order.state === "failed" && order.costs !== "free" && order.sentAt !== null && !chargeUnknown(order);
+
+const toBook = (order: MediaOrder) =>
+    !order.booked && (order.state === "ready" || (order.cost?.usd ?? 0) > 0 || isLoss(order));
 
 async function landed(order: MediaOrder, piece: Piece, deps: DriveDeps): Promise<Partial<MediaOrder>> {
     const listed = order.costs === "money" ? { usd: order.quote.usd ?? 0, source: "catalog" as const } : null;
@@ -150,7 +183,15 @@ async function landed(order: MediaOrder, piece: Piece, deps: DriveDeps): Promise
 
     const { mediaType, seconds, words } = piece;
     const file = { ...keepFile(bytes, mediaType), bytes: bytes.length, mediaType, seconds };
-    return { state: "ready", file, words: words ?? null, cost, why: null, endedAt: now() };
+    return {
+        state: "ready",
+        file,
+        words: words ?? null,
+        cost,
+        ...(piece.credits === undefined ? {} : { usedCredits: piece.credits }),
+        why: null,
+        endedAt: now(),
+    };
 }
 
 /** The end of an order that failed. A charge that the service does not name stays held until a person looks. */

@@ -171,6 +171,20 @@ export interface SpokenWord {
     estimated?: boolean;
 }
 
+/** One request for speech that went to a service, as the engine saw it. */
+export interface SpeechRequest {
+    /** The name of the model as the service bills it. */
+    model: string;
+    /** The length of the text that was sent, with the marks of its cues. */
+    characters: number;
+    /** What the service counted in its own unit, when it says so. */
+    credits?: number;
+    /** From the sending to the last byte. */
+    ms: number;
+    /** One short reason when it went out and brought no sound. */
+    failed?: string;
+}
+
 export interface TTSOptions {
     /** Provider-specific voice id (xai: "eve" | "ara" | "rex" | "sal" | "leo"). */
     voice?: string;
@@ -186,6 +200,8 @@ export interface TTSOptions {
     words?: true;
     /** How often a failed request goes out. Cloud engines try three times by default, and a second one can be a second bill. */
     tries?: number;
+    /** Called for each request that went to a service, also for a repeated and for a failed one. A voice of this Mac calls it never. */
+    onRequest?: (request: SpeechRequest) => void;
 }
 
 export interface TTSResult {

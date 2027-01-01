@@ -7,7 +7,8 @@ import { LOCAL_PROVIDERS, type SayProvider } from "@genesiscz/utils/macos/SayCon
 import { withVaultPurpose } from "@genesiscz/utils/security/vault-purpose";
 
 export type SayCredentialCheck =
-    | { kind: "ok"; apiKey?: string }
+    /** `accountId`: who pays for the speech. Absent for a voice of this Mac and for a key that no account holds. */
+    | { kind: "ok"; apiKey?: string; accountId?: string }
     | { kind: "fallback"; reason: string; line: string }
     | { kind: "fail"; reason: string; line: string };
 
@@ -33,8 +34,8 @@ export async function checkSayCredential(args: {
     }
 
     try {
-        await resolveProviderApiKey(provider);
-        return { kind: "ok" };
+        const { accountId } = await resolveProviderApiKey(provider);
+        return { kind: "ok", accountId };
     } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         logger.debug({ err, provider, fallback }, "[say] provider has no usable key");
@@ -52,7 +53,7 @@ export async function checkSayCredential(args: {
 }
 
 /** The cloud providers `tools say` can speak through with a chosen account. */
-const ACCOUNT_PROVIDERS = ["xai", "openai", "elevenlabs"] as const satisfies readonly SayProvider[];
+const ACCOUNT_PROVIDERS = ["xai", "openai", "elevenlabs", "zyphra"] as const satisfies readonly SayProvider[];
 
 export type SayAccountProvider = (typeof ACCOUNT_PROVIDERS)[number];
 
@@ -207,7 +208,7 @@ export async function checkSayAccountCredential(args: {
     const { account, fallback } = args;
 
     try {
-        return { kind: "ok", apiKey: await sayAccountKey(account, args.deps) };
+        return { kind: "ok", apiKey: await sayAccountKey(account, args.deps), accountId: account.entry.id };
     } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         const name = account.entry.name;
@@ -222,26 +223,4 @@ export async function checkSayAccountCredential(args: {
             line: `[say] account ${name} has no usable key, falling back to macos. ${reason}`,
         };
     }
-}
-
-/**
- * One usage row per synthesis the chosen account paid for (a cache hit pays nothing). Speech is
- * priced per character, not per token, so the row carries 0/0 tokens and the character count in
- * `meta`; no rate is invented here, so the row stays unpriced unless the catalog knows the model.
- */
-export async function recordSayAccountUsage(args: {
-    account: SayAccount;
-    model: string | null;
-    characters: number;
-}): Promise<void> {
-    const { recordUsage } = await import("@genesiscz/utils/ai/usage");
-    await recordUsage({
-        app: "say",
-        accountId: args.account.entry.id,
-        provider: args.account.provider,
-        modelId: args.model ?? `${args.account.provider}-tts`,
-        inputTokens: 0,
-        outputTokens: 0,
-        meta: { kind: "tts", characters: args.characters },
-    });
 }

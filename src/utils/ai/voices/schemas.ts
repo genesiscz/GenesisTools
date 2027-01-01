@@ -6,7 +6,7 @@ import { CONSENT_KINDS, LEARNED_VOICE_PROVIDERS } from "./types";
 export const OWN_VOICE_LANGUAGES = ["cs", "sk", "en"] as const;
 export type OwnVoiceLanguage = (typeof OWN_VOICE_LANGUAGES)[number];
 
-export const OWN_VOICE_WAYS = ["fingerprint", "codes", "elevenlabs"] as const;
+export const OWN_VOICE_WAYS = ["fingerprint", "codes", "elevenlabs", "zyphra"] as const;
 export type OwnVoiceWay = (typeof OWN_VOICE_WAYS)[number];
 
 const sizeSchema = z.object({ bytes: z.number(), size: z.string() });
