@@ -255,7 +255,8 @@ final class EditorModel {
         rebuild()
     }
 
-    /// The recording's title from its manifest (the name the library shows), else its folder's name, else the file's.
+    /// The recording's title from its manifest (the name the library shows), else its folder's name. A clip and a video of
+    /// clips have a manifest of their own beside the movie. A movie without any has the name of its file.
     var title: String { Self.readTitle(video: project.source.video) }
 
     private func titleWritten() {
@@ -270,10 +271,12 @@ final class EditorModel {
         defer { span.end() }
         let url = URL(fileURLWithPath: video)
         let folder = url.deletingLastPathComponent()
-        guard let data = try? Data(contentsOf: folder.appendingPathComponent("recording.json")) else { return url.lastPathComponent }
-        let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        if let title = root?["title"] as? String, !title.trimmingCharacters(in: .whitespaces).isEmpty { return title }
-        return folder.lastPathComponent
+        func manifest(_ name: String) -> Data? { try? Data(contentsOf: folder.appendingPathComponent(name)) }
+        let recording = manifest("recording.json")
+        if let data = recording ?? manifest("clip.json") ?? manifest("compilation.json"),
+           let title = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["title"] as? String,
+           !title.trimmingCharacters(in: .whitespaces).isEmpty { return title }
+        return recording == nil ? url.lastPathComponent : folder.lastPathComponent
     }
     var durationUs: Int64 { project.outputDurationUs }
 

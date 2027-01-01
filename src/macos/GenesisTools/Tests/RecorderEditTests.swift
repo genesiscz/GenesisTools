@@ -587,6 +587,19 @@ final class RecorderEditTests: XCTestCase {
         XCTAssertNil(items.first { $0.title == "Frames" }?.failure)
     }
 
+    @MainActor
+    func testTheEditorNamesAMovieAsItsFolderDoes() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("titles-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let movie = folder.appendingPathComponent("draft.mp4").path
+        XCTAssertEqual(EditorModel.readTitle(video: movie), "draft.mp4")
+        try Data(#"{"title":"The best of March"}"#.utf8).write(to: folder.appendingPathComponent("compilation.json"))
+        XCTAssertEqual(EditorModel.readTitle(video: movie), "The best of March")
+        try Data("{}".utf8).write(to: folder.appendingPathComponent("recording.json"))
+        XCTAssertEqual(EditorModel.readTitle(video: movie), folder.lastPathComponent, "a recording without a title has the name of its folder")
+    }
+
     /// The defect: a meeting recording with only proxy.mp4 was offered Copy Movie and the click found no movie.
     @MainActor
     func testAProxyOnlyMeetingRecordingOffersCopyMovieAndTheCopyFindsTheProxy() throws {

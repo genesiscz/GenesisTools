@@ -198,9 +198,6 @@ struct ClipsCompilation: Decodable, Equatable {
         var why: String?
     }
 
-    /// Whether something is new since the last picture of it. The finished file plays here too, so it needs no draft after it.
-    var needsDraft: Bool { state != .ready && made?.kind != .finished }
-
     var compilation: Plan
     /// False while nobody gave the video a title. An older service says nothing.
     var named: Bool?
