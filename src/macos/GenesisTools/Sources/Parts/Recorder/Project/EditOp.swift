@@ -1210,6 +1210,7 @@ extension EditOp {
         var look: TransitionLookChoice?
         var ms: Int?
         var clip: String?
+        var sound: EditProject.TransitionSound?
         var op: EditOp { .transition(self) }
     }
 

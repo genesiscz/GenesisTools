@@ -17,13 +17,16 @@ extension EditorModel {
     }
 
     /// Whether the preview's movie must be made again for the change from `a` to `b`: an input changed that
-    /// EditRenderer.render reads once per build. Those are the clips' spans and speeds (not their ids), the sound, the
+    /// EditRenderer.render reads once per build. Those are the clips' spans and speeds (not their ids), the sound and
+    /// its crossed joins, the
     /// click sound's ticks, the canvas shape and the codec (outputSizes sizes the render from both), and the camera
     /// movie, layer files and their placement. Other picture edits reach the next frame through ZoomState.
     nonisolated static func needsNewMovie(_ a: EditProject, _ b: EditProject) -> Bool {
         a.clips.count != b.clips.count
             || zip(a.clips, b.clips).contains { $0.fromUs != $1.fromUs || $0.toUs != $1.toUs || $0.speed != $1.speed }
             || a.audio != b.audio
+            // The sound of two pieces crosses over at a join with a transition, and that is laid into the movie.
+            || JoinSound.crossings(in: a).map { [$0.atUs, $0.halfUs] } != JoinSound.crossings(in: b).map { [$0.atUs, $0.halfUs] }
             || (a.clicks?.sound == true) != (b.clicks?.sound == true)
             || a.frame?.aspect?.ratio != b.frame?.aspect?.ratio
             || a.export.codec != b.export.codec

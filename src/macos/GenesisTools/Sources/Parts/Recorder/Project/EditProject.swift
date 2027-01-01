@@ -709,12 +709,19 @@ struct EditProject: Codable, Equatable {
         case none, crossfade, zoom, blur
     }
 
+    /// The sound at a join with a transition: `fade` crosses the two pieces over, `cut` changes it at once.
+    enum TransitionSound: String, Codable {
+        case fade, cut
+    }
+
     /// One join's transition: `look` names a look of `Transitions.looks`, `ms` is its whole length, centred on the join.
     /// `kind` is the older name of the first four looks; `look` wins over it.
     struct Transition: Codable, Equatable {
         var kind: TransitionKind?
         var look: String?
         var ms = 300
+        /// What the sound does at the join; absent is `fade`.
+        var sound: TransitionSound?
 
         static let cut = "cut"
         static func lookID(of kind: TransitionKind) -> String { kind == .none ? cut : kind.rawValue }

@@ -3530,6 +3530,13 @@
               },
               "clip": {
                 "type": "string"
+              },
+              "sound": {
+                "type": "string",
+                "enum": [
+                  "fade",
+                  "cut"
+                ]
               }
             },
             "required": [
@@ -9579,6 +9586,13 @@
             "type": "integer",
             "minimum": 50,
             "maximum": 2000
+          },
+          "sound": {
+            "type": "string",
+            "enum": [
+              "fade",
+              "cut"
+            ]
           }
         },
         "required": [

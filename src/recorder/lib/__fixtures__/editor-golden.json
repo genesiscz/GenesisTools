@@ -1310,7 +1310,8 @@
     {
       "op": "transition",
       "kind": "blur",
-      "clip": "c2"
+      "clip": "c2",
+      "sound": "cut"
     },
     {
       "op": "transition",

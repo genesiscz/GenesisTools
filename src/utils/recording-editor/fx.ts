@@ -16,6 +16,7 @@ import {
     lookOfKind,
     playsNothing,
     TRANSITION_KINDS,
+    TRANSITION_SOUNDS,
     type TransitionKind,
     transitionSchema,
     transitionsSchema,
@@ -78,6 +79,7 @@ export const fxOpSchemas = [
             look: z.union([lookIdSchema, transitionLookSchema]).optional(),
             ms: z.number().int().min(50).max(2000).optional(),
             clip: z.string().optional(),
+            sound: z.enum(TRANSITION_SOUNDS).optional(),
         })
         .strict(),
     /** A magnifier lens from `from` to `to` (SOURCE seconds); it follows the cursor unless `at` or follow: false. */
@@ -155,6 +157,8 @@ export interface TransitionJoin {
     halfUs: number;
     /** True when the join has its own transition, not the default. */
     own: boolean;
+    /** Set when the sound changes at once here; absent, it crosses over with the transition. */
+    sound?: "cut";
 }
 
 /**
@@ -189,7 +193,17 @@ export function transitionJoins(project: FxProject): TransitionJoin[] {
                 ? 0
                 : Math.min(chosen.ms * 500, Math.floor(previous.outUs / 2), Math.floor(outUs / 2));
             const kind = kindOfLook(look);
-            joins.push({ clip: clip.id, atUs: at, kind, look, ms: chosen.ms, halfUs, own: own !== undefined });
+            const sound = chosen.sound === "cut" ? { sound: chosen.sound } : {};
+            joins.push({
+                clip: clip.id,
+                atUs: at,
+                kind,
+                look,
+                ms: chosen.ms,
+                halfUs,
+                own: own !== undefined,
+                ...sound,
+            });
         }
 
         at += outUs;
@@ -239,6 +253,7 @@ export function describeFx(project: FxProject) {
                     playsMs,
                     ...(join.look !== CUT_LOOK && playsMs < join.ms ? { shortened: true } : {}),
                     ...(join.own ? { own: true } : {}),
+                    ...(join.sound ? { sound: join.sound } : {}),
                 };
             }),
         },
@@ -317,7 +332,8 @@ function changedJoin(
     const newLook = chosen !== undefined && chosen.id !== lookIdOf(join);
     const ms = op.ms ?? (newLook && own && own.ms > 0 ? Math.max(50, own.ms) : join.ms);
     const id = chosen?.id ?? lookIdOf(join);
-    return transitionSchema.parse({ look: id, kind: kindOfLook(id), ms });
+    const sound = op.sound ?? join.sound;
+    return transitionSchema.parse({ look: id, kind: kindOfLook(id), ms, ...(sound === "cut" ? { sound } : {}) });
 }
 
 function transitionsAfter(project: FxProject, op: TransitionOp): EditTransitions {

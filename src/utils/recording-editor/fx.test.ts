@@ -64,6 +64,16 @@ describe("transitions", () => {
         });
     });
 
+    test("sound cut is kept through later changes, and fade takes it out of the edit again", () => {
+        let project = applyOp(cutProject(), { op: "transition", kind: "crossfade", sound: "cut" });
+        project = applyOp(project, { op: "transition", ms: 500 });
+        expect(project.transitions?.default).toEqual({ look: "crossfade", kind: "crossfade", ms: 500, sound: "cut" });
+        expect(describeProject(project, "/p/edit.json").transitions.joins[0].sound).toBe("cut");
+        project = applyOp(project, { op: "transition", sound: "fade" });
+        expect(project.transitions?.default).toEqual({ look: "crossfade", kind: "crossfade", ms: 500 });
+        expect(() => editOpSchema.parse({ op: "transition", sound: "dip" })).toThrow();
+    });
+
     test("the first piece and a default without a kind are refused with what to give", () => {
         expect(() => applyOp(cutProject(), { op: "transition", clip: "c1", kind: "zoom" })).toThrow(
             /pieces after the first: c2, c3/

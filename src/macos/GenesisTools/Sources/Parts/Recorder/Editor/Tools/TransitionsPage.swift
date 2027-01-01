@@ -222,6 +222,13 @@ private struct TransitionValues: View {
                 model.changeTransition(scope) { transition, _ in transition.ms = Int(value) }
             }
             if let join, join.roomMs < transition.ms { InspectorNote("Only \(join.roomMs) ms play here, because a piece beside the join is short.") }
+            ToolLine("Sound") {
+                GenSegmentedTabs("Sound", items: [.init(EditProject.TransitionSound.fade, "Fade"), .init(.cut, "Cut")],
+                                 selection: Binding(get: { transition.sound ?? .fade }, set: { sound in
+                                     model.changeTransition(scope) { transition, _ in transition.sound = sound == .cut ? .cut : nil }
+                                 }), minSegmentWidth: 46, identifier: "recorder.transitions.sound")
+                    .instantTooltip("Fade: the sound of the two pieces crosses over for as long as the transition. Cut: it changes at once")
+            }
             ToolLine("Speed") {
                 GenSegmentedTabs("Speed", items: [.init("smooth", "Soft"), .init("snap", "Snap"), .init("linear", "Even")], selection: value(\.ease), minSegmentWidth: 46, identifier: "recorder.transitions.speed")
             }

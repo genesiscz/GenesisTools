@@ -399,7 +399,7 @@ const EXAMPLE_OPS: readonly unknown[] = [
     { op: "endCard", enabled: false },
     // Round 4 fx-render: transitions, lens, tilt.
     { op: "transition", kind: "crossfade", ms: 400 },
-    { op: "transition", clip: "c2", kind: "blur" },
+    { op: "transition", clip: "c2", kind: "blur", sound: "cut" },
     { op: "transition", clip: "c2", kind: "default" },
     {
         op: "lens",
