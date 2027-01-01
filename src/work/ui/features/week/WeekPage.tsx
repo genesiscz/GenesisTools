@@ -185,7 +185,8 @@ function WeekBoard({
                     Planned without the calendar: meetings are not counted.
                 </p>
             )}
-            {week.proposals.length === 0 && calendar.state !== "blocked" && (
+            {/* Items that did not fit are listed below with the reason, so "nothing new" would be wrong then. */}
+            {week.proposals.length === 0 && week.left.length === 0 && calendar.state !== "blocked" && (
                 <p className="px-[var(--work-pad-x)] text-sm text-muted-foreground" data-week-empty="">
                     Nothing new to plan this week. Only open items of yours with a severity or a due day are planned.{" "}
                     <Link to="/all" className="work-link">
