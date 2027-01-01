@@ -11,6 +11,17 @@ final class RecorderTimelineTests: XCTestCase {
     private var folder: URL!
     private var windows: [NSWindow] = []
 
+    func testTheViewGoesWithAPlayheadThatWasInSight() {
+        let page = { (old: CGFloat, x: CGFloat) in TimelineFollow.page(from: old, to: x, offset: 1_000, viewport: 500, content: 3_000) }
+        XCTAssertNil(page(1_100, 1_400), "it is still in sight")
+        XCTAssertEqual(page(1_490, 1_510), 1_510 - 70)
+        XCTAssertEqual(page(1_100, 2_990), 2_500, "never past the end")
+        XCTAssertEqual(page(1_100, 20), 0)
+        XCTAssertNil(page(200, 2_000), "a person looks at another part")
+        XCTAssertEqual(TimelineFollow.zoomed(from: 1_200, to: 2_400, offset: 1_000, viewport: 500, content: 6_000), 2_200, "the playhead stays where it is on the screen")
+        XCTAssertNil(TimelineFollow.zoomed(from: 200, to: 400, offset: 1_000, viewport: 500, content: 6_000))
+    }
+
     override func setUp() async throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("timeline-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
