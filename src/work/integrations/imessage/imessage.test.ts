@@ -178,6 +178,7 @@ function engine() {
             due: null,
             urgent: false,
             reply: false,
+            waits: false,
         }));
         return { ok: true, reply: { lines: verdicts } };
     };
