@@ -16,6 +16,7 @@ import type { Counts, Integration, RunTally } from "./types";
 export const INTAKE_TICK_MINUTES = 5;
 /** A model answers in seconds, not in milliseconds, so a run reads fewer pages of such a source. */
 const JUDGED_PAGES = 4;
+const TAKEN_OVER = "Another run took over. What was filed stays, and the next run goes on.";
 /** After so many answers in a row that do not read, the next such lines are counted and passed over. */
 const GIVE_UP_AFTER = 2;
 /** A read that broke goes on with the next tick, so many times in a row. After that it waits as long as any other. */
@@ -211,6 +212,16 @@ export async function runIntake(
     const bound = new Map(Object.entries(row.bound).filter(([name]) => Object.hasOwn(config.scopes, name)));
     const keepBound = () => store.bind(id, { owner, now: now() }, bound);
 
+    const bind = (learnt: ReadonlyMap<string, string>) => {
+        for (const [name, placeId] of learnt) {
+            bound.set(name, placeId);
+        }
+
+        if (!looks && !keepBound()) {
+            throw new Error(TAKEN_OVER);
+        }
+    };
+
     if (!dryRun && bound.size < Object.keys(row.bound).length) {
         keepBound();
     }
@@ -265,6 +276,7 @@ export async function runIntake(
                     // Asked for each page: the page before could have filed the same thing.
                     outcomes: store.outcomes(id),
                     bound,
+                    bind,
                     giveUp: unreadable >= GIVE_UP_AFTER,
                     ...(judge ? { judge } : {}),
                 },
@@ -282,15 +294,6 @@ export async function runIntake(
                 answered = true;
                 // Lines that were passed over end the count, so the next lines get as many tries.
                 unreadable = page.answer === "read" || page.stopped === null ? 0 : unreadable + 1;
-            }
-
-            for (const [name, placeId] of page.bound ?? []) {
-                bound.set(name, placeId);
-            }
-
-            // Kept before the items: a page that fails to file was read under these ids all the same.
-            if (!looks && page.bound?.size) {
-                keepBound();
             }
 
             if (looks) {
@@ -321,7 +324,7 @@ export async function runIntake(
 
                 if (!stays && !store.advance(id, { owner, now: now() }, saved)) {
                     report.outcome = "failed";
-                    report.problem = "Another run took over. What was filed stays, and the next run goes on.";
+                    report.problem = TAKEN_OVER;
                     break;
                 }
             }

@@ -106,21 +106,20 @@ export function uniqueNames<T extends { id: string }>(chats: readonly T[], shown
     }
 }
 
+type ChatNames = Pick<ReadContext<unknown, unknown>, "named" | "bound" | "bind">;
+
 /**
  * The chats of a reader under the names the owner gave. A name belongs to the chat that had it at the first read after he
  * gave it (`bound`, by name): that chat answers to it whatever it is called now, and another chat of that name never
- * does, also when the first one is gone.
+ * does, also when the first one is gone. The id is kept here, before the caller opens or downloads a line.
  */
 export function scopedChats<C extends ChatPlace>(
     chats: ChatReader<C>,
-    named: ReadonlySet<string>,
-    bound: ReadonlyMap<string, string>
+    { named, bound, bind }: ChatNames
 ): {
     all: C[];
     /** The chats that a name of `named` opens. */
     answers: C[];
-    /** The names that got their chat in this read, with its id. */
-    learnt: Map<string, string>;
     /** The names whose chat is not there any more. */
     gone: string[];
 } {
@@ -150,11 +149,15 @@ export function scopedChats<C extends ChatPlace>(
     });
     const answers = all.filter(({ name }) => named.has(name));
     const there = new Set(listed.map(({ id }) => id));
+    const learnt = new Map(answers.filter(({ name }) => !bound.has(name)).map(({ name, id }) => [name, id]));
+
+    if (learnt.size > 0) {
+        bind(learnt);
+    }
 
     return {
         all,
         answers,
-        learnt: new Map(answers.filter(({ name }) => !bound.has(name)).map(({ name, id }) => [name, id])),
         gone: held.filter(([, id]) => !there.has(id)).map(([name]) => name),
     };
 }
@@ -263,12 +266,9 @@ function withContext<C extends ChatPlace>(
  */
 export function chatPage<C extends ChatPlace>(
     chats: ChatReader<C>,
-    ask: {
+    ask: ChatNames & {
         cursor: ChatCursor | null;
         from: Date;
-        named: ReadonlySet<string>;
-        /** As `scopedChats` has it. */
-        bound: ReadonlyMap<string, string>;
         limit: number;
         personal: boolean;
         model: ReadContext<unknown, unknown>["model"];
@@ -276,7 +276,7 @@ export function chatPage<C extends ChatPlace>(
         toMeOnly?: boolean;
     }
 ): ReadPage<ChatCursor, ChatRaw<C> | null> {
-    const { cursor, from, named, bound, limit, personal, model, toMeOnly = false } = ask;
+    const { cursor, from, named, limit, personal, model, toMeOnly = false } = ask;
     const markAt = (row: number) => chats.markAt?.(row) ?? null;
     const position = (row: number): ChatCursor => {
         const mark = markAt(row);
@@ -286,7 +286,7 @@ export function chatPage<C extends ChatPlace>(
     // so. A deleted message says it too, and then what is filed already makes nothing.
     const other = (saved: ChatCursor) => saved.mark !== undefined && markAt(saved.row) !== saved.mark;
     const row = cursor !== null && cursor.row <= chats.lastRow && !other(cursor) ? cursor.row : 0;
-    const { all, answers, learnt, gone } = scopedChats(chats, named, bound);
+    const { all, answers, gone } = scopedChats(chats, ask);
     const offered: Thing<ChatCursor, null>[] = all
         .filter(({ name }) => !named.has(name))
         .map(({ id, name }) => ({ id, after: position(row), scope: name, at: from.toISOString(), raw: null }));
@@ -309,7 +309,6 @@ export function chatPage<C extends ChatPlace>(
         unreadable: [],
         end: waits ? null : position(more ? last : Math.max(last, chats.lastRow)),
         more,
-        bound: learnt,
         gone,
     };
 }

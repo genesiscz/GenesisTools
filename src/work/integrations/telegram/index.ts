@@ -55,10 +55,10 @@ export function telegramIntegration(deps: Partial<TelegramDeps> = {}): Integrati
     /** Syncs the named chats that the history holds; what stops the read, or null. */
     const refresh = async (
         chats: ChatReader,
-        { named, bound, from }: { named: ReadonlySet<string>; bound: ReadonlyMap<string, string>; from: Date }
+        { from, ...names }: Parameters<typeof scopedChats>[1] & { from: Date }
     ): Promise<Blocked | null> => {
         const now = Date.now();
-        const ids = scopedChats(chats, named, bound)
+        const ids = scopedChats(chats, names)
             .answers.filter(({ id }) => now - (synced.get(id) ?? 0) >= SYNC_KEPT_MS)
             .map(({ id }) => id);
 
@@ -103,7 +103,7 @@ export function telegramIntegration(deps: Partial<TelegramDeps> = {}): Integrati
                 does: "reads the chats that you named, writes a title for each task in words of its own",
                 task: PRIVATE_CHAT_TASK,
             },
-            async read({ cursor, from, named, bound, limit, model }) {
+            async read({ cursor, from, named, bound, bind, limit, model }) {
                 if (!(await signedIn())) {
                     return signedOut;
                 }
@@ -128,7 +128,7 @@ export function telegramIntegration(deps: Partial<TelegramDeps> = {}): Integrati
                 try {
                     // A run that only looks, and one with no model, must not go to Telegram.
                     if (model === "reads") {
-                        const blocked = await refresh(chats, { named, bound, from });
+                        const blocked = await refresh(chats, { named, bound, bind, from });
 
                         if (blocked !== null) {
                             return blocked;
@@ -145,7 +145,7 @@ export function telegramIntegration(deps: Partial<TelegramDeps> = {}): Integrati
                         chats = again;
                     }
 
-                    return chatPage(chats, { cursor, from, named, bound, limit, personal: true, model });
+                    return chatPage(chats, { cursor, from, named, bound, bind, limit, personal: true, model });
                 } finally {
                     chats.close();
                 }
