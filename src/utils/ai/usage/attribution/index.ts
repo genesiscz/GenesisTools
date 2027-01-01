@@ -26,6 +26,10 @@ export async function loadAttributedSpend(input: {
     directory: readonly AccountKey[];
     /** Only the transcripts these agents wrote (`--harness`); omitted reads every agent. */
     sources?: readonly AgentId[];
+    /** Only these lead sessions; omitted reads every one. */
+    sessions?: ReadonlySet<string>;
+    /** Say each event's tokens by kind too. */
+    withSplit?: boolean;
     /** Keep what this read finds in the store, so the next one does not parse it again. */
     keep?: boolean;
 }): Promise<AttributedEvent[]> {
@@ -42,6 +46,8 @@ export async function loadAttributedSpend(input: {
         accounts: context.accounts,
         now: input.now,
         withFile: true,
+        withSplit: input.withSplit,
+        ...(input.sessions === undefined ? {} : { sessions: input.sessions }),
         readOnly: !input.keep,
     });
     const lookup = await loadSessionAccountLookup(input.directory);

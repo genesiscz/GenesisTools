@@ -3,6 +3,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { dayFilePath, daysInRange, parseBound } from "./paths";
 import { isValidTimeZone, spendBucketKey, systemTimeZone } from "./series-keys";
+import { isUnpriced } from "./tokens";
 import type {
     SpendSeriesBucket,
     SpendSeriesPoint,
@@ -223,7 +224,7 @@ function fold(events: UsageEvent[], into: UsageAggregate = emptyAggregate()): Us
 
         if (typeof event.costUsd === "number") {
             into.costUsd += event.costUsd;
-        } else {
+        } else if (isUnpriced(event)) {
             into.unpricedEvents += 1;
         }
     }

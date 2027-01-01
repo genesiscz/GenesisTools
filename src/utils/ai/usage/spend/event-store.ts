@@ -7,6 +7,7 @@ import { applyPragmas } from "@genesiscz/utils/database/pragmas";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import type { Storage } from "@genesiscz/utils/storage/storage";
+import type { TokenSplit } from "../tokens";
 import type { AgentId } from "./drivers";
 import { priceUsage } from "./priced-usage";
 import { spendEventUsage } from "./reports/cost";
@@ -97,6 +98,7 @@ export interface StoredEvent {
     t: number;
     model: string;
     tokens: number;
+    split: TokenSplit;
     /** Null when no rate is known. */
     cost: number | null;
     sidechain: boolean;
@@ -139,6 +141,10 @@ interface PricedRow {
     sums_requests: number;
     recorded: number | null;
     cost: number | null;
+}
+
+interface EventRow extends Omit<StoredEvent, "sidechain" | "split">, TokenSplit {
+    sidechain: number;
 }
 
 interface CopyRow {
@@ -581,12 +587,17 @@ export class SpendEventStore {
     /** The events of one transcript since `from`. */
     events(file: number, from: number): StoredEvent[] {
         return this.db
-            .query<Omit<StoredEvent, "sidechain"> & { sidechain: number }, [number, number]>(
-                `SELECT CAST(id AS TEXT) AS id, t, m.name AS model, tokens, cost, sidechain
+            .query<EventRow, [number, number]>(
+                `SELECT CAST(id AS TEXT) AS id, t, m.name AS model, tokens, cost, sidechain,
+                        input, output, cache_read AS cacheRead, cache_write AS cacheWrite
                  FROM events JOIN models m USING (model) WHERE file = ? AND t >= ?`
             )
             .all(file, from)
-            .map((row) => ({ ...row, sidechain: row.sidechain === 1 }));
+            .map(({ input, output, cacheRead, cacheWrite, sidechain, ...row }) => ({
+                ...row,
+                split: { input, output, cacheRead, cacheWrite },
+                sidechain: sidechain === 1,
+            }));
     }
 
     /**

@@ -3,6 +3,7 @@ import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
 import type { DiscoveredHome } from "@genesiscz/utils/ai/providers/account-features";
 import { logger } from "@genesiscz/utils/logger";
 import type { Storage } from "@genesiscz/utils/storage/storage";
+import type { TokenSplit } from "../tokens";
 import { accountIdForFile, resolveDriverRoots } from "./account-roots";
 import { type AgentId, type ByAgent, MONITOR_DRIVERS, type MonitorDriver } from "./drivers";
 import {
@@ -41,6 +42,8 @@ export interface CompactEvent {
     t: string;
     costUsd: number;
     tokens: number;
+    /** The same tokens by kind, set only when the caller asked `withSplit`. */
+    split?: TokenSplit;
     /** Claude sidechain copy; a non-sidechain copy of the same id wins. */
     sidechain?: boolean;
     /** Stamped fresh on every read from the current root map, never from the store. */
@@ -77,6 +80,10 @@ export interface CollectSeriesEventsOptions {
     now?: Date;
     /** Stamp each collected event with its transcript path (`file`). */
     withFile?: boolean;
+    /** Say each event's tokens by kind (`split`). */
+    withSplit?: boolean;
+    /** Only the transcripts of these lead sessions. No other file is opened. */
+    sessions?: ReadonlySet<string>;
     /**
      * Read the store, never write it: a grown transcript is parsed in memory for this answer only. For a diagnostic
      * door (the usage digest, drift, attribution), which may read durable state and nothing else.
@@ -126,6 +133,10 @@ function collectFrom(store: SpendEventStore, options: CollectSeriesEventsOptions
         );
 
         for (const file of files) {
+            if (options.sessions && !options.sessions.has(driver.transcriptOwner(file).leadSessionId)) {
+                continue;
+            }
+
             const number = bringUpToDate(store, { driver, file, tailReader: options.readTailFn ?? readTail });
 
             if (!number) {
@@ -153,6 +164,7 @@ function collectFrom(store: SpendEventStore, options: CollectSeriesEventsOptions
                     t: new Date(event.t).toISOString(),
                     costUsd: event.cost ?? 0,
                     tokens: event.tokens,
+                    ...(options.withSplit ? { split: event.split } : {}),
                     model: event.model,
                     source: driver.id,
                     accountId,

@@ -178,6 +178,31 @@ describe("usage tag", () => {
             from: new Date(now - 60_000).toISOString(),
             to: new Date(now + 60_000).toISOString(),
         });
-        expect(events.map((event) => event.meta)).toEqual([{ use: "titles", run: "r9", about: "It names the clips." }]);
+        expect(events.map((event) => event.meta)).toEqual([
+            { use: "titles", run: "r9", about: "It names the clips.", ms: expect.any(Number) },
+        ]);
+    });
+
+    test("a request that broke leaves a row with its reason, no token and no unknown price", async () => {
+        const model = new MockLanguageModelV4({
+            doGenerate: async () => {
+                throw new Error("the line\nwent dead");
+            },
+        }) as unknown as LanguageModel;
+        const target = { model, label: "work/claude-sonnet", accountId: "acc_work", app: "clips" };
+        await expect(coreChat({ target, prompt: "hi" })).rejects.toThrow("went dead");
+        await Bun.sleep(20);
+
+        const { data } = await queryCalls(
+            { since: "1h", runs: "5" },
+            { accounts: async () => ACCOUNTS, now: new Date(Date.now() + 1000) }
+        );
+        expect(data.total).toMatchObject({ calls: 1, tokens: 0, costUsd: 0, unpriced: 0 });
+        const now = Date.now();
+        const { events } = queryUsage({
+            from: new Date(now - 60_000).toISOString(),
+            to: new Date(now + 60_000).toISOString(),
+        });
+        expect(events.map(({ meta }) => meta)).toEqual([{ failed: "the line went dead", ms: expect.any(Number) }]);
     });
 });

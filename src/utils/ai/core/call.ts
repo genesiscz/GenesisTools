@@ -10,12 +10,14 @@ import {
 import { applySystemPromptPrefix } from "@genesiscz/utils/claude/subscription-billing";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { profiler } from "@genesiscz/utils/profile";
 import type { LanguageModel, LanguageModelUsage, ModelMessage, ToolSet } from "ai";
 import { generateObject, generateText, NoObjectGeneratedError, stepCountIs, streamObject, streamText } from "ai";
 import type { z } from "zod";
 import { buildProviderOptions } from "../prompt-caching";
 import { recordUsage, type UsageEvent } from "../usage";
-import type { UsageTag } from "../usage/types";
+import type { UsageCallFacts, UsageTag } from "../usage/types";
+import { failureWords } from "./failure-words";
 import type { ModelRef } from "./model-ref";
 import { resolveModel } from "./resolve";
 import type { ResolvedBinding, ResolveOptions } from "./types";
@@ -44,6 +46,7 @@ const DEFAULT_MAX_STEPS = 5;
 // objects on every call, and this file runs on every LLM call in the repo. The
 // binding is constant for the module's lifetime.
 const { log } = logger.scoped("ai-core");
+const prof = profiler.scope("ai-core");
 
 export interface CallLLMOptions {
     systemPrompt: string;
@@ -242,6 +245,17 @@ function acceptedTemperature(target: CallTarget, temperature: number | undefined
 
 /** The single `streamText`/`generateText` call. Everything else in this file funnels here. */
 export async function coreChat(options: CoreChatOptions): Promise<CoreChatResult> {
+    const stop = prof.start("chat");
+
+    try {
+        return await runChat(options, stop);
+    } catch (error) {
+        void logFailure({ target: options.target, ms: stop(), error });
+        throw error;
+    }
+}
+
+async function runChat(options: CoreChatOptions, stop: () => number): Promise<CoreChatResult> {
     const { target, tools } = options;
     const hasTools = Boolean(tools && Object.keys(tools).length > 0);
     const temperature = acceptedTemperature(target, options.temperature);
@@ -268,7 +282,7 @@ export async function coreChat(options: CoreChatOptions): Promise<CoreChatResult
         const result = await generateText(args);
         const costUsd = upstreamCostUsd(result.providerMetadata);
 
-        void logUsage({ target, usage: result.usage, ...(costUsd === undefined ? {} : { costUsd }) });
+        void logUsage({ target, usage: result.usage, facts: { ms: stop() }, costUsd });
 
         return {
             content: result.text,
@@ -321,7 +335,7 @@ export async function coreChat(options: CoreChatOptions): Promise<CoreChatResult
     const response = await result.response;
     const costUsd = upstreamCostUsd(await result.providerMetadata);
 
-    void logUsage({ target, usage, ...(costUsd === undefined ? {} : { costUsd }) });
+    void logUsage({ target, usage, facts: { ms: stop() }, costUsd });
     log.debug({ model: target.label, chars: content.length }, "stream drained");
 
     return { content, usage, responseMessages: response.messages as ModelMessage[] };
@@ -360,11 +374,13 @@ function upstreamCostUsd(providerMetadata: SharedV4ProviderMetadata | undefined)
 function logUsage({
     target,
     usage,
+    facts,
     costUsd,
 }: {
     target: CallTarget;
     usage: LanguageModelUsage | undefined;
-    costUsd?: number;
+    facts: UsageCallFacts;
+    costUsd: number | undefined;
 }): Promise<UsageEvent> | undefined {
     // The SDK always hands back a usage OBJECT; a provider that reported nothing
     // shows up as undefined token counts inside it. Both spellings mean the same
@@ -382,13 +398,11 @@ function logUsage({
     const meta = {
         ...(cacheRead > 0 || cacheWrite > 0 ? { cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite } : {}),
         ...target.usageTag,
+        ...factsOf(facts),
     };
 
     return recordUsage({
-        app: target.app ?? "ai-core",
-        accountId: target.accountId ?? "unknown",
-        provider: target.provider ?? target.providerType ?? "unknown",
-        modelId: target.modelId ?? target.label,
+        ...payerOf(target),
         // NOT `usage.inputTokens`: ai@7's Anthropic provider folds cache tokens
         // into that field, so recording it as billable input charges every cached
         // token twice — once at the full rate here and once at the cache rate.
@@ -400,7 +414,29 @@ function logUsage({
         // An upstream-reported charge beats anything the catalog can derive, and
         // `recordUsage` marks it `costSource: "supplied"` so the two never blur.
         ...(costUsd === undefined ? {} : { costUsd }),
-        ...(Object.keys(meta).length > 0 ? { meta } : {}),
+        meta,
+    });
+}
+
+const factsOf = ({ ms, ...facts }: UsageCallFacts): UsageCallFacts => ({
+    ...(ms === undefined ? {} : { ms: Math.round(ms) }),
+    ...facts,
+});
+
+const payerOf = (target: CallTarget) => ({
+    app: target.app ?? "ai-core",
+    accountId: target.accountId ?? "unknown",
+    provider: target.provider ?? target.providerType ?? "unknown",
+    modelId: target.modelId ?? target.label,
+});
+
+/** A request that brought no answer, so that the log of the owner says it. Nobody knows of a token, so it has none. */
+function logFailure({ target, ms, error }: { target: CallTarget; ms: number; error: unknown }): Promise<UsageEvent> {
+    return recordUsage({
+        ...payerOf(target),
+        inputTokens: 0,
+        outputTokens: 0,
+        meta: { ...target.usageTag, ...factsOf({ ms, failed: failureWords(error) }) },
     });
 }
 
@@ -582,11 +618,14 @@ async function runStructured<S extends z.ZodType>(
         ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
     };
 
+    let stop = prof.start("object");
     // Every answer the provider gave is booked, also one that did not fit the schema: its tokens were spent too.
     const booked: Array<UsageEvent | undefined> = [];
-    const book: BookUsage = async (usage, providerMetadata) => {
-        const costUsd = upstreamCostUsd(providerMetadata);
-        booked.push(await logUsage({ target, usage, ...(costUsd === undefined ? {} : { costUsd }) }));
+    const book: BookUsage = async (usage, providerMetadata, failed) => {
+        const facts = { ms: stop(), ...(failed === undefined ? {} : { failed }) };
+        booked.push(await logUsage({ target, usage, facts, costUsd: upstreamCostUsd(providerMetadata) }));
+        // A stream with no object is asked once more, and that request has a time of its own.
+        stop = prof.start("object");
     };
     const streamed = onPartial ? await tryStreamObject({ model: target.model, callArgs, onPartial, book }) : null;
 
@@ -609,17 +648,22 @@ async function runStructured<S extends z.ZodType>(
         };
     } catch (error) {
         // The SDK's error carries the tokens and no provider metadata, so this row takes the catalog's price.
-        if (NoObjectGeneratedError.isInstance(error)) {
-            await book(error.usage, undefined);
+        if (NoObjectGeneratedError.isInstance(error) && error.usage !== undefined) {
+            await book(error.usage, undefined, NO_OBJECT);
+        } else {
+            await logFailure({ target, ms: stop(), error });
         }
 
         throw error;
     }
 }
 
+const NO_OBJECT = "The answer did not have the form that was asked for.";
+
 type BookUsage = (
     usage: LanguageModelUsage | undefined,
-    providerMetadata: SharedV4ProviderMetadata | undefined
+    providerMetadata: SharedV4ProviderMetadata | undefined,
+    failed?: string
 ) => Promise<void>;
 
 /** What all the rows of one call cost together, or nothing when the cost of one of them is unknown. */
@@ -686,7 +730,7 @@ async function tryStreamObject<S extends z.ZodType>(
     } catch (error) {
         // The stream ended and its text was no object. The SDK settles the metadata before it reports that.
         if (NoObjectGeneratedError.isInstance(error)) {
-            await opts.book(error.usage, await result?.providerMetadata);
+            await opts.book(error.usage, await result?.providerMetadata, NO_OBJECT);
         }
 
         if (!sawChunk) {

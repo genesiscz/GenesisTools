@@ -1,6 +1,7 @@
 import type { AccountKey } from "@genesiscz/utils/ai/usage/contract";
 import { agentPluginId, spendDriver, type TranscriptOwner } from "@genesiscz/utils/ai/usage/spend/drivers";
 import type { CompactEvent } from "@genesiscz/utils/ai/usage/spend/events-cache";
+import type { TokenSplit } from "@genesiscz/utils/ai/usage/tokens";
 import type { SessionAccount, SessionAccountLookup } from "./session-account";
 
 /** One spend event with its session and the account that session ran on. */
@@ -8,6 +9,8 @@ export interface AttributedEvent {
     at: number;
     costUsd: number;
     tokens: number;
+    /** The same tokens by kind, when the read was asked for it. */
+    split?: TokenSplit;
     unpriced: boolean;
     model: string | null;
     /** Plugin id of the harness's provider (`anthropic-sub` for Claude). */
@@ -53,6 +56,7 @@ export function attributeEvents(events: readonly CompactEvent[], lookup: Session
             at,
             costUsd: event.costUsd,
             tokens: event.tokens,
+            ...(event.split === undefined ? {} : { split: event.split }),
             unpriced: event.unpriced === true,
             model: event.model ?? null,
             provider: agentPluginId(event.source),

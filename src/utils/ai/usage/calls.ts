@@ -7,6 +7,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { AiConfigStore } from "../config/AiConfigStore";
 import type { AccountEntry } from "../config/schema";
+import { accountOf, type CallsCosts, costsOf } from "./call-accounts";
 import {
     type AccountKey,
     accountKeysOf,
@@ -20,7 +21,7 @@ import {
     type WindowFlags,
 } from "./contract";
 import { queryUsage } from "./query";
-import { tokensWithCache } from "./tokens";
+import { isUnpriced, tokensWithCache } from "./tokens";
 import type { UsageEvent } from "./types";
 
 /** `usage.calls@1`. */
@@ -39,12 +40,7 @@ export interface CallsSum {
     estimated: number;
 }
 
-/**
- * "plan": inside a subscription, `costUsd` is the list price. "money": the account pays per call, and `costUsd` is what
- * it was charged, but for the `estimated` calls. "unknown": a free account, or one that is not
- * configured.
- */
-export type CallsCosts = "plan" | "money" | "unknown";
+export type { CallsCosts } from "./call-accounts";
 
 export interface CallsRow extends CallsSum {
     tool: string;
@@ -101,24 +97,8 @@ function add(sum: CallsSum, event: UsageEvent): void {
     sum.calls += 1;
     sum.tokens += tokensWithCache(event);
     sum.costUsd += event.costUsd ?? 0;
-    sum.unpriced += event.costUsd === undefined ? 1 : 0;
+    sum.unpriced += isUnpriced(event) ? 1 : 0;
     sum.estimated += event.costSource === "catalog" ? 1 : 0;
-}
-
-/** An emitter may have written the account name instead of its id. */
-function accountOf(event: UsageEvent, accounts: readonly AccountEntry[]): AccountEntry | undefined {
-    return (
-        accounts.find((account) => account.id === event.accountId) ??
-        accounts.find((account) => account.name === event.accountId && account.provider === event.provider)
-    );
-}
-
-function costsOf(account: AccountEntry | undefined): CallsCosts {
-    if (!account || account.billing.mode === "free") {
-        return "unknown";
-    }
-
-    return account.billing.mode === "metered" ? "money" : "plan";
 }
 
 function runLimit(raw: string | undefined): number {
@@ -210,7 +190,7 @@ export async function queryCalls(
                     tool: event.app,
                     use,
                     ...key,
-                    costs: costsOf(account),
+                    costs: costsOf(account, event.provider),
                     runs: 0,
                     lastAt: event.at,
                     ...emptySum(),

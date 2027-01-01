@@ -6,6 +6,7 @@
 import { aiConfigDefaultSetCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
 import type { z } from "zod";
 import { AiConfigStore } from "../config/AiConfigStore";
+import type { UsageTag } from "../usage/types";
 import { autoAccountCandidates, runWithAutoAccount } from "./auto-account";
 import { callLLMStructured } from "./call";
 import { resolveModelTarget } from "./resolve";
@@ -28,6 +29,8 @@ export interface SubscriptionCall<T> {
     schema: z.ZodType<T>;
     signal?: AbortSignal;
     subscriptionOnly?: boolean;
+    /** What the call is for, in the log of the AI runs. */
+    usageTag?: UsageTag;
     /** Tests supply their own. */
     store?: AiConfigStore;
     call?: typeof callLLMStructured;
@@ -43,6 +46,7 @@ export async function askSubscriptionModel<T>(ask: SubscriptionCall<T>): Promise
         app: ask.app,
         task: "chat" as const,
         ...(ask.signal ? { abortSignal: ask.signal } : {}),
+        ...(ask.usageTag ? { usageTag: ask.usageTag } : {}),
     };
     const fix = `Name one: ${aiConfigDefaultSetCommand("chat")} --app ${ask.app}`;
 
