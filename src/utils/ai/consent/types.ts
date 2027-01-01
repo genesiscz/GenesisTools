@@ -14,7 +14,18 @@ export interface AiUse {
     use: string;
     /** "Write and check a script" */
     title: string;
+    /**
+     * The accounts this work can use, by provider, with the model for each. The first entry of a provider is the
+     * default; more entries of the same provider are the other models that are good enough, and the question lets the
+     * person pick one per account. A use that fixed its model has one entry per provider.
+     */
     offers: readonly { provider: string; model: string; modelTitle: string }[];
+}
+
+/** One model an account can answer with. */
+export interface ModelChoice {
+    id: string;
+    title: string;
 }
 
 export type Asker = "person" | "agent" | "background";
@@ -83,11 +94,13 @@ export interface ConsentAccount {
     room: string | null;
     stopped: StoppedAccount | null;
     usd: { about: number; cap: number } | null;
+    /** The models this account can answer with, the default first. */
+    models: ModelChoice[];
 }
 
 export interface ConsentRequest {
     id: string;
-    use: Omit<AiUse, "offers"> & { modelTitle: string };
+    use: Omit<AiUse, "offers">;
     about: string;
     guess: TokenGuess | null;
     why: AskWhy;
@@ -115,7 +128,6 @@ export const consentRequestSchema: z.ZodType<ConsentRequest> = z.object({
         toolTitle: z.string().min(1),
         use: z.string().min(1),
         title: z.string().min(1),
-        modelTitle: z.string().min(1),
     }),
     about: z.string().min(1).max(2000),
     guess: z
@@ -136,6 +148,7 @@ export const consentRequestSchema: z.ZodType<ConsentRequest> = z.object({
                 room: z.string().nullable(),
                 stopped: stoppedSchema.nullable(),
                 usd: z.object({ about: z.number().nonnegative(), cap: z.number().nonnegative() }).nullable(),
+                models: z.array(z.object({ id: z.string().min(1).max(200), title: z.string().min(1).max(100) })).min(1),
             })
         )
         .min(1),

@@ -206,7 +206,12 @@ tools ai consent pool clips work personal       # the accounts of a tool, in the
 tools ai consent notice each-run|background|off # when a use is told (a person only)
 ```
 
-The answers are in `~/.genesis-tools/ai/consent.json`, account ids only. `tools ai usage calls` shows what was used.
+The question says on each account row which model that account would use. An account with more than one model that is
+good enough for the work has a menu on its row, the first entry chosen. A surface without menus (terminal, system
+dialog) covers that first model.
+
+The answers are in `~/.genesis-tools/ai/consent.json`, account ids and picked models only. `tools ai usage calls` shows
+what was used.
 
 ### `ai gate`: hand a token to another app after approval
 

@@ -49,6 +49,7 @@ import {
     type ConsentRequest,
     HOW_LONG,
     type HowLong,
+    type ModelChoice,
     type StoppedAccount,
     type TokenGuess,
 } from "./types";
@@ -152,12 +153,22 @@ function liveDeps(): AiUseDeps {
     };
 }
 
-/** An account that may answer this work, with its price when it costs money. */
+/** One model an account may answer with, and its price when the account costs money. */
+interface OfferedModel extends ModelChoice {
+    target: ResolvedTarget;
+    usd: { about: number; cap: number } | null;
+}
+
+/** An account that may answer this work, with its models, the default first. */
 interface Offered {
     account: AccountEntry;
-    target: ResolvedTarget;
-    modelTitle: string;
-    usd: { about: number; cap: number } | null;
+    models: [OfferedModel, ...OfferedModel[]];
+}
+
+/** The model a yes names for this account, else the default (also when the named one is not offered any more). */
+function modelOf(entry: Offered, yes: Yes): OfferedModel {
+    const named = yes.models?.[entry.account.id];
+    return entry.models.find((model) => model.id === named) ?? entry.models[0];
 }
 
 function nextMidnight(from: Date): string {
@@ -240,31 +251,43 @@ export async function openAiUse(
     const offered: Offered[] = [];
     const configured = await deps.accounts();
     for (const account of configured) {
-        const offer = use.offers.find((entry) => entry.provider === account.provider);
-        const target = offer ? await deps.target(account, offer.model) : null;
-        if (!offer || !target) {
-            continue;
+        const models: OfferedModel[] = [];
+        for (const offer of use.offers) {
+            if (offer.provider !== account.provider || models.some((model) => model.id === offer.model)) {
+                continue;
+            }
+
+            const target = await deps.target(account, offer.model);
+            if (!target) {
+                continue;
+            }
+
+            const choice = { id: offer.model, title: offer.modelTitle, target };
+            if (isSubscriptionTarget(target)) {
+                models.push({ ...choice, usd: null });
+                continue;
+            }
+
+            const about = guess
+                ? catalogCostUsd({
+                      at: startedAt.toISOString(),
+                      app: use.tool,
+                      accountId: account.id,
+                      provider: account.provider,
+                      modelId: target.model.id,
+                      inputTokens: Math.round(guess.tokens * 0.75),
+                      outputTokens: Math.round(guess.tokens * 0.25),
+                  })
+                : undefined;
+            // A model whose price nobody knows is not offered: the dialog never invents one.
+            if (about !== undefined) {
+                models.push({ ...choice, usd: { about, cap: MONEY_CAP_USD } });
+            }
         }
 
-        if (isSubscriptionTarget(target)) {
-            offered.push({ account, target, modelTitle: offer.modelTitle, usd: null });
-            continue;
-        }
-
-        const about = guess
-            ? catalogCostUsd({
-                  at: startedAt.toISOString(),
-                  app: use.tool,
-                  accountId: account.id,
-                  provider: account.provider,
-                  modelId: target.model.id,
-                  inputTokens: Math.round(guess.tokens * 0.75),
-                  outputTokens: Math.round(guess.tokens * 0.25),
-              })
-            : undefined;
-        // An account whose price nobody knows is not offered: the dialog never invents one.
-        if (about !== undefined) {
-            offered.push({ account, target, modelTitle: offer.modelTitle, usd: { about, cap: MONEY_CAP_USD } });
+        const [first, ...others] = models;
+        if (first) {
+            offered.push({ account, models: [first, ...others] });
         }
     }
 
@@ -272,7 +295,7 @@ export async function openAiUse(
         throw new AiUseStopped("no-account", "No account can do this work.");
     }
 
-    const isMoney = (id: string) => offered.some((entry) => entry.account.id === id && entry.usd !== null);
+    const isMoney = (id: string) => offered.some((entry) => entry.account.id === id && entry.models[0].usd !== null);
     const known = (ids: readonly string[]) => ids.filter((id) => offered.some((entry) => entry.account.id === id));
     const byId = (id: string) => offered.find((entry) => entry.account.id === id);
     const readings = () => within(deps.lastKnown(), ROOM_WAIT_MS, [] as readonly AccountUsageSnapshot[]);
@@ -291,19 +314,19 @@ export async function openAiUse(
         ...ids.flatMap((id) => (stopped.has(id) ? [] : (dead.get(id) ?? []))),
     ];
 
-    async function limitEnd(entry: Offered) {
+    async function limitEnd(entry: Offered, model: OfferedModel) {
         const snapshots = await within(deps.snapshots([entry.account]), ROOM_WAIT_MS, []);
-        return limitsOf(entry, snapshots);
+        return limitsOf(entry, model, snapshots);
     }
 
-    function limitsOf(entry: Offered, snapshots: readonly AccountUsageSnapshot[]) {
+    function limitsOf(entry: Offered, model: OfferedModel, snapshots: readonly AccountUsageSnapshot[]) {
         const snapshot = snapshots.find((candidate) => candidate.accountId === entry.account.id);
         const now = deps.now().getTime();
         const age = snapshot ? Math.max(0, now - Date.parse(snapshot.fetchedAt)) : 0;
         // A window that has started anew since the reading says nothing about now.
         const windows = (snapshot?.limits ?? []).filter(
             (window) =>
-                appliesTo(window, entry.target.model.id) && !(window.resetsAt && Date.parse(window.resetsAt) <= now)
+                appliesTo(window, model.target.model.id) && !(window.resetsAt && Date.parse(window.resetsAt) <= now)
         );
         const readAt = ageOf(age);
         const full = windows.filter(
@@ -327,17 +350,21 @@ export async function openAiUse(
         // Never a fresh read here: a question stands before the yes for the accounts it offers.
         const snapshots = await readings();
         const accounts: (ConsentAccount & { used: number })[] = offered.map((entry) => {
-            const limits = limitsOf(entry, snapshots);
+            const limits = limitsOf(entry, entry.models[0], snapshots);
+            // The highest estimate of its models, so a pick never costs more than the row said.
+            const usd = entry.models.flatMap((model) => (model.usd ? [model.usd] : []));
+            const dearest = usd.sort((a, b) => b.about - a.about)[0] ?? null;
             return {
                 id: entry.account.id,
                 name: entry.account.name,
                 provider: entry.account.provider,
-                costs: entry.usd ? "money" : "plan",
+                costs: dearest ? "money" : "plan",
                 room: limits.room ?? "Its limits are not known yet",
                 stopped:
                     blocked(entry.account.id) ??
                     (limits.full ? { id: entry.account.id, why: "limit", until: limits.until } : null),
-                usd: entry.usd,
+                usd: dearest,
+                models: entry.models.map(({ id, title }) => ({ id, title })),
                 used: limits.used,
             };
         });
@@ -351,17 +378,10 @@ export async function openAiUse(
         const pool = readConsent().tools[use.tool]?.pool ?? [];
         const wanted = [...(ask.prefer ?? []), ...pool].filter((id) => usable.some((account) => account.id === id));
         const ticked = [...new Set(wanted.length ? wanted : usable.slice(0, 1).map((account) => account.id))];
-        const first = byId(ticked[0] ?? accounts[0].id) ?? offered[0];
 
         return {
             id: `ai-use:${use.tool}:${use.use}:${randomBytes(6).toString("hex")}`,
-            use: {
-                tool: use.tool,
-                toolTitle: use.toolTitle,
-                use: use.use,
-                title: use.title,
-                modelTitle: first.modelTitle,
-            },
+            use: { tool: use.tool, toolTitle: use.toolTitle, use: use.use, title: use.title },
             about: ask.about,
             guess,
             why,
@@ -373,6 +393,21 @@ export async function openAiUse(
     /** What an answer allows. Without "how long" the surface had no menu: a "once", for what was sent with a tick. */
     function chosenIn(outcome: RequestOutcome, ticked: readonly string[]): string[] {
         return known(outcome.remember ? (outcome.picked ?? [...ticked]) : [...ticked]);
+    }
+
+    /** The model of each account that offered a pick: what the person picked, else the default. */
+    function pickedModels(outcome: RequestOutcome, ids: readonly string[]): Record<string, string> {
+        return Object.fromEntries(
+            ids.flatMap((id) => {
+                const entry = byId(id);
+                if (!entry || entry.models.length < 2) {
+                    return [];
+                }
+
+                const picked = entry.models.find((model) => model.id === outcome.chosen?.[id]) ?? entry.models[0];
+                return [[id, picked.id] as const];
+            })
+        );
     }
 
     /** Writes an answer down. Returns the yes; null when it was a no or no answer at all. */
@@ -400,6 +435,7 @@ export async function openAiUse(
                         capUsd: money ? MONEY_CAP_USD : null,
                         via: outcome.via ?? "dialog",
                         at: answeredAt,
+                        models: pickedModels(outcome, ids),
                     },
                 },
                 request
@@ -622,7 +658,8 @@ export async function openAiUse(
 
     /** A money account stays under the cap of its yes: a call with no known price counts as over. */
     function underCap(entry: Offered): boolean {
-        if (!entry.usd) {
+        const { usd } = modelOf(entry, yes);
+        if (!usd) {
             return true;
         }
 
@@ -633,7 +670,7 @@ export async function openAiUse(
             accountId: entry.account.id,
         });
         const spent = events.reduce((sum, event) => sum + (event.costUsd ?? Number.POSITIVE_INFINITY), 0);
-        return spent + entry.usd.about < (yes.capUsd ?? 0);
+        return spent + usd.about < (yes.capUsd ?? 0);
     }
 
     /** The order of the yes, but an account that was named for this run goes first. */
@@ -704,7 +741,10 @@ export async function openAiUse(
             const before = stopped.size;
             try {
                 return await runWithAutoAccount({
-                    candidates: affordable.map((entry) => ({ target: entry.target, why: "allowed by your yes" })),
+                    candidates: affordable.map((entry) => ({
+                        target: modelOf(entry, yes).target,
+                        why: "allowed by your yes",
+                    })),
                     app: use.tool,
                     rankText: "the accounts of your yes, in their turn",
                     fetch: options.fetch,
@@ -725,7 +765,7 @@ export async function openAiUse(
                 for (const entry of affordable) {
                     const gone = stopped.get(entry.account.id);
                     if (gone?.why === "limit" && gone.until === null) {
-                        gone.until = (await limitEnd(entry)).until;
+                        gone.until = (await limitEnd(entry, modelOf(entry, yes))).until;
                     }
                 }
             }
@@ -752,7 +792,7 @@ export async function openAiUse(
         const [mine, today] = await Promise.all([calls(startedAt.toISOString()), calls("today")]);
         const own = mine.data.runs.find((entry) => entry.run === run);
         const names = own?.accountNames ?? [answeredBy.name];
-        const paid = names.some((name) => offered.some((entry) => entry.usd && entry.account.name === name));
+        const paid = names.some((name) => offered.some((entry) => entry.models[0].usd && entry.account.name === name));
 
         await deps.notify(
             usedEvent({

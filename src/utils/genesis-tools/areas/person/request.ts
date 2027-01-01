@@ -30,6 +30,19 @@ export const requestRowSchema = z.object({
     available: z.boolean().optional(),
     /** `false`: a person cannot tick the row, because what it names cannot be used at all. Absent is true. */
     selectable: z.boolean().optional(),
+    /**
+     * A menu on the row (which model answers): the first option is chosen at first. The chosen id comes back in the
+     * outcome's `chosen`, by row id. A surface without menus covers the first option.
+     */
+    choice: z
+        .object({
+            label: z.string().trim().min(1).max(40),
+            options: z
+                .array(z.object({ id: z.string().min(1).max(200), title: z.string().min(1).max(100) }))
+                .min(2)
+                .max(12),
+        })
+        .optional(),
 });
 
 /** A request id: the journal stores it whole in the posted event and names the file by its digest. */
@@ -117,6 +130,14 @@ export function requestPlainText(request: Pick<NoticeInput, "reason" | "fields" 
     const lines = (row: RequestRow): string[] => [
         `- ${row.title}${row.quote ? `: "${row.quote}"` : ""}`,
         ...(row.detail ? [`  ${row.detail}`] : []),
+        ...(row.choice
+            ? [
+                  `  ${row.choice.label}: ${row.choice.options[0].title} (a window can also pick ${row.choice.options
+                      .slice(1)
+                      .map((option) => option.title)
+                      .join(", ")})`,
+              ]
+            : []),
         ...(row.action ? [`  ${requestActionLine(row.action)}`] : []),
     ];
     const ticked = (request.rows ?? []).filter((row) => row.ticked !== false);
@@ -155,6 +176,8 @@ export const requestOutcomeSchema = z.object({
     manual: z.string().optional(),
     /** A request with `rows` answered done in a window with ticks: the ids still ticked. Absent covers every row. */
     picked: z.array(z.string()).optional(),
+    /** The chosen option of each picked row with a `choice`, by row id; absent from a surface without menus. */
+    chosen: z.record(z.string(), z.string()).optional(),
     /** The chosen "how long" of a request with `remember`; absent from a surface without the menu. */
     remember: z.string().optional(),
 });
@@ -506,6 +529,7 @@ export function defineRequest<TArgs extends z.ZodType>(spec: {
                         via: value.via,
                         method: value.method,
                         picked: value.picked,
+                        chosen: value.chosen,
                         remember: value.remember,
                     });
                 }

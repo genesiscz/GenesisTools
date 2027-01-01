@@ -53,7 +53,7 @@ interface World {
     notices: NotificationEvent[];
     journal: ReturnType<typeof createRequestJournal>;
     /** What the next question answers. Absent leaves it open. */
-    answers: { status: "done" | "declined"; picked?: string[]; remember?: string }[];
+    answers: { status: "done" | "declined"; picked?: string[]; chosen?: Record<string, string>; remember?: string }[];
     accounts: AccountEntry[];
     now: Date;
     limits: AccountUsageSnapshot[];
@@ -193,6 +193,40 @@ describe("asking before the first bind", () => {
         const session = await openAiUse(asking("agent"), { deps: w.deps });
         expect(await session.call((resolved, tag) => spend(resolved, tag))).toBe("personal");
         expect(w.asked).toHaveLength(1);
+    });
+
+    const twoModels: AiUse = {
+        ...use,
+        offers: [
+            { provider: "anthropic-sub", model: "sonnet", modelTitle: "Claude Sonnet 5.6" },
+            { provider: "anthropic-sub", model: "opus", modelTitle: "Claude Opus 5.5" },
+        ],
+    };
+
+    test("the model picked for an account is saved with it and is the one the work calls", async () => {
+        const w = world();
+        w.answers.push({
+            status: "done",
+            picked: ["acc_work"],
+            chosen: { acc_work: "opus" },
+            remember: "1h",
+        });
+        const session = await openAiUse(asking("person", { use: twoModels }), { deps: w.deps });
+        expect(w.asked[0].request.accounts[0].models.map((model) => model.id)).toEqual(["sonnet", "opus"]);
+        expect(await session.call(async (resolved) => resolved.model.id)).toBe("opus");
+        expect(readConsent().tools.clips.uses.script.yes?.models).toEqual({ acc_work: "opus" });
+    });
+
+    test("a model nobody offers, and a yes from before the menus, use today's choice", async () => {
+        const w = world();
+        w.answers.push({ status: "done", picked: ["acc_work"], chosen: { acc_work: "other" }, remember: "1h" });
+        const asked = await openAiUse(asking("person", { use: twoModels }), { deps: w.deps });
+        expect(await asked.call(async (resolved) => resolved.model.id)).toBe("sonnet");
+
+        await takeBack("clips");
+        await saveAnswer(use, { yes: { accounts: ["acc_work"], howLong: "today", capUsd: null, via: "dialog" } });
+        const old = await openAiUse(asking("person", { use: twoModels }), { deps: w.deps });
+        expect(await old.call(async (resolved) => resolved.model.id)).toBe("sonnet");
     });
 
     test("the background posts its question and stops", async () => {

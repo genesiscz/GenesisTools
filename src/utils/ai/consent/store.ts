@@ -28,6 +28,8 @@ const yesSchema = z.looseObject({
     howLong: z.enum(FIRST_HOW_LONG),
     /** A length outside `FIRST_HOW_LONG`. Read through {@link howLongOfYes}. */
     span: z.string().optional(),
+    /** The model picked for an account that offered several, by account id. Absent: the default of the use. */
+    models: z.record(z.string(), z.string()).optional(),
     givenAt: z.string(),
     until: z.string().nullable(),
     capUsd: z.number().nullable(),
@@ -218,7 +220,16 @@ export async function saveOpen(use: AiUse, request: string): Promise<void> {
 export async function saveAnswer(
     use: AiUse,
     answer:
-        | { yes: { accounts: string[]; howLong: HowLong; capUsd: number | null; via: string; at?: string } }
+        | {
+              yes: {
+                  accounts: string[];
+                  howLong: HowLong;
+                  capUsd: number | null;
+                  via: string;
+                  at?: string;
+                  models?: Record<string, string>;
+              };
+          }
         | { no: { until: string | null } },
     request?: string
 ): Promise<Yes | null> {
@@ -235,7 +246,7 @@ export async function saveAnswer(
             return null;
         }
 
-        const { accounts, howLong, capUsd, via } = answer.yes;
+        const { accounts, howLong, capUsd, via, models } = answer.yes;
         // A late answer counts from when it was given, not from when it is read. A yes after a take back is always
         // the later one, also in the same millisecond or after the clock went back.
         const answeredAt = answer.yes.at ? Date.parse(answer.yes.at) : now.getTime();
@@ -244,6 +255,7 @@ export async function saveAnswer(
         const yes: Yes = {
             id: `yes_${randomBytes(4).toString("hex")}`,
             accounts: [...accounts],
+            ...(models && Object.keys(models).length > 0 ? { models } : {}),
             ...savedHowLong(howLong),
             givenAt: given.toISOString(),
             until: endOf(howLong, given),

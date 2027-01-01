@@ -47,6 +47,8 @@ export const requestEventSchema = z.discriminatedUnion("type", [
         method: z.enum(["click", "touch-id", "password", "terminal"]),
         /** The rows the person left ticked (a request with `rows`); absent covers every row. */
         picked: z.array(z.string()).optional(),
+        /** The chosen option of each row with a menu, by row id. */
+        chosen: z.record(z.string(), z.string()).optional(),
         /** The chosen "how long" (a request with `remember`). */
         remember: z.string().optional(),
     }),
@@ -136,6 +138,7 @@ function step(fold: Fold, entry: RequestEvent): void {
                 elevation: entry.elevation,
                 method: entry.method,
                 ...(entry.picked ? { picked: entry.picked } : {}),
+                ...(entry.chosen ? { chosen: entry.chosen } : {}),
                 ...(entry.remember ? { remember: entry.remember } : {}),
             };
             break;
@@ -270,6 +273,7 @@ export interface RequestJournal {
             via?: string;
             method?: "click" | "terminal" | "touch-id" | "password";
             picked?: string[];
+            chosen?: Record<string, string>;
             remember?: string;
         }
     ): Promise<RequestOutcome>;
@@ -664,6 +668,7 @@ export function createRequestJournal(
                         elevation: null,
                         method: detail.method ?? "click",
                         ...(detail.picked ? { picked: detail.picked } : {}),
+                        ...(detail.chosen ? { chosen: detail.chosen } : {}),
                         ...(detail.remember ? { remember: detail.remember } : {}),
                     };
                     // An acceptance whose finish was lost is completed, never accepted a second time.
