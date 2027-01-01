@@ -39,12 +39,16 @@ function itemsOf(data: unknown): string[] {
     );
 }
 
+/** The first draft of a model waits for the owner's yes to an AI account, whose window stays open for 3 minutes. */
+const BUDGET_MS: Partial<Record<WorkMethodName, number>> = { reminderWrite: 330_000 };
+
 function actionOf(name: WorkMethodName) {
     const method = workMethods[name];
     return defineAction({
         summary: method.doc,
         args: method.params.extend({ call: callSchema }),
         result: replySchemaOf(method.result),
+        ...(BUDGET_MS[name] === undefined ? {} : { timeoutMs: BUDGET_MS[name] }),
         native: async (ctx) => {
             const door = workDoor();
 

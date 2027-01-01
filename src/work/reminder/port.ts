@@ -1,12 +1,21 @@
 /** This Mac's side of a reminder draft: the owner's notes that a model may read, and a subscription model. */
-import { randomUUID } from "node:crypto";
-import { askSubscriptionModel } from "@genesiscz/utils/ai/core/subscription-call";
+import { askModel } from "@genesiscz/utils/ai/consent/ask-model";
+import { TEXT_OFFERS } from "@genesiscz/utils/ai/consent/offers";
+import type { AiUse } from "@genesiscz/utils/ai/consent/types";
 import { logger } from "@genesiscz/utils/logger";
 import type { ReminderWriterPort } from "@genesiscz/utils/work/reminder/doors";
 import { type OwnerNotes, personPart } from "@genesiscz/utils/work/reminder/text";
 import { z } from "zod";
 
 const log = logger.child({ component: "work:reminder" });
+
+const REMINDER: AiUse = {
+    tool: "work",
+    toolTitle: "Work",
+    use: "reminder",
+    title: "Write a reminder to a person",
+    offers: TEXT_OFFERS,
+};
 
 /** The writing style and the note about the person, only while the owner let a model read his notes. */
 async function notes(who: string): Promise<OwnerNotes> {
@@ -44,19 +53,15 @@ export function reminderWriterPort(): ReminderWriterPort {
                 return { style: null, person: null };
             }
         },
-        async write({ system, prompt, items }) {
-            const { object, by } = await askSubscriptionModel({
-                app: "work",
+        async write({ system, prompt, items, asker }) {
+            const { object, by } = await askModel({
+                use: REMINDER,
+                about: `It writes a reminder about ${items.length} ${items.length === 1 ? "item" : "items"}.`,
+                items,
+                asker,
                 system,
                 prompt,
                 schema: z.object({ text: z.string().min(1) }),
-                subscriptionOnly: true,
-                usageTag: {
-                    use: "reminder",
-                    run: randomUUID(),
-                    about: `It wrote a reminder about ${items.length} ${items.length === 1 ? "item" : "items"}.`,
-                    items,
-                },
             });
             return { text: object.text, by };
         },

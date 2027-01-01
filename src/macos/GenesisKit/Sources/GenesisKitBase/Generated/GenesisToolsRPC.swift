@@ -66932,7 +66932,7 @@ public final class GenesisToolsRPC {
     /// The wait of a call that runs no action: past the service's default call bound.
     public var timeoutSeconds: TimeInterval = 140
     /// The actions whose budget is not the default two minutes.
-    private static let actionBudgetsMs: [String: Int] = ["app.build": 600000, "windows.open": 600000, "brain.ask": 45000, "brain.answer": 150000, "brain.notes": 15000, "brain.sources": 15000, "brain.use": 15000, "brain.start": 30000]
+    private static let actionBudgetsMs: [String: Int] = ["app.build": 600000, "windows.open": 600000, "work.reminderWrite": 330000, "brain.ask": 45000, "brain.answer": 330000, "brain.notes": 15000, "brain.sources": 15000, "brain.use": 15000, "brain.start": 30000]
     /// How long a client waits for an action call: the budget the service runs it with, plus the service's grace to answer
     /// and the same again, so the service's own expiry answer always arrives first (serviceActionClientTimeoutMs).
     static func actionClientTimeout(_ id: String, override: Int? = nil) -> TimeInterval {
@@ -67183,7 +67183,7 @@ public final class GenesisToolsRPC {
         public func aiUsage(_ params: WorkAiUsageParams) async throws -> WorkAiUsageResult { try await owner.call("work.aiUsage", params, timeout: 140) }
         public func waits(_ params: WorkWaitsParams) async throws -> WorkWaitsResult { try await owner.call("work.waits", params, timeout: 140) }
         public func reminderDraft(_ params: WorkReminderDraftParams) async throws -> WorkReminderDraftResult { try await owner.call("work.reminderDraft", params, timeout: 140) }
-        public func reminderWrite(_ params: WorkReminderWriteParams) async throws -> WorkReminderWriteResult { try await owner.call("work.reminderWrite", params, timeout: 140) }
+        public func reminderWrite(_ params: WorkReminderWriteParams) async throws -> WorkReminderWriteResult { try await owner.call("work.reminderWrite", params, timeout: 350) }
         public func reminded(_ params: WorkRemindedParams) async throws -> WorkRemindedResult { try await owner.call("work.reminded", params, timeout: 140) }
         public func snooze(_ params: WorkSnoozeParams) async throws -> WorkSnoozeResult { try await owner.call("work.snooze", params, timeout: 140) }
         public func unsnooze(_ params: WorkUnsnoozeParams) async throws -> WorkUnsnoozeResult { try await owner.call("work.unsnooze", params, timeout: 140) }
@@ -67209,7 +67209,7 @@ public final class GenesisToolsRPC {
         unowned let owner: GenesisToolsRPC
         init(owner: GenesisToolsRPC) { self.owner = owner }
         public func ask(_ params: BrainAskParams) async throws -> BrainAskResult { try await owner.call("brain.ask", params, timeout: 65) }
-        public func answer(_ params: BrainAnswerParams) async throws -> BrainAnswerResult { try await owner.call("brain.answer", params, timeout: 170) }
+        public func answer(_ params: BrainAnswerParams) async throws -> BrainAnswerResult { try await owner.call("brain.answer", params, timeout: 350) }
         public func notes(_ params: BrainNotesParams) async throws -> BrainNotesResult { try await owner.call("brain.notes", params, timeout: 35) }
         public func sources(_ params: BrainSourcesParams) async throws -> BrainSourcesResult { try await owner.call("brain.sources", params, timeout: 35) }
         public func use(_ params: BrainUseParams) async throws -> BrainUseResult { try await owner.call("brain.use", params, timeout: 35) }

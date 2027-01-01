@@ -8,10 +8,13 @@ import { brainDoor } from "@genesiscz/utils/brain/door";
 import { defineAction, defineArea } from "@genesiscz/utils/genesis-tools/actions/define";
 import { z } from "zod";
 
-/** A question reads six places, each within 20 seconds; a written answer waits for a model after that. */
+/**
+ * A question reads six places, each within 20 seconds. A written answer waits for a model after that, and the first one
+ * for the owner's yes to an AI account, whose window stays open for 3 minutes.
+ */
 const BUDGET_MS: Record<BrainMethodName, number> = {
     ask: 45_000,
-    answer: 150_000,
+    answer: 330_000,
     notes: 15_000,
     sources: 15_000,
     use: 15_000,
