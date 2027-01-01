@@ -108,6 +108,7 @@ final class ClipsSkinTests: XCTestCase {
         XCTAssertEqual(ClipsTime.night(at(27, 10), lasting: 3 * 3600, now: now, calendar: calendar), "Yesterday")
         XCTAssertEqual(ClipsTime.night(at(28, 6), lasting: 3600, now: now, calendar: calendar), "Today")
         XCTAssertEqual(ClipsTime.night(at(25, 12), lasting: 3600, now: now, calendar: calendar), "Friday")
+        XCTAssertEqual(ClipsTime.night(at(24, 21), lasting: 5 * 3600, now: now, calendar: calendar), "Thursday", "it ended after midnight")
         XCTAssertEqual(ClipsTime.spoken(18429), "five hours")
         XCTAssertEqual(ClipsTime.spoken(3500), "about an hour")
         XCTAssertEqual(ClipsTime.spoken(1200), "20 minutes")

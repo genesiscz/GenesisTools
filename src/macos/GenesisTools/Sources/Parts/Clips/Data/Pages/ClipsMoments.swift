@@ -29,23 +29,26 @@ extension ClipsTime {
 
     /// When a stream was, as a person says it in the morning: "Last night", "Yesterday", "Friday".
     static func night(_ start: Date, lasting seconds: Double, now: Date = .now, calendar: Calendar = .current) -> String {
+        // A stream of Sunday evening that ended after midnight is the one of Sunday.
         let end = start.addingTimeInterval(seconds)
-        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: end), to: calendar.startOfDay(for: now)).day ?? 0
-        let isLate = calendar.component(.hour, from: end) >= 20
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: start), to: calendar.startOfDay(for: now)).day ?? 0
         switch days {
-        case 0: return calendar.isDate(start, inSameDayAs: now) && calendar.component(.hour, from: start) >= 5 ? "Today" : "Last night"
-        case 1: return isLate ? "Last night" : "Yesterday"
-        case 2...6: return end.formatted(Date.FormatStyle(locale: english).weekday(.wide))
-        default: return end.formatted(Date.FormatStyle(locale: english).day().month(.wide))
+        case ...0: return calendar.component(.hour, from: start) >= 5 ? "Today" : "Last night"
+        case 1: return !calendar.isDate(end, inSameDayAs: start) || calendar.component(.hour, from: end) >= 20 ? "Last night" : "Yesterday"
+        case 2...6: return start.formatted(Date.FormatStyle(locale: english, timeZone: calendar.timeZone).weekday(.wide))
+        default: return start.formatted(Date.FormatStyle(locale: english, timeZone: calendar.timeZone).day().month(.wide))
         }
     }
 
     /// "yesterday", "last night", "on Friday", in the middle of a sentence.
-    static func ago(_ start: Date?, now: Date = .now) -> String {
+    static func ago(_ start: Date?, lasting seconds: Double = 0, now: Date = .now) -> String {
         guard let start else { return "some time ago" }
-        let night = night(start, lasting: 0, now: now)
-        return ["Last night", "Yesterday", "Today"].contains(night) ? night.lowercased() : "on \(night)"
+        let night = night(start, lasting: seconds, now: now), words = within(night)
+        return words == night ? "on \(night)" : words
     }
+
+    /// The name of a night in the middle of a sentence. A day keeps its large letter.
+    static func within(_ night: String) -> String { ["Last night", "Yesterday", "Today"].contains(night) ? night.lowercased() : night }
 
     /// "five hours", "about an hour", "40 minutes"
     static func spoken(_ seconds: Double) -> String {

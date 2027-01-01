@@ -115,7 +115,7 @@ private struct StreamPicture: View {
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(.white.opacity(0.28), lineWidth: 0.5))
         .contentShape(Rectangle())
         .clockTask({ Look(second: Int(player.second), isReady: player.status == .ready, camera: model.camera) }) {
-            if player.status == .ready { await model.sight.look(at: player, camera: model.camera, aspect: aspect) }
+            if player.status == .ready { await model.sight.look(at: player, camera: model.camera, isSure: model.isCameraSure, aspect: aspect) }
         }
         .onTapGesture { player.toggle() }
         .accessibilityElement()

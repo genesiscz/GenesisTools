@@ -30,17 +30,20 @@ enum BrowseWords {
 
     static func date(_ text: String) -> Date? { reader.date(from: text) ?? ISO8601DateFormatter().date(from: text) }
 
+    private static let english = Date.FormatStyle(locale: Locale(identifier: "en_GB"))
+
     /// "today", "3 days ago", then the day.
     static func age(_ text: String, now: Date = Date()) -> String {
         guard let date = date(text) else { return "" }
         let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: date), to: Calendar.current.startOfDay(for: now)).day ?? 0
         if days <= 0 { return "today" }
         if days == 1 { return "yesterday" }
-        return days < 7 ? "\(days) days ago" : date.formatted(.dateTime.day().month(.abbreviated).year())
+        let isLong = days > 300
+        return days < 7 ? "\(days) days ago" : isLong ? date.formatted(english.day().month(.wide).year()) : date.formatted(english.day().month(.wide))
     }
 
     static func day(_ text: String) -> String {
-        date(text)?.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()) ?? text
+        date(text)?.formatted(english.weekday(.abbreviated).day().month(.abbreviated).hour(.twoDigits(amPM: .omitted)).minute()) ?? text
     }
 
     /// "1:02:03", "12:30" or "95" as seconds.

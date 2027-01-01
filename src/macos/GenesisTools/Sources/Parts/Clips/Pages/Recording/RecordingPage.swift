@@ -76,7 +76,7 @@ struct RecordingPage: View {
         let activity = model.activity.value, slug = activity?.vod.streamer ?? model.known?.streamer
         let name = slug.map { slug in shell.streamers.first { $0.slug == slug }?.name ?? slug }
         let start = ClipsTime.date(model.row?.startedAt), site = (activity?.vod.site ?? model.known?.site).map(ClipsWords.site)
-        let night = start.map { ClipsTime.night($0, lasting: model.duration) }.map { $0.prefix(1).lowercased() + $0.dropFirst() }
+        let night = start.map { ClipsTime.within(ClipsTime.night($0, lasting: model.duration)) }
         let where_ = [name, [night, site].compactMap { $0 }.joined(separator: " on ")].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         let counted = [ClipsTime.length((model.duration / 60).rounded(.down) * 60), model.words?.messages.map { "\(ClipsNumbers.whole($0)) messages" },
                        activity.flatMap { $0.clips.isEmpty ? nil : Plural.count($0.clips.count, "clip") + " by viewers" }].compactMap { $0 }.joined(separator: ", ")
