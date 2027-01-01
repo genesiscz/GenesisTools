@@ -43,6 +43,7 @@ export class SilenceMeter extends ClipEffect<typeof PARAMS> {
     readonly about = "After a sentence that nobody answers, a counter shows the seconds without a word.";
     readonly group = "words";
     readonly worth = 0.55;
+    readonly onlyOffered = true;
     readonly needs = ["words"] as const;
     readonly params = PARAMS;
     readonly when = all(

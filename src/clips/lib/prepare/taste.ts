@@ -19,6 +19,7 @@ function mostOf(id: string, look: ClipLook): number {
 
 /** The guards that act without a question. What the others offer, such as a cut in another place, waits for a person. */
 const guards = new Set(EFFECTS.filter((effect) => effect.acceptsItself).map((effect) => effect.id));
+const OFFERED = new Set(EFFECTS.filter((effect) => effect.onlyOffered).map((effect) => effect.id));
 const ASKS = new Set(EFFECTS.filter((effect) => effect.guard && !effect.acceptsItself).map((effect) => effect.id));
 const best = (a: Proposal, b: Proposal) => b.score - a.score || a.atSec - b.atSec;
 
@@ -36,6 +37,7 @@ export function worthTaking(
             item.ops.length > 0 &&
             !isLayout(item.effect) &&
             !ASKS.has(item.effect) &&
+            !(OFFERED.has(item.effect) && !item.always && !item.tuned && !item.byHand) &&
             !A_PERSON_DECIDES.has(item.effect) &&
             !(heard && CARRIES_WORDS.has(item.effect))
     );

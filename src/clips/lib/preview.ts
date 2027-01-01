@@ -29,6 +29,7 @@ import { holesStamp, movieHoles } from "./movie-holes";
 import { movieMark } from "./movie-mark";
 import { clipDir } from "./paths";
 import { type Proposal, readProposals } from "./proposals";
+import { ensureSounds } from "./sounds";
 import { choose, parseChoice } from "./variants";
 import { renewVoice } from "./voice";
 
@@ -86,11 +87,66 @@ export function spansOf(project: EditProject): PreviewSpan[] {
     });
 }
 
+/** What plays of the clip after a start that shows a later moment first. */
+const AFTER_TEASER_US = 3_000_000;
+
+/**
+ * The output part that shows a proposal that plays something again: the scene as it happens, and then all of its replay.
+ * A moment that plays first, before its own time, is shown with a little of what follows it. Null: it replays nothing.
+ */
+function replayPart(ops: readonly EditOp[], project: EditProject): { fromUs: number; toUs: number } | null {
+    const again = ops.flatMap((op) =>
+        op.op === "speed" && op.replayAt !== undefined
+            ? [{ fromUs: Number(op.from) * 1e6, toUs: Number(op.to) * 1e6, atUs: Number(op.replayAt) * 1e6, op }]
+            : []
+    );
+
+    if (again.length === 0) {
+        return null;
+    }
+
+    const pieces = spansOf(project).map((span) => ({
+        ...span,
+        startUs: span.atSec * 1e6,
+        endUs: (span.atSec + (span.toSec - span.fromSec) / span.speed) * 1e6,
+    }));
+    const teaser = again.find((item) => item.atUs < item.fromUs);
+
+    if (teaser) {
+        const first = pieces.find((piece) => Math.abs(piece.fromSec * 1e6 - teaser.fromUs) < 2_000);
+
+        if (!first) {
+            return null;
+        }
+
+        const inserted = again.reduce((sum, item) => sum + (item.toUs - item.fromUs) / item.op.factor, 0);
+        return { fromUs: 0, toUs: first.startUs + inserted + AFTER_TEASER_US };
+    }
+
+    const lo = Math.min(...again.map((item) => item.fromUs));
+    const hi = Math.max(...again.map((item) => item.toUs));
+    const from = outputTimeOf(project, Math.max(0, lo - AROUND_US)) ?? outputTimeOf(project, lo);
+    const ends = pieces.filter((piece) => piece.toSec * 1e6 > lo + 2_000 && piece.fromSec * 1e6 < hi - 2_000);
+
+    return from === undefined || ends.length === 0
+        ? null
+        : { fromUs: from, toUs: Math.max(...ends.map((piece) => piece.endUs)) + AROUND_US };
+}
+
 /**
  * The played part around a proposal. A replay plays a stretch twice, and both belong to the part. When its lead-in was cut
  * out, the part starts where the clip goes on after that cut.
  */
-export function partAround({ atSec, toSec }: Pick<Proposal, "atSec" | "toSec">, project: EditProject): EditProject {
+export function partAround(
+    { atSec, toSec, ops = [] }: Pick<Proposal, "atSec" | "toSec"> & { ops?: readonly EditOp[] },
+    project: EditProject
+): EditProject {
+    const replay = replayPart(ops, project);
+
+    if (replay) {
+        return partOf(project, replay.fromUs, Math.min(outputDurationUs(project), replay.toUs));
+    }
+
     if (playedUs(project, atSec * 1e6, Math.max(toSec, atSec + 0.1) * 1e6) === 0) {
         throw new Error("This stands in a part that was cut out of the clip, so nothing of it can be seen.");
     }
@@ -160,7 +216,10 @@ export async function planPreview(clip: Clip, proposalId?: string): Promise<Prev
     const proposal = proposalId ? proposalOf(clip, proposalId) : null;
     const isOpen = proposal !== null && proposal.state !== "accepted";
     const under = isOpen ? layoutsUnder(readProposals(clip.movie)?.proposals ?? [], [proposal]) : [];
-    const edit = await applied(opened.project, isOpen ? [...under, proposal].flatMap(({ ops }) => ops) : []);
+    const added = isOpen ? [...under, proposal].flatMap(({ ops }) => ops) : [];
+    // The sounds that an effect makes itself are written before they are measured.
+    ensureSounds(added);
+    const edit = await applied(opened.project, added);
     const project = await inItsShape(edit);
     const isPart = proposal && proposal.toSec - proposal.atSec <= LONGEST_PART_SEC;
     const shown = isPart ? partAround(proposal, project) : project;
