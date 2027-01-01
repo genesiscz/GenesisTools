@@ -6,7 +6,20 @@
 import type { Database } from "bun:sqlite";
 import type { Change, ChangeKind } from "../model/change";
 
-export const SUBJECT_NAMES = ["items", "tree", "order", "comments", "log", "pairings", "watches", "pointers"] as const;
+// "tags", "sprints" and "settings" are written outside the journal: the feed sees them by comparing.
+export const SUBJECT_NAMES = [
+    "items",
+    "tree",
+    "order",
+    "comments",
+    "log",
+    "pairings",
+    "watches",
+    "pointers",
+    "tags",
+    "sprints",
+    "settings",
+] as const;
 
 export type SubjectName = (typeof SUBJECT_NAMES)[number];
 

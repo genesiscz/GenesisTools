@@ -133,13 +133,52 @@ export function isEcho(change: Pick<WorkChange, "requests" | "unnamed">): boolea
     return change.unnamed === 0 && change.requests.length > 0 && change.requests.every(isOwnRequest);
 }
 
+/** The reports that arrive within one settle time, taken together as what the next read has to cover. */
+export function changeBatch() {
+    let items = new Set<string>();
+    let subjects = new Set<WorkSubject>();
+    // A report with no subjects: everything is stale then, whatever the others name.
+    let untold = false;
+    let pending = false;
+
+    return {
+        add(change: WorkChange): void {
+            pending = true;
+
+            for (const item of [...change.items, ...(change.watched ?? [])]) {
+                items.add(item);
+            }
+
+            untold ||= change.subjects === undefined;
+
+            for (const subject of change.subjects ?? []) {
+                subjects.add(subject);
+            }
+        },
+        /** True when a report waits, also one that names no item. */
+        get pending(): boolean {
+            return pending;
+        },
+        take(): { items: string[]; subjects: WorkSubject[] | undefined } {
+            const taken = { items: [...items], subjects: untold ? undefined : [...subjects] };
+            items = new Set();
+            subjects = new Set();
+            untold = false;
+            pending = false;
+            return taken;
+        },
+    };
+}
+
 /** One report of the stream: dropped as an echo, or the queries it touches are marked stale. */
 export function applyWorkChange(client: QueryClient, change: WorkChange): "echo" | "stale" {
     if (isEcho(change)) {
         return "echo";
     }
 
-    invalidateWork(client, { items: [...change.items, ...(change.watched ?? [])], subjects: change.subjects });
+    const batch = changeBatch();
+    batch.add(change);
+    invalidateWork(client, batch.take());
     return "stale";
 }
 
@@ -215,10 +254,7 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
         // The feed opens below; a retry before it is open does nothing.
         let retry = (): void => {};
         const retryNow = (): void => retry();
-        let waiting = new Set<string>();
-        let waitingSubjects = new Set<WorkSubject>();
-        // A report with no subjects waits: everything is stale then, whatever the others name.
-        let untold = false;
+        const batch = changeBatch();
         let missed = false;
         let newBuild = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -241,23 +277,16 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
 
             if (missed) {
                 missed = false;
-                untold = false;
-                waiting = new Set();
-                waitingSubjects = new Set();
+                batch.take();
                 void client.invalidateQueries({ queryKey: workKeys.all });
                 return;
             }
 
-            const items = [...waiting];
-            const subjects = untold ? undefined : [...waitingSubjects];
-            untold = false;
-            waiting = new Set();
-            waitingSubjects = new Set();
-            invalidateWork(client, { items, subjects });
+            invalidateWork(client, batch.take());
         };
 
         const onShown = () => {
-            if (document.visibilityState !== "hidden" && (missed || waiting.size > 0)) {
+            if (document.visibilityState !== "hidden" && (missed || batch.pending)) {
                 clearTimeout(timer);
                 flush();
             }
@@ -338,16 +367,7 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
                 return;
             }
 
-            for (const item of [...change.items, ...(change.watched ?? [])]) {
-                waiting.add(item);
-            }
-
-            untold ||= change.subjects === undefined;
-
-            for (const subject of change.subjects ?? []) {
-                waitingSubjects.add(subject);
-            }
-
+            batch.add(change);
             timer ??= setTimeout(flush, LIVE_SETTLE_MS);
             onRemoteChange.current?.(change);
         };

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import type { ChangeKind } from "../model/change";
 import { setWatch } from "../watch";
@@ -107,6 +108,26 @@ describe("subjects of the journal", () => {
         feed.check();
         const watched = { items: [], watched: ["w_harbor"], unnamed: 1, subjects: ["watches:Harbor"] };
         expect(seen).toMatchObject([watched, watched]);
+
+        unsubscribe();
+        db.close();
+    });
+
+    test("the file of the integrations and the routines is reported as a setting", () => {
+        const { path, db } = store();
+        const settingsPath = join(dirname(path), "integrations.json");
+        const feed = createWorkFeed({ path, settingsPaths: [settingsPath] });
+        const seen: WorkChange[] = [];
+        feed.head();
+        const unsubscribe = feed.subscribe((report) => seen.push(report));
+
+        feed.check();
+        expect(seen).toEqual([]);
+
+        writeFileSync(settingsPath, "{}");
+        feed.check();
+        feed.check();
+        expect(seen).toMatchObject([{ items: [], unnamed: 1, subjects: ["settings"] }]);
 
         unsubscribe();
         db.close();
