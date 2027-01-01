@@ -25,6 +25,7 @@ export const AI_REGISTRARS: LazyRegistrar[] = [
     { names: ["config"], load: async () => (await import("./commands/config")).registerConfigCommands },
     { names: ["consent"], load: async () => (await import("./commands/consent")).registerConsentCommands },
     { names: ["gate"], load: async () => (await import("./commands/gate")).registerGateCommands },
+    { names: ["gpu"], load: async () => (await import("./commands/gpu")).registerGpuCommands },
     { names: ["media"], load: async () => (await import("./commands/media")).registerMediaCommands },
     {
         names: ["session-host"],

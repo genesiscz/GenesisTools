@@ -66,6 +66,8 @@ export interface UsageEvent {
      * Where `costUsd` came from. Absent when the row has no cost at all.
      *
      * `"supplied"` is the emitter's own booked number, kept verbatim.
+     * `"estimate"` is a count of the emitter, as the seconds of a rented GPU.
+     *
      * `"catalog"` is this layer's estimate from `STATIC_CATALOG`, filled in
      * because the emitter had none.
      *
@@ -75,7 +77,7 @@ export interface UsageEvent {
      * noticed. A silently list-priced row makes that table look complete while
      * it rots.
      */
-    costSource?: "supplied" | "catalog";
+    costSource?: "supplied" | "catalog" | "estimate";
     /**
      * Emitter-specific detail. Known keys, by emitter:
      *  - claude usage poller: `{ kind: "bucket-snapshot", bucket, utilization, resetsAt }`

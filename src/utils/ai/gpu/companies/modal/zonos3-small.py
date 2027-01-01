@@ -42,7 +42,7 @@ image = (
 )
 
 if modal.is_local():
-    server_file = pathlib.Path(__file__).resolve().parent.parent / "models" / "zonos3-small" / "serve.py"
+    server_file = pathlib.Path(__file__).resolve().parents[2] / "models" / "zonos3-small" / "serve.py"
     image = image.add_local_file(server_file, "/app/serve.py")
 
 app = modal.App(NAME)
