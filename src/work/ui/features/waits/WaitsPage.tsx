@@ -30,7 +30,7 @@ export function WaitsPage({ who, itemRef }: { who?: string; itemRef?: string }) 
 
     return (
         <div className="flex flex-col" data-waits>
-            <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] py-3">
+            <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] pb-3">
                 <h1 className="text-base font-medium">Waits</h1>
                 {who === undefined ? (
                     <>
