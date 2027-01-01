@@ -19,7 +19,15 @@ import {
     selectItem,
     selectLatestFinish,
 } from "./store/rows";
-import { countItems, type ListFilter, SIBLING_ORDER, type StoreView, selectItems, sqlView } from "./store/view";
+import {
+    countItems,
+    type ListFilter,
+    SIBLING_ORDER,
+    type StoreView,
+    selectAllItems,
+    selectItems,
+    sqlView,
+} from "./store/view";
 import { ancestorsOf, descendantIds, type Rollup, rollupOf, rootIds } from "./tree";
 import { isWatching } from "./watch";
 import type { PairingRow } from "./wire";
@@ -524,10 +532,8 @@ export async function triage(
     };
     const scope = project !== undefined ? { project } : {};
     // What waits for the owner is read by itself, so no backlog of the other states pushes it past a limit.
-    const candidates = [
-        ...selectItems(db, { ...scope, states: ["spotted", "reopened", "active"], limit: 2000 }),
-        ...selectItems(db, { ...scope, states: ["fixed"], limit: 5000 }),
-    ];
+    // Every one of them: a group says how many it holds in all, so no cap may cut it here.
+    const candidates = selectAllItems(db, { ...scope, states: ["spotted", "reopened", "active", "fixed"] });
 
     for (const item of candidates) {
         if (item.type === "handoff") {

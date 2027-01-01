@@ -9,6 +9,7 @@ import { guessProject, integrationWords, namesToChoose, withScope } from "@app/w
 import { CONTROL_CLASS, Setting } from "@app/work/ui/features/settings/parts";
 import { workQuery, writeWork } from "@app/work/ui/lib/hooks";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { Switch } from "@genesiscz/utils/ui/components/switch";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
 import type { IntakeRunResult, IntegrationRow } from "@genesiscz/utils/work/integrations/shapes";
@@ -27,15 +28,32 @@ const TASK: DaemonTaskText = {
     stops: "Nothing comes in by itself on this Mac until you install it again. The items and the setup stay.",
     failed: "The task could not be uninstalled",
 };
+/** An item of some integrations ends by itself, and that is the work of the task of the triggers. */
+const END_TASK: DaemonTaskText = {
+    name: "integrations",
+    label: "Who ends their items",
+    running: "The daemon task work-triggers ends an item once you answered or closed it outside.",
+    missing: "No daemon task runs the triggers, so an item stays open after you answered or closed it outside.",
+    unknown: "The daemon config cannot be read, so it is not known whether a task ends their items.",
+    command: toolCommand("work", "triggers-install"),
+    install: "triggersInstall",
+    uninstall: "triggersUninstall",
+    question: "Uninstall the trigger checks?",
+    stops: "Trigger checks and reminders stop on this Mac until you install them again.",
+    failed: "The trigger checks could not be uninstalled",
+};
 const READ = workQuery("integrations", {});
+const TRIGGERS = workQuery("triggers", {});
 /** More titles than this end with a number. */
 const PREVIEWS = 6;
 
 export function IntegrationsSettings() {
     const read = useQuery(READ);
     const projects = useQuery(workQuery("projects", {}));
+    const triggers = useQuery(TRIGGERS);
 
-    if (read.isPending) {
+    // The selectors offer the projects, so without that read there is nothing to choose from.
+    if (read.isPending || projects.isPending) {
         return <LoadingRows />;
     }
 
@@ -43,15 +61,30 @@ export function IntegrationsSettings() {
         return <ReadError what="The integrations" read={read} className="px-[var(--work-pad-x)] py-2.5" />;
     }
 
+    if (projects.data === undefined) {
+        return <ReadError what="The projects" read={projects} className="px-[var(--work-pad-x)] py-2.5" />;
+    }
+
+    const ends = read.data.integrations.some((row) => row.enabled && row.watches);
+
     return (
         <>
             {read.isError && (
                 <ReadError what="The integrations" read={read} className="px-[var(--work-pad-x)] py-2.5" />
             )}
+            {projects.isError && (
+                <ReadError what="The projects" read={projects} className="px-[var(--work-pad-x)] py-2.5" />
+            )}
+            {ends && triggers.isError && (
+                <ReadError what="The trigger checks" read={triggers} className="px-[var(--work-pad-x)] py-2.5" />
+            )}
             {read.data.integrations.map((row) => (
-                <IntegrationSetting key={row.id} row={row} projects={projects.data ?? []} />
+                <IntegrationSetting key={row.id} row={row} projects={projects.data} />
             ))}
             <DaemonTask text={TASK} scheduled={read.data.scheduled} readKey={READ.queryKey} />
+            {ends && triggers.data !== undefined && triggers.data.scheduled !== true && (
+                <DaemonTask text={END_TASK} scheduled={triggers.data.scheduled} readKey={TRIGGERS.queryKey} />
+            )}
         </>
     );
 }
@@ -65,18 +98,24 @@ interface Change {
 function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: readonly string[] }) {
     const client = useQueryClient();
     const change = useMutation({
+        // The writes of one row run in the order they were made, so the last choice is the one that stays.
+        scope: { id: `integration:${row.id}` },
         mutationFn: async (params: Change) => {
             await writeWork(client, "integrationUse", { params: { integration: row.id, ...params } });
             await client.refetchQueries({ queryKey: READ.queryKey });
         },
     });
     const look = useMutation({
-        mutationFn: async () => {
+        scope: { id: `integration:${row.id}` },
+        mutationFn: async (_made: string) => {
             const params = { integration: row.id, force: true };
             const reply = await writeWork(client, "intakeRun", { params, call: { dryRun: true } });
             return reply.data.reports[0];
         },
     });
+    // A preview says what a read does with the settings it was made with, so a later change takes it away.
+    const made = SafeJSON.stringify([row.enabled, row.project, row.scopes, row.settings]);
+    const preview = look.variables === made ? look.data : undefined;
     const names = namesToChoose(row, look.data?.unnamed ?? []);
     const named = Object.keys(row.scopes).length;
 
@@ -97,7 +136,7 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
                         aria-disabled={look.isPending}
                         onClick={() => {
                             if (!look.isPending) {
-                                look.mutate();
+                                look.mutate(made);
                             }
                         }}
                         data-integration-look=""
@@ -146,7 +185,7 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
                         ))}
                     </ul>
                 )}
-                {look.data !== undefined && <LookResult report={look.data} />}
+                {preview !== undefined && <LookResult report={preview} />}
                 <InlineError error={change.error ?? look.error} typed={false} />
             </div>
         </Setting>

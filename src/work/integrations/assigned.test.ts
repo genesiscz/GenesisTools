@@ -603,6 +603,7 @@ describe("mail", () => {
                         ["ACC-1", "work@example.com"],
                         ["ACC-2", "home@example.com"],
                     ]),
+                sentFrom: async () => ["hello@example.com"],
                 waiting({ own, after, limit, waitSeconds }) {
                     Object.assign(state, { own, waitSeconds });
                     const rest = mails.filter(({ rowid }) => rowid > (after ?? 0));
@@ -616,6 +617,15 @@ describe("mail", () => {
         );
         return { integration, state };
     }
+
+    test("a Mac without a message index says how to set Mail up, and one that refuses does not", async () => {
+        const blockedWith = async (code: "not-found" | "no-access") => {
+            const integration = mailIntegration(() => Promise.reject(new MacDatabaseError(code, "no")));
+            return (await read(integration, configOf(["work@example.com"]))).blocked?.fix?.sentence;
+        };
+        expect(await blockedWith("not-found")).toContain("add an account in Mail");
+        expect(await blockedWith("no-access")).toBe("Give GenesisTools Full Disk Access.");
+    });
 
     test("a mail of a person he knows is an item that his answer ends, and only from a named account", async () => {
         const { integration, state } = fake([
@@ -640,7 +650,7 @@ describe("mail", () => {
         expect(got.tally.counts).toEqual({ stranger: 1, "scope-not-named": 3 });
         expect([...got.tally.unnamed]).toEqual(["home@example.com"]);
         expect(state).toMatchObject({
-            own: ["work@example.com", "home@example.com", "alias@example.com"],
+            own: ["work@example.com", "home@example.com", "hello@example.com", "alias@example.com"],
             waitSeconds: 2 * 86_400,
             closed: 3,
         });

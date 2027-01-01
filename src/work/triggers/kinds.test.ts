@@ -359,15 +359,19 @@ describe("the trigger kinds", () => {
         let closed = 0;
         const asked: unknown[] = [];
         const answers = (answer: ReturnType<MailReader["answer"]>) =>
-            mailKind(async () => ({
-                accounts: async () => new Map([["ACC-1", "me@example.com"]]),
-                waiting: () => ({ mails: [], end: null, more: false }),
-                answer: (own, id) => {
-                    asked.push([own, id]);
-                    return answer;
-                },
-                close: () => closed++,
-            }));
+            mailKind(
+                async () => ({
+                    accounts: async () => new Map([["ACC-1", "me@example.com"]]),
+                    sentFrom: async () => ["hello@example.com"],
+                    waiting: () => ({ mails: [], end: null, more: false }),
+                    answer: (own, id) => {
+                        asked.push([own, id]);
+                        return answer;
+                    },
+                    close: () => closed++,
+                }),
+                () => ["Alias@example.com"]
+            );
         const observe = async (answer: ReturnType<MailReader["answer"]>) => {
             const kind = answers(answer);
             const address = await target(kind, "message:%3Cab%2F1@example.org%3E");
@@ -383,7 +387,7 @@ describe("the trigger kinds", () => {
         expect(await observe({ state: "answered", at: null })).toMatchObject({
             fired: { text: "you answered the mail" },
         });
-        expect(asked[0]).toEqual([["me@example.com"], "ab/1@example.org"]);
+        expect(asked[0]).toEqual([["me@example.com", "hello@example.com", "alias@example.com"], "ab/1@example.org"]);
         expect(closed).toBe(4);
     });
 

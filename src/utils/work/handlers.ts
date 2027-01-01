@@ -126,6 +126,7 @@ import { replayOf, storeReply } from "./store/transact";
 import {
     type AssigneeMatch,
     type CreatorMatch,
+    countItems,
     type ListFilter,
     selectItems,
     sqlView,
@@ -1469,7 +1470,7 @@ export const workHandlers: WorkHandlers = {
                 members,
             };
         });
-        const spotted = selectItems(session.ctx.db, { project, states: ["spotted"], limit: 5000 }).length;
+        const spotted = countItems(session.ctx.db, { project, states: ["spotted"] });
         const withPairings = await pairingsForRows(
             session.ctx,
             out.flatMap((row) => [row.ref, ...row.members.map((member) => member.ref)])
@@ -2504,15 +2505,15 @@ export const workHandlers: WorkHandlers = {
     },
 
     integrations: (_p, session) => integrations(intakeAsk(session)),
-    integrationUse: (p, session) => integrationUse(p, intakeAsk(session)),
-    intakeRun: (p, session) => intakeRun(p, intakeAsk(session)),
-    intakeInstall: (_p, session) => intakeInstall(intakeAsk(session)),
-    intakeUninstall: (_p, session) => intakeUninstall(intakeAsk(session)),
+    integrationUse: (p, session) => onceByRequest(session, () => integrationUse(p, intakeAsk(session))),
+    intakeRun: (p, session) => onceByRequest(session, () => intakeRun(p, intakeAsk(session))),
+    intakeInstall: (_p, session) => onceByRequest(session, () => intakeInstall(intakeAsk(session))),
+    intakeUninstall: (_p, session) => onceByRequest(session, () => intakeUninstall(intakeAsk(session))),
     routines: (_p, session) => routines(intakeAsk(session)),
-    routineSet: (p, session) => routineSet(p, intakeAsk(session)),
-    routinesRun: (p, session) => routinesRun(p, intakeAsk(session)),
-    routinesInstall: (_p, session) => routinesInstall(intakeAsk(session)),
-    routinesUninstall: (_p, session) => routinesUninstall(intakeAsk(session)),
+    routineSet: (p, session) => onceByRequest(session, () => routineSet(p, intakeAsk(session))),
+    routinesRun: (p, session) => onceByRequest(session, () => routinesRun(p, intakeAsk(session))),
+    routinesInstall: (_p, session) => onceByRequest(session, () => routinesInstall(intakeAsk(session))),
+    routinesUninstall: (_p, session) => onceByRequest(session, () => routinesUninstall(intakeAsk(session))),
 
     async triggersInstall(_p, session) {
         const port = session.ctx.ports.triggers;

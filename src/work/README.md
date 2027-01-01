@@ -548,7 +548,8 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
 - **Mail** (`mail`) reads the index of Mail.app on this Mac and files "Reply: <subject>" for a mail that waits for your
   answer: a person sent it to you (not only in copy), you wrote to that person before, no list and no machine sent it, and
   you wrote nothing in the thread for a day. Several mails of one thread are one item, and a new one comes only after your
-  answer. Your answer ends the item, from any device, as soon as Mail has it. While Mail is closed nothing counts as
+  answer. Your answer ends the item, from any device, at the next run of the task `work-triggers` after Mail has it
+  (`tools work triggers-install`; without that task the item stays open). While Mail is closed nothing counts as
   unanswered. The scopes are the addresses of your accounts. Fixed rules do this: no model and no code opens the text of a
   mail, but the subject and the sender stand in the item, so an agent that reads your list reads them.
   `--settings '{"subjects":false}'` leaves the subject out, `{"days":3}` waits longer, and `{"me":["alias@example.com"]}` names

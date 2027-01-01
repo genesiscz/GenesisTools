@@ -1,7 +1,11 @@
 /** The five methods of the integrations: what each door calls, and what it answers. */
 import { randomUUID } from "node:crypto";
 import { errorMessage } from "@genesiscz/utils/error-message";
-import { workIntakeInstallCommand, workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
+import {
+    workIntakeInstallCommand,
+    workIntegrationUseCommand,
+    workTriggersInstallCommand,
+} from "@genesiscz/utils/genesis-tools/tools/work";
 import { logger } from "@genesiscz/utils/logger";
 import {
     type Diagnostic,
@@ -117,6 +121,7 @@ function rowOf(
         project: config?.project ?? null,
         from: config?.from ?? null,
         scopes: config?.scopes ?? {},
+        watches: Object.keys(integration.evidence).length > 0,
         settings: config?.settings ?? {},
         lastRun: state.lastRun?.toISOString() ?? null,
         outcome: state.outcome,
@@ -130,20 +135,44 @@ function rowOf(
 /** An integration that is on with no task looks like one that finds nothing, so every answer says it. */
 function taskNote(on: boolean, scheduled: boolean | null) {
     return on && scheduled === false
-        ? {
-              diagnostics: [
-                  warningDiagnostic(
+        ? [
+              {
+                  diagnostic: warningDiagnostic(
                       "INTAKE_NOT_SCHEDULED",
                       "It is on, but no daemon task is installed, so nothing reads by itself."
                   ),
-              ],
-              next: [
-                  {
+                  next: {
                       do: `install the task (${workIntakeInstallCommand()})`,
                       call: { method: "intakeInstall", params: {} },
                   },
-              ],
-          }
+              },
+          ]
+        : [];
+}
+
+/** An integration arms a trigger that ends its item, and only the task of the triggers looks at it. */
+async function triggerNote(watching: boolean, { ports }: Pick<WorkContext, "ports">) {
+    if (!watching || (await ports.triggers?.scheduled()) !== false) {
+        return [];
+    }
+
+    return [
+        {
+            diagnostic: warningDiagnostic(
+                "TRIGGERS_NOT_SCHEDULED",
+                "No daemon task runs the triggers, so what you answer or close outside does not end its item by itself."
+            ),
+            next: {
+                do: `install the task (${workTriggersInstallCommand()})`,
+                call: { method: "triggersInstall", params: {} },
+            },
+        },
+    ];
+}
+
+function withNotes(notes: ReturnType<typeof taskNote>) {
+    return notes.length > 0
+        ? { diagnostics: notes.map(({ diagnostic }) => diagnostic), next: notes.map(({ next }) => next) }
         : {};
 }
 
@@ -163,7 +192,9 @@ export async function integrations({ ctx }: Ask): Promise<Reply<IntegrationsResu
     const rows = port.table().map((one) => rowOf(one, configOf(read.file, one.id), ctx));
     const scheduled = await port.scheduled();
     const on = rows.some(({ enabled }) => enabled);
-    return okReply("integrations", { scheduled, integrations: rows }, taskNote(on, scheduled));
+    const watching = rows.some(({ enabled, watches }) => enabled && watches);
+    const notes = [...taskNote(on, scheduled), ...(await triggerNote(watching, ctx))];
+    return okReply("integrations", { scheduled, integrations: rows }, withNotes(notes));
 }
 
 export async function integrationUse(
@@ -251,8 +282,15 @@ export async function integrationUse(
         }
 
         const row = rowOf(integration, { config: outcome.changed, problem: null }, ctx);
-        const note = taskNote(outcome.changed.enabled, await port.scheduled());
-        return okReply(verb, { integration: row, file: document.path }, { ...note, ...(dryRun ? { dryRun } : {}) });
+        const notes = [
+            ...taskNote(row.enabled, await port.scheduled()),
+            ...(await triggerNote(row.enabled && row.watches, ctx)),
+        ];
+        return okReply(
+            verb,
+            { integration: row, file: document.path },
+            { ...withNotes(notes), ...(dryRun ? { dryRun } : {}) }
+        );
     } catch (error) {
         const message = `${document.path} could not be changed: ${errorMessage(error)}`;
         return failReply(verb, [errorDiagnostic("INTEGRATIONS_UNREADABLE", message)]);

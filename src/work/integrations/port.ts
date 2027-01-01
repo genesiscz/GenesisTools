@@ -32,7 +32,7 @@ export function integrationPort(): IntegrationPort {
             try {
                 return await isTaskRegistered(INTAKE_TASK_NAME);
             } catch (error) {
-                logger.warn({ error, task: INTAKE_TASK_NAME }, "work intake: the daemon config does not read");
+                logger.warn({ error, task: INTAKE_TASK_NAME }, "the daemon config could not be read");
                 return null;
             }
         },
