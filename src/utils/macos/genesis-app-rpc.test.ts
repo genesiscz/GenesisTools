@@ -1,12 +1,44 @@
 import { describe, expect, test } from "bun:test";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
 import {
     appCannotAnswer,
     exitedOrLingering,
     isGenesisAppRpcAvailable,
     isNotifyPostResult,
     parseReply,
+    requestTakesStdin,
+    spawnRequest,
 } from "@genesiscz/utils/macos/genesis-app-rpc";
 import { parseNotificationOptions } from "@genesiscz/utils/macos/notifications";
+
+describe.skipIf(process.platform === "win32")("a request too long for a command line", () => {
+    /** Stands in for the app's program: prints its `--rpc` argument, then how many bytes came on stdin. */
+    function fakeApp(): string {
+        const path = join(mkdtempSync(join(tmpdir(), "gt-rpc-")), "app");
+        writeFileSync(path, '#!/bin/sh\nprintf "%s " "$2"\nwc -c\n');
+        chmodSync(path, 0o755);
+        return path;
+    }
+
+    test("goes to the app's stdin, where a start with it on the command line failed with E2BIG", async () => {
+        const items = Array.from({ length: 8178 }, (_, index) => ({ path: `/work/${index}/${"x".repeat(300)}` }));
+        const request = SafeJSON.stringify({ method: "rm.approve", params: { items } });
+        const [stdout] = await spawnRequest(fakeApp(), request, {}).reply();
+
+        expect(stdout.trim().split(/\s+/)).toEqual(["-", String(request.length)]);
+    });
+
+    test("a short one stays on the command line, so the row updates keep stdin", async () => {
+        const request = '{"method":"rpc.hello"}';
+        const [stdout] = await spawnRequest(fakeApp(), request, {}).reply();
+
+        expect(stdout.trim().split(/\s+/)).toEqual([request, "0"]);
+        expect(requestTakesStdin("rpc.hello")).toBe(false);
+    });
+});
 
 describe("appCannotAnswer", () => {
     test("only a missing app, a missing method and a foreign reply mean the app cannot answer", () => {

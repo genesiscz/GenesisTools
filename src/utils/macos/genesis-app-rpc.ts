@@ -55,6 +55,26 @@ export interface GenesisAppHello {
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
+/**
+ * The longest request that goes on the app's command line. macOS starts no process whose arguments and environment
+ * pass 1 MiB (`E2BIG`): one window for 8,178 delete rows was a request of 3.4 MB (2027-01-02). A longer one goes to
+ * the app's stdin (`--rpc -`), which every build reads to its end before it does anything.
+ */
+const MAX_ARGV_REQUEST_BYTES = 128 * 1024;
+
+function requestText(method: string, params?: Record<string, unknown>): string {
+    return SafeJSON.stringify(params ? { method, params: stripUndefined(params) } : { method });
+}
+
+function takesStdin(request: string): boolean {
+    return Buffer.byteLength(request) > MAX_ARGV_REQUEST_BYTES;
+}
+
+/** True when this request fills the app's stdin, so `input` has no way in: put what it would say into the params. */
+export function requestTakesStdin(method: string, params?: Record<string, unknown>): boolean {
+    return takesStdin(requestText(method, params));
+}
+
 /** How long a process that closed its output may take to exit before it counts as a window that stays. */
 const LINGER_EXIT_GRACE_MS = 250;
 
@@ -84,9 +104,24 @@ export interface GenesisAppRpcOptions<T = unknown> {
     isResult?: (value: unknown) => value is T;
     /**
      * Messages for a method that keeps listening after its request (the rm window's `rm.item` row updates): each goes
-     * to the app's stdin as one JSON line, and stdin closes when the input ends or the reply came.
+     * to the app's stdin as one JSON line, and stdin closes when the input ends or the reply came. A request that
+     * takes stdin itself (`requestTakesStdin`) drops them.
      */
     input?: AsyncIterable<Record<string, unknown>>;
+}
+
+/** The process of one request, and where its reply stands. Exported for tests: `genesisAppRpc` starts no app there. */
+export function spawnRequest(launcher: string, request: string, opts: GenesisAppRpcOptions) {
+    const onStdin = takesStdin(request);
+    const proc = Bun.spawn([launcher, "--rpc", onStdin ? "-" : request], {
+        stdout: "pipe",
+        stderr: "pipe",
+        stdin: onStdin ? new Blob([request]) : opts.input ? "pipe" : "ignore",
+    });
+    return {
+        proc,
+        reply: () => Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]),
+    };
 }
 
 /** Writes each message as a JSON line until the input ends or `stopped()` says the reply came, then closes stdin. */
@@ -138,17 +173,15 @@ export async function genesisAppRpc<T>(
 
     // Undefined params would serialize as missing keys anyway, but dropping them keeps the request
     // readable in the day log and in `--rpc` by hand.
-    const request = SafeJSON.stringify(params ? { method, params: stripUndefined(params) } : { method });
+    const request = requestText(method, params);
     const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
-    const proc = Bun.spawn([launcher, "--rpc", request], {
-        stdout: "pipe",
-        stderr: "pipe",
-        stdin: opts.input ? "pipe" : "ignore",
-    });
+    const { proc, reply } = spawnRequest(launcher, request, opts);
     let replied = false;
 
-    if (opts.input && proc.stdin && typeof proc.stdin !== "number") {
+    if (opts.input && takesStdin(request)) {
+        logger.warn({ method }, "GenesisTools.app RPC: the request fills stdin, so the later messages are not sent");
+    } else if (opts.input && proc.stdin && typeof proc.stdin !== "number") {
         void pumpInput(proc.stdin, opts.input, () => replied, method);
     }
 
@@ -159,10 +192,7 @@ export async function genesisAppRpc<T>(
     }, timeoutMs);
 
     try {
-        const [stdout, stderr] = await Promise.all([
-            new Response(proc.stdout).text(),
-            new Response(proc.stderr).text(),
-        ]);
+        const [stdout, stderr] = await reply();
         replied = true;
         const exitCode = await exitedOrLingering(proc);
 
@@ -216,12 +246,13 @@ export function genesisAppRpcSync<T>(
         };
     }
 
-    const request = SafeJSON.stringify(params ? { method, params: stripUndefined(params) } : { method });
+    const request = requestText(method, params);
     const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    const proc = Bun.spawnSync([launcher, "--rpc", request], {
+    const onStdin = takesStdin(request);
+    const proc = Bun.spawnSync([launcher, "--rpc", onStdin ? "-" : request], {
         stdout: "pipe",
         stderr: "pipe",
-        stdin: "ignore",
+        stdin: onStdin ? Buffer.from(request) : "ignore",
         timeout: timeoutMs,
     });
     const stderr = proc.stderr.toString();
