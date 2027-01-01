@@ -1,13 +1,34 @@
+import { endOf, HOW_LONG } from "@genesiscz/utils/ai/consent/types";
 import { logger } from "@genesiscz/utils/logger";
 import { type GenesisAppRpcOutcome, genesisAppRpc } from "@genesiscz/utils/macos/genesis-app-rpc";
 import type { ApprovalDecision, ApprovalMethod, ClientIdentity, GateProvider, TokenKind } from "./types";
+import { GRANT_ALWAYS_UNTIL } from "./types";
 
 const { log } = logger.scoped("ai-gate");
+
+/** A span the window never offered is "allow once". */
+function allowForSpan(span: string, method: ApprovalMethod, now: Date): ApprovalDecision {
+    const howLong = HOW_LONG.find((entry) => entry === span);
+
+    if (howLong === undefined) {
+        log.warn({ rememberSpan: span }, "approval window replied with a length it never offered: allow once");
+    }
+
+    if (howLong === undefined || howLong === "once") {
+        return { decision: "allow", rememberSeconds: 0, method };
+    }
+
+    const end = endOf(howLong, now);
+    const rememberUntil = end === null ? GRANT_ALWAYS_UNTIL : Date.parse(end);
+    const rememberSeconds = Math.ceil((rememberUntil - now.getTime()) / 1000);
+
+    return { decision: "allow", rememberSeconds, rememberUntil, method };
+}
 
 /** A human has to read the window and touch the sensor; three minutes is generous, not lax. */
 export const APPROVAL_TIMEOUT_MS = 180_000;
 
-/** The choices the window offers. "Allow once" is 0; the rest remember for that long. */
+/** For an app older than `rememberSpans`, which offers these. "Allow once" is 0; the rest remember for that long. */
 export const REMEMBER_CHOICES_SECONDS = [0, 8 * 3600, 7 * 24 * 3600] as const;
 
 export interface ApprovalRequest {
@@ -23,6 +44,8 @@ export type Approver = (request: ApprovalRequest) => Promise<ApprovalDecision>;
 export interface GateApproveReply {
     decision: "allow" | "deny";
     rememberSeconds?: number;
+    /** The chosen id of `HOW_LONG`; absent from an app older than `rememberSpans`. */
+    rememberSpan?: string;
     method?: string;
     reason?: string;
 }
@@ -50,6 +73,7 @@ export const appApprover: Approver = async (request) => {
             provider: request.provider,
             account: request.account,
             tokenKind: request.tokenKind,
+            rememberSpans: HOW_LONG,
             rememberChoicesSeconds: REMEMBER_CHOICES_SECONDS,
         },
         { timeoutMs: APPROVAL_TIMEOUT_MS, isResult: isGateApproveReply }
@@ -69,13 +93,20 @@ export const appApprover: Approver = async (request) => {
  * offered (`REMEMBER_CHOICES_SECONDS`) is treated as "allow once", so a malformed reply can never
  * mint a grant longer than Martin chose.
  */
-export function decisionFromReply(outcome: GenesisAppRpcOutcome<GateApproveReply>): ApprovalDecision {
+export function decisionFromReply(
+    outcome: GenesisAppRpcOutcome<GateApproveReply>,
+    now: Date = new Date()
+): ApprovalDecision {
     if (!outcome.ok) {
         return { decision: "deny", reason: `${outcome.error.code}: ${outcome.error.message}` };
     }
 
     if (outcome.result.decision !== "allow") {
         return { decision: "deny", reason: outcome.result.reason ?? "denied in the approval window" };
+    }
+
+    if (outcome.result.rememberSpan !== undefined) {
+        return allowForSpan(outcome.result.rememberSpan, asMethod(outcome.result.method), now);
     }
 
     const asked = outcome.result.rememberSeconds;

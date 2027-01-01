@@ -6,6 +6,7 @@
 import { consentNotice } from "@genesiscz/utils/ai/consent/notice";
 import {
     type ConsentFile,
+    howLongOfYes,
     readConsent,
     setNoticeAfter,
     setPool,
@@ -83,7 +84,7 @@ export function consentList(file: ConsentFile, accounts: readonly ConsentListAcc
                     // A yes whose accounts are all gone holds nothing.
                     state: yes && chosen.length === 0 ? "never" : kind,
                     until: state.kind === "no" ? state.until : (yes?.until ?? null),
-                    howLong: yes?.howLong ?? null,
+                    howLong: yes ? howLongOfYes(yes) : null,
                     accounts: chosen,
                 };
             }),

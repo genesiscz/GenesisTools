@@ -12,17 +12,22 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/storage";
 import { z } from "zod";
-import { type AiUse, HOW_LONG, type HowLong } from "./types";
+import { type AiUse, endOf, HOW_LONG, type HowLong } from "./types";
 
 const VERSION = 1;
-const HOUR_MS = 3_600_000;
-/** A "just this once" that nobody took yet: a late answer to the question holds this long. */
-const ONCE_HOURS = 24;
+
+/**
+ * The lengths a released program knows. It refuses the whole file for any other `howLong`, so a newer length goes
+ * into `span`, and `howLong` holds "today": `until` says the real end either way.
+ */
+const FIRST_HOW_LONG = ["once", "1h", "2h", "4h", "8h", "today", "always"] as const;
 
 const yesSchema = z.looseObject({
     id: z.string(),
     accounts: z.array(z.string()),
-    howLong: z.enum(HOW_LONG),
+    howLong: z.enum(FIRST_HOW_LONG),
+    /** A length outside `FIRST_HOW_LONG`. Read through {@link howLongOfYes}. */
+    span: z.string().optional(),
     givenAt: z.string(),
     until: z.string().nullable(),
     capUsd: z.number().nullable(),
@@ -155,18 +160,16 @@ export function stateOf(file: ConsentFile, tool: string, use: string, now: Date)
     return { kind: "none", over: Boolean(entry?.yes) };
 }
 
-/** When a yes of this length ends; null = never. "today" ends at the next local midnight. */
-export function endOf(howLong: HowLong, now: Date): string | null {
-    if (howLong === "always") {
-        return null;
-    }
+export { endOf };
 
-    if (howLong === "today") {
-        return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString();
-    }
+/** The length the person chose. */
+export function howLongOfYes(yes: Yes): HowLong {
+    return HOW_LONG.find((entry) => entry === yes.span) ?? yes.howLong;
+}
 
-    const hours = howLong === "once" ? ONCE_HOURS : Number.parseInt(howLong, 10);
-    return new Date(now.getTime() + hours * HOUR_MS).toISOString();
+function savedHowLong(howLong: HowLong): Pick<Yes, "howLong" | "span"> {
+    const first = FIRST_HOW_LONG.find((entry) => entry === howLong);
+    return first ? { howLong: first } : { howLong: "today", span: howLong };
 }
 
 /** Every write: read under the lock, change, write whole. An unreadable file throws before anything is written. */
@@ -241,7 +244,7 @@ export async function saveAnswer(
         const yes: Yes = {
             id: `yes_${randomBytes(4).toString("hex")}`,
             accounts: [...accounts],
-            howLong,
+            ...savedHowLong(howLong),
             givenAt: given.toISOString(),
             until: endOf(howLong, given),
             capUsd,
@@ -288,7 +291,11 @@ export async function takeBack(tool: string, use?: string): Promise<TakenBack[]>
                 continue;
             }
 
-            taken.push({ use: name, accounts: entry.yes?.accounts ?? [], howLong: entry.yes?.howLong ?? null });
+            taken.push({
+                use: name,
+                accounts: entry.yes?.accounts ?? [],
+                howLong: entry.yes ? howLongOfYes(entry.yes) : null,
+            });
             entry.yes = null;
             entry.open = null;
             entry.takenBackAt = new Date().toISOString();

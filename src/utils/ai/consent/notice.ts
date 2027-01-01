@@ -11,13 +11,17 @@ const PROVIDER_WORDS: Record<string, string> = {
     "grok-sub": "Grok",
 };
 
-const HOW_LONG_TITLES: Record<HowLong, string> = {
+export const HOW_LONG_TITLES: Record<HowLong, string> = {
     once: "Just this once",
     "1h": "For 1 hour",
     "2h": "For 2 hours",
     "4h": "For 4 hours",
     "8h": "For 8 hours",
     today: "Today until midnight",
+    "1d": "For 1 day",
+    "3d": "For 3 days",
+    "7d": "For 7 days",
+    "30d": "For 30 days",
     always: "Always",
 };
 

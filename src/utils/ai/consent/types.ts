@@ -19,8 +19,28 @@ export interface AiUse {
 
 export type Asker = "person" | "agent" | "background";
 
-export const HOW_LONG = ["once", "1h", "2h", "4h", "8h", "today", "always"] as const;
+/** The app has the same list (`ApprovalSpan.swift`); `spans.test.ts` fails when they differ. */
+export const HOW_LONG = ["once", "1h", "2h", "4h", "8h", "today", "1d", "3d", "7d", "30d", "always"] as const;
 export type HowLong = (typeof HOW_LONG)[number];
+
+const HOUR_MS = 3_600_000;
+/** A "just this once" that nobody took yet: a late answer to the question holds this long. */
+const ONCE_HOURS = 24;
+
+/** When a yes of this length ends; null = never. "today" ends at the next local midnight, a day is 24 hours. */
+export function endOf(howLong: HowLong, now: Date): string | null {
+    if (howLong === "always") {
+        return null;
+    }
+
+    if (howLong === "today") {
+        return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString();
+    }
+
+    const count = howLong === "once" ? ONCE_HOURS : Number.parseInt(howLong, 10);
+    const hours = howLong.endsWith("d") ? count * 24 : count;
+    return new Date(now.getTime() + hours * HOUR_MS).toISOString();
+}
 
 /** null = nobody knows. */
 export interface TokenGuess {

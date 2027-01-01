@@ -90,7 +90,7 @@ export const noticeInputSchema = z.object({
     remember: z
         .array(z.object({ id: z.string().min(1).max(100), title: z.string().min(1).max(200) }))
         .min(2)
-        .max(8)
+        .max(16)
         .optional(),
 });
 export type NoticeInput = z.infer<typeof noticeInputSchema>;

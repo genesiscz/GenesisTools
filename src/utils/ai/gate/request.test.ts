@@ -17,7 +17,7 @@ import { decisionFromReply } from "./approve";
 import type { ProcessLookup } from "./client-identity";
 import { auditPath, listGrants } from "./grants";
 import { type GateDeps, providerTokenKind, providerTokenResolver, requestAccountAccess } from "./request";
-import { type ApprovalDecision, GateDeniedError } from "./types";
+import { type ApprovalDecision, GateDeniedError, GRANT_ALWAYS_UNTIL } from "./types";
 
 function account(id: string, name: string, overrides: Partial<AccountEntry> = {}): AccountEntry {
     return {
@@ -563,6 +563,16 @@ describe("decisionFromReply (the approval window's answer)", () => {
         const allow = (rememberSeconds: number | undefined) =>
             decisionFromReply({ ok: true, result: { decision: "allow", rememberSeconds, method: "touch-id" } });
 
+        const span = (rememberSpan: string) =>
+            decisionFromReply(
+                { ok: true, result: { decision: "allow", rememberSpan, method: "touch-id" } },
+                new Date(2027, 0, 1, 23, 0)
+            );
+        expect(span("30d")).toMatchObject({ rememberSeconds: 30 * 24 * 3600 });
+        expect(span("today")).toMatchObject({ rememberSeconds: 3600, rememberUntil: new Date(2027, 0, 2).getTime() });
+        expect(span("always")).toMatchObject({ rememberUntil: GRANT_ALWAYS_UNTIL });
+        expect(span("once")).toEqual({ decision: "allow", rememberSeconds: 0, method: "touch-id" });
+        expect(span("90d")).toEqual({ decision: "allow", rememberSeconds: 0, method: "touch-id" });
         expect(allow(8 * 3600)).toEqual({ decision: "allow", rememberSeconds: 8 * 3600, method: "touch-id" });
         expect(allow(undefined)).toMatchObject({ rememberSeconds: 0 });
         expect(allow(10 ** 12)).toMatchObject({ rememberSeconds: 0 });

@@ -87,7 +87,8 @@ export interface GateRequest {
 export type ApprovalMethod = "touch-id" | "password" | "none";
 
 export type ApprovalDecision =
-    | { decision: "allow"; rememberSeconds: number; method: ApprovalMethod }
+    /** `rememberUntil`: the end of a length that is no fixed number of seconds (until midnight, always). */
+    | { decision: "allow"; rememberSeconds: number; rememberUntil?: number; method: ApprovalMethod }
     | { decision: "deny"; reason: string };
 
 /** A remembered approval. Matched on client key, provider, account id and the token kind approved. */
@@ -121,6 +122,8 @@ export interface VaultSessionGrant {
     method: string;
 }
 
+/** The `until` of an "always" grant: a number, so a program that knows only an end time still reads the file. */
+export const GRANT_ALWAYS_UNTIL = Date.UTC(9999, 0, 1);
 export interface GateGrant {
     key: string;
     clientName: string;

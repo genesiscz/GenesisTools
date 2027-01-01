@@ -12,6 +12,7 @@ import {
     ConsentUnreadable,
     consentPath,
     endOf,
+    howLongOfYes,
     readConsent,
     saveAnswer,
     saveOpen,
@@ -52,6 +53,10 @@ describe("how long a yes holds", () => {
                 "4h": new Date(2026, 11, 30, 3, 59).toISOString(),
                 "8h": new Date(2026, 11, 30, 7, 59).toISOString(),
                 today: new Date(2026, 11, 30).toISOString(),
+                "1d": new Date(2026, 11, 30, 23, 59).toISOString(),
+                "3d": new Date(2027, 0, 1, 23, 59).toISOString(),
+                "7d": new Date(2027, 0, 5, 23, 59).toISOString(),
+                "30d": new Date(2027, 0, 28, 23, 59).toISOString(),
                 always: null,
             });
         });
@@ -101,6 +106,40 @@ describe("the saved answers", () => {
         await setPool("clips", ["acc_personal", "acc_work"]);
         expect(state()).toMatchObject({ kind: "yes", yes: { accounts: ["acc_personal", "acc_work"] } });
         expect(readConsent().tools.clips.pool).toEqual(["acc_personal", "acc_work"]);
+    });
+
+    test("a length in days is saved so that an older program still reads the file", async () => {
+        await yes("30d");
+        const saved = Object.values(readConsent().tools.clips.uses)[0].yes;
+        expect(saved).toMatchObject({ howLong: "today", span: "30d" });
+        expect(saved && howLongOfYes(saved)).toBe("30d");
+        expect(Date.parse(saved?.until ?? "") - Date.parse(saved?.givenAt ?? "")).toBe(30 * 24 * 3_600_000);
+    });
+
+    test("a yes saved before the lengths in days is still read", () => {
+        mkdirSync(dirname(consentPath()), { recursive: true });
+        const old = {
+            id: "yes_0000aaaa",
+            accounts: ["acc_work"],
+            howLong: "today",
+            givenAt: "2027-01-01T10:00:00.000Z",
+            until: "2027-01-01T23:00:00.000Z",
+            capUsd: null,
+            via: "dialog",
+            takenBy: null,
+        };
+        const uses = { script: { title: "Write and check a script", yes: old, no: null, open: null } };
+        writeFileSync(
+            consentPath(),
+            SafeJSON.stringify({
+                version: 1,
+                notice: { after: "each-run" },
+                tools: { clips: { title: "Clips", pool: ["acc_work"], uses } },
+            })
+        );
+
+        const saved = readConsent().tools.clips.uses.script.yes;
+        expect(saved && howLongOfYes(saved)).toBe("today");
     });
 
     test("unknown keys stay after a write", async () => {
@@ -193,6 +232,10 @@ describe("the dialog", () => {
             "For 4 hours",
             "For 8 hours",
             "Today until midnight",
+            "For 1 day",
+            "For 3 days",
+            "For 7 days",
+            "For 30 days",
             "Always",
         ]);
     });
