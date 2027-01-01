@@ -1,3 +1,4 @@
+import { isStarterText } from "@genesiscz/utils/recording-editor/check";
 import type { Box } from "../../facts";
 import { overlap } from "../../place-text";
 import { LAST_ZONE, LOW_ZONE } from "../../safe-zone";
@@ -206,6 +207,18 @@ export function textReadable(evidence: Evidence): Finding[] {
             line.text.toLowerCase().includes(note.text.toLowerCase().trim())
         );
         return [
+            ...(isStarterText(note.text)
+                ? [
+                      {
+                          rule: "text-starter",
+                          playsSec: middle,
+                          sees: `"${short(note.text)}" is what a new text starts with, and nobody wrote another one`,
+                          weight: "fix" as const,
+                          marks: [box],
+                          advice: "Write the words, or take the text out",
+                      },
+                  ]
+                : []),
             ...(px < PHONE_PX.good
                 ? [
                       {

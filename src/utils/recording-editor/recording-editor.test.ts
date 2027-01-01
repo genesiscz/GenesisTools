@@ -1165,6 +1165,17 @@ describe("edit project (edit.json)", () => {
         const overlaps = (project: ReturnType<typeof wholeProject>) =>
             checkProject(project, facts).filter((issue) => issue.kind === "text-overlap");
 
+        test("a new text that nobody wrote into is named, and one with words of its own is not", () => {
+            const add = (text: string) =>
+                applyOp(overlapping(), { op: "text", from: 5, to: 8, text, size: 0.05, x: 0.5, y: 0.8 });
+            const starters = (text: string) =>
+                checkProject(add(text), facts).filter((issue) => issue.kind === "text-starter");
+            expect(starters("Name\nWho it is")).toMatchObject([
+                { message: expect.stringContaining("Name / Who it is") },
+            ]);
+            expect(starters("Alice\nWho it is")).toEqual([]);
+        });
+
         test("a text that wraps only on the Chat preset's 720 px canvas overlaps the text under it there", () => {
             const project = overlapping();
             expect(overlaps(project)).toEqual([]);
@@ -2488,7 +2499,7 @@ describe("edit project (edit.json)", () => {
     });
 
     test("check names a marker a cut hides (with a move to the nearest kept moment) and a text a cut shortens", () => {
-        let project = applyOp(wholeProject(source), { op: "text", from: 1, to: 4, text: "Title" });
+        let project = applyOp(wholeProject(source), { op: "text", from: 1, to: 4, text: "Chapter one" });
         project = applyOp(project, { op: "marker", at: 6.2, label: "Step two" });
         project = applyOp(project, { op: "cut", from: 2, to: 6.5 });
         const marker = project.markers?.[0]?.id ?? "";
@@ -2522,7 +2533,7 @@ describe("edit project (edit.json)", () => {
                 severity: "check",
                 kind: "cut-shortens-text",
                 item: `text ${text}`,
-                message: 'The text "Title" (1 to 4 s) loses 2 s of its 3 s to a cut and plays for 1 s',
+                message: 'The text "Chapter one" (1 to 4 s) loses 2 s of its 3 s to a cut and plays for 1 s',
                 at: 1,
                 target: { list: "texts", id: text },
                 fix: `movie.retime({ id: "${text}", to: 7 })`,

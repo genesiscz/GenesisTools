@@ -37,6 +37,10 @@ import { musicDucking } from "./voiceovers";
  */
 export type EditIssueSeverity = "fix" | "check" | "note";
 
+/** What the editor writes into a new text until somebody types (addText(in:) in EditorModel+ElementLook.swift). */
+const STARTER_TEXTS: readonly string[] = ["Name\nWho it is", "Title"];
+export const isStarterText = (text: string): boolean => STARTER_TEXTS.includes(text.trim());
+
 export interface EditIssue {
     severity: EditIssueSeverity;
     // R6 9 grouped issues
@@ -240,6 +244,17 @@ export function checkProject(project: EditProject, facts: EditFacts): EditIssue[
                 action: { label: "Move After", ops: [{ op: "retime", id: over.id, at: after }] },
             });
         }
+    }
+
+    for (const note of texts.filter(({ text }) => isStarterText(text))) {
+        issues.push({
+            severity: "check",
+            kind: "text-starter",
+            item: `text ${note.id}`,
+            message: `A text still says "${note.text.replace(/\s*\n\s*/gu, " / ")}", the words that a new one starts with (${span(note.startUs, note.endUs)})`,
+            at: seconds(note.startUs),
+            target: { list: "texts", id: note.id },
+        });
     }
 
     const lift = captionLiftIssue(project, canvas, facts);
