@@ -170,6 +170,33 @@ describe("a named chat", () => {
         expect([...tally.unnamed].filter((name) => name.startsWith("Petr"))).toHaveLength(2);
     });
 
+    test("takes the title of the model in its own words, and not one that repeats the message", async () => {
+        const titled =
+            (titles: string[]): JudgeLines =>
+            async (lines) => ({
+                ok: true,
+                verdicts: lines.map((_, index) => ({
+                    mine: true,
+                    title: titles[index] ?? null,
+                    due: null,
+                    urgent: false,
+                    reply: false,
+                })),
+            });
+        const titlesOf = async (...titles: string[]) =>
+            (await page(config(["Eva Invented"]), { model: titled(titles) })).entries.map(({ title }) => title);
+
+        expect(await titlesOf("Take Eva what opens the door", "Do what you promised Eva")).toEqual([
+            "Take Eva what opens the door",
+            "Do what you promised Eva",
+        ]);
+        // The second one repeats the line before it.
+        expect(await titlesOf("Bring the keys, please", "Now bring the keys please to Eva")).toEqual([
+            "Message in Eva Invented",
+            "Message in Eva Invented",
+        ]);
+    });
+
     test("two chats with one name are two names, so a yes for one never opens the other", async () => {
         const first = await page(config([]));
         const names = [...first.tally.unnamed].filter((name) => name.startsWith("Petr ("));

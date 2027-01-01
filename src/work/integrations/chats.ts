@@ -13,6 +13,9 @@ const BESIDE = 3;
 export const CHAT_TASK = `Each row is a chat message, and "place" is its chat.
 mine is true when somebody asks the owner to do a thing, or the owner promises to do a thing, and it is still to do.
 mine is false for thanks, news, small talk, a wish, a question that needs only an answer in the chat, a thing that only made sense at that moment ("call me now"), a task of another person, a request to a group that does not name the owner, and a thing that a later message shows as done or as not needed. When in doubt, mine is false.`;
+/** A title that repeats the message is not taken (`repeatsWords`), so the model is told. */
+export const PRIVATE_CHAT_TASK = `${CHAT_TASK}
+The messages are private: write the title in words of your own, and repeat no part of a message in it.`;
 
 export interface ChatPlace {
     id: string;
@@ -111,7 +114,7 @@ export function chatFindings<C extends ChatPlace>(
     rules: {
         /** In a group, only the lines that mention the owner go to the model. */
         toMeOnly?: boolean;
-        /** False for a personal chat: no words of it stand in an item. */
+        /** False for a personal chat: no quote of it stands in an item. */
         quotes: boolean;
         link(line: ChatLine<C>): string | null;
         /** The source's own id of the message. Default: chat and message. */
@@ -136,7 +139,7 @@ export function chatFindings<C extends ChatPlace>(
             kind: "maybe",
             id,
             text: text === null ? "" : spoken(raw, me),
-            ...(rules.quotes ? {} : { title: `Message in ${chat.name}` }),
+            ...(rules.quotes ? {} : { title: `Message in ${chat.name}`, unquoted: true }),
             ...(before !== undefined ? { before } : {}),
             ...(after !== undefined ? { after } : {}),
             said: {

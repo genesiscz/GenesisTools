@@ -3,7 +3,7 @@ status: Accepted
 date: 2027-01-01 06:47
 ---
 
-# Personal chats are read as Teams is, with no word of a message in an item
+# Personal chats are read as Teams is, with no quote of a message in an item
 
 The owner wants iMessage and personal Telegram to file his promises and the things that people ask of him. A chat has no
 field for a task, so the work is the one of Teams (ADR 0176). The words are private, so the rules of a personal source
@@ -15,7 +15,10 @@ field for a task, so the work is the one of Teams (ADR 0176). The words are priv
    question, the page of one read. A chat integration brings a reader of its own copy and one row in the table.
 2. **Only named chats are opened, and only while a model reads.** A look counts the lines and selects no text. With no
    model the saved position stays, so the lines wait.
-3. **An item holds no word of a message.** Its title is the one of the model, or the name of the chat.
+3. **An item holds no quote of a message.** The model writes the title in words of its own, so the item says what the
+   task is. A title that repeats four words of the message in a row, or a shorter one that stands in it as a whole, is
+   not taken, and the name of the chat stands instead. The title still says what somebody wrote in private: it is in the
+   store, in the context of agents and in every list, and the owner knows that before he names a chat.
 4. **The position is a row and what stood there.** A row id alone is no position after another database came back: the
    reader then starts at the first day, and the origin key stops a second item.
 5. **Telegram goes to the network only for a run in which a model reads**, and syncs only the named chats. Its local

@@ -1,6 +1,6 @@
 /**
  * iMessage and SMS: what somebody asks the owner in a chat that he named, and what he promises there. Personal: only the
- * named chats are opened, only while a model reads, and no words of a message stand in an item. Nothing is written to
+ * named chats are opened, only while a model reads, and no quote of a message stands in an item. Nothing is written to
  * Messages, and there is no link to a chat, because an item takes a web address only.
  */
 import { macosPermissionsCommand } from "@genesiscz/utils/genesis-tools/tools/system";
@@ -9,7 +9,7 @@ import { refuseHostEffectInTest } from "@genesiscz/utils/test-process";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
-import { CHAT_TASK, type ChatReader, chatFindings, chatPage } from "../chats";
+import { type ChatReader, chatFindings, chatPage, PRIVATE_CHAT_TASK } from "../chats";
 
 /** The Messages database loads on the first read only: every `tools work` command imports this file. */
 const openHere = async () => {
@@ -29,7 +29,11 @@ export function imessageIntegration(open: () => Promise<ChatReader> = openHere):
             scopes: "named",
             // The row, and the message that stood there: a Mac that got another database back gives rows to others.
             cursor: z.strictObject({ row: z.number().int().nonnegative(), mark: z.string().optional() }),
-            ai: { by: "account", does: "finds your tasks in the chats that you named", task: CHAT_TASK },
+            ai: {
+                by: "account",
+                does: "reads the chats that you named, writes a title for each task in words of its own",
+                task: PRIVATE_CHAT_TASK,
+            },
             async read({ cursor, from, named, limit, model }) {
                 let messages: ChatReader;
 

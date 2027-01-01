@@ -98,6 +98,21 @@ export function removeDiacritics(str: string): string {
 }
 
 /**
+ * True when a text says a part of another one again: `run` of its words in a row, or all of them when it has fewer.
+ * Case, diacritical marks and punctuation do not count.
+ */
+export function repeatsWords(text: string, source: string, run = 4): boolean {
+    const wordsOf = (of: string) => removeDiacritics(of.toLowerCase()).match(/[\p{L}\p{N}]+/gu) ?? [];
+    const words = wordsOf(text);
+    const heard = ` ${wordsOf(source).join(" ")} `;
+    const size = Math.min(run, words.length);
+    return (
+        size > 0 &&
+        words.some((_, at) => at + size <= words.length && heard.includes(` ${words.slice(at, at + size).join(" ")} `))
+    );
+}
+
+/**
  * `text.slice(0, end)` that never ends on the first half of a surrogate pair. A cut emoji leaves a lone
  * high surrogate, which `JSON.stringify` writes as `\\ud83e`: JavaScript reads that back, but Foundation's
  * `JSONSerialization` rejects the whole document, so one clipped emoji made the hub's Session Details

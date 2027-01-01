@@ -5,6 +5,7 @@
  * their prefix.
  */
 import { workIntakeRunCommand, workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
+import { repeatsWords } from "@genesiscz/utils/string";
 import { z } from "zod";
 import { ORIGIN_QUOTE_MAX, originSchema } from "../model/origin";
 import type { IntakeEntry } from "../store/decide";
@@ -292,8 +293,13 @@ interface Found<F> {
 type Filed<W extends string> = Sure<W> & { urgent?: boolean };
 
 /** An answer ends an item only when an answer is all that it needs; to "I will pay it" the bill is still open. */
-function byVerdict<W extends string>(maybe: Maybe<W>, { title, due, urgent, reply }: JudgeVerdict): Filed<W> {
+function byVerdict<W extends string>(
+    maybe: Maybe<W>,
+    { title: given, due, urgent, reply }: JudgeVerdict,
+    unquoted: readonly string[]
+): Filed<W> {
     const { id, formerly, said, watch } = maybe;
+    const title = given !== null && unquoted.some((words) => repeatsWords(given, words)) ? null : given;
     return {
         kind: "item",
         id,
@@ -355,6 +361,10 @@ async function judged<W extends string>(
         signal
     );
     const givenUp = !answer.ok && answer.stop === "unreadable" && giveUp;
+    // The title of one line can repeat another one that the model saw with it.
+    const unquoted = lines.flatMap(({ finding }) =>
+        finding.kind === "maybe" && finding.unquoted ? [finding.text, finding.before ?? "", finding.after ?? ""] : []
+    );
     let at: number | null = null;
 
     for (const [nth, { finding, ...one }] of lines.entries()) {
@@ -366,7 +376,7 @@ async function judged<W extends string>(
         } else if (!answer.ok && !givenUp) {
             at = Math.min(at ?? one.index, one.index);
         } else if (verdict?.mine) {
-            items.push({ ...one, finding: byVerdict(finding, verdict) });
+            items.push({ ...one, finding: byVerdict(finding, verdict, unquoted) });
         } else {
             count(tally, verdict === undefined || verdict === null ? "not-judged" : "no-task", finding.id);
         }

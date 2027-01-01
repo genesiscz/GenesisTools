@@ -133,6 +133,8 @@ export interface Maybe<W extends string> extends Fact {
     after?: string;
     /** The title when the reader writes none (Jev). Absent: the words themselves. */
     title?: string;
+    /** No quote of it may stand in the item, so `title` also stands for a title of the reader that repeats its words. */
+    unquoted?: true;
     /** Armed when the model says that it is a task. An answer that is all it needs ends it; else the event only tells. */
     watch?: Watch<W>;
     /** Why it is left out while no model reads. */
