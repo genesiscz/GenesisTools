@@ -68,6 +68,8 @@ final class CompilationModel {
     /// The builds that this window started or that the service named, by their id.
     private(set) var jobs: [String: ClipsJob] = [:]
     @ObservationIgnored private var orders: [String: Order] = [:]
+    /// The video whose editor a job was ordered for, by the job. Another video can be open when it ends.
+    @ObservationIgnored private var editorVideos: [String: String] = [:]
     private(set) var isAsking = false
     /// The finished file of the open video, while the window knows it.
     private(set) var finished: String?
@@ -291,6 +293,7 @@ final class CompilationModel {
         (chosen, question, finished, onStage, post) = (nil, nil, nil, nil, nil)
         jobs = [:]
         orders = [:]
+        editorVideos = [:]
         strip.forget()
         cardPictures.forget()
         player.clear()
@@ -478,7 +481,10 @@ extension CompilationModel {
                 defer { span.end() }
                 let answer = order != .finished ? try await backend.call(ClipsAPI.CompilationBuild.self, .init(id: id, quality: "draft", confirmed: confirmed ? true : nil, seen: seen, front: front))
                     : try await backend.call(ClipsAPI.CompilationExport.self, .init(id: id, confirmed: confirmed ? true : nil, seen: seen, front: front))
-                if let job = answer.jobId { orders[job] = order } else {
+                if let job = answer.jobId {
+                    orders[job] = order
+                    if order == .editor { editorVideos[job] = id }
+                } else {
                     question = Question(order: order, words: answer.question ?? "Something that you changed in the editor would go.", lost: answer.lost ?? [], touched: answer.touched ?? [])
                 }
             } catch { tell(.init(ClipsService.failure(error, of: method))) }
@@ -497,7 +503,7 @@ extension CompilationModel {
             tell(.init(text: "The video is finished.", link: .reveal(path), stays: true))
         }
         onStage = nil
-        let opens = orders[job.id] == .editor && job.state == .done ? openId : nil
+        let opens = job.state == .done ? editorVideos[job.id] : nil
         Task {
             await read()
             if let opens, opens == openId, let movie = card(open?.clipId)?.movie { openEditor(movie) }

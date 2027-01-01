@@ -78,6 +78,8 @@ final class ClipsWindowModel {
     @ObservationIgnored private var shapeOfSteps: [String: String] = [:]
     /// The tool whose page is open; nil shows the list of all tools. "The clip" is the page of a clip with nothing chosen.
     var tool: EditorToolID? = .clip { didSet { if tool != oldValue { toolChanged() } } }
+    /// The tool changes only to show the question over the source.
+    @ObservationIgnored var isAskingOnStream = false
     /// Every element of the edit, whoever made it.
     var items: [ClipsItem] = []
     /// The chosen thing when it is no effect: an element, a frame on the stream, a scene.

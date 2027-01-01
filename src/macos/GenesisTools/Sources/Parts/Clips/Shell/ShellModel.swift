@@ -522,8 +522,9 @@ final class ShellModel {
     }
 
     func put(effect: String, into clip: String) {
-        HubMainBusy.measure("clips.clip.putEffect")
         // It goes in where the picture shows it. Somebody who played the clip stands at a second of his own.
+        guard player.second > 0 || !looks.seen.isWaiting else { return }
+        HubMainBusy.measure("clips.clip.putEffect")
         let second = player.second > 0 ? player.second : looks.seen.second ?? 0
         Task {
             do {

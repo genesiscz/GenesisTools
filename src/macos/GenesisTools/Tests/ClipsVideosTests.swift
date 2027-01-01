@@ -480,6 +480,25 @@ final class ClipsVideosTests: ClipsWindowCase {
         try await until("the editor") { editor == ["/invented/video/draft.mp4"] }
     }
 
+    func testADrawingThatEndsAfterAnotherVideoWasOpenedDoesNotOpenItsEditor() async throws {
+        let (model, backend) = try await openVideo {
+            $0.video["state"] = "stale"
+            $0.answers["compilation.build"] = ["status": "started", "jobId": "job-3"]
+        }
+        var editor: [String] = []
+        model.editMovie = { editor.append($0) }
+        model.cards = { [ClipCard(draftless: "compilation-best-of-the-week")] }
+        model.movieOf = { _ in "/invented/video/draft.mp4" }
+        model.editWhole()
+        // Before the answer to the build is there.
+        model.open("another-week")
+        try await until("the draft") { backend.named("compilation.build").count == 1 && !model.isAsking }
+        model.hear(try job("job-3", "compilation.build", "running"))
+        model.hear(try job("job-3", "compilation.build", "done"))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(editor, [])
+    }
+
     func testTheWholeVideoIsChangedInTheRecordingEditorAndNeverInTheEditorOfAClip() async throws {
         let (model, _) = try await openVideo { $0.video["state"] = "ready" }
         var editor: [String] = [], clipEditor: [String] = []
