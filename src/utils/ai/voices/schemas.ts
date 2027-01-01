@@ -147,8 +147,57 @@ export const learningNowSchema = z.object({
 });
 export type LearningNow = z.infer<typeof learningNowSchema>;
 
+export const recordingRowSchema = z.object({
+    id: z.string(),
+    person: z.string(),
+    owner: z.boolean(),
+    /** In words: "Czech". */
+    language: z.string(),
+    languageCode: z.enum(OWN_VOICE_LANGUAGES),
+    recordedAt: z.string(),
+    savedAt: z.string(),
+    seconds: z.number(),
+    /** In words: "Microphone", "Your meetings". */
+    from: z.string(),
+    /** It holds lines of work meetings, so no service can learn from it. */
+    staysOnThisMac: z.boolean(),
+    /** What is said in it. Empty: nobody knows. */
+    text: z.string(),
+    path: z.string(),
+    /** The learned voices that were learned from it, by their names. */
+    voices: z.array(z.string()),
+});
+export type RecordingRow = z.infer<typeof recordingRowSchema>;
+
+export const meetingPeopleSchema = z.object({
+    people: z.array(
+        z.object({
+            name: z.string(),
+            samples: z.number(),
+            seconds: z.number(),
+            owner: z.boolean(),
+            /** Why this voice cannot be taken. Null: it is yours. */
+            closed: z.string().nullable(),
+        })
+    ),
+    /** One sentence when meetings cannot be read. */
+    problem: z.string().nullable(),
+});
+export type MeetingPeople = z.infer<typeof meetingPeopleSchema>;
+
+export const collectFromMeetingsArgs = z.object({
+    language: z.enum(OWN_VOICE_LANGUAGES),
+    /** What the recording is called. Your name in meetings, when empty. */
+    person: z.string().trim().max(60).optional(),
+});
+export const collectedSchema = z.object({ id: z.string(), pieces: z.number(), seconds: z.number() });
+
 export const voicesStateSchema = z.object({
     voices: z.array(learnedVoiceRowSchema),
+    /** The library of spoken recordings, the newest first. */
+    recordings: z.array(recordingRowSchema),
+    /** The people of meetings. Null: nobody asked for them, because reading them takes time. */
+    meetings: meetingPeopleSchema.nullable(),
     ways: ownVoiceStateSchema.shape.ways,
     models: z.array(voiceModelSchema),
     services: z.array(voiceServiceSchema),
@@ -186,6 +235,12 @@ export const learnVoiceArgs = z.object({
         )
         .min(1),
     consent: z.enum(CONSENT_KINDS),
+    /** The library id, when the recording is one of the library. */
+    from: z.string().optional(),
+    /** Where a new recording came from. A file, when nobody says. */
+    source: z.enum(["microphone", "file"]).optional(),
+    /** He read the sentences that the window shows, so they are the text of the recording. */
+    readAloud: z.boolean().optional(),
 });
 export type LearnVoiceArgs = z.infer<typeof learnVoiceArgs>;
 

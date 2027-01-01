@@ -4,6 +4,8 @@
  * profile of `tools say`; only a person learns a voice or ends one.
  */
 import {
+    collectedSchema,
+    collectFromMeetingsArgs,
     cueShownSchema,
     learnedWaysSchema,
     learningNowSchema,
@@ -24,6 +26,7 @@ const okSchema = z.object({ ok: z.boolean() });
 const PERSON_ONLY = "Only a person does this, in the Voices window or in a terminal of their own.";
 /** A slow line needs hours for the 5.6 GB of the exact way. */
 const LEARN_TIMEOUT_MS = 6 * 3_600_000;
+const COLLECT_TIMEOUT_MS = 15 * 60_000;
 
 /** What works with a voice loads the drivers, and the list of the areas is read at the start of every tool. */
 const desk = () => import("@genesiscz/utils/ai/voices/desk");
@@ -39,12 +42,44 @@ export const voices = defineArea({
     actions: {
         state: defineAction({
             summary: "The learned voices, the ways to learn one, and who speaks for each profile of spoken messages",
-            args: z.object({}),
+            /** `meetings`: also the people of meetings, which takes time to read. */
+            args: z.object({ meetings: z.boolean().optional() }),
             result: voicesStateSchema,
-            native: async () => (await desk()).voicesState(),
+            native: async ({ args }) => (await desk()).voicesState(undefined, args),
+        }),
+        collectFromMeetings: defineAction({
+            summary: "Take your own voice out of the voice samples of meetings into the library (a person only)",
+            args: collectFromMeetingsArgs,
+            result: collectedSchema,
+            timeoutMs: COLLECT_TIMEOUT_MS,
+            native: async (ctx) => {
+                if (isAgent(ctx)) {
+                    return ctx.pass(PERSON_ONLY);
+                }
+
+                const { collectFromMeetingsAtDesk } = await desk();
+                const collected = await collectFromMeetingsAtDesk(ctx.args);
+                ctx.emit("changed", {});
+                return collected;
+            },
+        }),
+        removeRecording: defineAction({
+            summary: "Take a recording out of the library, into the trash (a person only)",
+            args: z.object({ id }),
+            result: okSchema,
+            native: async (ctx) => {
+                if (isAgent(ctx)) {
+                    return ctx.pass(PERSON_ONLY);
+                }
+
+                const { removeRecording } = await import("@genesiscz/utils/ai/voices/recordings");
+                removeRecording(ctx.args.id);
+                ctx.emit("changed", {});
+                return { ok: true };
+            },
         }),
         learn: defineAction({
-            summary: "Learn a voice from a recording, which is not kept (a person only)",
+            summary: "Learn a voice from a recording, which is kept in the library (a person only)",
             args: learnVoiceArgs,
             result: learnedWaysSchema,
             timeoutMs: LEARN_TIMEOUT_MS,

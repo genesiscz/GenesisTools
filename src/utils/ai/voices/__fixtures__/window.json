@@ -43,13 +43,52 @@
             "problem": null
         }
     ],
+    "recordings": [
+        {
+            "id": "alice-reed-0a1b2c",
+            "person": "Alice",
+            "owner": true,
+            "language": "Czech",
+            "languageCode": "cs",
+            "recordedAt": "2026-12-30T16:18:00.000Z",
+            "savedAt": "2026-12-30T16:19:00.000Z",
+            "seconds": 27.5,
+            "from": "Microphone",
+            "staysOnThisMac": false,
+            "text": "Dobrý den, tohle je moje zkušební nahrávka.",
+            "path": "/tmp/voices-fixture/alice-reed-0a1b2c/sound.wav",
+            "voices": ["Alice (exact)", "Alice (quick)"]
+        },
+        {
+            "id": "alice-meetings-3d4e5f",
+            "person": "Alice",
+            "owner": true,
+            "language": "English",
+            "languageCode": "en",
+            "recordedAt": "2026-11-02T09:00:00.000Z",
+            "savedAt": "2026-12-29T08:00:00.000Z",
+            "seconds": 164,
+            "from": "Your meetings",
+            "staysOnThisMac": true,
+            "text": "Seven yellow kites fly over the harbour.",
+            "path": "/tmp/voices-fixture/alice-meetings-3d4e5f/sound.wav",
+            "voices": []
+        }
+    ],
+    "meetings": {
+        "people": [
+            { "name": "Alice Reed", "samples": 41, "seconds": 212, "owner": true, "closed": null },
+            { "name": "Bob Stone", "samples": 12, "seconds": 64, "owner": false, "closed": "Nobody asked this person." }
+        ],
+        "problem": null
+    },
     "ways": [
         {
             "id": "fingerprint",
             "title": "Quick: the sound of the voice",
             "learner": "ZONOS3-Mini",
             "note": null,
-            "hint": "20 to 30 seconds in a quiet room, without music. The recording is not kept.",
+            "hint": "20 to 30 seconds in a quiet room, without music. The recording is kept in your library of recordings, where you can remove it.",
             "sendsTo": null,
             "missing": null,
             "why": null
@@ -59,7 +98,7 @@
             "title": "Exact: the voice as it speaks in the recording",
             "learner": "ZONOS3-Mini",
             "note": "The files can go again afterwards.",
-            "hint": "20 to 30 seconds in a quiet room, without music. The recording is not kept.",
+            "hint": "20 to 30 seconds in a quiet room, without music. The recording is kept in your library of recordings, where you can remove it.",
             "sendsTo": null,
             "missing": {
                 "bytes": 5580000000,
@@ -72,7 +111,7 @@
             "title": "ElevenLabs: learned at the service",
             "learner": "ElevenLabs",
             "note": "Takes one of the voices of your plan there.",
-            "hint": "1 to 2 minutes in a quiet room, without music. The recording is sent to elevenlabs.io.",
+            "hint": "1 to 2 minutes in a quiet room, without music. The recording is sent to elevenlabs.io. It is also kept in your library of recordings.",
             "sendsTo": "elevenlabs.io",
             "missing": null,
             "why": null

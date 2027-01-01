@@ -5,6 +5,7 @@ import { rememberVoice } from "@genesiscz/utils/ai/media/voice-prints";
 import { speechEngineFor } from "@genesiscz/utils/ai/providers/speech-engines";
 import { logger } from "@genesiscz/utils/logger";
 import { personConsent } from "./consent";
+import { meetingPeople, meetingSampleReader, ownerPieces, recordingFromPieces } from "./from-meetings";
 import { voiceLearner } from "./learners";
 import { loadModelPart, type ModelPart, partTitle, removeModelPart, voiceModels } from "./models";
 import {
@@ -20,14 +21,24 @@ import {
 } from "./own-voice";
 import { AT_MOST_SEC, LANGUAGE_NAMES, LONG_ENOUGH_SEC, READ_THIS, SAMPLES } from "./reading";
 import { SPEECH_AT_LEAST_SEC } from "./recording";
+import {
+    getRecording,
+    listRecordings,
+    type RecordingSource,
+    type RecordingText,
+    recordingSound,
+    voicesOfRecording,
+} from "./recordings";
 import { endVoice, sayProfiles } from "./say-voice";
 import {
     type LearnedVoiceRow,
     type LearningNow,
     type LearnVoiceArgs,
     type LoadingNow,
+    type MeetingPeople,
     OWN_VOICE_LANGUAGES,
     type OwnVoiceLanguage,
+    type RecordingRow,
     type VoicesState,
 } from "./schemas";
 import { voiceServices } from "./services";
@@ -52,7 +63,7 @@ function assertNothingRuns(): void {
 }
 
 /** A voice is learned in one of these. Another word in its file, which somebody wrote by hand, is read as English. */
-const languageOf = ({ language }: LearnedVoice): OwnVoiceLanguage =>
+const languageOf = ({ language }: { language: string }): OwnVoiceLanguage =>
     OWN_VOICE_LANGUAGES.find((code) => code === language) ?? "en";
 
 function rowOf(voice: LearnedVoice, blocked: ReadonlySet<string>): LearnedVoiceRow {
@@ -75,7 +86,50 @@ function rowOf(voice: LearnedVoice, blocked: ReadonlySet<string>): LearnedVoiceR
     };
 }
 
-export async function voicesState(learnerOf: LearnerOf = voiceLearner): Promise<VoicesState> {
+const FROM_WORDS: Record<RecordingSource["kind"], string> = {
+    microphone: "Microphone",
+    file: "A file",
+    meetings: "Your meetings",
+};
+
+function recordingRows(): RecordingRow[] {
+    const voices = listLearnedVoices();
+    return listRecordings()
+        .reverse()
+        .map((record) => {
+            const { id, person, owner, recordedAt, savedAt, seconds, source, text } = record;
+            const languageCode = languageOf(record);
+            return {
+                id,
+                person,
+                owner,
+                language: LANGUAGE_NAMES[languageCode],
+                languageCode,
+                recordedAt,
+                savedAt,
+                seconds,
+                from: source.kind === "file" ? `File ${source.fileName}` : FROM_WORDS[source.kind],
+                staysOnThisMac: source.kind === "meetings",
+                text: text.full,
+                path: recordingSound(record),
+                voices: voicesOfRecording(record, voices).map(({ name }) => name),
+            };
+        });
+}
+
+function meetingsState(): MeetingPeople {
+    try {
+        return { people: meetingPeople(), problem: null };
+    } catch (error) {
+        logger.warn({ error }, "[voices] the voice samples of meetings cannot be read");
+        return { people: [], problem: "The voice samples of meetings cannot be read." };
+    }
+}
+
+export async function voicesState(
+    learnerOf: LearnerOf = voiceLearner,
+    { meetings = false }: { meetings?: boolean } = {}
+): Promise<VoicesState> {
     const [blocked, { ways }, models, services, profiles] = await Promise.all([
         blockedLearners(),
         ownVoiceState(learnerOf),
@@ -88,6 +142,8 @@ export async function voicesState(learnerOf: LearnerOf = voiceLearner): Promise<
         voices: listLearnedVoices()
             .reverse()
             .map((voice) => rowOf(voice, blocked)),
+        recordings: recordingRows(),
+        meetings: meetings ? meetingsState() : null,
         ways,
         models,
         services,
@@ -109,7 +165,7 @@ export async function voicesState(learnerOf: LearnerOf = voiceLearner): Promise<
  * refused is refused before the first byte is loaded.
  */
 export async function learnAtDesk({
-    args: { recording, name, language, ways, consent: kind },
+    args: { recording: given, name, language, ways, consent: kind, from, source: came, readAloud },
     signal,
     told = () => {},
     learnerOf = voiceLearner,
@@ -120,6 +176,10 @@ export async function learnAtDesk({
     learnerOf?: LearnerOf;
 }): Promise<LearnedWays> {
     assertNothingRuns();
+    const recording = from ? recordingSound(getRecording(from)) : given;
+    const source: RecordingSource | undefined = came === "microphone" ? { kind: "microphone" } : undefined;
+    const text: RecordingText | undefined =
+        readAloud && came === "microphone" ? { full: READ_THIS[language].join(" "), from: "read-aloud" } : undefined;
     const stop = stoppedWith(signal);
     const tell = (words: string, share: number | null = null) => {
         learning = { name, words, share };
@@ -154,6 +214,9 @@ export async function learnAtDesk({
                 consent: personConsent({ kind, sendsTo, agent: null }),
                 signal: stop,
                 progress: (share, words) => tell(words, share),
+                from,
+                source,
+                text,
             });
             learned.voices.push(...voices);
             learned.failed.push(...failed);
@@ -213,6 +276,25 @@ export async function forgetAtDesk(id: string, learnerOf: LearnerOf = voiceLearn
 export async function removePartAtDesk(which: ModelPart, learnerOf: LearnerOf = voiceLearner): Promise<void> {
     assertNothingRuns();
     await removeModelPart(which, learnerOf);
+}
+
+/**
+ * Takes your own voice out of the confirmed samples of meetings into one recording of the library. The caller has made
+ * sure that a person asks.
+ */
+export async function collectFromMeetingsAtDesk({
+    language,
+    person,
+}: {
+    language: OwnVoiceLanguage;
+    person?: string;
+}): Promise<{ id: string; pieces: number; seconds: number }> {
+    assertNothingRuns();
+    const pieces = await ownerPieces({ reader: await meetingSampleReader() });
+    const name = person || meetingPeople().find(({ owner }) => owner)?.name || "Me";
+    const consent = personConsent({ kind: "own-voice", agent: null });
+    const { recording } = await recordingFromPieces({ pieces, person: name, language, consent });
+    return { id: recording.id, pieces: pieces.length, seconds: recording.seconds };
 }
 
 const SAMPLE = /^sample-[0-9a-f]{8}\.wav$/;
