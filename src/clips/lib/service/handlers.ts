@@ -805,8 +805,6 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
             return { publication };
         },
         "publication.count": async ({ clipId, platform }, { signal }) => {
-            // A refusal before the first wait of a method that is answered beside the queue closes the connection.
-            await Bun.sleep(0);
             const item = publicationOn(clipId, platform);
             const site = SITE_NAMES[platform];
 

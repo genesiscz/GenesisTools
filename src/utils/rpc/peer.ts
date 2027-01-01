@@ -621,9 +621,12 @@ export class RpcPeer {
             return;
         }
 
-        run().catch((error) => {
-            this.options.log.warn({ ...this.options.logFields, error }, `${this.options.label} answer not sent`);
-        });
+        // A handler that refuses inside the read of the socket counts as an error nobody handles in Bun's test runner.
+        Promise.resolve()
+            .then(run)
+            .catch((error) => {
+                this.options.log.warn({ ...this.options.logFields, error }, `${this.options.label} answer not sent`);
+            });
     }
 
     private async answer(incoming: RpcIncoming, running: Running): Promise<void> {

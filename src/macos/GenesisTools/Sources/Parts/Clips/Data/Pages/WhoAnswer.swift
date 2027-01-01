@@ -77,7 +77,7 @@ struct ClipsDisk: Decodable, Equatable {
         var says: String {
             let movies = count == 1 ? "1 movie" : "\(count) movies"
             let now = count == 0 ? "No movie is old enough now." : "\(movies) would go now and free \(ClipsDisk.size(bytes))."
-            return "Dropped clips lose their movie after \(dropDays) days, clips that are out after \(outDays). The edit, the words and the finished video stay, and the movie can be loaded again while its site has it. \(now)"
+            return "Dropped clips lose their movie after \(dropDays) days, clips that are out after \(outDays). The edit, the words and the finished video stay, and only a movie goes that its site keeps, so it can be loaded again. \(now)"
         }
     }
 

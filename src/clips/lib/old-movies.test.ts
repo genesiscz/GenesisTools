@@ -15,6 +15,8 @@ const DAY_MS = 86_400_000;
 const NOW = new Date("2026-06-30T12:00:00.000Z");
 const ago = (days: number) => new Date(NOW.getTime() - days * DAY_MS).toISOString();
 const RECORDING = "https://www.twitch.tv/videos/1000001";
+/** A site that keeps its recordings. */
+const KEPT = "https://www.youtube.com/watch?v=abcdefghijk";
 const root = mkdtempSync(join(tmpdir(), "clips-old-"));
 
 beforeEach(() => {
@@ -22,7 +24,7 @@ beforeEach(() => {
 });
 
 /** A dropped clip of a recording with its movie in its folder; `over` changes what a test is about. */
-function clipAt(id: string, { dropped = 30, url = RECORDING, site = "twitch", movie }: ClipOptions = {}): Clip {
+function clipAt(id: string, { dropped = 30, url = KEPT, site = "youtube", movie }: ClipOptions = {}): Clip {
     const path = movie ?? join(clipDir(id), "movie.mp4");
     mkdirSync(clipDir(id), { recursive: true });
     writeFileSync(path, "not a real movie");
@@ -104,9 +106,33 @@ describe("the movies that the clean-up may remove", () => {
     });
 
     test("never one whose recording the site removed, or removes before now", () => {
-        clipAt("gone");
-        noteRecording({ id: "twitch-1000001", site: "twitch", url: RECORDING, title: "Night", goneAt: ago(2) });
+        clipAt("gone", { url: RECORDING });
+        noteRecording({
+            id: "twitch-1000001",
+            site: "twitch",
+            url: RECORDING,
+            title: "Night",
+            goesAt: { at: ago(-60), sure: true },
+            goneAt: ago(2),
+        });
         expect(listed()).toEqual([]);
+    });
+
+    test("one whose recording the site keeps for less than two more weeks stays here", () => {
+        clipAt("soon-gone", { url: RECORDING });
+        expect(listed()).toEqual([]);
+        const note = (days: number) =>
+            noteRecording({
+                id: "twitch-1000001",
+                site: "twitch",
+                url: RECORDING,
+                title: "Night",
+                goesAt: { at: ago(-days), sure: true },
+            });
+        note(10);
+        expect(listed()).toEqual([]);
+        note(30);
+        expect(listed()).toEqual(["soon-gone"]);
     });
 });
 
