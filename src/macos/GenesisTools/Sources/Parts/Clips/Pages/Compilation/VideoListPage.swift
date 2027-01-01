@@ -10,7 +10,7 @@ struct VideoListPage: View {
 
     var body: some View {
         let _ = RenderProbe.hit("clips.videoListPage")
-        let width = size.width - ClipsMeasure.edge * 2, front = model.inWork, others = list.compilations.filter { $0.state != .ready && $0.id != front?.id }, made = list.compilations.filter { $0.state == .ready }
+        let width = size.width - ClipsMeasure.edge * 2, front = model.inWork, others = list.compilations.filter { !model.isFinished($0) && $0.id != front?.id }, made = list.compilations.filter { model.isFinished($0) }
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -130,7 +130,7 @@ private struct MadeVideo: View {
                 .overlay { if isChosen { RoundedRectangle(cornerRadius: 25, style: .continuous).inset(by: -5).strokeBorder(skin(.text), lineWidth: 3) } }
                 .scaleEffect(isPointed && moves.isFull ? 1.02 : 1)
                 Text(verbatim: row.title).font(ClipsFont.name(15)).foregroundStyle(skin(.text)).lineLimit(2).multilineTextAlignment(.leading).padding(.top, 8)
-                Text(verbatim: "\(NumberWords.of(row.entries).capitalized) \(row.entries == 1 ? "clip" : "clips"), \(ClipsTime.clock(video?.durationSec ?? row.durationSec))\n\(Self.place(card, row, video?.made))").font(ClipsFont.label(12.5)).foregroundStyle(skin(.second)).lineSpacing(2).multilineTextAlignment(.leading)
+                Text(verbatim: "\(NumberWords.of(row.entries).capitalized) \(row.entries == 1 ? "clip" : "clips"), \(ClipsTime.clock(video?.durationSec ?? row.durationSec))\n\(Self.place(card, row, video?.made ?? row.made))").font(ClipsFont.label(12.5)).foregroundStyle(skin(.second)).lineSpacing(2).multilineTextAlignment(.leading)
             }
             .frame(width: size.width, alignment: .leading)
             .contentShape(Rectangle())
@@ -145,7 +145,7 @@ private struct MadeVideo: View {
         }
         .confirmationDialog("Delete \u{201C}\(row.title)\u{201D}?", isPresented: $asksToForget) { Button("Delete the Video", role: .destructive) { model.forget(row.id) } } message: { Text("The clips in it stay. The video, what was drawn for it and what you changed on it in the editor go.") }
         .task { if model.looks[row.id] == nil { await model.look(at: row.id) } }
-        .accessibilityLabel("\(row.title), \(Plural.count(row.entries, "clip")), \(ClipsTime.length(row.durationSec)), \(Self.place(card, row, video?.made))")
+        .accessibilityLabel("\(row.title), \(Plural.count(row.entries, "clip")), \(ClipsTime.length(row.durationSec)), \(Self.place(card, row, video?.made ?? row.made))")
         .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 

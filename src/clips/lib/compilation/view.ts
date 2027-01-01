@@ -20,7 +20,7 @@ import { isClipPart } from "./cards";
 import { type ChapterPart, type Chapters, chaptersOf } from "./chapters";
 import { faceFilesOf } from "./face-now";
 import { NOTE_FIELDS } from "./fields";
-import { madeOf } from "./made";
+import { hasFinished, madeOf } from "./made";
 import { partPoster, placeParts, readPart } from "./part-files";
 import { type PartPlan, planParts, planWhole } from "./parts";
 import type { ByHand } from "./plan-top";
@@ -205,6 +205,22 @@ function untouched(compilation: Compilation, built: Built): boolean {
     });
 }
 
+/**
+ * The keys of the clips for `made`, without a render plan where the record of the last build answers: it is the plan
+ * itself while nothing was written after it, and the last thing that was planned while a job draws the video.
+ */
+async function savedPlans(
+    compilation: Compilation,
+    master: ReturnType<typeof masterOf>
+): Promise<{ entry: { id: string }; key: string }[]> {
+    if (master) {
+        return master.built.parts.filter(isClipPart).map(({ entry, key }) => ({ entry: { id: entry }, key }));
+    }
+
+    // A finished file without a movie of the parts: only the plan can say what is in the video now.
+    return hasFinished(compilation.id) ? planParts(compilation) : [];
+}
+
 /** The list. The state is the one of the page of the video: every look that can change it is the same one. */
 export async function compilationList(workOf: (id: string) => WorkNow = () => NO_WORK): Promise<CompilationRow[]> {
     const rows = compilationRows().flatMap((row) => (row.ok ? [row.value] : []));
@@ -216,12 +232,14 @@ export async function compilationList(workOf: (id: string) => WorkNow = () => NO
             const master = masterOf(compilation);
             const work = workOf(id);
             const isKnown = master !== null && untouched(compilation, master.built);
-            const isNow = isKnown || (master !== null && !work.jobId && (await wholeOf(id)).isNow);
+            const whole = isKnown || master === null || work.jobId ? null : await wholeOf(id);
+            const isNow = isKnown || whole?.isNow === true;
             const [first] = entries;
             return {
                 ...{ id, title, format, entries: entries.length, updatedAt },
                 durationSec: master ? round(finishedSec(readProject(master.path))) : 0,
                 state: stateOf({ compilation, isNow }, work),
+                made: madeOf(compilation, whole?.plans ?? (await savedPlans(compilation, master))),
                 poster: first ? posterOf(id, first.clipId, master?.built.parts.find(isClipPart)?.key ?? "") : null,
                 clipId: master && existsSync(movieOf(id, master.quality)) ? clipIdOf(id) : null,
             };

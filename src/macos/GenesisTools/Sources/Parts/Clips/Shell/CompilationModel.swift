@@ -111,7 +111,7 @@ final class CompilationModel {
     /// The file is there some seconds before its job ends, and until then the room says what the job does.
     var isFinished: Bool { !isWorking && (open?.made.map { $0.kind == .finished } ?? (finished != nil)) }
     /// The finished file of a video of the list is that video.
-    func isFinished(_ row: ClipsCompilations.Row) -> Bool { looks[row.id]?.made.map { $0.kind == .finished } ?? (row.state == .ready) }
+    func isFinished(_ row: ClipsCompilations.Row) -> Bool { (looks[row.id]?.made ?? row.made).map { $0.kind == .finished } ?? (row.state == .ready) }
 
     /// The next step of a video of the list that has no finished file.
     func finish(_ id: String) {

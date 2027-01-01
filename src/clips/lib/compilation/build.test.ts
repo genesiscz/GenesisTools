@@ -374,6 +374,9 @@ describe.skipIf(!here)("the build of a compilation", () => {
         expect(await compilationDetail(id)).toMatchObject({ state: "stale", toRender: { draft: { parts: 3 } } });
         await undoCompilation(id);
         expect((await compilationDetail(id)).state).toBe("ready");
+        // The list says what stands on the disk the same way as the page of the video: a draft is not finished.
+        expect((await compilationList())[0].made).toEqual((await compilationDetail(id)).made);
+        expect((await compilationList())[0].made.kind).toBe("draft");
 
         await undoCompilation(id);
         expect((await compilationDetail(id)).state).toBe("stale");
@@ -510,6 +513,7 @@ describe.skipIf(!here)("the build of a compilation", () => {
             shown: false,
         });
         expect(await call("compilation.list", {})).toMatchObject({
+            compilations: expect.arrayContaining([expect.objectContaining({ id, made: expect.any(Object) })]),
             formats: [{ id: "16x9" }, { id: "9x16" }, { id: "1x1" }],
         });
         expect(told).toContain("compilation seventh");

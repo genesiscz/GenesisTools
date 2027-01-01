@@ -59,7 +59,7 @@ export const compilationsArea: AgentArea = {
             name: "list",
             params: z.object({}).strict(),
             result: z.unknown(),
-            resultName: "{ compilations: { id, title, format, entries, durationSec, state }[], formats, fields }",
+            resultName: "{ compilations: { id, title, format, entries, durationSec, state, made }[], formats, fields }",
             doc: "The videos made of clips on this Mac, the shapes there are and the fields of a note.",
             effect: "read",
         }),

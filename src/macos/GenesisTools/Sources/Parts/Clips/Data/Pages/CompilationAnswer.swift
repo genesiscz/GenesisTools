@@ -11,6 +11,8 @@ struct ClipsCompilations: Decodable, Equatable {
         /// Of the finished video, with its cards.
         let durationSec: Double
         let state: ClipsCompilation.State
+        /// What stands on the disk of it. An older service says nothing.
+        var made: ClipsCompilation.Made?
         let poster: String?
         /// The clip that its last build made.
         let clipId: String?

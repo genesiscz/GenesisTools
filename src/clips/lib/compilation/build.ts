@@ -14,6 +14,7 @@ import { LockTimeoutError, withFileLock } from "@genesiscz/utils/storage/file-lo
 import type { Audience } from "../audience/levels";
 import { type Clip, changeClip, knownClip, saveClip } from "../clip";
 import { onClip } from "../clip-line";
+import { VIDEO_CLIP_PREFIX } from "../clip-name";
 import { writeMovedWork } from "../moved-work";
 import { readProposals } from "../proposals";
 import { madeFile } from "../studio/made-files";
@@ -32,7 +33,7 @@ import { stretchesOf } from "./top-moves";
 import type { PlacedPart } from "./top-write";
 import type { Built, BuiltPart, Compilation, Quality } from "./types";
 
-export const clipIdOf = (id: string): string => `compilation-${id}`;
+export const clipIdOf = (id: string): string => `${VIDEO_CLIP_PREFIX}${id}`;
 export const movieOf = (id: string, quality: Quality): string => compilationDir(id, `${quality}.mp4`);
 const topPath = (id: string, quality: Quality): string => projectPathFor(movieOf(id, quality));
 

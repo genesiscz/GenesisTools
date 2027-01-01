@@ -23,6 +23,9 @@ import { streamTitle } from "./stream-title";
 import { swearLevel } from "./swears";
 import { readTitles, titlesPathFor } from "./titles";
 
+/** The clip of a full video (compilation/build.ts) has this before the id of the video. */
+export const VIDEO_CLIP_PREFIX = "compilation-";
+
 /**
  * What a clip is called: in the window, on the command line, in the name of a job and in a post. It is decided here and
  * nowhere else. A cut from a stream comes with the title of the stream, and so does each of its neighbours, so that title
