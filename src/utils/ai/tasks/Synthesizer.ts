@@ -262,6 +262,7 @@ function toTTSOptions(options: SpeakOptions | undefined): TTSOptions {
         stream: options.stream,
         words: options.words,
         tries: options.tries,
+        onRequest: options.onRequest,
     };
 }
 

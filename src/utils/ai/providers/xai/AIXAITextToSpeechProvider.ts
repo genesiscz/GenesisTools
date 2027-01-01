@@ -3,10 +3,13 @@ import { rateLimitAwareDelay, retry } from "@genesiscz/utils/async";
 import type { AIProviderType } from "@genesiscz/utils/config/ai.types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { Storage } from "@genesiscz/utils/storage/storage";
+import { type SpeechAsk, toldRequest, toldStream } from "../speech-request";
 import { shouldRetrySynthesize, speechRefused } from "../synthesize-retry";
 import { XAI_CUES } from "./cues";
 import { XAIClient } from "./XAIClient";
 
+/** xAI has one voice model and its requests name none. The price list calls it so. */
+const XAI_TTS_MODEL = "xai-tts";
 const MAX_TTS_DELTA_CHARS = 15_000;
 const VOICE_CACHE_TTL = "7 days";
 const VOICE_CACHE_KEY = "xai-voices.json";
@@ -80,11 +83,20 @@ export class AIXAITextToSpeechProvider implements AITextToSpeechProvider {
             );
         }
 
-        return retry(() => this.synthesizeOnce(text, options), {
+        return retry(() => toldRequest(this.askOf(text, options), () => this.synthesizeOnce(text, options)), {
             maxAttempts: options?.tries ?? 3,
             getDelay: SYNTHESIZE_RETRY_DELAY,
             shouldRetry: shouldRetrySynthesize,
         });
+    }
+
+    private askOf(text: string, options?: TTSOptions): SpeechAsk {
+        return {
+            model: XAI_TTS_MODEL,
+            characters: text.length,
+            onRequest: options?.onRequest,
+            before: () => this.client.requireKey(),
+        };
     }
 
     private async synthesizeOnce(text: string, options?: TTSOptions): Promise<TTSResult> {
@@ -132,7 +144,7 @@ export class AIXAITextToSpeechProvider implements AITextToSpeechProvider {
      *   server → {type: "audio.done"}            // graceful end
      *   server → {type: "error", message: <msg>} // failure
      *
-     * Cost is identical to REST ($4.20 / 1M input chars). No total-text limit.
+     * Cost is identical to REST (15 dollars for a million characters, read 2027-01-01). No total-text limit.
      */
     synthesizeStream(text: string, options?: TTSOptions): { audio: AsyncIterable<Uint8Array>; contentType: string } {
         const client = this.client;
@@ -148,7 +160,7 @@ export class AIXAITextToSpeechProvider implements AITextToSpeechProvider {
             sample_rate: "24000",
         });
 
-        const audio = (async function* iter(): AsyncIterable<Uint8Array> {
+        const speak = async function* (): AsyncIterable<Uint8Array> {
             const queue: Uint8Array[] = [];
             let resolveNext: ((value: IteratorResult<Uint8Array>) => void) | null = null;
             let done = false;
@@ -279,9 +291,9 @@ export class AIXAITextToSpeechProvider implements AITextToSpeechProvider {
                     /* noop */
                 }
             }
-        })();
+        };
 
-        return { audio, contentType };
+        return { audio: toldStream(this.askOf(text, options), speak), contentType };
     }
 
     async listVoices(): Promise<TTSVoice[]> {

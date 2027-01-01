@@ -7,6 +7,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { z } from "zod";
 import type { CuePerformer } from "../../cues/types";
+import { type SpeechAsk, type SpeechBill, toldRequest, toldStream } from "../speech-request";
 import { shouldRetrySynthesize, speechRefused } from "../synthesize-retry";
 import { elevenLabsCues } from "./cues";
 import { ElevenLabsClient } from "./ElevenLabsClient";
@@ -83,6 +84,12 @@ function outputFormatFor(format?: TTSOptions["format"]): string {
     return MP3_OUTPUT_FORMAT;
 }
 
+/** The header names the credits of the request, with what a voice of the library costs on top. */
+function creditsOf(response: Response): SpeechBill {
+    const credits = Number(response.headers.get("character-cost") ?? Number.NaN);
+    return Number.isFinite(credits) ? { credits } : {};
+}
+
 async function readErrorBody(response: Response): Promise<string> {
     try {
         const body = await response.text();
@@ -155,11 +162,12 @@ export class AIElevenLabsTextToSpeechProvider implements AITextToSpeechProvider 
      */
     synthesizeStream(text: string, options?: TTSOptions): { audio: AsyncIterable<Uint8Array>; contentType: string } {
         const contentType = pickContentType(options?.format);
-        const request = this.postSpeech({ text, options, part: "stream" });
+        const voice = this.resolveVoiceId(options?.voice);
+        const post = async (bill: SpeechBill) =>
+            this.postSpeech({ text, voiceId: await voice, options, part: "stream", bill });
 
-        const audio = (async function* iterate(): AsyncIterable<Uint8Array> {
-            const response = await request;
-            const body = response.body;
+        const speak = async function* (bill: SpeechBill): AsyncIterable<Uint8Array> {
+            const { body } = await post(bill);
 
             if (!body) {
                 throw new Error("ElevenLabs TTS stream returned no response body");
@@ -182,9 +190,9 @@ export class AIElevenLabsTextToSpeechProvider implements AITextToSpeechProvider 
             } finally {
                 reader.releaseLock();
             }
-        })();
+        };
 
-        return { audio, contentType };
+        return { audio: toldStream(this.askOf(text, options, voice), speak), contentType };
     }
 
     async listVoices(): Promise<TTSVoice[]> {
@@ -195,12 +203,34 @@ export class AIElevenLabsTextToSpeechProvider implements AITextToSpeechProvider 
         return this.storage.getFileOrPut(VOICE_CACHE_KEY, () => this.fetchVoices(), VOICE_CACHE_TTL);
     }
 
+    private askOf(text: string, options: TTSOptions | undefined, voice: Promise<string>): SpeechAsk {
+        return {
+            model: this.modelId,
+            characters: text.length,
+            onRequest: options?.onRequest,
+            before: () => Promise.all([this.client.requireKey(), voice]),
+        };
+    }
+
     private async synthesizeOnce(text: string, options?: TTSOptions): Promise<TTSResult> {
+        const voiceId = await this.resolveVoiceId(options?.voice);
+        return toldRequest(this.askOf(text, options, Promise.resolve(voiceId)), (bill) =>
+            this.readSpeech({ text, voiceId, options, bill })
+        );
+    }
+
+    private async readSpeech(args: {
+        text: string;
+        voiceId: string;
+        options?: TTSOptions;
+        bill: SpeechBill;
+    }): Promise<TTSResult> {
+        const { options } = args;
         const contentType = pickContentType(options?.format);
 
         if (options?.words) {
             const timed = timedSpeechSchema.parse(
-                SafeJSON.parse(await (await this.postSpeech({ text, options, part: "with-timestamps" })).text(), {
+                SafeJSON.parse(await (await this.postSpeech({ ...args, part: "with-timestamps" })).text(), {
                     strict: true,
                 })
             );
@@ -208,18 +238,19 @@ export class AIElevenLabsTextToSpeechProvider implements AITextToSpeechProvider 
             return { audio: Buffer.from(timed.audio_base64, "base64"), contentType, ...(words ? { words } : {}) };
         }
 
-        const response = await this.postSpeech({ text, options });
+        const response = await this.postSpeech(args);
         const arrayBuffer = await response.arrayBuffer();
         return { audio: Buffer.from(arrayBuffer), contentType: response.headers.get("content-type") ?? contentType };
     }
 
     private async postSpeech(args: {
         text: string;
+        voiceId: string;
         options?: TTSOptions;
         part?: "stream" | "with-timestamps";
+        bill: SpeechBill;
     }): Promise<Response> {
-        const { text, options, part } = args;
-        const voiceId = await this.resolveVoiceId(options?.voice);
+        const { text, voiceId, options, part, bill } = args;
         const query = new URLSearchParams({ output_format: outputFormatFor(options?.format) });
         const body: Record<string, unknown> = { text, model_id: this.modelId };
 
@@ -255,6 +286,7 @@ export class AIElevenLabsTextToSpeechProvider implements AITextToSpeechProvider 
             );
         }
 
+        Object.assign(bill, creditsOf(response));
         return response;
     }
 

@@ -53,7 +53,7 @@ export async function resolveProviderApiKey(providerId: string): Promise<Resolve
                 { provider: providerId, account: account.name, source: resolved.source },
                 "resolved provider key from a configured account"
             );
-            return resolved;
+            return { ...resolved, accountId: account.id };
         } catch (err) {
             logger.debug({ err, provider: providerId, account: account.name }, "account holds no usable key");
         }
