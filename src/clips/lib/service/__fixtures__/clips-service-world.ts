@@ -223,6 +223,7 @@ export async function openClipsWorld() {
                 openDoor: async () => fakeDoorOnce,
                 loadPage: async (url) => ({ html: PAGE_ONE, url }),
                 download: () => voiceModel,
+                search: async ({ words }) => ({ pictures: [], leftOut: words.length, failed: [] }),
             },
             writer: {
                 openModel: async () => ({

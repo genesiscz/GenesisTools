@@ -86,6 +86,8 @@ struct SentenceMenu: View {
         let _ = RenderProbe.hit("clips.sentenceMenu")
         Button("Change the Words") { model.edit(row.id) }
         Button("Show the Source") { model.choose(row.id, source: true) }
+        if model.canFindPictures { Button("Find a Picture\u{2026}") { model.findPicture(row.id) } }
+        if model.canOrderPictures { Button("Let a Service Make It\u{2026}") { model.orderPicture(row.id) } }
         if !model.photos.isEmpty {
             Menu("Show a Photo") { ForEach(model.photos) { photo in Button(photo.title) { model.show(photo: photo.id, in: row.id) } } }
         }

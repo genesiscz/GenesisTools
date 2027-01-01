@@ -159,6 +159,26 @@ function timeIsOver(): void {
 }
 
 describe("money and the scripts of the Studio", () => {
+    test("a yes to the bill of one sentence sends only that one", async () => {
+        await setLimit(5);
+        await setScript({
+            videoId: VIDEO,
+            revision: readVideo(VIDEO).revision,
+            change: { scenes: [line("One cloud."), { ...line("Two clouds."), id: "s2" }], voice: VOICE },
+        });
+        await yesTo(VIDEO, "s1");
+        await yesTo(VIDEO, "s2");
+        await start();
+        const asked = { videoId: VIDEO, until: "voice", only: ["s2"] };
+        const { fingerprint, parts } = (await call("studio.make", asked)).bill;
+        expect(parts.map(({ scene }: { scene: string }) => scene)).toEqual(["s2"]);
+        const whole = { videoId: VIDEO, until: "voice", fingerprint, confirmed: true };
+        await expect(call("studio.yes", whole)).rejects.toThrow("bill changed");
+        const [jobId] = (await call("studio.yes", { ...asked, fingerprint, confirmed: true })).jobs;
+        await ended(jobId);
+        expect(bills).toEqual(["Two clouds."]);
+    });
+
     test("a part that a person stopped is never paid by a later service, and a new yes makes it", async () => {
         await setLimit(5);
         isBusy = true;

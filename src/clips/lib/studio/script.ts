@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { voicesHeardIn } from "@genesiscz/utils/ai/media/voice-prints";
 import { z } from "zod";
+import { draftOf, makerOfChoice } from "../who";
 import { movieOf } from "./build";
 import { proofOf } from "./check";
 import { drawingNamed } from "./drawings";
@@ -33,6 +34,11 @@ export const scriptChangeSchema = z
         music: studioVideoSchema.shape.music.optional(),
         look: seriesSchema.shape.look.partial().optional(),
         voice: seriesSchema.shape.voice.partial().optional(),
+        /** Who makes the made pictures and the movements of this video: choices of who.get. Null: nobody. */
+        makers: z
+            .object({ picture: z.string().nullable().optional(), motion: z.string().nullable().optional() })
+            .strict()
+            .optional(),
     })
     .strict();
 export type ScriptChange = z.input<typeof scriptChangeSchema>;
@@ -150,6 +156,27 @@ function checkedScenes(
     }));
 }
 
+const isMade = ({ see }: StudioScene["shots"][number]) => see.from === "made" || see.from === "motion";
+
+/** A shot that a service makes and that was not one before. */
+const addsMadePicture = (before: readonly StudioScene[], after: readonly StudioScene[]) =>
+    after.some((scene) => {
+        const old = before.find((item) => item.id === scene.id);
+        return scene.shots.some(
+            (shot) => isMade(shot) && !old?.shots.some((item) => item.id === shot.id && isMade(item))
+        );
+    });
+
+/** A movement is tried small first, so its draft is the same maker at the smallest size. */
+async function makersOf(wanted: { picture?: string | null; motion?: string | null } | undefined) {
+    const picture = wanted?.picture && (await makerOfChoice("pictures", wanted.picture));
+    const motion = wanted?.motion && (await makerOfChoice("motion", wanted.motion));
+    return {
+        ...(wanted?.picture === undefined ? {} : { picture: picture || null }),
+        ...(wanted?.motion === undefined ? {} : { motion: motion || null, motionDraft: draftOf(motion || null) }),
+    };
+}
+
 /** One change of the script, on the revision that the writer read. */
 export async function setScript({
     videoId,
@@ -170,20 +197,30 @@ export async function setScript({
         throw new Error(`The script does not fit at ${issue?.path.join(".") || "the top"}: ${issue?.message}`);
     }
 
-    const { scenes, look, voice, ...plain } = data;
+    const { scenes, look, voice, makers, ...plain } = data;
     await refuseMadeVoices(newRecordings(change, readVideo(videoId)));
+    const chosen = await makersOf(makers);
     return changeScript(videoId, {
         revision,
-        change: (video) => ({
-            ...video,
-            ...plain,
-            ...(scenes ? { scenes: checkedScenes(scenes.map(withCuesApart), video.scenes, isPerson) } : {}),
-            series: {
-                ...video.series,
-                look: { ...video.series.look, ...look },
-                voice: { ...video.series.voice, ...voice },
-            },
-        }),
+        change: (video) => {
+            const next = scenes ? checkedScenes(scenes.map(withCuesApart), video.scenes, isPerson) : video.scenes;
+
+            if (video.series.rules.madePictures === "never" && addsMadePicture(video.scenes, next)) {
+                throw new Error("This kind of video takes no made pictures. Take a drawing or a photo.");
+            }
+
+            return {
+                ...video,
+                ...plain,
+                scenes: next,
+                series: {
+                    ...video.series,
+                    look: { ...video.series.look, ...look },
+                    voice: { ...video.series.voice, ...voice },
+                    makers: { ...video.series.makers, ...chosen },
+                },
+            };
+        },
     });
 }
 

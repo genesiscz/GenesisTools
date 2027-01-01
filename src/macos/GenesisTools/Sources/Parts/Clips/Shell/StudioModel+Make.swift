@@ -125,7 +125,7 @@ extension StudioModel {
 
     /// Asks for jobs and waits for them. They may have ended before the call that started them was answered, so nothing goes on
     /// before the answer.
-    private func start(_ method: String, _ jobs: @escaping () async throws -> [String]) {
+    func start(_ method: String, _ jobs: @escaping () async throws -> [String]) {
         (failure, isAsking) = (nil, true)
         Task {
             do {
@@ -142,7 +142,7 @@ extension StudioModel {
         }
     }
 
-    private func wait(for started: [String]) { waiting.formUnion(Set(started).subtracting(ended)) }
+    func wait(for started: [String]) { waiting.formUnion(Set(started).subtracting(ended)) }
 
     /// Every voice and every picture had its turn: the movie, or the reason why there is none.
     private func goOn() async {

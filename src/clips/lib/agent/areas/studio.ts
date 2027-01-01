@@ -12,6 +12,7 @@ import { UNTIL, type Until } from "../../studio/needs";
 import { needRow, studioDetail } from "../../studio/overview";
 import { sceneGuide } from "../../studio/scenes/guide";
 import { pickTake, type ScriptChange, setScript } from "../../studio/script";
+import { searchPictures } from "../../studio/search";
 import { addFact, addSource } from "../../studio/sources";
 import { stillOfShot } from "../../studio/stills";
 import { listSeries, listVideos, newVideo, readVideo, studioDir } from "../../studio/store";
@@ -265,6 +266,15 @@ export const studioArea: AgentArea = {
             effect: "reversible",
         }),
         defineMethod({
+            name: "search",
+            params: z.object({ video, words: text }).strict(),
+            positional: ["video", "words"],
+            result: z.unknown(),
+            resultName: "{ pictures: { title, author, archive, page, from, licence }[], leftOut, failed }",
+            doc: "Searches free archives for a picture under a licence that the series takes. Then take one with find({ id, from, title, author, archive, page, licence }).",
+            effect: "read",
+        }),
+        defineMethod({
             name: "pick",
             params: z.object({ video, scene: text, part: text, order: text }).strict(),
             positional: ["video", "scene", "part", "order"],
@@ -367,6 +377,8 @@ export const studioArea: AgentArea = {
             );
             return now.found.find(({ id }) => id === item.id);
         },
+        search: (name: string, words: string) =>
+            searchPictures({ words, licences: readVideo(name).series.rules.licences, signal: within(LOAD_MS) }),
         set: async (name: string, revision: number, change: ScriptChange) =>
             stateOf(await setScript({ videoId: name, revision, change })),
         look: (name: string, options: Parameters<typeof lookAt>[1] = {}) => lookAt(name, options, eyes),

@@ -299,6 +299,8 @@ describe("the clips service on its socket: the subjects that stand alone", () =>
                 ["Man, Supertonic 3", "post", "Supertonic 3"],
             ]);
             expect((await call("studio.voices", { language: "de" })).voices).toEqual([]);
+            const found = await call("studio.search", { videoId, words: "cloud" });
+            expect(found).toEqual({ pictures: [], leftOut: 5, failed: [] });
             const loading = { ...supertonic, confirmed: true };
             await expect(call("studio.loadVoice", supertonic)).rejects.toThrow("different versions");
             await expect(call("studio.loadVoice", { ...loading, model: "another" })).rejects.toThrow("No voice needs");

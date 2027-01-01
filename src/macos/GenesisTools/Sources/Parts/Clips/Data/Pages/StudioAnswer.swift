@@ -60,7 +60,14 @@ struct ClipsStudio: Decodable, Equatable {
         func names(_ other: Voice) -> Bool { voice.provider == other.provider && voice.model == other.model && voice.name == other.name }
     }
 
-    struct Series: Decodable, Equatable { let id: String; let title: String; let language: String; var voice: Voice }
+    struct Series: Decodable, Equatable {
+        struct Rules: Decodable, Equatable { let licences: [String]; var madePictures: String? = nil }
+        let id: String
+        let title: String
+        let language: String
+        var voice: Voice
+        var rules: Rules? = nil
+    }
     struct Source: Decodable, Equatable, Identifiable { let id: String; let url: String; let title: String; let site: String }
     struct Fact: Decodable, Equatable, Identifiable { let id: String; let says: String; let source: String; let quote: String }
 
@@ -177,6 +184,8 @@ struct StudioScene: Decodable, Equatable, Identifiable {
     private(set) var fields: [String: ClipsJSON]
     let id: String
 
+    mutating func set(_ name: String, _ value: ClipsJSON) { fields[name] = value }
+
     init(from decoder: Decoder) throws { try self.init(fields: decoder.singleValueContainer().decode([String: ClipsJSON].self)) }
 
     private init(fields: [String: ClipsJSON]) throws {
@@ -290,7 +299,7 @@ extension ClipsAPI {
     /// The revision is the one that was read; the service refuses an older one.
     enum StudioSet: ClipsMethod {
         static let name = "studio.set"
-        struct Change: Encodable { var scenes: [[String: ClipsJSON]]?; var voice: ClipsStudio.Voice? }
+        struct Change: Encodable { var scenes: [[String: ClipsJSON]]?; var voice: ClipsStudio.Voice?; var makers: [String: String]? }
         struct Params: Encodable { let videoId: String; let revision: Int; let change: Change }
         typealias Result = ClipsStudio
     }
@@ -330,7 +339,7 @@ extension ClipsAPI {
     /// Makes what costs nothing. What costs something comes back as a bill, and nothing of it was sent.
     enum StudioMake: ClipsMethod {
         static let name = "studio.make"
-        typealias Params = StudioRef
+        struct Params: Encodable { let videoId: String; var only: [String]? }
         struct Bill: Decodable, Equatable { let parts: [ClipsStudio.Need]; let maxUsd: Double; let quotaAccounts: [String]; let fingerprint: String }
         struct Result: Decodable { let jobs: [String]; let bill: Bill? }
     }
@@ -338,7 +347,7 @@ extension ClipsAPI {
     /// The yes of a person to the bill that he read. Only the key with the price on it sends it.
     enum StudioYes: ClipsMethod {
         static let name = "studio.yes"
-        struct Params: Encodable { let videoId: String; let fingerprint: String; let confirmed = true }
+        struct Params: Encodable { let videoId: String; let fingerprint: String; var only: [String]?; let confirmed = true }
         struct Result: Decodable { let jobs: [String] }
     }
 
@@ -359,6 +368,50 @@ extension ClipsAPI {
         static let name = "studio.again"
         struct Params: Encodable { let videoId: String; let scene: String; let part: String }
         struct Result: Decodable { let jobId: String }
+    }
+
+    /// Pictures of the free archives, under licences that the series takes.
+    enum StudioSearch: ClipsMethod {
+        static let name = "studio.search"
+        struct Params: Encodable { let videoId: String; let words: String }
+        struct Picture: Decodable, Equatable, Identifiable {
+            let title: String
+            let author: String?
+            let archive: String
+            let page: String
+            let from: String
+            /// A small picture: an address, or a file in a picture of the window.
+            let thumbnail: String
+            let licence: String
+            let licenceText: String
+            var id: String { from }
+        }
+
+        struct Result: Decodable, Equatable { let pictures: [Picture]; let leftOut: Int; let failed: [String] }
+    }
+
+    /// Takes a picture into the video, with its page and its licence as they are now.
+    enum StudioFind: ClipsMethod {
+        static let name = "studio.find"
+        struct Params: Encodable {
+            let videoId: String
+            let id: String
+            let from: String
+            let title: String
+            let author: String?
+            let archive: String
+            let page: String
+            let licence: String
+            let licenceText: String
+
+            @MainActor
+            init(videoId: String, id: String, picture: PictureFinder.Taken) {
+                (self.videoId, self.id, from, title, author) = (videoId, id, picture.from, picture.title, picture.author)
+                (archive, page, licence, licenceText) = (picture.archive, picture.page, picture.licence, picture.licenceText)
+            }
+        }
+
+        typealias Result = ClipsStudio
     }
 
     /// From the question to a script, with the Claude plan. The job says each step.

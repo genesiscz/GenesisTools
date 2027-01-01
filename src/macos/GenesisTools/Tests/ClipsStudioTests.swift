@@ -574,6 +574,108 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertNil(model.undoTitle)
     }
 
+    // MARK: Pictures
+
+    private func shots(_ backend: StudioFake, _ scene: Int) -> [[String: Any]] { backend.scenes[scene]["shots"] as? [[String: Any]] ?? [] }
+    private func see(_ backend: StudioFake, _ scene: Int) -> [String: Any] { shots(backend, scene).first?["see"] as? [String: Any] ?? [:] }
+
+    func testAPictureOfAnArchiveIsTakenWithItsLicenceAndOneUndoTakesItOutOfTheShot() async throws {
+        let (model, backend) = try await openStudio()
+        let before = see(backend, 0)["picture"] as? String
+        model.findPicture("s1")
+        guard case .find(let finder) = model.sheet else { return XCTFail("the sheet is up") }
+        finder.words = "venus"
+        finder.search()
+        try await until("the pictures") { if case .found = finder.state { true } else { false } }
+        guard case .found(let answer) = finder.state, let first = answer.pictures.first else { return XCTFail("pictures") }
+        model.take(.init(from: first.from, title: first.title, author: first.author, archive: first.archive, page: first.page, licence: first.licence, licenceText: first.licenceText), from: finder)
+        try await until("the picture in the shot") { model.sheet == nil && self.see(backend, 0)["picture"] as? String != before }
+        await model.settled()
+        let taken = try XCTUnwrap(backend.names("studio.find").first)
+        XCTAssertEqual(taken["licence"] as? String, "public-domain")
+        XCTAssertEqual(taken["page"] as? String, first.page)
+        XCTAssertEqual(see(backend, 0)["picture"] as? String, taken["id"] as? String)
+        XCTAssertEqual(model.undoTitle, "Undo Put a Picture In")
+        model.undo()
+        await model.settled()
+        XCTAssertEqual(see(backend, 0)["picture"] as? String, before)
+    }
+
+    func testAnOwnPictureAsksForWhatItsLicenceNeeds() {
+        let finder = PictureFinder(backend: StudioBackendNone(), video: "v", scene: StudioScene(id: "s1", say: "A cloud.", sayAs: nil, shot: .fields([:])))
+        finder.from = "https://example.com/a.jpg"
+        finder.title = "A cloud"
+        finder.licence = "cc-by"
+        XCTAssertNil(finder.own, "CC BY asks for the author and the page")
+        finder.author = "Alice"
+        XCTAssertNil(finder.own)
+        finder.page = "https://example.com/a"
+        XCTAssertEqual(finder.own?.archive, "example.com")
+        finder.licence = "own"
+        finder.page = ""
+        XCTAssertEqual(finder.own?.page, "Your own picture")
+    }
+
+    /// The catalogue of the service, as who.get answers it.
+    private func services(_ backend: StudioFake, limit usd: Double = 5) {
+        func row(_ job: String, _ costs: String) -> [String: Any] {
+            let choice: [String: Any] = ["id": "work/example/\(job)", "title": "Example \(job)", "account": "work", "costs": costs, "price": "$0.04 for a picture", "note": NSNull()]
+            return ["job": job, "now": NSNull(), "why": NSNull(), "choices": [choice], "mayBeNobody": true]
+        }
+        backend.methods.insert("who.get")
+        backend.answer("who.get", ["rows": [row("pictures", "money"), row("motion", "money")], "spend": ["limitUsd": usd, "usedUsd": 0, "since": NSNull()]])
+        backend.setLimit(usd)
+    }
+
+    private func bill(_ usd: Double) -> [String: Any] {
+        let part: [String: Any] = ["scene": "s1", "part": "a/picture", "state": "to-make", "why": NSNull(), "costs": "money", "maxUsd": usd, "orderId": NSNull(), "path": NSNull(), "seconds": NSNull()]
+        return ["jobs": [String](), "bill": ["parts": [part], "maxUsd": usd, "quotaAccounts": [String](), "fingerprint": "f-1"]]
+    }
+
+    func testAServiceIsPaidOnlyByTheKeyWithThePriceAndNotNowTakesTheShotBack() async throws {
+        let (model, backend) = try await openStudio { self.services($0) }
+        let before = see(backend, 0)
+        backend.made = bill(0.04)
+        model.orderPicture("s1")
+        guard case .make(let order) = model.sheet else { return XCTFail("the sheet is up") }
+        try await until("the services") { order.picture != nil }
+        order.words = "a cloud over a town"
+        model.askPrice(of: order)
+        try await until("the price") { if case .priced = order.state { true } else { false } }
+        XCTAssertTrue(backend.names("studio.yes").isEmpty, "a price sends nothing")
+        XCTAssertEqual(backend.names("studio.make").first?["only"] as? [String], ["s1"])
+        XCTAssertEqual(see(backend, 0)["from"] as? String, "made")
+
+        order.words = "a darker cloud over a town"
+        model.askPrice(of: order)
+        try await until("the second price") { if case .priced = order.state { true } else { false } }
+        XCTAssertEqual(see(backend, 0)["words"] as? String, "a darker cloud over a town")
+        model.closeSheet()
+        await model.settled()
+        XCTAssertEqual(see(backend, 0)["from"] as? String, before["from"] as? String, "Not now leaves no trace in the shot")
+
+        model.orderPicture("s1")
+        guard case .make(let again) = model.sheet else { return XCTFail("the sheet is up") }
+        try await until("the services") { again.picture != nil }
+        again.words = "a cloud over a town"
+        model.askPrice(of: again)
+        try await until("the price") { if case .priced = again.state { true } else { false } }
+        model.pay(again)
+        try await until("the yes") { !backend.names("studio.yes").isEmpty }
+        XCTAssertEqual(backend.names("studio.yes").first?["fingerprint"] as? String, "f-1")
+        XCTAssertEqual(backend.names("studio.yes").first?["only"] as? [String], ["s1"])
+        XCTAssertNil(model.sheet)
+    }
+
+    func testALimitOfZeroStopsAServiceThatCostsMoney() async throws {
+        let (model, backend) = try await openStudio { self.services($0, limit: 0) }
+        model.orderPicture("s1")
+        guard case .make(let order) = model.sheet else { return XCTFail("the sheet is up") }
+        try await until("the services") { order.picture != nil }
+        XCTAssertEqual(order.stop(limit: model.studio?.limit), "Off, because your spending limit is $0.")
+        XCTAssertTrue(backend.names("studio.make").isEmpty)
+    }
+
     // MARK: Making
 
     private func job(_ id: String, _ kind: String, _ state: String, _ message: String? = nil) throws -> ClipsJob {

@@ -13,6 +13,19 @@ extension StudioModel {
         case "bill": readBill()
         case "make": make()
         case "rewrite": askWrite()
+        case "order": if let chosen { orderPicture(chosen) }
+        case "priced":
+            if let chosen { orderPicture(chosen) }
+            if case .make(let order) = sheet {
+                order.words = "A thick cloud over a hot planet, seen from above"
+                Task {
+                    while order.picture == nil, order.servicesFailure == nil { try? await Task.sleep(for: .milliseconds(100)) }
+                    askPrice(of: order)
+                }
+            }
+        case "find": if let chosen { findPicture(chosen) }
+        case "found": if let chosen { findPicture(chosen); if case .find(let finder) = sheet { finder.words = "venus"; finder.search() } }
+        case "own": if let chosen { findPicture(chosen); if case .find(let finder) = sheet { finder.place = .own } }
         case "writing": if let studio { writing = Writing(kind: .write, jobId: "job-write", words: "Reading en.wikipedia.org", before: studio.video.scenes) }
         default: break
         }

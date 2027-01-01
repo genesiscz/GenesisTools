@@ -19,6 +19,7 @@ import { ASK_ABOUT_HAND_EDIT } from "../lib/studio/hand-edit";
 import { makeAgain, makeParts } from "../lib/studio/make";
 import { type Need, UNTIL, type Until } from "../lib/studio/needs";
 import { newRecordings, pickTake, type ScriptChange, setScript } from "../lib/studio/script";
+import { searchPictures } from "../lib/studio/search";
 import { addFact, addSource } from "../lib/studio/sources";
 import { stillOfShot } from "../lib/studio/stills";
 import { listSeries, listVideos, newVideo, readVideo } from "../lib/studio/store";
@@ -208,6 +209,26 @@ function registerProof(studio: Command): void {
             const { source, says, quote, id: factId } = flags;
             const { video, fact } = await addFact({ videoId: id, source, says, quote, id: factId });
             show(flags, { revision: video.revision, fact }, `${fact.id}  ${fact.says}`);
+        });
+
+    studio
+        .command("search <video> <words>")
+        .description("find a picture in the free archives, under a licence that the series takes")
+        .option("--json", "print as JSON")
+        .action(async (id: string, words: string, flags: JsonFlag) => {
+            const answer = await withInterrupt((signal) =>
+                searchPictures({ words, licences: readVideo(id).series.rules.licences, signal })
+            );
+            const lines = answer.pictures.flatMap(({ title, author, archive, licence, page, from }) => [
+                `${title}  (${archive}, ${licence}${author ? `, ${author}` : ""})`,
+                `    page ${page}`,
+                `    file ${from}`,
+            ]);
+            show(
+                flags,
+                answer,
+                [...lines, ...answer.failed, `${answer.leftOut} left out for their licence`].join("\n")
+            );
         });
 
     studio

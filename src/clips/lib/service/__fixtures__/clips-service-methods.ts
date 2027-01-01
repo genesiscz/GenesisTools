@@ -183,6 +183,7 @@ export const ONLY_STUDIO_METHODS = [
     "studio.make",
     "studio.new",
     "studio.pick",
+    "studio.search",
     "studio.set",
     "studio.source",
     "studio.still",

@@ -561,6 +561,7 @@ describe("the parts of a video", () => {
             openDoor: async () => door,
             loadPage,
             download: () => undefined,
+            search: async () => ({ pictures: [], leftOut: 0, failed: [] }),
         };
         const handlers = studioHandlers({ jobs: queue, changed: () => undefined, deps });
         return { queue, door, handlers };

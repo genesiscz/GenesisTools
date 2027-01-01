@@ -16284,6 +16284,25 @@
                 }
             }
         },
+        "studio.search": {
+            "params": { "videoId": "cloud", "words": "cloud", "kind": "picture" },
+            "result": {
+                "pictures": [
+                    {
+                        "title": "A cloud",
+                        "author": "alice",
+                        "archive": "Openverse",
+                        "page": "https://example.com/photos/cloud",
+                        "from": "https://example.com/cloud.jpg",
+                        "thumbnail": "https://example.com/cloud-small.jpg",
+                        "licence": "cc-by",
+                        "licenceText": "CC BY 2.0"
+                    }
+                ],
+                "leftOut": 2,
+                "failed": ["NASA did not answer in time."]
+            }
+        },
         "studio.find": {
             "params": {
                 "videoId": "cloud",

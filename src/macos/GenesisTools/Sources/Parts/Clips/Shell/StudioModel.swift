@@ -84,6 +84,9 @@ final class StudioModel {
     var asksRewrite = false
     var writerFailure: ClipsFailure?
 
+    /// A sheet over the video (StudioModel+Pictures).
+    var sheet: Sheet?
+
     // What is made (StudioModel+Make).
     var bill: ClipsAPI.StudioMake.Bill?
     var question: (words: String, lost: [String])?
@@ -126,6 +129,8 @@ final class StudioModel {
     var studio: ClipsStudio? { video.value }
     var row: StudioRow? { rows.first { $0.id == chosen } }
     var language: String { studio?.video.series.language ?? "en" }
+    /// The licences that this kind of video takes.
+    var licences: [String] { studio?.video.series.rules?.licences ?? ["public-domain", "cc0", "cc-by", "own"] }
     var isOpen: Bool { openId != nil }
 
     // MARK: Reading
@@ -219,6 +224,7 @@ final class StudioModel {
         waiting = []
         (voiceFailure, voicesFailure) = (nil, nil)
         (writing, asksRewrite, writerFailure) = (nil, false, nil)
+        sheet = nil
     }
 
     /// Another page has the player now, so the movie is loaded again when this one comes back.
@@ -397,6 +403,7 @@ final class StudioModel {
     func settled() async { await line?.value }
 
     var undoTitle: String? { steps.last.map { "Undo \($0.title)" } }
+    var stepCount: Int { steps.count }
     var redoTitle: String? { undone.last.map { "Redo \($0.title)" } }
 
     func undo() {

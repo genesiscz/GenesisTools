@@ -1025,6 +1025,52 @@
   "studio.pick": {
     "as": "studio.get"
   },
+  "studio.search": {
+    "pictures": [
+      {
+        "title": "Venus in false colour",
+        "author": "NASA JPL",
+        "archive": "NASA",
+        "page": "https://images.nasa.gov/details/PIA00001",
+        "from": "https://example.org/venus.jpg",
+        "thumbnail": "~/studio/venus.webp",
+        "licence": "public-domain",
+        "licenceText": "NASA media usage guidelines"
+      },
+      {
+        "title": "Mercury, the side that faces away",
+        "author": "NASA",
+        "archive": "NASA",
+        "page": "https://images.nasa.gov/details/PIA00002",
+        "from": "https://example.org/mercury.jpg",
+        "thumbnail": "~/studio/mercury.webp",
+        "licence": "public-domain",
+        "licenceText": "NASA media usage guidelines"
+      },
+      {
+        "title": "Thick clouds from above",
+        "author": "Alice Example",
+        "archive": "Openverse",
+        "page": "https://example.org/photos/clouds",
+        "from": "https://example.org/cloudy.jpg",
+        "thumbnail": "~/studio/cloudy.webp",
+        "licence": "cc-by",
+        "licenceText": "CC BY 2.0"
+      },
+      {
+        "title": "The Sun",
+        "author": null,
+        "archive": "Openverse",
+        "page": "https://example.org/photos/sun",
+        "from": "https://example.org/sun.jpg",
+        "thumbnail": "~/studio/sun.webp",
+        "licence": "cc0",
+        "licenceText": "CC0 1.0"
+      }
+    ],
+    "leftOut": 7,
+    "failed": []
+  },
   "studio.make": {
     "jobs": [],
     "bill": {

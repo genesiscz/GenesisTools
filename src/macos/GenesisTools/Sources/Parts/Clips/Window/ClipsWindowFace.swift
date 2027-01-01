@@ -334,6 +334,15 @@ private func runClipsSnapshot(_ request: ClipsRequest, to path: String) -> Never
                     try? await Task.sleep(for: .milliseconds(700))
                     await draw(settings, to: path, stop)
                 }
+                if let name = request.sheet, name.hasPrefix("studio-"), let sheet = shell.studio.sheet {
+                    let hosting = NSHostingView(rootView: StudioSheetView(model: shell.studio, sheet: sheet).environment(\.clipsSkin, shell.choices.skin))
+                    let picture = NSWindow(contentRect: NSRect(origin: .zero, size: hosting.fittingSize), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+                    picture.appearance = window.appearance
+                    picture.contentView = hosting
+                    picture.orderInForSnapshot()
+                    try? await Task.sleep(for: .seconds(2))
+                    await draw(picture, to: path, stop)
+                }
                 if request.sheet == "said", let page = shell.person?.page.value {
                     let hosting = NSHostingView(rootView: MayIClipHim(page: page).background(shell.choices.skin(.window)).environment(\.clipsSkin, shell.choices.skin))
                     let sheet = NSWindow(contentRect: NSRect(origin: .zero, size: hosting.fittingSize), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
