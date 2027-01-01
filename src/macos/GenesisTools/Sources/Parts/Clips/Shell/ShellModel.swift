@@ -287,11 +287,12 @@ final class ShellModel {
     @ObservationIgnored private(set) var texts: [String: PublishModel] = [:]
 
     /// Words that were typed in the last moment, here or in the editor.
-    var hasUnsavedWords: Bool { !work.unsavedTitles.isEmpty || texts.values.contains(where: \.hasUnsaved) }
+    var hasUnsavedWords: Bool { !work.unsavedTitles.isEmpty || texts.values.contains(where: \.hasUnsaved) || studio.owesTakeBack }
 
     func saveWords() async {
         await work.saveTitles()
         for post in texts.values { await post.saveWords() }
+        await studio.takeBackBeforeQuit()
     }
 
     /// The page of the text was opened from the editor of this clip.

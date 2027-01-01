@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { changeAuto } from "./auto";
-import { type Clip, saveClip } from "./clip";
+import { type Clip, readClip, saveClip } from "./clip";
 import { newCompilation } from "./compilation/store";
+import type { siteStillHas } from "./movie-back";
 import { oldMovies, removeOldMovies } from "./old-movies";
 import { clipDir } from "./paths";
 import { savePost } from "./publishers/post-record";
@@ -140,23 +141,51 @@ describe("the clean-up", () => {
     const removed: string[] = [];
     const trash = (paths: readonly string[]) => void removed.push(...paths);
 
+    const hasIt: typeof siteStillHas = async () => true;
+
     beforeEach(() => {
         removed.length = 0;
         clipAt("dropped-long");
     });
 
     test("does nothing until the person switches it on, and nothing while all work is stopped", async () => {
-        expect(await removeOldMovies({ now: NOW, trash })).toEqual([]);
+        expect(await removeOldMovies({ now: NOW, trash, ask: hasIt })).toEqual([]);
         await changeAuto(() => ({ cleanMovies: true, paused: true }));
-        expect(await removeOldMovies({ now: NOW, trash })).toEqual([]);
+        expect(await removeOldMovies({ now: NOW, trash, ask: hasIt })).toEqual([]);
         expect(removed).toEqual([]);
     });
 
     test("removes only the movie, and looks once a day", async () => {
         await changeAuto(() => ({ cleanMovies: true }));
 
-        expect(await removeOldMovies({ now: NOW, trash })).toEqual(["dropped-long"]);
+        expect(await removeOldMovies({ now: NOW, trash, ask: hasIt })).toEqual(["dropped-long"]);
         expect(removed).toEqual([join(clipDir("dropped-long"), "movie.mp4")]);
-        expect(await removeOldMovies({ now: new Date(NOW.getTime() + 60_000), trash })).toEqual([]);
+        expect(await removeOldMovies({ now: new Date(NOW.getTime() + 60_000), trash, ask: hasIt })).toEqual([]);
+    });
+
+    test("keeps a movie when its site does not say that it still has the recording", async () => {
+        await changeAuto(() => ({ cleanMovies: true }));
+
+        expect(await removeOldMovies({ now: NOW, trash, ask: async () => false })).toEqual([]);
+        expect(removed).toEqual([]);
+    });
+
+    test("removes nothing when he switches it off or keeps the clip while the site is asked", async () => {
+        await changeAuto(() => ({ cleanMovies: true }));
+        const switchedOff = async () => {
+            await changeAuto(() => ({ cleanMovies: false }));
+            return true;
+        };
+
+        expect(await removeOldMovies({ now: NOW, trash, ask: switchedOff })).toEqual([]);
+
+        await changeAuto(() => ({ cleanMovies: true, cleanedAt: null }));
+        const kept = async () => {
+            saveClip({ ...readClip("dropped-long"), decision: null });
+            return true;
+        };
+
+        expect(await removeOldMovies({ now: NOW, trash, ask: kept })).toEqual([]);
+        expect(removed).toEqual([]);
     });
 });

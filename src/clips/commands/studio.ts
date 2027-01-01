@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { usdText } from "@genesiscz/utils/ai/media/order";
 import { registerVoiceCommands } from "@genesiscz/utils/ai/voices/commands";
 import { isInteractive, suggestEnumFlag } from "@genesiscz/utils/cli";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
 import { agentHere, refuseWithoutPerson } from "@genesiscz/utils/cli/person";
@@ -135,13 +136,20 @@ function registerScript(studio: Command): void {
         ["--voice <name>", "a voice of the series' maker, or one that you learned"],
         ["--look <words>", "how its made pictures look"],
         ["--licences <list>", "the licences that it takes, with commas: public-domain,cc0,cc-by,own"],
-        ["--made-pictures <rule>", "allowed or never: may a service make pictures for it"],
+        ["--made-pictures [rule]", "allowed or never: may a service make pictures for it"],
     ];
     const saveKind = async (change: SeriesChange, command: Command) => {
-        const { json, look, licences, madePictures, ...flags } = command.optsWithGlobals();
+        const { json, look, licences, madePictures: asked, ...flags } = command.optsWithGlobals();
+        const madePictures = await pickEnumFlag({
+            tool: "tools clips",
+            subcommand: ["studio", "series", command.name()],
+            flag: "--made-pictures",
+            given: asked,
+            values: ["allowed", "never"] as const,
+        });
 
-        if (madePictures !== undefined && madePictures !== "allowed" && madePictures !== "never") {
-            throw new Error("--made-pictures is allowed or never");
+        if (madePictures === null) {
+            return;
         }
 
         const isRule = licences !== undefined || madePictures !== undefined;

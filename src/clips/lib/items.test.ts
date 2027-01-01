@@ -211,6 +211,20 @@ describe("the elements of a clip", () => {
         // A height that somebody named is kept, and a text that nobody sees at that time takes no room.
         expect(heightIn(spoken, { y: 0.72 })).toMatchObject({ y: 0.72 });
         expect(addOps(spoken, { kind: "text", atSec: 10, values: { text: "Later" } }).ops[0]).toMatchObject({ y: 0.7 });
+        // Times in the values count, not the second that the text was asked at.
+        const moved = addOps(spoken, { kind: "text", atSec: 10, values: { text: "Your text", from: 3, to: 6 } });
+        expect(moved.ops[0]).not.toMatchObject({ y: 0.7 });
+    });
+
+    test("a text with a look takes the room that its look draws", async () => {
+        await applyEdit(movie, [{ op: "text", from: 0, to: 4, text: "Alice Novak", x: 0.5, y: 0.5 }]);
+        const [bare] = drawnTexts(readProject(projectPathFor(movie))).slice(-1);
+        await applyEdit(movie, [
+            { op: "text", from: 5, to: 9, text: "Alice Novak", x: 0.5, y: 0.5, look: "bar-plate" },
+        ]);
+        const [looked] = drawnTexts(readProject(projectPathFor(movie))).slice(-1);
+
+        expect(looked?.box).not.toEqual(bare?.box);
     });
 
     test("a zoom by hand goes into the finished picture when layers lie over the stream", () => {
