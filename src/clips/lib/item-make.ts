@@ -1,5 +1,6 @@
 import { canvasShape, type EditOp, type EditProject, editOpSchema } from "@genesiscz/utils/recording-editor/project";
 import { drawnTexts } from "./agent/checks/evidence";
+import type { AddedKind } from "./item-kinds";
 import { type EditItem, type Values, withOwnLook } from "./items";
 import { type Looks, looksOf, overlap, type Span, type TextOp, textBox } from "./place-text";
 
@@ -7,9 +8,6 @@ import { type Looks, looksOf, overlap, type Span, type TextOp, textBox } from ".
  * New elements by hand, the values that an element has now, and what "the look" of one means when it is copied to others.
  * The keys are the ones that `setOps` takes, so what is read can be written back.
  */
-
-export const ADDED_KINDS = ["text", "zoom", "redaction", "shape", "layer", "voiceover"] as const;
-export type AddedKind = (typeof ADDED_KINDS)[number];
 
 interface Maker {
     op: EditOp["op"];

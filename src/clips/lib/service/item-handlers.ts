@@ -12,7 +12,8 @@ import { type Look, type LookRole, lookOf, lookOps, roleOf, roleWord } from "../
 import { playedOnceUs } from "../edit-music";
 import { takeState } from "../edit-takes";
 import { readFacts } from "../facts";
-import { type AddedKind, addOps, valuesOf } from "../item-make";
+import type { AddedKind } from "../item-kinds";
+import { addOps, valuesOf } from "../item-make";
 import { type EditItem, isLine, itemsOf, type LayerTo, orderOps, removeItemOps, setOps, type Values } from "../items";
 import { faceEditPath } from "../paths";
 import type { Proposal, ProposalsFile } from "../proposals";

@@ -1,7 +1,7 @@
 import { defineMethod } from "@genesiscz/utils/api-descriptor";
 import { keyEaseSchema } from "@genesiscz/utils/recording-editor/keys";
 import { z } from "zod";
-import { ADDED_KINDS } from "../item-make";
+import { ADDED_KINDS } from "../item-kinds";
 import { shape as format } from "./shape";
 
 /** Every element of a clip's edit, one at a time: list it, change it, take it out, and take an effect apart. */
