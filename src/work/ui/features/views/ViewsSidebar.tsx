@@ -12,7 +12,7 @@ import type { SidebarNavGroup } from "@genesiscz/utils/ui/custom";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { CalendarDays, CalendarRange, ChartColumn, Gauge, MessageCircleQuestion, Search, X } from "lucide-react";
+import { CalendarDays, CalendarRange, ChartColumn, Cpu, Gauge, MessageCircleQuestion, Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { PeekHost } from "./Peek";
 import { isGone, type Pin, type Recent, useFavorites, useRecents } from "./pins";
@@ -31,6 +31,7 @@ export function viewsNavGroup(): SidebarNavGroup {
             { title: "Week", url: "/week", icon: CalendarRange },
             { title: "Workload", url: "/workload", icon: Gauge },
             { title: "Charts", url: "/charts", icon: ChartColumn },
+            { title: "AI usage", url: "/ai", icon: Cpu },
         ],
         content: <PinsAndRecents />,
     };
@@ -121,6 +122,7 @@ export function ViewsHost() {
                     run: () => void navigate({ to: "/workload" }),
                 },
                 { id: "views.charts", title: "Charts", group: "Go to", run: () => void navigate({ to: "/charts" }) },
+                { id: "views.ai", title: "AI usage", group: "Go to", run: () => void navigate({ to: "/ai" }) },
                 {
                     id: "views.pin-item",
                     title: itemPinned ? "Unpin the open item" : "Pin the open item to the sidebar",
