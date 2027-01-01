@@ -133,6 +133,12 @@ export function RunLog({
                                     key={run.id}
                                     className="border-b border-[var(--work-hairline)] py-1.5 text-[0.8125rem]"
                                     data-ai-run={run.id}
+                                    onKeyDown={(event) => {
+                                        if (event.key === "Escape" && expanded) {
+                                            event.stopPropagation();
+                                            toggle(run.id);
+                                        }
+                                    }}
                                 >
                                     <div className="flex items-start gap-2">
                                         <span

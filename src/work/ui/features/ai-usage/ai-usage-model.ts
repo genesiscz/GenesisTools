@@ -125,7 +125,18 @@ export interface AiTotals extends AiSum {
     runs: number;
 }
 
-export function sumCells(cells: readonly AiCell[]): AiTotals {
+/** Which count of a cell holds for a filter: a run with two models counts under each of them, and once in the whole. */
+function runCount({ account, model }: AiFilter): keyof AiCell["runs"] {
+    if (account !== undefined && model !== undefined) {
+        return "both";
+    }
+
+    return account !== undefined ? "account" : model !== undefined ? "model" : "all";
+}
+
+/** `filter` is the one that kept these cells. */
+export function sumCells(cells: readonly AiCell[], filter: AiFilter): AiTotals {
+    const count = runCount(filter);
     const total: AiTotals = {
         runs: 0,
         calls: 0,
@@ -139,7 +150,7 @@ export function sumCells(cells: readonly AiCell[]): AiTotals {
     };
 
     for (const cell of cells) {
-        total.runs += cell.runs;
+        total.runs += cell.runs[count];
         total.calls += cell.calls;
         total.failed += cell.failed;
         total.tokens.input += cell.tokens.input;
@@ -234,7 +245,7 @@ function groupBy(cells: readonly AiCell[], split: AiSplit): Map<string, AiCell[]
  */
 export function seriesSlots(cells: readonly AiCell[], split: AiSplit): Map<string, number> {
     const ranked = [...groupBy(cells, split)]
-        .map(([id, group]) => ({ id, total: sumCells(group) }))
+        .map(([id, group]) => ({ id, total: sumCells(group, {}) }))
         .sort(
             (a, b) =>
                 allTokens(b.total.tokens) - allTokens(a.total.tokens) ||
@@ -261,6 +272,7 @@ export interface AiBar {
 
 export function stackBars({
     cells,
+    filter,
     buckets,
     split,
     measure,
@@ -268,6 +280,7 @@ export function stackBars({
     nameOf,
 }: {
     cells: readonly AiCell[];
+    filter: AiFilter;
     buckets: readonly string[];
     split: AiSplit;
     measure: AiMeasure;
@@ -314,10 +327,10 @@ export function stackBars({
         const parts: Record<string, number | null> = {};
 
         for (const [key, group] of groups) {
-            parts[key] = measureOf(sumCells(group), measure);
+            parts[key] = measureOf(sumCells(group, filter), measure);
         }
 
-        return { t, parts, total: measureOf(sumCells(held), measure) };
+        return { t, parts, total: measureOf(sumCells(held, filter), measure) };
     });
 
     return { series, bars };
@@ -328,10 +341,10 @@ export interface AiRankRow {
     value: number | null;
 }
 
-/** The accounts, models or sources, the largest first; those with no known value last. */
-export function rankBy(cells: readonly AiCell[], split: AiSplit, measure: AiMeasure): AiRankRow[] {
+/** The accounts, models or sources, the largest first; those with no known value last. Each says what a pick of it shows. */
+export function rankBy(cells: readonly AiCell[], filter: AiFilter, split: AiSplit, measure: AiMeasure): AiRankRow[] {
     return [...groupBy(cells, split)]
-        .map(([id, group]) => ({ id, value: measureOf(sumCells(group), measure) }))
+        .map(([id, group]) => ({ id, value: measureOf(sumCells(group, { ...filter, [split]: id }), measure) }))
         .sort((a, b) => (b.value ?? -1) - (a.value ?? -1) || a.id.localeCompare(b.id));
 }
 

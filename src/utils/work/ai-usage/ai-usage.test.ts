@@ -224,7 +224,39 @@ describe("the sums", () => {
         expect(all.matching).toBe(2);
         expect(mail.matching).toBe(1);
         expect(mail.cells).toEqual(all.cells);
-        expect(sum(all.cells, ({ runs }) => runs)).toBe(2);
+        expect(sum(all.cells, ({ runs }) => runs.all)).toBe(2);
+    });
+
+    test("under each filter a cell counts as many runs as the log lists", async () => {
+        const meta = { use: "read-mail", run: "run-09T08:00" };
+        events = [
+            call("09T08:00"),
+            call("09T08:01", { modelId: "claude-sonnet", meta }),
+            call("09T08:02", { modelId: "claude-sonnet", accountId: "acc_money", provider: "openai", meta }),
+            call("10T08:00"),
+        ];
+
+        for (const [count, account, model] of [
+            ["all", undefined, undefined],
+            ["account", "acc_plan", undefined],
+            ["account", "acc_money", undefined],
+            ["model", undefined, "claude-haiku"],
+            ["model", undefined, "claude-sonnet"],
+            ["both", "acc_money", "claude-sonnet"],
+            ["both", "acc_money", "claude-haiku"],
+        ] as const) {
+            const { cells, matching } = await usage({ account, model });
+            const kept = cells.filter(
+                (cell) =>
+                    (account === undefined || cell.account === account) && (model === undefined || cell.model === model)
+            );
+            expect({ count, account, model, runs: sum(kept, ({ runs }) => runs[count]) }).toEqual({
+                count,
+                account,
+                model,
+                runs: matching,
+            });
+        }
     });
 
     test("the cells add up to the runs", async () => {

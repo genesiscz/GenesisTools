@@ -43,7 +43,22 @@ const sumSchema = z.object({
 });
 export type AiSum = z.output<typeof sumSchema>;
 
-/** One square of the cube that every chart and total is made of. A run counts once, in the cell of its first call. */
+/**
+ * How many runs a cell stands for. A run can use two accounts or two models, so each filter has a count of its own, and
+ * under each one a run counts once: in the cell of its first call that the filter keeps.
+ */
+const runCountsSchema = z.object({
+    /** No account and no model is picked. */
+    all: z.number().int(),
+    /** One account is picked. */
+    account: z.number().int(),
+    /** One model is picked. */
+    model: z.number().int(),
+    /** One account and one model are picked. */
+    both: z.number().int(),
+});
+
+/** One square of the cube that every chart and total is made of. */
 const cellSchema = sumSchema.extend({
     /** The start of the hour, day or week: YYYY-MM-DDTHH or YYYY-MM-DD, in `window.tz`. */
     t: z.string(),
@@ -52,7 +67,7 @@ const cellSchema = sumSchema.extend({
     /** `accounts[].id` */
     account: z.string(),
     model: z.string(),
-    runs: z.number().int(),
+    runs: runCountsSchema,
 });
 export type AiCell = z.output<typeof cellSchema>;
 

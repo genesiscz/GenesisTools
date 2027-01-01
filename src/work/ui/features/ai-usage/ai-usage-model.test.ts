@@ -19,7 +19,7 @@ function cell(over: Partial<AiCell> = {}): AiCell {
         source: "mail",
         account: "work",
         model: "model-a",
-        runs: 1,
+        runs: { all: 1, account: 1, model: 1, both: 1 },
         calls: 2,
         failed: 0,
         tokens: { input: 10, output: 5, cacheRead: 3, cacheWrite: 2 },
@@ -61,16 +61,31 @@ describe("cells", () => {
     });
 
     it("sums, and says nothing about a time that no call gave", () => {
-        const total = sumCells([cell(), cell({ paidUsd: 0.25, timed: 0, ms: 0 })]);
+        const total = sumCells([cell(), cell({ paidUsd: 0.25, timed: 0, ms: 0 })], {});
 
         expect(total.runs).toBe(2);
         expect(measureOf(total, "tokens")).toBe(40);
         expect(measureOf(total, "paid")).toBe(0.25);
         expect(measureOf(total, "time")).toBe(1000);
-        expect(measureOf(sumCells([cell({ timed: 0 })]), "time")).toBeNull();
+        expect(measureOf(sumCells([cell({ timed: 0 })], {}), "time")).toBeNull();
         expect(formatMeasure(null, "time")).toBe("not known");
         expect(formatMeasure(0, "paid")).toBe("$0.00");
         expect(formatMeasure(0.004, "list")).toBe("<$0.01");
+    });
+});
+
+describe("a run with two models", () => {
+    const cells = [cell(), cell({ model: "model-b", runs: { all: 0, account: 0, model: 1, both: 1 } })];
+
+    it("counts once in the whole and once under each model that is picked", () => {
+        const picked = filterCells(cells, sources, { model: "model-b" });
+
+        expect(sumCells(cells, {}).runs).toBe(1);
+        expect(sumCells(cells, { account: "work" }).runs).toBe(1);
+        expect(sumCells(picked, { model: "model-b" }).runs).toBe(1);
+        expect(sumCells(picked, { account: "work", model: "model-b" }).runs).toBe(1);
+        expect(rankBy(cells, {}, "model", "runs").map(({ value }) => value)).toEqual([1, 1]);
+        expect(rankBy(picked, { model: "model-b" }, "account", "runs")).toEqual([{ id: "work", value: 1 }]);
     });
 });
 
@@ -83,6 +98,7 @@ describe("series", () => {
         const slots = seriesSlots(many, "account");
         const one = stackBars({
             cells: [many[3]],
+            filter: { account: "account-3" },
             buckets: ["2026-12-30"],
             split: "account",
             measure: "runs",
@@ -96,6 +112,7 @@ describe("series", () => {
     it("folds all after the seventh into Other and keeps empty buckets", () => {
         const { series, bars } = stackBars({
             cells: many,
+            filter: {},
             buckets: ["2026-12-29", "2026-12-30"],
             split: "account",
             measure: "runs",
@@ -111,7 +128,7 @@ describe("series", () => {
     });
 
     it("ranks the largest first and an unknown time last", () => {
-        const rows = rankBy([cell({ timed: 0 }), cell({ account: "personal" })], "account", "time");
+        const rows = rankBy([cell({ timed: 0 }), cell({ account: "personal" })], {}, "account", "time");
 
         expect(rows.map((row) => row.id)).toEqual(["personal", "work"]);
     });

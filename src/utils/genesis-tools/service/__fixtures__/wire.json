@@ -25352,7 +25352,12 @@
               "source": "fixture",
               "account": "fixture",
               "model": "fixture",
-              "runs": -9007199254740991
+              "runs": {
+                "all": -9007199254740991,
+                "account": -9007199254740991,
+                "model": -9007199254740991,
+                "both": -9007199254740991
+              }
             }
           ],
           "runs": [

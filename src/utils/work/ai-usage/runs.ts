@@ -97,8 +97,13 @@ export function foldRuns(raw: readonly RawRun[], accounts: ReadonlyMap<string, A
         const sum = emptySum();
         const models = new Set<string>();
         const payers = new Set<string>();
+        const counted = new Set<string>();
+        const first = (key: string): number => {
+            const before = counted.size;
+            return counted.add(key).size - before;
+        };
 
-        for (const [index, call] of run.calls.entries()) {
+        for (const call of run.calls) {
             const t = spendBucketKey(new Date(call.at).toISOString(), window.grain, window.tz);
             const key = [t, run.source.id, call.account, call.model].join("\u0000");
             const cell = cells.get(key) ?? {
@@ -106,11 +111,14 @@ export function foldRuns(raw: readonly RawRun[], accounts: ReadonlyMap<string, A
                 source: run.source.id,
                 account: call.account,
                 model: call.model,
-                runs: 0,
+                runs: { all: 0, account: 0, model: 0, both: 0 },
                 ...emptySum(),
             };
             cells.set(key, cell);
-            cell.runs += index === 0 ? 1 : 0;
+            cell.runs.all += first("run");
+            cell.runs.account += first(`account ${call.account}`);
+            cell.runs.model += first(`model ${call.model}`);
+            cell.runs.both += first(`both ${call.account} ${call.model}`);
             add(cell, call, costsOf(call.account));
             add(sum, call, costsOf(call.account));
             models.add(call.model);

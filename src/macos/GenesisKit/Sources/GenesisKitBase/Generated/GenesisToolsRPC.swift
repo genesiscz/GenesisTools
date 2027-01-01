@@ -44847,6 +44847,34 @@ public struct WorkAiUsageResultOption0ValueDataCellsItemTokens: Codable, Sendabl
     }
 }
 
+public struct WorkAiUsageResultOption0ValueDataCellsItemRuns: Codable, Sendable {
+    public var `all`: Int
+    public var `account`: Int
+    public var `model`: Int
+    public var `both`: Int
+    public init(`all`: Int, `account`: Int, `model`: Int, `both`: Int) {
+        self.`all` = `all`
+        self.`account` = `account`
+        self.`model` = `model`
+        self.`both` = `both`
+    }
+    private enum CodingKeys: String, CodingKey { case `all`; case `account`; case `model`; case `both` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`all` = try box.decode(Int.self, forKey: .`all`)
+        self.`account` = try box.decode(Int.self, forKey: .`account`)
+        self.`model` = try box.decode(Int.self, forKey: .`model`)
+        self.`both` = try box.decode(Int.self, forKey: .`both`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`all`, forKey: .`all`)
+        try box.encode(`account`, forKey: .`account`)
+        try box.encode(`model`, forKey: .`model`)
+        try box.encode(`both`, forKey: .`both`)
+    }
+}
+
 public struct WorkAiUsageResultOption0ValueDataCellsItem: Codable, Sendable {
     public var `calls`: Int
     public var `failed`: Int
@@ -44860,8 +44888,8 @@ public struct WorkAiUsageResultOption0ValueDataCellsItem: Codable, Sendable {
     public var `source`: String
     public var `account`: String
     public var `model`: String
-    public var `runs`: Int
-    public init(`calls`: Int, `failed`: Int, `tokens`: WorkAiUsageResultOption0ValueDataCellsItemTokens, `listUsd`: Double, `paidUsd`: Double, `unpriced`: Int, `ms`: Double, `timed`: Int, `t`: String, `source`: String, `account`: String, `model`: String, `runs`: Int) {
+    public var `runs`: WorkAiUsageResultOption0ValueDataCellsItemRuns
+    public init(`calls`: Int, `failed`: Int, `tokens`: WorkAiUsageResultOption0ValueDataCellsItemTokens, `listUsd`: Double, `paidUsd`: Double, `unpriced`: Int, `ms`: Double, `timed`: Int, `t`: String, `source`: String, `account`: String, `model`: String, `runs`: WorkAiUsageResultOption0ValueDataCellsItemRuns) {
         self.`calls` = `calls`
         self.`failed` = `failed`
         self.`tokens` = `tokens`
@@ -44891,7 +44919,7 @@ public struct WorkAiUsageResultOption0ValueDataCellsItem: Codable, Sendable {
         self.`source` = try box.decode(String.self, forKey: .`source`)
         self.`account` = try box.decode(String.self, forKey: .`account`)
         self.`model` = try box.decode(String.self, forKey: .`model`)
-        self.`runs` = try box.decode(Int.self, forKey: .`runs`)
+        self.`runs` = try box.decode(WorkAiUsageResultOption0ValueDataCellsItemRuns.self, forKey: .`runs`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)

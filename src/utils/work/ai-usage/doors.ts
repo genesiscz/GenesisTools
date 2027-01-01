@@ -243,12 +243,26 @@ export async function aiUsage(
     ];
     const sources = new Map(raw.map(({ source }) => [source.id, source]));
     const { cells, runs } = foldRuns(raw, accounts.known, window);
+    const anyCall = ask.account === undefined && ask.model === undefined;
+    // One call has both the account and the model, as a cell does; a run can use them apart.
+    const used = new Set(
+        raw
+            .filter(
+                ({ calls }) =>
+                    anyCall ||
+                    calls.some(
+                        ({ account, model }) =>
+                            (ask.account === undefined || account === ask.account) &&
+                            (ask.model === undefined || model === ask.model)
+                    )
+            )
+            .map(({ id }) => id)
+    );
     const matching = runs.filter(
         (run) =>
             (ask.kind === undefined || sources.get(run.source)?.kind === ask.kind) &&
             (ask.source === undefined || run.source === ask.source) &&
-            (ask.account === undefined || run.accounts.includes(ask.account)) &&
-            (ask.model === undefined || run.models.includes(ask.model)) &&
+            used.has(run.id) &&
             (ask.outcome === undefined || run.outcome === ask.outcome)
     );
     const page = pageOf(matching, { before: ask.before, limit: ask.limit ?? LIMIT });

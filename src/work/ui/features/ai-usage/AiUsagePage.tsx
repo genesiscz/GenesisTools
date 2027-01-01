@@ -259,6 +259,7 @@ function Body({
     };
     const chart = stackBars({
         cells,
+        filter: search,
         buckets: data.window.buckets,
         split,
         measure,
@@ -279,7 +280,7 @@ function Body({
                 </div>
             ) : (
                 <>
-                    <Figures total={sumCells(cells)} />
+                    <Figures total={sumCells(cells, search)} />
                     {search.outcome !== undefined && (
                         <p className="m-0 text-xs text-muted-foreground">
                             The outcome filter changes the log only. The figures and charts count every outcome.
@@ -305,6 +306,7 @@ function Body({
                                 // Its own filter is left out, so the other rows stay there to pick.
                                 rows={rankBy(
                                     filterCells(data.cells, data.sources, { ...search, [by]: undefined }),
+                                    search,
                                     by,
                                     measure
                                 )}
