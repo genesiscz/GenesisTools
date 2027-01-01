@@ -711,7 +711,7 @@ final class ClipsStudioTests: ClipsWindowCase {
 
     func testAnotherTakeIsChosenAsOneStep() async throws {
         let (model, backend) = try await openStudio { fake in
-            let takes: [[String: Any]] = [["orderId": "o-1", "take": 0, "path": "/dev/null/a.mp3"], ["orderId": "o-2", "take": 1, "path": "/dev/null/b.mp3"]]
+            let takes: [[String: Any]] = [["orderId": "o-1", "take": 1, "path": "/dev/null/a.mp3"], ["orderId": "o-2", "take": 2, "path": "/dev/null/b.mp3"]]
             fake.setTakes(takes, scene: "s1", part: "voice")
         }
         XCTAssertEqual(model.takes(of: "s1").first?.takes?.count, 2)

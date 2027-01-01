@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyEdit } from "@app/recorder/lib/movie-client";
 import { projectPathFor, readProject, wholeProject, writeProject } from "@genesiscz/utils/recording-editor/project";
+import { drawnTexts } from "./agent/checks/evidence";
 import { setCaptions } from "./caption-choice";
 import { type ClipInput, saveClip } from "./clip";
 import { acceptProposals, dropProposals, proposeForMovie } from "./clip-proposals";
@@ -12,8 +13,9 @@ import { switchEffect } from "./effect-settings";
 import { type Fact, saveFacts } from "./facts";
 import { hookIn } from "./hook";
 import { addOps } from "./item-make";
-import { itemsOf, removeItemOps, setOps } from "./items";
+import { itemsOf, removeItemOps, setOps, type Values } from "./items";
 import { looseWords } from "./loose-words";
+import { overlap, textBox } from "./place-text";
 import type { Proposal } from "./proposals";
 import { factsWith, HEAD, heads, of, SOURCE, speech, WEBCAM } from "./test-facts";
 import { ChangedInEditor, change, planApart, planLook, planTune, TakenApart } from "./tune";
@@ -186,6 +188,29 @@ describe("the elements of a clip", () => {
         expect(hookIn(readProject(projectPathFor(movie)), [])).toBeNull();
         await applyEdit(movie, [{ op: "text", from: 0, to: 3, text: "Nobody saw it", x: 0.5, y: 0.5 }]);
         expect(hookIn(readProject(projectPathFor(movie)), [])?.text).toBe("Nobody saw it");
+    });
+
+    test("a text that nobody gave a height stands over the captions and not on them", async () => {
+        const plain = readProject(projectPathFor(movie));
+        const heightIn = (edit: typeof plain, values: Values = {}) =>
+            addOps(edit, { kind: "text", atSec: 2, values: { text: "Your text", ...values } }).ops.at(-1);
+        expect(heightIn(plain)).toMatchObject({ op: "text", y: 0.7 });
+        await applyEdit(movie, [{ op: "text", from: 3, to: 6, text: "What he says here", x: 0.5, y: 0.72 }]);
+        const spoken = readProject(projectPathFor(movie));
+        const [words] = drawnTexts(spoken).slice(-1);
+        const made = heightIn(spoken);
+
+        if (made?.op !== "text" || !words) {
+            throw new Error("no text was made");
+        }
+
+        const box = textBox(made, { x: made.x ?? 0.5, y: made.y ?? 0.5 });
+        expect(overlap(box, words.box)).toBe(false);
+        expect(box.y).toBeLessThan(words.box.y);
+        expect(box.y).toBeGreaterThan(0.5);
+        // A height that somebody named is kept, and a text that nobody sees at that time takes no room.
+        expect(heightIn(spoken, { y: 0.72 })).toMatchObject({ y: 0.72 });
+        expect(addOps(spoken, { kind: "text", atSec: 10, values: { text: "Later" } }).ops[0]).toMatchObject({ y: 0.7 });
     });
 
     test("a zoom by hand goes into the finished picture when layers lie over the stream", () => {

@@ -245,7 +245,7 @@ export class GoodPart extends ClipEffect<typeof PARAMS> {
     readonly params = PARAMS;
     readonly when = quietSides;
 
-    build(moment: Moment, own: ValuesOf<typeof PARAMS>, scene: Scene): Built | Refused {
+    build(_moment: Moment, own: ValuesOf<typeof PARAMS>, scene: Scene): Built | Refused {
         const { mode } = scene.context.look;
         const lead = own.lead ?? inMode(GOOD_PART.lead, mode);
         const tail = own.tail ?? inMode(GOOD_PART.tail, mode);

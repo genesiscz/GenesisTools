@@ -264,11 +264,12 @@ extension ClipsWindowModel {
     /// Where something is added: what was cut out cannot hold it.
     var addSecond: Double { player.second }
 
+    /// The service finds the height of a text: the usual one, or above the captions that stand there.
     func add(_ one: ClipsAddition) {
         guard clip.value != nil else { return }
         switch one {
-        case .text: add(.text, ["text": .text("Your text"), "x": .number(0.5), "y": .number(0.7)], for: 3, named: "Text")
-        case .note: add(.text, ["text": .text(noteStart), "look": .text("bar-plate"), "x": .number(0.42), "y": .number(0.62), "size": .number(0.05)], for: 4, named: "Note")
+        case .text: add(.text, ["text": .text("Your text"), "x": .number(0.5)], for: 3, named: "Text")
+        case .note: add(.text, ["text": .text(noteStart), "look": .text("bar-plate"), "x": .number(0.42), "size": .number(0.05)], for: 4, named: "Note")
         case .zoom:
             // A second one in the same place would only lie under the first.
             if let here = items.first(where: { $0.kind == "zoom" && $0.by.who != .effect && $0.holds(player.second) }) { return choose(here.ref) }

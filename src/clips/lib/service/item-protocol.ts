@@ -102,7 +102,7 @@ export const itemMethods = <S extends z.ZodRawShape>(detail: z.ZodObject<S>) => 
                 })
                 .strict(),
             result: changed,
-            doc: "Adds an element by hand at a second of the clip: a text or a note (a text with a note look), a zoom, a blurred part, a mark, a picture or video (values.file), or a sound (values.file). It is yours, and one undo takes it back.",
+            doc: "Adds an element by hand at a second of the clip: a text or a note (a text with a note look), a zoom, a blurred part, a mark, a picture or video (values.file), or a sound (values.file). A text without a height (values.y) stands where no other text is in its time. It is yours, and one undo takes it back.",
             effect: "reversible",
         }),
         defineMethod({
