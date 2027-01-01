@@ -241,8 +241,10 @@ final class ClipsInputTests: ClipsWindowCase {
     func testAClickOnTheSourceNamesTheThingToFollow() async throws {
         let backend = try fixture()
         let model = try await openWindow(backend, clip: "the-bridge")
+        model.tool = .effects
         model.startPointing()
         XCTAssertEqual(model.preview.picture, .source)
+        XCTAssertEqual(model.tool, .clip, "only this page and the one of the layout show the stream")
         XCTAssertTrue(ClipsKey.clear.run(on: model))
         XCTAssertFalse(model.isPointing)
         model.point(x: 0.5, y: 0.5)
