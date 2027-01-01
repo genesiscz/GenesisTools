@@ -5,9 +5,7 @@
 
 import { formatLocalDate } from "@genesiscz/utils/date";
 import { logger } from "@genesiscz/utils/logger";
-import { SEVERITIES } from "@genesiscz/utils/work/model/vocab";
-import { waitsForOwner } from "@genesiscz/utils/work/model/wait";
-import type { RoutineLine } from "@genesiscz/utils/work/routines/reads";
+import { type DayFacts, dueOn, type RoutineLine, waitsHere } from "@genesiscz/utils/work/routines/reads";
 import { listRowSchema } from "@genesiscz/utils/work/wire";
 import type { z } from "zod";
 import { callWorkDoor } from "../doors";
@@ -57,7 +55,12 @@ async function openRows(ask: { store?: string; projects?: string[] }): Promise<L
     }
 }
 
-const weight = ({ severity }: ListRow) => (severity === undefined ? SEVERITIES.length : SEVERITIES.indexOf(severity));
+const factsOf = ({ state, severity, due, waiting }: ListRow): DayFacts => ({
+    state: state ?? "",
+    severity,
+    due,
+    waitsFor: waiting?.who,
+});
 
 export async function todayWork(now: Date): Promise<TodayWork> {
     const warnings: string[] = [];
@@ -84,23 +87,15 @@ export async function todayWork(now: Date): Promise<TodayWork> {
         rows.filter(({ project }) => project === undefined || !elsewhere.has(project))
     );
     const rows = (await Promise.all([local, ...remote])).flat();
-    const today = formatLocalDate(now);
-    const dueNow = ({ due }: ListRow) => (due ?? "9999").slice(0, 10) <= today;
-    // Few items have a due day, and a critical one is for today without it.
-    const due = rows
-        .filter((row) => row.state !== "spotted" && row.state !== "fixed")
-        .filter((row) => dueNow(row) || row.severity === "critical")
-        .sort((a, b) => weight(a) - weight(b) || (a.due ?? "9999").localeCompare(b.due ?? "9999"));
-    const waiting = rows.filter(
-        ({ state, waiting: wait }) => state === "fixed" || (wait !== undefined && waitsForOwner(wait.who))
-    );
+    const due = dueOn(rows, factsOf, formatLocalDate(now));
+    const waiting = rows.filter((row) => waitsHere(factsOf(row)));
 
     return {
-        due: due.slice(0, SHOWN).map((row) => ({
+        due: due.slice(0, SHOWN).map(({ row, note }) => ({
             ref: row.ref ?? "",
             title: row.title ?? "",
             project: row.project ?? "",
-            note: dueNow(row) ? `due ${row.due?.slice(0, 10)}` : "critical",
+            note,
         })),
         dueTotal: due.length,
         waiting: waiting.length,

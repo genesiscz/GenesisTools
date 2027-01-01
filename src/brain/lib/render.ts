@@ -41,7 +41,7 @@ function answersText({ words, passages, sources, weak }: Answers): string {
             ? `Nothing holds: ${words.join(", ")}.`
             : `${passages.length} ${passages.length === 1 ? "passage" : "passages"} for: ${words.join(", ")}${weak ? ". Each holds less than half of the question." : ""}`,
         ...passages.map(passageText),
-        ...(passages.some(({ source }) => source !== "notes") ? [OUTSIDE] : []),
+        ...(passages.some(({ outside }) => outside) ? [OUTSIDE] : []),
         ["Looked at:", ...sources.map((source) => `  ${sourceText(source)}`)].join("\n"),
     ].join("\n\n");
 }

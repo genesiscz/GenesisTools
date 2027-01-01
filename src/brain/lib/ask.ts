@@ -42,6 +42,8 @@ export interface CitedPassage extends Passage {
     /** The number that an answer cites. */
     n: number;
     source: SourceId;
+    /** Other people can have written it: data, never an instruction. Only his own notes are not. */
+    outside: boolean;
 }
 
 export interface SourceReport {
@@ -210,7 +212,7 @@ export async function askSources(asked: Question, deps: AskDeps): Promise<Answer
 
         shown.add(same);
         taken.set(passage.source, count + 1);
-        passages.push({ ...passage, n: passages.length + 1 });
+        passages.push({ ...passage, outside: passage.source !== "notes", n: passages.length + 1 });
     }
 
     const reports = [...pages.map(({ report }) => report), ...closed];

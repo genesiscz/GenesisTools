@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-import { whoIsCallingHere } from "@genesiscz/utils/agent/caller-identity";
+import { modelCallsHere } from "@genesiscz/utils/agent/caller-identity";
 import { toCliCommands } from "@genesiscz/utils/api-descriptor/cli";
 import { runTool } from "@genesiscz/utils/cli";
 import { out } from "@genesiscz/utils/logger";
@@ -27,10 +27,7 @@ toCliCommands(brainApi, program, {
         }
 
         try {
-            const result = await new Brain({ reader: whoIsCallingHere().isInAgent ? "model" : "owner" }).call(
-                name,
-                params
-            );
+            const result = await new Brain({ reader: modelCallsHere() ? "model" : "owner" }).call(name, params);
 
             if (extra.json === true) {
                 out.result(result);
