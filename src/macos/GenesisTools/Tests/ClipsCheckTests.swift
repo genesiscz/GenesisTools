@@ -189,7 +189,7 @@ final class ClipsCheckTests: ClipsWindowCase {
         seen.look(at: all[0], on: card)
         try await until("the picture") { seen.picture == .shown(path: "/dev/null/still.jpg", atSec: 4.5) }
         try await until("the number") { seen.fit != nil }
-        XCTAssertEqual(seen.fit.map(EffectSeen.says), "It would fit 2 of your 3 clips. One more was not looked at yet.")
+        XCTAssertEqual(seen.fit.map(EffectSeen.says), "Fits 2 of your 3 clips. 1 is not read yet.")
         backend.failures["proposal.still"] = ClipsFailure(sentence: "“Behind” cannot stand there: this clip has no words")
         seen.again()
         try await until("the reason") { seen.picture == .refused("“Behind” cannot stand there: this clip has no words") }
@@ -198,7 +198,7 @@ final class ClipsCheckTests: ClipsWindowCase {
         XCTAssertEqual(seen.picture, .none, "a sound has nothing to see")
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(backend.calls.count { $0 == "proposal.still" }, asked)
-        for (fits, of, unknown, words) in [(0, 0, 0, "You have no clips yet."), (0, 0, 4, "The app has not looked at your clips yet."), (3, 3, 0, "It would fit all of your 3 clips."), (0, 8, 2, "It would fit none of your 8 clips. 2 more were not looked at yet."), (1, 1, 0, "It would fit your one clip.")] {
+        for (fits, of, unknown, words) in [(0, 0, 0, "You have no clips yet."), (0, 0, 4, "The app has not looked at your clips yet."), (3, 3, 0, "Fits all of your 3 clips."), (0, 8, 2, "Fits none of your 8 clips. 2 are not read yet."), (1, 1, 0, "Fits your one clip.")] {
             XCTAssertEqual(EffectSeen.says(.init(fits: fits, of: of, unknown: unknown)), words)
         }
     }

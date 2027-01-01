@@ -460,9 +460,15 @@ final class ShellModel {
         case .today: today.value.map { $0.clips.isEmpty ? kept.isEmpty ? $0.streams.flatMap(\.unmade) : kept : $0.clips } ?? []
         case .clips: shownClips
         case .streamer(let slug): (clips.value ?? []).filter { $0.streamer == slug }
-        case .looks: (clips.value ?? []).filter(\.ready)
+        case .looks: examples
         default: []
         }
+    }
+
+    /// A full video shows the looks of many clips, so it is no example of one. A drawn video has no camera to lay out: it comes last.
+    private var examples: [ClipCard] {
+        let ready = (clips.value ?? []).filter { $0.ready && $0.origin != "compilation" }
+        return ready.filter { $0.origin != "studio" } + ready.filter { $0.origin == "studio" }
     }
 
     var shownClips: [ClipCard] {
@@ -547,10 +553,10 @@ final class ShellModel {
         chooseFirst()
     }
 
-    /// The first one that waits for a decision, so that the page opens where the work goes on.
+    /// The first one that waits for a decision, so that the page opens where the work goes on. Looks decides nothing: its first example.
     func chooseFirst() {
         if let now = card(chosen), now.isShown || now.id != waitsOnStage { return }
-        let rows = order.filter(\.isShown), made = rows.first { $0.ready && stage(of: $0) == .new } ?? rows.first
+        let rows = order.filter(\.isShown), made = rows.first { place == .looks || $0.ready && stage(of: $0) == .new } ?? rows.first
         guard let first = made ?? order.first(where: { $0.making != nil }) ?? order.first else { return chosen = nil }
         waitsOnStage = made == nil ? first.id : nil
         // The window chose it and not the person, so it makes no sound.

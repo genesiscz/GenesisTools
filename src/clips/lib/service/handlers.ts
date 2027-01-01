@@ -44,7 +44,7 @@ import { LIVE_PREPARE, type PrepareDeps } from "../prepare/live";
 import { setDraftState } from "../prepare/rows";
 import { sourceOfClip } from "../prepare/source";
 import { readDraft, readPrepareFile } from "../prepare/state";
-import { missingWords, wordsQuestion } from "../prepare/words";
+import { missingTogether, missingWords, wordsQuestion } from "../prepare/words";
 import { isRendered, planPreview } from "../preview";
 import { readProposals } from "../proposals";
 import { LIVE_POSTING, type PostingDeps } from "../publishers/deps";
@@ -749,23 +749,31 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
 
             return { run };
         },
-        "prepare.words": ({ sourceId, confirmed }, { by }) => {
-            const file = readPrepareFile(sourceId);
+        "prepare.words": ({ sourceId, also = [], confirmed }, { by }) => {
+            const open = [sourceId, ...also].flatMap((source) => {
+                const file = readPrepareFile(source);
 
-            if (!file) {
-                throw notFound(`Nothing is prepared under ${sourceId}`);
-            }
+                if (!file) {
+                    throw notFound(`Nothing is prepared under ${source}`);
+                }
 
-            const words = missingWords(file);
+                const words = missingWords(file);
+                return words ? [{ source, words }] : [];
+            });
 
-            if (!words) {
+            if (open.length === 0) {
                 return { status: "present" as const };
             }
 
+            const words = missingTogether(open.map((one) => one.words));
             const question = wordsQuestion(words);
-            return confirmed
-                ? { status: "started" as const, run: runs.words(sourceId, { shown: question, by: by() }) }
-                : { status: "confirm" as const, words, question };
+
+            if (!confirmed) {
+                return { status: "confirm" as const, words, question };
+            }
+
+            const [run] = open.map(({ source }) => runs.words(source, { shown: question, by: by() }));
+            return { status: "started" as const, run };
         },
         "draft.set": ({ clipId, state }, { by }) => {
             const known = readDraft(clipId);

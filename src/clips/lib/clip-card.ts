@@ -87,8 +87,10 @@ export const clipCardSchema = z.object({
     /** Where the clip starts in its recording. */
     atSec: z.number().nullable(),
     recordingId: z.string().nullable(),
-    /** Who found it. "viewers": they cut the moment out before the app did. */
-    origin: z.enum(["app", "person", "viewers", "studio"]),
+    /** Who found it. "viewers": they cut the moment out before the app did. "compilation": a full video of many clips. */
+    origin: z.enum(["app", "person", "viewers", "studio", "compilation"]),
+    /** The viewer who made the clip on the site. */
+    clippedBy: z.string().nullable().default(null),
     /** Who kept or dropped it: "you", or the name of an agent. Null while nobody decided. */
     decidedBy: z.string().nullable(),
     /** Why it was chosen. Empty: somebody cut it by its seconds. */

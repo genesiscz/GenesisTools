@@ -260,9 +260,13 @@ function whyOf(clip: Clip, prepared: MadeClip | undefined): Why[] {
     return own.length > 0 ? own : whyFromWords(prepared?.moment.reasons ?? [], clip.source);
 }
 
-function originOf({ origin, candidateId }: Clip, main: Reason | null): ClipCard["origin"] {
-    if (origin?.kind === "studio") {
-        return "studio";
+function originOf({ origin, candidateId, clippedBy }: Clip, main: Reason | null): ClipCard["origin"] {
+    if (origin?.kind === "studio" || origin?.kind === "compilation") {
+        return origin.kind;
+    }
+
+    if (clippedBy) {
+        return "viewers";
     }
 
     const isByHand = origin ? origin.kind !== "moment" : candidateId === null && main === null;
@@ -335,6 +339,7 @@ function cardOf(
         atSec: clip.source.site === "file" ? null : clip.source.fromSec,
         recordingId: recordingOf(clip, prepared),
         origin: originOf(clip, chosenFor),
+        clippedBy: clip.clippedBy,
         decidedBy: decision ? (decision.by.kind === "person" ? "you" : (decision.by.name ?? "an agent")) : null,
         why,
         main: chosenFor ?? heardMost(marks ?? []),

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { jsonItems, jsonMembers, skipJsonSpace } from "@genesiscz/utils/json-spans";
@@ -8,7 +8,7 @@ import { activitySchema } from "../activity";
 import { candidatesFileSchema } from "../candidates";
 import { locateCandidate } from "../cut";
 import { wordsForWindow } from "../for-window";
-import { transcriptPathFor } from "../paths";
+import { factsPathFor, transcriptPathFor } from "../paths";
 import { addRangeCandidate } from "../range-candidate";
 import { NewerPicture, StillLine } from "../still-line";
 import { readStreamerMemory } from "../streamer-memory";
@@ -350,6 +350,12 @@ describe("the clips service on its socket", () => {
 
         const gallery = await call("captions.styles", { clipId: clip.id });
         expect(gallery.styles.length).toBeGreaterThanOrEqual(24);
+        // A clip that nobody scanned, such as a full video, wears none, and the styles are there all the same.
+        const facts = factsPathFor(clip.movie);
+        renameSync(facts, `${facts}.away`);
+        const bare = await call("captions.styles", { clipId: clip.id });
+        renameSync(`${facts}.away`, facts);
+        expect([bare.styles.length, bare.chosen, bare.phrase]).toEqual([gallery.styles.length, null, null]);
         expect(gallery.chosen).toBeNull();
         expect(gallery.follows.find((follow) => follow.id === "speaker")?.blocked).toContain("two people");
         const captions = { clipId: clip.id, styleId: "comic", follow: "face", changes: { color: "#30D158" } } as const;

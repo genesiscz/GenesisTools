@@ -1,5 +1,5 @@
-import { listPrepareFiles, type PrepareFile } from "../prepare/state";
-import { missingWords, wordsQuestion } from "../prepare/words";
+import { listPrepareFiles, type MissingWords, type PrepareFile } from "../prepare/state";
+import { missingTogether, missingWords, wordsQuestion } from "../prepare/words";
 import { readRecording } from "../recording";
 import { streamTitle } from "../stream-title";
 import type { Ask } from "./areas/today/ask";
@@ -63,31 +63,45 @@ function writeWords(jobs: JobQueue): Ask[] {
     // A clip that was made ready alone has a file of its own too, and the question about its stream counts it already.
     const isAsked = ({ source, clips }: PrepareFile) =>
         source.kind === "clip" && clips.every(({ clipId }) => inStreams.has(clipId));
-    return files.flatMap((file) => {
-        if (isAsked(file)) {
-            return [];
-        }
-
+    const silent = files.flatMap((file) => {
         const isInWork = asked.has(file.source.id) || workOn(jobs, file.source.id) !== null;
-        const missing = isInWork ? null : missingWords(file);
-
-        if (!missing) {
-            return [];
-        }
-
-        const { id, title, streamer, kind } = file.source;
-        return [
-            {
-                key: `words:${id}`,
-                text: `${plural(missing.clips, "clip")} of "${streamTitle(title)}" ${missing.clips === 1 ? "has" : "have"} no words, so no captions. Write down what is said?`,
-                costs: wordsQuestion(missing),
-                answers: [
-                    { label: "Write them down", method: "prepare.words", params: { sourceId: id, confirmed: true } },
-                ],
-                about: { ...(streamer ? { streamer } : {}), ...(kind === "recording" ? { vodId: id } : {}) },
-            },
-        ];
+        const missing = isAsked(file) || isInWork ? null : missingWords(file);
+        return missing ? [{ source: file.source, missing }] : [];
     });
+    const streams = silent.filter(({ source }) => source.kind !== "clip");
+    // Clips that were made one by one would fill the page with the same question.
+    const alone = silent.filter(({ source }) => source.kind === "clip");
+    return [...streams.map((one) => [one]), ...(alone.length > 0 ? [alone] : [])].map(askForWords);
+}
+
+type Silent = { source: PrepareFile["source"]; missing: MissingWords };
+
+function askForWords(all: Silent[]): Ask {
+    const [{ source }, ...more] = all;
+    const { id, title, streamer, kind } = source;
+    const missing = missingTogether(all.map((one) => one.missing));
+    const name = `"${streamTitle(title)}"`;
+    const whose =
+        kind === "clip"
+            ? missing.clips === 1
+                ? `The clip ${name}`
+                : plural(missing.clips, "clip")
+            : `${plural(missing.clips, "clip")} of ${name}`;
+    const also = more.map((one) => one.source.id);
+    const isOfOne = all.every((one) => one.source.streamer === streamer);
+    return {
+        key: `words:${[id, ...also].join("+")}`,
+        text: `${whose} ${missing.clips === 1 ? "has" : "have"} no words, so no captions. Write down what is said?`,
+        costs: wordsQuestion(missing),
+        answers: [
+            {
+                label: "Write them down",
+                method: "prepare.words",
+                params: { sourceId: id, ...(also.length > 0 ? { also } : {}), confirmed: true },
+            },
+        ],
+        about: { ...(streamer && isOfOne ? { streamer } : {}), ...(kind === "recording" ? { vodId: id } : {}) },
+    };
 }
 
 /** What waits for him in the work of the app. The same questions stand on Today and in the panel "At work". */

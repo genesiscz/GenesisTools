@@ -15,7 +15,9 @@ struct CaptionsTab: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: "\(model.styles.answer?.example == nil ? "Point at one, and it says his words." : "This clip has no words, so an example speaks.") Click, and all new clips\(model.streamer.map { " of \(name($0))" } ?? "") use it.")
                 .font(ClipsFont.read(14)).foregroundStyle(skin(.second)).lineLimit(1).padding(.top, 16)
-            if styles.isEmpty {
+            if styles.isEmpty, let failure = model.styles.failure {
+                PageFailed(failure: failure) { model.styles.readAgain() }
+            } else if styles.isEmpty {
                 PageWaits(title: "Reading the styles")
             } else {
                 ScrollViewReader { reader in
