@@ -60,13 +60,14 @@ export interface ClipState {
  * changed in the editor says so, and one that is not there any more is open again.
  */
 export function reconciled(movie: string, edit: EditProject): ProposalsFile {
-    const saved = readProposals(movie) ?? { version: 1, movie, proposals: [] };
+    const newest = readProposals(movie) ?? { version: 1, movie, proposals: [] };
     const { index, steps } = standingStep(movie, edit);
 
-    if (index >= 0 && steps[index].edit !== saved.edit) {
-        return keepAnswers(steps[index].file, saved);
+    if (index >= 0 && steps[index].edit !== newest.edit) {
+        return keepAnswers(steps[index].file, newest);
     }
 
+    const saved = index >= 0 ? newest : listBefore({ movie, edit, newest, steps });
     const made = saved.made ?? {};
     const known = saved.proposals.map((item): Proposal => {
         const items = made[item.id];
@@ -90,6 +91,38 @@ export function reconciled(movie: string, edit: EditProject): ProposalsFile {
         { ...saved, proposals: known, ...(saved.clock ? { clock: clockUnder(saved.clock, edit) } : {}) },
         edit
     );
+}
+
+/**
+ * The list that a change in the editor was made on. After an undo there the newest list is of a later step than the edit. A
+ * layout that had come back with the undo then counted as switched off, and the next one was put beside it.
+ */
+function listBefore({
+    movie,
+    edit,
+    newest,
+    steps,
+}: {
+    movie: string;
+    edit: EditProject;
+    newest: ProposalsFile;
+    steps: readonly Step[];
+}): ProposalsFile {
+    for (const { before } of undoOf(movie, edit).toReversed()) {
+        const marks = editMarks(before);
+
+        if (newest.edit !== undefined && marks.includes(newest.edit)) {
+            return newest;
+        }
+
+        const step = steps.findLast((one) => marks.includes(one.edit));
+
+        if (step) {
+            return keepAnswers(step.file, newest);
+        }
+    }
+
+    return newest;
 }
 
 /** Two answers at once lost one of the two until 2026-12-28: its texts and layers stood in the edit, and the list said "open". */
