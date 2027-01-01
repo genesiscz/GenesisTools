@@ -64,7 +64,7 @@ extension EditorModel {
         if part.key == "clips" {
             let longer = b.outputDurationUs - a.outputDurationUs
             if counts.1 > counts.0 { return (longer < 0 ? "Cut" : "Split", .cut) }
-            if counts.1 < counts.0 { return (longer > 0 ? "Put Back" : longer == 0 ? "Join" : "Delete Clip", .cut) }
+            if counts.1 < counts.0 { return (longer > 0 ? "Put Back" : longer == 0 ? "Join" : "Take Out Piece", .cut) }
             return ("Clip Change", .cut)
         }
         if counts.1 > counts.0 { return ("Add \(named.0)", named.1) }

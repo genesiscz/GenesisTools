@@ -136,7 +136,8 @@ extension ClipsWindowModel {
     }
 
     func set(_ part: ClipsLook.Part, to value: String) {
-        guard var shown = clip.value, let choice = shown.look?[part], choice.value != value,
+        // Before a scan the clip has its first values and shows none of them: a press on one of them starts the scan.
+        guard var shown = clip.value, let choice = shown.look?[part], choice.value != value || part == .layout && !shown.facts.scanned,
               let option = choice.options.first(where: { $0.id == value }), option.blocked == nil else { return }
         // The tile answers in the same frame; the picture follows as soon as the service has it.
         shown.look?[part].value = value

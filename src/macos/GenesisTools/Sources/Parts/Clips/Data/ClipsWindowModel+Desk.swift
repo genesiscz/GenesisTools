@@ -4,7 +4,7 @@ import Foundation
 // with the tools of a clip. Both write one file: the desk writes before the service does, and reads what the service wrote.
 extension ClipsWindowModel {
     /// The kinds that the live picture has grips for.
-    static let deskKinds: Set<String> = ["text", ClipsKind.note, "zoom", "layer", "shape", "redaction"]
+    static let deskKinds: Set<String> = ["text", ClipsKind.note, "zoom", "layer", "shape", "redaction", "colour"]
 
     /// The live picture is in front. An idea that is not in the clip yet is no part of the edit, so the service draws that one,
     /// and the wide source has a player of its own.

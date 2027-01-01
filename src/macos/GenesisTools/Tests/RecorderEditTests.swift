@@ -1448,7 +1448,7 @@ final class RecorderEditTests: XCTestCase {
         XCTAssertEqual(EditorModel.changeName(from: base, to: cut).name, "Cut", "two clips, and a second is gone")
         XCTAssertEqual(EditorModel.changeName(from: cut, to: base).name, "Put Back", "one clip, and the second is there again")
         XCTAssertEqual(EditorModel.changeName(from: clips((0, 4_000_000), (4_000_000, 10_000_000)), to: base).name, "Join")
-        XCTAssertEqual(EditorModel.changeName(from: cut, to: clips((0, 4_000_000))).name, "Delete Clip")
+        XCTAssertEqual(EditorModel.changeName(from: cut, to: clips((0, 4_000_000))).name, "Take Out Piece")
         var moved = withText
         moved.texts?[0].x = 0.3
         XCTAssertEqual(EditorModel.changeName(from: withText, to: moved).name, "Text Change")

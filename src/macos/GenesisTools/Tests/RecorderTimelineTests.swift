@@ -286,6 +286,18 @@ final class RecorderTimelineTests: XCTestCase {
         XCTAssertEqual(model.project.zooms.map(\.id), ["z1"], "undo brings it back")
     }
 
+    /// The Clips window chooses in its own list, so a page takes out what it shows and not what this editor has selected.
+    func testAPageTakesOutWhatItShowsWhenNothingIsSelected() {
+        let model = model(zooms: [EditProject.Zoom(id: "z1", startUs: 6_000_000, endUs: 8_000_000, scale: 1.5)])
+        XCTAssertEqual(model.selection, .none)
+        let clip = model.project.clips[0].id
+        model.delete(.clip(clip))
+        XCTAssertEqual(service.sentOps.last as NSDictionary?, ["op": "deleteClip", "clip": clip] as NSDictionary)
+        model.selection = .zoom("z1")
+        model.delete(.clip(clip))
+        XCTAssertEqual(model.selection, .zoom("z1"), "what is selected stays when another thing goes")
+    }
+
     func testAClickBesideAZoomAddsOneThereInsteadOfSelectingIt() {
         let zoom = EditProject.Zoom(id: "z1", startUs: 6_000_000, endUs: 8_000_000, scale: 1.5)
         let model = model(zooms: [zoom])
