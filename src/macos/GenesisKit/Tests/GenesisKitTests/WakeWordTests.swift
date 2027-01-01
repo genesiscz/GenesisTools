@@ -896,7 +896,7 @@ final class WakeRecognizerTests: XCTestCase {
             engine.isAvailable = available
             engine.supportsOnDeviceRecognition = onDevice
             XCTAssertThrowsError(try recognizer.begin(localeIdentifier: "cs-CZ", phrase: "hey genesis",
-                                                      heard: { _, _ in }, ended: {}))
+                                                      heard: { _, _ in }, ended: { _ in }))
         }
         XCTAssertEqual(engine.tasks, 0)
     }
