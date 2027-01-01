@@ -18,6 +18,11 @@ export function machineSettingPath(path: string): MachineSettingPath | undefined
 
 /** A value a machine setting can hold, or null when it holds none (the default applies). */
 export function machineSettingValue(value: unknown): MachineSettingValue | null {
+    if (Array.isArray(value)) {
+        const plain = value.filter((entry) => typeof entry === "string" || typeof entry === "number");
+        return plain.length === value.length ? plain : null;
+    }
+
     return typeof value === "boolean" || typeof value === "number" || typeof value === "string" ? value : null;
 }
 

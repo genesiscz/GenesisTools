@@ -40,6 +40,8 @@ export interface RoutineDeps {
     meetings(from: Date, to: Date): Promise<MeetingsRead>;
     /** The page of an item, or null where no page can open. */
     link(ref: string): string | null;
+    /** A page of the work web, or null where there is none. */
+    page?(name: "week"): string | null;
 }
 
 type Report = RoutinesRunResult["reports"][number];
@@ -76,16 +78,18 @@ export function textOf(
     label: string,
     lists: readonly RoutineList[],
     meeting: NextMeeting | null,
-    link: RoutineDeps["link"]
+    link: RoutineDeps["link"],
+    page: RoutineDeps["page"]
 ): Told {
     const full = lists.filter(({ lines }) => lines.length > 0);
     const at = meeting === null ? null : formatLocalDateTimeStamp(meeting.start, { seconds: false }).slice(-5);
     const title = meeting === null ? label : `${label}: ${meeting.title}, ${at}`;
     const rest = (lines: readonly unknown[]) => (lines.length > LINES ? [`and ${lines.length - LINES} more`] : []);
 
-    const markdown = full.map(({ heading, lines }) =>
+    const markdown = full.map(({ heading, lines, advice }) =>
         [
             `**${heading}** (${lines.length})`,
+            ...(advice === undefined ? [] : [advice]),
             "",
             ...lines.slice(0, LINES).map(({ ref, title, project, note }) => {
                 const page = link(ref);
@@ -97,18 +101,24 @@ export function textOf(
             ...rest(lines).map((more) => `- ${more}`),
         ].join("\n")
     );
-    const plain = full.map(({ heading, lines }) =>
+    const plain = full.map(({ heading, lines, advice }) =>
         [
             `${heading} (${lines.length}):`,
+            ...(advice === undefined ? [] : [advice]),
             ...lines.slice(0, LINES).map(({ title, note }) => `• ${title}${note === null ? "" : ` (${note})`}`),
             ...rest(lines),
         ].join("\n")
     );
     const join = meeting?.link ?? null;
+    const planner = full.some((list) => list.page === "week") ? (page?.("week") ?? null) : null;
 
     return {
         title,
-        markdown: [...(join === null ? [] : [`[Join the meeting](${join})`]), ...markdown].join("\n\n"),
+        markdown: [
+            ...(join === null ? [] : [`[Join the meeting](${join})`]),
+            ...markdown,
+            ...(planner === null ? [] : [`[Open the week plan](${planner})`]),
+        ].join("\n\n"),
         plain: plain.join("\n\n"),
     };
 }
@@ -196,7 +206,7 @@ async function tell(deps: RoutineDeps, { id, routine, key, meeting }: Due, dryRu
         return { ...blank, outcome: "nothing-to-tell" };
     }
 
-    const told = textOf(routine.label, lists, meeting, deps.link);
+    const told = textOf(routine.label, lists, meeting, deps.link, deps.page);
     const text = `${told.title}\n\n${told.plain}`;
 
     if (dryRun) {

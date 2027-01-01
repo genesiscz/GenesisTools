@@ -38,6 +38,7 @@ import { roleAskOf, rolesOf } from "../rules/roles";
 import { SNOOZE_WHO } from "../snooze";
 import { retagged } from "../tags";
 import { EVENT_PROOF, INTAKE_TRIGGER_ID, type ReminderId, type TriggerDef } from "../triggers/types";
+import type { ReminderMark } from "../wire";
 import { claimKeyOf, type Membership, type Resolved, type StoreView } from "./view";
 
 /** What an integration may file. It never judges a severity, so an entry has none. */
@@ -190,6 +191,8 @@ export type WorkCommand =
           ifRev?: number;
       }
     | { verb: "unsnooze"; ref: string; ifRev?: number }
+    /** The time of the last reminder on each wait, one write for all; `to: null` takes the note back. */
+    | { verb: "reminded"; marks: ReminderMark[] }
     // Outside blockers (w_v164gb6b): the handler's kind read the target and chose the events that clear it.
     | {
           verb: "block";
@@ -532,6 +535,7 @@ function nextWait(
         since: moved ? now : current.since,
         // Snooze (w_5ijkz4x5): a new note keeps the snooze; a new who or what ends it.
         ...(!moved && current.until !== undefined ? { until: current.until } : {}),
+        ...(!moved && current.remindedAt !== undefined ? { remindedAt: current.remindedAt } : {}),
     };
     const same = current !== undefined && !moved && value.note === current.note && value.link === current.link;
     return { value: same ? undefined : value };
@@ -2659,6 +2663,8 @@ function guardRoles(input: {
         case "block":
         case "unblock":
             return check(command.ref, "edit");
+        case "reminded":
+            return first(command.marks.map(({ ref }) => check(ref, "edit")));
         case "edit": {
             const stored = view.resolve(command.ref)?.item;
             const titleChanges = command.title !== undefined && command.title.trim() !== stored?.title;
@@ -2975,6 +2981,8 @@ function decideVerb(command: WorkCommand, view: StoreView, env: WriteEnv): Decis
             return decideSnooze(command, view, env);
         case "unsnooze":
             return decideUnsnooze(command, view, env);
+        case "reminded":
+            return decideReminded(command, view, env);
         case "block":
             return decideBlock(command, view, env);
         case "unblock":
@@ -3513,6 +3521,33 @@ function decideUnblock(cmd: Extract<WorkCommand, { verb: "unblock" }>, view: Sto
         diagnostics: [],
         next: [],
     };
+}
+
+/** The owner sent a reminder (or took the note back): each wait keeps the time, its start stays. */
+function decideReminded(cmd: Extract<WorkCommand, { verb: "reminded" }>, view: StoreView, env: WriteEnv): Decision {
+    const changes: NewChange[] = [];
+    const items: ItemId[] = [];
+
+    for (const { ref, to } of cmd.marks) {
+        const item = view.resolve(ref)?.item;
+
+        if (item === undefined) {
+            return notFound(ref);
+        }
+
+        const wait = item.fields.waitingFor;
+        items.push(item.id);
+
+        if (wait === undefined || (wait.remindedAt ?? null) === to) {
+            continue;
+        }
+
+        const { remindedAt: _before, ...rest } = wait;
+        const waitingFor = { ...rest, ...(to === null ? {} : { remindedAt: to }) };
+        changes.push({ ...base(env, item.id), kind: "edited", payload: { set: { fields: { waitingFor } } } });
+    }
+
+    return { ok: true, changes, legacy: [], items, diagnostics: [], next: [] };
 }
 
 /**

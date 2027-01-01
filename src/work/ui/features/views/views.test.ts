@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { pathSteps } from "@app/work/ui/components/item-path";
+import { daysFor, LEFT_OUT, placedRow, roomOf, shiftWeek } from "@app/work/ui/features/week/week-model";
 import { WorkCallError } from "@app/work/ui/lib/api";
 import {
     CALENDAR_DAY_KINDS,
@@ -17,6 +18,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import { OPEN_STATES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
+import type { WeekProposal, WeekResult } from "@genesiscz/utils/work/week/shapes";
 import {
     changedLately,
     forgetSearch,
@@ -1041,5 +1043,60 @@ describe("a settings patch that takes an override back", () => {
 
         expect(after.projects.demo).toEqual({ density: "compact" });
         expect(Object.keys(undone.projects)).toEqual([]);
+    });
+});
+
+describe("the moves of the week page", () => {
+    const day = (date: string, past = false) => ({
+        day: date,
+        past,
+        meetings: { count: 0, hours: 0 },
+        free: 8,
+        standing: 0,
+        room: 6,
+    });
+    const week: WeekResult = {
+        today: "2027-01-05",
+        monday: "2027-01-04",
+        days: [day("2027-01-04", true), day("2027-01-05"), day("2027-01-06"), day("2027-01-07")],
+        proposals: [],
+        left: [],
+        standing: [],
+        unranked: 0,
+        calendar: { state: "read", reason: null, fix: null, seen: [] },
+        settings: { from: "09:00", to: "17:00", days: [1, 2, 3, 4], defaultHours: 1, keepFree: 20, calendars: [] },
+    };
+    const proposal: WeekProposal = {
+        ref: "w_a",
+        title: "Send the offer",
+        project: "Shop",
+        severity: null,
+        ownDue: null,
+        start: "2027-01-05",
+        due: "2027-01-05",
+        hours: 2,
+        days: [{ day: "2027-01-05", hours: 2 }],
+        why: "No due day.",
+    };
+
+    test("a move takes the due day along when the item had none, and the room of the day follows", () => {
+        const row = placedRow(proposal, { w_a: "2027-01-07" }, week);
+
+        expect(row).toMatchObject({ start: "2027-01-07", due: "2027-01-07", moved: true });
+        expect(row === null ? null : roomOf(week.days[3] ?? day(""), [row])).toBe(4);
+        expect(placedRow(proposal, { w_a: LEFT_OUT }, week)).toBeNull();
+    });
+
+    test("a due day of the item stays, and no day after it is offered", () => {
+        const dated = { ...proposal, ownDue: "2027-01-06", due: "2027-01-06" };
+
+        expect(daysFor(dated, week)).toEqual(["2027-01-05", "2027-01-06"]);
+        expect(placedRow(dated, { w_a: "2027-01-06" }, week)).toMatchObject({ due: "2027-01-06" });
+        expect(daysFor({ ...dated, ownDue: "2026-12-29" }, week)).toHaveLength(3);
+    });
+
+    test("the week before and after are its Mondays", () => {
+        expect(shiftWeek("2027-01-04", -1)).toBe("2026-12-28");
+        expect(shiftWeek("2027-01-04", 1)).toBe("2027-01-11");
     });
 });

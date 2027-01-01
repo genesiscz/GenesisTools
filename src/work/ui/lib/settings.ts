@@ -192,8 +192,11 @@ const settingsShape = {
     ),
     /** The sort keys of the grid, first one first; "-due" sorts down. Empty: the manual order. */
     sort: z.catch(z.array(z.string()), []),
-    /** At most two levels of grouping ("project", "state", "type", ...). */
-    groupBy: z.catch(z.array(z.string()).check(z.maxLength(2)), []),
+    /**
+     * At most two levels of grouping ("project", "state", "type", ...). Severity until a person picks one: an empty
+     * list in a saved document is his "no groups" and stays.
+     */
+    groupBy: z.catch(z.array(z.string()).check(z.maxLength(2)), ["severity"]),
     /** The projects the all-projects views show; empty means every project. */
     projects: z.catch(z.array(z.string()), []),
     /** Hide an epic or a parent row whose children are on screen anyway. */
@@ -397,7 +400,7 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
     quickViews: "The built-in views listed first in the Views menu of the toolbar, in this order.",
     staleDays: "How many days an item may stay active, fixed or reopened before the grid marks it as stale.",
     sort: "How the grid sorts; empty keeps the manual order.",
-    groupBy: "Up to two levels of grouping in the grid.",
+    groupBy: "Up to two levels of grouping in the grid; severity at first.",
     projects: "The projects the all-projects views show; none picked shows every project.",
     hideContainers: "Hide parent rows whose children are on screen anyway.",
     listPath:

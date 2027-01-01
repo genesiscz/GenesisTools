@@ -19,7 +19,8 @@ import { formatDate } from "@app/work/ui/lib/dates";
 import { moveInOutline, type OutlineMove, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
 import { parseWorkSearch, type WorkSearch } from "@app/work/ui/lib/search";
 import { resetWorkSettings } from "@app/work/ui/lib/settings";
-import { pushUndo, type UndoEntry, type UndoResult, workUndo } from "@app/work/ui/lib/undo";
+import { invalidateWork, type Touched, touchedBy, WORK_QUERY_ROOT } from "@app/work/ui/lib/subjects";
+import { pushUndo, sameValue, type UndoEntry, type UndoResult, workUndo } from "@app/work/ui/lib/undo";
 import { type StateVerb, VERB_STATE } from "@app/work/ui/lib/verbs";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
@@ -43,10 +44,10 @@ import {
 import { useCallback } from "react";
 
 export const workKeys = {
-    all: ["work"] as const,
+    all: [WORK_QUERY_ROOT] as const,
     /** Every query of one method. */
-    of: (method: WorkMethodName) => ["work", method] as const,
-    method: <M extends WorkMethodName>(method: M, params: WorkInput<M>) => ["work", method, params] as const,
+    of: (method: WorkMethodName) => [WORK_QUERY_ROOT, method] as const,
+    method: <M extends WorkMethodName>(method: M, params: WorkInput<M>) => [WORK_QUERY_ROOT, method, params] as const,
 };
 
 /** The key of the signed-in person's own answer on a hosted store; null in it means "not signed in". */
@@ -155,8 +156,8 @@ function taken<M extends WorkMethodName>(method: M, reply: Reply<WorkResults[M]>
 
 /**
  * One write through the web door. It carries a request id, so the live link drops the echo of this tab's own write.
- * After the reply, or a failure, every work query is marked stale: the store is the truth, the cache only bridges
- * the wait. A dry run touches no cache.
+ * After the reply, the queries that its receipt names are marked stale, and after a failure every one: the store is
+ * the truth, the cache only bridges the wait. A dry run touches no cache.
  */
 export async function writeWork<M extends WorkMethodName>(
     client: QueryClient,
@@ -182,8 +183,13 @@ export async function writeWork<M extends WorkMethodName>(
         written = before.map(([key]) => client.getQueryData<OutlineResult>(key));
     }
 
+    // Null: the store said that nothing changed. A write that failed says nothing, so everything is read again.
+    let touched: Touched | null = {};
+
     try {
-        return taken(method, await callWork(method, write.params, call));
+        const reply = taken(method, await callWork(method, write.params, call));
+        touched = touchedBy(reply);
+        return reply;
     } catch (error) {
         // Only a cache that still holds what this write put there goes back: a later write or a fresher read is not
         // this write's to undo. The invalidation below reads the store again either way.
@@ -195,7 +201,12 @@ export async function writeWork<M extends WorkMethodName>(
 
         throw error;
     } finally {
-        void client.invalidateQueries({ queryKey: workKeys.all });
+        if (touched !== null) {
+            invalidateWork(client, touched);
+        } else if (write.optimistic !== undefined) {
+            // The outlines show the guess of a write that changed nothing, so they read the store again.
+            void client.invalidateQueries({ queryKey: outlines });
+        }
     }
 }
 
@@ -206,7 +217,7 @@ function recordOf(value: unknown): Record<string, unknown> {
 
 /**
  * A write by method name, for an undo or a redo: the planner builds its params from the store's own values, so the
- * method table's types cannot check them here; the store still judges every param. Every work query goes stale after.
+ * method table's types cannot check them here; the store still judges every param. The queries of its receipt go stale.
  */
 export async function writeWorkLoose(
     client: QueryClient,
@@ -214,10 +225,16 @@ export async function writeWorkLoose(
     params: Record<string, unknown>,
     call: WorkCallOptions = {}
 ): Promise<void> {
+    let touched: Touched | null = {};
+
     try {
-        unwrapWork(method, await callWorkLoose(method, params, { ...call, request: call.request ?? newRequestId() }));
+        const reply = await callWorkLoose(method, params, { ...call, request: call.request ?? newRequestId() });
+        unwrapWork(method, reply);
+        touched = touchedBy(reply);
     } finally {
-        void client.invalidateQueries({ queryKey: workKeys.all });
+        if (touched !== null) {
+            invalidateWork(client, touched);
+        }
     }
 }
 
@@ -464,7 +481,7 @@ export async function whileHeld({
     words: string;
     run: () => Promise<void>;
 }): Promise<UndoResult> {
-    if (now !== written && now !== target) {
+    if (!sameValue(now, written) && !sameValue(now, target)) {
         return { kept: [words] };
     }
 
@@ -619,6 +636,12 @@ const MACHINE_SETTING_WORDS: Record<string, string> = {
     "reminders.wait.enabled": "the old-wait nudge",
     "reminders.wait.afterDays": "the days before a wait nudge",
     "reminders.calls.hold": "whether a banner waits for the end of a call",
+    "week.from": "the start of the working day",
+    "week.to": "the end of the working day",
+    "week.days": "the work days",
+    "week.defaultHours": "the hours of an item with no estimate",
+    "week.keepFree": "the share of a day that stays free",
+    "week.calendars": "the calendars that count as meetings",
     "links.paths.note": "this Mac's opener of notes",
     "links.paths.code": "this Mac's opener of source files",
     "links.paths.folder": "this Mac's opener of folders",

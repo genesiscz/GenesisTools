@@ -11,7 +11,8 @@ import { useEditPlaces } from "@app/work/ui/features/detail/edit-place";
 import { actorLabel } from "@app/work/ui/features/detail/model";
 import { CopyButton } from "@app/work/ui/features/detail/Outside";
 import { DETAIL_LIST, DETAIL_ROW, Hint, MiddleText } from "@app/work/ui/features/detail/parts";
-import { useWorkWrite, workKeys } from "@app/work/ui/lib/hooks";
+import { useWorkWrite } from "@app/work/ui/lib/hooks";
+import { invalidateWritten } from "@app/work/ui/lib/subjects";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { Pointer } from "@genesiscz/utils/work/model/item";
 import type { ShowResult } from "@genesiscz/utils/work/read";
@@ -216,14 +217,15 @@ export function Attachments({ data }: { data: ShowResult }) {
 
         try {
             for (const one of files) {
-                await uploadAttachment(item, one);
+                invalidateWritten(client, await uploadAttachment(item, one));
                 kept.push(one);
             }
         } catch (error) {
+            // A file that failed says nothing about what the store kept, so everything is read again.
+            invalidateWritten(client);
             setUnsent({ files: files.filter((one) => !kept.includes(one)), error });
         } finally {
             setCopying((count) => count - files.length);
-            await client.invalidateQueries({ queryKey: workKeys.all });
         }
     };
 

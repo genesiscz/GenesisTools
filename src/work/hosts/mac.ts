@@ -12,6 +12,7 @@ import { inboxLine } from "../adapters/notify";
 import { agentPort } from "../agents/port";
 import { connectorPort, syncNeededAfter } from "../connectors";
 import { integrationPort } from "../integrations/port";
+import { reminderWriterPort } from "../reminder/port";
 import { routinePort } from "../routines/port";
 import { triggerPort } from "../triggers";
 import type { StoreHost } from "./types";
@@ -44,6 +45,7 @@ export function macHost(): StoreHost {
             integrations: integrationPort(),
             routines: routinePort(),
             agents: agentPort(),
+            reminderWriter: reminderWriterPort(),
         }),
         ruleLoader: (at) => projectRuleLoader(at),
         context: async (input) => (await contextHere(input)).report,

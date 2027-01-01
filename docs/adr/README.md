@@ -203,6 +203,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0173 | [A text goes outside once, after a yes to that exact text](0173-a-text-goes-outside-once-after-a-yes-to-that-text.md) | Accepted | 2026-12-31 | The owner and his agents answer in other tools from an item, and nobody can take such a comment back |
 | 0174 | [Only the owner starts an agent on an item](0174-only-the-owner-starts-an-agent-on-an-item.md) | Accepted | 2026-12-31 | One button joins a work item and an agent, and a session costs budget |
 | 0175 | [A question reads everything, and a model only what the owner opened](0175-a-question-reads-everything-and-a-model-only-what-the-owner-opened.md) | Accepted | 2026-12-31 | One question over notes, work, sessions, meetings, mail and Teams |
+| 0180 | [A change names what it touches, and a page reads again only that](0180-a-change-names-what-it-touches.md) | Accepted | 2027-01-01 | Fewer reads of the work web after each write |
 
 ## Live computer use
 

@@ -94,6 +94,7 @@ import {
     type TriageRow,
     triage,
 } from "./read";
+import { draftReply, marksOf, waitsReply, writeReply } from "./reminder/doors";
 import { type ReopenData, reopen } from "./reopen";
 import { projectCheckouts } from "./repository";
 import { routineSet, routines, routinesInstall, routinesRun, routinesUninstall } from "./routines/doors";
@@ -181,6 +182,9 @@ import type {
 } from "./triggers/types";
 import { personUiGet, personUiSet, type UiSetOutcome, type UiStateEntry, uiGet, uiSet } from "./ui-state";
 import { setWatch, watchedItems, watcherOf } from "./watch";
+import { weekAccept, weekPlan } from "./week/doors";
+import { resolveWeekSettings, type WeekAcceptResult, type WeekResult } from "./week/shapes";
+import type { PersonWaits, ReminderDraftResult, ReminderMark, ReminderWriteResult } from "./wire";
 
 export interface CallOptions {
     request?: string;
@@ -317,6 +321,12 @@ export interface WorkResults {
     uiSet: { rev: number };
     trigger: WriteData;
     untrigger: WriteData;
+    waits: PersonWaits[];
+    reminderDraft: ReminderDraftResult;
+    reminderWrite: ReminderWriteResult;
+    reminded: WriteData & { marks: ReminderMark[] };
+    week: WeekResult;
+    weekAccept: WeekAcceptResult;
     // Snooze (w_5ijkz4x5).
     snooze: WriteData;
     unsnooze: WriteData;
@@ -2486,6 +2496,24 @@ export const workHandlers: WorkHandlers = {
             : failReply("machineSet", [errorDiagnostic("CONFIG_REFUSED", result.problem, "value")]);
     },
 
+    async week(p, session) {
+        return weekPlan(p, {
+            ctx: callContext(session),
+            settings: resolveWeekSettings(readWorkConfig(session.configPath).value.machine?.week),
+            busy: session.ctx.ports.routines?.busy,
+            now: new Date(nowOf(session)),
+        });
+    },
+
+    weekAccept: (p, session) =>
+        onceByRequest(session, () =>
+            weekAccept(p, {
+                ctx: callContext(session),
+                dryRun: session.call.dryRun === true,
+                request: session.call.request,
+            })
+        ),
+
     integrations: (_p, session) => integrations(intakeAsk(session)),
     integrationUse: (p, session) => onceByRequest(session, () => integrationUse(p, intakeAsk(session))),
     reply: (p, session) => replyOutside(p, intakeAsk(session)),
@@ -2613,6 +2641,47 @@ export const workHandlers: WorkHandlers = {
             },
         });
         return okReply("triggersRun", { ...report, reminded }, { dryRun });
+    },
+
+    async waits(p, session) {
+        const days = p.days ?? reminderSettingsOf(session).wait.afterDays;
+        return waitsReply({ ctx: callContext(session), now: new Date(nowOf(session)), days, who: p.who });
+    },
+
+    async reminderDraft(p, session) {
+        return draftReply({
+            ctx: callContext(session),
+            now: new Date(nowOf(session)),
+            who: p.who,
+            refs: p.refs,
+            tone: p.tone ?? "neutral",
+            language: p.language,
+        });
+    },
+
+    async reminderWrite(p, session) {
+        return writeReply({
+            ctx: callContext(session),
+            now: new Date(nowOf(session)),
+            who: p.who,
+            refs: p.refs,
+            tone: p.tone ?? "neutral",
+            language: p.language,
+            writer: session.ctx.ports.reminderWriter,
+            dryRun: session.call.dryRun === true,
+        });
+    },
+
+    async reminded(p, session) {
+        const now = new Date(nowOf(session));
+        const asked = marksOf({ ctx: callContext(session), now, who: p.who, refs: p.refs, at: p.at });
+
+        if ("refused" in asked) {
+            return asked.refused;
+        }
+
+        const reply = await run(session, { verb: "reminded", marks: asked.marks });
+        return reply.ok ? { ...reply, data: { ...reply.data, marks: asked.marks } } : reply;
     },
 
     // Snooze (w_5ijkz4x5): a wait on "me" until a day, and a date trigger of the kind that reads the day.

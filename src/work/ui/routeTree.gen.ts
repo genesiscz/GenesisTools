@@ -19,6 +19,8 @@ import { Route as MeRouteImport } from './routes/me'
 import { Route as SearchRouteImport } from './routes/search'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as TagsRouteImport } from './routes/tags'
+import { Route as WaitsRouteImport } from './routes/waits'
+import { Route as WeekRouteImport } from './routes/week'
 import { Route as WorkersRouteImport } from './routes/workers'
 import { Route as WorkloadRouteImport } from './routes/workload'
 import { Route as ItemRefRouteImport } from './routes/item.$ref'
@@ -77,6 +79,16 @@ const TagsRoute = TagsRouteImport.update({
   path: '/tags',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WaitsRoute = WaitsRouteImport.update({
+  id: '/waits',
+  path: '/waits',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WeekRoute = WeekRouteImport.update({
+  id: '/week',
+  path: '/week',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WorkersRoute = WorkersRouteImport.update({
   id: '/workers',
   path: '/workers',
@@ -124,6 +136,8 @@ export interface FileRoutesByFullPath {
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
   '/tags': typeof TagsRoute
+  '/waits': typeof WaitsRoute
+  '/week': typeof WeekRoute
   '/workers': typeof WorkersRoute
   '/workload': typeof WorkloadRoute
   '/item/$ref': typeof ItemRefRoute
@@ -143,6 +157,8 @@ export interface FileRoutesByTo {
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
   '/tags': typeof TagsRoute
+  '/waits': typeof WaitsRoute
+  '/week': typeof WeekRoute
   '/workers': typeof WorkersRoute
   '/workload': typeof WorkloadRoute
   '/item/$ref': typeof ItemRefRoute
@@ -163,6 +179,8 @@ export interface FileRoutesById {
   '/search': typeof SearchRoute
   '/settings': typeof SettingsRoute
   '/tags': typeof TagsRoute
+  '/waits': typeof WaitsRoute
+  '/week': typeof WeekRoute
   '/workers': typeof WorkersRoute
   '/workload': typeof WorkloadRoute
   '/item/$ref': typeof ItemRefRoute
@@ -184,6 +202,8 @@ export interface FileRouteTypes {
     | '/search'
     | '/settings'
     | '/tags'
+    | '/waits'
+    | '/week'
     | '/workers'
     | '/workload'
     | '/item/$ref'
@@ -203,6 +223,8 @@ export interface FileRouteTypes {
     | '/search'
     | '/settings'
     | '/tags'
+    | '/waits'
+    | '/week'
     | '/workers'
     | '/workload'
     | '/item/$ref'
@@ -222,6 +244,8 @@ export interface FileRouteTypes {
     | '/search'
     | '/settings'
     | '/tags'
+    | '/waits'
+    | '/week'
     | '/workers'
     | '/workload'
     | '/item/$ref'
@@ -242,6 +266,8 @@ export interface RootRouteChildren {
   SearchRoute: typeof SearchRoute
   SettingsRoute: typeof SettingsRoute
   TagsRoute: typeof TagsRoute
+  WaitsRoute: typeof WaitsRoute
+  WeekRoute: typeof WeekRoute
   WorkersRoute: typeof WorkersRoute
   WorkloadRoute: typeof WorkloadRoute
   ItemRefRoute: typeof ItemRefRoute
@@ -323,6 +349,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TagsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/waits': {
+      id: '/waits'
+      path: '/waits'
+      fullPath: '/waits'
+      preLoaderRoute: typeof WaitsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/week': {
+      id: '/week'
+      path: '/week'
+      fullPath: '/week'
+      preLoaderRoute: typeof WeekRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/workers': {
       id: '/workers'
       path: '/workers'
@@ -386,6 +426,8 @@ const rootRouteChildren: RootRouteChildren = {
   SearchRoute: SearchRoute,
   SettingsRoute: SettingsRoute,
   TagsRoute: TagsRoute,
+  WaitsRoute: WaitsRoute,
+  WeekRoute: WeekRoute,
   WorkersRoute: WorkersRoute,
   WorkloadRoute: WorkloadRoute,
   ItemRefRoute: ItemRefRoute,

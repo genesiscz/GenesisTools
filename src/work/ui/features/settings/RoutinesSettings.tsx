@@ -64,7 +64,16 @@ interface Change {
     at?: string;
     days?: number[];
     minutesBefore?: number;
+    reads?: string[];
     deliver?: RoutineTarget[];
+}
+
+const UNTOUCHED = /^untouched(?::(\d+))?$/;
+
+/** How long a find waits before this routine names it; null for a routine that lists none. */
+function untouchedDays(reads: readonly string[]): number | null {
+    const found = reads.map((read) => UNTOUCHED.exec(read)).find((match) => match !== null);
+    return found ? Number(found[1] ?? 7) : null;
 }
 
 function RoutineSetting({ row }: { row: RoutineRow }) {
@@ -101,6 +110,7 @@ function RoutineSetting({ row }: { row: RoutineRow }) {
         }
     };
     const shown = run.variables?.made === made ? run.data : undefined;
+    const days = untouchedDays(chosen.reads);
 
     return (
         <Setting name="routines" label={row.label} detail={routineWords(row)} keywords={row.id} wide>
@@ -127,6 +137,22 @@ function RoutineSetting({ row }: { row: RoutineRow }) {
                             max={120}
                             unit="minutes before"
                             onCommit={(minutesBefore) => change.mutate({ minutesBefore })}
+                        />
+                    )}
+                    {days !== null && (
+                        <NumberField
+                            label={`Days without a touch before ${row.label} names a find`}
+                            value={days}
+                            min={1}
+                            max={999}
+                            unit="days untouched"
+                            onCommit={(count) =>
+                                change.mutate({
+                                    reads: chosen.reads.map((read) =>
+                                        UNTOUCHED.test(read) ? `untouched:${count}` : read
+                                    ),
+                                })
+                            }
                         />
                     )}
                     <Button

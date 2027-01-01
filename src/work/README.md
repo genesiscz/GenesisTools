@@ -278,7 +278,7 @@ header `x-work-caller` in [ADR 0070](../../docs/adr/0070-work-hosted-door.md).
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
 Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
 of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
-one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `proofEdit`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `triggersInstall`, `triggersUninstall`, `integrationUse`, `startAgent`, `intakeRun`, `intakeInstall`, `intakeUninstall`, `routineSet`, `routinesRun`, `routinesInstall`, `routinesUninstall`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`, `machineSet`, `peopleAdd`, `peopleSet`, `connectorUse`, `mySet`.
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `reminderWrite`, `reminded`, `commentDelete`, `proofEdit`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `triggersInstall`, `triggersUninstall`, `integrationUse`, `startAgent`, `intakeRun`, `intakeInstall`, `intakeUninstall`, `routineSet`, `routinesRun`, `routinesInstall`, `routinesUninstall`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`, `machineSet`, `peopleAdd`, `peopleSet`, `connectorUse`, `mySet`, `weekAccept`.
 
 ```bash
 tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run
@@ -329,6 +329,13 @@ store adds and removes it with the state, and leaves out a typed copy), shows in
   once, as before.
 
 ## Waits, triggers and close checks
+
+`tools work waits` lists whom you wait for, by person, the longest wait first: every wait older than
+`machine.reminders.wait.afterDays` (7), without your own waits, snoozes and a person you reminded less than that many
+days ago (`--days 0` shows all). `tools work reminder-draft <who>` writes the reminder in Czech, Slovak or English with
+fixed words (`--tone friendly|neutral|firm`), `reminder-write` lets a subscription model write it, and
+`tools work reminded <who>` notes that you sent it (`--at none` takes the note back). Nothing is sent. The web page
+is `/waits`.
 
 An item can wait for somebody: a person, a role such as UX, or a team. The wait has a who, a what (`answer`,
 `review`, `decision`, `merge`, `deploy` or `other`), an optional note and link, and the time it started. A
@@ -583,10 +590,11 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
 ## Routines
 
 A routine tells you a short list from this store at a time of the day, or some minutes before a meeting. It reads the
-store at that moment and calls no model. Five are offered, and all are off: `morning` (08:30: due, late or critical, and
+store at that moment and calls no model. Seven are offered, and all are off: `morning` (08:30: due, late or critical, and
 what waits for you), `shutdown` (17:30: done today and what is left), `promises` (13:00: the open next steps from your
-meetings), `waiting` (Tuesday and Thursday: whom you wait for longer than 3 days) and `meeting-prep` (15 minutes
-before a meeting: what is still open from the last one of that name).
+meetings), `waiting` (Tuesday and Thursday: whom you wait for longer than 3 days), `meeting-prep` (15 minutes
+before a meeting: what is still open from the last one of that name), `plan-week` (Monday 08:00: the days of the week
+with their items and a link to the week page) and `forgotten` (Friday 15:00: finds that nobody touched).
 
 ```bash
 tools work routines                                        # what is on, when, and the last telling
@@ -597,7 +605,8 @@ tools work routines-install                                # the daemon task wor
 ```
 
 - **What it reads.** `today`, `waits-for-me`, `waits-for-others`, `found` (what the integrations found; `found:meetings`
-  is one of them), `done-today`, and `last-time` for a meeting.
+  is one of them), `done-today`, `week`, `untouched` (what an integration found, still spotted, with no change by you
+  for 7 days; `untouched:14` sets the days) and `last-time` for a meeting.
 - **Where it tells.** `inbox` (the widget, with a link on each item), `note` (the inbox note of the day in the vault), and
   the channels of `tools notify`: `system`, `phone`, `telegram`, `say`. The last four carry titles off this Mac or say
   them aloud, so an agent needs your words (`--owner-said`) for every change except to turn a routine off, and to tell
@@ -607,6 +616,23 @@ tools work routines-install                                # the daemon task wor
 - **The calendar** is the one of macOS, so `meeting-prep` needs the grant of GenesisTools.app. Without it the run, the
   list of routines and the settings page say so and how to fix it.
 - **Your changes** are rows under `routines` in `~/.genesis-tools/work/integrations.json`.
+
+## Plan your week
+
+`tools work week` and the page `/week` propose which day each open item of yours gets. No model is called. The free
+time of a work day is your working hours less the meetings of your calendar. An all-day event counts as nothing, and a
+share of each day (20%) stays free. Items go by due day, then severity, then rank, each with its estimate or one hour.
+A due day that an item has never moves later. An item with no severity and no due day is not planned.
+
+```bash
+tools work week                                            # the days, the proposals and what did not fit
+tools work week --from 2027-01-11 --without-calendar
+tools work week-accept --items '[{"ref":"w_a","start":"2027-01-11","due":"2027-01-12"}]'
+```
+
+Only the owner accepts. Settings: `week.from`, `week.to`, `week.days`, `week.defaultHours`, `week.keepFree` and
+`week.calendars` (`tools work machine-set`, or the Week group of the settings page). A sandbox home never reads the
+calendar of this Mac.
 
 ## Connectors
 

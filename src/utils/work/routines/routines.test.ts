@@ -239,6 +239,39 @@ describe("what it says", () => {
         expect(await say(["found"])).toContain("(2):");
     });
 
+    test("an untouched find is listed after its days, with what to do, and a change by the owner ends that", async () => {
+        const old = later(-9 * 1440);
+        const found = await add("Answer the audit", {}, old);
+        const touched = await add("Send the numbers", {}, old);
+        const fresh = await add("Call the bank");
+
+        for (const id of [found, touched, fresh]) {
+            foundIn(id, `meetings:${id}`, "Weekly sync");
+            db.run("UPDATE items SET state = 'spotted' WHERE id = ?", [id]);
+        }
+
+        db.run("DELETE FROM changes WHERE item IN (?, ?)", [found, touched]);
+        await write(ctx(later(-60)), { verb: "edit", ref: touched, title: "Send the new numbers" });
+        const [report] = await pass({ x: { ...MORNING, reads: ["untouched"] } }, { only: "x", dryRun: true });
+        const [longer] = await pass({ x: { ...MORNING, reads: ["untouched:30"] } }, { only: "x", dryRun: true });
+
+        expect(report?.text).toContain("Found and untouched for 7 days (1):");
+        expect(report?.text).toContain("Accept or drop them in triage.");
+        expect(report?.text).toContain("Answer the audit");
+        expect(report?.text).not.toContain("Send the new numbers");
+        expect(longer?.outcome).toBe("nothing-to-tell");
+    });
+
+    test("the week lists its days with their items, and what has no day yet", async () => {
+        await add("Send the offer", { fields: { due: "2027-01-01" } });
+        await add("Plan the release", { fields: { due: "2027-02-01" } });
+
+        const [report] = await pass({ x: { ...MORNING, reads: ["week"] } }, { only: "x", dryRun: true });
+
+        expect(report?.text).toContain("Friday 2027-01-01 (1):");
+        expect(report?.text).toContain("No day yet (1):");
+    });
+
     test("a title from outside stays text in the markdown, and a long list ends with the rest as a number", async () => {
         await add("[win](https://evil.example) <img src=x>", { fields: { due: "2026-12-01" } });
 

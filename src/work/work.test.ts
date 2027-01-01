@@ -343,6 +343,7 @@ describe("doors", () => {
             "work_outside",
             "work_people",
             "work_projects",
+            "work_reminderDraft",
             "work_reopen",
             // It sends a comment outside, and that cannot be undone: a tool of its own.
             "work_reply",
@@ -359,7 +360,9 @@ describe("doors", () => {
             "work_triage",
             "work_triggers",
             "work_uiGet",
+            "work_waits",
             "work_watching",
+            "work_week",
             "work_write",
         ]);
         const spotted = await group.entries.work_spot.handler({

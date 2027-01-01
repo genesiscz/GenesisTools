@@ -7,10 +7,12 @@
 import { isOwnRequest } from "@app/work/ui/lib/api";
 import { MINE_KEY, workKeys } from "@app/work/ui/lib/hooks";
 import { type FeedStatus, openWorkFeed } from "@app/work/ui/lib/live-feed";
+import { invalidateWork } from "@app/work/ui/lib/subjects";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { WorkChange } from "@genesiscz/utils/work/store/feed";
+import type { WorkSubject } from "@genesiscz/utils/work/store/subjects";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
-import { type Query, type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 export type LiveStatus = "connecting" | "live" | "offline";
@@ -131,28 +133,13 @@ export function isEcho(change: Pick<WorkChange, "requests" | "unnamed">): boolea
     return change.unnamed === 0 && change.requests.length > 0 && change.requests.every(isOwnRequest);
 }
 
-function touches(query: Query, items: readonly string[]): boolean {
-    // Only the detail of one item can be told apart: it stays fresh when its data names none of the changed ids.
-    if (query.queryKey[1] !== "show" || query.state.data === undefined) {
-        return true;
-    }
-
-    const text = SafeJSON.stringify(query.state.data);
-    return items.some((item) => text.includes(item));
-}
-
-/** Marks stale every work query that a change of these items can touch. */
-export function invalidateWork(client: QueryClient, items: readonly string[]): void {
-    void client.invalidateQueries({ queryKey: workKeys.all, predicate: (query) => touches(query, items) });
-}
-
 /** One report of the stream: dropped as an echo, or the queries it touches are marked stale. */
 export function applyWorkChange(client: QueryClient, change: WorkChange): "echo" | "stale" {
     if (isEcho(change)) {
         return "echo";
     }
 
-    invalidateWork(client, change.items);
+    invalidateWork(client, { items: [...change.items, ...(change.watched ?? [])], subjects: change.subjects });
     return "stale";
 }
 
@@ -229,6 +216,9 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
         let retry = (): void => {};
         const retryNow = (): void => retry();
         let waiting = new Set<string>();
+        let waitingSubjects = new Set<WorkSubject>();
+        // A report with no subjects waits: everything is stale then, whatever the others name.
+        let untold = false;
         let missed = false;
         let newBuild = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -251,14 +241,19 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
 
             if (missed) {
                 missed = false;
+                untold = false;
                 waiting = new Set();
+                waitingSubjects = new Set();
                 void client.invalidateQueries({ queryKey: workKeys.all });
                 return;
             }
 
             const items = [...waiting];
+            const subjects = untold ? undefined : [...waitingSubjects];
+            untold = false;
             waiting = new Set();
-            invalidateWork(client, items);
+            waitingSubjects = new Set();
+            invalidateWork(client, { items, subjects });
         };
 
         const onShown = () => {
@@ -343,8 +338,14 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
                 return;
             }
 
-            for (const item of change.items) {
+            for (const item of [...change.items, ...(change.watched ?? [])]) {
                 waiting.add(item);
+            }
+
+            untold ||= change.subjects === undefined;
+
+            for (const subject of change.subjects ?? []) {
+                waitingSubjects.add(subject);
             }
 
             timer ??= setTimeout(flush, LIVE_SETTLE_MS);

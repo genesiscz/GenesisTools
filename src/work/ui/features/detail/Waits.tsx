@@ -12,9 +12,11 @@ import { openPower } from "@app/work/ui/features/power/open";
 import type { WorkInput } from "@app/work/ui/lib/api";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
+import { waitsForOwner } from "@genesiscz/utils/work/model/wait";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { TRIGGER_EFFECTS, type TriggerEffect } from "@genesiscz/utils/work/triggers/types";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Combobox } from "@ui/vitrinka/collection/combobox";
 import { Section } from "@ui/vitrinka/layout/section";
@@ -234,11 +236,16 @@ function WaitBlock({ data }: { data: ShowResult }) {
             {wait.what === "review" && link === undefined && (
                 <Hint>A review wait with the MR or PR as its link arms an approved trigger by itself.</Hint>
             )}
-            <div>
+            <div className="flex flex-wrap items-center gap-3">
                 <Button size="sm" variant="ghost" onClick={() => pick({ waitingFor: null })}>
                     <TimerOff className="size-3.5" aria-hidden="true" />
                     Stop waiting
                 </Button>
+                {!waitsForOwner(wait.who) && (
+                    <Link to="/waits" search={{ who: wait.who, ref: item.id }} className="work-link text-[0.8125rem]">
+                        Write a reminder
+                    </Link>
+                )}
             </div>
             <InlineError error={error} onRetry={retry} typed={false} />
         </div>

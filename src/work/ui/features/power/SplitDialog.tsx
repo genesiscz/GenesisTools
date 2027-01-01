@@ -9,7 +9,7 @@ import { InlineError } from "@app/work/ui/components/Failure";
 import { LabelSelect, TYPES_TO_MAKE } from "@app/work/ui/components/LabelSelect";
 import { ChoiceField } from "@app/work/ui/components/pickers/ChoiceField";
 import { useKeptFields } from "@app/work/ui/lib/drafts";
-import { restoreEdit, useItem, workKeys, writtenValues } from "@app/work/ui/lib/hooks";
+import { restoreEdit, useItem, writtenValues } from "@app/work/ui/lib/hooks";
 import type { ShowResult } from "@genesiscz/utils/work/read";
 import { useQueryClient } from "@tanstack/react-query";
 import { Checkbox } from "@ui/arc/checkbox/checkbox";
@@ -101,7 +101,6 @@ function SplitForm({ data, onClose, selection, source: from }: { data: ShowResul
                       }
                     : undefined,
             });
-            void client.invalidateQueries({ queryKey: workKeys.all });
             const first = made[0];
             madeNote(
                 mode === "children"

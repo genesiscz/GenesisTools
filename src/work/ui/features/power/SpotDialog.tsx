@@ -9,9 +9,8 @@ import { InlineError } from "@app/work/ui/components/Failure";
 import { LabelSelect } from "@app/work/ui/components/LabelSelect";
 import { ItemPickerPopover } from "@app/work/ui/components/pickers";
 import { isSeverity } from "@app/work/ui/features/create/draft";
-import { callWork } from "@app/work/ui/lib/api";
 import { useKeptFields } from "@app/work/ui/lib/drafts";
-import { useItem, workKeys, workQuery, writeWork } from "@app/work/ui/lib/hooks";
+import { useItem, workQuery, writeWork, writeWorkLoose } from "@app/work/ui/lib/hooks";
 import { pushUndo, type UndoEntry } from "@app/work/ui/lib/undo";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SEVERITIES } from "@genesiscz/utils/work/model/vocab";
@@ -131,8 +130,7 @@ export function SpotDialog({
                 undo = {
                     label: `Spotted "${title.trim()}"`,
                     undo: async () => {
-                        await callWork("drop", { refs: [ref], why: UNDO_DROP_WHY }, { project });
-                        void client.invalidateQueries({ queryKey: workKeys.all });
+                        await writeWorkLoose(client, "drop", { refs: [ref], why: UNDO_DROP_WHY }, { project });
                     },
                 };
                 pushUndo(undo);

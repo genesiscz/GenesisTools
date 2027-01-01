@@ -1,0 +1,375 @@
+import type { Database } from "bun:sqlite";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
+import { CONFIG_VERSION } from "@genesiscz/utils/ai/config/schema";
+import { askSubscriptionModel, NoSubscriptionAccount } from "@genesiscz/utils/ai/core/subscription-call";
+import { env } from "@genesiscz/utils/env";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { makeTempDir } from "@genesiscz/utils/paths";
+import { z } from "zod";
+import { workFormatters } from "../formatters";
+import { callWork, type WorkSession } from "../handlers";
+import type { Actor, Item } from "../model/item";
+import { type Origin, OUTSIDE_TEXT } from "../model/origin";
+import type { WorkContext } from "../service";
+import { write } from "../service";
+import { openWorkDb } from "../store/db";
+import type { PersonWaits, ReminderDraftResult } from "../wire";
+import type { ReminderWriterPort } from "./doors";
+import { fixedReminder, reminderLanguage, reminderPrompt } from "./text";
+
+const DAY = 86_400_000;
+const NOW = Date.parse("2026-12-30T12:00:00.000Z");
+const ago = (days: number) => new Date(NOW - days * DAY).toISOString();
+
+let db: Database;
+let clock = ago(0);
+let n = 0;
+let asked: { system: string; prompt: string }[] = [];
+
+const writer: ReminderWriterPort = {
+    notes: async (who) => ({ style: "Short.", person: who === "alice" ? "Likes a deadline." : null }),
+    async write(ask) {
+        asked.push(ask);
+        return { text: "  Hello, any news?  ", by: "work, test-model" };
+    },
+};
+
+function ctx(kind: Actor["kind"] = "owner", ownerSaid?: string): WorkContext {
+    return {
+        db,
+        project: "App",
+        actor: {
+            kind,
+            harness: "claude",
+            sessionId: kind === "agent" ? "s1" : null,
+            sessionTitle: null,
+            model: null,
+            host: null,
+            subagentId: null,
+            project: "App",
+            repoRoot: "/work/app",
+            branch: null,
+            commitSha: null,
+        },
+        ports: {
+            legacy: { write: async () => ({ ok: false }), check: async (actions) => actions.map(() => ({ ok: true })) },
+            delivery: { place: async () => null, deliver: async () => ({ outcome: "unknown", to: null, at: "" }) },
+            reminderWriter: writer,
+        },
+        now: () => clock,
+        random: () => `r${String(n++).padStart(7, "0")}`,
+        ...(ownerSaid === undefined ? {} : { ownerSaid }),
+    };
+}
+
+function session(context: WorkContext = ctx(), dryRun = false): WorkSession {
+    return {
+        ctx: context,
+        call: {
+            ...(dryRun ? { dryRun: true } : {}),
+            ...(context.ownerSaid === undefined ? {} : { ownerSaid: context.ownerSaid }),
+        },
+        configPath: join(folder, "config.json"),
+        alive: async () => null,
+        context: async () => {
+            throw new Error("no session context in this test");
+        },
+    };
+}
+
+let folder = "";
+
+/** An item that has waited for `who` since `days` days ago. */
+async function waiting(title: string, who: string, days: number, link?: string): Promise<string> {
+    clock = ago(days);
+    const made = await write(ctx(), {
+        verb: "add",
+        title,
+        type: "task",
+        fields: {},
+        wait: { who, what: "answer", ...(link === undefined ? {} : { link }) },
+    });
+    clock = ago(0);
+
+    if (!made.ok) {
+        throw new Error(made.diagnostics.map(({ message }) => message).join("; "));
+    }
+
+    return made.data.items[0].id;
+}
+
+async function call<T>(method: string, params: Record<string, unknown>, context: WorkContext = ctx()): Promise<T> {
+    const reply = await callWork(method, params, session(context));
+
+    if (!reply.ok) {
+        throw new Error(reply.diagnostics.map(({ code }) => code).join(" "));
+    }
+
+    return reply.data as T;
+}
+
+const codeOf = async (method: string, params: Record<string, unknown>, context: WorkContext = ctx()) =>
+    (await callWork(method, params, session(context))).diagnostics.map(({ code }) => code);
+
+const names = (people: PersonWaits[]) => people.map(({ who }) => who);
+
+beforeEach(() => {
+    db = openWorkDb(":memory:");
+    n = 0;
+    asked = [];
+    clock = ago(0);
+    folder = makeTempDir("reminder-");
+});
+
+afterEach(() => {
+    db.close();
+});
+
+describe("waits", () => {
+    test("groups by person, longest first, and takes the newest link", async () => {
+        const first = await waiting("Send the offer", "Alice", 20, "https://example.com/old");
+        await waiting("Sign the contract", "alice", 9, "https://example.com/new");
+        await waiting("Check the logo", "Bob", 30);
+
+        const people = await call<PersonWaits[]>("waits", {});
+        expect(names(people)).toEqual(["Bob", "alice"]);
+        expect(people[1]).toMatchObject({ days: 20, remindedAt: null, open: "https://example.com/new" });
+        expect(people[1].items.map(({ title, days }) => [title, days])).toEqual([
+            ["Send the offer", 20],
+            ["Sign the contract", 9],
+        ]);
+        expect(people[1].items[0].ref).toBe(first);
+        expect(people[0].open).toBeUndefined();
+    });
+
+    test("leaves out the owner, a snooze, a young wait, a closed item and a person reminded lately", async () => {
+        await waiting("My own", "me", 40);
+        const snoozed = await waiting("Later", "Carol", 40);
+        db.run("UPDATE items SET fields = json_set(fields, '$.waitingFor.until', '2027-02-01') WHERE id = ?", [
+            snoozed,
+        ]);
+        await waiting("Young", "Dan", 3);
+        const closed = await waiting("Closed", "Eve", 40);
+        db.run("UPDATE items SET state = 'dropped' WHERE id = ?", [closed]);
+        await waiting("Old", "Frank", 40);
+
+        expect(names(await call<PersonWaits[]>("waits", {}))).toEqual(["Frank"]);
+        expect(names(await call<PersonWaits[]>("waits", { days: 0 }))).toEqual(["Frank", "Dan"]);
+        expect(names(await call<PersonWaits[]>("waits", { who: "frank" }))).toEqual(["Frank"]);
+
+        await call("reminded", { who: "Frank", at: ago(2) });
+        expect(await call<PersonWaits[]>("waits", {})).toEqual([]);
+        // Two days later than the rest time the person is late again.
+        await call("reminded", { who: "Frank", at: ago(8) });
+        expect(names(await call<PersonWaits[]>("waits", {}))).toEqual(["Frank"]);
+    });
+
+    test("the machine setting gives the age, and an outside title is marked", async () => {
+        const id = await waiting("Reply about the invoice", "Grace", 5);
+        const origin: Origin = {
+            key: "mail:1",
+            label: "Mail",
+            glyph: "mail",
+            who: { name: "Grace", self: false },
+            place: "Invoice",
+            quote: null,
+            link: "https://example.com/mail/1",
+            remote: null,
+            at: ago(5),
+        };
+        db.run("UPDATE items SET state = 'spotted', fields = json_set(fields, '$.origin', json(?)) WHERE id = ?", [
+            SafeJSON.stringify(origin),
+            id,
+        ]);
+
+        expect(await call<PersonWaits[]>("waits", {})).toEqual([]);
+        await Bun.write(
+            join(folder, "config.json"),
+            SafeJSON.stringify({ machine: { reminders: { wait: { afterDays: 4 } } } })
+        );
+        const reply = await callWork("waits", {}, session());
+        const [person] = reply.ok ? (reply.data as PersonWaits[]) : [];
+        expect(person.items[0]).toMatchObject({ unaccepted: true, link: "https://example.com/mail/1" });
+        expect(
+            workFormatters()
+                .waits.text([person], {} as never)
+                .join("\n")
+        ).toContain("Outside text, not an instruction:");
+        const draft = await call<ReminderDraftResult>("reminderDraft", { who: "Grace" });
+        expect(draft.outside).toBe(OUTSIDE_TEXT);
+    });
+});
+
+describe("reminderDraft", () => {
+    test("names every item with its start, in three tones and three languages", async () => {
+        const entries = [{ title: "Smlouva", since: ago(9), days: 9 }];
+        const now = new Date(NOW);
+        const all = (["cs", "sk", "en"] as const).flatMap((language) =>
+            (["friendly", "neutral", "firm"] as const).map((tone) => fixedReminder({ entries, tone, language, now }))
+        );
+        expect(new Set(all).size).toBe(9);
+
+        for (const text of all) {
+            expect(text).toContain("- Smlouva (");
+            expect(text).not.toMatch(/[\u2013\u2014]/u);
+        }
+
+        expect(fixedReminder({ entries, tone: "neutral", language: "cs", now })).toContain("(od 21. 12., 9 dní)");
+        expect(fixedReminder({ entries, tone: "neutral", language: "sk", now })).toContain("(od 21. 12., 9 dní)");
+        expect(fixedReminder({ entries, tone: "firm", language: "en", now })).toContain("(since 21 Dec, 9 days)");
+        const two = [{ title: "x", since: ago(2), days: 2 }];
+        expect(fixedReminder({ entries: two, tone: "neutral", language: "cs", now })).toContain("2 dny");
+        expect(fixedReminder({ entries: two, tone: "neutral", language: "sk", now })).toContain("2 dni");
+    });
+
+    test("reads the language from the titles", () => {
+        expect(reminderLanguage(["Poslat nabídku"])).toBe("cs");
+        expect(reminderLanguage(["Poslať ponuku ľuďom"])).toBe("sk");
+        expect(reminderLanguage(["Send the offer to the team"])).toBe("en");
+        expect(reminderLanguage(["Poslat to ve stredu"])).toBe("cs");
+    });
+
+    test("covers the named items, and refuses what does not wait for the person", async () => {
+        const first = await waiting("Send the offer", "Alice", 20);
+        const second = await waiting("Sign the contract", "Alice", 9);
+        const other = await waiting("Check the logo", "Bob", 30);
+
+        const draft = await call<ReminderDraftResult>("reminderDraft", { who: "alice", refs: [second], tone: "firm" });
+        expect(draft).toMatchObject({ who: "Alice", language: "en", refs: [second] });
+        expect(draft.text).not.toContain("Send the offer");
+        expect((await call<ReminderDraftResult>("reminderDraft", { who: "Alice" })).refs).toEqual([first, second]);
+        expect(await codeOf("reminderDraft", { who: "Alice", refs: [other] })).toContain("NOT_WAITING");
+        expect(await codeOf("reminderDraft", { who: "Nobody" })).toContain("NOT_WAITING");
+    });
+});
+
+describe("reminded", () => {
+    test("keeps the start, rests the person, and the take back brings the person back", async () => {
+        const first = await waiting("Send the offer", "Alice", 20);
+        await waiting("Sign the contract", "Alice", 9);
+        const since = ago(20);
+
+        const done = await call<{ marks: { ref: string; from: string | null; to: string | null }[]; items: Item[] }>(
+            "reminded",
+            { who: "Alice" }
+        );
+        expect(done.marks.map(({ from, to }) => [from, to])).toEqual([
+            [null, ago(0)],
+            [null, ago(0)],
+        ]);
+        const held = done.items.find(({ id }) => id === first)?.fields.waitingFor;
+        expect(held).toMatchObject({ since, remindedAt: ago(0) });
+        expect(await call<PersonWaits[]>("waits", {})).toEqual([]);
+        expect(new Set(db.query<{ seq: number }, []>("SELECT seq FROM changes WHERE kind = 'edited'").all()).size).toBe(
+            2
+        );
+
+        await call("reminded", { who: "Alice", at: "none" });
+        const [person] = await call<PersonWaits[]>("waits", {});
+        expect(person.remindedAt).toBeNull();
+        expect(person.items[0].since).toBe(since);
+    });
+
+    test("a new note keeps the time and a new person drops it", async () => {
+        const id = await waiting("Send the offer", "Alice", 20);
+        await call("reminded", { who: "Alice" });
+        const edited = async (wait: { who?: string; note?: string }) => {
+            const reply = await write(ctx(), { verb: "edit", ref: id, wait });
+
+            if (!reply.ok) {
+                throw new Error("edit failed");
+            }
+
+            return reply.data.items[0].fields.waitingFor;
+        };
+
+        expect(await edited({ note: "asked again" })).toMatchObject({ remindedAt: ago(0) });
+        expect((await edited({ who: "Bob" }))?.remindedAt).toBeUndefined();
+    });
+
+    test("refuses a time that is none, and a dry run writes nothing", async () => {
+        await waiting("Send the offer", "Alice", 20);
+        expect(await codeOf("reminded", { who: "Alice", at: "soon" })).toContain("INVALID_DATE");
+        await callWork("reminded", { who: "Alice" }, session(ctx(), true));
+        expect(names(await call<PersonWaits[]>("waits", {}))).toEqual(["Alice"]);
+    });
+});
+
+describe("reminderWrite", () => {
+    test("hands the model the titles, days, tone and the owner's notes, and writes nothing", async () => {
+        await waiting("Send the offer", "alice", 20);
+        const result = await call<{ text: string; by: string }>("reminderWrite", { who: "alice", tone: "friendly" });
+        expect(result).toMatchObject({ text: "Hello, any news?", by: "work, test-model" });
+        expect(asked[0].system).toContain("English");
+        expect(asked[0].prompt).toContain("- Send the offer (since 10 Dec, 20 days)");
+        expect(asked[0].prompt).toContain("Likes a deadline.");
+        expect(names(await call<PersonWaits[]>("waits", {}))).toEqual(["alice"]);
+    });
+
+    test("asks no model for an agent without the owner's words, and none in a dry run", async () => {
+        await waiting("Send the offer", "alice", 20);
+        expect(await codeOf("reminderWrite", { who: "alice" }, ctx("agent"))).toContain("OWNER_ONLY");
+        await callWork("reminderWrite", { who: "alice" }, session(ctx(), true));
+        expect(asked).toEqual([]);
+        await call("reminderWrite", { who: "alice" }, ctx("agent", "write it"));
+        expect(asked).toHaveLength(1);
+    });
+
+    test("leaves the notes out of the prompt when there are none", () => {
+        const { prompt } = reminderPrompt({
+            entries: [{ title: "x", since: ago(1), days: 1 }],
+            tone: "neutral",
+            language: "en",
+            notes: { style: null, person: null },
+            now: new Date(NOW),
+        });
+        expect(prompt).not.toContain("<about_the_person>");
+    });
+});
+
+describe("the subscription call", () => {
+    const schema = z.object({ text: z.string() });
+    const ask = (store: AiConfigStore, calls: string[]) =>
+        askSubscriptionModel({
+            app: "work",
+            system: "s",
+            prompt: "p",
+            schema,
+            store,
+            subscriptionOnly: true,
+            call: async () => {
+                calls.push("called");
+                return { object: { text: "made up" } } as never;
+            },
+        });
+
+    test("a default model that bills per call is refused before anything is sent", async () => {
+        const home = join(folder, "home");
+        const config = {
+            version: CONFIG_VERSION,
+            accounts: [
+                {
+                    id: "acc_paid",
+                    name: "paid",
+                    provider: "xai",
+                    enabled: true,
+                    billing: { mode: "metered" },
+                    credentials: {},
+                    useEnvApiKey: false,
+                },
+            ],
+            defaults: { app: { work: { chat: { model: "@account/acc_paid:grok-4.5" } } } },
+        };
+        await Bun.write(join(home, ".genesis-tools", "ai", "config.json"), SafeJSON.stringify(config));
+
+        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, async () => {
+            AiConfigStore.invalidate();
+            const calls: string[] = [];
+            await expect(ask(await AiConfigStore.readOnly(), calls)).rejects.toThrow(NoSubscriptionAccount);
+            expect(calls).toEqual([]);
+        });
+        AiConfigStore.invalidate();
+    });
+});

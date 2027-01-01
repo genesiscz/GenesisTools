@@ -8,6 +8,7 @@ import { identityOf } from "./model/identity";
 import type { Item, ItemId, Pointer, Reference, WorkerStamp } from "./model/item";
 import { asItemId, stampOf } from "./model/item";
 import { type RowOrigin, rowOriginOf } from "./model/origin";
+import { isUntouchedFind, UNTOUCHED_DAYS } from "./model/untouched";
 import type { ItemState, ItemType, Severity, TriageGroup } from "./model/vocab";
 import { isOpenState } from "./model/vocab";
 import { type ItemRepository, repositoryOf } from "./repository";
@@ -460,18 +461,6 @@ export interface TriageRow {
 /** Answers whether a session is alive: true, false, or null when nobody can tell. */
 export type Liveness = (sessionId: string, harness: string) => Promise<boolean | null>;
 
-/** After this many days with no change, what an integration found is offered for a drop. */
-export const UNTOUCHED_DAYS = 7;
-
-/**
- * Found by an integration, still not judged, and not changed since. What an agent spotted never counts: somebody filed
- * that on purpose, and its age says nothing about it.
- */
-function isUntouchedFind(item: Item, now: Date): boolean {
-    const age = now.getTime() - new Date(item.updatedTs).getTime();
-    return item.state === "spotted" && item.fields.origin !== undefined && age >= UNTOUCHED_DAYS * 86_400_000;
-}
-
 function triageNext(item: Item, group: TriageGroup): NextAction[] {
     const ref = item.id;
 
@@ -547,7 +536,7 @@ export async function triage(
 
         if (item.state === "spotted") {
             const loose = spottedIn !== null && !isOpenState(spottedIn.state) ? "spotted-in-finished" : "spotted";
-            group = isUntouchedFind(item, now) ? "found-untouched" : loose;
+            group = isUntouchedFind(item, { now }) ? "found-untouched" : loose;
         } else if (item.state === "fixed") {
             group = "awaits-owner";
             worker = workerOf(db, item.id);

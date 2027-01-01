@@ -63,12 +63,18 @@ const READ_WORDS: Readonly<Record<string, string>> = {
     found: "what the integrations found and is still open",
     "done-today": "what was done today",
     "last-time": "what is still open from the last meeting of that name",
+    untouched: "what the integrations found and nobody touched",
+    week: "the days of this week with their items",
 };
 
 export function routineWords({ reads, problem, outcome }: Pick<RoutineRow, "reads" | "problem" | "outcome">): string {
     const says = reads.map((read) => {
         const [list = "", only] = read.split(":");
         const words = READ_WORDS[list] ?? read;
+        if (list === "untouched") {
+            return `${words} for ${only ?? 7} days`;
+        }
+
         return only === undefined ? words : `what ${only} found and is still open`;
     });
     const told = `It tells ${says.join(", then ")}. An empty list is not told.`;

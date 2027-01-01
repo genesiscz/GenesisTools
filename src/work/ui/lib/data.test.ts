@@ -5,11 +5,12 @@ import { failureWords, readErrorWords, refusalWords } from "@app/work/ui/compone
 import { enterRow } from "@app/work/ui/components/pickers/data";
 import { templatesBack } from "@app/work/ui/features/power/use-templates";
 import { globalNotices, type NoticeConfig, noticeSummary, overrideWords } from "@app/work/ui/features/settings/notice";
-import { isOwnRequest, WorkCallError, WorkOfflineError } from "@app/work/ui/lib/api";
+import { isOwnRequest, WORK_READ_NAMES, WorkCallError, WorkOfflineError } from "@app/work/ui/lib/api";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { notifyRestoreParams, planUndo, workKeys, workQuery, workQueryClient, writeWork } from "@app/work/ui/lib/hooks";
 import { applyWorkChange, pacedCall } from "@app/work/ui/lib/live";
 import { moveInOutline, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
+import { showsAny, touchedBy } from "@app/work/ui/lib/subjects";
 import { retag, tagsOfRefs, typedTags } from "@app/work/ui/lib/tags";
 import { putBack } from "@app/work/ui/lib/undo";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -17,6 +18,7 @@ import { makeTempDir } from "@genesiscz/utils/paths";
 import { workMethods } from "@genesiscz/utils/work/api";
 import type { ItemState } from "@genesiscz/utils/work/model/vocab";
 import { setWorkNotifyConfig } from "@genesiscz/utils/work/rules/load";
+import { SUBJECT_NAMES } from "@genesiscz/utils/work/store/subjects";
 import type { WorkTemplate } from "@genesiscz/utils/work/templates";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
 import { QueryClient } from "@tanstack/react-query";
@@ -425,6 +427,160 @@ describe("a write through the web door", () => {
         expect(client.getQueryState(key)?.isInvalidated).toBe(true);
         expect(client.getQueryState(shown)?.isInvalidated).toBe(true);
         expect(client.getQueryState(other)?.isInvalidated).toBe(false);
+    });
+});
+
+describe("subjects of live reads", () => {
+    const realFetch = globalThis.fetch;
+
+    afterEach(() => {
+        globalThis.fetch = realFetch;
+    });
+
+    const harbor = { project: "Harbor" };
+    const reads = {
+        projects: workKeys.method("projects", {}),
+        harbor: workKeys.method("outline", harbor),
+        everywhere: workKeys.method("outline", { all: true }),
+        lantern: workKeys.method("outline", { project: "Lantern" }),
+        count: workKeys.method("count", harbor),
+        latest: workKeys.method("list", { project: "Harbor", order: "updated" }),
+        list: workKeys.method("list", harbor),
+        facets: workKeys.method("facets", harbor),
+        watching: workKeys.method("watching", {}),
+        about: workKeys.method("about", {}),
+        shown: workKeys.method("show", { ref: "w_a2" }),
+        unrelated: workKeys.method("show", { ref: "w_b1" }),
+    };
+
+    /** The names of the reads that a report of another surface leaves stale. */
+    function staleAfter(change: Parameters<typeof applyWorkChange>[1]): string[] {
+        const client = new QueryClient();
+
+        for (const key of Object.values(reads)) {
+            client.setQueryData(key, key === reads.shown ? { item: { id: "w_a2" } } : {});
+        }
+
+        applyWorkChange(client, change);
+        return Object.entries(reads)
+            .filter(([, key]) => client.getQueryState(key)?.isInvalidated === true)
+            .map(([name]) => name);
+    }
+
+    const report = { seq: 2, items: ["w_a2"], requests: [], unnamed: 1 };
+
+    test("a comment, a rank and an edit each leave only the reads that show them stale", () => {
+        expect(staleAfter({ ...report, subjects: ["comments:Harbor"] })).toEqual([
+            "harbor",
+            "everywhere",
+            "latest",
+            "facets",
+            "shown",
+        ]);
+        expect(staleAfter({ ...report, subjects: ["order:Harbor"] })).toEqual([
+            "harbor",
+            "everywhere",
+            "latest",
+            "list",
+            "shown",
+        ]);
+        expect(staleAfter({ ...report, subjects: ["items:Harbor"] })).toEqual([
+            "projects",
+            "harbor",
+            "everywhere",
+            "count",
+            "latest",
+            "list",
+            "facets",
+            "shown",
+        ]);
+        expect(staleAfter({ ...report, subjects: ["items:Lantern"] })).toEqual([
+            "projects",
+            "everywhere",
+            "lantern",
+            "shown",
+        ]);
+        expect(staleAfter({ ...report, subjects: ["watches:Harbor"] })).toContain("watching");
+    });
+
+    test("a server that names no subjects leaves every read stale, but only the item pages that name the item", () => {
+        expect(staleAfter(report)).toEqual(Object.keys(reads).filter((name) => name !== "unrelated"));
+    });
+
+    test("a watch set elsewhere reads the watch list and the page of that item", () => {
+        const stale = staleAfter({ ...report, items: [], watched: ["w_a2"], subjects: ["watches:Harbor"] });
+
+        expect(stale).toContain("watching");
+        expect(stale).toContain("shown");
+        expect(stale).not.toContain("unrelated");
+        expect(stale).not.toContain("count");
+    });
+
+    test("a write of many calls marks what its receipts name, and one without a receipt marks everything", () => {
+        const call = (subjects: string[]) => ({
+            v: 1 as const,
+            verb: "comment",
+            ok: true as const,
+            data: {},
+            diagnostics: [],
+            next: [],
+            receipt: { changes: subjects.length === 0 ? [] : [1], subjects, replayed: false },
+        });
+        const batch = (data: unknown[]) => ({ ...call([]), verb: "batch", data, receipt: undefined });
+
+        expect(touchedBy(batch([call(["items:Harbor"]), call(["tree:Harbor"]), call([])]))).toEqual({
+            subjects: ["items:Harbor", "tree:Harbor"],
+        });
+        expect(touchedBy(batch([call([])]))).toBeNull();
+        expect(touchedBy(batch([call(["items:Harbor"]), { ...call([]), receipt: undefined }]))).toEqual({});
+    });
+
+    test("every read that shows the journal goes stale for some subject", () => {
+        const everything = [...SUBJECT_NAMES];
+        const quiet = WORK_READ_NAMES.filter((name) => !showsAny(name, {}, everything));
+
+        expect(quiet.map(String).sort()).toEqual([
+            "about",
+            "config",
+            "connectorCheck",
+            "myGet",
+            "openers",
+            "people",
+            "uiGet",
+        ]);
+        expect(showsAny("a-method-of-a-newer-table", {}, ["items"])).toBe(true);
+    });
+
+    test("a write of this tab marks stale by its receipt, and one that changed nothing marks nothing", async () => {
+        const client = new QueryClient();
+        const prime = () => {
+            for (const key of Object.values(reads)) {
+                client.setQueryData(key, {});
+            }
+        };
+        const stale = () =>
+            Object.entries(reads)
+                .filter(([, key]) => client.getQueryState(key)?.isInvalidated === true)
+                .map(([name]) => name);
+        const replyWith = (receipt: { changes: number[]; subjects?: string[]; replayed: boolean }) => {
+            const reply = { v: 1, verb: "comment", ok: true, data: { items: [] }, diagnostics: [], next: [], receipt };
+            globalThis.fetch = Object.assign(async () => Response.json(reply), { preconnect: realFetch.preconnect });
+        };
+        const comment = () => writeWork(client, "comment", { params: { ref: "w_a2", text: "seen" } });
+
+        prime();
+        replyWith({ changes: [], subjects: [], replayed: false });
+        await comment();
+        expect(stale()).toEqual([]);
+
+        replyWith({ changes: [9], subjects: ["watches:Harbor"], replayed: false });
+        await comment();
+        expect(stale()).toEqual(["harbor", "everywhere", "latest", "watching", "shown", "unrelated"]);
+
+        prime();
+        replyWith({ changes: [10], replayed: false });
+        await comment();
+        expect(stale()).toEqual(Object.keys(reads));
     });
 });
 

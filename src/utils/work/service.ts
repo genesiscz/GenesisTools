@@ -14,6 +14,7 @@ import type {
     PeoplePort,
     SessionDelivery,
 } from "./ports";
+import type { ReminderWriterPort } from "./reminder/doors";
 import type { RoutinePort } from "./routines/doors";
 import { type LoadProjectRules, loadWorkRules, type ProjectLocation } from "./rules/load";
 import type { ResolvedRules } from "./rules/resolve";
@@ -47,6 +48,8 @@ export interface WorkPorts {
     routines?: RoutinePort;
     /** The agents of this Mac; a door without them answers agents and startAgent with AGENTS_MISSING. */
     agents?: AgentPort;
+    /** The model and notes of this Mac for a reminder draft; without them reminderWrite answers WRITER_MISSING. */
+    reminderWriter?: ReminderWriterPort;
     /** The people of the store; a host without people answers people, peopleAdd and peopleSet with PEOPLE_MISSING. */
     people?: PeoplePort;
 }

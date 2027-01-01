@@ -1,0 +1,161 @@
+/** The reminder methods: who is waited for, the text for one person, and the note that the reminder went out. */
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { errorDiagnostic, failReply, okReply, type Reply } from "@genesiscz/utils/output/reply";
+import { OUTSIDE_TEXT } from "../model/origin";
+import type { WorkContext } from "../service";
+import type { PersonWaits, ReminderDraftResult, ReminderMark, ReminderWriteResult, WaitedItem } from "../wire";
+import { waitsByPerson } from "./people";
+import {
+    fixedReminder,
+    type OwnerNotes,
+    type ReminderLanguage,
+    type ReminderTone,
+    reminderLanguage,
+    reminderPrompt,
+} from "./text";
+
+/** The parts of the Mac that a model draft needs: the owner's notes that a model may read, and a subscription model. */
+export interface ReminderWriterPort {
+    notes(who: string): Promise<OwnerNotes>;
+    write(ask: { system: string; prompt: string }): Promise<{ text: string; by: string }>;
+}
+
+export interface WriterRefusal {
+    /** What is wrong and how the owner repairs it. */
+    message: string;
+}
+
+export function waitsReply(ask: { ctx: WorkContext; now: Date; days: number; who?: string }): Reply<PersonWaits[]> {
+    return okReply("waits", waitsByPerson({ db: ask.ctx.db, now: ask.now, days: ask.days, who: ask.who }));
+}
+
+/** Everything one person owes, or the named items of it. */
+export function owedBy(
+    verb: string,
+    ask: { ctx: WorkContext; now: Date; who: string; refs?: readonly string[] }
+): { person: PersonWaits; items: WaitedItem[] } | { refused: Reply<never> } {
+    const [person] = waitsByPerson({ db: ask.ctx.db, now: ask.now, days: 0, who: ask.who });
+
+    if (person === undefined) {
+        const message = `Nothing waits for "${ask.who}". List the people with ${toolCommand("work waits")} --days 0.`;
+        return { refused: failReply(verb, [errorDiagnostic("NOT_WAITING", message, "who")]) };
+    }
+
+    if (ask.refs === undefined) {
+        return { person, items: person.items };
+    }
+
+    const missing = ask.refs.filter((ref) => !person.items.some((item) => item.ref === ref));
+
+    if (missing.length > 0) {
+        const message = `${missing.join(", ")} does not wait for ${person.who}. Take the refs from ${toolCommand("work waits")} --days 0.`;
+        return { refused: failReply(verb, [errorDiagnostic("NOT_WAITING", message, "refs")]) };
+    }
+
+    return { person, items: person.items.filter((item) => ask.refs?.includes(item.ref)) };
+}
+
+interface DraftAsk {
+    ctx: WorkContext;
+    now: Date;
+    who: string;
+    refs?: readonly string[];
+    tone: ReminderTone;
+    language?: ReminderLanguage;
+}
+
+export function draftReply(ask: DraftAsk): Reply<ReminderDraftResult> {
+    const owed = owedBy("reminderDraft", ask);
+
+    if ("refused" in owed) {
+        return owed.refused;
+    }
+
+    const language = ask.language ?? reminderLanguage(owed.items.map(({ title }) => title));
+    const open = owed.person.open;
+    return okReply("reminderDraft", {
+        who: owed.person.who,
+        tone: ask.tone,
+        language,
+        text: fixedReminder({ entries: owed.items, tone: ask.tone, language, now: ask.now }),
+        refs: owed.items.map(({ ref }) => ref),
+        ...(open !== undefined ? { open } : {}),
+        ...(owed.items.some(({ unaccepted }) => unaccepted) ? { outside: OUTSIDE_TEXT } : {}),
+    });
+}
+
+export async function writeReply(
+    ask: DraftAsk & { writer: ReminderWriterPort | undefined; dryRun: boolean }
+): Promise<Reply<ReminderWriteResult>> {
+    // A model call costs budget and reads the owner's notes, so only he asks for one.
+    if (ask.ctx.actor.kind === "agent" && !ask.dryRun && !ask.ctx.ownerSaid?.trim()) {
+        const message =
+            'A model draft costs budget, so only the owner asks for one. Take reminder-draft, or ask him and pass --owner-said "<his words>" (MCP: ownerSaid).';
+        return failReply("reminderWrite", [errorDiagnostic("OWNER_ONLY", message)]);
+    }
+
+    const owed = owedBy("reminderWrite", ask);
+
+    if ("refused" in owed) {
+        return owed.refused;
+    }
+
+    if (ask.writer === undefined) {
+        const message =
+            "This door has no model. Run it on the Mac of the owner, or take the fixed text of reminder-draft.";
+        return failReply("reminderWrite", [errorDiagnostic("WRITER_MISSING", message)]);
+    }
+
+    const language = ask.language ?? reminderLanguage(owed.items.map(({ title }) => title));
+    const result = { who: owed.person.who, tone: ask.tone, language, refs: owed.items.map(({ ref }) => ref) };
+
+    if (ask.dryRun) {
+        return okReply(
+            "reminderWrite",
+            { ...result, text: "", by: "nobody (a dry run asks no model)" },
+            { dryRun: true }
+        );
+    }
+
+    try {
+        const notes = await ask.writer.notes(owed.person.who);
+        const { system, prompt } = reminderPrompt({
+            entries: owed.items,
+            tone: ask.tone,
+            language,
+            notes,
+            now: ask.now,
+        });
+        const { text, by } = await ask.writer.write({ system, prompt });
+        return okReply("reminderWrite", { ...result, text: text.trim(), by });
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return failReply("reminderWrite", [
+            errorDiagnostic("WRITE_FAILED", `${message} The fixed text of reminder-draft still works.`),
+        ]);
+    }
+}
+
+/** The change of each item's note of the last reminder; "none" takes a note back, which is how Undo works. */
+export function marksOf(ask: {
+    ctx: WorkContext;
+    now: Date;
+    who: string;
+    refs?: readonly string[];
+    at?: string;
+}): { who: string; marks: ReminderMark[] } | { refused: Reply<never> } {
+    const owed = owedBy("reminded", ask);
+
+    if ("refused" in owed) {
+        return owed;
+    }
+
+    if (ask.at !== undefined && ask.at !== "none" && Number.isNaN(Date.parse(ask.at))) {
+        const message = `--at takes a time (2026-12-01T10:00:00Z) or none, not "${ask.at}".`;
+        return { refused: failReply("reminded", [errorDiagnostic("INVALID_DATE", message, "at")]) };
+    }
+
+    const to = ask.at === "none" ? null : new Date(ask.at ?? ask.now).toISOString();
+    const marks = owed.items.map(({ ref, remindedAt }) => ({ ref, from: remindedAt ?? null, to }));
+    return { who: owed.person.who, marks };
+}

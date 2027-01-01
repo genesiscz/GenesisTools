@@ -441,7 +441,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         const second = then === undefined ? undefined : GROUP_COLUMN[then];
         return second === undefined || second === first ? [first] : [first, second];
     }, [mode, group, then]);
-    // A group of buckets (due day, last change, estimate) comes in the buckets' order, not in the order first seen.
+    // A group of buckets (severity, due day, last change, estimate) comes in the buckets' order, not in the order first seen.
     const tableItems = useMemo(() => {
         const first = grouping[0];
         const bucketOf =
@@ -451,7 +451,9 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                   ? (item: GridItem) => updatedBucket(item.node.updatedTs)
                   : first === "estimate"
                     ? (item: GridItem) => estimateBucket(item.node.estimate)
-                    : undefined;
+                    : first === "severity"
+                      ? (item: GridItem) => item.node.severity ?? ""
+                      : undefined;
         return bucketOf === undefined || first === undefined ? items : inBucketOrder(items, first, bucketOf);
     }, [items, grouping]);
 

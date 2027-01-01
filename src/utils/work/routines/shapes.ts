@@ -1,8 +1,20 @@
 /** A routine: what it tells, when, and where. Only zod: the web bundle loads the method table. */
 import { z } from "zod";
 
-/** The lists of the work store that a routine can read. `found:<integration>` narrows `found` to one integration. */
-export const ROUTINE_READS = ["today", "waits-for-me", "waits-for-others", "found", "done-today", "last-time"] as const;
+/**
+ * The lists of the work store that a routine can read. `found:<integration>` narrows `found` to one integration, and
+ * `untouched:<days>` sets after how many days an untouched find is listed (7 when not given).
+ */
+export const ROUTINE_READS = [
+    "today",
+    "waits-for-me",
+    "waits-for-others",
+    "found",
+    "done-today",
+    "last-time",
+    "untouched",
+    "week",
+] as const;
 export type RoutineListName = (typeof ROUTINE_READS)[number];
 
 /** The inbox, a note in the vault, and the channels of `tools notify`. */
@@ -12,8 +24,8 @@ export type RoutineTarget = (typeof ROUTINE_TARGETS)[number];
 export const routineReadSchema = z
     .string()
     .regex(
-        new RegExp(`^(${ROUTINE_READS.join("|")}|found:[a-z0-9-]+)$`),
-        `one of ${ROUTINE_READS.join(", ")}, found:<integration>`
+        new RegExp(`^(${ROUTINE_READS.join("|")}|found:[a-z0-9-]+|untouched:[1-9]\\d{0,2})$`),
+        `one of ${ROUTINE_READS.join(", ")}, found:<integration>, untouched:<days>`
     )
     .meta({ examples: ["today"] });
 export const routineClockSchema = z
@@ -87,6 +99,20 @@ export const DEFAULT_ROUTINES: Readonly<Record<string, Routine>> = {
         enabled: false,
         when: { kind: "meeting", minutesBefore: 15 },
         reads: ["last-time"],
+        deliver: ["inbox"],
+    },
+    "plan-week": {
+        label: "Plan your week",
+        enabled: false,
+        when: { kind: "clock", at: "08:00", days: [1] },
+        reads: ["week"],
+        deliver: ["inbox"],
+    },
+    forgotten: {
+        label: "Found and forgotten",
+        enabled: false,
+        when: { kind: "clock", at: "15:00", days: [5] },
+        reads: ["untouched"],
         deliver: ["inbox"],
     },
 };

@@ -8,7 +8,7 @@ import type { WorkSearch } from "@app/work/ui/lib/search";
 import { GRID_COLUMNS } from "@app/work/ui/lib/settings";
 import { TIME_DEFAULTS, timeVerdict } from "@app/work/ui/lib/time-tone";
 import { SafeJSON } from "@genesiscz/utils/json";
-import type { ItemState } from "@genesiscz/utils/work/model/vocab";
+import { type ItemState, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 
 export type GridColumn = (typeof GRID_COLUMNS)[number];
@@ -606,8 +606,9 @@ export function estimateBucket(hours: number | undefined): string {
     return hours <= 1 ? "hour" : hours <= 4 ? "half" : hours <= 8 ? "day" : hours <= 24 ? "days" : "more";
 }
 
-/** The order of the bucket groups (due day, last change, estimate): nearest first, "no value" last. */
+/** The order of the bucket groups (severity, due day, last change, estimate): most urgent or nearest first, "no value" last. */
 const BUCKET_ORDER: Record<string, readonly string[]> = {
+    severity: [...SEVERITIES, ""],
     due: ["overdue", "today", "week", "later", "past", ""],
     updated: ["today", "week", "older"],
     estimate: ["hour", "half", "day", "days", "more", ""],

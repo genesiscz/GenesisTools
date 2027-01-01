@@ -17,6 +17,7 @@ import {
 } from "./integrations/shapes";
 import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES, WAIT_KINDS } from "./model/vocab";
 import { ACCESS_LEVELS } from "./people/types";
+import { REMINDER_LANGUAGES, REMINDER_TONES } from "./reminder/text";
 import {
     ROUTINE_READS,
     ROUTINE_TARGETS,
@@ -30,6 +31,7 @@ import {
 } from "./routines/shapes";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, NOTIFY_SURFACES, notifyRuleSchema } from "./rules/config";
 import { MACHINE_SETTING_PATHS, TRIGGER_EFFECTS } from "./triggers/types";
+import { weekAcceptResultSchema, weekResultSchema } from "./week/shapes";
 import {
     aboutSchema,
     changesResultSchema,
@@ -47,6 +49,9 @@ import {
     outsideResultSchema,
     peopleResultSchema,
     personResultSchema,
+    personWaitsSchema,
+    reminderDraftResultSchema,
+    reminderWriteResultSchema,
     sessionsResultSchema,
     sprintDeleteResultSchema,
     sprintSetResultSchema,
@@ -1256,6 +1261,31 @@ export const workMethods = {
         effect: "reversible",
         doc: "Remove the daemon task work-routines from this Mac: nothing is told by itself until routinesInstall puts it back. The routines stay.",
     }),
+    week: defineMethod({
+        name: "week",
+        params: z.object({
+            from: z.string().optional().describe("any day of the week to plan, YYYY-MM-DD; today when not given"),
+            projects: z.array(z.string()).optional().describe("only these projects, comma-separated on the CLI"),
+            withoutCalendar: z.boolean().optional().describe("plan without reading the calendar of this Mac"),
+        }),
+        result: weekResultSchema,
+        resultName: `${reply}, data: { today, monday, days, proposals, left, standing, unranked, calendar, settings }`,
+        effect: "read",
+        doc: "Propose a week: the free hours of each work day (working hours less meetings), and the open items of the owner with a severity or a due day placed into them, by due day, severity and manual order. No model. A due day that an item has never moves. A calendar that cannot be read is named with its fix. It writes nothing.",
+    }),
+    weekAccept: defineMethod({
+        name: "weekAccept",
+        params: z.object({
+            items: z
+                .array(z.object({ ref, start: z.string(), due: z.string() }))
+                .min(1)
+                .describe('the rows to take, as a JSON array of {"ref","start","due"} with days as YYYY-MM-DD'),
+        }),
+        result: weekAcceptResultSchema,
+        resultName: `${reply}, data: { items: { ref, start, due, before: { start, due } }[] }`,
+        effect: "reversible",
+        doc: "Take rows of a week plan: each gets its start and due day. Only the owner calls it; an agent may propose with week and never accepts. Undo with edit and the days of before.",
+    }),
     machineSet: defineMethod({
         name: "machineSet",
         params: z.object({
@@ -1267,7 +1297,65 @@ export const workMethods = {
         result: machineSetResultSchema,
         resultName: `${reply}, data: { path, from, to, file }`,
         effect: "reversible",
-        doc: "Set one setting of this Mac in the machine file (~/.genesis-tools/work/config.json): triggers.everyMinutes and triggers.batteryEveryMinutes (5 to 1440 minutes), triggers.onBattery (normal, slow or skip), reminders.due.enabled, reminders.due.hour (0 to 23), reminders.wait.enabled, reminders.wait.afterDays (1 to 365), reminders.calls.hold (a banner waits for the end of a call). The same writer and bounds as the CLI's config set of machine.<path>; a value out of bounds is refused with CONFIG_REFUSED and nothing is written. machineSet with the reply's from undoes it.",
+        doc: "Set one setting of this Mac in the machine file (~/.genesis-tools/work/config.json): triggers.everyMinutes and triggers.batteryEveryMinutes (5 to 1440 minutes), triggers.onBattery (normal, slow or skip), reminders.due.enabled, reminders.due.hour (0 to 23), reminders.wait.enabled, reminders.wait.afterDays (1 to 365), reminders.calls.hold (a banner waits for the end of a call), week.from and week.to (HH:MM, the working hours), week.days (a JSON array, 1 is Monday), week.defaultHours (an item with no estimate), week.keepFree (percent of each day that stays free), week.calendars (a JSON array of calendar names; none: all). The same writer and bounds as the CLI's config set of machine.<path>; a value out of bounds is refused with CONFIG_REFUSED and nothing is written. machineSet with the reply's from undoes it.",
+    }),
+    waits: defineMethod({
+        name: "waits",
+        params: z.object({
+            days: z
+                .number()
+                .int()
+                .min(0)
+                .max(365)
+                .optional()
+                .describe(
+                    "the age a wait needs and the rest time after a reminder; default machine.reminders.wait.afterDays (7)"
+                ),
+            who: z.string().min(1).optional().describe("only this person, role or team"),
+        }),
+        result: z.array(personWaitsSchema),
+        resultName: `${reply}, data: { who, days, remindedAt, open?, items: { ref, title, what, since, days, link?, remindedAt?, unaccepted? }[] }[]`,
+        effect: "read",
+        doc: "Whom you wait for, by person, the longest wait first. It leaves out a wait for the owner, a snooze, and a person who was reminded less than days ago; --days 0 shows every wait. open is the newest page an item came from.",
+    }),
+    reminderDraft: defineMethod({
+        name: "reminderDraft",
+        params: z.object({
+            who: z.string().min(1).describe("the person, as waits names them"),
+            refs: refs.optional().describe("only these items; default everything the person owes"),
+            tone: z.enum(REMINDER_TONES).optional().describe("default neutral"),
+            language: z.enum(REMINDER_LANGUAGES).optional().describe("default: the language of the titles"),
+        }),
+        result: reminderDraftResultSchema,
+        resultName: `${reply}, data: { who, tone, language, text, refs, open?, outside? }`,
+        effect: "read",
+        doc: "The fixed text of one reminder, Czech, Slovak or English, no model. Nothing is sent: the owner copies it.",
+    }),
+    reminderWrite: defineMethod({
+        name: "reminderWrite",
+        params: z.object({
+            who: z.string().min(1).describe("the person, as waits names them"),
+            refs: refs.optional().describe("only these items; default everything the person owes"),
+            tone: z.enum(REMINDER_TONES).optional().describe("default neutral"),
+            language: z.enum(REMINDER_LANGUAGES).optional().describe("default: the language of the titles"),
+        }),
+        result: reminderWriteResultSchema,
+        resultName: `${reply}, data: { who, tone, language, text, by, refs }`,
+        effect: "reversible",
+        reaches: ["paid"],
+        doc: "Let a subscription model write the same reminder, with your writing style and your note about the person when your notes are open to models. It gets only the titles, days and tone, changes nothing and sends nothing. Only the owner asks: an agent passes his words as ownerSaid.",
+    }),
+    reminded: defineMethod({
+        name: "reminded",
+        params: z.object({
+            who: z.string().min(1).describe("the person that got the reminder"),
+            refs: refs.optional().describe("only these items; default everything the person owes"),
+            at: z.string().min(1).optional().describe("when it was sent (ISO), default now; none takes the note back"),
+        }),
+        result: z.unknown(),
+        resultName: `${reply}, data: { items: Item[], marks: { ref, from, to }[] }`,
+        effect: "reversible",
+        doc: "Note that you reminded a person: each wait keeps the time (waitingFor.remindedAt), in one write, and the person rests for the wait days. The start of the wait stays. Undo writes each mark's from back (none).",
     }),
     // Snooze (w_5ijkz4x5): a wait on "me" until a day, and a date trigger that clears it then.
     snooze: defineMethod({
@@ -1568,6 +1656,9 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     reply: ["ref", "text"],
     agents: ["ref"],
     startAgent: ["ref"],
+    reminderDraft: ["who"],
+    reminderWrite: ["who"],
+    reminded: ["who"],
     outbox: ["ref"],
     routineSet: ["routine"],
     tagSet: ["name"],

@@ -112,6 +112,22 @@ export async function runMethod(
         }
     }
 
+    if (method === "weekAccept" && params.items !== undefined) {
+        const raw = params.items;
+
+        try {
+            params.items = SafeJSON.parse(Array.isArray(raw) ? raw.join(",") : String(raw), { strict: true });
+        } catch (error) {
+            const message = `items is not JSON: ${String(error)}`;
+            emitAs(
+                failReply("weekAccept", [errorDiagnostic("BAD_JSON", message, "items")]),
+                workFormatters().weekAccept,
+                formatFlags(extra)
+            );
+            return;
+        }
+    }
+
     if (method === "watch" && extra.off === true) {
         params.on = false;
     }
@@ -444,6 +460,9 @@ export function registerWorkCommands(program: Command): void {
     commands.get("integrationUse")?.alias("integration-use");
     commands.get("outboxRun")?.alias("outbox-run");
     commands.get("startAgent")?.alias("start-agent");
+    commands.get("reminderDraft")?.alias("reminder-draft");
+    commands.get("reminderWrite")?.alias("reminder-write");
+    commands.get("weekAccept")?.alias("week-accept");
     commands.get("intakeRun")?.alias("intake-run");
     commands.get("intakeInstall")?.alias("intake-install");
     commands.get("intakeUninstall")?.alias("intake-uninstall");

@@ -3,10 +3,7 @@
  * and names the passage behind each fact. An answer that cites a passage that is not there is thrown away.
  */
 
-import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
-import { type AutoCandidate, autoAccountCandidates, runWithAutoAccount } from "@genesiscz/utils/ai/core/auto-account";
-import { callLLMStructured } from "@genesiscz/utils/ai/core/call";
-import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { askSubscriptionModel, NoSubscriptionAccount } from "@genesiscz/utils/ai/core/subscription-call";
 import { z } from "zod";
 import type { Answers, CitedPassage } from "./ask";
 import { BrainRefusal } from "./types";
@@ -92,41 +89,22 @@ export async function writeAnswer(found: Answers, model: AnswerModel, now = new 
     return { text: answer.answer.trim(), enough: answer.enough, by, note: null };
 }
 
-const nameOf = ({ target: { account, model } }: AutoCandidate) => `${account.name}, ${model.id}`;
-
 /** The model of this Mac: the `brain` default when he set one, else the subscription account with the most room. */
 export const modelHere: AnswerModel = async ({ system, prompt, signal }) => {
-    const store = await AiConfigStore.readOnly();
-    const ask = {
-        systemPrompt: system,
-        userPrompt: prompt,
-        schema: answerSchema,
-        app: "brain",
-        task: "chat" as const,
-        ...(signal ? { abortSignal: signal } : {}),
-    };
+    try {
+        const { object, by } = await askSubscriptionModel({
+            app: "brain",
+            system,
+            prompt,
+            schema: answerSchema,
+            signal,
+        });
+        return { answer: object, by };
+    } catch (error) {
+        if (error instanceof NoSubscriptionAccount) {
+            throw new BrainRefusal(error.message, error.fix);
+        }
 
-    if (store.data().defaults.app?.brain?.chat !== undefined) {
-        const { object } = await callLLMStructured(ask);
-        return { answer: object, by: "the model that you set for brain" };
+        throw error;
     }
-
-    const candidates = await autoAccountCandidates({ task: "chat", store });
-
-    if (candidates.length === 0) {
-        throw new BrainRefusal(
-            "No subscription account can answer.",
-            `Name one: ${toolCommand("ai", "config", "default", "set", "chat", "<ref>", "--app", "brain")}`
-        );
-    }
-
-    return runWithAutoAccount({
-        candidates,
-        app: "brain",
-        run: async (model) => {
-            const { object } = await callLLMStructured({ ...ask, model, maxRetries: 0 });
-            const used = candidates.find(({ target }) => target.account.id === model.account.id);
-            return { answer: object, by: used === undefined ? model.account.name : nameOf(used) };
-        },
-    });
 };

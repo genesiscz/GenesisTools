@@ -14,6 +14,7 @@ import { z } from "zod";
 import type { IntegrationsFile } from "../integrations/settings";
 import type { WorkContext } from "../service";
 import type { TriggerTask, TriggerTaskRemoval } from "../triggers/types";
+import type { BusyReader } from "../week/doors";
 import { type DeliveryTable, lastRunOf, type RoutineDeps, runRoutines } from "./run";
 import {
     DEFAULT_ROUTINES,
@@ -32,6 +33,9 @@ export interface RoutinePort {
     deliver: DeliveryTable;
     meetings: RoutineDeps["meetings"];
     link: RoutineDeps["link"];
+    page?: RoutineDeps["page"];
+    /** The events of the calendar between two times, for the week plan. */
+    busy?: BusyReader;
     /** The daemon task "work-routines" is registered; null when the daemon config cannot be read. */
     scheduled(): Promise<boolean | null>;
     install(options: { dryRun: boolean }): Promise<TriggerTask>;
@@ -285,6 +289,7 @@ export async function routinesRun(ask: { routine?: string }, { ctx, dryRun }: As
             deliver: port.deliver,
             meetings: port.meetings,
             link: port.link,
+            page: port.page,
         },
         { only, dryRun }
     );

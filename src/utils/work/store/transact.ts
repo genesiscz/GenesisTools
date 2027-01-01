@@ -9,6 +9,7 @@ import type { LegacyAction, LegacyWriteResult } from "../ports";
 import { applyChange } from "./apply";
 import { decide, type WorkCommand, type WriteEnv } from "./decide";
 import { journalHead, selectChangesAfter, selectItem } from "./rows";
+import { changedFactOf, subjectsOfChanges } from "./subjects";
 import { sqlView } from "./view";
 
 /** What one transaction did; the service turns it into the reply of its verb. */
@@ -223,6 +224,7 @@ export function transact(
                 next: decision.next,
                 receipt: {
                     changes: applied.map((c) => c.seq),
+                    subjects: subjectsOfChanges(db, applied.map(changedFactOf)),
                     replayed: false,
                     ...(env.request !== undefined ? { requestId: env.request } : {}),
                 },

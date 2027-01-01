@@ -5,19 +5,28 @@ import { sendInboxMessage } from "@app/question/lib/message";
 import { routerLink } from "@genesiscz/utils/browser-router/router-link";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { isTaskRegistered, registerTask, unregisterTask } from "@genesiscz/utils/daemon/register";
+import { env } from "@genesiscz/utils/env";
 import { logger } from "@genesiscz/utils/logger";
 import { appleCalendarEntries } from "@genesiscz/utils/meetings/calendar";
+import type { CalendarLookup } from "@genesiscz/utils/meetings/calendar-entry";
 import { dispatchNotificationReport } from "@genesiscz/utils/notifications/dispatch";
 import type { ChannelName } from "@genesiscz/utils/notifications/types";
 import { sandboxInstalled } from "@genesiscz/utils/storage/real-home-guard";
+import { genesisToolsDir } from "@genesiscz/utils/storage/root";
+import { DASHBOARDS, resolveDashboardPort } from "@genesiscz/utils/ui/dashboards";
 import { integrationsDocument } from "@genesiscz/utils/work/integrations/settings";
 import type { RoutinePort } from "@genesiscz/utils/work/routines/doors";
 import type { DeliveryTable, MeetingsRead, Told } from "@genesiscz/utils/work/routines/run";
 import type { TriggerTask } from "@genesiscz/utils/work/triggers/types";
+import type { BusyReader } from "@genesiscz/utils/work/week/doors";
+import { z } from "zod";
 import { LOCAL_STORE } from "../lib/stores";
 
 export const ROUTINES_TASK_NAME = "work-routines";
 const APP = "work-routines";
+const fixtureSchema = z.array(
+    z.object({ start: z.string(), end: z.string(), calendar: z.string(), title: z.string() })
+);
 
 /** A `tools` command, so the task runs through the app and the calendar grant belongs to the app, never to bun. */
 const TASK: TriggerTask = {
@@ -55,8 +64,59 @@ const DELIVER: DeliveryTable = {
     say: channel("say"),
 };
 
+/** A sandbox home is a copy of a store, so it reads an invented calendar from this file and never the person's own. */
+const FIXTURE = () => genesisToolsDir("work", "calendar-fixture.json");
+
+async function calendarEntries(range: { from: Date; to: Date }): Promise<CalendarLookup> {
+    if (!sandboxInstalled()) {
+        return appleCalendarEntries(range);
+    }
+
+    const file = Bun.file(FIXTURE());
+
+    if (!(await file.exists())) {
+        return {
+            ok: false,
+            from: "apple-calendar",
+            reason: "This is a sandbox home, so the calendar of this Mac is not read",
+            fix: `Put invented events into ${FIXTURE()}`,
+        };
+    }
+
+    const parsed = fixtureSchema.parse(await file.json());
+    return {
+        ok: true,
+        from: "apple-calendar",
+        entries: parsed.map((event, index) => ({
+            from: "apple-calendar",
+            entryId: `fixture-${index}`,
+            calendar: event.calendar,
+            title: event.title,
+            start: new Date(event.start).toISOString(),
+            end: new Date(event.end).toISOString(),
+            people: [],
+        })),
+    };
+}
+
+async function busy(from: Date, to: Date): ReturnType<BusyReader> {
+    const read = await calendarEntries({ from, to });
+
+    return read.ok
+        ? {
+              ok: true,
+              events: read.entries.map(({ start, end, calendar }) => ({ start, end, calendar: calendar ?? "" })),
+          }
+        : { ok: false, reason: read.reason, fix: read.fix ?? null };
+}
+
+/** The work web of this Mac; it answers while its dashboard runs. */
+function page(name: "week"): string {
+    return `http://127.0.0.1:${resolveDashboardPort(env.work.getUiPort(), DASHBOARDS.work.port)}/${name}`;
+}
+
 async function meetings(from: Date, to: Date): Promise<MeetingsRead> {
-    const read = await appleCalendarEntries({ from, to });
+    const read = await calendarEntries({ from, to });
 
     if (!read.ok) {
         return { ok: false, reason: read.reason, fix: read.fix ?? null };
@@ -88,6 +148,8 @@ export function routinePort(): RoutinePort {
         deliver: DELIVER,
         meetings,
         link,
+        page,
+        busy,
         async scheduled() {
             try {
                 return await isTaskRegistered(ROUTINES_TASK_NAME);

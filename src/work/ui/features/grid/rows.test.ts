@@ -9,6 +9,7 @@ import {
     expandedOf,
     filterKey,
     type GridItem,
+    inBucketOrder,
     itemCountWords,
     listItems,
     movedColumns,
@@ -451,5 +452,13 @@ describe("counts from a capped read", () => {
     test("a cut read of the snoozed items says at least", () => {
         expect(snoozedWords(1, false)).toBe("One snoozed item is hidden until its day.");
         expect(snoozedWords(2, true)).toBe("At least 2 snoozed items are hidden until their day.");
+    });
+});
+
+describe("groups by severity", () => {
+    test("come from the most urgent one down, and items with none come last", () => {
+        const rows = ["", "low", "critical", "high"];
+
+        expect(inBucketOrder(rows, "severity", (severity) => severity)).toEqual(["critical", "high", "low", ""]);
     });
 });

@@ -4,7 +4,7 @@
  */
 import { foldAccents, STOP_WORDS, stemOf } from "./czech-words";
 
-const ENGLISH = new Set(
+export const ENGLISH_WORDS: ReadonlySet<string> = new Set(
     "a about after all also an and any are as at be been before but by can could did do does for from get got had has have he her him his how i if in into is it its last let me more my no not of on or our out over said say she should so some than that the their them then there these they this to up us was we were what when where which who whom whose why will with would you your".split(
         " "
     )
@@ -52,7 +52,7 @@ export function questionTerms(question: string, max = 8): QuestionTerm[] {
     for (const [index, [word]] of [...question.normalize("NFC").matchAll(WORD)].entries()) {
         const folded = foldAccents(word);
 
-        if (STOP_WORDS.has(folded) || ENGLISH.has(folded) || CZECH.has(folded)) {
+        if (STOP_WORDS.has(folded) || ENGLISH_WORDS.has(folded) || CZECH.has(folded)) {
             continue;
         }
 

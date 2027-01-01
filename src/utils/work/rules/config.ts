@@ -8,6 +8,7 @@ import { z } from "zod";
 import { FIELD_NAMES } from "../model/item";
 import { ITEM_TYPES, type ItemType, ROLES, type Role, SEVERITIES, type Severity } from "../model/vocab";
 import { REMINDER_LIMITS, TRIGGER_BATTERY_MODES, TRIGGER_MINUTES } from "../triggers/types";
+import { weekSettingsSchema } from "../week/shapes";
 
 export const WORK_CONFIG_VERSION = 2;
 export const REPO_WORK_VERSION = 1;
@@ -140,6 +141,8 @@ export const workConfigFileSchema = z.object({
             prefix: z.string().optional(),
             triggers: triggerSettingsSchema.optional(),
             reminders: reminderSettingsSchema.optional(),
+            /** The working hours that a week is planned into. */
+            week: weekSettingsSchema.optional(),
             /** How a link to a thing of this Mac opens. `paths`: the opener of each kind of path (a note, source, a folder, another file). */
             links: z
                 .object({ paths: z.partialRecord(z.enum(PATH_KINDS), z.enum(PATH_OPENER_IDS)).optional() })

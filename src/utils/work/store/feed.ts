@@ -13,6 +13,7 @@ import type { Database } from "bun:sqlite";
 import { logger } from "@genesiscz/utils/logger";
 import { openWorkDb, workDbPath } from "./db";
 import { journalHead } from "./rows";
+import { type ChangedFact, subjectsOfChanges, subjectsOfWatches, type WorkSubject } from "./subjects";
 
 const log = logger.child({ component: "work:feed" });
 
@@ -25,6 +26,10 @@ export interface WorkChange {
     requests: string[];
     /** How many of the changes came from a write that named no request id. */
     unnamed: number;
+    /** What these changes touch. Absent from an older server: then everything is stale. */
+    subjects?: WorkSubject[];
+    /** The items whose watches were set or taken off: no change of the item, so nothing to tell a person about. */
+    watched?: string[];
 }
 
 export interface WorkFeed {
@@ -48,11 +53,22 @@ export function createWorkFeed(options: { path?: string; pollMs?: number; batchR
     let db: Database | null = null;
     let last = 0;
     let armed = false;
+    // Every watch as one line, item first. The journal holds no watch, so a new one is seen only by comparing.
+    let watches = new Set<string>();
+
+    const readWatches = (source: Database): Set<string> =>
+        new Set(
+            source
+                .query<{ item: string; who: string }, []>("SELECT item, who FROM watches")
+                .all()
+                .map((row) => `${row.item}\n${row.who}`)
+        );
 
     const store = (): Database => {
         if (db === null) {
             db = openWorkDb(path);
             last = journalHead(db);
+            watches = readWatches(db);
         }
 
         return db;
@@ -63,25 +79,37 @@ export function createWorkFeed(options: { path?: string; pollMs?: number; batchR
     const check = (): void => {
         const source = store();
         const head = journalHead(source);
+        const now = readWatches(source);
+        const flipped = [...now.symmetricDifference(watches)];
+        const watched = [...new Set(flipped.map((line) => line.slice(0, line.indexOf("\n"))))];
+        watches = now;
 
-        if (head <= last) {
+        if (head <= last && watched.length === 0) {
             return;
         }
 
         const rows = source
             .query<
-                { seq: number; item: string; other: string | null; request: string | null },
+                {
+                    seq: number;
+                    item: string;
+                    kind: ChangedFact["kind"];
+                    other: string | null;
+                    movedTo: string | null;
+                    request: string | null;
+                },
                 [number, number, number]
             >(
                 // A link or an unlink changes what the item at its other end shows too (a parent's children).
-                `SELECT seq, item, request,
+                `SELECT seq, item, kind, request,
+                    json_extract(payload, '$.set.project') AS movedTo,
                     CASE WHEN kind IN ('linked', 'unlinked') THEN json_extract(payload, '$.to') END AS other
                  FROM changes WHERE seq > ? AND seq <= ? ORDER BY seq LIMIT ?`
             )
             // Nothing above the head read just before: a write between the two reads would be reported twice.
             .all(last, head, batchRows);
         const end = rows.at(-1);
-        last = end !== undefined && rows.length === batchRows ? end.seq : head;
+        last = end !== undefined && rows.length === batchRows ? end.seq : Math.max(head, last);
 
         if (last < head) {
             // The rest comes on a later turn of the loop, so requests are answered between two batches.
@@ -92,7 +120,18 @@ export function createWorkFeed(options: { path?: string; pollMs?: number; batchR
             seq: last,
             items: [...new Set(rows.flatMap((row) => (row.other !== null ? [row.item, row.other] : [row.item])))],
             requests: [...new Set(rows.flatMap((row) => (row.request !== null ? [row.request] : [])))],
-            unnamed: rows.filter((row) => row.request === null).length,
+            // A watch names no request, so a report that holds one is never dropped as a tab's own echo.
+            unnamed: rows.filter((row) => row.request === null).length + watched.length,
+            subjects: [
+                ...new Set([
+                    ...subjectsOfChanges(
+                        source,
+                        rows.map((row) => ({ ...row, movedProject: row.movedTo !== null }))
+                    ),
+                    ...subjectsOfWatches(source, watched),
+                ]),
+            ],
+            ...(watched.length > 0 ? { watched } : {}),
         };
 
         for (const listener of [...listeners]) {

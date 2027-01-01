@@ -10,6 +10,7 @@ import { CAPABILITIES } from "./hosting/needs";
 import { rowOriginSchema } from "./model/origin";
 import { ITEM_STATES, ITEM_TYPES, SEVERITIES, TRIAGE_GROUPS, WAIT_KINDS } from "./model/vocab";
 import { ACCESS_LEVELS } from "./people/types";
+import { REMINDER_LANGUAGES, REMINDER_TONES } from "./reminder/text";
 import { NOTIFY_ACTIONS, NOTIFY_LEVELS, notifyRuleSchema } from "./rules/config";
 import {
     MACHINE_SETTING_PATHS,
@@ -21,6 +22,56 @@ import {
 
 const state = z.enum(ITEM_STATES);
 const type = z.enum(ITEM_TYPES);
+
+/** One wait of a person, as the reminders list it. */
+export const waitedItemSchema = z.object({
+    ref: z.string(),
+    title: z.string(),
+    what: z.enum(WAIT_KINDS),
+    since: z.string(),
+    days: z.number().int(),
+    /** The page the item came from, else the link of the wait. */
+    link: z.string().optional(),
+    remindedAt: z.string().optional(),
+    /** Found by an integration and not accepted yet: the title is outside text. */
+    unaccepted: z.boolean().optional(),
+});
+export type WaitedItem = z.infer<typeof waitedItemSchema>;
+
+export const personWaitsSchema = z.object({
+    who: z.string(),
+    /** The longest of the waits. */
+    days: z.number().int(),
+    remindedAt: z.string().nullable(),
+    items: z.array(waitedItemSchema),
+    /** The newest link of the items: where a message to the person goes. */
+    open: z.string().optional(),
+});
+export type PersonWaits = z.infer<typeof personWaitsSchema>;
+
+const reminderShape = {
+    who: z.string(),
+    tone: z.enum(REMINDER_TONES),
+    language: z.enum(REMINDER_LANGUAGES),
+    refs: z.array(z.string()),
+};
+export const reminderDraftResultSchema = z.object({
+    ...reminderShape,
+    text: z.string(),
+    open: z.string().optional(),
+    /** Set when a title is outside text. */
+    outside: z.string().optional(),
+});
+export type ReminderDraftResult = z.infer<typeof reminderDraftResultSchema>;
+export const reminderWriteResultSchema = z.object({ ...reminderShape, text: z.string(), by: z.string() });
+export type ReminderWriteResult = z.infer<typeof reminderWriteResultSchema>;
+
+/** The reminder time of one item before and after; null is none. Writing `from` back is the Undo. */
+export interface ReminderMark {
+    ref: string;
+    from: string | null;
+    to: string | null;
+}
 
 /** Whom an item waits for, as a list row, an outline node and the dashboard carry it (no note). */
 export const waitingRowSchema = z.object({
@@ -315,7 +366,12 @@ export const triggersResultSchema = z.object({
 });
 
 /** A value of one machine setting: a switch, a number of minutes, hours or days, or the battery mode. */
-export const machineSettingValueSchema = z.union([z.boolean(), z.number(), z.string()]);
+export const machineSettingValueSchema = z.union([
+    z.boolean(),
+    z.number(),
+    z.string(),
+    z.array(z.union([z.number(), z.string()])),
+]);
 
 const pathKind = z.enum(PATH_KINDS);
 const pathOpenerId = z.enum(PATH_OPENER_IDS);
@@ -395,7 +451,12 @@ export function replySchemaOf(data: z.ZodType) {
         next: z.array(nextActionSchema),
         dryRun: z.literal(true).optional(),
         receipt: z
-            .object({ requestId: z.string().optional(), changes: z.array(z.number()), replayed: z.boolean() })
+            .object({
+                requestId: z.string().optional(),
+                changes: z.array(z.number()),
+                subjects: z.array(z.string()).optional(),
+                replayed: z.boolean(),
+            })
             .optional(),
     });
 }

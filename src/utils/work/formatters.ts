@@ -3,6 +3,7 @@
  * compile. A table shape gives md, json-compact and toon with no more code.
  */
 import { PATH_KINDS } from "@genesiscz/utils/app-links/path-links";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { SafeJSON } from "@genesiscz/utils/json";
 import {
@@ -44,6 +45,8 @@ import type { SessionRow, SessionsResult } from "./sessions";
 import type { SprintRow } from "./sprints";
 import type { Facets, OutlineResult } from "./tree";
 import type { TriggerDef, TriggerRunReport, TriggersResult } from "./triggers/types";
+import type { WeekAcceptResult, WeekResult } from "./week/shapes";
+import type { PersonWaits, ReminderDraftResult, ReminderMark, ReminderWriteResult } from "./wire";
 
 function personLine(person: Person): string {
     const handle = escapeTerminalControls(person.handle);
@@ -228,6 +231,36 @@ function intakeText({ reports, dryRun }: IntakeRunResult): string[] {
 }
 
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+function weekText({ days, proposals, left, calendar, unranked }: WeekResult): string[] {
+    const head =
+        calendar.state === "blocked"
+            ? [
+                  `The calendar cannot be read: ${escapeTerminalControls(calendar.reason ?? "")}`,
+                  ...(calendar.fix === null ? [] : [`  ${escapeTerminalControls(calendar.fix)}`]),
+                  `Plan without it: ${toolCommand("work week", "--without-calendar")}`,
+              ]
+            : calendar.state === "without"
+              ? ["Planned without the calendar: meetings are not counted."]
+              : [];
+    return [
+        ...head,
+        ...days.map(
+            (day) =>
+                `${day.day}  ${day.past ? "over" : `${day.free} h free, ${day.room} h for new work`}  ${day.meetings.count} ${day.meetings.count === 1 ? "meeting" : "meetings"} (${day.meetings.hours} h)`
+        ),
+        ...proposals.flatMap((row) => [
+            `${row.ref}  ${row.start} to ${row.due}  ${row.hours} h  ${escapeTerminalControls(row.title)}`,
+            `    ${escapeTerminalControls(row.why)}`,
+        ]),
+        ...left.map((row) => `not planned  ${row.ref}  ${escapeTerminalControls(row.title)}: ${row.why}`),
+        ...(unranked > 0
+            ? [
+                  `Not planned for lack of a severity and a due day: ${unranked} open ${unranked === 1 ? "item" : "items"}.`,
+              ]
+            : []),
+    ];
+}
 
 function routineText(row: RoutineRow): string[] {
     const days = row.days === null ? "every day" : row.days.map((day) => DAY_NAMES[day - 1]).join(" ");
@@ -663,6 +696,48 @@ function syncLines(d: SyncReport): string[] {
 
 export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResults]: Formatter<WorkResults[M]> } {
     return {
+        waits: defineFormatter<PersonWaits[]>({
+            text: (people) =>
+                people.length === 0
+                    ? ["(nobody is late: nothing waits that long, or they were reminded lately)"]
+                    : people.flatMap((person) => [
+                          `${escapeTerminalControls(person.who)}  ${person.days} days  ${person.items.length} waiting${person.remindedAt === null ? "" : `  reminded ${minuteOf(person.remindedAt)}`}`,
+                          ...person.items.flatMap((item) => [
+                              ...(item.unaccepted ? [`    ${OUTSIDE_HEAD}`] : []),
+                              `    ${item.ref}  ${item.unaccepted ? "> " : ""}${escapeTerminalControls(item.title)}  (${item.what}, ${item.days} days, since ${minuteOf(item.since)})`,
+                          ]),
+                          ...(person.open !== undefined ? [`    open: ${escapeTerminalControls(person.open)}`] : []),
+                      ]),
+        }),
+        reminderDraft: defineFormatter<ReminderDraftResult>({
+            text: (data) => [
+                `To ${escapeTerminalControls(data.who)} (${data.tone}, ${data.language}). Nothing was sent.`,
+                ...(data.outside !== undefined ? [`${OUTSIDE_HEAD} a title below comes from outside.`] : []),
+                "",
+                ...data.text.split("\n").map(escapeTerminalControls),
+                "",
+                `After you send it: ${toolCommand("work reminded")} ${SafeJSON.stringify(data.who)}`,
+            ],
+        }),
+        reminderWrite: defineFormatter<ReminderWriteResult>({
+            text: (data) => [
+                `To ${escapeTerminalControls(data.who)} (${data.tone}, ${data.language}), written by ${escapeTerminalControls(data.by)}. Nothing was sent.`,
+                "",
+                ...data.text.split("\n").map(escapeTerminalControls),
+            ],
+        }),
+        reminded: defineFormatter<WriteData & { marks: ReminderMark[] }>({
+            text: (data) =>
+                data.marks.map(({ ref, from, to }) =>
+                    to === null
+                        ? `${ref}: the reminder note is taken back`
+                        : `${ref}: reminded ${minuteOf(to)}${from === null ? "" : ` (before: ${minuteOf(from)})`}`
+                ),
+        }),
+        week: defineFormatter<WeekResult>({ text: weekText }),
+        weekAccept: defineFormatter<WeekAcceptResult>({
+            text: ({ items }) => items.map(({ ref, start, due }) => `${ref}: start ${start}, due ${due}`),
+        }),
         list: defineFormatter<ListResult>({
             text: (rows) =>
                 rows.length === 0
