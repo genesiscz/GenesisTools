@@ -364,6 +364,8 @@ describe("the trigger kinds", () => {
                     accounts: async () => new Map([["ACC-1", "me@example.com"]]),
                     sentFrom: async () => ["hello@example.com"],
                     waiting: () => ({ mails: [], end: null, more: false }),
+                    incoming: () => ({ mails: [], skipped: {}, end: null, more: false }),
+                    texts: async () => new Map(),
                     answer: (own, id) => {
                         asked.push([own, id]);
                         return answer;
