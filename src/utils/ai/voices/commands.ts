@@ -12,6 +12,7 @@ import * as p from "@genesiscz/utils/prompts/p";
 import { createBoxTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 import { personConsent } from "./consent";
+import { copyToGpu, gpuCopyQuestion, planGpuCopy } from "./copy";
 import { meetingPeople, meetingSampleReader, ownerPieces, piecesSeconds, recordingFromPieces } from "./from-meetings";
 import { voiceLearner } from "./learners";
 import { chooseModelPart, loadModelPart, type ModelPart, removeModelPart, voiceModels } from "./models";
@@ -308,6 +309,42 @@ function registerRecordingCommands(voice: Command): void {
         });
 }
 
+/** `voice copy` under `tools say`, and `voices copy` under `tools ai`. A person only, as learning. */
+export function registerVoiceCopy(parent: Command): void {
+    parent
+        .command("copy <voice>")
+        .description("a copy of an exact voice that speaks on a rented GPU; for a person only")
+        .requiredOption("--to <place>", 'where it speaks: "gpu"')
+        .requiredOption("--name <name>", "what the copy is called")
+        .action(async (wanted: string, { to, name }: { to: string; name: string }) => {
+            if (to !== "gpu") {
+                throw new Error(`A voice is copied to "gpu" only, not to "${to}"`);
+            }
+
+            const found = sayVoiceOf(wanted);
+
+            if (!found) {
+                throw new Error(`There is no learned voice "${wanted}". The voices: voice list`);
+            }
+
+            const plan = await planGpuCopy({ id: found.id, model: "zonos3-small" });
+
+            if (refuseWithoutPerson("Copying a voice to a rented GPU")) {
+                return;
+            }
+
+            if ((await p.confirm({ message: gpuCopyQuestion(plan), initialValue: false, cancel: "back" })) !== true) {
+                return;
+            }
+
+            const consent = personConsent({ kind: plan.voice.consent.kind, sendsTo: plan.site });
+            const copy = copyToGpu({ plan, name, consent });
+            out.println(
+                `The copy "${copy.name}" is made. "tools say --voice ${copy.name} <text>" speaks with "${plan.voice.name}" while the GPU sleeps, and --wake starts it.`
+            );
+        });
+}
+
 /** The learned voices at the terminal: `tools say voice`. Another tool that uses them can register the same commands. */
 export function registerVoiceCommands(parent: Command): void {
     const voice = parent.command("voice").description("voices learned from a recording");
@@ -361,8 +398,8 @@ export function registerVoiceCommands(parent: Command): void {
             const table = createBoxTable(columns, { rowRules: false });
 
             for (const voice of voices) {
-                const { id, name, language, way, held, provider, consent, learnedAt } = voice;
-                const place = held ? voiceLearner(provider).title : "this Mac";
+                const { id, name, language, way, held, rented, provider, consent, learnedAt } = voice;
+                const place = held || rented ? voiceLearner(provider).title : "this Mac";
                 table.push([id, name, language, way, place, spokenName(voice), consent.kind, learnedAt.slice(0, 10)]);
             }
 
@@ -396,15 +433,19 @@ export function registerVoiceCommands(parent: Command): void {
             }
         });
 
+    registerVoiceCopy(voice);
+
     voice
         .command("forget <id>")
         .description("end a learned voice; one of this Mac goes to the trash, one at a service is deleted there")
         .option("--yes", "without the question; an agent gives this only after the person said yes")
         .action(async (id: string, flags: { yes?: boolean }) => {
-            const { name, held, provider } = getLearnedVoice(id);
+            const { name, held, rented, provider } = getLearnedVoice(id);
             const how = held
                 ? `It is deleted at ${voiceLearner(provider).title}, and that cannot be undone.`
-                : "It goes to the trash, so it can be undone for a while.";
+                : rented
+                  ? "Only the copy on this Mac goes, to the trash. Nothing of it is kept at the company."
+                  : "It goes to the trash, so it can be undone for a while.";
             const isSure = await saidYes({
                 yes: Boolean(flags.yes),
                 what: `Forgetting the voice "${name}"`,

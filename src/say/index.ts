@@ -9,12 +9,14 @@ import { ai } from "@genesiscz/utils/ai/tasks/facade";
 import { type SpeakOptions, Synthesizer } from "@genesiscz/utils/ai/tasks/Synthesizer";
 import { bookSpeech } from "@genesiscz/utils/ai/tasks/speech-booking";
 import type { AIProviderType } from "@genesiscz/utils/ai/types.ts";
-import { changeSayProfile, type SayVoice, saySpeaker } from "@genesiscz/utils/ai/voices/say-voice";
+import { type RentedSpeech, rentedNotice, speakRented } from "@genesiscz/utils/ai/voices/rented";
+import { changeSayProfile, type SayVoice, saySpeaker, sayVoiceOf } from "@genesiscz/utils/ai/voices/say-voice";
 import { typedVoiceProblem } from "@genesiscz/utils/ai/voices/typed-voice";
 import { playBuffer } from "@genesiscz/utils/audio/playback";
 import { launcherConfigArgs } from "@genesiscz/utils/bun/launcher-config";
 import { runTool } from "@genesiscz/utils/cli";
 import { isInteractive, suggestCommand } from "@genesiscz/utils/cli/executor";
+import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { parseVariadic } from "@genesiscz/utils/cli/variadic";
 import { env } from "@genesiscz/utils/env";
@@ -68,6 +70,7 @@ interface SayOptions {
     fallback?: boolean;
     logs?: boolean;
     stats?: boolean;
+    wake?: boolean;
 }
 
 const program = new Command()
@@ -118,6 +121,7 @@ const program = new Command()
         parseVariadic,
         [] as string[]
     )
+    .option("--wake", "For this message only: start the rented GPU of a copy when it sleeps. This costs money")
     .option(
         "--no-fallback",
         "Disable automatic fallback to macos TTS when a cloud provider fails (a file of --output never gets another voice)"
@@ -244,6 +248,7 @@ const program = new Command()
             spawnDetachedSpeaker(request.id);
             tryRecordCall(request, await captureCallerContext(), "started");
             await tellAboutVoice(opts, () => speakerWithAccount({ mgr, opts, unsetList }));
+            await tellAboutRented({ mgr, opts, unsetList, text });
             return;
         }
 
@@ -302,6 +307,36 @@ const program = new Command()
         let exitCode = 0;
 
         await withCallLog(request, async (setOutcome) => {
+            if (provider === "gpu") {
+                const copy = effectiveForRun.voice ? sayVoiceOf(effectiveForRun.voice) : null;
+                const rented = await speakCopy({
+                    copy,
+                    text,
+                    opts,
+                    language: effectiveForRun.language,
+                    mayStandIn: mayFallBack,
+                });
+
+                if (rented.kind === "spoken") {
+                    await deliverRented({ rented, opts, effective: effectiveForRun, text, copy: copy as SayVoice });
+                    setOutcome({ status: doneStatus, provider, voice: effectiveForRun.voice, cacheHit: false });
+                    return;
+                }
+
+                if (rented.kind === "refused") {
+                    setOutcome(failedSayOutcome({ provider, voice: effectiveForRun.voice, error: rented.reason }));
+                    out.error(pc.red(rented.line));
+                    exitCode = 1;
+                    return;
+                }
+
+                out.error(pc.yellow(rented.line));
+                fallbackFrom = provider;
+                provider = rented.standIn?.provider ?? "macos";
+                effectiveForRun.voice = rented.standIn?.voice ?? null;
+                effectiveForRun.model = rented.standIn?.model ?? null;
+            }
+
             const speakingAccount = account !== null && account.provider === provider ? account : null;
             const credential = speakingAccount
                 ? await checkSayAccountCredential({ account: speakingAccount, fallback: mayFallBack })
@@ -972,6 +1007,104 @@ async function tellAboutVoice(opts: SayOptions, speaker: () => ReturnType<typeof
 
     if (problem) {
         out.error(pc.yellow(`[say] ${problem} Another voice speaks.`));
+    }
+}
+
+/** What a copy on a rented GPU answers; a copy that is gone is spoken by macOS. */
+async function speakCopy({
+    copy,
+    text,
+    opts,
+    language,
+    mayStandIn,
+}: {
+    copy: SayVoice | null;
+    text: string;
+    opts: SayOptions;
+    language?: string | null;
+    mayStandIn: boolean;
+}): Promise<RentedSpeech> {
+    if (!copy) {
+        const reason = "The copy for the rented GPU is not on this Mac";
+        return mayStandIn
+            ? { kind: "stand-in", standIn: null, line: `[say] ${reason}, so macOS speaks.`, reason }
+            : { kind: "refused", line: `[say] ${reason}.`, reason };
+    }
+
+    let shownAt = 0;
+    return withInterrupt((signal) =>
+        speakRented({
+            voice: copy,
+            text,
+            wake: opts.wake === true,
+            mayStandIn,
+            language,
+            app: "say",
+            signal,
+            progress: (_share, words) => {
+                if (Date.now() - shownAt > 15_000) {
+                    shownAt = Date.now();
+                    out.error(pc.dim(`[say] ${words}`));
+                }
+            },
+        })
+    );
+}
+
+async function deliverRented({
+    rented,
+    opts,
+    effective,
+    text,
+    copy,
+}: {
+    rented: Extract<RentedSpeech, { kind: "spoken" }>;
+    opts: SayOptions;
+    effective: EffectiveSettings;
+    text: string;
+    copy: SayVoice;
+}): Promise<void> {
+    if (rented.note) {
+        tellAboutCues({ text, note: rented.note, provider: "gpu", model: copy.model });
+    }
+
+    if (opts.output) {
+        await writeVoiceFile(resolve(opts.output), rented, { provider: "gpu", model: copy.model, voice: copy.voice });
+        return;
+    }
+
+    await playBuffer(rented.audio, rented.contentType, { volume: effective.volume ?? undefined, wait: opts.wait });
+}
+
+/** The speaker in the background has no terminal, so the call itself says that the rented GPU will not speak. */
+async function tellAboutRented({
+    mgr,
+    opts,
+    unsetList,
+    text,
+}: {
+    mgr: SayConfigManager;
+    opts: SayOptions;
+    unsetList: SettableField[];
+    text: string;
+}): Promise<void> {
+    const { settings, provider } = await speakerWithAccount({ mgr, opts, unsetList });
+
+    if (provider !== "gpu" || !settings.voice) {
+        return;
+    }
+
+    const lower = text.toLowerCase();
+
+    if ((await mgr.listTextOverrides()).some((override) => lower.includes(override.match.toLowerCase()))) {
+        return;
+    }
+
+    const copy = sayVoiceOf(settings.voice);
+    const line = copy ? await rentedNotice(copy, { wake: opts.wake === true }) : null;
+
+    if (line) {
+        out.error(pc.yellow(line));
     }
 }
 

@@ -4,7 +4,8 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { atomicWriteFileSync, Storage } from "@genesiscz/utils/storage/storage.ts";
 
 /** "zonos3" speaks with a voice that was learned on this Mac. */
-export type SayProvider = "macos" | "xai" | "openai" | "elevenlabs" | "zonos3" | "zyphra";
+/** "gpu": a copy of a learned voice on a rented GPU; only its name picks it. */
+export type SayProvider = "macos" | "xai" | "openai" | "elevenlabs" | "zonos3" | "zyphra" | "gpu";
 
 /** They speak on this Mac: no key, no price. */
 export const LOCAL_PROVIDERS: ReadonlySet<SayProvider> = new Set(["macos", "zonos3"]);
@@ -16,7 +17,7 @@ export const PICKED_PROVIDERS = {
     openai: { title: "OpenAI", about: "cloud, needs an account or OPENAI_API_KEY" },
     elevenlabs: { title: "ElevenLabs", about: "cloud, needs an account or ELEVENLABS_API_KEY" },
     zyphra: { title: "Zyphra", about: "cloud, needs an account or ZYPHRA_API_KEY" },
-} as const satisfies Record<Exclude<SayProvider, "zonos3">, { title: string; about: string }>;
+} as const satisfies Record<Exclude<SayProvider, "zonos3" | "gpu">, { title: string; about: string }>;
 
 export type PickedProvider = keyof typeof PICKED_PROVIDERS;
 

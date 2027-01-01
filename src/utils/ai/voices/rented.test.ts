@@ -1,0 +1,272 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AgentInstructionsError } from "@genesiscz/utils/ai/agent-instructions";
+import { wavOfPcm16 } from "@genesiscz/utils/audio/wav";
+import { env } from "@genesiscz/utils/env";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { type DeploymentFile, saveDeployment } from "../gpu/deployments";
+import type { GpuDoor } from "../gpu/open";
+import type { GpuCompany } from "../gpu/types";
+import { assertPersonConsent, personConsent } from "./consent";
+import { copyToGpu, gpuCopyQuestion, planGpuCopy } from "./copy";
+import { forgetVoice } from "./learn";
+import { voiceLearners } from "./learners";
+import { recordingDir } from "./recordings";
+import { rentedNotice, speakRented } from "./rented";
+import { sayVoiceOf } from "./say-voice";
+import { saveVoice, voiceDir } from "./store";
+import type { LearnedVoice } from "./types";
+
+const NOW = Date.parse("2027-01-15T12:00:00Z");
+const home = process.env.GENESIS_TOOLS_HOME;
+let folder = "";
+
+beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), "gt-rented-"));
+    env.testing.set("GENESIS_TOOLS_HOME", folder);
+});
+
+afterEach(() => {
+    if (home === undefined) {
+        env.testing.unset("GENESIS_TOOLS_HOME");
+    } else {
+        env.testing.set("GENESIS_TOOLS_HOME", home);
+    }
+
+    rmSync(folder, { recursive: true, force: true });
+});
+
+function codesFile(frames: number): Uint8Array {
+    let header = `{'descr': '<i4', 'fortran_order': False, 'shape': (${frames}, 10), }`;
+    header = `${header.padEnd(118 - 1)}\n`;
+    const head = Buffer.concat([
+        Buffer.from([0x93]),
+        Buffer.from("NUMPY\x01\x00"),
+        Buffer.alloc(2),
+        Buffer.from(header),
+    ]);
+    head.writeUInt16LE(header.length, 8);
+    return Buffer.concat([head, Buffer.alloc(frames * 40)]);
+}
+
+function addVoice({ source, way = "codes" }: { source: "microphone" | "meetings"; way?: string }): LearnedVoice {
+    const recordingId = "rec-one";
+    mkdirSync(recordingDir(recordingId), { recursive: true });
+    writeFileSync(
+        join(recordingDir(recordingId), "recording.json"),
+        SafeJSON.stringify({
+            version: 1,
+            id: recordingId,
+            person: "Alice",
+            owner: true,
+            language: "cs",
+            text: { full: "", from: "none" },
+            recordedAt: "2027-01-01T00:00:00Z",
+            savedAt: "2027-01-01T00:00:00Z",
+            seconds: 12,
+            sha256: "abc",
+            sound: "sound.wav",
+            consent: { kind: "own-voice", at: "2027-01-01T00:00:00Z" },
+            source:
+                source === "meetings"
+                    ? { kind: "meetings", pieces: [{ meeting: "m1", line: "l1", fromSec: 0, toSec: 3 }] }
+                    : { kind: "microphone" },
+        })
+    );
+    const voice: LearnedVoice = {
+        version: 1,
+        id: "alice-exact-abc123",
+        name: "Alice (exact)",
+        provider: "zonos3",
+        model: "zonos3-mini",
+        way,
+        language: "cs",
+        learnedAt: "2027-01-01T00:00:00Z",
+        recording: { sha256: "abc", seconds: 12, id: recordingId },
+        consent: { by: "person", kind: "own-voice", at: "2027-01-01T00:00:00Z" },
+    };
+    saveVoice(voice, [{ name: "codes.npy", bytes: codesFile(20) }]);
+    return voice;
+}
+
+const deployment = (more: Partial<DeploymentFile> = {}): DeploymentFile => ({
+    version: 1,
+    model: "zonos3-small",
+    accountId: "acc_work",
+    url: "https://work.modal.direct",
+    idleSec: 60,
+    monthLimitUsd: 30,
+    startsSec: [],
+    awake: null,
+    month: { id: "2027-01", usd: 0 },
+    ...more,
+});
+
+const company: GpuCompany = {
+    id: "modal",
+    title: "Modal",
+    site: "modal.com",
+    budget: { page: "", words: "" },
+    usdPerSec: () => 0.001,
+    missingProgram: async () => null,
+    deploy: async () => {
+        throw new Error("no");
+    },
+    find: async () => null,
+    billUsd: async () => null,
+    headers: () => ({}),
+    remove: async () => {},
+};
+
+function door() {
+    let time = NOW;
+    const asked: string[] = [];
+    const made: GpuDoor = {
+        account: async () => ({ id: "acc_work", company, login: { callKey: "k" } }),
+        company: async () => company,
+        fetch: async (url) => {
+            asked.push(new URL(url).pathname);
+            time += 500;
+            return new Response(new Uint8Array(wavOfPcm16(Buffer.alloc(2000, 1), 1000)));
+        },
+        now: () => new Date(time),
+        sleep: async (ms) => {
+            time += ms;
+        },
+    };
+    return { made, asked };
+}
+
+const agree = () => personConsent({ kind: "own-voice", sendsTo: "modal.com", agent: null });
+
+async function copyOf(source: "microphone" | "meetings" = "microphone", way = "codes") {
+    saveDeployment(deployment());
+    const voice = addVoice({ source, way });
+    const plan = await planGpuCopy({ id: voice.id, model: "zonos3-small", companyOf: async () => company });
+    return { voice, plan };
+}
+
+describe("a copy of a voice for a rented GPU", () => {
+    test("keeps the codes, the stand-in and where it goes", async () => {
+        const { voice, plan } = await copyOf();
+        expect(gpuCopyQuestion(plan)).toContain('sends the codes of the voice "Alice (exact)" to modal.com');
+        const copy = copyToGpu({ plan, name: "modal-alice", consent: agree() });
+        expect(copy).toMatchObject({
+            provider: "gpu",
+            model: "zonos3-small",
+            way: "codes",
+            consent: { sendsTo: "modal.com" },
+            rented: { accountId: "acc_work", standIn: voice.id },
+        });
+        expect(existsSync(join(voiceDir(copy.id), "codes.npy"))).toBe(true);
+        expect(sayVoiceOf("modal-alice")).toMatchObject({ provider: "gpu", voice: copy.id, account: null });
+        expect(voiceLearners().some((learner) => learner.provider === "gpu")).toBe(false);
+    });
+
+    test("refuses a voice whose recording came from a meeting", async () => {
+        await expect(copyOf("meetings")).rejects.toThrow("work meetings");
+    });
+
+    test("refuses a voice that is not exact", async () => {
+        await expect(copyOf("microphone", "fingerprint")).rejects.toThrow("Only an exact voice");
+    });
+
+    test("only the yes of a person that names the site makes it", async () => {
+        const { plan } = await copyOf();
+        expect(() => personConsent({ kind: "own-voice", sendsTo: "modal.com", agent: "Claude Code" })).toThrow(
+            AgentInstructionsError
+        );
+        const elsewhere = personConsent({ kind: "own-voice", agent: null });
+        expect(() => copyToGpu({ plan, name: "x", consent: elsewhere })).toThrow("modal.com");
+        expect(() => assertPersonConsent({ ...agree() }, "modal.com")).toThrow("consent of a person");
+    });
+
+    test("is forgotten on this Mac only", async () => {
+        const { plan } = await copyOf();
+        const copy = copyToGpu({ plan, name: "modal-alice", consent: agree() });
+        await forgetVoice(copy.id);
+        expect(sayVoiceOf("modal-alice")).toBeNull();
+    });
+});
+
+describe("a message in a voice of a rented GPU", () => {
+    async function made() {
+        const { plan } = await copyOf();
+        copyToGpu({ plan, name: "modal-alice", consent: agree() });
+        const voice = sayVoiceOf("modal-alice");
+
+        if (!voice) {
+            throw new Error("no copy");
+        }
+
+        return voice;
+    }
+
+    test("is spoken by the voice of this Mac while the GPU sleeps, and nothing is asked of it", async () => {
+        const voice = await made();
+        const { made: through, asked } = door();
+        const said = await speakRented({ voice, text: "Done.", wake: false, mayStandIn: true, door: through });
+        expect(said).toMatchObject({
+            kind: "stand-in",
+            standIn: { name: "Alice (exact)" },
+            line: "[say] The rented GPU sleeps, so Alice (exact) speaks on this Mac. --wake starts it (about 65 s, about $0.14)",
+        });
+        expect(asked).toEqual([]);
+    });
+
+    test("never gives a file another voice", async () => {
+        const voice = await made();
+        const { made: through, asked } = door();
+        const said = await speakRented({ voice, text: "Done.", wake: false, mayStandIn: false, door: through });
+        expect(said).toMatchObject({ kind: "refused" });
+        expect(said.kind === "refused" && said.line).toContain("Use --wake to start it.");
+        expect(asked).toEqual([]);
+    });
+
+    test("wakes for one message only when asked", async () => {
+        const voice = await made();
+        const { made: through, asked } = door();
+        const said = await speakRented({ voice, text: "Done.", wake: true, mayStandIn: false, door: through });
+        expect(said.kind).toBe("spoken");
+        expect(asked).toEqual(["/health", "/v1/audio/speech"]);
+    });
+
+    test("speaks with an awake GPU without --wake", async () => {
+        const voice = await made();
+        saveDeployment(
+            deployment({ awake: { since: new Date(NOW).toISOString(), lastUse: new Date(NOW).toISOString() } })
+        );
+        const { made: through, asked } = door();
+        const said = await speakRented({ voice, text: "Done.", wake: false, mayStandIn: true, door: through });
+        expect(said.kind).toBe("spoken");
+        expect(asked).toEqual(["/v1/audio/speech"]);
+    });
+
+    test("says in the foreground why the background will not use the GPU", async () => {
+        const voice = await made();
+        expect(await rentedNotice(voice, { wake: false })).toContain("so Alice (exact) speaks on this Mac");
+        expect(await rentedNotice(voice, { wake: true })).toContain("Waking the rented GPU");
+    });
+
+    test("tools say --output fails instead of writing another voice", async () => {
+        await made();
+        const file = join(folder, "out.wav");
+        const run = Bun.spawnSync(
+            [
+                process.execPath,
+                join(import.meta.dir, "../../../say/index.ts"),
+                "Done.",
+                "--voice",
+                "modal-alice",
+                "--output",
+                file,
+            ],
+            { env: { ...env.getProcessEnv(), GENESIS_TOOLS_HOME: folder }, timeout: 60_000 }
+        );
+        expect(run.exitCode).toBe(1);
+        expect(run.stderr.toString()).toContain("Use --wake to start it.");
+        expect(existsSync(file)).toBe(false);
+    }, 90_000);
+});

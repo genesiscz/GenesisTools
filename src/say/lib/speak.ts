@@ -1,6 +1,8 @@
 import { ai } from "@genesiscz/utils/ai/tasks/facade";
 import { bookSpeech } from "@genesiscz/utils/ai/tasks/speech-booking";
+import { speakRented } from "@genesiscz/utils/ai/voices/rented";
 import { type SayVoice, saySpeaker } from "@genesiscz/utils/ai/voices/say-voice";
+import { playBuffer } from "@genesiscz/utils/audio/playback";
 import { logger } from "@genesiscz/utils/logger";
 import { SayConfigManager } from "@genesiscz/utils/macos/SayConfigManager";
 import { normalizeVolume } from "@genesiscz/utils/macos/tts";
@@ -41,6 +43,26 @@ async function speakLearned(text: string, learned: SayVoice, how: How, onAudio: 
     }
 }
 
+/** A copy on a rented GPU never wakes it here: asleep, the voice of this Mac that it came from speaks. */
+async function speakCopy(text: string, copy: SayVoice, how: How): Promise<void> {
+    const rented = await speakRented({ voice: copy, text, wake: false, mayStandIn: true, app: how.app });
+
+    if (rented.kind === "spoken") {
+        await playBuffer(rented.audio, rented.contentType, { volume: how.volume, wait: how.wait });
+        return;
+    }
+
+    process.stderr.write(`${rented.line}\n`);
+    const standIn = rented.kind === "stand-in" ? rented.standIn : null;
+
+    if (standIn) {
+        await speakLearned(text, standIn, how, () => {});
+        return;
+    }
+
+    await ai.speak(text, { ...how, provider: "local" });
+}
+
 /**
  * Resolve the per-app `say` profile (mute, voice, rate, volume), then speak with its learned voice, or via the
  * macOS TTS provider. Used by callers that want the same profile-aware behaviour as
@@ -62,6 +84,10 @@ export async function speakWithProfile(options: SpeakWithProfileOptions): Promis
     const { profile, learned } = await saySpeaker({ app, manager: mgr });
     const volume = profile.volume != null ? normalizeVolume(profile.volume) : undefined;
     const how: How = { app: "say", rate: profile.rate ?? undefined, volume, wait };
+
+    if (learned?.provider === "gpu") {
+        return speakCopy(text, learned, how);
+    }
 
     if (learned) {
         let isHeard = false;

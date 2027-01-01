@@ -1,6 +1,6 @@
-import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import { logger } from "@genesiscz/utils/logger";
-import { GPU_COMPANIES, GPU_COMPANY_IDS, isGpuCompanyId } from "./companies";
+import { gpuCompanyOf } from "./account";
+import { GPU_COMPANIES, GPU_COMPANY_IDS } from "./companies";
 import { type DeploymentFile, isAwake, monthUsd, readDeployment } from "./deployments";
 import { GPU_MODELS, type GpuModelId } from "./models";
 import { usualStartSec, usualWakeUsd, wakeWords } from "./money";
@@ -25,17 +25,12 @@ export interface GpuStateDeps {
     now?: () => Date;
 }
 
-async function companyOfAccount(accountId: string): Promise<GpuCompany | null> {
-    const account = (await AiConfigStore.readOnly()).account(accountId);
-    return account && isGpuCompanyId(account.provider) ? GPU_COMPANIES[account.provider] : null;
-}
-
 /** What runs where, asked from the management side of each company only: it never wakes a GPU and saves nothing. */
 export async function gpuState(
     model: GpuModelId,
     {
         companies = GPU_COMPANY_IDS.map((id) => GPU_COMPANIES[id]),
-        accountCompany = companyOfAccount,
+        accountCompany = gpuCompanyOf,
         now = () => new Date(),
     }: GpuStateDeps = {}
 ): Promise<GpuModelState> {

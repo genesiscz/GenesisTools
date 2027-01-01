@@ -77,6 +77,7 @@ function door(answers: number[] = [], given: GpuCompany = company()) {
     const asked: { url: string; auth: string | null }[] = [];
     const made: GpuDoor = {
         account: async () => ({ id: "acc_work", company: given, login: { callKey: "wk-1.ws-2" } }),
+        company: async () => given,
         fetch: async (url, init) => {
             asked.push({ url, auth: new Headers(init?.headers).get("authorization") });
             time += 500;

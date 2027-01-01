@@ -55,6 +55,7 @@ manager (the same as `tools say config`). Outside a terminal it exits 1 with `[s
 | `--output <path>` | Write the audio to a file, do not play it. Blocks. Ignores mute |
 | `--wait` | Block until playback ends, in this process |
 | `--stream`, `--no-stream` | Force the streaming path, or the REST path. `--output` always buffers |
+| `--wake` | Start the rented GPU of a copy for this message, when it sleeps. This costs money |
 | `--no-fallback` | Fail instead of falling back to macOS when a cloud provider fails. A file (`--output`) never gets another voice: the command fails |
 | `--logs`, `--stats` | The same as `tools say logs` (last 100 calls) and `tools say stats` |
 | `-v, --verbose` | Verbose logging |
@@ -192,6 +193,20 @@ Some fields matter only to some providers. Storing them on a profile that does n
   falls back to macOS, or fails with `--no-fallback`.
 - **No usable key**: the speaker prints `[say] <provider> has no usable key, falling back to macos.` and speaks with
   macOS. With `--no-fallback` it prints `[say] <provider> has no usable key.` and exits 1.
+
+### A copy on a rented GPU
+
+An exact voice can be copied to a GPU that runs ZONOS3-Small (`tools ai gpu setup zonos3-small --account <name>
+--month-limit <usd>`). The copy sends the codes of the voice to the company with each sentence, so only a person makes it,
+and a voice whose recording came from a meeting is never copied.
+
+```bash
+tools ai voices copy "Alice (exact)" --to gpu --name modal-alice
+tools say "The build is done." --voice modal-alice          # the GPU sleeps: "Alice (exact)" speaks on this Mac
+tools say "The build is done." --voice modal-alice --wake   # starts the GPU, about 65 s and about $0.19
+```
+
+A message never waits for a GPU by itself. `--output` without `--wake` fails when the GPU sleeps.
 
 ### A voice of your own
 

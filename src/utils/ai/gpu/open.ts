@@ -1,9 +1,9 @@
 import { logger } from "@genesiscz/utils/logger";
-import { type GpuAccount, gpuAccount } from "./account";
+import { type GpuAccount, gpuAccount, gpuCompanyOf } from "./account";
 import { type DeploymentFile, isAwake, monthUsd, readDeployment, updateDeployment } from "./deployments";
 import { GPU_MODELS, type GpuModelId } from "./models";
 import { chargeAwake, requestMostUsd, usualStartSec, usualWakeUsd, wakeMostUsd } from "./money";
-import type { GpuModel } from "./types";
+import type { GpuCompany, GpuModel } from "./types";
 import { bookGpu } from "./usage";
 
 const POLL_MS = 2000;
@@ -39,6 +39,8 @@ export interface GpuOrder {
 
 export interface GpuDoor {
     account(accountId: string, model: GpuModelId): Promise<GpuAccount>;
+    /** Without the key: only for the price in the words of a sleeping GPU. */
+    company(accountId: string): Promise<GpuCompany | null>;
     fetch(url: string, init?: RequestInit): Promise<Response>;
     now(): Date;
     sleep(ms: number): Promise<void>;
@@ -46,6 +48,7 @@ export interface GpuDoor {
 
 const LIVE: GpuDoor = {
     account: gpuAccount,
+    company: gpuCompanyOf,
     fetch: (url, init) => fetch(url, init),
     now: () => new Date(),
     sleep: (ms) => Bun.sleep(ms),
@@ -101,15 +104,31 @@ export async function openGpu(order: GpuOrder, door: GpuDoor = LIVE): Promise<Gp
     return { fetch: (path, init) => request(rental, path, init) };
 }
 
-/** What a wake costs, for a person. The price is of the company of the account, and no request is made. */
-async function wakeEstimate(file: DeploymentFile, model: GpuModel, door: GpuDoor) {
+/** What a wake costs, for a person. No request is made and no key is read. */
+async function wakeEstimate(file: DeploymentFile, model: GpuModel, door: Pick<GpuDoor, "company">) {
     try {
-        const { company } = await door.account(file.accountId, model.id);
-        return { sec: usualStartSec(file, model), usd: usualWakeUsd(file, model, company.usdPerSec(model.machine)) };
+        const company = await door.company(file.accountId);
+        return company
+            ? { sec: usualStartSec(file, model), usd: usualWakeUsd(file, model, company.usdPerSec(model.machine)) }
+            : null;
     } catch (error) {
         logger.debug({ error }, "[gpu] no price of a wake: the account cannot be read");
         return null;
     }
+}
+
+/** Why a message cannot reach the GPU without a wake, or null when it can. Nothing is asked of any server. */
+export async function gpuWaitsFor(modelId: GpuModelId, door: GpuDoor = LIVE): Promise<GpuNotReady | null> {
+    const model = GPU_MODELS[modelId];
+    const file = readDeployment(modelId);
+
+    if (!file) {
+        return new GpuNotReady("not-set-up", notSetUp(model));
+    }
+
+    return isAwake(file, door.now())
+        ? null
+        : new GpuNotReady("asleep", "The rented GPU sleeps.", await wakeEstimate(file, model, door));
 }
 
 async function wake(rental: Rental, before: DeploymentFile): Promise<void> {

@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { ModelLoad } from "../local/artifacts/model-files";
 
 /** The services that learn a voice. A new one is one file, one row in `learners.ts` and one name here. */
-export const LEARNED_VOICE_PROVIDERS = ["zonos3", "elevenlabs", "zyphra"] as const;
+export const LEARNED_VOICE_PROVIDERS = ["zonos3", "elevenlabs", "zyphra", "gpu"] as const;
 export type LearnedVoiceProvider = (typeof LEARNED_VOICE_PROVIDERS)[number];
 
 /** The folder name of a learned voice. It goes into paths, so it has no dots and no separators. */
@@ -34,6 +34,8 @@ export const learnedVoiceSchema = z.object({
     }),
     /** A voice that a service holds: nothing of it is on this Mac, and it speaks only through this account. */
     held: z.object({ accountId: z.string(), voiceId: z.string() }).optional(),
+    /** A copy that speaks on a rented GPU. `standIn`: the voice of this Mac that it was copied from. */
+    rented: z.object({ accountId: z.string(), standIn: z.string().nullable() }).optional(),
 });
 export type LearnedVoice = z.infer<typeof learnedVoiceSchema>;
 
@@ -109,6 +111,8 @@ export interface VoiceLearner {
     readonly ways: readonly VoiceWay[];
     /** The site that gets the recording. Absent: nothing leaves this Mac. The question to the person has to name it. */
     readonly sendsTo?: string;
+    /** False: it learns nothing itself, it only holds copies. */
+    readonly learns?: false;
     /** Absent: the limits of `prepareRecording`. */
     readonly limits?: RecordingLimits;
     /** What stands in the way now, and what it costs. Nothing is loaded or sent by asking. */

@@ -67,7 +67,7 @@ const languageOf = ({ language }: { language: string }): OwnVoiceLanguage =>
     OWN_VOICE_LANGUAGES.find((code) => code === language) ?? "en";
 
 function rowOf(voice: LearnedVoice, blocked: ReadonlySet<string>): LearnedVoiceRow {
-    const { id, name, learnedAt, held, provider, model } = voice;
+    const { id, name, learnedAt, held, rented, provider, model } = voice;
     const languageCode = languageOf(voice);
     const problem = learnedVoiceProblem({ provider, name: spokenName(voice) }, blocked);
     return {
@@ -80,8 +80,8 @@ function rowOf(voice: LearnedVoice, blocked: ReadonlySet<string>): LearnedVoiceR
         language: LANGUAGE_NAMES[languageCode],
         languageCode,
         learnedAt,
-        heldAt: held ? voiceLearner(provider).title : null,
-        canListen: !held && problem === null,
+        heldAt: held || rented ? voiceLearner(provider).title : null,
+        canListen: !held && !rented && problem === null,
         problem,
     };
 }
@@ -313,7 +313,7 @@ export async function sampleVoice({
 }): Promise<{ path: string; note: string | null }> {
     const voice = getLearnedVoice(id);
 
-    if (voice.held) {
+    if (voice.held || voice.rented) {
         throw new Error(`${voiceLearner(voice.provider).title} takes money for each sentence of this voice.`);
     }
 

@@ -14,6 +14,12 @@ export interface GpuAccount {
     login: GpuLogin;
 }
 
+/** Who rents the GPU of an account. No key is read. */
+export async function gpuCompanyOf(accountId: string): Promise<GpuCompany | null> {
+    const account = (await AiConfigStore.readOnly()).account(accountId);
+    return account && isGpuCompanyId(account.provider) ? GPU_COMPANIES[account.provider] : null;
+}
+
 /** The account that a deployment runs in, with its key from the key store. */
 export async function gpuAccount(accountId: string, model: GpuModelId): Promise<GpuAccount> {
     registerBuiltInPlugins();

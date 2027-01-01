@@ -44902,6 +44902,7 @@ public enum VoicesStateResultOption0ValueVoicesItemProvider: String, Codable, Se
     case value0 = "zonos3"
     case value1 = "elevenlabs"
     case value2 = "zyphra"
+    case value3 = "gpu"
 }
 
 public enum VoicesStateResultOption0ValueVoicesItemLanguageCode: String, Codable, Sendable {
@@ -45327,6 +45328,7 @@ public enum VoicesStateResultOption0ValueServicesItemProvider: String, Codable, 
     case value0 = "zonos3"
     case value1 = "elevenlabs"
     case value2 = "zyphra"
+    case value3 = "gpu"
 }
 
 public enum VoicesStateResultOption0ValueServicesItemUnread: Codable, Sendable {
@@ -48206,6 +48208,7 @@ public enum VoicesSetServiceParamsProvider: String, Codable, Sendable {
     case value0 = "zonos3"
     case value1 = "elevenlabs"
     case value2 = "zyphra"
+    case value3 = "gpu"
 }
 
 public struct VoicesSetServiceParams: Codable, Sendable {
