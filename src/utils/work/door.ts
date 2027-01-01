@@ -14,8 +14,8 @@ export type { ActorClaims, SecretSlot } from "./remote/routes";
 
 /** Who calls a door. Absent from a call: `{ kind: "here" }`. */
 export type Caller =
-    /** This process: the CLI, an MCP tool, the REPL. */
-    | { kind: "here" }
+    /** This process: the CLI, an MCP tool, the REPL. model: a model calls for certain, also when nobody knows its name. */
+    | { kind: "here"; model?: true }
     /** The owner at a surface of this Mac: "hub" for the actions service, "web" for the dashboard. */
     | { kind: "surface"; project: string; surface: string }
     /** A person a server entry admitted; only an entry can build it. */
