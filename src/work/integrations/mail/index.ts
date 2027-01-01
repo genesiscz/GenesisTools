@@ -268,7 +268,11 @@ export function mailIntegration(
                     const namedIds = new Set(
                         [...accounts].filter(([, address]) => named.has(address)).map(([id]) => id)
                     );
-                    const firstDay = new Date(`${sentSince ?? formatLocalDate(today())}T00:00:00`);
+                    // A file that was edited by hand has no day: then the position says what was read, and the first read takes today.
+                    const firstDay =
+                        sentSince === undefined && after !== null
+                            ? from
+                            : new Date(`${sentSince ?? formatLocalDate(today())}T00:00:00`);
                     const sentOf = (reader: MailReader, until: number | undefined, most: number) =>
                         reader.sent({
                             own,

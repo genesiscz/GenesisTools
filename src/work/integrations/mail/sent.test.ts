@@ -156,11 +156,16 @@ async function read(
         limit = 25,
         outcomes = new Map<string, Outcome>(),
         judge = "reads",
+        from = null,
+        integration = box.integration,
     }: {
         settings?: Record<string, unknown>;
         limit?: number;
         outcomes?: Map<string, Outcome>;
         judge?: "reads" | "none";
+        /** The position of the read before. */
+        from?: { row: number } | null;
+        integration?: ReturnType<typeof mailbox>["integration"];
     } = {}
 ) {
     const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
@@ -170,11 +175,11 @@ async function read(
         asked.push(...lines);
         return { ok: true, verdicts: lines.map(byWords) };
     };
-    let cursor: unknown = null;
+    let cursor: unknown = from;
 
     for (let n = 0; n < 50; n++) {
         const signal = AbortSignal.timeout(2000);
-        const page = await box.integration.reads?.page(
+        const page = await integration.reads?.page(
             {
                 config: configOf(settings),
                 cursor,
@@ -325,6 +330,22 @@ describe("the mails that the owner sent", () => {
             sentSince: "2027-01-09",
         });
         expect(integration.stamp({ sent: false, sentSince: "2027-01-09" }, "2027-02-01")).toEqual({ sent: false });
+    });
+
+    test("with no day in the file it goes on from its position, also after midnight", async () => {
+        const box = mailbox();
+        const before = box.add({ at: 1, thread: 1, text: "PROMISE" });
+        box.add({ at: 2, thread: 2, text: "PROMISE" });
+        const integration = mailIntegration(
+            async () => box.reader,
+            () => null,
+            undefined,
+            () => new Date("2027-02-01T08:00:00")
+        );
+        const settings = { sent: true };
+
+        expect((await read(box, { integration, settings, from: { row: before } })).entries).toHaveLength(1);
+        expect((await read(box, { integration, settings })).entries).toHaveLength(0);
     });
 
     test("the door keeps the day when he turns it on", async () => {
