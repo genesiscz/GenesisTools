@@ -141,7 +141,12 @@ final class ClipsEditTests: ClipsWindowCase {
         let model = try await openClip(backend), now = try XCTUnwrap(model.look?.layout.value)
         model.set(.layout, to: now)
         await model.changing?.value
-        XCTAssertTrue(model.jobs.contains { $0.kind == "clip.scan" && $0.isOpen })
+        let scan = try XCTUnwrap(model.jobs.first { $0.kind == "clip.scan" && $0.isOpen })
+        // The layout cannot stand there, and the face is known now: the clip goes on to its effects.
+        try setScanned(true, in: backend)
+        backend.onSignal?(.job(ClipsJob(id: scan.id, kind: scan.kind, label: scan.label, progress: 1, state: .failed, message: "The camera fills the picture here, so there is no game to show.", target: scan.target, result: nil)))
+        XCTAssertNil(model.undoTitle, "nothing went in")
+        try await until("the effects are looked for") { backend.calls.contains("clip.propose") }
     }
 
     func testAnEffectIsSeenOnTheClipBeforeItIsInIt() async throws {

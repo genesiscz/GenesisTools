@@ -310,6 +310,7 @@ final class ClipsWindowModel {
         case .failed:
             let told = PlainWords.failed(job)
             notice = Notice(text: told.sentence, isError: true, kind: job.kind, detail: told.detail)
+            if job.kind == "clip.scan", let id = job.target.clipId { goOnWithoutChange(id) }
         case .cancelled: notice = Notice(text: "\(job.label) was cancelled.")
         case .done: finished(job)
         case .queued, .running: break

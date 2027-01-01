@@ -96,7 +96,7 @@ extension ClipsWindowModel {
                 if let made = answer.made { self.choose(made: made) }
                 self.edit.ended(sent)
                 self.deskReads()
-                if let warning = answer.warnings.first { self.notice = Notice(text: warning) }
+                if let warning = answer.warnings.first { self.notice = Notice(text: warning) } else if self.notice?.isError == true { self.notice = nil }
             } catch {
                 self.edit.ended(sent, failed: true)
                 if ClipsService.failure(error, of: name).code == Self.changedByHand {

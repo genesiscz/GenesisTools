@@ -169,6 +169,22 @@ test("the stage goes before a list, the newest picture first, and one that nobod
     expect(drawn).toEqual(["running", "newest", "tile"]);
 });
 
+test("a picture that is refused at once leaves the line to the next one", async () => {
+    let isStopped = true;
+    const line = new StillLine(() => {
+        if (isStopped) {
+            throw new Error("all work is stopped");
+        }
+
+        return Promise.resolve({ width: 9, height: 16 });
+    });
+    const { signal } = new AbortController();
+    const still = () => line.draw({ edit: "e.json", atSec: 0, out: "a.jpg", width: 90 }, signal);
+    await expect(still()).rejects.toThrow("all work is stopped");
+    isStopped = false;
+    expect(await still()).toEqual({ width: 9, height: 16 });
+});
+
 test("no sentence for a window names a command", () => {
     const said = [
         ["/x/a.mp4 was not scanned yet. Run: tools clips scan /x/a.mp4", "/x/a.mp4 was not scanned yet."],
