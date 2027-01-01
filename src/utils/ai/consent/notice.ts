@@ -3,6 +3,7 @@
  * request, and only "today or another day" of a time looks at the clock (`now`).
  */
 import type { NoticeInput } from "@genesiscz/utils/genesis-tools/areas/person/request";
+import { aiConsentRevokeCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
 import { sourcesWords, startedByWords } from "./facts";
 import { type ConsentAccount, type ConsentRequest, HOW_LONG, type HowLong, type StoppedAccount } from "./types";
 
@@ -50,14 +51,21 @@ function tokensWords(guess: ConsentRequest["guess"]): string {
     return `about ${roughly(guess.tokens)} tokens (as its last ${runs === 1 ? "run" : `${runs} runs`})`;
 }
 
-/** "3 notes, 2 mails, about 960 tokens": what goes out, and how much. */
+/**
+ * "3 notes, 2 mails, about 960 tokens": what goes out, and how much. A text that does not exist yet, with nothing
+ * counted, says only what kind of thing goes out ("new mails").
+ */
 function sendsLine({ sends, guess }: ConsentRequest): string {
-    const words = [sourcesWords(sends.sources), tokensWords(guess)].filter((part) => part !== null).join(", ");
+    const counted = sourcesWords(sends.sources);
+    const kinds = "later" in sends.text ? sends.sources.map((source) => source.many).join(", ") : "";
+    const what = counted ?? (kinds || null);
+    const tokens = counted === null && kinds && guess === null ? null : tokensWords(guess);
+    const words = [what, tokens].filter((part) => part !== null).join(", ");
     return `${words[0].toUpperCase()}${words.slice(1)}`.slice(0, 500);
 }
 
 const TURNS = "The ticked accounts are used in turn: the first until its limit, then the next.";
-const TAKE_BACK = "You take a yes back in Settings, AI usage, AI accounts, or with tools ai consent revoke.";
+const TAKE_BACK = `You take a yes back in Settings, AI usage, AI accounts, or with ${aiConsentRevokeCommand()}.`;
 
 function dollars(amount: number): string {
     return `$${amount.toFixed(2)}`;

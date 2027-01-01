@@ -83,6 +83,7 @@ export const noticeInputSchema = z.object({
             title: z.string().trim().min(1).max(100),
             file: z.string().min(1).max(1_000),
             bytes: z.number().int().nonnegative(),
+            words: z.number().int().nonnegative(),
         })
         .optional(),
     /** Extra buttons that keep the window open and answer nothing (play the clip it asks about, open a page). */

@@ -71,7 +71,8 @@ async function pairs(folder: string, askVault: boolean, deps: WriterDeps) {
         askAgain: askVault,
         purpose: "It measures the writer and the judge on made-up pairs.",
         sends: {
-            sources: [{ count: 1, one: "made-up check", many: "made-up checks" }],
+            // Nothing is counted: the pairs do not exist yet.
+            sources: [{ count: 0, one: "made-up check", many: "made-up checks" }],
             text: { later: "The pairs are made up while it runs." },
         },
         startedBy: startedHere(),

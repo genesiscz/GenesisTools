@@ -484,7 +484,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -582,7 +583,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {
@@ -693,7 +695,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {
@@ -793,7 +796,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -867,7 +871,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -951,7 +956,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -1032,7 +1038,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -1130,7 +1137,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {
@@ -1241,7 +1249,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {
@@ -1341,7 +1350,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -1415,7 +1425,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -1499,7 +1510,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -1741,7 +1753,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -1838,7 +1851,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {
@@ -1948,7 +1962,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {
@@ -2047,7 +2062,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -2120,7 +2136,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -2203,7 +2220,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -2284,7 +2302,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -2385,7 +2404,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {
@@ -2499,7 +2519,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {
@@ -2602,7 +2623,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -2679,7 +2701,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -2766,7 +2789,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -2850,7 +2874,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -2951,7 +2976,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {
@@ -3065,7 +3091,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {
@@ -3168,7 +3195,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -3245,7 +3273,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -3332,7 +3361,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -3555,7 +3585,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -3656,7 +3687,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {
@@ -3770,7 +3802,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {
@@ -3873,7 +3906,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -3950,7 +3984,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -4037,7 +4072,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -4121,7 +4157,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -4222,7 +4259,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {
@@ -4336,7 +4374,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {
@@ -4439,7 +4478,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -4516,7 +4556,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -4603,7 +4644,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -4687,7 +4729,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -4788,7 +4831,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {
@@ -4902,7 +4946,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {
@@ -5005,7 +5050,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -5082,7 +5128,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -5169,7 +5216,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -24514,7 +24562,8 @@
         "sources": [],
         "text": {
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         }
       },
       "guess": {
@@ -24692,7 +24741,8 @@
         "sources": [],
         "text": {
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         }
       },
       "guess": {
@@ -24777,7 +24827,8 @@
         "sources": [],
         "text": {
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         }
       },
       "guess": {
@@ -24841,7 +24892,8 @@
         "sources": [],
         "text": {
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         }
       },
       "guess": {
@@ -24925,7 +24977,8 @@
         "sources": [],
         "text": {
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         }
       },
       "guess": {
@@ -25003,7 +25056,8 @@
         "sources": [],
         "text": {
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         }
       },
       "guess": {
@@ -25181,7 +25235,8 @@
         "sources": [],
         "text": {
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         }
       },
       "guess": {
@@ -25266,7 +25321,8 @@
         "sources": [],
         "text": {
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         }
       },
       "guess": {
@@ -25330,7 +25386,8 @@
         "sources": [],
         "text": {
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         }
       },
       "guess": {
@@ -25414,7 +25471,8 @@
         "sources": [],
         "text": {
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         }
       },
       "guess": {
@@ -27902,7 +27960,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -27972,7 +28031,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -28072,7 +28132,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [
           {
@@ -28159,7 +28220,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [
           {
@@ -28242,7 +28304,8 @@
             "textFile": {
               "title": "fixture",
               "file": "fixture",
-              "bytes": 0
+              "bytes": 0,
+              "words": 0
             },
             "actions": [],
             "buttons": {
@@ -28342,7 +28405,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [
           {
@@ -28415,7 +28479,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [
           {
@@ -28500,7 +28565,8 @@
             "textFile": {
               "title": "fixture",
               "file": "fixture",
-              "bytes": 0
+              "bytes": 0,
+              "words": 0
             },
             "actions": [
               {
@@ -28602,7 +28668,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -28672,7 +28739,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -28746,7 +28814,8 @@
             "textFile": {
               "title": "fixture",
               "file": "fixture",
-              "bytes": 0
+              "bytes": 0,
+              "words": 0
             },
             "actions": [
               {
@@ -28847,7 +28916,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -28917,7 +28987,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -29017,7 +29088,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -29087,7 +29159,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -29187,7 +29260,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -29257,7 +29331,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -29360,7 +29435,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -29430,7 +29506,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -29535,7 +29612,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -29605,7 +29683,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -29705,7 +29784,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -29775,7 +29855,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -29875,7 +29956,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -29945,7 +30027,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -30044,7 +30127,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -30114,7 +30198,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -30215,7 +30300,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -30285,7 +30371,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -30386,7 +30473,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -30456,7 +30544,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -30554,7 +30643,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -30624,7 +30714,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -30726,7 +30817,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -30830,7 +30922,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [
           {
@@ -30913,7 +31006,8 @@
             "textFile": {
               "title": "fixture",
               "file": "fixture",
-              "bytes": 0
+              "bytes": 0,
+              "words": 0
             },
             "actions": [],
             "buttons": {
@@ -31017,7 +31111,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [
           {
@@ -31102,7 +31197,8 @@
             "textFile": {
               "title": "fixture",
               "file": "fixture",
-              "bytes": 0
+              "bytes": 0,
+              "words": 0
             },
             "actions": [
               {
@@ -31208,7 +31304,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -31282,7 +31379,8 @@
             "textFile": {
               "title": "fixture",
               "file": "fixture",
-              "bytes": 0
+              "bytes": 0,
+              "words": 0
             },
             "actions": [
               {
@@ -31387,7 +31485,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -31491,7 +31590,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -31595,7 +31695,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -31702,7 +31803,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -31811,7 +31913,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -31915,7 +32018,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -32019,7 +32123,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -32122,7 +32227,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -32227,7 +32333,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -32332,7 +32439,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -32434,7 +32542,8 @@
         "textFile": {
           "title": "fixture",
           "file": "fixture",
-          "bytes": 0
+          "bytes": 0,
+          "words": 0
         },
         "actions": [],
         "buttons": {
@@ -32551,7 +32660,8 @@
           "textFile": {
             "title": "fixture",
             "file": "fixture",
-            "bytes": 0
+            "bytes": 0,
+            "words": 0
           },
           "actions": [],
           "buttons": {
@@ -32657,7 +32767,8 @@
           "textFile": {
             "title": "fixture",
             "file": "fixture",
-            "bytes": 0
+            "bytes": 0,
+            "words": 0
           },
           "actions": [
             {
@@ -32740,7 +32851,8 @@
               "textFile": {
                 "title": "fixture",
                 "file": "fixture",
-                "bytes": 0
+                "bytes": 0,
+                "words": 0
               },
               "actions": [],
               "buttons": {
@@ -32846,7 +32958,8 @@
           "textFile": {
             "title": "fixture",
             "file": "fixture",
-            "bytes": 0
+            "bytes": 0,
+            "words": 0
           },
           "actions": [
             {
@@ -32931,7 +33044,8 @@
               "textFile": {
                 "title": "fixture",
                 "file": "fixture",
-                "bytes": 0
+                "bytes": 0,
+                "words": 0
               },
               "actions": [
                 {
@@ -33039,7 +33153,8 @@
           "textFile": {
             "title": "fixture",
             "file": "fixture",
-            "bytes": 0
+            "bytes": 0,
+            "words": 0
           },
           "actions": [],
           "buttons": {
@@ -33113,7 +33228,8 @@
               "textFile": {
                 "title": "fixture",
                 "file": "fixture",
-                "bytes": 0
+                "bytes": 0,
+                "words": 0
               },
               "actions": [
                 {
@@ -33220,7 +33336,8 @@
           "textFile": {
             "title": "fixture",
             "file": "fixture",
-            "bytes": 0
+            "bytes": 0,
+            "words": 0
           },
           "actions": [],
           "buttons": {
@@ -33326,7 +33443,8 @@
           "textFile": {
             "title": "fixture",
             "file": "fixture",
-            "bytes": 0
+            "bytes": 0,
+            "words": 0
           },
           "actions": [],
           "buttons": {
@@ -33432,7 +33550,8 @@
           "textFile": {
             "title": "fixture",
             "file": "fixture",
-            "bytes": 0
+            "bytes": 0,
+            "words": 0
           },
           "actions": [],
           "buttons": {
@@ -33541,7 +33660,8 @@
           "textFile": {
             "title": "fixture",
             "file": "fixture",
-            "bytes": 0
+            "bytes": 0,
+            "words": 0
           },
           "actions": [],
           "buttons": {
@@ -33652,7 +33772,8 @@
           "textFile": {
             "title": "fixture",
             "file": "fixture",
-            "bytes": 0
+            "bytes": 0,
+            "words": 0
           },
           "actions": [],
           "buttons": {
@@ -33758,7 +33879,8 @@
           "textFile": {
             "title": "fixture",
             "file": "fixture",
-            "bytes": 0
+            "bytes": 0,
+            "words": 0
           },
           "actions": [],
           "buttons": {
@@ -33864,7 +33986,8 @@
           "textFile": {
             "title": "fixture",
             "file": "fixture",
-            "bytes": 0
+            "bytes": 0,
+            "words": 0
           },
           "actions": [],
           "buttons": {
@@ -33969,7 +34092,8 @@
           "textFile": {
             "title": "fixture",
             "file": "fixture",
-            "bytes": 0
+            "bytes": 0,
+            "words": 0
           },
           "actions": [],
           "buttons": {
@@ -34076,7 +34200,8 @@
           "textFile": {
             "title": "fixture",
             "file": "fixture",
-            "bytes": 0
+            "bytes": 0,
+            "words": 0
           },
           "actions": [],
           "buttons": {
@@ -34183,7 +34308,8 @@
           "textFile": {
             "title": "fixture",
             "file": "fixture",
-            "bytes": 0
+            "bytes": 0,
+            "words": 0
           },
           "actions": [],
           "buttons": {
@@ -34287,7 +34413,8 @@
           "textFile": {
             "title": "fixture",
             "file": "fixture",
-            "bytes": 0
+            "bytes": 0,
+            "words": 0
           },
           "actions": [],
           "buttons": {
@@ -34661,7 +34788,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [],
       "buttons": {
@@ -34757,7 +34885,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {
@@ -34856,7 +34985,8 @@
       "textFile": {
         "title": "fixture",
         "file": "fixture",
-        "bytes": 0
+        "bytes": 0,
+        "words": 0
       },
       "actions": [
         {

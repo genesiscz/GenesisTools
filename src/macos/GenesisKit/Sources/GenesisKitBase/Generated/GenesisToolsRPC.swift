@@ -1055,23 +1055,27 @@ public struct PersonAskParamsTextFile: Codable, Sendable {
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -1764,23 +1768,27 @@ public struct PersonConfirmParamsTextFile: Codable, Sendable {
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -2749,23 +2757,27 @@ public struct PersonWindowNoticeParamsTextFile: Codable, Sendable {
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -3454,23 +3466,27 @@ public struct PersonShowWindowParamsTextFile: Codable, Sendable {
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -4175,23 +4191,27 @@ public struct PersonNotifyThenAskParamsTextFile: Codable, Sendable {
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -5108,23 +5128,27 @@ public struct PersonAskNowParamsTextFile: Codable, Sendable {
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -5829,23 +5853,27 @@ public struct PersonAskElseNotifyParamsTextFile: Codable, Sendable {
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -6550,23 +6578,27 @@ public struct TerminalPromptParamsTextFile: Codable, Sendable {
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -43074,20 +43106,24 @@ public struct AiUseAskParamsSendsSourcesItem: Codable, Sendable {
 public struct AiUseAskParamsSendsTextOption0: Codable, Sendable {
     public var `file`: String
     public var `bytes`: Int
-    public init(`file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`file`: String, `bytes`: Int, `words`: Int) {
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -43928,20 +43964,24 @@ public struct AiUseAskLaterParamsSendsSourcesItem: Codable, Sendable {
 public struct AiUseAskLaterParamsSendsTextOption0: Codable, Sendable {
     public var `file`: String
     public var `bytes`: Int
-    public init(`file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`file`: String, `bytes`: Int, `words`: Int) {
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -49200,23 +49240,27 @@ public struct RequestsPostParamsInputTextFile: Codable, Sendable {
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -49673,23 +49717,27 @@ public struct RequestsPostResultRequestTextFile: Codable, Sendable {
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -50154,23 +50202,27 @@ public struct RequestsPostResultEventsItemOption0RequestTextFile: Codable, Senda
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -51107,23 +51159,27 @@ public struct RequestsGetResultRequestTextFile: Codable, Sendable {
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -51588,23 +51644,27 @@ public struct RequestsGetResultEventsItemOption0RequestTextFile: Codable, Sendab
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -52541,23 +52601,27 @@ public struct RequestsListResultItemRequestTextFile: Codable, Sendable {
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -53022,23 +53086,27 @@ public struct RequestsListResultItemEventsItemOption0RequestTextFile: Codable, S
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -54574,23 +54642,27 @@ public struct RequestPresentParamsTextFile: Codable, Sendable {
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -55286,23 +55358,27 @@ public struct RequestChangedEventRequestTextFile: Codable, Sendable {
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 
@@ -55767,23 +55843,27 @@ public struct RequestChangedEventEventsItemOption0RequestTextFile: Codable, Send
     public var `title`: String
     public var `file`: String
     public var `bytes`: Int
-    public init(`title`: String, `file`: String, `bytes`: Int) {
+    public var `words`: Int
+    public init(`title`: String, `file`: String, `bytes`: Int, `words`: Int) {
         self.`title` = `title`
         self.`file` = `file`
         self.`bytes` = `bytes`
+        self.`words` = `words`
     }
-    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes` }
+    private enum CodingKeys: String, CodingKey { case `title`; case `file`; case `bytes`; case `words` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`title` = try box.decode(String.self, forKey: .`title`)
         self.`file` = try box.decode(String.self, forKey: .`file`)
         self.`bytes` = try box.decode(Int.self, forKey: .`bytes`)
+        self.`words` = try box.decode(Int.self, forKey: .`words`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`title`, forKey: .`title`)
         try box.encode(`file`, forKey: .`file`)
         try box.encode(`bytes`, forKey: .`bytes`)
+        try box.encode(`words`, forKey: .`words`)
     }
 }
 

@@ -134,7 +134,7 @@ export interface ConsentRequest {
     sends: {
         sources: Sends["sources"];
         /** Where the text lies while the question is open, or why there is none yet. */
-        text: { file: string; bytes: number } | { later: string };
+        text: { file: string; bytes: number; words: number } | { later: string };
     };
     guess: TokenGuess | null;
     why: AskWhy;
@@ -181,7 +181,11 @@ export const consentRequestSchema: z.ZodType<ConsentRequest> = z.object({
     sends: z.object({
         sources: z.array(z.object({ count: z.number().int().nonnegative(), one: z.string(), many: z.string() })),
         text: z.union([
-            z.object({ file: z.string().min(1), bytes: z.number().int().nonnegative() }),
+            z.object({
+                file: z.string().min(1),
+                bytes: z.number().int().nonnegative(),
+                words: z.number().int().nonnegative(),
+            }),
             z.object({ later: z.string().min(1).max(500) }),
         ]),
     }),

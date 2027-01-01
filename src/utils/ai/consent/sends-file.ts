@@ -21,11 +21,11 @@ export function sendsPathOf(requestId: string): string {
     return join(sendsFolder(), `${createHash("sha256").update(requestId).digest("hex")}.txt`);
 }
 
-export function writeSendsFile(requestId: string, text: string): { file: string; bytes: number } {
+export function writeSendsFile(requestId: string, text: string): { file: string; bytes: number; words: number } {
     const file = sendsPathOf(requestId);
     mkdirSync(sendsFolder(), { recursive: true, mode: 0o700 });
     atomicWriteFileSync(file, text, { mode: 0o600 });
-    return { file, bytes: Buffer.byteLength(text, "utf8") };
+    return { file, bytes: Buffer.byteLength(text, "utf8"), words: text.split(/\s+/).filter(Boolean).length };
 }
 
 /** Removes one file of the folder. A path that leads anywhere else is left alone. */

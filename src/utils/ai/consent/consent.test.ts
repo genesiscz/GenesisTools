@@ -204,7 +204,7 @@ const request: ConsentRequest = {
             { count: 3, one: "note", many: "notes" },
             { count: 1, one: "meeting", many: "meetings" },
         ],
-        text: { file: "/invented/sends.txt", bytes: 3_800 },
+        text: { file: "/invented/sends.txt", bytes: 3_800, words: 700 },
     },
     guess: { tokens: 26_412, from: "earlier-runs", runs: 5 },
     why: { kind: "first" },
@@ -241,7 +241,12 @@ describe("the dialog", () => {
             { label: "Model", value: "Claude Sonnet 5.6" },
             { label: "Cost", value: "In your plan, no money" },
         ]);
-        expect(notice.textFile).toEqual({ title: "The text that is sent", file: "/invented/sends.txt", bytes: 3_800 });
+        expect(notice.textFile).toEqual({
+            title: "The text that is sent",
+            file: "/invented/sends.txt",
+            bytes: 3_800,
+            words: 700,
+        });
         expect(notice.buttons).toEqual({ confirm: "Use it", decline: "Not now" });
         expect(notice.rows).toEqual([
             {
@@ -332,6 +337,20 @@ describe("the dialog", () => {
         const row = consentNotice({ ...request, accounts: [account("acc_work", { models, stopped })] }, now).rows?.[0];
         expect(row?.detail).toBe("Its plan is expired");
         expect(row?.choice).toBeUndefined();
+    });
+
+    test("a text that comes later with nothing counted names the kind only, without a count", () => {
+        const sends = {
+            sources: [{ count: 0, one: "new mail", many: "new mails" }],
+            text: { later: "The mail is read when the run starts." },
+        };
+        const line = (guess: ConsentRequest["guess"]) =>
+            consentNotice({ ...request, guess, sends }, now).fields?.find((field) => field.label === "Sends")?.value;
+
+        expect(line(null)).toBe("New mails");
+        expect(line({ tokens: 900, from: "earlier-runs", runs: 1 })).toBe(
+            "New mails, about 900 tokens (as its last run)"
+        );
     });
 
     test("the tokens say where they come from", () => {
