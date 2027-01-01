@@ -191,6 +191,23 @@ describe("an agent", () => {
         expect(arrived).toEqual([]);
     });
 
+    test("a text that he refused stays back when he allows the action later, and he can still send it himself", async () => {
+        const ref = await filed();
+        await replyOutside({ ref, text: "We are late." }, agent());
+        answers.set(asked[0].id, "no");
+        await setUp({ approvals: { comment: "allow" } });
+        expect(rowsOf(await outboxRun(agent()))).toMatchObject([{ state: "declined" }]);
+        expect(await replyOutside({ ref, text: "We are late." }, agent())).toMatchObject({
+            data: { out: { state: "declined" } },
+        });
+        expect(arrived).toEqual([]);
+
+        expect(await replyOutside({ ref, text: "We are late." }, owner())).toMatchObject({
+            data: { out: { state: "sent" } },
+        });
+        expect(arrived).toHaveLength(1);
+    });
+
     test("a question with no answer for a week is taken back, and a late yes sends nothing", async () => {
         const ref = await filed();
         await replyOutside({ ref, text: "hello" }, agent());

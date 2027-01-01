@@ -159,8 +159,9 @@ export async function sendOut(deps: OutboxDeps, call: OutboxCall): Promise<{ row
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'asked', 1, ?7)
          ON CONFLICT (id) DO UPDATE SET state = 'asked', payload = excluded.payload, ts = excluded.ts, note = NULL,
              asks = asks + 1
-         WHERE state IN ('failed', 'lapsed')`,
-        [id, call.integration, call.action, call.item, call.place, payload, deps.now().toISOString()]
+         WHERE state IN ('failed', 'lapsed') OR (state = 'declined' AND ?8)`,
+        // What he refused from an agent he can still send himself, with the same words.
+        [id, call.integration, call.action, call.item, call.place, payload, deps.now().toISOString(), call.byOwner]
     );
     const row = rowOf(db, id);
 
@@ -244,7 +245,9 @@ async function settle(deps: OutboxDeps, id: string, byOwner: boolean): Promise<O
         return shown(row);
     }
 
-    const answer = byOwner || level === "allow" ? "yes" : ((await deps.person?.answer(request)) ?? "waits");
+    // His answer to this text comes before the level: "allow", set later, is no yes to a text that he refused.
+    const said = byOwner ? "yes" : ((await deps.person?.answer(request)) ?? "waits");
+    const answer = said === "waits" && level === "allow" ? "yes" : said;
 
     if (answer === "waits") {
         return shown(row);
