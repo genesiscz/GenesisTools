@@ -32,6 +32,25 @@ class ClipsWindowCase: XCTestCase {
         return model
     }
 
+    /// Pictures of the window, narrow and wide, light and dark, for CLIPS_TASTE_PICTURES=<folder>. Nothing is on the screen.
+    final func draw(_ shell: ShellModel, as name: String) async throws {
+        guard let folder = ProcessInfo.processInfo.environment["CLIPS_TASTE_PICTURES"] else { return }
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        for size in [NSSize(width: 1440, height: 900), NSSize(width: 1100, height: 720)] {
+            for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+                let window = QuietWindow(AnyView(ShellView(shell: shell)), size: size)
+                defer { window.close() }
+                window.window.appearance = NSAppearance(named: appearance)
+                await window.settle(3)
+                let view = try XCTUnwrap(window.window.contentView)
+                let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                let file = "\(name)-\(Int(size.width))\(appearance == .aqua ? "-light" : "").png"
+                try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder).appendingPathComponent(file))
+            }
+        }
+    }
+
     final func until(_ what: String, _ ready: @escaping @MainActor () -> Bool) async throws {
         var isReady = ready()
         for _ in 0..<500 {

@@ -132,6 +132,9 @@ struct ClipsActivity: Decodable, Equatable {
         let reasons: [String]
         /// The recording at the start of this moment, at its site.
         var link: String?
+        /// How good it is, from the list of moments. The curve of the recording does not carry it.
+        var level: ClipsLevel?
+        var danger: ClipsDanger?
     }
 
     let vod: Vod
@@ -157,6 +160,8 @@ struct ClipsCandidate: Decodable, Equatable, Identifiable {
     var reasons: [String]?
     /// The story that a reader found there.
     var told: ClipsTold?
+    var level: ClipsLevel?
+    var danger: ClipsDanger?
 }
 
 struct ClipsProposal: Decodable, Equatable, Identifiable {
@@ -370,12 +375,19 @@ extension ClipsActivity.Spike {
     init(_ own: ClipsCandidate) {
         self.init(number: own.number ?? 0, id: own.id, fromSec: own.fromSec, toSec: own.toSec, score: own.score ?? 0, state: own.state, summary: own.reasons?.first ?? "A moment",
                   chatPercent: nil, laughed: nil, clips: nil, subs: nil, reasons: own.reasons ?? [])
+        level = own.level
+        danger = own.danger
     }
 }
 
 extension ClipsActivity {
     mutating func apply(_ decided: [ClipsCandidate]) {
-        let states = Dictionary(decided.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
-        for index in spikes.indices { spikes[index].state = states[spikes[index].id] ?? spikes[index].state }
+        let known = Dictionary(decided.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for index in spikes.indices {
+            guard let own = known[spikes[index].id] else { continue }
+            spikes[index].state = own.state
+            spikes[index].level = own.level ?? spikes[index].level
+            spikes[index].danger = own.danger ?? spikes[index].danger
+        }
     }
 }

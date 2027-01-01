@@ -2,7 +2,7 @@ import AppKit
 
 /// The plain keys of the places. In the clip editor its own keys count (ClipsKey).
 enum ShellKey: CaseIterable {
-    case next, previous, up, down, keep, drop, change, post, day, start, end, cut, playPause, slower, pause, faster, back, forward, secondBack, secondForward, sound, keys, close
+    case next, previous, up, down, keep, drop, change, post, day, start, end, cut, playPause, slower, pause, faster, back, forward, secondBack, secondForward, level, sound, keys, close
 
     var row: ClipsKey.Row {
         switch self {
@@ -26,6 +26,7 @@ enum ShellKey: CaseIterable {
         case .forward: .init(keys: ".", words: "5 s forward")
         case .secondBack: .init(keys: "⇧←", words: "1 s back")
         case .secondForward: .init(keys: "⇧→", words: "1 s forward")
+        case .level: .init(keys: "1 to 4", words: "In a recording: how good the moment is, with ⇧ and on to the next one")
         case .sound: .init(keys: "M", words: "Sound on or off")
         case .keys: .init(keys: "?", words: "Show these keys")
         case .close: .init(keys: "Esc", words: "Back to the place")
@@ -70,7 +71,8 @@ enum ShellKey: CaseIterable {
         let player = shell.player
         switch self {
         // The digits are taken by the week itself.
-        case .start, .end, .cut, .day: return false
+        // The digits of a level are read by their place, before the letters.
+        case .start, .end, .cut, .day, .level: return false
         case .close:
             if shell.showsWork {
                 shell.showsWork = false
@@ -151,6 +153,8 @@ enum ShellKeyMonitor {
             // Browse chooses as the Finder does, so its arrows and ⌘A carry ⇧ and ⌘.
             if let lists = shell.browsing, !shell.showsWork, event.modifierFlags.intersection([.control, .option]).isEmpty,
                lists.takes(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers, command: event.modifierFlags.contains(.command), shift: event.modifierFlags.contains(.shift)) { return true }
+            if case .recording = shell.inner, !shell.showsWork, event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+               let level = ClipsLevelName.of(keyCode: event.keyCode), shell.rate(level, goesOn: event.modifierFlags.contains(.shift)) { return true }
             if event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty, shell.walksTiles(event.keyCode) { return true }
             return key?.run(on: shell) ?? false
         }

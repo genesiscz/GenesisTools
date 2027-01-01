@@ -36,6 +36,15 @@ final class ShellModel {
         var after = ClipCard.Stage.new
         /// A question of Today that was answered, with the call that takes it back.
         var answer: ClipsAsk.Answer?
+        /// A level of a moment before and after.
+        var rating: Rating?
+    }
+
+    struct Rating: Equatable {
+        let before: ClipsLevelName?
+        let after: ClipsLevelName?
+        /// D, which is low and goes on; its undo has its own word.
+        var isSkip = false
     }
 
     /// What the wall shows. A clip that somebody cut by hand has no reason, and that is a place of its own.
@@ -346,6 +355,8 @@ final class ShellModel {
             self.takeMade()
             Task { await self.readClips() }
         }
+        own.choice = MomentChoice.read(work.defaults, recording: id)
+        own.keep = { [weak work] in if let work { $0.write(work.defaults, recording: id) } }
         recording = own
         inner = .recording(id)
         Task {

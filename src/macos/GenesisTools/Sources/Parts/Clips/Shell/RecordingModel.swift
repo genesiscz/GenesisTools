@@ -52,6 +52,11 @@ final class RecordingModel {
     /// The moments that the service has now. The page of an older look can lack one of them.
     @ObservationIgnored private var candidates: [ClipsCandidate] = []
     private var why: [String: String] = [:]
+    /// How often each moment was judged since the page opened, so that a late answer never puts an old level back.
+    @ObservationIgnored private var ratings: [String: Int] = [:]
+    /// What the list of moments shows and in which order.
+    var choice = MomentChoice() { didSet { if choice != oldValue { keep(choice) } } }
+    @ObservationIgnored var keep: (MomentChoice) -> Void = { _ in }
     private(set) var lookJob: String?
 
     @ObservationIgnored private let backend: ClipsBackend
@@ -142,9 +147,10 @@ final class RecordingModel {
     }
 
     /// A story that was skipped leaves the page with its moment, and comes back with it.
-    private func note(_ id: String, _ state: ClipsDecision) {
+    private func note(_ id: String, _ state: ClipsDecision, level: ClipsLevel? = nil) {
         guard let index = candidates.firstIndex(where: { $0.id == id }) else { return }
         candidates[index].state = state
+        candidates[index].level = level ?? candidates[index].level
         sortStories()
     }
 
@@ -309,24 +315,69 @@ final class RecordingModel {
     /// Skipped, or taken back. The page changes at once and goes back when it was not saved.
     func set(_ id: String, _ state: ClipsDecision) {
         guard var read = activity.value, let index = read.spikes.firstIndex(where: { $0.id == id }), read.spikes[index].state != state else { return }
-        let before = read.spikes[index].state
+        let before = read.spikes[index]
         read.spikes[index].state = state
+        // The service gives a skipped one the level low, and a taken back one the guess again, which comes with its answer.
+        read.spikes[index].level = state == .dropped ? .person(.low) : state == .new ? nil : read.spikes[index].level
         activity = .loaded(read)
         note(id, state)
+        let turn = turnOfRating(id)
         Task {
             do {
                 let span = HubPerf.begin("clips.recording.setCandidate", id, awaits: true)
                 defer { span.end() }
-                _ = try await backend.call(ClipsAPI.SetCandidate.self, .init(vodId: self.id, id: id, state: state))
+                let saved = try await backend.call(ClipsAPI.SetCandidate.self, .init(vodId: self.id, id: id, state: state)).candidate
+                if let level = saved.level, turn == ratings[id] { settle(id, level: level, state: saved.state) }
             } catch {
-                if var now = activity.value, let index = now.spikes.firstIndex(where: { $0.id == id }) {
-                    now.spikes[index].state = before
-                    activity = .loaded(now)
-                }
-                note(id, before)
+                if turn == ratings[id] { restore(before) }
                 tell(ClipsService.failure(error, of: "candidate.set"))
             }
         }
+    }
+
+    /// The level a person gives a moment, or nil to take it back. The page changes at once and goes back when it was not saved.
+    func rate(_ id: String, _ level: ClipsLevelName?) {
+        guard var read = activity.value, let index = read.spikes.firstIndex(where: { $0.id == id }) else { return }
+        let before = read.spikes[index], state = ClipsLevelName.decision(of: level)
+        read.spikes[index].level = level.map { .person($0) }
+        read.spikes[index].state = state
+        activity = .loaded(read)
+        note(id, state)
+        let turn = turnOfRating(id)
+        Task {
+            do {
+                let span = HubPerf.begin("clips.recording.momentLevel", id, awaits: true)
+                defer { span.end() }
+                let saved = try await backend.call(ClipsAPI.MomentLevel.self, .init(moment: id, level: level)).candidate
+                // A later press wins over the answer of an earlier one.
+                if turn == ratings[id] { settle(id, level: saved.level, state: saved.state) }
+            } catch {
+                if turn == ratings[id] { restore(before) }
+                tell(ClipsService.failure(error, of: ClipsAPI.MomentLevel.name))
+            }
+        }
+    }
+
+    private func turnOfRating(_ id: String) -> Int {
+        let turn = (ratings[id] ?? 0) + 1
+        ratings[id] = turn
+        return turn
+    }
+
+    private func settle(_ id: String, level: ClipsLevel?, state: ClipsDecision) {
+        guard var read = activity.value, let index = read.spikes.firstIndex(where: { $0.id == id }) else { return }
+        read.spikes[index].level = level
+        read.spikes[index].state = state
+        activity = .loaded(read)
+        note(id, state, level: level)
+    }
+
+    private func restore(_ before: Moment) {
+        guard var read = activity.value, let index = read.spikes.firstIndex(where: { $0.id == before.id }) else { return }
+        read.spikes[index].state = before.state
+        read.spikes[index].level = before.level
+        activity = .loaded(read)
+        note(before.id, before.state, level: before.level)
     }
 
     /// Reads the chat and the clips of the viewers, and finds the moments. Also the way to a chat that did not come.

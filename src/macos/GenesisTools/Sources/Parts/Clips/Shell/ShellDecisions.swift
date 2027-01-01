@@ -88,7 +88,7 @@ extension ShellModel {
     private var isInVideos: Bool { place == .compilations && inner == nil }
     var undoTitle: String? { isInStudio ? studio.undoTitle : isInVideos ? compilations.undoTitle : isEditing ? work.undoTitle : steps.last.map { "Undo \(Self.word($0))" } }
     var redoTitle: String? { isInStudio ? studio.redoTitle : isInVideos ? compilations.redoTitle : isEditing ? work.redoTitle : undone.last.map { "Redo \(Self.word($0))" } }
-    static func word(_ step: Step) -> String { step.answer != nil ? "the Answer" : step.isMoment ? step.after == .dropped ? "Skip" : "Bring Back" : step.after == .kept ? "Keep" : step.after == .dropped ? "Drop" : "Take Back" }
+    static func word(_ step: Step) -> String { step.answer != nil ? "the Answer" : step.rating.map { $0.isSkip ? "Skip" : "Rating" } ?? (step.isMoment ? step.after == .dropped ? "Skip" : "Bring Back" : step.after == .kept ? "Keep" : step.after == .dropped ? "Drop" : "Take Back") }
 
     func undo() {
         if isInStudio { return studio.undo() }
@@ -97,7 +97,7 @@ extension ShellModel {
         guard let step = steps.popLast() else { return }
         HubMainBusy.measure("clips.shell.undo")
         undone.append(step)
-        back(to: step.before, step)
+        back(to: step.before, step, isUndo: true)
     }
 
     func redo() {
@@ -107,16 +107,23 @@ extension ShellModel {
         guard let step = undone.popLast() else { return }
         HubMainBusy.measure("clips.shell.redo")
         steps.append(step)
-        back(to: step.after, step)
+        back(to: step.after, step, isUndo: false)
     }
 
-    func back(to stage: ClipCard.Stage, _ step: Step) {
+    func back(to stage: ClipCard.Stage, _ step: Step, isUndo: Bool) {
         following?.cancel()
         if let answer = step.answer {
             // Undo puts the step into `undone` first, so it is there when this one goes back.
             let isBack = undone.last?.id == step.id, call = isBack ? answer.undo : .init(method: answer.method, params: answer.params)
             guard let call else { return }
             return run(call.method, call.params) { [weak work] in work?.notice = isBack ? .init(text: "Taken back.") : answer.done.map { .init(text: $0, link: .undo) } }
+        }
+        if let rating = step.rating {
+            guard let recording else { return }
+            recording.rate(step.id, isUndo ? rating.before : rating.after)
+            // Choosing the moment that is in front would play it.
+            if recording.moment != step.id, let item = items.first(where: { $0.id == step.id }) { choose(item: item, plays: false) }
+            return
         }
         if step.isMoment {
             recording?.set(step.id, stage == .dropped ? .dropped : .new)

@@ -4,10 +4,55 @@ import Foundation
 extension ShellModel {
     var items: [RecordingItem] {
         guard let recording else { return [] }
-        return RecordingItem.all(recording.activity.value?.spikes ?? [], order)
+        let all = RecordingItem.all(recording.activity.value?.spikes ?? [], order)
+        let choice = recording.choice, front = recording.moment
+        guard choice.show != .all else { return all }
+        // The moment in front stays, whatever its level, so that a key never takes it from under the hand.
+        return all.filter { item in
+            if case .moment(let moment) = item.thing { choice.shows(moment) || moment.id == front } else { true }
+        }
     }
 
-    var skipped: [RecordingItem] { recording.map { RecordingItem.skipped($0.activity.value?.spikes ?? [], order) } ?? [] }
+    var skipped: [RecordingItem] {
+        guard let recording, recording.choice.show == .all else { return [] }
+        return RecordingItem.skipped(recording.activity.value?.spikes ?? [], order)
+    }
+
+    /// The items in the order the keys walk: by time, or the clips and then the best moments first.
+    var walked: [RecordingItem] {
+        let rows = items
+        guard recording?.choice.order == .best else { return rows }
+        return rows.sorted { one, other in
+            switch (one.thing, other.thing) {
+            case (.clip, .moment): true
+            case (.moment, .clip): false
+            case (.clip, .clip): one.atSec < other.atSec
+            case (.moment(let first), .moment(let second)): MomentChoice.isBetter(first, than: second)
+            }
+        }
+    }
+
+    /// A key of the four gives the level, takes it back when it is the chosen one, and with `goesOn` the next moment
+    /// follows. False: there is no moment in front that can have one.
+    @discardableResult
+    func rate(_ level: ClipsLevelName, goesOn: Bool) -> Bool {
+        guard let recording, can(ClipsAPI.MomentLevel.name), let moment = recording.chosen else { return false }
+        HubMainBusy.measure("clips.recording.level")
+        let before = moment.level?.by == .person ? moment.level?.level : nil
+        let after = goesOn || before != level ? level : nil
+        let rows = walked, now = rows.firstIndex { $0.id == moment.id }
+        let next = now.flatMap { rows.indices.contains($0 + 1) ? rows[$0 + 1] : nil }
+        if before != after {
+            steps.append(Step(id: moment.id, isMoment: true, rating: Rating(before: before, after: after)))
+            undone = []
+            recording.rate(moment.id, after)
+        }
+        if goesOn, let next {
+            recording.letGo()
+            choose(item: next)
+        }
+        return true
+    }
 
     /// The work that finds the moments of this recording now, whoever started it.
     func finding(_ recording: RecordingModel) -> ClipsJob? { work.jobs.first { $0.isOpen && recording.isFinding($0) } }
@@ -82,21 +127,24 @@ extension ShellModel {
     }
 
     func walk(_ by: Int) {
-        let rows = items
+        let rows = walked
         guard !rows.isEmpty else { return }
         let front = recording?.moment ?? chosen
         if let now = rows.firstIndex(where: { $0.id == front }) { return choose(item: rows[min(rows.count - 1, max(0, now + by))]) }
         // From a part by hand the next one is the next in time.
-        let second = player.second
-        guard let next = by > 0 ? rows.first(where: { $0.atSec > second }) ?? rows.last : rows.last(where: { $0.atSec < second }) ?? rows.first else { return }
+        let second = player.second, byTime = items
+        guard let next = by > 0 ? byTime.first(where: { $0.atSec > second }) ?? byTime.last : byTime.last(where: { $0.atSec < second }) ?? byTime.first else { return }
         choose(item: next)
     }
 
     func skip(_ moment: ClipsActivity.Spike) {
         HubMainBusy.measure("clips.recording.skip")
         guard let recording else { return }
-        let rows = items, now = rows.firstIndex { $0.id == moment.id }
-        steps.append(Step(id: moment.id, isMoment: true, before: .new, after: .dropped))
+        let rows = walked, now = rows.firstIndex { $0.id == moment.id }
+        // A level that a person gave comes back with the undo.
+        let rated = moment.level?.by == .person ? moment.level?.level : nil
+        let rating = rated.map { Rating(before: $0, after: .low, isSkip: true) }
+        steps.append(Step(id: moment.id, isMoment: true, before: .new, after: .dropped, rating: rating))
         undone = []
         recording.set(moment.id, .dropped)
         recording.letGo()

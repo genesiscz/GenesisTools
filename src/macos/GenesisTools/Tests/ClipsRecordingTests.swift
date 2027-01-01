@@ -64,6 +64,68 @@ final class ClipsRecordingTests: ClipsWindowCase {
         try await until("both saves") { backend.calls.filter { $0 == "candidate.set" }.count == 2 }
     }
 
+    static func candidate(_ id: String, _ level: String?, by: String = "person", state: String = "kept") -> [String: Any] {
+        var candidate: [String: Any] = ["id": id, "fromSec": 600, "toSec": 640, "state": state]
+        if let level { candidate["level"] = ["is": level, "by": by, "say": "you said \(level)"] }
+        return candidate
+    }
+
+    /// The service's answer to each level that a key can send.
+    private static func levels(_ id: String) -> [String: Any] {
+        var answers: [String: Any] = ["by": "level", "<null>": ["candidate": candidate(id, "mid", by: "finder", state: "new")]]
+        for name in ["top", "good", "mid", "low"] { answers[name] = ["candidate": candidate(id, name, state: name == "low" ? "dropped" : "kept")] }
+        return answers
+    }
+
+    func testAKeyGivesALevelAndASecondPressTakesItBack() async throws {
+        let (shell, recording, backend) = try await openRecording([], [Self.spike(1, 600, score: 9), Self.spike(2, 9000, score: 5)], more: ["clips.momentLevel": Self.levels("m-1")])
+        XCTAssertTrue(shell.rate(.top, goesOn: false))
+        XCTAssertEqual(recording.chosen?.level?.level, .top)
+        XCTAssertEqual(recording.chosen?.level?.by, .person)
+        XCTAssertEqual(recording.moment, "m-1", "a plain key stays")
+        XCTAssertEqual(shell.undoTitle, "Undo Rating")
+        try await until("the save") { backend.calls.contains("clips.momentLevel") }
+        XCTAssertEqual(backend.asked["clips.momentLevel"]?["level"] as? String, "top")
+        shell.rate(.top, goesOn: false)
+        XCTAssertNil(recording.chosen?.level.flatMap { $0.by == .person ? $0.level : nil })
+        try await until("the take back") { backend.asked["clips.momentLevel"]?["level"] is NSNull }
+        shell.undo()
+        XCTAssertEqual(recording.chosen?.level?.level, .top)
+    }
+
+    func testShiftGivesTheLevelAndGoesOnAndUndoComesBack() async throws {
+        let (shell, recording, _) = try await openRecording([], [Self.spike(1, 600, score: 9), Self.spike(2, 9000, score: 5)], more: ["clips.momentLevel": Self.levels("m-1")])
+        XCTAssertTrue(shell.rate(.low, goesOn: true))
+        XCTAssertEqual(recording.moment, "m-2")
+        XCTAssertEqual(shell.items.map(\.id), ["m-2"], "a low one is gone from the night")
+        shell.undo()
+        XCTAssertEqual(recording.moment, "m-1")
+        XCTAssertEqual(shell.items.map(\.id), ["m-1", "m-2"])
+    }
+
+    func testALevelThatWasNotSavedGoesBack() async throws {
+        let (shell, recording, backend) = try await openRecording([], [Self.spike(1, 600, score: 9)], more: ["clips.momentLevel": Self.levels("m-1")])
+        backend.failures["clips.momentLevel"] = ClipsFailure(sentence: "The disk is full.")
+        shell.rate(.good, goesOn: false)
+        try await until("the notice") { shell.work.notice?.isError == true }
+        XCTAssertNil(recording.chosen?.level)
+    }
+
+    func testTheDigitsAreReadByTheirPlace() {
+        XCTAssertEqual([18, 19, 20, 21, 23].map { ClipsLevelName.of(keyCode: $0) }, [.top, .good, .mid, .low, nil])
+    }
+
+    func testPicturesOfTheLevels() async throws {
+        let (shell, recording, _) = try await openRecording([], [Self.spike(1, 600, score: 9)], more: [
+            "clips.momentLevel": Self.levels("m-1"),
+            "recording.candidates": ["candidates": [Self.candidate("m-1", "mid", by: "finder", state: "new")]],
+        ])
+        XCTAssertEqual(recording.chosen?.level?.by, .finder)
+        try await draw(shell, as: "level-guess")
+        shell.rate(.top, goesOn: false)
+        try await draw(shell, as: "level-said")
+    }
+
     func testAPartByHandIsCutAsItStands() async throws {
         let (shell, recording, backend) = try await openRecording([], [Self.spike(1, 600, score: 9)], at: 3000)
         XCTAssertTrue(recording.isByHand, "no moment is near that second")
