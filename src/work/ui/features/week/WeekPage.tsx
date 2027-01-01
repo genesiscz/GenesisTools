@@ -310,7 +310,8 @@ function DayColumn({
             data-week-day={day.day}
             className={cn(
                 "flex min-h-[14rem] min-w-0 flex-col gap-2 rounded-md border border-[var(--work-hairline)] p-2",
-                day.past && "opacity-60",
+                // The head keeps its full colour: dimmed with the rest it was too faint to read.
+                day.past && "[&>:not(header)]:opacity-60",
                 over && "outline outline-2 -outline-offset-2 outline-[var(--primary)]"
             )}
             onDragOver={(event) => {
