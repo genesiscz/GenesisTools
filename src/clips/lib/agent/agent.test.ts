@@ -653,7 +653,7 @@ describe("the doors for an agent", () => {
         for (const rule of [{ madePictures: "allowed" }, { licences: ["own"] }]) {
             const change = { from: "science", title: "Loose", ...rule };
             await expect(entries.clips_studio.handler({ method: "series", params: { change } })).rejects.toThrow(
-                "a rule of the person"
+                "a rule that only the person sets"
             );
         }
 
