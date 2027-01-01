@@ -695,6 +695,8 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
             },
             table: (d) => ({
                 columns: [
+                    // A seq is a number of one store, so a read over several names the store beside it.
+                    ...(d.changes.some((c) => c.store !== undefined) ? [{ key: "store", title: "Store" }] : []),
                     { key: "seq", title: "Seq" },
                     { key: "ts", title: "When" },
                     { key: "project", title: "Project" },

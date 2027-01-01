@@ -346,6 +346,41 @@ describe("the settings store reads the person's document", () => {
         expect(sent.at(-1)?.value).not.toMatchObject({ global: { density: "compact" } });
     });
 
+    test("a revision that waits behind a write is dropped when the person changed", async () => {
+        const docs: Record<string, unknown> = { alice: mineDoc, bob: mineDoc };
+        let who = "alice";
+        const sent: string[] = [];
+        const held = Promise.withResolvers<void>();
+        const writing = Promise.withResolvers<void>();
+        const store = createWorkSettingsStore({
+            storage: memoryStorage(),
+            hasPeople: async () => true,
+            call: async (method) => {
+                if (method === "mySet") {
+                    sent.push(who);
+                    writing.resolve();
+                    await held.promise;
+                    return okReply<unknown>(method, { rev: 2 });
+                }
+
+                const value = method === "myGet" ? docs[who] : storeDoc;
+                return okReply<unknown>(method, { values: { [WEB_SETTINGS_KEY]: { value, rev: 1 } } });
+            },
+        });
+        await store.start();
+        const saved = store.update({ showClosed: false }, { scope: "global" });
+        const revised = store.revise(() => ({ global: { density: "comfortable" }, projects: {} }));
+
+        await writing.promise;
+        store.reset();
+        who = "bob";
+        held.resolve();
+        await saved;
+        await revised;
+
+        expect(sent).toEqual(["alice"]);
+    });
+
     test("a failed read of the person's document never sends their change to the shared one, and is read again", async () => {
         const asked: string[] = [];
         let fail = true;

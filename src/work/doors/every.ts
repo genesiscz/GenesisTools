@@ -2,6 +2,7 @@
  * The reads that mean every project when they name none. With a project bound to a server, "every project" lives in
  * more than one store: each store is asked for its own projects, and the answers make one reply. Reads only.
  */
+import { mapPool } from "@genesiscz/utils/async";
 import {
     errorDiagnostic,
     failReply,
@@ -297,7 +298,7 @@ type TagRow = z.infer<typeof tagsResultSchema>["tags"][number];
 /** One row of one tag from two asks, which counted different items. */
 function joinedTag(a: TagRow, b: TagRow): TagRow {
     // The spelling and the registry facts: a saved row first, then the one more items use.
-    const [first, second] = Number(b.saved) - Number(a.saved) || b.usages - a.usages > 0 ? [b, a] : [a, b];
+    const [first, second] = (Number(b.saved) - Number(a.saved) || b.usages - a.usages) > 0 ? [b, a] : [a, b];
     const color = first.color ?? second.color;
     const note = first.note ?? second.note;
     const spellings = new Set([...a.variants, ...b.variants, a.name, b.name]);
@@ -428,7 +429,8 @@ function mergeSessions(parts: Part<Sessions, Sessions>[], params: unknown): Sess
             const gone = new Set(copies.flatMap((other) => other.projects));
             const own = {
                 ...row,
-                items: row.items - copies.reduce((sum, other) => sum + other.items, 0),
+                // A write can land between the two reads, so the copies can count more than the row.
+                items: Math.max(0, row.items - copies.reduce((sum, other) => sum + other.items, 0)),
                 projects: row.projects.filter((project) => !gone.has(project)),
             };
             const held = rows.get(row.sessionId);
@@ -454,7 +456,8 @@ function ownTags(part: Part<Tags, Tags>, foreign: (project: string) => boolean):
 
     return part.data.tags.flatMap((row) => {
         const copies = old.filter((other) => lower(other.name) === lower(row.name));
-        const usages = row.usages - copies.reduce((sum, other) => sum + other.usages, 0);
+        // A write can land between the two reads, so the copies can count more than the row.
+        const usages = Math.max(0, row.usages - copies.reduce((sum, other) => sum + other.usages, 0));
         const bare = !row.saved && row.color === undefined && row.note === undefined;
 
         if ((row.scope !== "" && foreign(row.scope)) || (row.usages > 0 && usages === 0 && bare)) {
@@ -465,7 +468,7 @@ function ownTags(part: Part<Tags, Tags>, foreign: (project: string) => boolean):
             {
                 ...row,
                 usages,
-                open: row.open - copies.reduce((sum, other) => sum + other.open, 0),
+                open: Math.max(0, row.open - copies.reduce((sum, other) => sum + other.open, 0)),
                 projects: row.projects.filter((project) => !foreign(project)),
             },
         ];
@@ -514,7 +517,13 @@ function changesOfStore(params: unknown, store: string): Record<string, unknown>
         const seq = cursor.get(store);
 
         if (seq === undefined) {
-            delete own[key];
+            // A follow read has no earlier position in this store, so it starts at the first change. Newest first
+            // would give the last page and move the cursor past all that is older.
+            if (key === "since" && own.follow === true && own.before === undefined) {
+                own[key] = 0;
+            } else {
+                delete own[key];
+            }
         } else {
             own[key] = seq;
         }
@@ -810,8 +819,9 @@ async function askStore(
         return of.kind === "local" ? route.kind === "local" : of.name === target.name;
     };
     let hidden: string[] = [];
-    const assumed =
-        route.kind === "local" && BLOCKER_READS.has(method) ? (await blockerStates(file, options)).states : undefined;
+    const blockers =
+        route.kind === "local" && BLOCKER_READS.has(method) ? await blockerStates(file, options) : undefined;
+    const assumed = blockers?.states;
     const call: Call = (ask) =>
         route.kind === "server"
             ? remoteDoor(route).call(ask.method, ask.params, options)
@@ -883,8 +893,45 @@ async function askStore(
             owns,
             taken: less,
         })),
-        diagnostics: replies.flatMap((reply) => reply.diagnostics),
+        diagnostics: [...replies.flatMap((reply) => reply.diagnostics), ...unreadNotes(blockers?.unread ?? [])],
     };
+}
+
+/** The warning for the stores whose blockers could not be asked; none when all answered. */
+function unreadNotes(unread: string[]): Reply<unknown>["diagnostics"] {
+    if (unread.length === 0) {
+        return [];
+    }
+
+    return [
+        warningDiagnostic(
+            "STORE_MISSING",
+            `No answer from the store ${unread.join(", ")}, so a blocker that it holds shows as this machine last saw it.`
+        ),
+    ];
+}
+
+/** How many blockers are asked of the servers at once. */
+const BLOCKER_ASKS = 8;
+
+/**
+ * The projects whose items a read shows, or undefined when the params do not bound them. An outline also shows what
+ * hangs below its projects, so it is not bounded by their names.
+ */
+function blockedScope(method: WorkMethodName, params: unknown): string[] | undefined {
+    if (method === "outline" || fieldOf(params, "all") === true) {
+        return undefined;
+    }
+
+    const several = fieldOf(params, "projects") ?? [];
+
+    if (!Array.isArray(several)) {
+        return undefined;
+    }
+
+    const project = fieldOf(params, "project");
+    const named = [...(project === undefined ? [] : [project]), ...several].map(String);
+    return named.length > 0 ? named : undefined;
 }
 
 /** The reads whose answer depends on whether a blocker is still open. */
@@ -896,7 +943,8 @@ const BLOCKER_READS: ReadonlySet<WorkMethodName> = new Set(["outline", "list", "
  */
 async function blockerStates(
     file: StoresFile,
-    options: Options
+    options: Options,
+    scope?: string[]
 ): Promise<{ states: Map<string, ItemState>; unread: string[] }> {
     const bound = targetsOf(file).flatMap((target) => ("bound" in target ? target.bound : []));
     const states = new Map<string, ItemState>();
@@ -906,9 +954,11 @@ async function blockerStates(
         return { states, unread: [] };
     }
 
-    const blockers = withWorkDb(undefined, (db) => blockersFrom(db, bound));
-    await Promise.all(
-        blockers.map(async ({ id, project }) => {
+    const blockers = withWorkDb(undefined, (db) => blockersFrom(db, bound, scope));
+    await mapPool({
+        items: blockers,
+        jobs: BLOCKER_ASKS,
+        task: async ({ id, project }) => {
             const route = routeOf({ project }, file);
 
             if (route.kind !== "server") {
@@ -923,8 +973,8 @@ async function blockerStates(
             } else if (!reply.diagnostics.some((diagnostic) => diagnostic.code === "NOT_FOUND")) {
                 unread.add(route.name);
             }
-        })
-    );
+        },
+    });
 
     return { states, unread: [...unread] };
 }
@@ -951,18 +1001,9 @@ export function blockedReadHere(
     }
 
     return async () => {
-        const { states, unread } = await blockerStates(loaded.file, options);
+        const { states, unread } = await blockerStates(loaded.file, options, blockedScope(method, params));
         const reply = await callWorkHere(method, params, { ...options, assumed: states });
-
-        if (unread.length === 0) {
-            return reply;
-        }
-
-        const note = warningDiagnostic(
-            "STORE_MISSING",
-            `No answer from the store ${unread.join(", ")}, so a blocker that it holds shows as this machine last saw it.`
-        );
-        return { ...reply, diagnostics: [...reply.diagnostics, note] };
+        return { ...reply, diagnostics: [...reply.diagnostics, ...unreadNotes(unread)] };
     };
 }
 

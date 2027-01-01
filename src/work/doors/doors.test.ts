@@ -439,6 +439,11 @@ describe("a read of every project", () => {
 
             if (method === "show") {
                 const state = shown[String((bodyOf(request) as { params: { ref: string } }).params.ref)];
+
+                if (state === "down") {
+                    return { ...notHeld, diagnostics: [{ code: "INTERNAL", severity: "error", message: "Down." }] };
+                }
+
                 return state === undefined ? notHeld : okAnswer({ item: { state } });
             }
 
@@ -796,6 +801,80 @@ describe("a read of every project", () => {
         expect(paged.changes.filter((row) => row.store === "local").every((row) => row.seq < 4)).toBe(true);
     });
 
+    test("a follow read starts a store that the cursor has no entry of at its first change", async () => {
+        await bind();
+        boundServer();
+
+        await feed({ since: "local:0", follow: true });
+
+        expect(asked()).toEqual([{ since: 0, follow: true, projects: [PROJECT] }]);
+    });
+
+    test("the table of a read over several stores names each row's store", async () => {
+        await bind();
+        boundServer();
+
+        const data = await feed({ limit: 2 });
+        const table = workFormatters().changes.table?.(data as ChangesResult);
+
+        expect(table?.columns.map((column) => column.key)).toContain("store");
+        expect(table?.rows[0]).toMatchObject({ store: "team", seq: 7 });
+    });
+
+    test("an all-tags row keeps the facts of the saved tag", () => {
+        const row = { scope: "", usages: 1, open: 1, variants: [], projects: [] };
+        const part = (tag: object) => ({
+            data: { tags: [{ ...row, ...tag }] },
+            local: false,
+            store: "team",
+            owns: () => true,
+            taken: [],
+        });
+
+        const merged = EVERY_PROJECT_READS.tags?.merge(
+            [
+                part({ name: "UI", saved: true, color: "red", note: "kept" }),
+                part({ name: "ui", saved: false, color: "blue", usages: 5 }),
+            ],
+            {}
+        );
+
+        expect(merged).toMatchObject({ tags: [{ name: "UI", color: "red", note: "kept", usages: 6 }] });
+    });
+
+    test("a count is never negative when a write lands between the two reads of this machine", () => {
+        const row = { name: "ui", saved: true, scope: "", variants: [], projects: [] };
+        const local = (data: object, taken: object) => [
+            { data, local: true, store: "local", owns: () => true, taken: [taken] },
+        ];
+
+        const tags = EVERY_PROJECT_READS.tags?.merge(
+            local({ tags: [{ ...row, usages: 1, open: 0 }] }, { tags: [{ ...row, usages: 2, open: 1 }] }),
+            {}
+        );
+        const session = {
+            sessionId: "s",
+            harness: "claude",
+            harnessLabel: null,
+            title: null,
+            project: null,
+            model: null,
+            lastAt: EARLY,
+            live: null,
+            projects: [],
+        };
+        const sessions = EVERY_PROJECT_READS.sessions?.merge(
+            local(
+                { sessions: [{ ...session, items: 1 }], truncated: false },
+                { sessions: [{ ...session, items: 2 }], truncated: false }
+            ),
+            {}
+        );
+
+        expect(tags).toMatchObject({ tags: [{ usages: 0, open: 0 }] });
+        expect(sessions).toMatchObject({ sessions: [{ items: 0 }] });
+    });
+
     test("a store that does not answer keeps its cursor", async () => {
         await bind();
         boundServer(5);
@@ -911,6 +990,32 @@ describe("a read of every project", () => {
 
         expect((dataOf(reply) as { title: string }[]).map((row) => row.title)).toContain("unheard");
         expect(codes(reply)).toEqual(["STORE_MISSING"]);
+    });
+
+    test("a read of every project says when a server did not give a blocker, though it answered the rest", async () => {
+        await bind();
+        const { blocker } = await blockedByCopy("half heard");
+        boundServer(0, [], { [blocker]: "down" });
+
+        const reply = await callWorkDoor("list", { blocked: true }, HUB);
+
+        expect((dataOf(reply) as { title: string }[]).map((row) => row.title)).toContain("half heard");
+        expect(codes(reply)).toEqual(["STORE_MISSING"]);
+    });
+
+    test("one project's read asks only for the blockers of its own items", async () => {
+        await bind();
+        const here = await blockedByCopy("asked about");
+        const there = await add(PROJECT, "blocker elsewhere");
+        const waiting = await add("Elsewhere", "waits elsewhere");
+        expect((await callWorkDoor("link", { ref: there, kind: "blocks", to: waiting }, local)).ok).toBe(true);
+        boundServer();
+
+        await callWorkDoor("list", { project: "Waits", blocked: true }, WAITS_DOOR);
+
+        const shown = asked().map((params) => (params as { ref?: string }).ref);
+        expect(shown).toContain(here.blocker);
+        expect(shown).not.toContain(there);
     });
 
     test("only reads are fanned out", () => {

@@ -2245,15 +2245,20 @@ export const workHandlers: WorkHandlers = {
         const db = session.ctx.db;
         const scope = p.scope?.trim() ?? "";
         const dryRun = session.call.dryRun === true;
-        let stale = false;
+        // The guard that failed, which the refusal names.
+        let stale: "ifSaved" | "ifColor" | "ifNote" | undefined;
         const tag = inTransaction(db, dryRun, () => {
             const held = tagFacts(db, name, scope);
-            stale =
-                (p.ifSaved !== undefined && held.saved !== p.ifSaved) ||
-                (p.ifColor !== undefined && held.color !== p.ifColor) ||
-                (p.ifNote !== undefined && held.note !== p.ifNote);
 
-            if (stale) {
+            if (p.ifSaved !== undefined && held.saved !== p.ifSaved) {
+                stale = "ifSaved";
+            } else if (p.ifColor !== undefined && held.color !== p.ifColor) {
+                stale = "ifColor";
+            } else if (p.ifNote !== undefined && held.note !== p.ifNote) {
+                stale = "ifNote";
+            }
+
+            if (stale !== undefined) {
                 return null;
             }
 
@@ -2261,9 +2266,9 @@ export const workHandlers: WorkHandlers = {
             return findTag(db, name, scope === "" ? undefined : scope);
         });
 
-        if (stale) {
+        if (stale !== undefined) {
             const words = `The tag ${name} has other facts now; read the tags again before you change it.`;
-            return failReply("tagSet", [errorDiagnostic("TAG_STALE", words, "name")]);
+            return failReply("tagSet", [errorDiagnostic("TAG_STALE", words, stale)]);
         }
 
         return tag === null

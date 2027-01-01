@@ -805,6 +805,38 @@ describe("an undo never takes back a later change of another writer", () => {
         expect(await order()).toEqual(["c", "a", "b"]);
     });
 
+    test("two moves are taken back in turn, with an item of another project between two siblings", async () => {
+        const parent = await added("parent");
+        const [l, u, v, x] = [await added("l"), await added("u"), await added("v"), await added("x")];
+
+        for (const ref of [l, u, v, x]) {
+            await other("move", { ref, parent });
+        }
+
+        const outsider = await added("outsider");
+        await other("move", { ref: outsider, project: "elsewhere" });
+        await other("move", { ref: outsider, after: l, before: u });
+        const client = new QueryClient();
+        const outline = async () => unwrapWork("outline", await callWork("outline", { project: "demo" }));
+        const order = async () =>
+            (await outline()).nodes.filter((entry) => entry.depth === 1).map((entry) => entry.title);
+        const moved = async (params: { ref: string; before?: string; after?: string }) => {
+            client.setQueryData(workKeys.method("outline", { project: "demo" }), await outline());
+            const plan = await planUndo(client, "move", params, {});
+            return plan?.(await writeWork(client, "move", { params }));
+        };
+
+        const first = await moved({ ref: x, before: u });
+        const second = await moved({ ref: x, after: v });
+
+        expect(await second?.undo()).toBeUndefined();
+        expect(await first?.undo()).toBeUndefined();
+        expect(await order()).toEqual(["l", "u", "v", "x"]);
+        expect(await first?.redo?.()).toBeUndefined();
+        expect(await second?.redo?.()).toBeUndefined();
+        expect(await order()).toEqual(["l", "u", "v", "x"]);
+    });
+
     test("a later reorder under the same parent stays", async () => {
         const { b, c, order, undo } = await reordered();
         await other("move", { ref: c, after: b });
@@ -1021,5 +1053,6 @@ describe("an undo never takes back a later change of another writer", () => {
         const reply = await serve("tagSet", { name: "perf", saved: true, ifSaved: false }, session);
 
         expect(reply.diagnostics.map((one) => one.code)).toEqual(["TAG_STALE"]);
+        expect(reply.diagnostics[0]).toMatchObject({ field: "ifSaved" });
     });
 });

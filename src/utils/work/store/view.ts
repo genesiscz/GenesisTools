@@ -205,19 +205,27 @@ export interface AssigneeMatch {
     who?: string;
 }
 
-/** One way an item's creator matches: a session, or any actor of a kind (an owner, an agent). */
-/** The items of `projects` that block an open item of another project: those a store can hold an old copy of. */
-export function blockersFrom(db: Database, projects: readonly string[]): { id: string; project: string }[] {
+/**
+ * The items of `projects` that block an open item of another project: those a store can hold an old copy of. With
+ * `blockedIn`, only those that block an item of one of these projects.
+ */
+export function blockersFrom(
+    db: Database,
+    projects: readonly string[],
+    blockedIn?: readonly string[]
+): { id: string; project: string }[] {
     const list = SafeJSON.stringify(projects, { strict: true });
+    const within = blockedIn === undefined ? [] : [SafeJSON.stringify(blockedIn, { strict: true })];
     return db
-        .query<{ id: string; project: string }, [string, string]>(
+        .query<{ id: string; project: string }, string[]>(
             `SELECT DISTINCT s.id, s.project FROM refs b
              JOIN items s ON s.id = b.from_id JOIN items t ON t.id = b.to_id
              WHERE b.kind = 'blocks' AND t.state IN (${OPEN_SQL})
                AND s.project IN (SELECT value FROM json_each(?))
-               AND t.project NOT IN (SELECT value FROM json_each(?))`
+               AND t.project NOT IN (SELECT value FROM json_each(?))
+               ${within.length === 0 ? "" : "AND t.project IN (SELECT value FROM json_each(?))"}`
         )
-        .all(list, list);
+        .all(list, list, ...within);
 }
 
 /**
@@ -240,6 +248,7 @@ export function assumeStates(db: Database, states: ReadonlyMap<string, ItemState
     db.run(`CREATE TEMP VIEW items AS SELECT ${columns.join(", ")} FROM main.items`);
 }
 
+/** One way an item's creator matches: a session, or any actor of a kind (an owner, an agent). */
 export interface CreatorMatch {
     session?: string;
     kind?: "owner" | "agent";

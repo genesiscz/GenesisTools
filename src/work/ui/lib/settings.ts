@@ -832,8 +832,14 @@ export function createWorkSettingsStore(options: {
     };
 
     /** One read and write of `revise`; false when a newer write came in between. */
-    const reviseOnce = async (change: (stored: WebSettingsDoc | MineSettingsDoc) => unknown): Promise<boolean> => {
-        const asked = person;
+    const reviseOnce = async (
+        change: (stored: WebSettingsDoc | MineSettingsDoc) => unknown,
+        asked: number
+    ): Promise<boolean> => {
+        if (asked !== person) {
+            return true;
+        }
+
         const mine = await readMine();
 
         if (mine !== null) {
@@ -969,9 +975,11 @@ export function createWorkSettingsStore(options: {
             set({ ...state, mine: null });
         },
         revise(change) {
+            // Taken before the wait in the queue: a change asked by one person never lands in the next one's settings.
+            const asked = person;
             const revised = writes.then(async () => {
                 for (let attempt = 0; attempt < REVISE_ATTEMPTS; attempt += 1) {
-                    if (await reviseOnce(change)) {
+                    if (await reviseOnce(change, asked)) {
                         return;
                     }
                 }

@@ -508,6 +508,42 @@ export function movedRank(data: unknown, ref: string): string | undefined {
     return repliedItem(data, ref)?.rank;
 }
 
+/** One place of an item among its siblings, under the rank it holds there now. */
+interface Place {
+    rank: string | undefined;
+}
+
+const placesOf = new WeakMap<QueryClient, Map<string, Place>>();
+
+/**
+ * The place that `rank` names. The undo of a later move puts the item back there under another rank when an item of
+ * another project sits between two siblings, so the entries of both moves hold one `Place` and read the rank from it.
+ */
+function placeAt(client: QueryClient, ref: string, rank: string | undefined): Place {
+    const held = rank === undefined ? undefined : placesOf.get(client)?.get(`${ref} ${rank}`);
+
+    if (held !== undefined && held.rank === rank) {
+        return held;
+    }
+
+    const place = { rank: undefined };
+    landAt(client, ref, place, rank);
+    return place;
+}
+
+/** Notes the rank under which a write of this client left the item at `place`. */
+function landAt(client: QueryClient, ref: string, place: Place, rank: string | undefined): void {
+    place.rank = rank;
+
+    if (rank === undefined) {
+        return;
+    }
+
+    const places = placesOf.get(client) ?? new Map<string, Place>();
+    places.set(`${ref} ${rank}`, place);
+    placesOf.set(client, places);
+}
+
 /**
  * A move back (or again): only while the item still sits under `written`, or already under `params.parent`, and, with
  * `ifRank`, at the place among its siblings that the write being taken back left. An item someone moved or reordered
@@ -652,7 +688,7 @@ function editLabel(
 function placeInCache(
     client: QueryClient,
     ref: string
-): { title: string; parent: string | null; above?: string; below?: string } | undefined {
+): { title: string; parent: string | null; rank?: string; above?: string; below?: string } | undefined {
     for (const [, outline] of client.getQueriesData<OutlineResult>({ queryKey: workKeys.of("outline") })) {
         const nodes = outline?.nodes ?? [];
         const at = nodes.findIndex((node) => node.ref === ref);
@@ -670,7 +706,8 @@ function placeInCache(
             (other) => (parentOf(other) ?? null) === parent && other.above === node.above && other.depth === node.depth
         );
         const index = siblings.findIndex((other) => other.ref === ref);
-        return { title: node.title, parent, above: siblings[index - 1]?.ref, below: siblings[index + 1]?.ref };
+        const above = siblings[index - 1]?.ref;
+        return { title: node.title, parent, rank: node.rank, above, below: siblings[index + 1]?.ref };
     }
 
     return undefined;
@@ -814,18 +851,29 @@ export async function planUndo(
                   : {}),
         };
         const moved = typeof params.parent === "string" || params.parent === null ? params.parent : place.parent;
+        const from = placeAt(client, ref, place.rank);
         return (reply) => {
-            // Where the last write of this entry left the item among its siblings.
-            let rank = movedRank(reply.data, ref);
-            const onMoved = (next: string | undefined) => {
-                rank = next;
-            };
+            const to = placeAt(client, ref, movedRank(reply.data, ref));
             const again = { ...params, ref };
 
             return {
                 label: `Moved "${place.title}"`,
-                undo: () => restorePlace(client, { written: moved, params: back, ifRank: rank, onMoved, call }),
-                redo: () => restorePlace(client, { written: place.parent, params: again, ifRank: rank, onMoved, call }),
+                undo: () =>
+                    restorePlace(client, {
+                        written: moved,
+                        params: back,
+                        ifRank: to.rank,
+                        onMoved: (rank) => landAt(client, ref, from, rank),
+                        call,
+                    }),
+                redo: () =>
+                    restorePlace(client, {
+                        written: place.parent,
+                        params: again,
+                        ifRank: from.rank,
+                        onMoved: (rank) => landAt(client, ref, to, rank),
+                        call,
+                    }),
             };
         };
     }
