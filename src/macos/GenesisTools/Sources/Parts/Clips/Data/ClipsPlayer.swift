@@ -43,6 +43,7 @@ final class ClipsPlayer {
         didSet {
             desk?.rate = speed
             if plays { av.rate = speed }
+            followTwin(playing: plays)
         }
     }
     var muted: Bool {
@@ -63,6 +64,9 @@ final class ClipsPlayer {
     /// The size of the picture in pixels, as it shows.
     private(set) var pictureSize = CGSize.zero
     @ObservationIgnored private var standby: (av: AVPlayer, second: Double)?
+    /// A second movie of the same clip that runs along without sound, for "With" and "Without".
+    @ObservationIgnored private var twin: (av: AVPlayer, spans: [ClipsSpan])?
+    private(set) var hasTwin = false
     /// The moment to prepare as soon as the recording itself is ready.
     @ObservationIgnored private var next: Double?
     @ObservationIgnored private var address: URL?
@@ -107,6 +111,7 @@ final class ClipsPlayer {
                 guard let self, self.seeks == 0, time.isNumeric else { return }
                 if self.plays, self.spans.isEmpty, let gap = self.gaps.first(where: { $0.lowerBound <= time.seconds && time.seconds < $0.upperBound - 0.05 }) { return self.seek(gap.upperBound) }
                 self.second = Self.sourceSecond(time.seconds, in: self.spans)
+                self.followTwin(playing: self.plays)
             }
         }
         watches = [av.observe(\.timeControlStatus) { [weak self] player, _ in
@@ -157,6 +162,59 @@ final class ClipsPlayer {
         onPicture()
     }
 
+    // MARK: The second movie
+
+    func attachTwin(_ url: URL, spans: [ClipsSpan]) {
+        dropTwin()
+        let other = AVPlayer(playerItem: Self.item(AVURLAsset(url: url)))
+        other.isMuted = true
+        twin = (other, spans)
+        hasTwin = true
+        followTwin(playing: plays, isForced: true)
+    }
+
+    func dropTwin() {
+        twin?.av.pause()
+        twin?.av.replaceCurrentItem(with: nil)
+        twin = nil
+        if hasTwin { hasTwin = false }
+    }
+
+    /// The hidden movie stays at the second of the shown one. Only a drift that can be seen moves it.
+    private func followTwin(playing: Bool, isForced: Bool = false) {
+        guard let twin else { return }
+        let target = Self.playedSecond(second, in: twin.spans)
+        if isForced || abs(twin.av.currentTime().seconds - target) > 0.2 {
+            twin.av.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+        if playing {
+            if twin.av.rate != speed { twin.av.playImmediately(atRate: speed) }
+        } else if twin.av.rate != 0 {
+            twin.av.pause()
+        }
+    }
+
+    /// The hidden movie comes on screen with its sound, and the shown one runs on hidden and silent.
+    func swapTwin() {
+        guard let other = twin else { return }
+        let playing = plays, now = second, old = av
+        if let ticks { old.removeTimeObserver(ticks) }
+        old.isMuted = true
+        twin = (old, spans)
+        av = other.av
+        spans = other.spans
+        watch()
+        if let item = av.currentItem {
+            follow(item)
+            status = item.status == .readyToPlay ? .ready : .loading
+        }
+        second = now
+        let target = Self.playedSecond(now, in: spans)
+        if abs(av.currentTime().seconds - target) > 0.1 { av.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) }
+        if playing { av.playImmediately(atRate: speed) } else { av.pause() }
+        plays = playing
+    }
+
     private func dropStandby() {
         standby?.av.replaceCurrentItem(with: nil)
         standby = nil
@@ -174,6 +232,7 @@ final class ClipsPlayer {
 
     func clear() {
         dropStandby()
+        dropTwin()
         address = nil
         holdsPicture = false
         av.replaceCurrentItem(with: nil)
@@ -210,6 +269,7 @@ final class ClipsPlayer {
     /// Loads an address and stands at `start` (a second of the clip); it plays when the reader says so.
     func load(_ url: URL, page: URL?, start: Double = 0, spans: [ClipsSpan] = [], repeats: Bool = false) {
         dropStandby()
+        dropTwin()
         address = url
         self.page = page
         self.spans = spans
@@ -288,6 +348,7 @@ final class ClipsPlayer {
         if takeStandby(at: to) { return }
         let played = Self.playedSecond(max(0, to), in: spans)
         second = Self.sourceSecond(played, in: spans)
+        followTwin(playing: plays, isForced: true)
         guard av.currentItem != nil else { return }
         seeks += 1
         av.seek(to: CMTime(seconds: played, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: CMTime(value: 1, timescale: 5)) { [weak self] _ in
@@ -305,11 +366,13 @@ final class ClipsPlayer {
         let now = seeks == 0 ? av.currentTime().seconds : Self.playedSecond(second, in: spans)
         if item.duration.isNumeric, now >= item.duration.seconds - 0.05 { seek(spans.first?.fromSec ?? 0) }
         av.playImmediately(atRate: speed)
+        followTwin(playing: true)
     }
 
     func pause() {
         desk?.pause()
         av.pause()
+        followTwin(playing: false)
     }
     func toggle() {
         HubMainBusy.measure("clips.player.toggle")

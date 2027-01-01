@@ -72,6 +72,8 @@ extension ClipsWindowModel {
         guard shape == nil else { return }
         // A rendered movie of the whole clip would be done long after the live one is there.
         guard !isDeskComing && desk == nil || isIdea else { return }
+        // Only an idea has a "Without": an effect that is in the clip is part of the edit as it is.
+        preview.compares = isIdea
         preview.ask(for: proposal.map(reference), plays: plays, after: rest)
     }
 

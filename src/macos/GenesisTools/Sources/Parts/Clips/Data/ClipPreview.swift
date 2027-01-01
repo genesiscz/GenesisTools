@@ -23,6 +23,18 @@ final class ClipPreview {
         let reference: String?
     }
 
+    /// The two sides of an idea: the clip with it and the clip without it.
+    enum Side: String { case with, without }
+
+    /// The next answer is for an idea, so the clip without it is loaded beside it.
+    var compares = false
+    private(set) var side = Side.with
+    /// The edit as it is, beside the one with the idea.
+    private(set) var without: Shown?
+    /// Both movies are loaded, so B and the keys switch between them.
+    var canSwitch: Bool { compares && isResult && shown?.reference != nil && player.hasTwin }
+    @ObservationIgnored private var withoutJob: String?
+
     /// Which picture the person wants.
     var picture = Picture.result {
         didSet {
@@ -100,12 +112,60 @@ final class ClipPreview {
         isRendering = false
         showsWhole = false
         repeatsWhole = false
+        compares = false
+        dropWithout()
+    }
+
+    func flip() { switchTo(side == .with ? .without : .with) }
+
+    /// Picture and sound change in place, at the same second, without a jump.
+    func switchTo(_ next: Side) {
+        guard next != side, canSwitch else { return }
+        HubMainBusy.measure("clips.preview.compare")
+        player.swapTwin()
+        side = next
+    }
+
+    private func dropWithout() {
+        if let withoutJob { Task { [backend] in _ = try? await backend.call(ClipsAPI.CancelJob.self, .init(jobId: withoutJob)) } }
+        withoutJob = nil
+        without = nil
+        // The movie with the idea goes back on screen before the other one is let go.
+        if side == .without, player.hasTwin { player.swapTwin() }
+        side = .with
+        player.dropTwin()
+    }
+
+    /// The same preview call without a proposal is the edit as it is.
+    private func loadWithout(_ asked: Int) async {
+        guard asked == turn, let clip, compares else { return }
+        do {
+            let answer = try await backend.call(ClipsAPI.Preview.self, .init(clipId: clip, proposalId: nil))
+            guard asked == turn else { return }
+            if let path = answer.path, let spans = answer.spans {
+                withoutJob = nil
+                without = Shown(path: path, spans: spans, reference: nil)
+                attachWithout()
+            } else if let started = answer.job {
+                withoutJob = started.id
+                if let early, early.id == started.id { heard(early) }
+            }
+        } catch {
+            guard asked == turn else { return }
+            HubPerf.log("clips: no picture without the idea: \(ClipsService.failure(error, of: "clip.preview").sentence)")
+        }
+    }
+
+    private func attachWithout() {
+        guard isResult, shown?.reference != nil, let without else { return }
+        player.attachTwin(URL(fileURLWithPath: without.path), spans: without.spans)
     }
 
     /// Asks for the edit with this effect in it. Stepping through a list asks once, for the row where it stops.
     func ask(for reference: String?, plays: Bool = false, after rest: Duration = .milliseconds(200)) {
         guard clip != nil else { return }
         wanted = reference
+        dropWithout()
         turn += 1
         let asked = turn
         work?.cancel()
@@ -125,6 +185,14 @@ final class ClipPreview {
 
     func heard(_ job: ClipsJob) {
         guard !job.isOpen else { return }
+        if job.id == withoutJob {
+            withoutJob = nil
+            if job.state == .done {
+                let asked = turn
+                Task { await loadWithout(asked) }
+            }
+            return
+        }
         guard job.id == self.job else { return early = job }
         self.job = nil
         if job.state == .done {
@@ -156,6 +224,7 @@ final class ClipPreview {
                     if changes { show(plays: playsNext || player.isPlaying) } else if playsNext { player.play() }
                 }
                 playsNext = false
+                if compares, reference != nil { await loadWithout(asked) }
             } else if let started = answer.job {
                 if started.id != job { cancelJob() }
                 job = started.id
@@ -186,6 +255,9 @@ final class ClipPreview {
         } else {
             player.load(source.movie, page: source.page, start: second)
         }
+        // A load takes the second movie away, and the idea is the one on screen again.
+        side = .with
+        attachWithout()
         if plays { player.play() }
     }
 

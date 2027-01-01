@@ -35,6 +35,7 @@ struct EditorStage: View {
             .overlay(shape.strokeBorder(.white.opacity(0.24), lineWidth: 0.5).allowsHitTesting(false))
             .overlay(alignment: .topTrailing) { if !model.isLive { PreviewState(preview: model.preview).padding(10) } }
             .overlay(alignment: .top) { DrawingMark(edit: model.edit).padding(.top, 10) }
+            .overlay(alignment: .bottom) { if model.preview.canSwitch { CompareKeys(model: model).padding(.bottom, 12) } }
             .background(shape.fill(.black).shadow(color: skin(.stageShadow), radius: 20, y: 14))
             .contentShape(shape)
             .simultaneousGesture(SpatialTapGesture().onEnded { if !model.isLive, !model.showsSource { model.press(x: $0.location.x / place.size.width, y: $0.location.y / place.size.height) } })

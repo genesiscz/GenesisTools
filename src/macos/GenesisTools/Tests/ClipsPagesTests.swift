@@ -44,6 +44,33 @@ final class ClipsPagesTests: ClipsWindowCase {
         XCTAssertEqual(backend.calls.filter { $0 == "clip.propose" }.count, 1)
     }
 
+    // MARK: With and without
+
+    func testAnIdeaLoadsBothMoviesAndBSwitchesThem() async throws {
+        let backend = try fixture()
+        // A movie that cannot be read would take both away again.
+        let movie = try movieFolder().appendingPathComponent("result.mp4")
+        try await writeMovie(movie, seconds: 2)
+        backend.result = movie.path
+        let model = try await openWindow(backend, clip: "the-bridge")
+        model.pick(proposal: "p3")
+        try await until("both movies") { model.preview.canSwitch }
+        XCTAssertEqual(model.preview.side, .with)
+        XCTAssertTrue(ClipsKey.compare.run(on: model))
+        XCTAssertEqual(model.preview.side, .without)
+        model.preview.flip()
+        XCTAssertEqual(model.preview.side, .with)
+        XCTAssertEqual(ClipsKey.of(keyCode: 11, characters: "b", modifiers: []), .compare)
+    }
+
+    @MainActor
+    func testTheWaveBarsReadTheSameSecondsOfBothMovies() {
+        let peaks: [Float] = (0..<200).map { $0 < 100 ? 0.2 : 0.8 }
+        let plain = SoundWave.bars(peaks, spans: [], from: 0, to: 4, count: 2)
+        XCTAssertEqual(plain, [0.2, 0.8])
+        XCTAssertEqual(SoundWave.bars(peaks, spans: [ClipsSpan(atSec: 0, fromSec: 2, toSec: 4, speed: 1)], from: 2, to: 4, count: 2), [0.2, 0.2])
+    }
+
     // MARK: The webcam
 
     func testANewWebcamWindowShowsOnTheSourceAndYesSavesIt() async throws {
