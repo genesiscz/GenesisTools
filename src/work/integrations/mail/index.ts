@@ -2,16 +2,21 @@
  * Mail.app: the few mails that need the owner. Rules leave out what no reader has to see (`mail/incoming.ts`), and the
  * model that he chose reads the rest: a part of the text, with the facts that tell a mail for him from a mailing. With no
  * model, only one rule makes an item: a mail of a person he knows that waits for his answer. Then no text is opened.
+ *
+ * With `sent` on, a model also reads the mails that he sent (`mail/sent.ts`), for what he promised and for the answers
+ * that he waits for.
  */
 import { routerLink } from "@genesiscz/utils/browser-router/router-link";
+import { formatLocalDate } from "@genesiscz/utils/date";
 import { macosPermissionsCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import { MacDatabaseError } from "@genesiscz/utils/macos/MacDatabase";
 import { type IncomingMail, mailGist } from "@genesiscz/utils/macos/mail/incoming";
+import { forwardWords, type SentMail } from "@genesiscz/utils/macos/mail/sent";
 import type { WaitingMail } from "@genesiscz/utils/macos/mail/waiting";
 import { runningNames } from "@genesiscz/utils/process/processes";
 import { clipOneLine } from "@genesiscz/utils/string";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
-import type { Blocked, Finding, Integration, Watch } from "@genesiscz/utils/work/integrations/types";
+import type { Blocked, Finding, Integration, Outcome, Watch } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
 import { aliasesSchema, mailKind, messageAddress } from "../../triggers/mail";
 import { type MailReader, openMail, ownerAddresses } from "../../triggers/mail/reader";
@@ -28,6 +33,14 @@ const settingsSchema = z.strictObject({
     days: z.number().int().min(1).max(30).default(1),
     /** While no model reads. Off: the item names the person and the account, and not the subject. */
     subjects: z.boolean().default(true),
+    sent: z
+        .boolean()
+        .default(false)
+        .describe(
+            "Also read the mails that you send, to find what you promised and whose answer you wait for. Your reader sees a part of each."
+        ),
+    /** The day when `sent` was turned on: no mail that you sent before it is read. */
+    sentSince: z.iso.date().optional(),
 });
 type Settings = z.output<typeof settingsSchema>;
 
@@ -36,7 +49,8 @@ mine is true when the owner has to do something because of this mail: answer a p
 mine is false for a newsletter, an offer, a survey, an invitation to buy, a receipt, a bill that is paid by itself, a parcel on its way, a sign-in code, a sign-in that he did himself, a notice that only tells, a notice of a tool about work that others do, thanks, and a mail to a group in which somebody else is asked.
 mine is false when he already has a task from this sender about the same thing, and the mail only says it again.
 A mail that threatens or promises a prize and does not fit its sender's address is a fraud: mine is false.
-When in doubt about a person who writes to him alone, mine is true. When in doubt about a mailing or a machine, mine is false.`;
+When in doubt about a person who writes to him alone, mine is true. When in doubt about a mailing or a machine, mine is false.
+A row that begins with "[the owner sent this mail" is his own mail, and only these rules hold for it. mine is true in two cases. He promised to do a thing and it is still to do: waits is false and the title says the thing. Or he asked the person to do, send or answer something and now waits for it: waits is true and the title says what he waits for. Else mine is false: thanks, news, an answer that needs nothing back, a polite question. When in doubt, mine is false.`;
 
 /** Opens the mail in Mail; null when a click would open nothing on this Mac. */
 function link(rowid: number): string | null {
@@ -76,7 +90,9 @@ interface Place {
 type Raw =
     | (Place & { by: "rules"; mail: WaitingMail })
     /** text: null when Mail holds none on this Mac, or while nobody reads it. */
-    | (Place & { by: "model"; mail: IncomingMail; text: string | null });
+    | (Place & { by: "model"; mail: IncomingMail; text: string | null })
+    /** waitId: the wait of this thread, which can be one that still stands from an earlier mail. */
+    | (Place & { by: "sent"; mail: SentMail; text: string | null; waitId: string });
 
 const nameOf = ({ sender }: WaitingMail | IncomingMail) => sender.name ?? sender.address;
 
@@ -137,7 +153,7 @@ function factsOf({ from, names, written, recent, dropped, flagged, standing }: I
 
 function byModel({ mail, to, url, text }: Raw & { by: "model" }): Finding<"answer"> {
     const { id, subject, sender, from } = mail;
-    const words = text === null ? "(the text is not on this Mac)" : mailGist(text);
+    const words = text === null ? NO_TEXT : mailGist(text);
     const writer = sender.name === null ? sender.address : `${sender.name} <${sender.address}>`;
     return {
         kind: "maybe",
@@ -146,6 +162,49 @@ function byModel({ mail, to, url, text }: Raw & { by: "model" }): Finding<"answe
         text: `[${factsOf(mail)}]\nFrom: ${writer}\n${words}`,
         said: saidOf(mail, { place: subject === "" ? to : subject, url }),
         ...(from === "person" ? { watch: answered(id) } : {}),
+        otherwise: "no-reader",
+    };
+}
+
+const NO_TEXT = "(the text is not on this Mac)";
+const person = ({ name, address }: { name: string | null; address: string }) => name ?? address;
+const waitKey = (messageId: string) => `wait:${messageId}`;
+
+/** One thread has one open wait: an earlier one that he has not closed takes this mail too. */
+const standingWait = ({ thread, waitId }: SentMail, outcomes: ReadonlyMap<string, Outcome>) =>
+    thread.find((id) => {
+        const outcome = outcomes.get(waitKey(id));
+        return outcome === "waits" || outcome === "open";
+    }) ?? waitId;
+
+function bySent({ mail, url, text, waitId }: Raw & { by: "sent" }): Finding<"answer"> {
+    const { messageId, subject, sender, to, written } = mail;
+    const [first, ...others] = to;
+    const who = person(first);
+    const facts = [
+        "the owner sent this mail",
+        `to ${who}${others.length === 0 ? "" : ` and ${times(others.length, "other address")}`}`,
+        `he wrote ${times(written, "mail")} to this address`,
+    ].join("; ");
+    const words = text === null ? NO_TEXT : mail.forward ? forwardWords(text) : mailGist(text);
+    return {
+        kind: "maybe",
+        id: messageId,
+        title: subject === "" ? `Mail to ${who}` : subject,
+        text: `[${facts}]\nTo: ${first.name === null ? first.address : `${first.name} <${first.address}>`}\n${words}`,
+        said: {
+            who: { name: person(sender), self: true },
+            place: subject === "" ? who : subject,
+            quote: null,
+            link: url,
+            remote: null,
+            at: new Date(mail.sentAt * 1000).toISOString(),
+        },
+        waiting: {
+            who,
+            id: waitKey(waitId),
+            watch: { kind: "answer", target: messageAddress(messageId), on: "replied", effect: "finish" },
+        },
         otherwise: "no-reader",
     };
 }
@@ -166,7 +225,8 @@ const mailApp: MailApp = {
 export function mailIntegration(
     open: () => Promise<MailReader> = openMail,
     linkTo: (rowid: number) => string | null = link,
-    app: MailApp = mailApp
+    app: MailApp = mailApp,
+    today: () => Date = () => new Date()
 ): Integration<"mail"> {
     return defineIntegration({
         id: "mail",
@@ -174,6 +234,10 @@ export function mailIntegration(
         glyph: "mail",
         privacy: "personal",
         settings: settingsSchema,
+        stamp(settings, day) {
+            const { sentSince, ...rest } = settings;
+            return settings.sent === true ? { ...rest, sentSince: sentSince ?? day } : rest;
+        },
         evidence: { answer: mailKind(open) },
         reads: {
             everyMinutes: 60,
@@ -192,7 +256,8 @@ export function mailIntegration(
 
                 throw new Error("Mail is closed, and only an open Mail gets new mail. Open it, or turn on startMail.");
             },
-            async read({ settings: { days, me, never }, cursor, from, named, model, outcomes, limit }) {
+            async read({ settings, cursor, from, named, model, outcomes, limit }) {
+                const { days, me, never, sent, sentSince } = settings;
                 let mail: MailReader | undefined;
 
                 try {
@@ -200,6 +265,19 @@ export function mailIntegration(
                     const accounts = await mail.accounts();
                     const own = await ownerAddresses(mail, me);
                     const after = cursor?.row ?? null;
+                    const namedIds = new Set(
+                        [...accounts].filter(([, address]) => named.has(address)).map(([id]) => id)
+                    );
+                    const firstDay = new Date(`${sentSince ?? formatLocalDate(today())}T00:00:00`);
+                    const sentOf = (reader: MailReader, until: number | undefined, most: number) =>
+                        reader.sent({
+                            own,
+                            accounts: namedIds,
+                            after,
+                            ...(until !== undefined ? { until } : {}),
+                            since: firstDay > from ? firstDay : from,
+                            limit: most,
+                        });
                     const thingOf = (id: string, raw: Raw) => ({
                         id,
                         after: { row: raw.mail.rowid },
@@ -207,7 +285,7 @@ export function mailIntegration(
                         at: new Date(raw.mail.sentAt * 1000).toISOString(),
                         raw,
                     });
-                    const placeOf = ({ account, rowid }: WaitingMail | IncomingMail) => ({
+                    const placeOf = ({ account, rowid }: WaitingMail | IncomingMail | SentMail) => ({
                         to: accounts.get(account) ?? account,
                         url: linkTo(rowid),
                     });
@@ -223,21 +301,63 @@ export function mailIntegration(
                         const things = mails.map((one) =>
                             thingOf(one.waitId, { by: "rules", mail: one, ...placeOf(one) })
                         );
-                        return { kind: "page", things, unreadable: [], end: end === null ? null : { row: end }, more };
+                        // Only a model can tell a promise from thanks, so these are counted and none is opened.
+                        const unread =
+                            sent && end !== null ? sentOf(mail, end, Number.MAX_SAFE_INTEGER).mails.length : 0;
+                        return {
+                            kind: "page",
+                            things,
+                            unreadable: [],
+                            ...(unread > 0 ? { skipped: { "sent-without-reader": unread } } : {}),
+                            end: end === null ? null : { row: end },
+                            more,
+                        };
                     }
 
-                    const { mails, skipped, end, more } = mail.incoming({
-                        own,
-                        accounts: new Set([...accounts].filter(([, address]) => named.has(address)).map(([id]) => id)),
-                        never: never.map((one) => one.toLowerCase()),
-                        outcomes,
-                        after,
-                        since: from,
-                        limit,
+                    const source = mail;
+                    const both = (until?: number) => ({
+                        got: source.incoming({
+                            own,
+                            accounts: namedIds,
+                            never: never.map((one) => one.toLowerCase()),
+                            outcomes,
+                            after,
+                            ...(until !== undefined ? { until } : {}),
+                            since: from,
+                            limit,
+                        }),
+                        mine: sent ? sentOf(source, until, limit) : null,
                     });
-                    const opened = mails.filter(({ account }) => named.has(accounts.get(account) ?? ""));
-                    const texts = model === "reads" ? await mail.texts(opened.map(({ rowid }) => rowid)) : new Map();
-                    const things = mails.map((one) =>
+                    let { got, mine } = both();
+                    let { end, more } = got;
+
+                    if (mine !== null) {
+                        const rows = [...got.mails, ...mine.mails].map(({ rowid }) => rowid).sort((a, b) => a - b);
+                        // The page ends where the first of the two reads had to stop, and holds `limit` mails at most.
+                        const stops = [
+                            got.more ? got.end : null,
+                            mine.more ? mine.end : null,
+                            rows.length > limit ? rows[limit - 1] : null,
+                        ].filter((row) => row !== null);
+
+                        if (stops.length > 0) {
+                            const stop = Math.min(...stops);
+                            ({ got, mine } = both(stop));
+                            end = stop;
+                            more = true;
+                        } else {
+                            const ends = [got.end, mine.end].filter((row) => row !== null);
+                            end = ends.length === 0 ? null : Math.max(...ends);
+                        }
+                    }
+
+                    const skipped: Record<string, number> = { ...got.skipped, ...mine?.skipped };
+                    const opened = [
+                        ...got.mails.filter(({ account }) => namedIds.has(account)),
+                        ...(mine?.mails ?? []),
+                    ];
+                    const texts = model === "reads" ? await source.texts(opened.map(({ rowid }) => rowid)) : new Map();
+                    const things = got.mails.map((one) =>
                         thingOf(one.messageId, {
                             by: "model",
                             mail: one,
@@ -245,9 +365,22 @@ export function mailIntegration(
                             ...placeOf(one),
                         })
                     );
+
+                    for (const one of mine?.mails ?? []) {
+                        const text = texts.get(one.rowid) ?? null;
+
+                        if (one.forward && text !== null && forwardWords(text) === "") {
+                            skipped["sent-forward-bare"] = (skipped["sent-forward-bare"] ?? 0) + 1;
+                            continue;
+                        }
+
+                        const waitId = standingWait(one, outcomes);
+                        things.push(thingOf(one.messageId, { by: "sent", mail: one, text, waitId, ...placeOf(one) }));
+                    }
+
                     return {
                         kind: "page",
-                        things,
+                        things: things.sort((a, b) => a.after.row - b.after.row),
                         unreadable: [],
                         skipped,
                         end: end === null ? null : { row: end },
@@ -265,7 +398,9 @@ export function mailIntegration(
                     mail?.close();
                 }
             },
-            find: (raw, settings) => [raw.by === "rules" ? byRules(raw, settings) : byModel(raw)],
+            find: (raw, settings) => [
+                raw.by === "rules" ? byRules(raw, settings) : raw.by === "sent" ? bySent(raw) : byModel(raw),
+            ],
         },
     });
 }

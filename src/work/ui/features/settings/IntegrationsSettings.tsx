@@ -12,6 +12,9 @@ import {
     namesToChoose,
     namesWith,
     projectsToOffer,
+    switchChange,
+    switchesOf,
+    switchWords,
     withScope,
 } from "@app/work/ui/features/settings/outside-model";
 import { Choice, CONTROL_CLASS, Setting } from "@app/work/ui/features/settings/parts";
@@ -107,6 +110,7 @@ interface Change {
     scopes?: Record<string, string>;
     approvals?: Record<string, IntegrationRow["actions"][number]["level"]>;
     ai?: AiChange;
+    settings?: Record<string, boolean>;
 }
 
 /** "off" holds for the owner's own comments too, so the words name who sends. */
@@ -141,7 +145,13 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
     const shown = namesWith(names, filter);
 
     return (
-        <Setting name="integrations" label={row.label} detail={integrationWords(row)} keywords={row.id} wide>
+        <Setting
+            name="integrations"
+            label={row.label}
+            detail={integrationWords(row)}
+            keywords={[row.id, ...switchWords(row.id)].join(" ")}
+            wide
+        >
             <div className="flex flex-col gap-2" data-integration={row.id}>
                 <div className="flex flex-wrap items-center gap-3">
                     <Switch
@@ -241,6 +251,24 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
                         onChange={(ai) => change.mutate({ ai })}
                     />
                 )}
+                {switchesOf(row).map(({ key, label, detail, checked, off }) => (
+                    <div key={key} className="flex items-start gap-3 text-[0.8125rem]" data-integration-switch={key}>
+                        <div className="min-w-0 flex-1">
+                            <p className="leading-5">{label}</p>
+                            <p id={`${row.id}-${key}-words`} className="text-[0.75rem] leading-4 text-muted-foreground">
+                                {detail}
+                                {off !== null && <span className="work-tone-warn"> {off}</span>}
+                            </p>
+                        </div>
+                        <Switch
+                            aria-label={label}
+                            aria-describedby={`${row.id}-${key}-words`}
+                            checked={checked}
+                            disabled={off !== null || change.isPending}
+                            onCheckedChange={(on) => change.mutate(switchChange(key, on))}
+                        />
+                    </div>
+                ))}
                 {row.project !== null &&
                     row.actions.map(({ id, level }) => (
                         <div key={id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem]">

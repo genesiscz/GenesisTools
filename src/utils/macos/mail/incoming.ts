@@ -67,6 +67,8 @@ export interface IncomingAsk {
     outcomes: ReadonlyMap<string, FindOutcome>;
     /** Read mails that Mail stored after this row. null: from the first one. */
     after: number | null;
+    /** Not past this row, when another read of the same page ends there. */
+    until?: number;
     /** Not older than this. */
     since: Date;
     limit: number;
@@ -192,7 +194,7 @@ export function readIncomingMails(db: Database, ask: IncomingAsk): IncomingPage 
          JOIN mailboxes mb ON mb.ROWID = m.mailbox
          LEFT JOIN subjects s ON s.ROWID = m.subject
          LEFT JOIN message_global_data g ON g.ROWID = m.global_message_id
-         WHERE m.ROWID > ? AND m.date_received >= ? AND m.deleted = 0 AND ${real.sql}
+         WHERE m.ROWID > ? AND m.ROWID <= ? AND m.date_received >= ? AND m.deleted = 0 AND ${real.sql}
            AND LOWER(a.address) NOT IN (${marks(own)})
          ORDER BY m.ROWID LIMIT ${ROWS}`
     );
@@ -239,7 +241,7 @@ export function readIncomingMails(db: Database, ask: IncomingAsk): IncomingPage 
     };
 
     for (let after = ask.after ?? 0; ; ) {
-        const batch = rows.all(after, since, ...real.params, ...own);
+        const batch = rows.all(after, ask.until ?? Number.MAX_SAFE_INTEGER, since, ...real.params, ...own);
 
         for (const row of batch) {
             const { account, name: box } = mailboxOf(row.url);

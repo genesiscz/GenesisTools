@@ -206,6 +206,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0176 | [A model reads only the chats that the owner named, and what it did not read waits](0176-a-model-reads-only-the-chats-that-the-owner-named.md) | Accepted | 2026-12-31 | Teams as a source of the work store |
 | 0178 | [Each integration names who reads for it, and a reader that costs money only when the choice says so](0178-each-integration-names-who-reads-and-money-only-by-name.md) | Accepted | 2026-12-31 | One setting for a model in every integration, and Mail for hundreds of mails a day |
 | 0179 | [Personal chats are read as Teams is, with no word of a message in an item](0179-personal-chats-are-read-as-teams-is-with-no-word-in-an-item.md) | Accepted | 2027-01-01 | `tools work`, iMessage and personal Telegram |
+| 0181 | [A judged find can wait for somebody, and a setting can keep the day when it was turned on](0181-a-judged-find-can-wait-and-a-setting-can-keep-its-day.md) | Accepted | 2027-01-01 | Mail that the owner sent |
 
 ## Live computer use
 

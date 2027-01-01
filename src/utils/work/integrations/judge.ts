@@ -32,6 +32,8 @@ export const judgeReplySchema = z.object({
             due: z.string().nullable(),
             urgent: z.boolean(),
             reply: z.boolean(),
+            /** Not optional: a strict provider takes a schema only when each field is required. */
+            waits: z.boolean(),
         })
     ),
 });
@@ -45,6 +47,8 @@ export interface JudgeVerdict {
     urgent: boolean;
     /** An answer to the writer is all it needs. */
     reply: boolean;
+    /** The owner wrote the row, and somebody else has to do the thing. */
+    waits: boolean;
 }
 
 /**
@@ -122,7 +126,8 @@ A row with "sure" is his task for certain: mine is true, title is null, and you 
 title: the task in at most 12 words, in the language of the row, with the verb first. It names the thing. null when mine is false.
 due: YYYY-MM-DD when the row names a day, counted from "at" of that row. Else null.
 urgent: true when it harms the owner to wait until tomorrow, by the facts in the row. Loud words alone do not make it urgent.
-reply: true when an answer to the writer is all that the task needs.${ownerNotes(notes)}`;
+reply: true when an answer to the writer is all that the task needs.
+waits: true only for a row that the owner wrote, when another person has to do the thing and he waits for it. Then mine is true too.${ownerNotes(notes)}`;
 }
 
 export function judgeRows(lines: readonly JudgeLine[]) {

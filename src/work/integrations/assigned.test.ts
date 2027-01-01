@@ -559,8 +559,10 @@ describe("mail", () => {
                     return { mails: page, end: page.at(-1)?.rowid ?? null, more: rest.length > limit };
                 },
                 incoming: () => ({ mails: [], skipped: {}, end: null, more: false }),
+                sent: () => expect.unreachable(),
                 texts: async () => new Map(),
                 answer: () => ({ state: "waiting" }),
+                reply: () => expect.unreachable(),
                 close: () => state.closed++,
             }),
             (rowid) => `https://links.example.com/mail/show/${rowid}`
@@ -675,7 +677,9 @@ describe("mail", () => {
                             rows.map((row) => [row, `Can you send it?\n> older words\nhttps://t.example/${row}`])
                         );
                     },
+                    sent: () => expect.unreachable(),
                     answer: () => ({ state: "waiting" }),
+                    reply: () => expect.unreachable(),
                     close: () => {},
                 }),
                 () => null,
@@ -687,7 +691,7 @@ describe("mail", () => {
             (verdict: Partial<JudgeVerdict>): PageInput["judge"] =>
             async (lines) => {
                 shown = [...lines];
-                const no = { mine: false, title: null, due: null, urgent: false, reply: false };
+                const no = { mine: false, title: null, due: null, urgent: false, reply: false, waits: false };
                 return { ok: true, verdicts: lines.map(() => ({ ...no, ...verdict })) };
             };
         const yes = says({ mine: true, title: "Send the offer to Ann", due: "2027-01-04", reply: true });
