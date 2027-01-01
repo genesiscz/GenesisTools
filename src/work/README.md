@@ -615,7 +615,7 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   model decides, and it reads **only the chats that you name**, also what other people wrote in them. Of the other
   chats you get the names only (`tools work intake-run --integration teams --dry-run`, or "Look what is there" in the web
   settings); a second chat with the same name gets a different end. In groups it reads only the lines that mention you with
-  `{"lines":"to-me"}`. It reads the copy that `tools ms-teams sync` makes,
+  `{"lines":"to-me"}`, also when an edit adds the mention later. It reads the copy that `tools ms-teams sync` makes,
   brings it up to date once an hour, and needs that first sync by hand. Nothing is sent to Teams, and your reply in the
   chat does not end the item.
 - **An answer goes out only after a yes.** `tools work reply <ref> "<text>"` sends a comment to the page that an item came

@@ -23,6 +23,8 @@ interface Said {
     from: string;
     text: string;
     time: number;
+    /** A higher one is a later edit. */
+    version?: number;
     mentions?: string[];
     type?: string;
     deleted?: boolean;
@@ -52,25 +54,27 @@ function store(chats: ReturnType<typeof chat>[], said: Said[]): void {
             replychains: [...chains].map(([conversationId, lines]) => ({
                 conversationId,
                 messageMap: Object.fromEntries(
-                    lines.map(({ id, from, text, time, mentions = [], type = "Text", deleted = false }) => [
-                        id,
-                        {
+                    lines.map(
+                        ({ id, from, text, time, version = time, mentions = [], type = "Text", deleted = false }) => [
                             id,
-                            conversationId,
-                            originalArrivalTime: time,
-                            creator: from,
-                            fromUserId: from,
-                            imDisplayName: NAMES[from],
-                            isSentByCurrentUser: from === ME,
-                            messageType: type,
-                            content: text,
-                            version: time,
-                            properties: {
-                                mentions: mentions.map((mri) => ({ mri, displayName: NAMES[mri] })),
-                                ...(deleted ? { deletetime: time + 1 } : {}),
+                            {
+                                id,
+                                conversationId,
+                                originalArrivalTime: time,
+                                creator: from,
+                                fromUserId: from,
+                                imDisplayName: NAMES[from],
+                                isSentByCurrentUser: from === ME,
+                                messageType: type,
+                                content: text,
+                                version,
+                                properties: {
+                                    mentions: mentions.map((mri) => ({ mri, displayName: NAMES[mri] })),
+                                    ...(deleted ? { deletetime: time + 1 } : {}),
+                                },
                             },
-                        },
-                    ])
+                        ]
+                    )
                 ),
             })),
             calls: [],
@@ -314,6 +318,67 @@ describe("a named chat", () => {
         const before = asked.at(-1)?.[0]?.before;
         expect(before).toContain("approve it, please");
         expect(before).not.toMatch(/deploy at two|lunch is here/);
+    });
+
+    describe("with to-me, an edit that adds a mention of him", () => {
+        const setup = config(["Shop release"], { lines: "to-me" });
+        const edit = (id: string, minute: number, text: string, mentions: string[] = [ME]) => ({
+            id,
+            chat: RELEASE,
+            from: "8:orgid:eva",
+            text,
+            time: day(18, 2),
+            version: day(18, minute),
+            mentions,
+        });
+
+        test("gives the line to the model once, and an edit without a mention gives nothing", async () => {
+            const first = await page(setup);
+            expect(asked).toHaveLength(1);
+            store([], [edit("4", 30, "deploy at three", [])]);
+            const second = await page(setup, first.cursor);
+            expect(asked).toHaveLength(1);
+            store([], [edit("4", 40, "deploy at four, please")]);
+            const third = await page(setup, second.cursor);
+            expect(third.entries.map(({ title }) => title)).toEqual(["deploy at four, please"]);
+            await page(setup, third.cursor);
+            expect(asked).toHaveLength(2);
+        });
+
+        test("small pages lose no edit and no new line, and read none twice", async () => {
+            store(
+                [],
+                [10, 11, 12].map((n) => ({ ...edit(`e${n}`, n, `talk ${n}`, []), time: day(18, n) }))
+            );
+            let cursor: unknown = (await page(setup)).cursor;
+            asked = [];
+            store([], [edit("e10", 41, "one, please"), edit("e11", 42, "no", []), edit("e12", 43, "two, please")]);
+            store([], [{ ...edit("new", 44, "three, please"), time: day(18, 44) }]);
+
+            for (let more = true; more; ) {
+                const got = await page(setup, cursor, 1);
+                cursor = got.cursor;
+                more = got.more;
+            }
+
+            const texts = asked.flat().map(({ text }) => text.split(": ")[1]);
+            expect(texts).toEqual(["one, please", "two, please", "three, please"]);
+        });
+    });
+
+    test("a copy that was made anew is read from the start, also when it has as many rows as before", async () => {
+        const setup = config(["Petra Malá"]);
+        const first = await page(setup);
+        cache.close();
+        path = join(makeTempDir("teams-source"), "cache.db");
+        cache = new TeamsCache(path);
+        const said = (n: number) => ({ id: `n${n}`, chat: PETRA, from: "8:orgid:petra", time: day(18, n) });
+        store(
+            [chat(PETRA, "Chat", "Petra Malá", 2, day(18, 9))],
+            Array.from({ length: 9 }, (_, n) => ({ ...said(n), text: n === 0 ? "pay it, please" : "thanks" }))
+        );
+        const second = await page(setup, first.cursor);
+        expect(second.entries.map(({ title }) => title)).toEqual(["pay it, please"]);
     });
 
     test("goes on by the order of arrival, so a message with an old time is still read", async () => {
