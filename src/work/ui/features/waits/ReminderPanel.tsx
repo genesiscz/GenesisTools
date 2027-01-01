@@ -122,7 +122,7 @@ export function ReminderPanel({ person, refs }: { person: PersonWaits; refs?: st
                 </Button>
             </div>
             {model.error !== null && (
-                <p role="alert" className="text-[0.75rem] text-[var(--work-danger,#c33)]">
+                <p role="alert" className="text-[0.75rem] text-[var(--work-tone-danger)]">
                     {model.error.message}
                 </p>
             )}

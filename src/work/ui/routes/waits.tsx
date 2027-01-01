@@ -14,5 +14,9 @@ export const Route = createFileRoute("/waits")({
 
 function Page() {
     const { who, ref } = Route.useSearch();
-    return <WaitsPage who={who} itemRef={ref} />;
+    return (
+        <div className="work-scroll">
+            <WaitsPage who={who} itemRef={ref} />
+        </div>
+    );
 }

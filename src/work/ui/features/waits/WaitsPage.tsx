@@ -67,13 +67,6 @@ export function WaitsPage({ who, itemRef }: { who?: string; itemRef?: string }) 
                             ? "A person shows here when one wait is old enough and you did not remind them lately. Set who an item waits for in its panel."
                             : "Set who an item waits for in its panel."
                     }
-                    action={
-                        who === undefined && !all ? (
-                            <Button size="sm" variant="ghost" onClick={() => setAll(true)}>
-                                Show all waits
-                            </Button>
-                        ) : undefined
-                    }
                 />
             ) : (
                 waits.data.map((person) => (
@@ -136,15 +129,18 @@ function PersonRow({
                             <ExternalLink className="size-3.5" aria-hidden="true" />
                         </a>
                     )}
-                    <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={mark.pending}
-                        title="Note that you sent a reminder. Nothing is sent. Cmd Z takes it back."
-                        onClick={() => void mark.run(person.who, refs)}
-                    >
-                        Mark as reminded
-                    </Button>
+                    {/* The open reminder has its own button below the text. */}
+                    {!open && (
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={mark.pending}
+                            title="Note that you sent a reminder. Nothing is sent. Cmd Z takes it back."
+                            onClick={() => void mark.run(person.who, refs)}
+                        >
+                            Mark as reminded
+                        </Button>
+                    )}
                 </span>
             </div>
             <ul className="mt-1.5 flex flex-col">
@@ -167,7 +163,7 @@ function PersonRow({
                 ))}
             </ul>
             {mark.error !== null && (
-                <p role="alert" className="mt-1 text-[0.75rem] text-[var(--work-danger,#c33)]">
+                <p role="alert" className="mt-1 text-[0.75rem] text-[var(--work-tone-danger)]">
                     Not marked: {mark.error}
                 </p>
             )}
