@@ -2496,7 +2496,7 @@ export const workHandlers: WorkHandlers = {
     outbox: (p, session) => outbox(p, intakeAsk(session)),
     outboxRun: (_p, session) => outboxRun(intakeAsk(session)),
     agents: (p, session) => agents(p, intakeAsk(session)),
-    startAgent: (p, session) => startAgent(p, intakeAsk(session)),
+    startAgent: (p, session) => onceByRequest(session, () => startAgent(p, intakeAsk(session))),
     intakeRun: (p, session) => onceByRequest(session, () => intakeRun(p, intakeAsk(session))),
     intakeInstall: (_p, session) => onceByRequest(session, () => intakeInstall(intakeAsk(session))),
     intakeUninstall: (_p, session) => onceByRequest(session, () => intakeUninstall(intakeAsk(session))),
