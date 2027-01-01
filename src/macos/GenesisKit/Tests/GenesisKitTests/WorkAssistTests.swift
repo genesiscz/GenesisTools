@@ -10,6 +10,8 @@ private final class AssistSource: WorkSource {
     var undone: [(ref: String, rev: Int?, project: String?)] = []
     var undoFails = false
     var marks: [String?] = []
+    var markedFrom: String?
+    var draftsRead: [(tone: WorkReminderTone, language: WorkReminderLanguage?)] = []
     var choices: WorkAgentChoices?
     var agentReads = 0
 
@@ -43,7 +45,12 @@ private final class AssistSource: WorkSource {
     }
     func reminded(who: String, refs: [String], at: String?, project: String?) async throws -> [WorkReminderMark] {
         marks.append(at)
-        return []
+        return refs.map { WorkReminderMark(ref: $0, from: markedFrom) }
+    }
+    func reminderDraft(who: String, refs: [String], tone: WorkReminderTone, language: WorkReminderLanguage?,
+                       project: String?) async throws -> WorkReminderText {
+        draftsRead.append((tone, language))
+        return WorkReminderText(who: who, language: "en", text: "Hello, how far is the crate?")
     }
 }
 
@@ -90,6 +97,39 @@ final class WorkAssistTests: XCTestCase {
         }.joined(separator: "\n")
         XCTAssertTrue(drawn.contains("/code/pier"), drawn)
         XCTAssertTrue(drawn.contains("Start"), drawn)
+    }
+
+    func testTheReminderShowsTheFixedTextToChangeAndToCopy() async throws {
+        let source = AssistSource()
+        let section = WorkReminderSection(
+            model: WorkScreenModel(source: source), drafts: WorkItemInspectorDrafts(),
+            item: detail(state: "open", eventEnded: nil).item,
+            wait: WorkWait(who: "Ada", what: "answer", since: "2026-12-30T10:00:00Z"), startsOpen: true
+        ) { _, _ in AnyView(EmptyView()) }
+        let drawn = try WidgetInboxRender.draw(section, size: CGSize(width: 380, height: 340), name: "p18-reminder",
+                                               waitForDetail: true) { _, _ in
+            WidgetInboxRender.waitFor("the fixed text") { !source.draftsRead.isEmpty }
+        }.joined(separator: "\n")
+        for words in ["how far is the crate", "Friendly", "Mark as reminded"] {
+            XCTAssertTrue(drawn.contains(words), "\(words) is not in the panel:\n\(drawn)")
+        }
+        XCTAssertNil(source.draftsRead.first?.language, "the titles pick the language until a person does")
+        XCTAssertTrue(source.marks.isEmpty)
+    }
+
+    func testUndoOfAReminderPutsTheTimeBeforeBack() async throws {
+        for (before, back) in [(nil, "none"), ("2026-12-30T10:00:00Z", "2026-12-30T10:00:00Z")] as [(String?, String)] {
+            let source = AssistSource()
+            source.markedFrom = before
+            let screen = WorkScreenModel(source: source)
+            await screen.markReminded(who: "Ada", ref: "w_one", project: "Pier")
+            XCTAssertEqual(source.marks, [nil], "with no time the store takes the moment of the click")
+            let notice = try XCTUnwrap(screen.noticeStack.notices.last { $0.actions.contains { $0.label == "Undo" } })
+            XCTAssertTrue(notice.text.contains("Ada"), notice.text)
+            notice.actions.first { $0.label == "Undo" }?.perform(notice.id)
+            for _ in 0..<50 where source.marks.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(source.marks, [nil, back])
+        }
     }
 
     func testTheEndedListShowsWhereAnItemCameFrom() async throws {

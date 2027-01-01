@@ -8,14 +8,18 @@ struct WorkReminderSection: View {
     @ObservedObject var drafts: WorkItemInspectorDrafts
     let item: WorkItemDetail.Item
     let wait: WorkWait
+    /// A picture test draws the open panel without a click.
+    var startsOpen = false
     let externalLink: (String, URL) -> AnyView
 
     @State private var open = false
+    @State private var closed = false
 
     var body: some View {
-        if open {
+        if open || (startsOpen && !closed) {
             WorkReminderPanel(model: model, drafts: drafts, item: item, who: wait.who, externalLink: externalLink) {
                 open = false
+                closed = true
             }
         } else {
             HStack(spacing: 8) {
