@@ -67,13 +67,6 @@ export function WaitsPage({ who, itemRef }: { who?: string; itemRef?: string }) 
                             ? "A person shows here when one wait is old enough and you did not remind them lately. Set who an item waits for in its panel."
                             : "Set who an item waits for in its panel."
                     }
-                    action={
-                        who === undefined && !all ? (
-                            <Button size="sm" variant="ghost" onClick={() => setAll(true)}>
-                                Show all waits
-                            </Button>
-                        ) : undefined
-                    }
                 />
             ) : (
                 waits.data.map((person) => (

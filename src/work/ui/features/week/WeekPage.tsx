@@ -100,13 +100,21 @@ export function WeekPage({ search, onSearch }: { search: WeekSearch; onSearch: (
     }
 
     return (
-        <WithDetail item={search.item} onClose={() => setItem(undefined)} onOpenItem={open}>
-            <div className="work-scroll flex min-w-0 flex-col gap-3 px-[var(--work-pad-x)] py-3">
-                {read.isError && <ReadError what="The week" read={read} className="px-0" />}
-                {/* A new week starts with no moves. */}
-                <WeekBoard key={read.data.monday} week={read.data} search={search} onSearch={onSearch} onOpen={open} />
-            </div>
-        </WithDetail>
+        <div className="work-page">
+            <WithDetail item={search.item} onClose={() => setItem(undefined)} onOpenItem={open}>
+                <div className="work-scroll flex min-w-0 flex-col gap-3 px-[var(--work-pad-x)] py-3">
+                    {read.isError && <ReadError what="The week" read={read} className="px-0" />}
+                    {/* A new week starts with no moves. */}
+                    <WeekBoard
+                        key={read.data.monday}
+                        week={read.data}
+                        search={search}
+                        onSearch={onSearch}
+                        onOpen={open}
+                    />
+                </div>
+            </WithDetail>
+        </div>
     );
 }
 
@@ -319,6 +327,7 @@ function DayColumn({
             .map((part) => ({ ref: proposal.ref, title: proposal.title, hours: part.hours }))
     );
     const room = roomOf(day, rows);
+    const blocked = week.calendar.state === "blocked";
     const meetings = day.meetings.count === 1 ? "1 meeting" : `${day.meetings.count} meetings`;
 
     return (
@@ -354,10 +363,11 @@ function DayColumn({
                     {dayTitle(day.day)}
                 </h2>
                 <p className="text-xs text-muted-foreground tabular-nums">
-                    {day.past ? "over" : `${day.free} h free`}
+                    {/* With a calendar that cannot be read, nobody knows how many hours are free. */}
+                    {day.past ? "over" : blocked ? "free hours not known" : `${day.free} h free`}
                     {week.calendar.state === "read" && ` · ${meetings}, ${day.meetings.hours} h`}
                 </p>
-                {!day.past && (
+                {!day.past && !blocked && (
                     <p
                         className={cn(
                             "text-xs tabular-nums",
