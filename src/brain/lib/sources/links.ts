@@ -7,7 +7,8 @@ export const noteLink = (path: string, line: number) =>
         action: "open",
         data: { path, ...(line > 1 ? { range: String(line) } : {}) },
         render: ({ link }) => link,
-        fallback: () => null,
+        // A note has no command that shows it, so without the app the editor's link is the only way to it.
+        fallback: () => `cursor://file${encodeURI(path)}${line > 1 ? `:${line}` : ""}`,
     }).result;
 
 export const meetingLink = (meeting: string, at: string) =>

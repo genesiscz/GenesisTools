@@ -4,6 +4,7 @@
  */
 import { homedir } from "node:os";
 import { mainCheckoutOf } from "@genesiscz/utils/git/repo-root";
+import { logger } from "@genesiscz/utils/logger";
 import { sandboxInstalled } from "@genesiscz/utils/storage/real-home-guard";
 import type { AgentPort } from "@genesiscz/utils/work/agents/doors";
 
@@ -38,7 +39,13 @@ export function agentPort(): AgentPort {
         },
         async ownerNotes() {
             const { hasNotes } = await import("@app/brain/lib/service");
-            return hasNotes();
+
+            try {
+                return hasNotes();
+            } catch (error) {
+                logger.warn({ error }, "the notes of the owner do not read; the brief of the agent does not name them");
+                return false;
+            }
         },
     };
 }

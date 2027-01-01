@@ -102,6 +102,15 @@ export function AskPage({ question, onAsk }: { question: string | undefined; onA
                         )
                     ) : (
                         <>
+                            {/* A failed refresh keeps the passages of the last good read, so it says that they are old. */}
+                            {found.error !== null && (
+                                <InlineError
+                                    error={found.error}
+                                    verb="read"
+                                    typed={false}
+                                    onRetry={() => void found.refetch()}
+                                />
+                            )}
                             <Written
                                 ready={found.data.passages.length > 0}
                                 result={written.data}

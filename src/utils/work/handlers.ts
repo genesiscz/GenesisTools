@@ -753,6 +753,8 @@ function listQueryOf(p: WorkParams<"count">, session: WorkSession): ListQuery {
         deep: p.deep,
         top: p.top,
         q: p.q,
+        updatedSince: p.since,
+        updatedUntil: p.until,
         localNow: localMinute(new Date(nowOf(session))),
     });
 }

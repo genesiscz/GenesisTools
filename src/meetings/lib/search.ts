@@ -63,8 +63,15 @@ function playbackOf(record: MeetingRecord, { fromSec, toSec }: { fromSec: number
 export async function searchMeetings(
     store: MeetingStore,
     request: MeetingSearchParams,
-    /** The source a record is read through instead of its local one; the service's tests give a fake. */
-    linked?: (record: MeetingRecord) => LinkedSource | undefined
+    {
+        linked,
+        wordsIn,
+    }: {
+        /** The source a record is read through instead of its local one; the service's tests give a fake. */
+        linked?: (record: MeetingRecord) => LinkedSource | undefined;
+        /** How many of the words a line holds, for a caller with its own rule. The default is a part of the line. */
+        wordsIn?: (line: string) => number;
+    } = {}
 ): Promise<MeetingSearchResult> {
     const params = meetingSearchParamsSchema.parse(request);
     const words = params.words.map(foldText).filter(Boolean);
@@ -90,8 +97,8 @@ export async function searchMeetings(
     const merges = new PeopleBook({ storage: store.storage }).read().merges;
     const limit = params.limit ?? SEARCH_LIMIT;
     const any = params.match === "any";
-    /** With `any`: how many of the words the line of each hit holds. */
-    const held = new Map<MeetingSearchResult["hits"][number], number>();
+    /** With `any`: the hits by how many of the words their line holds, `limit` of each at most, the newest first. */
+    const ranked: MeetingSearchResult["hits"][] = [];
     const result: MeetingSearchResult = {
         hits: [],
         total: 0,
@@ -165,8 +172,7 @@ export async function searchMeetings(
         const lines = new TranscriptLines(entries);
         entries.forEach((entry, index) => {
             const text = foldText(entry.text);
-
-            const count = words.filter((word) => text.includes(word)).length;
+            const count = wordsIn ? wordsIn(entry.text) : words.filter((word) => text.includes(word)).length;
 
             if (count < (any ? 1 : words.length) || (person && !foldText(entry.speaker).includes(person))) {
                 return;
@@ -174,7 +180,14 @@ export async function searchMeetings(
 
             result.total++;
 
-            if (!any && result.hits.length >= limit) {
+            let into = result.hits;
+
+            if (any) {
+                into = ranked[count] ?? [];
+                ranked[count] = into;
+            }
+
+            if (into.length >= limit) {
                 return;
             }
 
@@ -188,14 +201,12 @@ export async function searchMeetings(
                 text: entry.text,
                 ...(span ? playbackOf(record, span) : {}),
             };
-            held.set(hit, count);
-            result.hits.push(hit);
+            into.push(hit);
         });
     }
 
     if (any) {
-        // The sort keeps the order of equal hits: the newest meeting first.
-        result.hits = result.hits.sort((a, b) => (held.get(b) ?? 0) - (held.get(a) ?? 0)).slice(0, limit);
+        result.hits = ranked.reverse().flat().slice(0, limit);
     }
 
     log.debug(

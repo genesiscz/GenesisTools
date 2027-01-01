@@ -237,6 +237,10 @@ export interface ListFilter {
     createdAfter?: string;
     /** Created before this time or day (ISO). */
     createdBefore?: string;
+    /** Last changed at or after this time (ISO). */
+    updatedSince?: string;
+    /** Last changed at or before this time (ISO). */
+    updatedUntil?: string;
     /** Any of these creators. */
     creators?: CreatorMatch[];
     /** Any of these waits. */
@@ -454,6 +458,16 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
     if (filter.createdBefore !== undefined) {
         clauses.push("created_ts < ?");
         params.push(filter.createdBefore);
+    }
+
+    if (filter.updatedSince !== undefined) {
+        clauses.push("updated_ts >= ?");
+        params.push(filter.updatedSince);
+    }
+
+    if (filter.updatedUntil !== undefined) {
+        clauses.push("updated_ts <= ?");
+        params.push(filter.updatedUntil);
     }
 
     if (filter.creators !== undefined && filter.creators.length > 0) {

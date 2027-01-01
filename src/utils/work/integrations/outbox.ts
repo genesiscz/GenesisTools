@@ -4,6 +4,7 @@
  */
 import type { Database } from "bun:sqlite";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import type { ItemId } from "../model/item";
 import { OUTBOX_REQUEST } from "./outbox-request";
 import type { IntegrationConfig, OutboxRow, OutboxState } from "./shapes";
@@ -226,7 +227,7 @@ async function settle(deps: OutboxDeps, id: string, byOwner: boolean): Promise<O
 
     if (deps.now().getTime() - new Date(row.ts).getTime() > ASK_DAYS * 86_400_000) {
         move(deps, id, "asked", "lapsed", `no answer in ${ASK_DAYS} days`);
-        await deps.person?.takeBack(request.id);
+        await withdraw(deps, request.id);
         return shown(now());
     }
 
@@ -254,14 +255,15 @@ async function settle(deps: OutboxDeps, id: string, byOwner: boolean): Promise<O
         return shown(now());
     }
 
-    if (free) {
-        // An agent asked for this same text before, and nothing is left to ask.
-        await deps.person?.takeBack(request.id);
-    }
-
     // From here on nobody may send it again: a crash or a lost answer leaves it in "sending", for a person to look at.
     if (!move(deps, id, "asked", "sending", null)) {
         return shown(now());
+    }
+
+    if (free) {
+        // An agent asked for this same text before, and nothing is left to ask. Only after the row left "asked": a pass
+        // that reads a withdrawn question on an "asked" row lapses the row, and then nothing would be sent.
+        await withdraw(deps, request.id);
     }
 
     try {
@@ -273,6 +275,15 @@ async function settle(deps: OutboxDeps, id: string, byOwner: boolean): Promise<O
     }
 
     return shown(now());
+}
+
+/** The question of a row whose state already says what happened: a withdraw that fails changes nothing of that. */
+async function withdraw(deps: OutboxDeps, request: string): Promise<void> {
+    try {
+        await deps.person?.takeBack(request);
+    } catch (error) {
+        logger.warn({ error, request }, "the question of an outbox row stays open; it allows nothing any more");
+    }
 }
 
 /** The newest first. */

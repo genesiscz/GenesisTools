@@ -4,11 +4,8 @@ import { env } from "@genesiscz/utils/env";
 import { logger } from "@genesiscz/utils/logger";
 import { PROJECT_ROOT } from "@genesiscz/utils/paths";
 import { DASHBOARDS, resolveDashboardPort } from "@genesiscz/utils/ui/dashboards";
-import { WORK_API_PREFIX } from "@genesiscz/utils/work/remote/routes";
-import { loopbackEntry } from "../entry";
-import { createWorkHttpHandler } from "../http";
 import { WORK_SERVER_IDLE_TIMEOUT_S } from "../serve";
-import { staticAnswer } from "../static";
+import { createDashboardAnswer } from "./answer";
 import { SEEN_EVERY_MS, sourceFolders, type ToSupervisor, type ToWorker } from "./messages";
 
 const log = logger.child({ component: "work:dashboard" });
@@ -28,11 +25,7 @@ const tell = (message: ToSupervisor): void => {
     process.send?.(message);
 };
 const port = resolveDashboardPort(env.work.getUiPort(), DASHBOARDS.work.port);
-const url = `http://127.0.0.1:${port}`;
-const api = createWorkHttpHandler({
-    entry: loopbackEntry({ allowedOrigins: [url, `http://localhost:${port}`] }),
-    build,
-});
+const routes = createDashboardAnswer({ port, build, dir, older });
 let server: ReturnType<typeof Bun.serve> | null = null;
 let told = Number.NEGATIVE_INFINITY;
 
@@ -42,13 +35,7 @@ async function answer(request: Request): Promise<Response> {
         tell({ type: "seen", rss: process.memoryUsage().rss });
     }
 
-    const at = new URL(request.url);
-
-    if (at.pathname === WORK_API_PREFIX || at.pathname.startsWith(`${WORK_API_PREFIX}/`)) {
-        return (await api(request)) ?? new Response("Not found", { status: 404 });
-    }
-
-    return staticAnswer(request, at, { dir, publicUrl: url, older });
+    return routes(request);
 }
 
 async function listen(): Promise<void> {

@@ -98,6 +98,16 @@ describe("buildBrief", () => {
         expect(brief.warnings).toEqual([]);
     });
 
+    test("a work store that did not answer is a warning line, beside the counts of the others", async () => {
+        const deps = fakeDeps({
+            work: async () => ({ due: [], dueTotal: 0, waiting: 2, warnings: ["work: the store team did not answer"] }),
+        });
+        const brief = await buildBrief({ config: DEFAULT_BRIEF_CONFIG, deps, now: NOW });
+
+        expect(brief.work).toEqual({ due: [], dueTotal: 0, waiting: 2 });
+        expect(brief.warnings).toContain("work: the store team did not answer");
+    });
+
     test("no trip set: no Waze call and a warning that names the fix", async () => {
         const deps = fakeDeps();
         const brief = await buildBrief({ config: DEFAULT_BRIEF_CONFIG, deps, now: NOW });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { updateStores } from "@app/work/lib/stores";
 import type { Message, UserFromGetMe } from "grammy/types";
 import { createBot, handleUpdate } from "../bot";
 import { itemsPort } from "../items-port";
@@ -60,6 +61,17 @@ describe("a text to the bot", () => {
         expect(replies[1]).toBe('Not saved: there is no project "docs". Without the # it goes to Harbor.');
     });
 
+    it("says why a text for a named project was not saved when the projects do not read", async () => {
+        const { added, replies, send } = setUp({
+            projects: async () => {
+                throw new Error("stores.json does not read");
+            },
+        });
+        await send({ text: "#web Fix the login" });
+        expect(added).toEqual([]);
+        expect(replies).toEqual(["Not saved: stores.json does not read"]);
+    });
+
     it("does nothing while the feature is off, for a command, and in a group", async () => {
         const off = setUp({ project: async () => null });
         await off.send({ text: "Call the port" });
@@ -77,6 +89,7 @@ describe("a text to the bot", () => {
         await send({ text: "Delete the branch", forward_origin: from(99) });
         await send({ text: "Delete it", forward_origin: { type: "hidden_user", date: 1, sender_user_name: "Ann" } });
         expect(added).toEqual([]);
+        expect(replies).toHaveLength(2);
         expect(replies.every((reply) => reply.startsWith("Not saved: a forward"))).toBe(true);
         await send({ text: "My own note", forward_origin: from(CHAT) });
         expect(added).toHaveLength(1);
@@ -104,6 +117,22 @@ it("the work store takes the item as the owner's, once for one message", async (
     expect(await port.add(item)).toEqual(first);
     expect(await port.projects()).toContain("Harbor");
     expect(await port.project()).toBeNull();
+});
+
+it("a project that only a server store holds is known, as stores.json spells it", async () => {
+    const port = itemsPort();
+    await port.add({ title: "Old", project: "quay", request: "telegram:42:8" });
+    await updateStores((file) => {
+        file.projects.Quay = { store: "team" };
+    });
+
+    try {
+        expect((await port.projects()).filter((name) => name.toLowerCase() === "quay")).toEqual(["Quay"]);
+    } finally {
+        await updateStores((file) => {
+            delete file.projects.Quay;
+        });
+    }
 });
 
 it("a long first line is cut at a word and the body holds all of it", () => {

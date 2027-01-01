@@ -1,5 +1,6 @@
 import { searchMeetings } from "@app/meetings/lib/search";
 import { MeetingStore } from "@genesiscz/utils/meetings/record";
+import { heldTerms } from "@genesiscz/utils/text/question-terms";
 import type { BrainSource } from "../types";
 import { meetingLink } from "./links";
 
@@ -11,13 +12,18 @@ export const meetingsSource: BrainSource = {
     models: false,
     days: null,
     async find({ terms, since, until }) {
-        const result = await searchMeetings(new MeetingStore(), {
-            words: terms.map(({ stem }) => stem),
-            match: "any",
-            limit: LINES,
-            ...(since ? { since: since.toISOString() } : {}),
-            ...(until ? { until: until.toISOString() } : {}),
-        });
+        const result = await searchMeetings(
+            new MeetingStore(),
+            {
+                words: terms.map(({ find }) => find),
+                match: "any",
+                limit: LINES,
+                ...(since ? { since: since.toISOString() } : {}),
+                ...(until ? { until: until.toISOString() } : {}),
+            },
+            // The word rule before the cap of lines: "cen" inside "Scéna" takes no place of "cena".
+            { wordsIn: (line) => heldTerms(line, terms).length }
+        );
         return {
             passages: result.hits.map((hit) => ({
                 title: hit.title,

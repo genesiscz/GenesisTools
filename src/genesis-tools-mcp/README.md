@@ -322,7 +322,7 @@ See [`../mcp-manager/README.md`](../mcp-manager/README.md) for the gateway.
 `GENESIS_TOOLS_MCP_CAPABILITIES` is a comma-delimited list of capability names.
 
 - Names are trimmed and lowercased.
-- Unset or empty enables every capability except the opt-in `alza` and `waze`.
+- Unset or empty enables every capability except the opt-in `alza`, `brain` and `waze`.
 - An unknown name enables nothing. The retired `boards` capability enables nothing.
 - A list replaces the default set. There is no "everything plus `alza`" value: name each capability you want. The
   default set is `question_answer`, `question_ask`, `handoff`, `annotate`, `replace`, `jev`, `control`, `fetch`,

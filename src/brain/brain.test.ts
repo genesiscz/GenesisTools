@@ -1,19 +1,30 @@
-import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { agentPort } from "@app/work/agents/port";
+import { callWorkDoor } from "@app/work/doors";
+import { createDashboardAnswer } from "@app/work/lib/server/dashboard/answer";
+import * as agentSessions from "@genesiscz/utils/agent-sessions";
+import { HISTORY_METADATA_LIMITS } from "@genesiscz/utils/agent-sessions/metadata";
+import type { AgentSearchFilters } from "@genesiscz/utils/agent-sessions/types";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { genesisToolsDir } from "@genesiscz/utils/storage/root";
+import { questionTerms } from "@genesiscz/utils/text/question-terms";
 import { type AnswerModel, type ModelAnswer, promptOf } from "./lib/answer";
 import type { BrainSources } from "./lib/ask";
 import { createBrainHttpHandler } from "./lib/http";
-import { STARTERS } from "./lib/notes";
+import { partsOf, readNotes, STARTERS } from "./lib/notes";
 import { brainText } from "./lib/render";
 import { Brain, type BrainDeps, hasNotes } from "./lib/service";
 import { brainDocument } from "./lib/settings";
 import { notesSource } from "./lib/sources/notes";
+import { sessionsSource } from "./lib/sources/sessions";
+import { workSource } from "./lib/sources/work";
 import type { BrainSource, Passage, Reader } from "./lib/types";
 import { toolGroup } from "./mcp/genesis-tools";
 
+const realAdapter = agentSessions.createNativeHistoryAdapter;
 const root = mkdtempSync(join(tmpdir(), "brain-test-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -258,6 +269,60 @@ describe("the owner's notes", () => {
         await expect(made.brain.call("notes", {})).rejects.toThrow("did not let a model");
     });
 
+    test("turned off, nobody reads them: not a model, not the owner, and no brief names them", async () => {
+        const made = brain("model");
+        const folder = join(made.folder, "notes");
+        mkdirSync(folder);
+        writeFileSync(join(folder, "People.md"), "# People\n\nDana leads the port.\n");
+        await made.brain.call("start", { folder, ownerSaid: "yes, there" });
+        await made.brain.call("use", { source: "notes", on: false });
+        expect(hasNotes(made.document)).toBe(false);
+        await expect(made.brain.call("notes", {})).rejects.toThrow("turned his notes off");
+        const owner = brain("owner", {}, { document: made.document });
+        await expect(owner.brain.call("notes", {})).rejects.toThrow("turned his notes off");
+    });
+
+    test("a heading keeps the line of the file, and a note too large for the limit is not read", async () => {
+        const folder = join(root, "bounded");
+        mkdirSync(folder);
+        writeFileSync(join(folder, "Goals.md"), "\n\n# Goals\n\n## Port\n\nOpen it.\n");
+        writeFileSync(join(folder, "Huge.md"), "x".repeat(200_000));
+        // Nothing may even try to load it: its size alone says that it does not fit.
+        chmodSync(join(folder, "Huge.md"), 0);
+        writeFileSync(join(folder, "Zed.md"), "small and later\n");
+        const read = readNotes(folder);
+        expect(read?.notes.map(({ name }) => name)).toEqual(["Goals", "Zed"]);
+        expect(read?.left).toEqual(["Huge"]);
+        const parts = partsOf(read!.notes[0]!);
+        expect(parts.find(({ title }) => title === "Goals: Port")?.line).toBe(5);
+    });
+
+    test("a note's passage always has a place to open", async () => {
+        const folder = join(root, "linked");
+        mkdirSync(folder);
+        writeFileSync(join(folder, "Goals.md"), "## Port\n\nOpen it.\n");
+        const found = await notesSource(folder).find({
+            terms: [],
+            since: null,
+            until: null,
+            signal: AbortSignal.timeout(999),
+        });
+        expect("passages" in found && found.passages[0]?.url).toMatch(/^(cursor:\/\/file\/|https:)/);
+    });
+
+    test("an unreadable config of the notes stops no agent", async () => {
+        const path = genesisToolsDir("brain", "config.json");
+        mkdirSync(dirname(path), { recursive: true });
+        const before = existsSync(path) ? readFileSync(path, "utf8") : null;
+        writeFileSync(path, "{ not json");
+
+        try {
+            expect(await agentPort().ownerNotes()).toBe(false);
+        } finally {
+            writeFileSync(path, before ?? '{"version":1,"sources":{}}');
+        }
+    });
+
     test("without a vault and a folder nothing is made", async () => {
         await expect(brain("owner", {}, { vault: () => null }).brain.call("start", {})).rejects.toThrow("No vault");
     });
@@ -267,6 +332,90 @@ test("agents get the two reads and nothing that costs or changes", () => {
     const { entries } = toolGroup();
     expect(Object.keys(entries)).toEqual(["brain_ask", "brain_notes"]);
     expect(Object.values(entries).every(({ annotations }) => annotations?.readOnlyHint === true)).toBe(true);
+});
+
+test("the dashboard of this Mac serves the ask page's calls, only to its own page", async () => {
+    const made = brain("owner", { work: source("Work items", true, [passage("Invoice", "40 euro")]) });
+    const answer = createDashboardAnswer({
+        port: 3999,
+        build: "test",
+        dir: made.folder,
+        brain: { document: made.document, sources: () => made.sources, now: NOW },
+    });
+    const post = (headers: Record<string, string>) =>
+        answer(
+            new Request("http://127.0.0.1:3999/api/brain/call/ask", {
+                method: "POST",
+                headers: { host: "127.0.0.1:3999", ...headers },
+                body: '{"question":"invoice"}',
+            })
+        );
+    const own = await post({ origin: "http://127.0.0.1:3999", "x-work-surface": "web" });
+    expect(own.status).toBe(200);
+    expect(await own.text()).toContain("40 euro");
+    expect((await post({ origin: "http://example.com", "x-work-surface": "web" })).status).toBe(403);
+    expect((await post({})).status).toBe(403);
+});
+
+test("a long title with no space is cut at its limit", async () => {
+    const work = source("Work items", true, [passage("i".repeat(200), "invoice")]);
+    const { passages } = await brain("owner", { work }).brain.call("ask", { question: "invoice" });
+    expect(passages[0]?.title).toBe(`${"i".repeat(100)} …`);
+});
+
+test("the work source finds a word behind newer matches of longer words, and inside the days asked", async () => {
+    const add = async (title: string, body: string) => {
+        const reply = await callWorkDoor("add", { title, body, type: "task", project: "Harbor" });
+        expect(reply.ok).toBe(true);
+    };
+    await add("Rack", "cena of the port");
+    const cut = new Date();
+    await Bun.sleep(5);
+
+    for (let i = 0; i < 20; i++) {
+        await add(`Note ${i}`, "the centrum came");
+    }
+
+    const find = (since: Date | null, until: Date | null) =>
+        workSource.find({ terms: questionTerms("cena"), since, until, signal: AbortSignal.timeout(20_000) });
+    const titles = async (since: Date | null, until: Date | null) => {
+        const found = await find(since, until);
+        return "passages" in found ? found.passages.map(({ title }) => title) : [];
+    };
+
+    expect(await titles(null, null)).toEqual(["Rack (open)"]);
+    expect(await titles(null, cut)).toEqual(["Rack (open)"]);
+    expect(await titles(new Date(cut.getTime() + 1), null)).toEqual([]);
+    const listed = await callWorkDoor("count", { q: "cen", until: cut.toISOString() });
+    expect(listed.ok && listed.data).toEqual({ count: 1 });
+});
+
+test("the session source reads all the index keeps of a session, and drops a match inside another word", async () => {
+    const asked: AgentSearchFilters[] = [];
+    const spy = spyOn(agentSessions, "createNativeHistoryAdapter").mockImplementation((options) => ({
+        ...realAdapter(options),
+        search: async (filters) => {
+            asked.push(filters ?? {});
+            return [];
+        },
+    }));
+
+    try {
+        await sessionsSource.find({
+            terms: questionTerms("server"),
+            since: null,
+            until: null,
+            signal: AbortSignal.timeout(999),
+        });
+    } finally {
+        spy.mockRestore();
+    }
+
+    const { customTitleBytes, summaryBytes, firstPromptBytes, allUserTextBytes } = HISTORY_METADATA_LIMITS;
+    expect(asked[0]?.matchedChars).toBeGreaterThanOrEqual(
+        customTitleBytes + summaryBytes + firstPromptBytes + allUserTextBytes
+    );
+    expect([asked[0]?.accepts?.("an observer"), asked[0]?.accepts?.("the servers")]).toEqual([false, true]);
 });
 
 test("the page's door asks who may call, and says why a call did nothing", async () => {

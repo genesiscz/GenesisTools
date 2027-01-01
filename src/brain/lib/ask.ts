@@ -10,7 +10,7 @@ import {
     questionTerms,
     weighTerms,
 } from "@genesiscz/utils/text/question-terms";
-import { accessOf, type BrainConfig } from "./settings";
+import { accessOf, type BrainConfig, closedTo } from "./settings";
 import {
     BrainRefusal,
     type BrainSource,
@@ -77,14 +77,14 @@ const DAY = 86_400_000;
 
 function closedReport(id: SourceId, { sources, config, reader }: AskDeps, asked: Question): SourceReport | null {
     const { label } = sources[id];
-    const { on, models } = accessOf(config, id, sources[id]);
+    const closed = closedTo(config, id, sources[id], reader);
 
-    if (!on) {
+    if (closed === "off") {
         // Whoever names a source that is off wants to know it; a question to all of them does not.
         return asked.sources === undefined ? null : { id, label, state: "off", found: 0, note: "It is turned off." };
     }
 
-    return reader === "owner" || models
+    return closed === null
         ? null
         : { id, label, state: "withheld", found: 0, note: "The owner did not let a model read it." };
 }
@@ -134,7 +134,12 @@ async function search(id: SourceId, terms: readonly QuestionTerm[], asked: Quest
 
 function shortTitle(title: string): string {
     const line = title.replace(/\s+/g, " ").trim();
-    return line.length <= TITLE ? line : `${line.slice(0, line.lastIndexOf(" ", TITLE)).trimEnd()} …`;
+    if (line.length <= TITLE) {
+        return line;
+    }
+
+    const space = line.lastIndexOf(" ", TITLE);
+    return `${line.slice(0, space > 0 ? space : TITLE).trimEnd()} …`;
 }
 
 export async function askSources(asked: Question, deps: AskDeps): Promise<Answers> {

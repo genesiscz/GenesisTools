@@ -23,6 +23,21 @@ describe("the words of a question", () => {
         expect(holds("nothing here", "ceník")).toEqual([]);
     });
 
+    test("a singular and a plural find each other, also where a Czech ending cuts one of them", () => {
+        for (const [one, many] of [
+            ["job", "jobs"],
+            ["call", "calls"],
+            ["email", "emails"],
+            ["deal", "deals"],
+        ]) {
+            expect([holds(`one ${many} here`, one), holds(`one ${one} here`, many)]).toEqual([[one], [many]]);
+            const pattern = new RegExp(termsPattern(questionTerms(many)), "i");
+            expect([pattern.test(one), pattern.test(many)]).toEqual([true, true]);
+        }
+
+        expect(holds("the process and its calendar", "procesu calls")).toEqual(["procesu"]);
+    });
+
     test("a word that few texts hold says more", () => {
         const terms = questionTerms("invoice server");
         const [invoice, server] = terms;
@@ -41,6 +56,12 @@ describe("a passage", () => {
         expect(passage.length).toBeLessThan(300);
         expect(passage.startsWith("… ")).toBe(true);
         expect(passage.endsWith(" …")).toBe(true);
+    });
+
+    test("keeps the found word after a long word with no space, and before one", () => {
+        const terms = questionTerms("hosting");
+        expect(passageOf(`${"x".repeat(500)} hosting ${"tail ".repeat(60)}`, terms)).toContain("hosting");
+        expect(passageOf(`${"word ".repeat(80)}hosting ${"y".repeat(500)}`, terms)).toContain("hosting");
     });
 
     test("a short text stays whole, on one line", () => {

@@ -2,7 +2,7 @@
 import { type JsonDocument, jsonDocument } from "@genesiscz/utils/storage/locked-document";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { z } from "zod";
-import type { BrainSource, SourceId } from "./types";
+import type { BrainSource, Reader, SourceId } from "./types";
 
 const sourceSchema = z.looseObject({
     on: z.boolean().optional(),
@@ -31,4 +31,20 @@ export function brainDocument(path = genesisToolsDir("brain", "config.json")): J
 export function accessOf(config: BrainConfig, id: SourceId, source: BrainSource): { on: boolean; models: boolean } {
     const own = Object.hasOwn(config.sources, id) ? config.sources[id] : undefined;
     return { on: own?.on ?? true, models: own?.models ?? source.models };
+}
+
+/** The one rule for every read of a source: it is on, and a model reads it only when the owner let it. */
+export function closedTo(
+    config: BrainConfig,
+    id: SourceId,
+    source: BrainSource,
+    reader: Reader
+): "off" | "withheld" | null {
+    const { on, models } = accessOf(config, id, source);
+
+    if (!on) {
+        return "off";
+    }
+
+    return reader === "owner" || models ? null : "withheld";
 }

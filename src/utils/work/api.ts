@@ -262,6 +262,8 @@ const listMatch = {
     severity: z.array(severity).optional(),
     due: z.enum(["none", "any"]).optional().describe("none: only items with no due day; any: only items with one"),
     start: z.enum(["none", "any"]).optional().describe("none: only items with no start day; any: only items with one"),
+    since: z.string().optional().describe("last changed at or after this time (ISO)"),
+    until: z.string().optional().describe("last changed at or before this time (ISO)"),
     ...readFilters,
 };
 

@@ -414,6 +414,30 @@ test("an eager search orders candidates from the metadata it already loaded", as
     }
 });
 
+test("a second test of the matched text runs before the limit", async () => {
+    const root = mkdtempSync(join(tmpdir(), "gt-service-accepts-"));
+    const newest = fixtureSource({ root, name: "newest", nativeId: "newest-native" });
+    const older = fixtureSource({ root, name: "older", nativeId: "older-native" });
+    newest.metadata.customTitle = "needle observer";
+    older.metadata.customTitle = "needle server";
+    newest.metadata.mtime = Date.parse("2026-09-06T00:00:00.000Z");
+    older.metadata.mtime = Date.parse("2026-09-01T00:00:00.000Z");
+    const reader = fixtureReader({ fixtures: [newest, older] });
+    const current = service({ providerId: "fixture-provider", reader, roots: [root] });
+    try {
+        const response = await current.history.search({
+            query: "needle",
+            summaryOnly: true,
+            limit: 1,
+            accepts: (text) => /\bserver\b/.test(text),
+        });
+
+        expect(response.results.map((result) => result.metadata.nativeId)).toEqual(["older-native"]);
+    } finally {
+        current.database.close();
+    }
+});
+
 test("a topic listing keeps only titled sessions, and the limit applies after that filter", async () => {
     const root = mkdtempSync(join(tmpdir(), "gt-service-titled-only-"));
     const newest = fixtureSource({ root, name: "newest", nativeId: "newest-native" });

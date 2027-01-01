@@ -16,10 +16,10 @@ export const mailSource: BrainSource = {
 
         try {
             const pages = await Promise.all(
-                terms.map(({ word, stem }) =>
+                terms.map(({ word, find }) =>
                     db.searchMessages({
                         // Mail's own text is not folded, so the word keeps its accents and loses its ending only.
-                        query: word.slice(0, stem.length),
+                        query: word.slice(0, find.length),
                         ...(since ? { from: since } : {}),
                         ...(until ? { to: until } : {}),
                     })

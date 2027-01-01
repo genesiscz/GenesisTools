@@ -698,6 +698,10 @@ export class HistoryService {
                 continue;
             }
 
+            if (filters.accepts && !filters.accepts(text)) {
+                continue;
+            }
+
             result.matchedText = text.slice(0, filters.matchedChars ?? 1200);
             result.relevanceScore = calculateHistoryRelevance({
                 query: filters.query ?? "",

@@ -5701,6 +5701,14 @@ test("search finds the lines as the transcript shows them, and leaves a copy of 
         const any = await searchMeetings(store, { words: ["vypust", "plati", "patek"], match: "any", limit: 3 });
         expect(any.total).toBe(4);
         expect(any.hits.map((hit) => hit.at)).toEqual(["00:05", "00:12", "00:05"]);
+        // A caller with its own word rule: a line that it does not count takes no place of the limit.
+        const ruled = await searchMeetings(
+            store,
+            { words: ["pat"], match: "any", limit: 1 },
+            { wordsIn: (line) => (/platí/.test(line) ? 1 : 0) }
+        );
+        expect(ruled.hits.map((hit) => hit.at)).toEqual(["00:12"]);
+        expect(ruled.total).toBe(2);
         expect(both.total).toBe(2);
         expect(both.skippedCopies).toBeGreaterThanOrEqual(1);
         expect(both.hits[0]!.play).toBe(`tools meetings play ${late.id} --at 00:12 --to 00:17`);

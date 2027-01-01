@@ -123,7 +123,7 @@ export interface BriefDeps {
     weather(): Promise<BriefWeatherDto>;
     overnight(since: Date, until: Date): Promise<BriefOvernightDto>;
     decisionsWaiting(): Promise<number>;
-    work(now: Date): Promise<BriefWorkDto>;
+    work(now: Date): Promise<BriefWorkDto & { warnings?: string[] }>;
     snapshots(): Promise<AccountUsageSnapshot[]>;
 }
 
@@ -187,7 +187,7 @@ async function liveDecisionsWaiting(): Promise<number> {
     return (await loadWaitingQueue()).total;
 }
 
-async function liveWork(now: Date): Promise<BriefWorkDto> {
+async function liveWork(now: Date): ReturnType<BriefDeps["work"]> {
     const { todayWork } = await import("@app/work/lib/today");
     return todayWork(now);
 }
@@ -266,6 +266,14 @@ export async function buildBrief({
         part("resets", warnings, () => deps.snapshots()),
     ]);
 
+    let lists: BriefWorkDto | null = null;
+
+    if (work) {
+        const { warnings: partly = [], ...counted } = work;
+        warnings.push(...partly);
+        lists = counted;
+    }
+
     if (!trip) {
         warnings.push(`commute: no trip set (${toolCommand("hub brief config")} --from <place> --to <place>)`);
     }
@@ -276,7 +284,7 @@ export async function buildBrief({
         weather,
         overnight,
         decisionsWaiting,
-        work,
+        work: lists,
         resets: briefResets(snapshots ?? []),
         warnings,
     };

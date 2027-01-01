@@ -9,7 +9,7 @@ import { type AnswerModel, modelHere, type WrittenAnswer, writeAnswer } from "./
 import { type BrainMethodName, brainMethods } from "./api";
 import { type Answers, askSources, type BrainSources } from "./ask";
 import { readNotes, startNotes } from "./notes";
-import { accessOf, type BrainConfig, brainDocument } from "./settings";
+import { accessOf, type BrainConfig, brainDocument, closedTo } from "./settings";
 import { brainSources } from "./sources";
 import { notesSource } from "./sources/notes";
 import { BrainRefusal, type Reader, SOURCE_IDS, type SourceId } from "./types";
@@ -69,9 +69,16 @@ export class Brain {
         },
         notes: async ({ only }) => {
             const config = this.document.read();
-            const { models } = accessOf(config, "notes", this.sourcesOf(config).notes);
+            const closed = closedTo(config, "notes", this.sourcesOf(config).notes, this.deps.reader);
 
-            if (this.deps.reader === "model" && !models) {
+            if (closed === "off") {
+                throw new BrainRefusal(
+                    "The owner turned his notes off.",
+                    `He turns them on: ${toolCommand("brain", "use", "notes", "--on", "true")}`
+                );
+            }
+
+            if (closed === "withheld") {
                 throw new BrainRefusal("The owner did not let a model read his notes.");
             }
 
@@ -183,7 +190,7 @@ export function hasNotes(document = brainDocument()): boolean {
     const config = document.read();
     return (
         config.folder !== undefined &&
-        accessOf(config, "notes", notesSource(config.folder)).models &&
+        closedTo(config, "notes", notesSource(config.folder), "model") === null &&
         (readNotes(config.folder)?.notes.length ?? 0) > 0
     );
 }

@@ -7,6 +7,10 @@ import { basename, join } from "node:path";
 
 const FILES_AT_MOST = 30;
 const CHARS_AT_MOST = 40_000;
+/** A character takes four bytes at most, so a larger file cannot fit. */
+const BYTES_PER_CHAR = 4;
+/** What one read of the folder loads at most, the notes that turn out not to fit included. */
+const READ_BYTES_AT_MOST = 2 * BYTES_PER_CHAR * CHARS_AT_MOST;
 
 /** The first text of each note. A note that still reads so says nothing, and nobody gets to see it. */
 export const STARTERS: Readonly<Record<string, string>> = {
@@ -54,18 +58,29 @@ export function readNotes(folder: string): BrainNotes | null {
         .sort((a, b) => order(a) - order(b) || a.localeCompare(b));
     const result: BrainNotes = { folder, notes: [], empty: [], left: [] };
     let room = CHARS_AT_MOST;
+    let bytes = READ_BYTES_AT_MOST;
 
     for (const file of names) {
         const name = basename(file, ".md");
         const path = join(folder, file);
-        const text = readFileSync(path, "utf8").trim();
+        const { size } = statSync(path);
 
-        if (text === "" || text === STARTERS[file]?.trim()) {
+        if (result.notes.length >= FILES_AT_MOST || size > Math.min(room * BYTES_PER_CHAR, bytes)) {
+            result.left.push(name);
+            continue;
+        }
+
+        bytes -= size;
+        // The text stays as the file has it, so the line of a heading is the line of the file.
+        const text = readFileSync(path, "utf8");
+        const said = text.trim();
+
+        if (said === "" || said === STARTERS[file]?.trim()) {
             result.empty.push(name);
-        } else if (result.notes.length >= FILES_AT_MOST || text.length > room) {
+        } else if (said.length > room) {
             result.left.push(name);
         } else {
-            room -= text.length;
+            room -= said.length;
             result.notes.push({ name, path, text });
         }
     }

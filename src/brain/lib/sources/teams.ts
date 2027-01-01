@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { cacheDbPath } from "@app/ms-teams/lib/paths";
 import { TeamsCache } from "@app/ms-teams/lib/store";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { heldTerms } from "@genesiscz/utils/text/question-terms";
 import type { BrainSource } from "../types";
 
 const PER_WORD = 200;
@@ -24,12 +25,19 @@ export const teamsSource: BrainSource = {
         const cache = new TeamsCache(path, { readonly: true });
 
         try {
+            const titles = new Map<string, string>();
+            const titleOf = (id: string) => {
+                const title = titles.get(id) ?? (cache.getConversation(id)?.title || "A chat");
+                titles.set(id, title);
+                return title;
+            };
             const rows = new Map(
                 terms
-                    .flatMap(({ stem }) =>
-                        cache.searchMessages(stem, {
+                    .flatMap(({ find }) =>
+                        cache.searchMessages(find, {
                             prefix: true,
                             limit: PER_WORD,
+                            accepts: (row) => heldTerms(`${titleOf(row.conversationId)} ${row.text}`, terms).length > 0,
                             ...(since ? { from: since } : {}),
                             ...(until ? { to: until } : {}),
                         })
@@ -38,7 +46,7 @@ export const teamsSource: BrainSource = {
             );
             return {
                 passages: [...rows.values()].map((row) => {
-                    const title = cache.getConversation(row.conversationId)?.title || "A chat";
+                    const title = titleOf(row.conversationId);
                     return {
                         title,
                         text: row.text,

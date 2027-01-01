@@ -23,13 +23,15 @@ The same is the page **Ask** of `tools work dashboard`, with the switches for ea
 - `notes`: what you wrote about yourself. `--only people` prints one note.
 - `sources`: every place, whether it is read, and whether a model may read it.
 - `use <source> --on false`, `use <source> --models true`: change that. An agent opens a source only with `--owner-said`.
+  A source that is off is read by nobody, your own `notes` included.
 - `start`: make the folder with the notes, `Brain` in your vault or `--folder`. A note that exists stays as it is.
 
 Every command takes `--json`.
 
 ## What a question reads
 
-- **Your notes**: every markdown file of the folder. Open to models.
+- **Your notes**: the markdown files of the folder, 30 notes and 40,000 characters at most. A note that does not fit is
+  left out, and `notes` names it. Open to models.
 - **Work items**: titles and bodies, the done ones too. Open to models.
 - **Agent sessions**: what you asked Claude, Codex and Grok in the last 180 days (the start of each session, about 5,000
   characters), not what they answered. Open to models. `tools hub search` reads whole transcripts and takes about a minute.

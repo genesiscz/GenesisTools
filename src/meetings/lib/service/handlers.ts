@@ -366,7 +366,7 @@ export function meetingsHandlers(deps: MeetingsHandlerDeps = {}): RpcHandlers<ty
         },
         "meetings.search": async (params) => {
             const { searchMeetings } = await import("../search");
-            return searchMeetings(storeOf(), params, deps.linkedSource);
+            return searchMeetings(storeOf(), params, { linked: deps.linkedSource });
         },
         "meeting.summary": async ({ meeting }) => {
             const store = storeOf();

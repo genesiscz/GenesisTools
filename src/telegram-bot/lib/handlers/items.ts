@@ -73,10 +73,22 @@ export function registerItemMessages(bot: Bot, port: ItemsPort, limiter: RateLim
         }
 
         const named = PROJECT.exec(text);
-        const project =
-            named === null
-                ? fallback
-                : (await port.projects()).find((name) => name.toLowerCase() === named[1].toLowerCase());
+        let project: string | undefined = fallback;
+
+        if (named !== null) {
+            let known: readonly string[];
+
+            try {
+                known = await port.projects();
+            } catch (error) {
+                const reason = error instanceof Error ? error.message : String(error);
+                p.log.warn(`Item not saved: ${reason}`);
+                await ctx.reply(`Not saved: ${reason}`);
+                return;
+            }
+
+            project = known.find((name) => name.toLowerCase() === named[1].toLowerCase());
+        }
 
         if (project === undefined) {
             await ctx.reply(`Not saved: there is no project "${named?.[1]}". Without the # it goes to ${fallback}.`);
