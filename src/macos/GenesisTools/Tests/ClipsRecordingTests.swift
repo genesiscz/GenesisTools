@@ -115,9 +115,9 @@ final class ClipsRecordingTests: ClipsWindowCase {
         let candidates = ["candidates": [Self.candidate("m-1", "mid", by: "finder", state: "new"), Self.candidate("m-2", "top"), Self.candidate("m-3", "good", by: "finder", state: "new")]]
         let spikes = [Self.spike(1, 600, score: 9), Self.spike(2, 4000, score: 5), Self.spike(3, 8000, score: 7)]
         let (shell, recording, _) = try await openRecording([], spikes, at: 600, more: ["recording.candidates": candidates])
-        XCTAssertEqual(shell.walked.map(\.id), ["m-1", "m-2", "m-3"])
+        XCTAssertEqual(shell.walkRows.map(\.id), ["m-1", "m-2", "m-3"])
         recording.choice.order = .best
-        XCTAssertEqual(shell.walked.map(\.id), ["m-2", "m-3", "m-1"])
+        XCTAssertEqual(shell.walkRows.map(\.id), ["m-2", "m-3", "m-1"])
         recording.choice.show = .topGood
         XCTAssertEqual(shell.items.map(\.id), ["m-1", "m-2", "m-3"], "the moment in front stays")
         recording.letGo()

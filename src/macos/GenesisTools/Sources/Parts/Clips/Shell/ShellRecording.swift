@@ -19,7 +19,7 @@ extension ShellModel {
     }
 
     /// The items in the order the keys walk: by time, or the clips and then the best moments first.
-    var walked: [RecordingItem] {
+    var walkRows: [RecordingItem] {
         let rows = items
         guard recording?.choice.order == .best else { return rows }
         return rows.sorted { one, other in
@@ -40,7 +40,7 @@ extension ShellModel {
         HubMainBusy.measure("clips.recording.level")
         let before = moment.level?.by == .person ? moment.level?.level : nil
         let after = goesOn || before != level ? level : nil
-        let rows = walked, now = rows.firstIndex { $0.id == moment.id }
+        let rows = walkRows, now = rows.firstIndex { $0.id == moment.id }
         let next = now.flatMap { rows.indices.contains($0 + 1) ? rows[$0 + 1] : nil }
         if before != after {
             steps.append(Step(id: moment.id, isMoment: true, rating: Rating(before: before, after: after)))
@@ -133,7 +133,7 @@ extension ShellModel {
     }
 
     func walk(_ by: Int) {
-        let rows = walked
+        let rows = walkRows
         guard !rows.isEmpty else { return }
         let front = recording?.moment ?? chosen
         if let now = rows.firstIndex(where: { $0.id == front }) { return choose(item: rows[min(rows.count - 1, max(0, now + by))]) }
@@ -146,7 +146,7 @@ extension ShellModel {
     func skip(_ moment: ClipsActivity.Spike) {
         HubMainBusy.measure("clips.recording.skip")
         guard let recording else { return }
-        let rows = walked, now = rows.firstIndex { $0.id == moment.id }
+        let rows = walkRows, now = rows.firstIndex { $0.id == moment.id }
         // A level that a person gave comes back with the undo.
         let rated = moment.level?.by == .person ? moment.level?.level : nil
         let rating = rated.map { Rating(before: $0, after: .low, isSkip: true) }

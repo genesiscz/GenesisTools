@@ -17,7 +17,7 @@ struct MomentList: View {
 
     var body: some View {
         let _ = RenderProbe.hit("clips.momentList")
-        let moments = shell.walked.compactMap { item -> ClipsActivity.Spike? in
+        let moments = shell.walkRows.compactMap { item -> ClipsActivity.Spike? in
             if case .moment(let moment) = item.thing { return moment }
             return nil
         }
