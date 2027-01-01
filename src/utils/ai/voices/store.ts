@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { dirname, join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { aiDataDir } from "../config/paths";
 import { LEARNED_VOICE_ID, type LearnedVoice, learnedVoiceSchema } from "./types";
 
@@ -59,6 +60,13 @@ export function saveVoice(voice: LearnedVoice, files: readonly { name: string; b
         rmSync(staged, { recursive: true, force: true });
         throw error;
     }
+}
+
+/** Writes the library id of the recording into the record of a voice that was learned from it. */
+export function noteRecordingOf(id: string, recordingId: string): void {
+    const voice = getLearnedVoice(id);
+    const record = learnedVoiceSchema.parse({ ...voice, recording: { ...voice.recording, id: recordingId } });
+    atomicWriteFileSync(join(voiceDir(id), RECORD), SafeJSON.stringify(record, null, 2), { mode: 0o600 });
 }
 
 export function listLearnedVoices(): LearnedVoice[] {

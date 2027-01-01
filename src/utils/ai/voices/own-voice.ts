@@ -1,11 +1,24 @@
-import { mkdtempSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, extname, join, resolve } from "node:path";
 import { everyPercent, modelSize } from "@genesiscz/utils/ai/local/artifacts/model-files";
+import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { logger } from "@genesiscz/utils/logger";
 import type { PersonConsent } from "./consent";
+import { assertPersonConsent } from "./consent";
+import { fitRecording } from "./fit";
 import { learnVoice } from "./learn";
 import { voiceLearner, voiceLearners } from "./learners";
+import { AT_MOST_SEC } from "./reading";
+import {
+    assertMayUseRecording,
+    findRecordingBySha,
+    getRecording,
+    type RecordingSource,
+    type RecordingText,
+    saveRecording,
+    type VoiceRecording,
+} from "./recordings";
 import type { OwnVoiceState, OwnVoiceWay } from "./schemas";
 import { OWN_VOICE_WAYS } from "./schemas";
 import { isServiceOn } from "./services";
@@ -71,7 +84,9 @@ const NO_SPEAKER_PROGRAM = "The program that speaks with a learned voice is not 
 const blockedWhy = ({ sendsTo }: VoiceLearner, why: string | null) => (sendsTo && why ? why : NO_LEARNER_PROGRAM);
 
 function hintOf({ limits, sendsTo }: VoiceLearner): string {
-    const place = sendsTo ? `The recording is sent to ${sendsTo}.` : "The recording is not kept.";
+    const place = sendsTo
+        ? `The recording is sent to ${sendsTo}. It is also kept in your library of recordings.`
+        : "The recording is kept in your library of recordings, where you can remove it.";
     return `${limits?.best ?? "20 to 30 seconds"} in a quiet room, without music. ${place}`;
 }
 
@@ -160,6 +175,13 @@ export interface LearnOwnVoice {
     signal?: AbortSignal;
     progress?(share: number | null, words: string): void;
     learner?: VoiceLearner;
+    /** The library id of the recording, when it is one. It is not saved a second time. */
+    from?: string;
+    /** Whose voice it is, when the voice has a longer name. */
+    person?: string;
+    /** Where a recording came from that the library does not have yet. A file, when nobody says. */
+    source?: RecordingSource;
+    text?: RecordingText;
 }
 
 /** Whether there is a file. What the system says about one that it cannot look at holds the path, so it is not passed on. */
@@ -199,6 +221,11 @@ export async function mayLearn({
         throw new Error("The recording is not there any more. Choose it again.");
     }
 
+    if (learner.sendsTo) {
+        // A copy of a recording of meetings is refused by its bytes, before anything is loaded or asked.
+        assertMayUseRecording(findRecordingBySha(await sha256FileAsync(recording)), learner);
+    }
+
     const bytes = await mayUseWay({ way, learner });
 
     assertLoads(bytes, loadsBytes);
@@ -221,7 +248,28 @@ export async function loadsTogether(wanted: readonly Pick<WantedWay, "way" | "le
     return [...new Map(parts).values()].reduce((sum, bytes) => sum + bytes, 0);
 }
 
-/** Loads what is missing and learns. The recording stays where it is and is not copied into our folders. */
+/** The recording in the library: the one that `from` names, or this file, which is kept from now on. */
+async function keptRecording(input: LearnOwnVoice): Promise<VoiceRecording> {
+    const { recording, name, language, consent, signal } = input;
+
+    if (input.from) {
+        return getRecording(input.from);
+    }
+
+    const saved = await saveRecording({
+        file: recording,
+        person: input.person ?? name,
+        owner: consent.kind === "own-voice",
+        language,
+        text: input.text,
+        consent,
+        source: input.source ?? { kind: "file", fileName: basename(recording) },
+        signal,
+    });
+    return saved.recording;
+}
+
+/** Loads what is missing and learns. The recording is kept in the library first, so a learning that fails keeps it. */
 export async function learnOwnVoice(input: LearnOwnVoice): Promise<LearnedVoice> {
     const { recording, name, language, way, consent, signal, progress } = input;
     const learner = input.learner ?? learnerOfWay(way);
@@ -231,6 +279,9 @@ export async function learnOwnVoice(input: LearnOwnVoice): Promise<LearnedVoice>
 
     try {
         const bytes = await mayLearn(input);
+        assertPersonConsent(consent, learner.sendsTo);
+        const kept = await keptRecording(input);
+        assertMayUseRecording(kept, learner);
 
         if (bytes > 0) {
             const words = `Loading ${modelSize(bytes)}`;
@@ -248,7 +299,14 @@ export async function learnOwnVoice(input: LearnOwnVoice): Promise<LearnedVoice>
         }
 
         const link = join(unnamed, `recording${extname(recording)}`);
-        symlinkSync(resolve(recording), link);
+        const atMost = learner.limits?.max ?? AT_MOST_SEC;
+
+        if (kept.source.kind === "meetings" && kept.text.pieces && kept.seconds > atMost) {
+            const fitted = fitRecording(readFileSync(recording), kept.text.pieces, atMost);
+            writeFileSync(link, fitted, { mode: 0o600 });
+        } else {
+            symlinkSync(resolve(recording), link);
+        }
         return await learnVoice({
             provider: WAYS[way].provider,
             recording: link,
@@ -259,6 +317,7 @@ export async function learnOwnVoice(input: LearnOwnVoice): Promise<LearnedVoice>
             signal,
             progress,
             learner,
+            recordingId: kept.id,
         });
     } catch (error) {
         signal?.throwIfAborted();
@@ -287,7 +346,10 @@ export async function learnEachWay({
     name,
     signal,
     ...rest
-}: Pick<LearnOwnVoice, "recording" | "name" | "language" | "consent" | "signal" | "progress"> & {
+}: Pick<
+    LearnOwnVoice,
+    "recording" | "name" | "language" | "consent" | "signal" | "progress" | "from" | "source" | "text"
+> & {
     wanted: readonly WantedWay[];
     /** All the ways that he chose, for the names. */
     among: readonly OwnVoiceWay[];
@@ -296,7 +358,8 @@ export async function learnEachWay({
 
     for (const { way, learner, loadsBytes } of wanted) {
         try {
-            const voice = { ...rest, name: voiceNameOf({ name, way, among }), way, learner, loadsBytes, signal };
+            const called = voiceNameOf({ name, way, among });
+            const voice = { ...rest, name: called, person: name, way, learner, loadsBytes, signal };
             voices.push(await learnOwnVoice(voice));
         } catch (error) {
             signal?.throwIfAborted();

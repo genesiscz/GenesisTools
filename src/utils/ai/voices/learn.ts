@@ -5,6 +5,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { assertPersonConsent, type PersonConsent } from "./consent";
 import { voiceLearner } from "./learners";
 import { prepareRecording } from "./recording";
+import { assertMayUseRecording, findRecordingBySha, getRecording } from "./recordings";
 import { getLearnedVoice, markEnded, newVoiceId, saveVoice, voiceDir } from "./store";
 import { trashVoiceFiles } from "./trash";
 import type { LearnedVoice, LearnedVoiceProvider, VoiceLearner } from "./types";
@@ -20,6 +21,7 @@ export async function learnVoice({
     signal,
     progress,
     learner = voiceLearner(provider),
+    recordingId,
 }: {
     provider: LearnedVoiceProvider;
     recording: string;
@@ -30,6 +32,8 @@ export async function learnVoice({
     signal?: AbortSignal;
     progress?(share: number | null, words: string): void;
     learner?: VoiceLearner;
+    /** The recording of the library that this is, or that it was cut from. */
+    recordingId?: string;
 }): Promise<LearnedVoice> {
     assertPersonConsent(consent, learner.sendsTo);
     const needs = await learner.needs(way);
@@ -43,6 +47,8 @@ export async function learnVoice({
     try {
         progress?.(null, "Reading the recording");
         const prepared = await prepareRecording({ path: recording, into: work, limits: learner.limits, signal });
+        const kept = recordingId ? getRecording(recordingId) : findRecordingBySha(prepared.sha256);
+        assertMayUseRecording(kept, learner);
         const parts = await learner.learn({ recording: prepared.path, name, language, way, signal, progress });
         const voice: LearnedVoice = {
             version: 1,
@@ -53,7 +59,12 @@ export async function learnVoice({
             way: parts.way,
             language,
             learnedAt: new Date().toISOString(),
-            recording: { sha256: prepared.sha256, seconds: prepared.originalSeconds },
+            recording: {
+                // A cut of a recording says whose recording it was, so the link to the library holds.
+                sha256: kept?.sha256 ?? prepared.sha256,
+                seconds: kept?.seconds ?? prepared.originalSeconds,
+                ...(kept ? { id: kept.id } : {}),
+            },
             consent: { ...consent },
             ...(parts.held ? { held: parts.held } : {}),
         };
@@ -69,7 +80,7 @@ export async function learnVoice({
 
         return voice;
     } finally {
-        // It holds the speech of a person, and the recording is not kept.
+        // A copy of the speech of a person. The one that is kept is in the library.
         rmSync(work, { recursive: true, force: true });
     }
 }
