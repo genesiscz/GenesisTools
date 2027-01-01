@@ -490,6 +490,8 @@ const typedWords = process.argv.slice(2);
 // They load the drivers that learn a voice, so only the calls that need them pay for that: `say voice …` and the help.
 if (firstWord(typedWords) === "voice" || typedWords.some((arg) => arg === "--help" || arg === "-h")) {
     const { registerVoiceCommands } = await import("@genesiscz/utils/ai/voices/commands");
+    const { offerMeetingVoices } = await import("@app/meetings/lib/offer-voice-source");
+    offerMeetingVoices();
     registerVoiceCommands(program);
 }
 
