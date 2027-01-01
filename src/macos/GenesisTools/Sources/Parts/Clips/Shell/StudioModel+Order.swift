@@ -13,7 +13,8 @@ extension StudioModel {
         HubMainBusy.measure("clips.studio.orderSheet")
         let spoken = studio.needs.first { $0.scene == id && $0.part == "voice" }?.seconds
         let order = PictureOrder(backend: backend, scene: scene, seconds: Int((spoken ?? max(1.2, Double(scene.say.split(separator: " ").count) / 2.7)).rounded(.up)),
-                                 mayMake: studio.video.series.rules?.madePictures != "never")
+                                 mayMake: studio.video.series.rules?.madePictures != "never", makers: studio.video.series.makers,
+                                 others: studio.video.scenes.filter { $0.id != id && $0.hasMadePicture }.count)
         sheet = .make(order)
         order.readServices()
     }
@@ -26,9 +27,22 @@ extension StudioModel {
 
     /// Every step that asking for a price made, also when the words were changed and asked for again.
     private func takeBack(_ order: PictureOrder) {
-        guard !order.isOrdered, let first = order.firstStep else { return }
-        order.firstStep = nil
-        while stepCount > first, undoTitle == "Undo \(Self.orderStep)" { undo() }
+        guard !order.isOrdered else { return }
+        if let first = order.firstStep {
+            order.firstStep = nil
+            while stepCount > first, undoTitle == "Undo \(Self.orderStep)" { undo() }
+        }
+        guard let makers = order.makersBefore, let id = openId else { return }
+        order.makersBefore = nil
+        Task {
+            await settled()
+            guard let now = studio, openId == id else { return }
+            do {
+                take(try await backend.call(ClipsAPI.StudioSet.self, .init(videoId: id, revision: now.video.revision, change: .init(makers: makers))))
+            } catch {
+                tell(.init(ClipsService.failure(error, of: ClipsAPI.StudioSet.name)))
+            }
+        }
     }
 
     static let orderStep = "Let a Service Make It"
@@ -44,8 +58,11 @@ extension StudioModel {
                 let span = HubPerf.begin("clips.studio.price", order.scene, awaits: true)
                 defer { span.end() }
                 guard let now = studio, openId == id else { return }
-                let answer = try await backend.call(ClipsAPI.StudioSet.self, .init(videoId: id, revision: now.video.revision, change: .init(makers: order.makers)))
-                take(answer)
+                if order.changesMaker {
+                    let answer = try await backend.call(ClipsAPI.StudioSet.self, .init(videoId: id, revision: now.video.revision, change: .init(makers: order.makers)))
+                    if order.makersBefore == nil { order.makersBefore = order.ownMakers }
+                    take(answer)
+                }
                 let see = order.see
                 let count = stepCount
                 change(Self.orderStep) { scenes in scenes.map { $0.id == order.scene ? $0.showing(see, shot: order.shot) : $0 } }
@@ -101,6 +118,10 @@ final class PictureOrder {
     let seconds: Int
     /// This kind of video takes made pictures.
     let mayMake: Bool
+    /// Who makes the pictures of this video before the sheet changes it.
+    private let own: ClipsStudio.Series.Makers?
+    /// Other sentences with a made picture. Another service makes them again.
+    let others: Int
     var isMoving = false { didSet { if oldValue != isMoving { state = .typing } } }
     var words = "" { didSet { if oldValue != words { state = .typing } } }
     var action = "" { didSet { if oldValue != action { state = .typing } } }
@@ -112,10 +133,12 @@ final class PictureOrder {
     private(set) var state = State.typing
     /// The steps before the first price. A close without an order takes back what came after.
     @ObservationIgnored var firstStep: Int?
+    /// What "Not now" gives back, when a price was asked of another service.
+    @ObservationIgnored var makersBefore: [String: String?]?
     @ObservationIgnored var isOrdered = false
     @ObservationIgnored private let backend: ClipsBackend
 
-    init(backend: ClipsBackend, scene: StudioScene, seconds: Int, mayMake: Bool) {
+    init(backend: ClipsBackend, scene: StudioScene, seconds: Int, mayMake: Bool, makers: ClipsStudio.Series.Makers? = nil, others: Int = 0) {
         self.backend = backend
         self.scene = scene.id
         say = scene.say
@@ -123,6 +146,8 @@ final class PictureOrder {
         shot = scene.shotIds.first ?? "a"
         self.seconds = seconds
         self.mayMake = mayMake
+        own = makers
+        self.others = others
         if let see = scene.shots.first, ["made", "motion"].contains(see["from"]?.string ?? "") {
             words = see["words"]?.string ?? ""
             action = see["action"]?.string ?? ""
@@ -138,8 +163,8 @@ final class PictureOrder {
                 let who = try await backend.call(ClipsAPI.WhoGet.self, .init())
                 pictures = who.rows.first { $0.job == "pictures" }
                 motions = who.rows.first { $0.job == "motion" }
-                pictureChoice = pictures?.now?.id ?? pictures?.choices.first?.id
-                motionChoice = motions?.now?.id ?? motions?.choices.first?.id
+                pictureChoice = first(own?.picture, of: pictures)
+                motionChoice = first(own?.motion, of: motions)
                 servicesFailure = nil
             } catch {
                 servicesFailure = ClipsService.failure(error, of: ClipsAPI.WhoGet.name)
@@ -147,6 +172,8 @@ final class PictureOrder {
         }
     }
 
+    /// The service of this video first, then the one under "Who does what".
+    private func first(_ own: ClipsStudio.Series.Maker?, of row: ClipsWho.Row?) -> String? { choice(own?.choice, of: row)?.id ?? row?.now?.id ?? row?.choices.first?.id }
     private func choice(_ id: String?, of row: ClipsWho.Row?) -> ClipsWho.Choice? { row?.choices.first { $0.id == id } }
     var picture: ClipsWho.Choice? { choice(pictureChoice, of: pictures) }
     var motion: ClipsWho.Choice? { choice(motionChoice, of: motions) }
@@ -180,10 +207,23 @@ final class PictureOrder {
     func answer(_ words: String) { state = .said(words) }
     func answer(_ failure: ClipsFailure) { state = .failed(failure) }
 
-    var makers: [String: String] {
-        var all = ["picture": pictureChoice ?? ""]
-        if isMoving { all["motion"] = motionChoice ?? "" }
+    var makers: [String: String?] {
+        var all: [String: String?] = ["picture": pictureChoice]
+        if isMoving { all["motion"] = motionChoice }
         return all
+    }
+
+    /// Who made them before, for the same kinds. A null gives the kind back to nobody.
+    var ownMakers: [String: String?] {
+        let picture: String? = own?.picture?.choice, motion: String? = own?.motion?.choice
+        return ["picture": picture, "motion": motion] as [String: String?]
+    }
+    var changesMaker: Bool { makersBefore != nil || pictureChoice != own?.picture?.choice || (isMoving && motionChoice != own?.motion?.choice) }
+
+    /// Another service counts for the whole video, and a picture that the old one made is made and paid again.
+    var warning: String? {
+        guard others > 0, let own = own?.picture?.choice, let pictureChoice, own != pictureChoice else { return nil }
+        return "One service makes all pictures of a video. With another one, \(Plural.count(others, "other sentence")) \(others == 1 ? "needs" : "need") a new picture too."
     }
 
     var see: ClipsJSON {

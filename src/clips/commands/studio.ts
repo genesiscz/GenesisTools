@@ -144,6 +144,12 @@ function registerScript(studio: Command): void {
             throw new Error("--made-pictures is allowed or never");
         }
 
+        const isRule = licences !== undefined || madePictures !== undefined;
+
+        if (isRule && refuseWithoutPerson("A rule about the pictures that a kind of video may take")) {
+            return;
+        }
+
         const series = await setSeries({
             ...flags,
             ...change,

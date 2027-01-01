@@ -523,8 +523,9 @@ final class ClipsStudioTests: ClipsWindowCase {
         try XCTSkipUnless(FileManager.default.fileExists(atPath: folder.path), "the sources are not beside the tests")
         let files = try XCTUnwrap(FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)).compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
         let code = try files.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
-        XCTAssertEqual(code.components(separatedBy: "ClipsAPI.StudioYes.self").count - 1, 1, "one call, in payBill()")
+        XCTAssertEqual(code.components(separatedBy: "ClipsAPI.StudioYes.self").count - 1, 2, "two calls, in payBill() and in pay(_ order:)")
         XCTAssertEqual(code.components(separatedBy: ".payBill()").count - 1, 1, "one key, the one with the price")
+        XCTAssertEqual(code.components(separatedBy: ".pay(order)").count - 1, 1, "one key, the one with the price on the sheet of one picture")
     }
 
     // MARK: Claude
@@ -653,6 +654,10 @@ final class ClipsStudioTests: ClipsWindowCase {
         model.closeSheet()
         await model.settled()
         XCTAssertEqual(see(backend, 0)["from"] as? String, before["from"] as? String, "Not now leaves no trace in the shot")
+        let makers = { backend.names("studio.set").compactMap { ($0["change"] as? [String: Any])?["makers"] as? [String: Any] } }
+        try await until("the service of before") { makers().last?["picture"] is NSNull }
+        try await until("its answer") { model.studio?.video.series.makers?.picture == nil }
+        XCTAssertEqual(makers().first?["picture"] as? String, "work/example/pictures")
 
         model.orderPicture("s1")
         guard case .make(let again) = model.sheet else { return XCTFail("the sheet is up") }
@@ -665,6 +670,20 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertEqual(backend.names("studio.yes").first?["fingerprint"] as? String, "f-1")
         XCTAssertEqual(backend.names("studio.yes").first?["only"] as? [String], ["s1"])
         XCTAssertNil(model.sheet)
+    }
+
+    func testAnotherServiceForOnePictureSaysWhatItMeansForTheOthers() async throws {
+        let (model, backend) = try await openStudio { self.services($0) }
+        let scene = try XCTUnwrap(model.studio?.video.scenes.first)
+        let own = ClipsStudio.Series.Makers(picture: .init(accountId: "home", provider: "example", model: "pictures"), motion: nil)
+        let order = PictureOrder(backend: backend, scene: scene, seconds: 3, mayMake: true, makers: own, others: 2)
+        order.pictureChoice = "home/example/pictures"
+        XCTAssertNil(order.warning)
+        XCTAssertFalse(order.changesMaker)
+        order.pictureChoice = "work/example/pictures"
+        XCTAssertEqual(order.warning, "One service makes all pictures of a video. With another one, 2 other sentences need a new picture too.")
+        XCTAssertTrue(order.changesMaker)
+        XCTAssertEqual(order.ownMakers, ["picture": "home/example/pictures", "motion": nil])
     }
 
     func testALimitOfZeroStopsAServiceThatCostsMoney() async throws {

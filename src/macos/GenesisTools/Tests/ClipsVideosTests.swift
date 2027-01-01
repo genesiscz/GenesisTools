@@ -515,7 +515,13 @@ final class ClipsVideosTests: ClipsWindowCase {
 
     private func send(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ window: NSWindow) throws {
         let height = window.contentView?.bounds.height ?? 0
+        // The board scrolls when the pointer is near its edge, and the real pointer of this Mac can be anywhere.
+        scroller(in: window.contentView)?.pretends = NSPoint(x: x, y: height - y)
         window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: height - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+    }
+
+    private func scroller(in view: NSView?) -> TrainScroller.Pull? {
+        (view as? TrainScroller.Pull) ?? view?.subviews.lazy.compactMap { self.scroller(in: $0) }.first
     }
 
     /// The middle of a wagon in the window of 1500 by 940. The numbers are the ones of the page, not of a picture.

@@ -12,7 +12,7 @@ struct PageTitle: View {
     }
 
     var body: some View {
-        Text(verbatim: words).font(ClipsFont.page(size)).tracking(ClipsFont.tracking(size)).foregroundStyle(skin(.text)).lineLimit(1).frame(height: size).accessibilityAddTraits(.isHeader)
+        Text(verbatim: words).font(ClipsFont.page(size)).tracking(ClipsFont.tracking(size)).foregroundStyle(skin(.text)).lineLimit(1).minimumScaleFactor(0.6).frame(height: size).accessibilityAddTraits(.isHeader)
     }
 }
 

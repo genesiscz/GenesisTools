@@ -200,6 +200,7 @@ final class PictureFinder {
 
 extension StudioScene {
     var shotIds: [String] { (fields["shots"]?.items ?? []).compactMap { $0["id"]?.string } }
+    var hasMadePicture: Bool { shots.contains { ["made", "motion"].contains($0["from"]?.string ?? "") } }
 
     func picking(_ order: String, part: String) -> StudioScene {
         var next = self, all: [String: ClipsJSON] = [:]

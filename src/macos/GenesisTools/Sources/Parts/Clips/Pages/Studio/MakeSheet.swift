@@ -37,6 +37,7 @@ struct MakeSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 menu("Picture by", order.pictures, $order.pictureChoice)
                 if order.isMoving { menu("Movement by", order.motions, $order.motionChoice) }
+                if let warning = order.warning { note(warning) }
                 if let failure = order.servicesFailure {
                     HStack(spacing: 10) {
                         note(failure.sentence)

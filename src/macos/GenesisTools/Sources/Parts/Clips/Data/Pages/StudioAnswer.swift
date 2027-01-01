@@ -65,11 +65,21 @@ struct ClipsStudio: Decodable, Equatable {
 
     struct Series: Decodable, Equatable {
         struct Rules: Decodable, Equatable { let licences: [String]; var madePictures: String? = nil }
+        struct Maker: Decodable, Equatable {
+            let accountId: String
+            let provider: String
+            let model: String
+            /// As "Who does what" names the same choice.
+            var choice: String { "\(accountId)/\(provider)/\(model)" }
+        }
+        struct Makers: Decodable, Equatable { let picture: Maker?; let motion: Maker? }
         let id: String
         let title: String
         let language: String
         var voice: Voice
         var rules: Rules? = nil
+        /// Who makes the pictures of this video. One service for all of them.
+        var makers: Makers? = nil
     }
     struct Source: Decodable, Equatable, Identifiable { let id: String; let url: String; let title: String; let site: String }
     struct Fact: Decodable, Equatable, Identifiable { let id: String; let says: String; let source: String; let quote: String }
@@ -321,7 +331,7 @@ extension ClipsAPI {
     /// The revision is the one that was read; the service refuses an older one.
     enum StudioSet: ClipsMethod {
         static let name = "studio.set"
-        struct Change: Encodable { var scenes: [[String: ClipsJSON]]?; var voice: ClipsStudio.Voice?; var makers: [String: String]? }
+        struct Change: Encodable { var scenes: [[String: ClipsJSON]]?; var voice: ClipsStudio.Voice?; var makers: [String: String?]? }
         struct Params: Encodable { let videoId: String; let revision: Int; let change: Change }
         typealias Result = ClipsStudio
     }

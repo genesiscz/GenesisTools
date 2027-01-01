@@ -126,6 +126,14 @@ final class StudioFake: ClipsBackend {
                 series["voice"] = voice
                 video["series"] = series
             }
+            if let makers = change["makers"] as? [String: Any], var series = video["series"] as? [String: Any] {
+                let maker = { (choice: Any) -> Any in
+                    let parts = (choice as? String)?.split(separator: "/").map(String.init) ?? []
+                    return parts.count == 3 ? ["accountId": parts[0], "provider": parts[1], "model": parts[2]] : NSNull()
+                }
+                series["makers"] = ["picture": NSNull(), "motion": NSNull()].merging(series["makers"] as? [String: Any] ?? [:]) { _, own in own }.merging(makers.mapValues(maker)) { _, new in new }
+                video["series"] = series
+            }
             revision += 1
             return studio
         case "studio.accept":

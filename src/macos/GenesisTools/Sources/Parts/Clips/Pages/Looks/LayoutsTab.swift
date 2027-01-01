@@ -39,7 +39,7 @@ struct LayoutsTab: View {
                 Spacer(minLength: 12)
                 OnlyForHim(shell: shell, streamer: model.streamer) { model.streamer = $0 }
             }
-            HStack(alignment: .top, spacing: 24) {
+            HStack(alignment: .top, spacing: 14) {
                 choice("Zooms", [("none", "None"), ("few", "Few"), ("many", "Many")], look.zooms) { model.set("zooms", .text($0)) }
                 choice("The chat in the picture", [("none", "None"), ("few", "Few"), ("many", "Many")], look.chat) { model.set("chat", .text($0)) }
                 choice("By itself", [("careful", "Careful"), ("normal", "Normal"), ("wild", "Wild")], look.mode) { model.set("mode", .text($0)) }
