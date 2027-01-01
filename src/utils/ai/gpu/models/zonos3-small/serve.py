@@ -40,6 +40,8 @@ MAX_REF_SECONDS = 60
 MAX_REF_FRAMES = MAX_REF_SECONDS * 15
 MAX_REF_BASE64 = 16 * 1024 * 1024
 CODEBOOK_SIZE = 4096
+SAMPLE_RATE = 44_100
+REF_RMS = 0.1  # -20 dB
 
 log = logging.getLogger("genesis.zonos3")
 
@@ -78,12 +80,40 @@ def refusal(status: int, message: str) -> JSONResponse:
     return JSONResponse({"error": {"message": message}}, status)
 
 
+def sound_of(engine: Engine, codes: list[list[int]]) -> torch.Tensor:
+    """The sound that the codes of a voice stand for, by the engine's own decoder.
+
+    The model takes codes as a voice too, and speaks 18 to 30 dB too quietly then: its checkpoint was made for the
+    latents of a sound. The decoder has one worker thread and stream, and `_call` is the door to it.
+    """
+    codec = engine.replicas[0].codec
+    decoder = codec.decoder
+    frames = torch.tensor(codes, dtype=torch.long).T.unsqueeze(0)
+
+    def decoded() -> torch.Tensor:
+        # The gain keeps loud speech from clipping in an answer. A voice is taken at its own level.
+        return (decoder.decode(frames)[0] / decoder.headroom_gain).float().cpu()
+
+    return codec._call(decoded).clamp(-1.0, 1.0)
+
+
+def leveled(wave: torch.Tensor) -> torch.Tensor:
+    """A quiet recording gives a quiet voice, so every voice is taken at the same loudness."""
+    loud = wave.square().mean().sqrt()
+    top = wave.abs().max()
+
+    if loud < 1e-5:
+        raise Refused(400, "the voice is silent")
+
+    return wave * min(REF_RMS / float(loud), 0.95 / float(top))
+
+
 def reference(engine: Engine, body: Speech) -> list[Voice]:
     if body.ref_audio and body.ref_audio_codes:
         raise Refused(400, "give ref_audio or ref_audio_codes, not both")
 
     if body.ref_audio_codes:
-        return [Voice(torch.tensor(body.ref_audio_codes, dtype=torch.int16), body.ref_text)]
+        return [engine.voice(leveled(sound_of(engine, body.ref_audio_codes)), SAMPLE_RATE, body.ref_text)]
 
     if not body.ref_audio:
         return []
@@ -96,7 +126,7 @@ def reference(engine: Engine, body: Speech) -> list[Voice]:
     if wave.shape[-1] > rate * MAX_REF_SECONDS:
         raise Refused(400, f"ref_audio is longer than {MAX_REF_SECONDS} s")
 
-    return [engine.voice(wave, rate, body.ref_text)]
+    return [engine.voice(leveled(wave), rate, body.ref_text)]
 
 
 def sampling(seed: int | None):
