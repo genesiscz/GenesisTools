@@ -286,10 +286,10 @@ final class WorkAssistTests: XCTestCase {
         drafts.binding(key).wrappedValue = "My own words"
         drafts.takeModelText(reply, into: key)
         XCTAssertEqual(drafts.typed(key), "Model text")
-        XCTAssertEqual(drafts.ownText(key), "My own words")
+        XCTAssertEqual(drafts.ownTexts(key), ["My own words"])
         XCTAssertEqual(drafts.modelWriter(key), "work, a model")
         drafts.takeModelText(reply, into: key)
-        XCTAssertEqual(drafts.ownText(key), "My own words", "a second model text does not take the place of mine")
+        XCTAssertEqual(drafts.ownTexts(key), ["My own words"], "a second model text does not take the place of mine")
 
         let source = AssistSource()
         let section = WorkReminderSection(
@@ -308,6 +308,28 @@ final class WorkAssistTests: XCTestCase {
         XCTAssertNil(drafts.modelWriter(key))
     }
 
+    func testNoTextOfThePersonIsLostOverSeveralModelTexts() {
+        let drafts = WorkItemInspectorDrafts()
+        let key = WorkItemInspectorDrafts.Key(ref: "w_one", purpose: "reminder:neutral:en")
+        func write(_ text: String) {
+            drafts.takeModelText(WorkReminderText(who: "Ada", language: "en", text: text, by: "a model"), into: key)
+        }
+        drafts.binding(key).wrappedValue = "My own words"
+        write("First")
+        drafts.binding(key).wrappedValue = "First, changed"
+        write("Second")
+        var back: [String?] = []
+        for _ in 0..<3 {
+            drafts.takeOwnText(key)
+            back.append(drafts.typed(key))
+        }
+        XCTAssertEqual(back, ["First, changed", "My own words", "First, changed"])
+        drafts.binding(key).wrappedValue = "One more"
+        drafts.takeFixedText(key)
+        XCTAssertNil(drafts.typed(key))
+        XCTAssertEqual(drafts.ownTexts(key), ["My own words", "First, changed", "One more"])
+    }
+
     func testAnActiveItemOffersOneMoreStart() async throws {
         let source = AssistSource()
         source.choices = WorkAgentChoices(folder: "/code/pier", agents: choices.agents, brief: "Read w_one first.")
@@ -319,6 +341,17 @@ final class WorkAssistTests: XCTestCase {
             WidgetInboxRender.waitFor("the choices") { source.agentReads > 0 }
         }.joined(separator: "\n")
         XCTAssertTrue(drawn.contains("Start one more"), drawn)
+    }
+
+    func testARefusedUndoInTheHubSaysSoAndKeepsTheReason() async throws {
+        let source = AssistSource()
+        source.undoFails = true
+        let model = WorkScreenModel(source: source)
+        await model.undoEventEnd(ref: "w_one", rev: 7, project: nil)
+        let notice = try XCTUnwrap(model.noticeStack.notices.last)
+        XCTAssertEqual(notice.text, "The item was not opened again")
+        XCTAssertEqual(notice.tone, .error)
+        XCTAssertEqual(notice.actions.map(\.label), ["Details"])
     }
 
     func testTheLiveSourceNamesTheRevisionOfAnUndo() async throws {

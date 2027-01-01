@@ -88,7 +88,6 @@ private struct WorkReminderPanel: View {
     private func editor(_ draft: WorkReminderText) -> some View {
         let key = key(draft)
         let edited = drafts.typed(key)
-        let mine = drafts.ownText(key)
         let text = Binding(get: { drafts.typed(key) ?? draft.text }, set: { drafts.binding(key).wrappedValue = $0 })
         return VStack(alignment: .leading, spacing: 8) {
             GenSegmentedTabs("Tone", items: WorkReminderTone.allCases.map { .init($0, $0.title) },
@@ -127,11 +126,11 @@ private struct WorkReminderPanel: View {
                 .disabled(writing)
                 if edited != nil {
                     KitButton("Back to the fixed text", kind: .ghost, size: .small,
-                              identifier: "work.detail.reminder.reset") { drafts.forget(key) }
+                              identifier: "work.detail.reminder.reset") { drafts.takeFixedText(key) }
                 }
-                if let mine, mine != text.wrappedValue {
+                if drafts.ownTexts(key).contains(where: { $0 != edited }) {
                     KitButton("Back to my text", kind: .ghost, size: .small,
-                              identifier: "work.detail.reminder.mine") { text.wrappedValue = mine }
+                              identifier: "work.detail.reminder.mine") { drafts.takeOwnText(key) }
                 }
                 KitButton("Mark as reminded", symbol: "checkmark", kind: .ghost, size: .small,
                           tooltip: "Note that you sent it. \(who) leaves the waiting list for a while.",
@@ -196,18 +195,41 @@ private struct WorkReminderPanel: View {
 extension WorkItemInspectorDrafts {
     private func beside(_ key: Key, _ part: String) -> Key { Key(ref: key.ref, purpose: "\(key.purpose):\(part)") }
 
+    /// What the person typed and no longer stands in the field, the newest last.
+    func ownTexts(_ key: Key) -> [String] {
+        var texts: [String] = []
+        while let text = typed(beside(key, "mine\(texts.count)")) { texts.append(text) }
+        return texts
+    }
+
+    /// The field's text joins the kept ones; a model's text that the person did not change is no text of theirs.
+    private func keepOwn(_ key: Key) {
+        let own = ownTexts(key)
+        guard let current = typed(key), current != typed(beside(key, "model")), !own.contains(current) else { return }
+        binding(beside(key, "mine\(own.count)")).wrappedValue = current
+    }
+
+    func takeFixedText(_ key: Key) {
+        keepOwn(key)
+        forget(key)
+    }
+
+    /// The newest text of their own, and with each further call the one before it, around again at the end.
+    func takeOwnText(_ key: Key) {
+        keepOwn(key)
+        let own = ownTexts(key)
+        guard !own.isEmpty else { return }
+        let at = typed(key).flatMap(own.firstIndex) ?? 0
+        binding(key).wrappedValue = own[at > 0 ? at - 1 : own.count - 1]
+    }
+
     func takeModelText(_ written: WorkReminderText, into key: Key) {
         // Read when the text arrives, so words typed while the model wrote are kept too.
-        if let current = typed(key), current != typed(beside(key, "model")) {
-            binding(beside(key, "mine")).wrappedValue = current
-        }
+        keepOwn(key)
         binding(beside(key, "model")).wrappedValue = written.text
         binding(beside(key, "by")).wrappedValue = written.by ?? "a model"
         binding(key).wrappedValue = written.text
     }
-
-    /// What the person typed before a model wrote over it.
-    func ownText(_ key: Key) -> String? { typed(beside(key, "mine")) }
 
     /// Who wrote the text in the field; nil once it is another text.
     func modelWriter(_ key: Key) -> String? {

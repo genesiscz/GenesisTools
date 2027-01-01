@@ -49,6 +49,7 @@ import {
     dialogReadingMax,
     drawerBounds,
     drawerWidth,
+    eventUndoOf,
     feedRowPerAction,
     fieldRows,
     groupRefs,
@@ -243,6 +244,7 @@ describe("item detail model", () => {
         expect(proofOf([...log, auto])?.byEvent).toBe(false);
         const event = { ...auto, actor: { ...auto.actor, kind: "connector" as const, harness: "work-triggers" } };
         expect(proofOf([...log, event])?.byEvent).toBe(true);
+        expect(eventUndoOf({ id: "w_a", rev: 7 })).toMatchObject({ ref: "w_a", ifRev: 7 });
         expect(proofOf([change("moved", { from: "open", to: "active" })])).toBeNull();
     });
 
