@@ -578,6 +578,7 @@ final class ClipsStudioTests: ClipsWindowCase {
     func testAStopAfterTheSentencesWereSavedStillHasItsUndo() async throws {
         let (model, backend) = try await openStudio()
         let old = model.rows.map(\.say)
+        model.askWrite()
         model.writeAnew()
         try await until("the job") { model.writing?.jobId == "job-write" }
         claudeWrote(backend)

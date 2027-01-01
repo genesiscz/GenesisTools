@@ -393,7 +393,7 @@ export const studioArea: AgentArea = {
             // The service asks for a person here, but this call does not go through the service.
             if (change.licences !== undefined || change.madePictures !== undefined) {
                 throw new Error(
-                    "Which licences a kind of video takes, and whether pictures may be made for it, is a rule of the person. He sets it with `tools clips studio series set`."
+                    "Which licences a kind of video takes, and whether pictures may be made for it, is a rule that only the person sets, with `tools clips studio series set`."
                 );
             }
 
