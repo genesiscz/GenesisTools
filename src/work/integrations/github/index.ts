@@ -7,7 +7,13 @@ import {
     findAssigned,
     movedPlaces,
 } from "@genesiscz/utils/work/integrations/assigned";
-import { beforeSend, commentAction, NotSent, type OutsideComment } from "@genesiscz/utils/work/integrations/comment";
+import {
+    beforeSend,
+    commentAction,
+    NotSent,
+    type OutsideComment,
+    stillOpen,
+} from "@genesiscz/utils/work/integrations/comment";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
@@ -47,6 +53,7 @@ async function postComment(
 
     const [, owner, repo, number] = at;
     const octokit = await beforeSend(client);
+    stillOpen(signal);
     const { data } = await octokit.rest.issues.createComment({
         owner,
         repo,

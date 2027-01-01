@@ -232,6 +232,48 @@ describe("an agent", () => {
         expect(arrived).toEqual([]);
     });
 
+    test.each(["no", "yes"] as const)(
+        "a late %s to an earlier question settles nothing of the new one",
+        async (late) => {
+            const ref = await filed();
+            await replyOutside({ ref, text: "hello" }, agent());
+            const slow = port({
+                person: () => ({
+                    ...person,
+                    async answer() {
+                        db.run("UPDATE outbox SET state = 'lapsed'");
+                        await replyOutside({ ref, text: "hello" }, agent());
+                        return late;
+                    },
+                }),
+            });
+            await outboxRun(agent(slow));
+            expect(asked.map(({ id }) => id.slice(-2))).toEqual([":1", ":2"]);
+            expect(rowsOf(await outbox({ ref }, agent()))).toMatchObject([{ state: "asked" }]);
+            expect(arrived).toEqual([]);
+        }
+    );
+
+    test.each([
+        [{ enabled: false }, "not sent: the integration is off"],
+        [{ approvals: { comment: "off" as const } }, "not sent: this action is turned off"],
+    ])("%o, set while his answer was awaited, sends nothing and the row says why", async (off, note) => {
+        const ref = await filed();
+        await replyOutside({ ref, text: "hello" }, agent());
+        const slow = port({
+            person: () => ({
+                ...person,
+                async answer() {
+                    await setUp(off);
+                    return "yes";
+                },
+            }),
+        });
+        await outboxRun(agent(slow));
+        expect(rowsOf(await outbox({ ref }, agent()))).toMatchObject([{ state: "asked", note }]);
+        expect(arrived).toEqual([]);
+    });
+
     test("with the level allow it is not asked", async () => {
         await setUp({ approvals: { comment: "allow" }, settings: { signature: " (bot)" } });
         const reply = await replyOutside({ ref: await filed(), text: "hello" }, agent());

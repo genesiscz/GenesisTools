@@ -122,10 +122,10 @@ function applyMoved(db: Database, change: NewChange): void {
     ]);
 
     // The session that did the work is the worker: a finish that waits for the owner names the agent, and the
-    // owner's confirm of it keeps that agent.
+    // owner's confirm of it keeps that agent. An event or a tracker that ends an item did no work.
     const finished = p.to === "fixed" || (p.to === "done" && p.from !== "fixed");
 
-    if (finished && change.actor.kind !== "legacy") {
+    if (finished && change.actor.kind !== "legacy" && change.actor.kind !== "connector") {
         db.run("UPDATE items SET worker = ? WHERE id = ?", [json(stampOf(change.actor)), change.item]);
     }
 }

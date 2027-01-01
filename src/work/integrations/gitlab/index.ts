@@ -9,7 +9,13 @@ import {
     movedPlaces,
     noAnswer,
 } from "@genesiscz/utils/work/integrations/assigned";
-import { beforeSend, commentAction, NotSent, type OutsideComment } from "@genesiscz/utils/work/integrations/comment";
+import {
+    beforeSend,
+    commentAction,
+    NotSent,
+    type OutsideComment,
+    stillOpen,
+} from "@genesiscz/utils/work/integrations/comment";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
@@ -38,7 +44,10 @@ const noLogin = (reason: string, hostname?: string) =>
 const PAGE = /^(https?:\/\/[^/]+)\/(.+?)\/-\/(merge_requests|issues)\/(\d+)(?:[/?#].*)?$/i;
 
 /** The token is the one that this Mac has for the host of the page. `restWrite` sends a POST once. */
-async function postComment({ page, text }: OutsideComment, connect: typeof ownApi): Promise<string> {
+async function postComment(
+    { page, text }: OutsideComment,
+    { connect, signal }: { connect: typeof ownApi; signal: AbortSignal }
+): Promise<string> {
     const at = PAGE.exec(page);
 
     if (at === null) {
@@ -51,6 +60,7 @@ async function postComment({ page, text }: OutsideComment, connect: typeof ownAp
         const base = projectBase({ ...api, project: decodeURIComponent(project) });
         return { api, path: `${base}/${kind.toLowerCase()}/${iid}/notes` };
     });
+    stillOpen(signal);
     const note = await restWrite<{ id: number }>(api, { method: "POST", path, body: { body: text } });
     return `${page.replace(/[?#].*$/, "")}#note_${note.id}`;
 }
@@ -63,7 +73,7 @@ export function gitlabIntegration(connect: (host?: string) => Promise<GitLabApi>
         privacy: "work",
         settings: settingsSchema,
         evidence: { request: gitlabMrKind(), issue: gitlabIssueKind() },
-        actions: { comment: commentAction((comment) => postComment(comment, connect)) },
+        actions: { comment: commentAction((comment, { signal }) => postComment(comment, { connect, signal })) },
         reads: {
             everyMinutes: 10,
             scopes: "named",
