@@ -143,7 +143,15 @@ export function marksOf(ask: {
     who: string;
     refs?: readonly string[];
     at?: string;
+    dryRun: boolean;
 }): { who: string; marks: ReminderMark[] } | { refused: Reply<never> } {
+    // A person marked as reminded leaves the list for days, so nobody but the owner says that he sent it.
+    if (ask.ctx.actor.kind === "agent" && !ask.dryRun && !ask.ctx.ownerSaid?.trim()) {
+        const message =
+            'Only the owner knows that he sent a reminder. Ask him, then repeat with --owner-said "<his words>" (MCP: ownerSaid).';
+        return { refused: failReply("reminded", [errorDiagnostic("OWNER_REQUIRED", message)]) };
+    }
+
     const owed = owedBy("reminded", ask);
 
     if ("refused" in owed) {

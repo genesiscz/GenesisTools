@@ -113,10 +113,11 @@ export async function runMethod(
     }
 
     if (method === "weekAccept" && params.items !== undefined) {
-        const raw = params.items;
-
+        // The command builder reads JSON already; only text that it could not read is still a string.
         try {
-            params.items = SafeJSON.parse(Array.isArray(raw) ? raw.join(",") : String(raw), { strict: true });
+            const items =
+                typeof params.items === "string" ? SafeJSON.parse(params.items, { strict: true }) : params.items;
+            params.items = Array.isArray(items) ? items : [items];
         } catch (error) {
             const message = `items is not JSON: ${String(error)}`;
             emitAs(

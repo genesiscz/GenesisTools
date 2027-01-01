@@ -327,8 +327,10 @@ function DayColumn({
             .map((part) => ({ ref: proposal.ref, title: proposal.title, hours: part.hours }))
     );
     const room = roomOf(day, rows);
-    const blocked = week.calendar.state === "blocked";
-    const meetings = day.meetings.count === 1 ? "1 meeting" : `${day.meetings.count} meetings`;
+    const meetings =
+        day.meetings === null
+            ? null
+            : `${day.meetings.count === 1 ? "1 meeting" : `${day.meetings.count} meetings`}, ${day.meetings.hours} h`;
 
     return (
         <section
@@ -364,10 +366,10 @@ function DayColumn({
                 </h2>
                 <p className="text-xs text-muted-foreground tabular-nums">
                     {/* With a calendar that cannot be read, nobody knows how many hours are free. */}
-                    {day.past ? "over" : blocked ? "free hours not known" : `${day.free} h free`}
-                    {week.calendar.state === "read" && ` · ${meetings}, ${day.meetings.hours} h`}
+                    {day.past ? "over" : day.free === null ? "free hours not known" : `${day.free} h free`}
+                    {week.calendar.state === "read" && meetings !== null && ` · ${meetings}`}
                 </p>
-                {!day.past && !blocked && (
+                {!day.past && room !== null && (
                     <p
                         className={cn(
                             "text-xs tabular-nums",

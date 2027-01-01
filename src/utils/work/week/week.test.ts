@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { makeTempDir } from "@genesiscz/utils/paths";
+import { workFormatters } from "../formatters";
 import type { Actor, Item } from "../model/item";
 import { showItem } from "../read";
 import { type WorkContext, write } from "../service";
@@ -201,7 +202,17 @@ describe("week", () => {
             fix: "grant it",
         });
         expect(first.ok && first.data.proposals).toEqual([]);
+        // Nobody counted the meetings, so no number about them is given, here or in the text of the CLI and MCP.
+        expect(first.ok && first.data.days[0]).toMatchObject({ meetings: null, free: null, room: null });
+        const text = first.ok
+            ? workFormatters()
+                  .week.text(first.data, {} as never)
+                  .join("\n")
+            : "";
+        expect(text).toContain("2027-01-04  free hours not known\n");
+        expect(text).not.toContain("meeting");
         expect(second.ok && second.data.calendar.state).toBe("without");
+        expect(second.ok && second.data.days[0]).toMatchObject({ meetings: null, free: 8 });
         expect(second.ok && second.data.proposals).toHaveLength(1);
     });
 
@@ -231,6 +242,19 @@ describe("week", () => {
         expect(taken.ok && taken.data.items[0]?.before).toEqual({ start: null, due: null });
 
         expect(showItem(db, id)?.item.fields).toMatchObject({ start: "2027-01-05", due: "2027-01-06" });
+    });
+
+    test("a due day that the item has never moves later", async () => {
+        const id = await add("Send the offer", { fields: { due: "2027-01-06" } });
+        const accept = (due: string, dryRun = false) =>
+            weekAccept({ items: [{ ref: id, start: "2027-01-05", due }] }, { ctx: ctx(), dryRun, request: undefined });
+
+        const later = await accept("2027-01-15");
+        expect(later.ok === false && later.diagnostics[0]?.code).toBe("DUE_LATER");
+        expect((await accept("2027-01-15", true)).ok).toBe(false);
+        expect(showItem(db, id)?.item.fields).toMatchObject({ due: "2027-01-06" });
+        expect(showItem(db, id)?.item.fields.start).toBeUndefined();
+        expect((await accept("2027-01-06")).ok).toBe(true);
     });
 
     test("one bad row writes none of them", async () => {

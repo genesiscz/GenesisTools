@@ -1355,7 +1355,7 @@ export const workMethods = {
         result: z.unknown(),
         resultName: `${reply}, data: { items: Item[], marks: { ref, from, to }[] }`,
         effect: "reversible",
-        doc: "Note that you reminded a person: each wait keeps the time (waitingFor.remindedAt), in one write, and the person rests for the wait days. The start of the wait stays. Undo writes each mark's from back (none).",
+        doc: "Note that you reminded a person: each wait keeps the time (waitingFor.remindedAt), in one write, and the person rests for the wait days. The start of the wait stays. Undo writes each mark's from back (none). Only the owner says that he sent it: an agent passes his words as ownerSaid.",
     }),
     // Snooze (w_5ijkz4x5): a wait on "me" until a day, and a date trigger that clears it then.
     snooze: defineMethod({

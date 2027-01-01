@@ -2674,7 +2674,14 @@ export const workHandlers: WorkHandlers = {
 
     async reminded(p, session) {
         const now = new Date(nowOf(session));
-        const asked = marksOf({ ctx: callContext(session), now, who: p.who, refs: p.refs, at: p.at });
+        const asked = marksOf({
+            ctx: callContext(session),
+            now,
+            who: p.who,
+            refs: p.refs,
+            at: p.at,
+            dryRun: session.call.dryRun === true,
+        });
 
         if ("refused" in asked) {
             return asked.refused;

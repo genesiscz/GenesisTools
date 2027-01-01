@@ -30,6 +30,8 @@ const daysSince = (since: string, now: Date) => Math.max(0, Math.floor((now.getT
 
 const samePerson = (who: string) => who.trim().toLowerCase();
 
+const hasCapitals = (who: string) => who !== who.toLowerCase();
+
 /** The longest wait first. A person shows when one wait is `days` old and no reminder is younger than that. */
 export function waitsByPerson({ db, now, days, who }: WaitsAsk): PersonWaits[] {
     const closed = [...CLOSED_STATES];
@@ -62,7 +64,10 @@ export function waitsByPerson({ db, now, days, who }: WaitsAsk): PersonWaits[] {
         const person = people.get(key) ?? { who: wait.who, newest: wait.since, remindedAt: null, items: [] };
         const link = fields.origin?.link ?? wait.link;
 
-        if (wait.since >= person.newest) {
+        // The shown name keeps its capitals: a newer wait typed in small letters does not take them away.
+        const better = Number(hasCapitals(wait.who)) - Number(hasCapitals(person.who));
+
+        if (better > 0 || (better === 0 && wait.since >= person.newest)) {
             person.who = wait.who;
             person.newest = wait.since;
         }

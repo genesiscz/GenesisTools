@@ -41156,11 +41156,11 @@ public struct WorkWeekResultOption0ValueDataDaysItemMeetings: Codable, Sendable 
 public struct WorkWeekResultOption0ValueDataDaysItem: Codable, Sendable {
     public var `day`: String
     public var `past`: Bool
-    public var `meetings`: WorkWeekResultOption0ValueDataDaysItemMeetings
-    public var `free`: Double
+    public var `meetings`: WorkWeekResultOption0ValueDataDaysItemMeetings?
+    public var `free`: Double?
     public var `standing`: Double
-    public var `room`: Double
-    public init(`day`: String, `past`: Bool, `meetings`: WorkWeekResultOption0ValueDataDaysItemMeetings, `free`: Double, `standing`: Double, `room`: Double) {
+    public var `room`: Double?
+    public init(`day`: String, `past`: Bool, `meetings`: WorkWeekResultOption0ValueDataDaysItemMeetings? = nil, `free`: Double? = nil, `standing`: Double, `room`: Double? = nil) {
         self.`day` = `day`
         self.`past` = `past`
         self.`meetings` = `meetings`
@@ -41173,10 +41173,10 @@ public struct WorkWeekResultOption0ValueDataDaysItem: Codable, Sendable {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`day` = try box.decode(String.self, forKey: .`day`)
         self.`past` = try box.decode(Bool.self, forKey: .`past`)
-        self.`meetings` = try box.decode(WorkWeekResultOption0ValueDataDaysItemMeetings.self, forKey: .`meetings`)
-        self.`free` = try box.decode(Double.self, forKey: .`free`)
+        self.`meetings` = try box.decode(WorkWeekResultOption0ValueDataDaysItemMeetings?.self, forKey: .`meetings`)
+        self.`free` = try box.decode(Double?.self, forKey: .`free`)
         self.`standing` = try box.decode(Double.self, forKey: .`standing`)
-        self.`room` = try box.decode(Double.self, forKey: .`room`)
+        self.`room` = try box.decode(Double?.self, forKey: .`room`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
