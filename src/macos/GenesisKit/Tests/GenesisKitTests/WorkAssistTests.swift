@@ -122,7 +122,8 @@ final class WorkAssistTests: XCTestCase {
             let source = AssistSource()
             source.markedFrom = before
             let screen = WorkScreenModel(source: source)
-            await screen.markReminded(who: "Ada", ref: "w_one", project: "Pier")
+            let noted = await screen.markReminded(who: "Ada", ref: "w_one", project: "Pier")
+            XCTAssertTrue(noted, "the panel closes on it")
             XCTAssertEqual(source.marks, [nil], "with no time the store takes the moment of the click")
             let notice = try XCTUnwrap(screen.noticeStack.notices.last { $0.actions.contains { $0.label == "Undo" } })
             XCTAssertTrue(notice.text.contains("Ada"), notice.text)

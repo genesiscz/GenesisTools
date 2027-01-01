@@ -178,13 +178,15 @@ private struct WorkReminderPanel: View {
         guard !marking else { return }
         marking = true
         defer { marking = false }
-        await model.markReminded(who: who, ref: item.id, project: item.project)
+        // The line under the closed panel says "Reminded <day>"; a failure keeps the text on screen.
+        if await model.markReminded(who: who, ref: item.id, project: item.project) { close() }
     }
 }
 
 extension WorkScreenModel {
     /// "Mark as reminded": the wait keeps the time, and the notice's Undo puts the time before back.
-    func markReminded(who: String, ref: String, project: String?) async {
+    @discardableResult
+    func markReminded(who: String, ref: String, project: String?) async -> Bool {
         do {
             let marks = try await source.reminded(who: who, refs: [ref], at: nil, project: project)
             reload()
@@ -193,10 +195,12 @@ extension WorkScreenModel {
                     Task { await self?.unmarkReminded(who: who, marks: marks, project: project) }
                 }
             ]))
+            return true
         } catch {
             let report = FailureReport.unexpected(error.localizedDescription, outcome: "The reminder was not noted",
                                                   action: "Mark as reminded", area: "work")
             noticeStack.push(.init(text: "The reminder was not noted", tone: .error, actions: [.details(report)]))
+            return false
         }
     }
 

@@ -1879,59 +1879,55 @@ final class HubModel {
         settlingLaunch = true
         defer { settlingLaunch = false }
         didSettleLaunch = true
-        if initialMode == .worktrees {
+        let settled: () -> Void = { [weak self] in
+            self?.onSettled?()
+            self?.onSettled = nil
+        }
+        // No `default`: a new mode is a compile error here, and never a cold start that shows Sessions.
+        switch initialMode {
+        case .worktrees:
             if let first = sessions.first {
                 selectedID = first.id
             }
             setMode(.worktrees)
-        } else if initialMode == .prs {
-            MainActor.assumeIsolated {
-                prs.onLoaded = { [weak self] in
-                    self?.onSettled?()
-                    self?.onSettled = nil
-                }
-            }
+        case .prs:
+            MainActor.assumeIsolated { prs.onLoaded = settled }
             setMode(.prs)
-        } else if initialMode == .agents {
+        case .agents:
             MainActor.assumeIsolated {
                 // A wanted child settles on its transcript's first page; the list alone settles here.
                 if agents.selectedID == nil {
                     agents.onLoaded = { [weak self] in
-                        guard let self, self.agents.selectedID == nil else { return }
-                        self.onSettled?()
-                        self.onSettled = nil
+                        guard self?.agents.selectedID == nil else { return }
+                        settled()
                     }
                 }
             }
             setMode(.agents)
-        } else if initialMode == .usage {
-            // The Usage mode reads its doors when it opens; a snapshot waits for them (`HubSnapshotLoads` "usage").
-            setMode(.usage)
-            onSettled?()
-            onSettled = nil
-        } else if initialMode == .work {
-            // The Work mode loads when it opens; a snapshot waits for its first answer.
-            MainActor.assumeIsolated {
-                work.onLoaded = { [weak self] in
-                    self?.onSettled?()
-                    self?.onSettled = nil
-                }
-            }
-            setMode(.work)
-        } else if initialMode == .inbox || initialMode == .timeline {
-            let settle: () -> Void = { [weak self] in
-                self?.onSettled?()
-                self?.onSettled = nil
-            }
-            MainActor.assumeIsolated {
-                if initialMode == .inbox { inbox.onLoaded = settle } else { timeline.onLoaded = settle }
-            }
+        case .usage, .ask:
+            // Both read their doors when they open; a snapshot of Usage waits for them (`HubSnapshotLoads` "usage").
             setMode(initialMode)
-        } else if wantedSession == AgentProcs.selectionID {
+            settled()
+        case .work:
+            // The Work mode loads when it opens; a snapshot waits for its first answer.
+            MainActor.assumeIsolated { work.onLoaded = settled }
+            setMode(.work)
+        case .inbox:
+            MainActor.assumeIsolated { inbox.onLoaded = settled }
+            setMode(.inbox)
+        case .timeline:
+            MainActor.assumeIsolated { timeline.onLoaded = settled }
+            setMode(.timeline)
+        case .sessions:
+            settleSelection(settled)
+        }
+    }
+
+    private func settleSelection(_ settled: () -> Void) {
+        if wantedSession == AgentProcs.selectionID {
             // `--session ::procs` opens the Agent processes pane, which has no transcript to settle on.
             select(AgentProcs.selectionID)
-            onSettled?()
-            onSettled = nil
+            settled()
         } else if let wanted = wantedSession, wantedSessionRow == nil {
             MainActor.assumeIsolated { openOlderSession(wanted, settle: true) }
         } else if let first = wantedSessionRow ?? sessions.first {
@@ -2613,7 +2609,7 @@ struct HubRootView: View {
                 HubWorkContent(model: model, screen: model.work.screen)
                     .flexiblePane(neighbourOf: "hub.sidebar")
             case .ask:
-                AskMain(ask: model.ask)
+                AskMain(ask: model.ask) { ref in model.apply(HubRequest(["--work", ref])) }
                     .flexiblePane(neighbourOf: "hub.sidebar")
             case .agents:
                 // Held like Sessions: the transcript keeps its layout while the sidebar drags.

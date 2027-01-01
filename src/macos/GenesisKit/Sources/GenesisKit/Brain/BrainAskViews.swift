@@ -34,6 +34,7 @@ public struct BrainAskView: View {
                 .focused($fieldFocused)
                 .onSubmit { Task { await model.ask() } }
                 .onExitCommand { model.clear() }
+                .accessibilityLabel("Question")
                 .accessibilityIdentifier("brain.ask.field")
             KitButton("Ask", symbol: "magnifyingglass", kind: .primary,
                       tooltip: "Find the passages (Return). No model reads anything.",
@@ -146,8 +147,10 @@ private struct BrainPassageRow: View {
                     }
                 }
             }
-            Text(verbatim: passage.text).font(.system(size: 12)).textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            if !passage.text.isEmpty {
+                Text(verbatim: passage.text).font(.system(size: 12)).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text(verbatim: passage.outside ? "\(place) · written by others" : place)
                 .font(.system(size: 11)).foregroundStyle(.secondary)
         }

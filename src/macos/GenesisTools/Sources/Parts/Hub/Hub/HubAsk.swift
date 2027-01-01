@@ -17,10 +17,20 @@ extension HubAskModel: HubModeModel {
     func navTitle(selection: String) -> String { "Ask" }
     var showsTitlebarHeader: Bool { true }
     func reload() { Task { await page.loadSidebar() } }
+
+    /// The item behind a work passage's link (`…/item/w_…` of the work web on this Mac). That web page answers only
+    /// while the dashboard runs, and the hub shows the item itself.
+    nonisolated static func workItem(_ url: URL) -> String? {
+        guard ["127.0.0.1", "localhost"].contains(url.host), url.pathComponents.count == 3,
+              url.pathComponents[1] == "item" else { return nil }
+        return url.lastPathComponent
+    }
 }
 
 struct AskMain: View {
     let ask: HubAskModel
+    /// Shows an item in the Work mode.
+    let openItem: (String) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -34,6 +44,11 @@ struct AskMain: View {
                 .titlebarLabel()
             }
             BrainAskView(model: ask.page)
+                .environment(\.openURL, OpenURLAction { url in
+                    guard let ref = HubAskModel.workItem(url) else { return .systemAction }
+                    openItem(ref)
+                    return .handled
+                })
         }
         .hubSurface(.content)
     }

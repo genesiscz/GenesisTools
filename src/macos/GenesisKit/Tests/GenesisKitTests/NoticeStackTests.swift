@@ -343,6 +343,24 @@ final class NoticeStackTests: XCTestCase {
         XCTAssertGreaterThan(onContent.minY, 2500, "without a viewport it sits at the content's end: \(onContent)")
     }
 
+    /// The hub's window has a stack of its own around panes that have theirs: each one is drawn, and a model that is
+    /// attached twice is drawn once.
+    func testAStackInsideAnotherOneIsDrawnToo() async throws {
+        let pane = stack(ManualNoticeClock()), window = stack(ManualNoticeClock())
+        pane.push(StackedNotice(text: "From the pane", lasting: .untilDismissed))
+        window.push(StackedNotice(text: "From the window", lasting: .untilDismissed))
+        FrameProbe.enabled = true
+        defer { FrameProbe.enabled = false; FrameProbe.reset() }
+        let root = HStack { Color.clear.noticeStack(pane).noticeStack(pane) }.noticeStack(window)
+            .frame(width: 500, height: 400).noticeStackViewport()
+        let host = NSHostingView(rootView: root)
+        host.frame = NSRect(x: 0, y: 0, width: 500, height: 400)
+        let inner = try await settledFrame("notice-stack-item:From the pane", in: host)
+        let outer = try await settledFrame("notice-stack-item:From the window", in: host)
+        XCTAssertFalse(inner.intersects(outer), "\(inner) and \(outer) cover each other")
+        XCTAssertLessThan(abs(inner.midY - outer.midY), inner.height * 1.9, "the pane's stack is drawn once")
+    }
+
     /// A new notice never moves the ones already there, at either edge a stack is pinned to: pinned at the bottom
     /// the newest goes above the others, pinned at the top below them (Meetings, `meetings.notices.place`).
     func testANewNoticeMovesNoOlderOneAtEitherEdge() async throws {
