@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { canonicalAgent } from "@genesiscz/utils/agent/recipient";
 import { formatTimecode } from "@genesiscz/utils/format";
 import { projectPathFor } from "@genesiscz/utils/recording-editor/project";
 import { warningsOf } from "./card-warnings";
@@ -340,7 +341,11 @@ function cardOf(
         recordingId: recordingOf(clip, prepared),
         origin: originOf(clip, chosenFor),
         clippedBy: clip.clippedBy,
-        decidedBy: decision ? (decision.by.kind === "person" ? "you" : (decision.by.name ?? "an agent")) : null,
+        decidedBy: decision
+            ? decision.by.kind === "person"
+                ? "you"
+                : (canonicalAgent(decision.by.name) ?? decision.by.name ?? "an agent")
+            : null,
         why,
         main: chosenFor ?? heardMost(marks ?? []),
         quote: told && quoteSec !== null ? { words: told.quote, atSec: quoteSec } : null,

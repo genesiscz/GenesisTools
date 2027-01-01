@@ -225,17 +225,20 @@ struct RecordingPanel: View {
                 .frame(width: 152)
             }
             Spacer(minLength: 8)
-            ViewThatFits(in: .horizontal) { keys(isShort: false); keys(isShort: true) }
+            ViewThatFits(in: .horizontal) { keys(.full); keys(.short); keys(.least) }
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(skin(.field), in: RoundedRectangle(cornerRadius: ClipsMeasure.panelCorner, style: .continuous))
     }
 
-    /// Other ways from here. With the clips of viewers among them the first one is shorter.
-    private func keys(isShort: Bool) -> some View {
+    /// How many words the keys have room for.
+    private enum Words { case full, short, least }
+
+    /// Other ways from here. With the clips of viewers among them the first one is shorter, then the laughs too.
+    private func keys(_ words: Words) -> some View {
         HStack(spacing: 8) {
-            Button { shell.go(toSecond: model.isInFront ? model.player.second : shell.onStage?.atSec ?? 0) } label: { KeyLabel(title: isShort ? "Cut by hand" : "Cut another part by hand", symbol: "scissors", letter: "I O") }
+            Button { shell.go(toSecond: model.isInFront ? model.player.second : shell.onStage?.atSec ?? 0) } label: { KeyLabel(title: words == .full ? "Cut another part by hand" : "Cut by hand", symbol: "scissors", letter: "I O") }
                 .buttonStyle(.clipsKey(.plain)).instantTooltip("Drag over the landscape, or press I at the start and O at the end")
             ViewerClipsKeys(shell: shell, activity: activity, spike: spikeInFront)
             if activity.lane("chat") == nil {
@@ -243,7 +246,7 @@ struct RecordingPanel: View {
                     .instantTooltip(activity.lanes.first { $0.id == "chat" }?.missing ?? "The chat was not read yet")
             }
             if (activity.signals ?? []).isEmpty, shell.can(ClipsAPI.Measure.name) {
-                Button { model.measure.isOpen = true } label: { KeyLabel(title: model.lookJob == nil ? "Look for laughs" : "Looking", symbol: "face.smiling") }.buttonStyle(.clipsKey(.plain)).disabled(model.lookJob != nil)
+                Button { model.measure.isOpen = true } label: { KeyLabel(title: model.lookJob != nil ? "Looking" : words == .least ? "Laughs" : "Look for laughs", symbol: "face.smiling") }.buttonStyle(.clipsKey(.plain)).disabled(model.lookJob != nil)
                     .instantTooltip("In the whole recording. It says first how long that takes.")
             }
         }
