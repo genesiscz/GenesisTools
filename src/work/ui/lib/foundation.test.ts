@@ -32,6 +32,7 @@ import {
     keepForm,
     readDraft,
     readKeptForm,
+    stillSent,
     verbField,
 } from "@app/work/ui/lib/drafts";
 import { Term } from "@app/work/ui/lib/glossary";
@@ -1162,6 +1163,19 @@ describe("drafts", () => {
 
         keepDraft("w_atlas01", "body", "The saved text, changed", "The saved text", 3, store);
         expect(readDraft("w_atlas01", "body", store)?.rev).toBe(3);
+    });
+
+    test("a write drops the draft it sent, never a newer one typed while it was on its way", () => {
+        const store = memoryDrafts();
+
+        keepDraft("w_atlas01", "origin-reply", "first\n", "", 0, store);
+        expect(stillSent("w_atlas01", "origin-reply", "first", store)).toBe(true);
+
+        keepDraft("w_atlas01", "origin-reply", "second", "", 0, store);
+        expect(stillSent("w_atlas01", "origin-reply", "first", store)).toBe(false);
+
+        keepDraft("w_atlas01", "origin-reply", "", "", 0, store);
+        expect(stillSent("w_atlas01", "origin-reply", "first", store)).toBe(true);
     });
 
     test("words about one item are that item's draft, about several the page's", () => {

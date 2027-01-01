@@ -22,7 +22,8 @@ an item by itself (0086); a text in his name is another thing.
 4. **The row comes before the send.** Its id is a hash of the tool, the action, the item and the text, so a repeat is the same
    row. The row goes to `sending` in one statement before the request leaves, and the text leaves the store with that step.
 5. **An unknown result is never sent again.** A 4xx says that the server took nothing, so that text can be sent again. A
-   time-out, a lost connection or a 5xx leaves the row in `sending` with the reason, and a person looks.
+   time-out, a lost connection or a 5xx leaves the row in `sending` with the reason, and a person looks. What fails before
+   the request, such as settings, a config file or a sign-in, is known to have sent nothing.
 6. **A sandbox home sends nothing**, also not for the owner.
 
 ## Considered and rejected

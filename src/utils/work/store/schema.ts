@@ -448,4 +448,18 @@ export const WORK_MIGRATIONS: Migration[] = [
             db.run("CREATE INDEX agent_starts_item ON agent_starts (item, id)");
         },
     },
+    {
+        id: "2027-01-work-held-banners-claim",
+        description: "notify: a held banner is claimed while it is told, and leaves only once the inbox has it",
+        apply(db) {
+            db.run("ALTER TABLE held_banners ADD COLUMN claimed_ts TEXT");
+        },
+    },
+    {
+        id: "2027-01-work-agent-starts-launched",
+        description: "agents: a start whose launcher never ran is told from one that may have made a session",
+        apply(db) {
+            db.run("ALTER TABLE agent_starts ADD COLUMN launched INTEGER NOT NULL DEFAULT 1");
+        },
+    },
 ];

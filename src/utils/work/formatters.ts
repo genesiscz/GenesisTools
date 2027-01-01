@@ -30,7 +30,7 @@ import type {
     OutboxRow,
     ReplyResult,
 } from "./integrations/shapes";
-import type { CloseCheck, Item, OutsideBlocker, WaitingFor, WaitingRow } from "./model/item";
+import type { CloseCheck, OutsideBlocker, WaitingFor, WaitingRow } from "./model/item";
 import { OUTSIDE_HEAD, OUTSIDE_TEXT, originText, outsideText, type RowOrigin } from "./model/origin";
 import type { MovedPayload } from "./model/payloads";
 import type { RowPairings } from "./pairing-rows";
@@ -318,14 +318,9 @@ function cameFrom(origin: RowOrigin): string {
     return `${lead}${escapeTerminalControls(originText(origin))}  ${minuteOf(origin.at)}`;
 }
 
-/** Where an integration found it, under its row. Until somebody accepts the item, its title is outside text too. */
-function originLines({ origin, state }: Pick<ItemRow, "origin" | "state">, indent = "    "): string[] {
-    if (origin === undefined) {
-        return [];
-    }
-
-    const outside = state === "spotted" ? `  (${OUTSIDE_TEXT})` : "";
-    return [`${indent}${cameFrom(origin)}${outside}`];
+/** Where an integration found it, under its row. The sender and the place stay outside text after the accept too. */
+function originLines({ origin }: Pick<ItemRow, "origin">, indent = "    "): string[] {
+    return origin === undefined ? [] : [`${indent}${cameFrom(origin)}  (${OUTSIDE_TEXT})`];
 }
 
 /** The pairings a `list --pairing` row carries, one indented line each. */
@@ -451,13 +446,14 @@ function proofLines({ item, log }: ShowResult): string[] {
 }
 
 /** The title, and for an item that an integration found, where it came from. */
-function titleLines({ title, state, fields: { origin } }: Pick<Item, "title" | "state" | "fields">): string[] {
-    const spotted = state === "spotted";
+function titleLines({ item: { title, fields }, titleOutside }: Pick<ShowResult, "item" | "titleOutside">): string[] {
+    const { origin } = fields;
+    const unaccepted = titleOutside === true;
     return origin === undefined
         ? [title]
         : [
-              ...(spotted ? [] : [escapeTerminalControls(title)]),
-              ...outsideText({ title, origin, spotted }).map(escapeTerminalControls),
+              ...(unaccepted ? [] : [escapeTerminalControls(title)]),
+              ...outsideText({ title, origin, unaccepted }).map(escapeTerminalControls),
               `${cameFrom(origin)}${origin.link === null ? "" : `  ${escapeTerminalControls(origin.link)}`}`,
           ];
 }
@@ -466,7 +462,7 @@ function showText(data: ShowResult, section: string | undefined): string[] {
     const { item } = data;
     const head = [
         `${item.id}  ${item.state}  ${item.type}${item.severity ? `  ${item.severity}` : ""}  ${item.project}`,
-        ...titleLines(item),
+        ...titleLines(data),
         ...(data.ancestors.length > 0 ? [`path: ${data.ancestors.map((row) => row.ref).join(" > ")}`] : []),
         ...(data.rollup !== undefined ? [`below: ${data.rollup.open}/${data.rollup.total} open`] : []),
     ];
@@ -673,7 +669,13 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
                     ? ["(no items)"]
                     : rows.flatMap((row) =>
                           isItemRow(row)
-                              ? [rowLine(row), ...originLines(row), ...pairingLines(row)]
+                              ? [
+                                    rowLine(row),
+                                    ...originLines(row),
+                                    // A picked row without its origin still says that its title is outside text.
+                                    ...("outside" in row && row.origin === undefined ? [`    (${OUTSIDE_TEXT})`] : []),
+                                    ...pairingLines(row),
+                                ]
                               : [SafeJSON.stringify(pickedRow(row))]
                       ),
             table: (rows) => ({
@@ -1055,9 +1057,12 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
             text: ({ integration, file }) => [...integrationText(integration), `  saved in ${file}`],
         }),
         reply: defineFormatter<ReplyResult>({
-            text: ({ text, out, dryRun }) =>
+            text: ({ text, place, out, dryRun }) =>
                 dryRun || out === null
-                    ? ["would go out:", ...text.split("\n").map((line) => `> ${escapeTerminalControls(line)}`)]
+                    ? [
+                          `would go out to ${escapeTerminalControls(place)}:`,
+                          ...text.split("\n").map((line) => `> ${escapeTerminalControls(line)}`),
+                      ]
                     : [outLine(out)],
         }),
         outbox: defineFormatter<OutboxResult>({

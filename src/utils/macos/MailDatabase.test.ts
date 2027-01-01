@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, it } from "bun:test";
 import { MailDatabase, selectStaleMailChunkIds } from "./MailDatabase";
-import { mailAnswer, readWaitingMails, type WaitingAsk } from "./mail/waiting";
+import { mailAnswer, readWaitingMails, sentFrom, type WaitingAsk } from "./mail/waiting";
 
 function setupIndex(db: Database): void {
     db.exec(
@@ -284,6 +284,68 @@ describe("mails that wait for the owner's answer", () => {
         box.add({ from: "me@example.com", to: "ann@example.org", at: 2, thread: 2, box: "Koncepty" });
         later(box);
         expect(threads(box.db)).toHaveLength(2);
+    });
+
+    it("takes no draft for a mail he sent: nobody is known by it, and it is no sign that Mail received", () => {
+        const box = mailbox();
+        box.add({ from: "me@example.com", to: "zoe@example.org", at: 0, thread: 1, flags: DRAFT, box: "Local" });
+        box.add({ from: "me@example.com", to: "zoe@example.org", at: 0, thread: 2, box: "Drafts" });
+        box.add({ from: "zoe@example.org", at: 1, thread: 3 });
+        box.add({ from: "me@example.com", to: "ann@example.org", at: 72, thread: 4, box: "Outbox" });
+        // Only the draft in the outbox is two days later: Mail received nothing since the mail.
+        expect(threads(box.db)).toEqual([]);
+        later(box);
+        expect(threads(box.db)).toEqual(["Thread 3 (stranger)"]);
+    });
+
+    it("waits from the first mail after one that a mail program marked as answered, also with no sent mail", () => {
+        const box = mailbox();
+        const marked = box.add({ from: "ann@example.org", at: 1, thread: 1, flags: ANSWERED });
+        const follow = box.add({ from: "ann@example.org", at: 2, thread: 1 });
+        const older = box.add({ from: "bob@example.org", at: 1, thread: 2 });
+        box.add({ from: "bob@example.org", at: 2, thread: 2, flags: ANSWERED });
+        later(box);
+        const { mails } = readWaitingMails(box.db, ask());
+        expect(mails.map(({ waitId, known }) => [waitId, known])).toEqual([[`<m${follow}@example.com>`, true]]);
+        expect(mailAnswer(box.db, OWN, `m${follow}@example.com`)).toEqual({ state: "waiting" });
+        expect(mailAnswer(box.db, OWN, `m${marked}@example.com`)).toEqual({ state: "answered", at: null });
+        expect(mailAnswer(box.db, OWN, `m${older}@example.com`)).toEqual({ state: "answered", at: null });
+    });
+
+    it("looks at no more mails than the limit, and goes on after the last one it looked at", () => {
+        const box = mailbox();
+        const rows = [1, 2, 3].map((thread) => box.add({ from: "ann@example.org", at: thread, thread }));
+
+        for (const thread of [1, 2]) {
+            box.add({ from: "me@example.com", to: "ann@example.org", at: 4, thread });
+        }
+
+        later(box);
+        const page = readWaitingMails(box.db, ask({ limit: 2 }));
+        expect(page).toEqual({ mails: [], end: rows[1], more: true });
+        expect(threads(box.db, { limit: 2, after: page.end })).toEqual(["Thread 3"]);
+    });
+
+    it("takes what his sent mailbox carries as its sender for his own, also when no account lists it", () => {
+        const box = mailbox();
+        const sent = encodeURIComponent("Odeslaná pošta".normalize("NFD"));
+        box.add({ from: "ann@example.org", to: "me@example.com", at: 1, thread: 1 });
+        const answered = box.add({ from: "ann@example.org", at: 1, thread: 2 });
+        box.add({ from: "Hello@example.com", to: "ann@example.org", at: 2, thread: 2, box: sent });
+        box.add({ from: "hello@example.com", to: "me@example.com", at: 3, thread: 3 });
+        box.add({ from: "desk@example.com", to: "ann@example.org", at: 2, thread: 4, box: "%5BGmail%5D/Sent%20Mail" });
+        box.add({ from: "sentry@example.net", at: 2, thread: 5, box: "Sentry" });
+        const waiting = encodeURIComponent("Pošta k odeslání".normalize("NFD"));
+        box.add({ from: "draft@example.com", to: "ann@example.org", at: 2, thread: 6, box: waiting });
+        later(box);
+
+        expect(sentFrom(box.db).sort()).toEqual(["desk@example.com", "hello@example.com"]);
+        const own = [...OWN, ...sentFrom(box.db)];
+        expect(threads(box.db, { own })).toEqual(["Thread 1", "Thread 5 (stranger)"]);
+        expect(mailAnswer(box.db, own, `m${answered}@example.com`)).toEqual({
+            state: "answered",
+            at: START + 2 * HOUR,
+        });
     });
 
     it("keeps one wait for a thread, from the first mail since his last answer", () => {

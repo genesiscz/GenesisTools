@@ -42,6 +42,11 @@ const port: AgentPort = {
     ownerNotes: async () => false,
     async start(ask) {
         started.push(ask);
+
+        if (ask.prompt.includes("no launcher")) {
+            return { name: null, error: "a sandbox home starts no agent", launched: false };
+        }
+
         return ask.account === "work"
             ? { name: null, error: "cmux does not run" }
             : { name: "codex-app-1", error: null };
@@ -125,13 +130,54 @@ describe("an agent on an item", () => {
         expect(started).toHaveLength(3);
     });
 
-    test("a start that failed says why and does not block the next one", async () => {
+    test("a launcher that ended with an error may have made a session, so the next start needs --again", async () => {
         const ref = await item("add");
         expect(await start({ ref, account: "work" })).toMatchObject({
             ok: false,
             diagnostics: [{ code: "NOT_STARTED", message: "codex did not start: cmux does not run" }],
         });
+        expect(await codeOf(start({ ref }))).toBe("ALREADY_STARTED");
+        expect((await start({ ref, again: true })).ok).toBe(true);
+    });
+
+    test("a start whose launcher never ran does not block the next one", async () => {
+        const ref = await item("add");
+        expect(await codeOf(start({ ref, note: "no launcher" }))).toBe("NOT_STARTED");
         expect((await start({ ref })).ok).toBe(true);
+    });
+
+    test("the repeat check reads past the five starts that the page shows", async () => {
+        const ref = await item("add");
+        await start({ ref });
+
+        for (let i = 0; i < 5; i++) {
+            await start({ ref, again: true, note: "no launcher" });
+        }
+
+        expect(await codeOf(start({ ref }))).toBe("ALREADY_STARTED");
+    });
+
+    test("two calls that look for an agent at the same time start one", async () => {
+        const ref = await item("add");
+        const looking: (() => void)[] = [];
+        const slow: AgentPort = {
+            ...port,
+            async choices() {
+                await new Promise<void>((resolve) => looking.push(resolve));
+                return port.choices();
+            },
+        };
+        const by = ctx("owner");
+        const both = [start, start].map((one) => one({ ref }, { ...by, ports: { ...by.ports, agents: slow } }));
+        expect(looking).toHaveLength(2);
+
+        for (const go of looking) {
+            go();
+        }
+
+        const codes = (await Promise.all(both)).map((reply) => (reply.ok ? "ok" : reply.diagnostics[0]?.code));
+        expect(codes.sort()).toEqual(["ALREADY_STARTED", "ok"]);
+        expect(started).toHaveLength(1);
     });
 
     test("an agent needs the owner's words, and a dry run starts nothing", async () => {

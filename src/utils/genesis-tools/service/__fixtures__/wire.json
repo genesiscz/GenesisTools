@@ -18467,6 +18467,7 @@
               "project": "fixture",
               "from": "fixture",
               "scopes": {},
+              "watches": true,
               "settings": {},
               "actions": [],
               "lastRun": "fixture",
@@ -18555,6 +18556,7 @@
               "project": null,
               "from": null,
               "scopes": {},
+              "watches": true,
               "settings": {},
               "actions": [
                 {
@@ -18629,6 +18631,7 @@
               "project": "fixture",
               "from": "fixture",
               "scopes": {},
+              "watches": true,
               "settings": {},
               "actions": [],
               "lastRun": "fixture",
@@ -18753,6 +18756,7 @@
             "project": "fixture",
             "from": "fixture",
             "scopes": {},
+            "watches": true,
             "settings": {},
             "actions": [],
             "lastRun": "fixture",
@@ -18816,6 +18820,7 @@
             "project": null,
             "from": null,
             "scopes": {},
+            "watches": true,
             "settings": {},
             "actions": [
               {
@@ -18916,6 +18921,7 @@
             "project": "fixture",
             "from": "fixture",
             "scopes": {},
+            "watches": true,
             "settings": {},
             "actions": [],
             "lastRun": "fixture",
@@ -19055,6 +19061,7 @@
         "data": {
           "dryRun": true,
           "text": "fixture",
+          "place": "fixture",
           "out": {
             "id": "fixture",
             "integration": "fixture",
@@ -19101,6 +19108,7 @@
         "data": {
           "dryRun": true,
           "text": "fixture",
+          "place": "fixture",
           "out": {
             "id": "fixture",
             "integration": "fixture",
@@ -19176,6 +19184,7 @@
         "data": {
           "dryRun": true,
           "text": "fixture",
+          "place": "fixture",
           "out": null
         },
         "diagnostics": [],

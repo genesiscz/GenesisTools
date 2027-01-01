@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
@@ -190,6 +191,23 @@ describe("an agent", () => {
         expect(arrived).toEqual([]);
     });
 
+    test("a text that he refused stays back when he allows the action later, and he can still send it himself", async () => {
+        const ref = await filed();
+        await replyOutside({ ref, text: "We are late." }, agent());
+        answers.set(asked[0].id, "no");
+        await setUp({ approvals: { comment: "allow" } });
+        expect(rowsOf(await outboxRun(agent()))).toMatchObject([{ state: "declined" }]);
+        expect(await replyOutside({ ref, text: "We are late." }, agent())).toMatchObject({
+            data: { out: { state: "declined" } },
+        });
+        expect(arrived).toEqual([]);
+
+        expect(await replyOutside({ ref, text: "We are late." }, owner())).toMatchObject({
+            data: { out: { state: "sent" } },
+        });
+        expect(arrived).toHaveLength(1);
+    });
+
     test("a question with no answer for a week is taken back, and a late yes sends nothing", async () => {
         const ref = await filed();
         await replyOutside({ ref, text: "hello" }, agent());
@@ -277,7 +295,7 @@ describe("the owner", () => {
 
     test("a dry run shows the text and writes nothing", async () => {
         const reply = await replyOutside({ ref: await filed(), text: "On it." }, owner(port(), true));
-        expect(reply).toMatchObject({ ok: true, data: { out: null, text: `On it.\n\nIt goes to ${PAGE}` } });
+        expect(reply).toMatchObject({ ok: true, data: { out: null, text: "On it.", place: "desk#7" } });
         expect(payloads()).toEqual([]);
         expect(arrived).toEqual([]);
     });
@@ -339,6 +357,80 @@ describe("what does not go out", () => {
         await setUp({ enabled: false });
         expect(await code(page, "a", owner())).toEqual(["INTEGRATION_OFF"]);
         expect(payloads()).toEqual([]);
+    });
+
+    test("settings that do not parse send nothing, and the same text goes once they are right", async () => {
+        const ref = await filed();
+        await setUp({ settings: { signature: 5 } });
+        expect(await replyOutside({ ref, text: "a" }, owner())).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "NOT_SENT" }],
+        });
+        await setUp();
+        expect(await replyOutside({ ref, text: "a" }, owner())).toMatchObject({ data: { out: { state: "sent" } } });
+        expect(arrived).toHaveLength(1);
+    });
+
+    test("what is turned off while a run sends stops the sends after it", async () => {
+        const ref = await filed();
+        await replyOutside({ ref, text: "one" }, agent());
+        await replyOutside({ ref, text: "two" }, agent());
+
+        for (const { id } of asked) {
+            answers.set(id, "yes");
+        }
+
+        server = () => {
+            const off = {
+                enabled: false,
+                project: "Home",
+                from: "2026-12-17",
+                scopes: {},
+                settings: {},
+                approvals: {},
+            };
+            writeFileSync(path, SafeJSON.stringify({ version: 1, integrations: { desk: off } }, { strict: true }));
+        };
+        await outboxRun(agent());
+        expect(arrived).toHaveLength(1);
+        expect(
+            rowsOf(await outbox({ ref }, agent()))
+                .map(({ state }) => state)
+                .sort()
+        ).toEqual(["asked", "sent"]);
+    });
+
+    test("rows that still wait, or that cannot be read, hide no row behind them", async () => {
+        const ref = await filed();
+
+        for (let i = 0; i < 25; i++) {
+            at = new Date(NOW.getTime() + i * 1000);
+            await replyOutside({ ref, text: `n${i}` }, agent());
+        }
+
+        answers.set(asked[24].id, "yes");
+        const answer = person.answer;
+        const broken = port({
+            person: () => ({
+                ...person,
+                answer: (request) =>
+                    request.id === asked[0].id ? Promise.reject(new Error("unreadable")) : answer(request),
+            }),
+        });
+        expect(rowsOf(await outboxRun(agent(broken)))).toMatchObject([{ state: "sent" }]);
+        expect(arrived.map(({ text }) => text)).toEqual(["n24"]);
+    });
+
+    test("a dry run of the outbox shows a row that waits, however many newer ones are closed", async () => {
+        const ref = await filed();
+        await replyOutside({ ref, text: "old" }, agent());
+        at = new Date(NOW.getTime() + 60_000);
+
+        for (let i = 0; i < 50; i++) {
+            await replyOutside({ ref, text: `n${i}` }, owner());
+        }
+
+        expect(rowsOf(await outboxRun(agent(port(), true)))).toMatchObject([{ state: "asked" }]);
     });
 
     test("two runs at the same moment send it once", async () => {

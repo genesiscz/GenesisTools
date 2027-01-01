@@ -63,8 +63,14 @@ export function defineIntegration<
                 id,
                 {
                     ...action,
-                    run: (approved, { settings, signal }) =>
-                        action.run(approved, { settings: spec.settings.parse(settings), signal }),
+                    async run(approved, { settings, signal }) {
+                        const parsed = spec.settings.safeParse(settings);
+
+                        // Nothing has left this Mac yet, so this is a known "not sent" and the text can be sent again.
+                        return parsed.success
+                            ? action.run(approved, { settings: parsed.data, signal })
+                            : { ok: false, error: `The settings do not parse: ${z.prettifyError(parsed.error)}` };
+                    },
                 } satisfies AnyOutsideAction,
             ])
         ),
@@ -136,7 +142,7 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
     isLocal: (project: string) => boolean;
 }): Promise<Page | Blocked> {
     const { spec, reads, isLocal } = ask;
-    const { config, since, limit, signal, tally } = ask.input;
+    const { config, since, limit, looking, signal, tally } = ask.input;
 
     if (!isLocal(config.project)) {
         return notHere(spec.id, config.project);
@@ -179,6 +185,7 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
         from: dayStart(since ?? days.sort()[0] ?? config.from),
         named: new Set(Object.keys(config.scopes)),
         limit,
+        looking,
         signal,
     });
 

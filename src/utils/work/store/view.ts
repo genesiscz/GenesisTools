@@ -264,6 +264,8 @@ export interface ListFilter {
     localNow?: string;
     /** Old waits (w_uaw57n2p): the wait started at or before this time (ISO). */
     waitingSinceBefore?: string;
+    /** Closed at or after this time (ISO). */
+    closedSince?: string;
     ids?: string[];
     workerSession?: string;
     /** "owner": the last worker was an owner, at any surface. It is what "me" means for an owner, who has no session. */
@@ -570,6 +572,11 @@ export function filterClauses(filter: ListFilter): { clauses: string[]; params: 
         params.push(filter.waitingSinceBefore);
     }
 
+    if (filter.closedSince !== undefined) {
+        clauses.push("closed_ts >= ?");
+        params.push(filter.closedSince);
+    }
+
     if (filter.workerSession !== undefined) {
         clauses.push("json_extract(worker, '$.sessionId') = ?");
         params.push(filter.workerSession);
@@ -630,7 +637,6 @@ const CURSOR_KEY = {
     due: "json_extract(fields, '$.due') IS NULL, COALESCE(json_extract(fields, '$.due'), ''), created_ts, id",
 } as const;
 
-/** One indexed query; rows carry no relations. */
 /** How many items match the filter: the clauses of `selectItems`, with no cursor, order or cap. */
 export function countItems(db: Database, filter: ListFilter): number {
     const { clauses, params } = filterClauses(filter);
@@ -640,6 +646,7 @@ export function countItems(db: Database, filter: ListFilter): number {
     );
 }
 
+/** One indexed query; rows carry no relations. */
 export function selectItems(db: Database, filter: ListFilter): Item[] {
     const { clauses, params } = filterClauses(filter);
 
@@ -662,4 +669,24 @@ export function selectItems(db: Database, filter: ListFilter): Item[] {
         .query<ItemRow, (string | number)[]>(`SELECT * FROM items${where} ORDER BY ${orderBy} LIMIT ?`)
         .all(...params)
         .map(rowToItem);
+}
+
+/** The most rows one query of `selectItems` gives. */
+const PAGE = 5000;
+
+/**
+ * Every item that matches, page by page: for a list that is cut by its own conditions only, so no cap of one query may
+ * drop an item. The pages follow the creation order, which is the one order the cursor has besides "manual" and "due".
+ */
+export function selectAllItems(db: Database, filter: Omit<ListFilter, "limit" | "after" | "order">): Item[] {
+    const items: Item[] = [];
+
+    for (;;) {
+        const page = selectItems(db, { ...filter, limit: PAGE, after: items.at(-1)?.id });
+        items.push(...page);
+
+        if (page.length < PAGE) {
+            return items;
+        }
+    }
 }

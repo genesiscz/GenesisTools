@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { changesFeed } from "./changes";
+import { callWork } from "./handlers";
 import type { ChangeKind } from "./model/change";
 import type { Actor } from "./model/item";
 import { asItemId } from "./model/item";
@@ -394,6 +395,35 @@ describe("reads across projects (UX round P3)", () => {
         expect(linked).toMatchObject({ title: "Fix the login redirect", toTitle: "Checkout redesign", session: "s1" });
         expect(moved?.title).toBe("Fix the login redirect");
         expect(moved?.toTitle).toBeUndefined();
+    });
+});
+
+describe("a backlog larger than one query", () => {
+    test("triage lists every spotted item, and the tree counts every one", async () => {
+        make("seen", { state: "spotted" });
+        const columns = db
+            .query<{ name: string }, []>("PRAGMA table_info(items)")
+            .all()
+            .map(({ name }) => name);
+        const values = columns.map((name) => (name === "id" ? "id || '_' || n" : name));
+        db.run(
+            `WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 5000)
+             INSERT INTO items (${columns.join(", ")}) SELECT ${values.join(", ")} FROM items, c WHERE id = 'seen'`
+        );
+
+        expect(await triage(db, "App", async () => null)).toHaveLength(5001);
+        const ports = { delivery: { place: async () => null, deliver: () => Promise.reject(new Error("not used")) } };
+        const reply = await callWork(
+            "tree",
+            { project: "App" },
+            {
+                ctx: { db, actor, project: "App", ports },
+                call: {},
+                alive: async () => null,
+                context: () => Promise.reject(new Error("not used")),
+            }
+        );
+        expect(reply).toMatchObject({ ok: true, data: { spotted: 5001 } });
     });
 });
 

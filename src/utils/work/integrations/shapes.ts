@@ -48,6 +48,8 @@ export const replyResultSchema = z.object({
     dryRun: z.boolean(),
     /** What goes out, word for word. */
     text: z.string(),
+    /** Where it goes. */
+    place: z.string(),
     /** null: a dry run. */
     out: outboxRowSchema.nullable(),
 });
@@ -79,6 +81,8 @@ export const integrationRowSchema = z.object({
     project: z.string().nullable(),
     from: z.string().nullable(),
     scopes: integrationConfigSchema.shape.scopes,
+    /** What it files can end by itself: it arms a trigger, which the daemon task of the triggers looks at. */
+    watches: z.boolean(),
     settings: z.record(z.string(), z.unknown()),
     /** What it can send outside, each with its level. */
     actions: z.array(z.object({ id: z.string(), title: z.string(), level: z.enum(APPROVAL_LEVELS) })),

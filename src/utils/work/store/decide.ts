@@ -37,7 +37,7 @@ import { allows, DEFAULT_RULES, type ResolvedRules } from "../rules/resolve";
 import { roleAskOf, rolesOf } from "../rules/roles";
 import { SNOOZE_WHO } from "../snooze";
 import { retagged } from "../tags";
-import { EVENT_PROOF, type ReminderId, type TriggerDef } from "../triggers/types";
+import { EVENT_PROOF, INTAKE_TRIGGER_ID, type ReminderId, type TriggerDef } from "../triggers/types";
 import { claimKeyOf, type Membership, type Resolved, type StoreView } from "./view";
 
 /** What an integration may file. It never judges a severity, so an entry has none. */
@@ -3044,8 +3044,7 @@ function decideTakeIn(cmd: Extract<WorkCommand, { verb: "take-in" }>, view: Stor
                 origin: formerly.length > 0 ? { ...origin, also: [...formerly] } : origin,
                 ...(due !== undefined ? { due } : {}),
                 ...(waitsFor !== undefined ? { waitingFor: { who: waitsFor, what: "other", since: env.now } } : {}),
-                // The id is the revision of a new item, as `trigger` makes it.
-                ...(watch !== undefined ? { triggers: [{ id: "r1", ...watch, addedTs: env.now }] } : {}),
+                ...(watch !== undefined ? { triggers: [{ id: INTAKE_TRIGGER_ID, ...watch, addedTs: env.now }] } : {}),
             },
         };
 
@@ -3203,15 +3202,16 @@ const ENDED_BY_EVENT: ReadonlySet<ItemState> = new Set(["spotted", "open", "acti
 
 /**
  * The finish that an event proves ("auto: acme/web#12 was merged"); null when nothing ends here. A close check is a
- * question that a person wrote, and an event cannot answer it, so such an item waits for the owner with the proof. What
- * a handoff holds is ticked there.
+ * question that a person wrote, and an event cannot answer it, so such an item waits for the owner with the proof. A task
+ * of a handoff in the old log is ticked there. A refusal means that the log cannot take the finish, and then the whole
+ * firing is refused, so the trigger stays.
  */
 function endedByEvent(
     cmd: Extract<WorkCommand, { verb: "trigger-fired" }>,
     def: TriggerDef,
     view: StoreView,
     env: WriteEnv
-): Extract<Decision, { ok: true }> | null {
+): Decision | null {
     const resolved = view.resolve(cmd.ref);
 
     if (def.effect !== "finish" || resolved === null) {
@@ -3220,8 +3220,13 @@ function endedByEvent(
 
     const { item } = resolved;
 
-    if (!ENDED_BY_EVENT.has(item.state) || logSlots(view, resolved, env).length > 0 || logOwns(env, item)) {
+    if (!ENDED_BY_EVENT.has(item.state)) {
         return null;
+    }
+
+    // The old log ticks a task as done and cannot hold a question for the owner.
+    if (item.fields.closeCheck !== undefined && logSlots(view, resolved, env).length > 0) {
+        return fail("LEGACY_OWNED", `${item.id} has a close check, and its handoff in the old log cannot wait for it.`);
     }
 
     const url = cmd.url ?? (/^https?:/.test(def.target) ? def.target : undefined);
@@ -3229,7 +3234,7 @@ function endedByEvent(
     const asks: OwnerWait = { item: item.id, needs: ["owner"], held: [] };
     const waits = item.fields.closeCheck === undefined ? env.waits : new Map([...(env.waits ?? []), [item.id, asks]]);
     const finished = decideFinish({ verb: "finish", ref: item.id, proof }, view, { ...env, waits });
-    return finished.ok ? finished : null;
+    return finished.ok || finished.diagnostics.some(({ code }) => code === "LEGACY_OWNED") ? finished : null;
 }
 
 /**
@@ -3265,6 +3270,11 @@ function decideTriggerFired(
         ...(cleared.length > 0 ? { blockers: left.length > 0 ? left : null } : {}),
     };
     const ended = endedByEvent(cmd, def, view, env);
+
+    if (ended !== null && !ended.ok) {
+        return ended;
+    }
+
     const did = clears
         ? wait.until !== undefined
             ? "the snooze ends"
@@ -3288,7 +3298,7 @@ function decideTriggerFired(
     return {
         ok: true,
         changes: [{ ...base(env, item.id), kind: "triggered", payload }, ...(ended?.changes ?? [])],
-        legacy: [],
+        legacy: ended?.legacy ?? [],
         items: [item.id],
         diagnostics: ended?.diagnostics ?? [],
         next: ended?.next ?? [],

@@ -1,7 +1,26 @@
 /** The mail trigger kind: the owner answered a mail, read from Mail.app on this Mac. */
 import { formatLocalDate } from "@genesiscz/utils/date";
+import { logger } from "@genesiscz/utils/logger";
+import { configOf, integrationsDocument } from "@genesiscz/utils/work/integrations/settings";
 import type { TriggerKind } from "@genesiscz/utils/work/triggers/types";
-import { type MailReader, openMail } from "./reader";
+import { z } from "zod";
+import { type MailReader, openMail, ownerAddresses } from "./reader";
+
+const log = logger.child({ component: "work:mail" });
+
+/** Addresses of his that no account of Mail has (an alias): a mail from them is his. */
+export const aliasesSchema = z.array(z.email()).max(20).default([]);
+
+/** The aliases of the mail settings. A file that does not read leaves the accounts alone, so a mail stays waiting. */
+function configuredAliases(): string[] {
+    try {
+        const { config } = configOf(integrationsDocument().read(), "mail");
+        return aliasesSchema.safeParse(config?.settings.me).data ?? [];
+    } catch (error) {
+        log.warn({ error }, "the aliases of the mail settings could not be read");
+        return [];
+    }
+}
 
 const URL_SHAPE = /^message:(?:\/\/)?(?:%3C|<)(.+?)(?:%3E|>)$/i;
 
@@ -25,7 +44,10 @@ export function messageAddress(messageId: string): string {
     return `message://%3C${encodeURIComponent(bare).replace(/%40/g, "@")}%3E`;
 }
 
-export function mailKind(open: () => Promise<MailReader> = openMail): TriggerKind {
+export function mailKind(
+    open: () => Promise<MailReader> = openMail,
+    aliases: () => readonly string[] = configuredAliases
+): TriggerKind {
     return {
         id: "mail",
         label: "Mail",
@@ -48,7 +70,7 @@ export function mailKind(open: () => Promise<MailReader> = openMail): TriggerKin
             const mail = await open();
 
             try {
-                const answer = mail.answer([...(await mail.accounts()).values()], id);
+                const answer = mail.answer(await ownerAddresses(mail, aliases()), id);
 
                 if (answer.state !== "answered") {
                     return { ok: true, snapshot: answer.state, fired: null };

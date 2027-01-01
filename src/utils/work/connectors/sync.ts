@@ -469,14 +469,22 @@ function planPushes(input: {
                     });
                 }
 
-                report.held++;
-                report.preview?.hold.push(item.id);
-                addProblem(report, {
-                    item: item.id,
-                    connector: id,
-                    state: "held",
-                    note: `${pairing?.state === "held" ? (reasonOf(pairing) ?? HELD_NOTE) : HELD_NOTE}; release it with \`sync --release ${item.id}\``,
-                });
+                // The retry pages, the journal pages and an item that names it can each bring it: it is counted once.
+                const counted = report.problems?.some(
+                    (held) => held.item === item.id && held.connector === id && held.state === "held"
+                );
+
+                if (!counted) {
+                    report.held++;
+                    report.preview?.hold.push(item.id);
+                    addProblem(report, {
+                        item: item.id,
+                        connector: id,
+                        state: "held",
+                        note: `${pairing?.state === "held" ? (reasonOf(pairing) ?? HELD_NOTE) : HELD_NOTE}; release it with \`sync --release ${item.id}\``,
+                    });
+                }
+
                 continue;
             }
         }
@@ -495,7 +503,11 @@ function planPushes(input: {
             for (const { from, kind } of selectRefsTo(db, item.id)) {
                 const names = kind === "parent" ? connector.can.parents : isLinkKind(kind) && connector.can.links;
 
-                if (names && follows(db, mode, selectPairings(db, { item: from, connector: id })[0])) {
+                if (
+                    names &&
+                    !followed.has(from) &&
+                    follows(db, mode, selectPairings(db, { item: from, connector: id })[0])
+                ) {
                     followed.add(from);
                     queue.push(from);
                 }
@@ -746,7 +758,21 @@ async function pushWave({
     report: SyncReport;
 }): Promise<void> {
     const { db } = deps;
-    const intents = wave.map(({ intent }) => intent);
+    // The plan is older than this send: an earlier wave can take a long time, and the owner can unaccept meanwhile.
+    const sending = wave.filter(({ intent }) => {
+        const item = selectItem(db, intent.item.id);
+        return item !== null && staysHere(db, item, Boolean(intent.pairing?.remoteKey)) === null;
+    });
+
+    if (sending.length < wave.length) {
+        noteLeftOut(report, `${id} in ${project}`, { ...noneLeftOut(), notAccepted: wave.length - sending.length });
+    }
+
+    if (sending.length === 0) {
+        return;
+    }
+
+    const intents = sending.map(({ intent }) => intent);
     const ctx: ConnectorContext = {
         settings: config.settings,
         project,
@@ -766,7 +792,7 @@ async function pushWave({
             return;
         }
 
-        wave.forEach(({ intent, generation }, index) => {
+        sending.forEach(({ intent, generation }, index) => {
             if (pairingGeneration(db, intent.item.id, id) !== generation) {
                 return;
             }

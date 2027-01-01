@@ -33,7 +33,11 @@ export class WorkToolset extends ReplToolset {
 
         for (const method of workApi.methods) {
             work[method.name] = (params = {}) =>
-                callWorkDoor(method.name, withoutCallOptions(params), callOptionsOf(params));
+                // Only a model runs code here, so an unknown client is never the owner.
+                callWorkDoor(method.name, withoutCallOptions(params), {
+                    ...callOptionsOf(params),
+                    caller: { kind: "here", model: true },
+                });
         }
 
         return { work };

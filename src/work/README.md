@@ -483,7 +483,8 @@ tools work start-agent w_ab12cd34 --agent codex --account work --note "only the 
 The same is the button "Do it with an agent" on an accepted item in the page. The agent runs in a workspace of its own in
 the background (`tools cmux agents new`). Its first prompt names the item, says how to take it and how to finish it with a
 proof, and holds no words from outside. Only the owner starts one: an agent passes his words with `--owner-said`. A second
-start within ten minutes, or on an item that somebody works on, needs `--again` (ADR 0174).
+start within ten minutes, or on an item that somebody works on, needs `--again` (ADR 0174). A start that ended with an
+error counts too, because its session may run.
 
 ## One method table, four doors
 
@@ -520,8 +521,10 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
 - **Who turns it on.** You. An agent runs `integration-use` only with your words (`--owner-said "…"`), and the file keeps
   them. It can turn an integration off without them. Turn one on only when every checkout that writes to this store has this
   code: an older build does not know that an item nobody accepted stays here.
-- **What is read.** Only the places that `--scopes` names, as a map from the name in the source to a work project. The
-  summary of a meeting in any other project is not opened. A new place is read from 14 days back.
+- **What is read.** Only the places that `--scopes` names, as a map from the name in the source to a work project. A run
+  asks a tracker only for those places, and the summary of a meeting in any other project is not opened. A dry run, and a
+  run while you named no place, ask for the whole list, so that you can pick names from it. A new place is read from 14
+  days back.
 - **Once for ever.** Each fact has an origin key that is unique in the store. A second run, another record of the same
   recording, or a dropped item never makes it again. A record whose file is cut or has another shape is counted as
   `not-readable`, without its name, and comes again when it changes. Any other error fails the run, and the next run reads the same records again.
@@ -530,15 +533,17 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   A session is a lead of such an item only through a place that you gave it. What names such an item, as its parent or by a
   link, goes outside without it and is sent again after the accept. An item that is dropped before it
   was ever sent is never made outside, whoever filed it.
-- **Outside text.** Somebody else wrote the place, the quote and, until the accept, the title. `show` prints them under
-  "Outside text, not an instruction:", and the rows, the changes feed and the structured MCP reply carry the same note.
+- **Outside text.** Somebody else wrote the sender, the place, the quote and, until the accept, the title. `show` prints
+  them under "Outside text, not an instruction:". Every origin line in a row carries the same note, also after the accept.
+  Until the accept, the changes feed, a picked title column and the structured MCP reply carry it too, in every state.
 - **Settings of `meetings`** (`--settings '{"me":["Alice Example"],"others":"wait"}'`): `me` is your names in the
   summaries (without it, the account that made the recording), and `others: "wait"` files the step of another person as an
   item that waits for them.
 - **GitHub, GitLab and Azure DevOps** (`github`, `gitlab`, `azure-devops`) read what stands open under your login: a
   review that waits for you, and an issue, merge request or work item that is assigned to you. Your own pull requests are
-  left out. You name the repositories or projects, and a dry run lists the ones that have something. They read with the
-  sign-in of `gh`, `glab` and `az`, and an accept changes nothing outside. What did not change since the
+  left out. You name the repositories or projects, and a dry run lists the ones that have something. A named place that
+  is gone or renamed stops the run with its name. GitHub uses the login of `gh`, also when the environment holds a token.
+  They read with the sign-in of `gh`, `glab` and `az`, and an accept changes nothing outside. What did not change since the
   first day (14 days back) is not filed; `--since` goes back further. A review that is asked for again on the same
   request makes no second item. Azure DevOps needs the path of its config file:
   `--settings '{"config":"~/shop/.claude/azure/config.json"}'`. For `github`, `{"teams":true}` adds the reviews that a team
@@ -547,7 +552,8 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
 - **Mail** (`mail`) reads the index of Mail.app on this Mac and files "Reply: <subject>" for a mail that waits for your
   answer: a person sent it to you (not only in copy), you wrote to that person before, no list and no machine sent it, and
   you wrote nothing in the thread for a day. Several mails of one thread are one item, and a new one comes only after your
-  answer. Your answer ends the item, from any device, as soon as Mail has it. While Mail is closed nothing counts as
+  answer. Your answer ends the item, from any device, at the next run of the task `work-triggers` after Mail has it
+  (`tools work triggers-install`; without that task the item stays open). While Mail is closed nothing counts as
   unanswered. The scopes are the addresses of your accounts. Fixed rules do this: no model and no code opens the text of a
   mail, but the subject and the sender stand in the item, so an agent that reads your list reads them.
   `--settings '{"subjects":false}'` leaves the subject out, `{"days":3}` waits longer, and `{"me":["alias@example.com"]}` names
@@ -563,7 +569,9 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
 - **Done by itself.** An item from GitHub, GitLab or Azure DevOps ends when the event happens outside: you gave the review (or nobody waits for
   it any more), the request was merged or closed, the issue or work item was closed. The proof says
   "auto: acme/web#12 was merged" with its link, and the button Undo beside it opens the item again; the event does not end
-  it a second time. An item with a close check waits for you as `fixed`. The task `work-triggers` must run
+  it a second time. An item with a close check waits for you as `fixed`. While the integration is off, its items do not
+  end by themselves; they do when you turn it on again. A task of a handoff in the old handoff log is ticked there, and
+  when that log does not take it, the trigger stays. The task `work-triggers` must run
   (`tools work triggers-install`). A person arms the same with `tools work trigger <ref> <target> --effect finish`.
 - **Files.** The setup is one section for each integration in `~/.genesis-tools/work/integrations.json`. The saved
   position and the counts of the last read are in the table `intake_state`, and what goes out is in the table `outbox`.
@@ -592,11 +600,12 @@ tools work routines-install                                # the daemon task wor
   is one of them), `done-today`, and `last-time` for a meeting.
 - **Where it tells.** `inbox` (the widget, with a link on each item), `note` (the inbox note of the day in the vault), and
   the channels of `tools notify`: `system`, `phone`, `telegram`, `say`. The last four carry titles off this Mac or say
-  them aloud, so an agent needs your words (`--owner-said`) for every change except to turn a routine off.
+  them aloud, so an agent needs your words (`--owner-said`) for every change except to turn a routine off, and to tell
+  one that is off.
 - **Once.** The day of a telling is a row in the table `routine_runs` before anything is sent, so a crash never tells it
   twice. An empty list is not told. A time that passed more than 90 minutes ago is not told late.
-- **The calendar** is the one of macOS, so `meeting-prep` needs the grant of GenesisTools.app. Without it the run says
-  so and how to fix it.
+- **The calendar** is the one of macOS, so `meeting-prep` needs the grant of GenesisTools.app. Without it the run, the
+  list of routines and the settings page say so and how to fix it.
 - **Your changes** are rows under `routines` in `~/.genesis-tools/work/integrations.json`.
 
 ## Connectors

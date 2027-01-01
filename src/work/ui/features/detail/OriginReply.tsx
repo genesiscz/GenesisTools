@@ -11,7 +11,7 @@ import { Textarea } from "@ui/arc/textarea/textarea";
 import { Button } from "@ui/vitrinka/atoms/button";
 import { MessageSquareReply } from "lucide-react";
 import { useState } from "react";
-import { useDraft, useKeptText } from "./drafts";
+import { stillSent, useDraft, useKeptText } from "./drafts";
 
 const WORDS: Readonly<Record<OutboxRow["state"], string>> = {
     asked: "waits for your yes in its window",
@@ -34,10 +34,13 @@ export function OriginReply({ item }: { item: Item }) {
     const waiting = useDraft(item.id, "origin-reply") !== undefined;
     const [text, setText, clearText] = useKeptText(item.id, "origin-reply");
     const send = useMutation({
-        mutationFn: () =>
-            writeWork(client, "reply", { params: { ref: item.id, text }, call: { project: item.project } }),
-        onSuccess() {
-            clearText();
+        mutationFn: (sent: string) =>
+            writeWork(client, "reply", { params: { ref: item.id, text: sent }, call: { project: item.project } }),
+        onSuccess(_reply, sent) {
+            if (stillSent(item.id, "origin-reply", sent)) {
+                clearText();
+            }
+
             setWriting(false);
         },
         onSettled: () => client.invalidateQueries({ queryKey: outbox.queryKey }),
@@ -84,7 +87,7 @@ export function OriginReply({ item }: { item: Item }) {
                         submitted.preventDefault();
 
                         if (!send.isPending && text.trim() !== "") {
-                            send.mutate();
+                            send.mutate(text);
                         }
                     }}
                 >

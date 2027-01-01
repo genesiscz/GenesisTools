@@ -50,6 +50,7 @@ import {
     intakeInstall,
     intakeRun,
     intakeUninstall,
+    integrationOff,
     integrations,
     integrationUse,
     outbox,
@@ -131,11 +132,12 @@ import {
 } from "./sprints";
 import type { CloseCheckPatch, ReviewTarget, WaitPatch, WorkCommand } from "./store/decide";
 import { newItemId } from "./store/decide";
-import { selectPairings } from "./store/rows";
+import { foundUnaccepted, selectPairings } from "./store/rows";
 import { replayOf, storeReply } from "./store/transact";
 import {
     type AssigneeMatch,
     type CreatorMatch,
+    countItems,
     type ListFilter,
     selectItems,
     sqlView,
@@ -783,8 +785,11 @@ function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly st
                 : {}),
         };
         const picked = Object.fromEntries(fields.map((field) => [field, all[field]]));
-        // The whole row says it in its origin line. A picked title must not lose the warning.
-        const outside = row.origin !== undefined && row.state === "spotted" && fields.includes("title");
+        // The whole row says it in its origin line. A picked title or origin must not lose the warning.
+        const outside =
+            fields.includes("origin") && row.origin !== undefined
+                ? true
+                : fields.includes("title") && foundUnaccepted(db, row.ref, row.origin !== undefined);
         return outside ? { ...picked, outside: OUTSIDE_TEXT } : picked;
     });
 }
@@ -1481,7 +1486,7 @@ export const workHandlers: WorkHandlers = {
                 members,
             };
         });
-        const spotted = selectItems(session.ctx.db, { project, states: ["spotted"], limit: 5000 }).length;
+        const spotted = countItems(session.ctx.db, { project, states: ["spotted"] });
         const withPairings = await pairingsForRows(
             session.ctx,
             out.flatMap((row) => [row.ref, ...row.members.map((member) => member.ref)])
@@ -2482,20 +2487,20 @@ export const workHandlers: WorkHandlers = {
     },
 
     integrations: (_p, session) => integrations(intakeAsk(session)),
-    integrationUse: (p, session) => integrationUse(p, intakeAsk(session)),
+    integrationUse: (p, session) => onceByRequest(session, () => integrationUse(p, intakeAsk(session))),
     reply: (p, session) => replyOutside(p, intakeAsk(session)),
     outbox: (p, session) => outbox(p, intakeAsk(session)),
     outboxRun: (_p, session) => outboxRun(intakeAsk(session)),
     agents: (p, session) => agents(p, intakeAsk(session)),
     startAgent: (p, session) => startAgent(p, intakeAsk(session)),
-    intakeRun: (p, session) => intakeRun(p, intakeAsk(session)),
-    intakeInstall: (_p, session) => intakeInstall(intakeAsk(session)),
-    intakeUninstall: (_p, session) => intakeUninstall(intakeAsk(session)),
+    intakeRun: (p, session) => onceByRequest(session, () => intakeRun(p, intakeAsk(session))),
+    intakeInstall: (_p, session) => onceByRequest(session, () => intakeInstall(intakeAsk(session))),
+    intakeUninstall: (_p, session) => onceByRequest(session, () => intakeUninstall(intakeAsk(session))),
     routines: (_p, session) => routines(intakeAsk(session)),
-    routineSet: (p, session) => routineSet(p, intakeAsk(session)),
-    routinesRun: (p, session) => routinesRun(p, intakeAsk(session)),
-    routinesInstall: (_p, session) => routinesInstall(intakeAsk(session)),
-    routinesUninstall: (_p, session) => routinesUninstall(intakeAsk(session)),
+    routineSet: (p, session) => onceByRequest(session, () => routineSet(p, intakeAsk(session))),
+    routinesRun: (p, session) => onceByRequest(session, () => routinesRun(p, intakeAsk(session))),
+    routinesInstall: (_p, session) => onceByRequest(session, () => routinesInstall(intakeAsk(session))),
+    routinesUninstall: (_p, session) => onceByRequest(session, () => routinesUninstall(intakeAsk(session))),
 
     async triggersInstall(_p, session) {
         const port = session.ctx.ports.triggers;
@@ -2565,6 +2570,7 @@ export const workHandlers: WorkHandlers = {
             force: p.force === true,
             ...(item !== undefined ? { item } : {}),
             deadlineMs: TRIGGERS_RUN_DEADLINE_MS,
+            integrationOff: integrationOff(session.ctx.ports.integrations),
             fire: async (f) => {
                 const reply = await write(
                     firing,
@@ -2579,7 +2585,10 @@ export const workHandlers: WorkHandlers = {
                 );
                 // A refused write is no firing: the run keeps the trigger's snapshot and tries again later.
                 if (!reply.ok) {
-                    return "failed";
+                    const held = reply.diagnostics.some(
+                        ({ code }) => code === "LEGACY_OWNED" || code === "LEGACY_REFUSED"
+                    );
+                    return held ? "held" : "failed";
                 }
 
                 return reply.data.noop !== true ? "fired" : "gone";

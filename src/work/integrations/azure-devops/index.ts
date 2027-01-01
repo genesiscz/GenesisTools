@@ -5,8 +5,14 @@ import type { AzureConfig } from "@app/azure-devops/types";
 import { azureConfigInput, readAzureConfigFile } from "@genesiscz/utils/azure-devops/config-file";
 import { workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { expandTilde } from "@genesiscz/utils/paths";
-import { assignedCursor, assignedPage, findAssigned, noAnswer } from "@genesiscz/utils/work/integrations/assigned";
-import { commentAction, NotSent, type OutsideComment } from "@genesiscz/utils/work/integrations/comment";
+import {
+    assignedCursor,
+    assignedPage,
+    findAssigned,
+    movedPlaces,
+    noAnswer,
+} from "@genesiscz/utils/work/integrations/assigned";
+import { beforeSend, commentAction, NotSent, type OutsideComment } from "@genesiscz/utils/work/integrations/comment";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Blocked, Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
@@ -47,25 +53,27 @@ async function postComment(
     { page, text }: OutsideComment,
     { settings, connect }: { settings: Settings; connect: typeof ownApi }
 ): Promise<string> {
-    const target = parseAdoTarget(page);
-    const config = configOf(settings);
+    const { target, api, AzAuthError } = await beforeSend(async () => {
+        const target = parseAdoTarget(page);
+        const config = configOf(settings);
 
-    if (target === null || config === null) {
-        throw new NotSent(target === null ? `${page} is no work item.` : "There is no Azure DevOps config file.");
-    }
+        if (target === null || config === null) {
+            throw new NotSent(target === null ? `${page} is no work item.` : "There is no Azure DevOps config file.");
+        }
 
-    const own = parseAdoTarget(
-        `${config.org.replace(/\/+$/, "")}/${encodeURIComponent(target.project)}/_workitems/edit/1`
-    );
+        const own = parseAdoTarget(
+            `${config.org.replace(/\/+$/, "")}/${encodeURIComponent(target.project)}/_workitems/edit/1`
+        );
 
-    if (own?.org.toLowerCase() !== target.org.toLowerCase()) {
-        throw new NotSent(`${page} is not in ${config.org}, the organization of the config file.`);
-    }
+        if (own?.org.toLowerCase() !== target.org.toLowerCase()) {
+            throw new NotSent(`${page} is not in ${config.org}, the organization of the config file.`);
+        }
 
-    const { AzAuthError } = await import("@app/azure-devops/cli.utils");
+        const { AzAuthError } = await import("@app/azure-devops/cli.utils");
+        return { target, api: await connect({ ...config, project: target.project }), AzAuthError };
+    });
 
     try {
-        const api = await connect({ ...config, project: target.project });
         const comment = await api.addComment({ workItemId: target.id, text, format: "markdown" });
         return `${page.replace(/[?#].*$/, "")}#${comment.id}`;
     } catch (error) {
@@ -91,7 +99,7 @@ export function azureDevopsIntegration(reads?: AdoReads, connect = ownApi): Inte
             everyMinutes: 10,
             scopes: "named",
             cursor: assignedCursor,
-            async read({ settings, cursor, from, limit, signal }) {
+            async read({ settings, cursor, from, named, looking, limit, signal }) {
                 if (settings.config === undefined) {
                     return noConfig("Nobody named the Azure DevOps config file.");
                 }
@@ -108,16 +116,54 @@ export function azureDevopsIntegration(reads?: AdoReads, connect = ownApi): Inte
                     return noConfig(`There is no config in ${settings.config}.`);
                 }
 
+                // Any JSON file parses, a tsconfig.json too.
+                if (typeof config.org !== "string" || typeof config.project !== "string") {
+                    return noConfig(
+                        `${settings.config} has no "org" and "project". Name the file that \`tools azure-devops configure\` wrote.`
+                    );
+                }
+
                 // The Azure DevOps tool loads on the first read only.
-                const [{ adoWork }, { isAuthError }] = await Promise.all([
+                const [{ adoProjectName, adoWork }, { isAuthError }, { Api }] = await Promise.all([
                     import("@app/azure-devops/lib/my-work"),
                     import("@app/azure-devops/cli.utils"),
+                    import("@app/azure-devops/api"),
                 ]);
 
                 try {
                     const since = cursor === null ? from : new Date(cursor.at);
-                    const list = await adoWork({ config, reads, since, signal });
-                    return await assignedPage({ lists: [list], cursor, limit });
+                    const client = reads ?? new Api(config);
+                    const projects = looking ? null : [...named];
+                    const moved =
+                        projects === null
+                            ? null
+                            : await movedPlaces({
+                                  integration: "azure-devops",
+                                  named: projects,
+                                  nameNow: (name) => adoProjectName(client, name),
+                              });
+
+                    if (moved !== null) {
+                        return moved;
+                    }
+
+                    const list = await adoWork({ config, reads: client, since, projects, signal });
+                    const organization = config.org
+                        .replace(/^https?:\/\//, "")
+                        .replace(/\/+$/, "")
+                        .toLowerCase();
+                    return await assignedPage({
+                        // A work item's number is unique in its organization only.
+                        lists: [
+                            async (page) => {
+                                const { rows, last } = await list(page);
+                                return { rows: rows.map((row) => ({ ...row, id: `${organization}/${row.id}` })), last };
+                            },
+                        ],
+                        cursor,
+                        limit,
+                        named,
+                    });
                 } catch (error) {
                     if (error instanceof Error && (error.name === "AzAuthError" || isAuthError(error.message))) {
                         return {

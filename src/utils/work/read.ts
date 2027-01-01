@@ -12,8 +12,22 @@ import type { ItemState, ItemType, Severity, TriageGroup } from "./model/vocab";
 import { isOpenState } from "./model/vocab";
 import { type ItemRepository, repositoryOf } from "./repository";
 import { type ItemRow, slotOrder, toRow, workerLabel } from "./row";
-import { rowToItem, type ItemRow as StoredItemRow, selectItem, selectLatestFinish } from "./store/rows";
-import { countItems, type ListFilter, SIBLING_ORDER, type StoreView, selectItems, sqlView } from "./store/view";
+import {
+    foundUnaccepted,
+    rowToItem,
+    type ItemRow as StoredItemRow,
+    selectItem,
+    selectLatestFinish,
+} from "./store/rows";
+import {
+    countItems,
+    type ListFilter,
+    SIBLING_ORDER,
+    type StoreView,
+    selectAllItems,
+    selectItems,
+    sqlView,
+} from "./store/view";
 import { ancestorsOf, descendantIds, type Rollup, rollupOf, rootIds } from "./tree";
 import { isWatching } from "./watch";
 import type { PairingRow } from "./wire";
@@ -212,6 +226,8 @@ function intersect(current: string[] | undefined, next: string[]): string[] {
 
 export interface ShowResult {
     item: Item;
+    /** An integration filed it and nobody accepted it: somebody outside wrote the title. */
+    titleOutside?: true;
     refs: { out: Reference[]; in: Reference[] };
     pointers: Pointer[];
     log: Change[];
@@ -356,6 +372,11 @@ export function showItem(db: Database, ref: string, watcher?: string): ShowResul
         children,
         watching: watcher !== undefined && isWatching(db, item.id, watcher),
     };
+
+    if (foundUnaccepted(db, item.id, item.fields.origin !== undefined)) {
+        result.titleOutside = true;
+    }
+
     const rollup = rollupOf(db, [item.id]).get(item.id);
 
     if (rollup !== undefined && rollup.total > 0) {
@@ -511,10 +532,8 @@ export async function triage(
     };
     const scope = project !== undefined ? { project } : {};
     // What waits for the owner is read by itself, so no backlog of the other states pushes it past a limit.
-    const candidates = [
-        ...selectItems(db, { ...scope, states: ["spotted", "reopened", "active"], limit: 2000 }),
-        ...selectItems(db, { ...scope, states: ["fixed"], limit: 5000 }),
-    ];
+    // Every one of them: a group says how many it holds in all, so no cap may cut it here.
+    const candidates = selectAllItems(db, { ...scope, states: ["spotted", "reopened", "active", "fixed"] });
 
     for (const item of candidates) {
         if (item.type === "handoff") {

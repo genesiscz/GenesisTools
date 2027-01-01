@@ -1,8 +1,14 @@
 /** GitLab: a merge request that waits for the owner's review, and an issue or merge request that is assigned to him. */
 import { type GitLabApi, hostnameOf, projectBase, restWrite } from "@genesiscz/utils/gitlab/client";
 import { HttpError } from "@genesiscz/utils/gitlab/http";
-import { assignedCursor, assignedPage, findAssigned, noAnswer } from "@genesiscz/utils/work/integrations/assigned";
-import { commentAction, NotSent, type OutsideComment } from "@genesiscz/utils/work/integrations/comment";
+import {
+    assignedCursor,
+    assignedPage,
+    findAssigned,
+    movedPlaces,
+    noAnswer,
+} from "@genesiscz/utils/work/integrations/assigned";
+import { beforeSend, commentAction, NotSent, type OutsideComment } from "@genesiscz/utils/work/integrations/comment";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
@@ -39,10 +45,11 @@ async function postComment({ page, text }: OutsideComment, connect: typeof ownAp
     }
 
     const [, host, project, kind, iid] = at;
-    const api = await connect(host).catch((error: unknown) => {
-        throw new NotSent(error instanceof Error ? error.message.split("\n")[0] : String(error));
+    const { api, path } = await beforeSend(async () => {
+        const api = await connect(host);
+        const base = projectBase({ ...api, project: decodeURIComponent(project) });
+        return { api, path: `${base}/${kind.toLowerCase()}/${iid}/notes` };
     });
-    const path = `${projectBase({ ...api, project: decodeURIComponent(project) })}/${kind.toLowerCase()}/${iid}/notes`;
     const note = await restWrite<{ id: number }>(api, { method: "POST", path, body: { body: text } });
     return `${page.replace(/[?#].*$/, "")}#note_${note.id}`;
 }
@@ -60,7 +67,7 @@ export function gitlabIntegration(connect: (host?: string) => Promise<GitLabApi>
             everyMinutes: 10,
             scopes: "named",
             cursor: assignedCursor,
-            async read({ settings, cursor, from, named, limit, signal }) {
+            async read({ settings, cursor, from, named, looking, limit, signal }) {
                 let api: GitLabApi;
 
                 try {
@@ -71,10 +78,22 @@ export function gitlabIntegration(connect: (host?: string) => Promise<GitLabApi>
                 }
 
                 try {
-                    const { gitLabWork } = await import("@app/gitlab/lib/my-work");
+                    const { gitLabProjectName, gitLabWork } = await import("@app/gitlab/lib/my-work");
                     const since = cursor === null ? from : new Date(cursor.at);
-                    const lists = await gitLabWork({ api, since, named, signal });
-                    return await assignedPage({ lists, cursor, limit });
+                    const moved = looking
+                        ? null
+                        : await movedPlaces({
+                              integration: "gitlab",
+                              named,
+                              nameNow: (name) => gitLabProjectName(api, name),
+                          });
+
+                    if (moved !== null) {
+                        return moved;
+                    }
+
+                    const lists = await gitLabWork({ api, since, named, looking, signal });
+                    return await assignedPage({ lists, cursor, limit, named });
                 } catch (error) {
                     if (error instanceof HttpError && error.status === 401) {
                         return noLogin(`${api.host} refused the token of this Mac.`, hostnameOf(api.host));

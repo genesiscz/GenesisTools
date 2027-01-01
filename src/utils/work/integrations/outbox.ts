@@ -159,8 +159,9 @@ export async function sendOut(deps: OutboxDeps, call: OutboxCall): Promise<{ row
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'asked', 1, ?7)
          ON CONFLICT (id) DO UPDATE SET state = 'asked', payload = excluded.payload, ts = excluded.ts, note = NULL,
              asks = asks + 1
-         WHERE state IN ('failed', 'lapsed')`,
-        [id, call.integration, call.action, call.item, call.place, payload, deps.now().toISOString()]
+         WHERE state IN ('failed', 'lapsed') OR (state = 'declined' AND ?8)`,
+        // What he refused from an agent he can still send himself, with the same words.
+        [id, call.integration, call.action, call.item, call.place, payload, deps.now().toISOString(), call.byOwner]
     );
     const row = rowOf(db, id);
 
@@ -176,21 +177,26 @@ export async function sendOut(deps: OutboxDeps, call: OutboxCall): Promise<{ row
 }
 
 /** The intake pass calls it, and the window right after a yes: each text with an answer is sent or closed, once. */
-export async function runOutbox(deps: OutboxDeps, limit = 20): Promise<OutboxRow[]> {
+export async function runOutbox(deps: OutboxDeps): Promise<OutboxRow[]> {
     if (deps.person === null) {
         return [];
     }
 
+    // Every one: a row that still waits stays where it is, so a limit would hide the ones behind it for good.
     const asked = deps.db
-        .query<{ id: string }, [number]>("SELECT id FROM outbox WHERE state = 'asked' ORDER BY ts LIMIT ?")
-        .all(limit);
+        .query<{ id: string }, []>("SELECT id FROM outbox WHERE state = 'asked' ORDER BY ts, id")
+        .all();
     const moved: OutboxRow[] = [];
 
     for (const { id } of asked) {
-        const row = await settle(deps, id, false);
+        try {
+            const row = await settle(deps, id, false);
 
-        if (row.state !== "asked") {
-            moved.push(row);
+            if (row.state !== "asked") {
+                moved.push(row);
+            }
+        } catch (error) {
+            logger.warn({ error, id }, "work outbox: a row could not be looked at; the ones after it go on");
         }
     }
 
@@ -239,8 +245,9 @@ async function settle(deps: OutboxDeps, id: string, byOwner: boolean): Promise<O
         return shown(row);
     }
 
-    const free = byOwner || level === "allow";
-    const answer = free ? "yes" : ((await deps.person?.answer(request)) ?? "waits");
+    // His answer to this text comes before the level: "allow", set later, is no yes to a text that he refused.
+    const said = byOwner ? "yes" : ((await deps.person?.answer(request)) ?? "waits");
+    const answer = said === "waits" && level === "allow" ? "yes" : said;
 
     if (answer === "waits") {
         return shown(row);
@@ -260,7 +267,7 @@ async function settle(deps: OutboxDeps, id: string, byOwner: boolean): Promise<O
         return shown(now());
     }
 
-    if (free) {
+    if (byOwner || said === "waits") {
         // An agent asked for this same text before, and nothing is left to ask. Only after the row left "asked": a pass
         // that reads a withdrawn question on an "asked" row lapses the row, and then nothing would be sent.
         await withdraw(deps, request.id);
@@ -287,11 +294,14 @@ async function withdraw(deps: OutboxDeps, request: string): Promise<void> {
 }
 
 /** The newest first. */
-export function outboxRows(db: Database, { item, limit = 50 }: { item?: ItemId; limit?: number } = {}): OutboxRow[] {
+export function outboxRows(
+    db: Database,
+    { item, state, limit = 50 }: { item?: ItemId; state?: OutboxState; limit?: number } = {}
+): OutboxRow[] {
     return db
-        .query<Row, [string | null, number]>(
-            "SELECT * FROM outbox WHERE ?1 IS NULL OR item = ?1 ORDER BY ts DESC, id LIMIT ?2"
+        .query<Row, [string | null, string | null, number]>(
+            "SELECT * FROM outbox WHERE (?1 IS NULL OR item = ?1) AND (?2 IS NULL OR state = ?2) ORDER BY ts DESC, id LIMIT ?3"
         )
-        .all(item ?? null, limit)
+        .all(item ?? null, state ?? null, limit)
         .map(shown);
 }
