@@ -267,6 +267,14 @@ export async function routinesRun(ask: { routine?: string }, { ctx, dryRun }: As
         return failReply(verb, [errorDiagnostic("NOT_FOUND", message, "routine")]);
     }
 
+    // To tell one that is off reaches him, maybe on his phone, which is the same as to turn it on for once.
+    const off = only !== null && sections.get(only)?.routine?.enabled !== true;
+
+    if (off && !dryRun && ctx.actor.kind === "agent" && !ctx.ownerSaid?.trim()) {
+        const message = `The routine ${only} is off, so only the owner has it told. Ask him, then repeat with --owner-said "<his words>" (MCP: ownerSaid), or look at it with --dry-run.`;
+        return failReply(verb, [errorDiagnostic("OWNER_REQUIRED", message)]);
+    }
+
     const reports = await runRoutines(
         {
             db: ctx.db,

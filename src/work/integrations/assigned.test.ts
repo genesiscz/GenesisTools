@@ -7,19 +7,18 @@ import { AdoHttpError } from "@app/azure-devops/cli.utils";
 import type { AdoReads } from "@app/azure-devops/lib/my-work";
 import { type GitHubReads, gitHubReads, type SearchAnswer } from "@app/github/lib/my-work";
 import { env } from "@genesiscz/utils/env";
-import { ghRunner } from "../triggers/github-pr";
-
-type GhSpawn = { env?: Record<string, string | undefined> };
-
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MacDatabaseError } from "@genesiscz/utils/macos/MacDatabase";
 import type { WaitingMail } from "@genesiscz/utils/macos/mail/waiting";
 import type { IntegrationConfig } from "@genesiscz/utils/work/integrations/shapes";
 import type { Integration, Page, RunTally } from "@genesiscz/utils/work/integrations/types";
+import { ghRunner } from "../triggers/github-pr";
 import { azureDevopsIntegration } from "./azure-devops";
 import { githubIntegration } from "./github";
 import { gitlabIntegration } from "./gitlab";
 import { mailIntegration } from "./mail";
+
+type GhSpawn = { env?: Record<string, string | undefined> };
 
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 31, 8, minute)).toISOString();
 

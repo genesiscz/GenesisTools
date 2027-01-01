@@ -308,6 +308,12 @@ describe("one store (P6)", () => {
 });
 
 describe("doors", () => {
+    test("a routine shows and says nothing from a sandbox home", async () => {
+        const { channel } = await import("./routines/port");
+        const message = { title: "Today", markdown: "", plain: "send the offer" };
+        await expect(channel("say", () => true)(message)).rejects.toThrow("sandbox home");
+    });
+
     test("work_spot and work_list answer through the MCP tool group, and work.list through the REPL toolset", async () => {
         const { toolGroup } = await import("./mcp/genesis-tools");
         const group = toolGroup();

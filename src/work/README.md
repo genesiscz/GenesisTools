@@ -588,11 +588,12 @@ tools work routines-install                                # the daemon task wor
   is one of them), `done-today`, and `last-time` for a meeting.
 - **Where it tells.** `inbox` (the widget, with a link on each item), `note` (the inbox note of the day in the vault), and
   the channels of `tools notify`: `system`, `phone`, `telegram`, `say`. The last four carry titles off this Mac or say
-  them aloud, so an agent needs your words (`--owner-said`) for every change except to turn a routine off.
+  them aloud, so an agent needs your words (`--owner-said`) for every change except to turn a routine off, and to tell
+  one that is off.
 - **Once.** The day of a telling is a row in the table `routine_runs` before anything is sent, so a crash never tells it
   twice. An empty list is not told. A time that passed more than 90 minutes ago is not told late.
-- **The calendar** is the one of macOS, so `meeting-prep` needs the grant of GenesisTools.app. Without it the run says
-  so and how to fix it.
+- **The calendar** is the one of macOS, so `meeting-prep` needs the grant of GenesisTools.app. Without it the run, the
+  list of routines and the settings page say so and how to fix it.
 - **Your changes** are rows under `routines` in `~/.genesis-tools/work/integrations.json`.
 
 ## Connectors
