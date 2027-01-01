@@ -24,6 +24,9 @@ export const routineClockSchema = z
 export const routineDaysSchema = z.array(z.number().int().min(1).max(7)).min(1);
 export const routineMinutesSchema = z.number().int().min(5).max(120);
 
+/** A list or a target that a hand edit names twice stands once, so nothing is told twice. */
+const once = <T>(values: T[]) => [...new Set(values)];
+
 const whenSchema = z.discriminatedUnion("kind", [
     /** Absent days: every day. */
     z.strictObject({ kind: z.literal("clock"), at: routineClockSchema, days: routineDaysSchema.optional() }),
@@ -36,8 +39,8 @@ export const routineSchema = z
         label: z.string().min(1),
         enabled: z.boolean().default(false),
         when: whenSchema,
-        reads: z.array(routineReadSchema).min(1),
-        deliver: z.array(z.enum(ROUTINE_TARGETS)).min(1),
+        reads: z.array(routineReadSchema).min(1).transform(once),
+        deliver: z.array(z.enum(ROUTINE_TARGETS)).min(1).transform(once),
         /** The owner's words that an agent acted on when it last changed this row. */
         ownerSaid: z.strictObject({ words: z.string(), at: z.iso.datetime() }).optional(),
     })

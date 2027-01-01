@@ -4,6 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
+import { callWork } from "../handlers";
 import { integrationsDocument } from "../integrations/settings";
 import type { Actor } from "../model/item";
 import type { Origin } from "../model/origin";
@@ -153,6 +154,16 @@ describe("at a time of the day", () => {
         expect(await pass({ morning: { ...MORNING, enabled: false } }, { at: later(1440) })).toEqual([]);
     });
 
+    test("a time late in the day is still due just after midnight, as the day that it was planned on", () => {
+        const night: Routine["when"] = { kind: "clock", at: "23:59", days: [4] };
+        const midnight = new Date(2027, 0, 1, 0, 0);
+        // NOW is Thursday the 31st, and this is the Friday after it.
+        expect(clockKey("late", night, midnight)).toBe("late:2026-12-31");
+        expect(clockKey("late", night, later(88, midnight))).toBe("late:2026-12-31");
+        expect(clockKey("late", night, later(89, midnight))).toBeNull();
+        expect(clockKey("late", { kind: "clock", at: "23:59", days: [5] }, midnight)).toBeNull();
+    });
+
     test("nothing to tell sends nothing, and that is the answer of the day", async () => {
         expect(await pass({ morning: MORNING })).toMatchObject([{ outcome: "nothing-to-tell", to: [] }]);
         await add("too late for today", { fields: { due: "2026-12-31" } });
@@ -242,6 +253,52 @@ describe("what it says", () => {
         expect(markdown).toContain("](https://example.com/w_");
         expect(markdown).toContain("- and 2 more");
         expect(plain).toContain("and 2 more");
+    });
+});
+
+describe("a store with more items than one query gives", () => {
+    /** Copies of one item, written past the journal: the lists only read rows. */
+    function copies(ref: string, count: number, set: Record<string, string>) {
+        const columns = db
+            .query<{ name: string }, []>("PRAGMA table_info(items)")
+            .all()
+            .map(({ name }) => name);
+        const values = columns.map((name) => (name === "id" ? "id || '_' || n" : (set[name] ?? name)));
+        db.run(
+            `WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < ${count})
+             INSERT INTO items (${columns.join(", ")}) SELECT ${values.join(", ")} FROM items, c WHERE id = ?`,
+            [ref]
+        );
+    }
+
+    const lines = async (read: string) => {
+        const [report] = await pass({ one: { ...MORNING, reads: [read] } }, { only: "one", dryRun: true });
+        return report?.text ?? "";
+    };
+
+    test("a due item behind 5000 open ones is still told", async () => {
+        const plain = await add("plain");
+        copies(plain, 5000, {});
+        await add("send the offer", { fields: { due: "2026-12-31" } }, later(5));
+        expect(await lines("today")).toContain("send the offer");
+    });
+
+    test("what was closed today is told also behind 500 items that changed after it", async () => {
+        const id = await add("closed today");
+        db.run("UPDATE items SET state = 'done', closed_ts = ?, updated_ts = ? WHERE id = ?", [
+            NOW.toISOString(),
+            NOW.toISOString(),
+            id,
+        ]);
+        const old = await add("closed before");
+        const edited = later(60).toISOString();
+        db.run("UPDATE items SET state = 'done', closed_ts = ?, updated_ts = ? WHERE id = ?", [
+            later(-1440).toISOString(),
+            edited,
+            old,
+        ]);
+        copies(old, 500, {});
+        expect(await lines("done-today")).toContain("closed today");
     });
 });
 
@@ -366,6 +423,39 @@ describe("through the methods", () => {
         expect(reply.ok && reply.data.routines[0]).toMatchObject({ outcome: "telling" });
         expect(reply.ok && reply.data.routines[0]?.problem).toContain("look whether it arrived");
         expect(told).toEqual([]);
+    });
+
+    test("a list and a target that a hand edit names twice stand once", async () => {
+        const { ask, path } = door();
+        await add("send the offer", { fields: { due: "2026-12-31" } });
+        const twice = { ...MORNING, reads: ["today", "today"], deliver: ["inbox", "inbox"] };
+        const file = { version: 1, integrations: {}, routines: { morning: twice } };
+        writeFileSync(path, SafeJSON.stringify(file, { strict: true }));
+        expect(await routinesRun({}, ask())).toMatchObject({ ok: true, data: { reports: [{ to: ["inbox"] }] } });
+        expect(told).toHaveLength(1);
+        expect(told[0]?.message.plain.match(/send the offer/g)).toHaveLength(1);
+    });
+
+    test("a repeat of a request answers the stored reply and tells nothing again", async () => {
+        const { ask } = door();
+        await add("send the offer", { fields: { due: "2026-12-31" } });
+        // A run by hand is keyed by its moment, so each call has its own.
+        const call = (request: string, minute: number) =>
+            callWork(
+                "routinesRun",
+                { routine: "morning" },
+                {
+                    ctx: { ...ask().ctx, now: () => later(minute).toISOString() },
+                    call: { request },
+                    alive: async () => null,
+                    context: () => Promise.reject(new Error("not used")),
+                }
+            );
+        expect(await call("r1", 0)).toMatchObject({ ok: true });
+        expect(await call("r1", 1)).toMatchObject({ ok: true, receipt: { replayed: true } });
+        expect(told).toHaveLength(1);
+        await call("r2", 2);
+        expect(told).toHaveLength(2);
     });
 
     test("a pass that arrived nowhere is no answer", async () => {

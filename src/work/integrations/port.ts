@@ -1,6 +1,7 @@
 /** The integrations of this Mac, as the store reaches them: the table, the owner's file and the daemon task. */
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { isTaskRegistered, registerTask, unregisterTask } from "@genesiscz/utils/daemon/register";
+import { logger } from "@genesiscz/utils/logger";
 import type { IntegrationPort } from "@genesiscz/utils/work/integrations/doors";
 import { INTAKE_TICK_MINUTES } from "@genesiscz/utils/work/integrations/run";
 import { integrationsDocument } from "@genesiscz/utils/work/integrations/settings";
@@ -30,7 +31,8 @@ export function integrationPort(): IntegrationPort {
         async scheduled() {
             try {
                 return await isTaskRegistered(INTAKE_TASK_NAME);
-            } catch {
+            } catch (error) {
+                logger.warn({ error, task: INTAKE_TASK_NAME }, "the daemon config could not be read");
                 return null;
             }
         },

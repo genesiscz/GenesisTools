@@ -42,6 +42,8 @@ export const integrationRowSchema = z.object({
     project: z.string().nullable(),
     from: z.string().nullable(),
     scopes: integrationConfigSchema.shape.scopes,
+    /** What it files can end by itself: it arms a trigger, which the daemon task of the triggers looks at. */
+    watches: z.boolean(),
     settings: z.record(z.string(), z.unknown()),
     /** The start of the last run, and how it ended. */
     lastRun: z.string().nullable(),

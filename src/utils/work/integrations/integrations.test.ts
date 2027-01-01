@@ -14,9 +14,9 @@ import { selectItem } from "../store/rows";
 import { ORIGIN_ALSO_SQL, ORIGIN_KEY_SQL } from "../store/schema";
 import { sqlView } from "../store/view";
 import { armedItems, TRIGGER_ACTOR } from "../triggers/run";
-import type { TriggerKind } from "../triggers/types";
+import type { TriggerKind, TriggerPort } from "../triggers/types";
 import { defineIntegration, defineIntegrations } from "./define";
-import { intakeRun, integrationUse } from "./doors";
+import { intakeRun, integrations, integrationUse } from "./doors";
 import { type IntakeDeps, type IntakeOptions, intakeActor, runIntake } from "./run";
 import { configOf, integrationsDocument, withChange } from "./settings";
 import type { IntegrationConfig } from "./shapes";
@@ -616,10 +616,10 @@ test("only the intake reaches take-in", async () => {
 });
 
 describe("through the methods", () => {
-    const agent = (extra: Partial<WorkContext> = {}) => {
+    const agent = (extra: Partial<WorkContext> = {}, table: Integration[] = [source]) => {
         const path = join(makeTempDir("work-integrations"), "integrations.json");
         const integrationsPort = {
-            table: () => [source],
+            table: () => table,
             document: () => integrationsDocument(path),
             isLocal: () => true,
             scheduled: async () => true,
@@ -652,6 +652,36 @@ describe("through the methods", () => {
         expect(await Bun.file(path).json()).toMatchObject({
             integrations: { notes: { enabled: false, ownerSaid: words } },
         });
+    });
+
+    test("an integration whose items end by themselves says when no task runs the triggers", async () => {
+        const answer: TriggerKind = {
+            id: "answer",
+            label: "Answer",
+            events: [{ id: "answered", label: "is answered" }],
+            network: false,
+            accepts: () => true,
+            normalize: async (input) => ({ ok: true, target: input, label: input }),
+            observe: async () => ({ ok: true, snapshot: "", fired: null }),
+        };
+        const watching = { ...source, evidence: { answer } };
+        const unused = () => Promise.reject(new Error("not used"));
+        const triggers: TriggerPort = {
+            kinds: () => [answer],
+            power: async () => "ac",
+            scheduled: async () => false,
+            install: unused,
+            uninstall: unused,
+        };
+        const codes = async (table: Integration[]) => {
+            const { ask } = agent({ ownerSaid: "read the web notes" }, table);
+            const ctx = { ...ask.ctx, ports: { ...ask.ctx.ports, triggers } };
+            const used = await integrationUse(wish, { ...ask, ctx });
+            const listed = await integrations({ ...ask, ctx });
+            return [used, listed].map((reply) => reply.diagnostics.map(({ code }) => code));
+        };
+        expect(await codes([watching])).toEqual([["TRIGGERS_NOT_SCHEDULED"], ["TRIGGERS_NOT_SCHEDULED"]]);
+        expect(await codes([source])).toEqual([[], []]);
     });
 
     test("a run that failed is a failed reply, so a script and the daemon see it", async () => {

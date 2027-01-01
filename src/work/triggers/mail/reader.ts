@@ -6,6 +6,8 @@ import { readOnce } from "../read";
 export interface MailReader {
     /** The address of each account, by the id that Mail gives the account. */
     accounts(): Promise<ReadonlyMap<string, string>>;
+    /** The addresses that his sent mails carry, which the accounts do not all list. */
+    sentFrom(): Promise<readonly string[]>;
     waiting(ask: WaitingAsk): WaitingPage;
     answer(own: readonly string[], messageId: string): MailAnswer;
     close(): void;
@@ -15,6 +17,19 @@ export interface MailReader {
 let shared: MailDatabase | undefined;
 /** The accounts come from a count over all mails, so the mails of one run share it. */
 const accountsOnce = readOnce<ReadonlyMap<string, string>>();
+const sentFromOnce = readOnce<readonly string[]>();
+
+/**
+ * Every address of the owner, lower case: the accounts of Mail, what his sent mails carry, and the aliases that the
+ * mail settings name.
+ */
+export async function ownerAddresses(
+    mail: Pick<MailReader, "accounts" | "sentFrom">,
+    aliases: readonly string[]
+): Promise<string[]> {
+    const [accounts, sent] = await Promise.all([mail.accounts(), mail.sentFrom()]);
+    return [...new Set([...accounts.values(), ...sent, ...aliases.map((address) => address.toLowerCase())])];
+}
 
 export async function openMail(): Promise<MailReader> {
     const db = shared ?? new (await import("@genesiscz/utils/macos/MailDatabase")).MailDatabase();
@@ -30,6 +45,7 @@ export async function openMail(): Promise<MailReader> {
                         .map(({ uuid, email }) => [uuid, email.toLowerCase()])
                 );
             }),
+        sentFrom: () => sentFromOnce("sent", async () => db.sentFrom()),
         waiting: (ask) => db.waitingMails(ask),
         answer: (own, messageId) => db.answerTo(own, messageId),
         close: () => db.close(),

@@ -57,9 +57,17 @@ export function clockKey(id: string, when: Routine["when"], now: Date): string |
     }
 
     const [hours = 0, minutes = 0] = when.at.split(":").map(Number);
-    const late = now.getHours() * 60 + now.getMinutes() - (hours * 60 + minutes);
-    const today = when.days?.includes(now.getDay() || 7) ?? true;
-    return today && late >= 0 && late < GRACE_MINUTES ? `${id}:${formatLocalDate(now)}` : null;
+    const planned = new Date(now);
+    planned.setHours(hours, minutes, 0, 0);
+
+    // The last planned moment: a time late in the day is still due just after midnight, on the day it was planned.
+    if (planned > now) {
+        planned.setDate(planned.getDate() - 1);
+    }
+
+    const late = (now.getTime() - planned.getTime()) / 60_000;
+    const onDay = when.days?.includes(planned.getDay() || 7) ?? true;
+    return onDay && late < GRACE_MINUTES ? `${id}:${formatLocalDate(planned)}` : null;
 }
 
 const minutesUntil = (meeting: NextMeeting, now: Date) => (meeting.start.getTime() - now.getTime()) / 60_000;

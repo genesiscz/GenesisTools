@@ -5,6 +5,7 @@ import { sendInboxMessage } from "@app/question/lib/message";
 import { routerLink } from "@genesiscz/utils/browser-router/router-link";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { isTaskRegistered, registerTask, unregisterTask } from "@genesiscz/utils/daemon/register";
+import { logger } from "@genesiscz/utils/logger";
 import { appleCalendarEntries } from "@genesiscz/utils/meetings/calendar";
 import { dispatchNotificationReport } from "@genesiscz/utils/notifications/dispatch";
 import type { ChannelName } from "@genesiscz/utils/notifications/types";
@@ -84,7 +85,8 @@ export function routinePort(): RoutinePort {
         async scheduled() {
             try {
                 return await isTaskRegistered(ROUTINES_TASK_NAME);
-            } catch {
+            } catch (error) {
+                logger.warn({ error, task: ROUTINES_TASK_NAME }, "the daemon config could not be read");
                 return null;
             }
         },
