@@ -50,8 +50,9 @@ public struct BrainAskView: View {
 
     @ViewBuilder private var results: some View {
         if let failure = model.failure {
-            FailureInline(.unexpected(failure, outcome: "Could not answer the question", action: "Ask", area: "brain"),
-                          form: .compact, identifier: "brain.ask.failure") { Task { await model.ask() } }
+            FailureInline(.unexpected(failure, outcome: "Could not answer the question",
+                                      action: model.answerFailed ? "Write an answer" : "Ask", area: "brain"),
+                          form: .compact, identifier: "brain.ask.failure") { Task { await model.retry() } }
         }
         if model.writing { working("A model is writing the answer") }
         if let written = model.written { answer(written) }
@@ -89,6 +90,11 @@ public struct BrainAskView: View {
             Text(verbatim: written.text ?? written.note ?? "The model had no answer that the passages carry.")
                 .font(.system(size: 13)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("brain.answer.text")
+            if written.text != nil && !written.enough {
+                Text("The passages do not answer the question in full.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("brain.answer.partial")
+            }
             if let closed = written.closed {
                 Text(verbatim: closed).font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -202,7 +208,7 @@ public struct BrainSidebarView: View {
             if let failure = model.notesFailure {
                 FailureInline(.unexpected(failure, outcome: "Could not read your notes", action: "Read the notes",
                                           area: "brain"),
-                              form: .compact, identifier: "brain.notes.failure") { Task { await model.loadNotes() } }
+                              form: .compact, identifier: "brain.notes.failure") { Task { await model.retryNotes() } }
             } else if let read = model.notes, read.off == true {
                 Toggle("Your notes are off.",
                        isOn: Binding(get: { false }, set: { on in Task { await model.set("notes", on: on) } }))
@@ -249,7 +255,7 @@ public struct BrainSidebarView: View {
             if let failure = model.sourcesFailure {
                 FailureInline(.unexpected(failure, outcome: "Could not read or change the sources",
                                           action: "Change a source", area: "brain"),
-                              form: .compact, identifier: "brain.sources.failure") { Task { await model.loadSources() } }
+                              form: .compact, identifier: "brain.sources.failure") { Task { await model.retrySources() } }
             }
             if let rows = model.sources {
                 ForEach(rows.filter { shown($0.label) }) { row in sourceRow(row) }

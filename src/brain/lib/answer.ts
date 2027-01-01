@@ -67,8 +67,8 @@ export const citedIn = (text: string): number[] => [
 
 const SWITCH = "The switch “A model may read it” opens a source.";
 
-function whyNoModel(found: Answers, shown: Answers, withheld: number): string {
-    if (withheld > 0 && found.sources.every(({ state }) => state === "withheld" || state === "off")) {
+function whyNoModel(read: Answers, shown: Answers, withheld: number): string {
+    if (withheld > 0 && read.sources.every(({ state }) => state === "withheld" || state === "off")) {
         return `No model may read any of your sources, so no model was asked. ${SWITCH}`;
     }
 
@@ -79,26 +79,25 @@ function whyNoModel(found: Answers, shown: Answers, withheld: number): string {
     return "No passage holds a word of the question, so no model was asked.";
 }
 
-/** `found` is what the model reads; `shown` is what the asker sees of the same search. */
+/** `read` is what the model gets. `shown` is what the asker sees of the same search, and no model gets it. */
 export async function writeAnswer(
-    found: Answers,
+    { read, shown = read }: { read: Answers; shown?: Answers },
     model: AnswerModel,
-    now = new Date(),
-    shown: Answers = found
+    now = new Date()
 ): Promise<WrittenAnswer> {
-    const withheld = found.sources.filter(({ state }) => state === "withheld").length;
+    const withheld = read.sources.filter(({ state }) => state === "withheld").length;
 
-    if (found.passages.length === 0) {
-        return { text: null, enough: false, by: null, note: whyNoModel(found, shown, withheld), closed: null };
+    if (read.passages.length === 0) {
+        return { text: null, enough: false, by: null, note: whyNoModel(read, shown, withheld), closed: null };
     }
 
     const closed =
         withheld === 0
             ? null
             : `No model may read ${withheld === 1 ? "1 source, so the answer does not use it" : `${withheld} sources, so the answer does not use them`}.`;
-    const { answer, by } = await model({ system: SYSTEM, prompt: promptOf(found, now) });
+    const { answer, by } = await model({ system: SYSTEM, prompt: promptOf(read, now) });
     const cited = citedIn(answer.answer);
-    const known = new Set(found.passages.map(({ n }) => n));
+    const known = new Set(read.passages.map(({ n }) => n));
 
     if (cited.some((n) => !known.has(n))) {
         return {

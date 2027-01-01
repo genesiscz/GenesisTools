@@ -48,7 +48,9 @@ const askParams = z.object({
         .positive()
         .max(PASSAGES.max)
         .optional()
-        .describe(`passages, ${PASSAGES.default} by default`),
+        .describe(
+            `passages, ${PASSAGES.default} by default; an answer can list more, the ones that only the model got, so that each number of its text is on the list`
+        ),
 });
 const sourceRow = z.object({
     id: source,

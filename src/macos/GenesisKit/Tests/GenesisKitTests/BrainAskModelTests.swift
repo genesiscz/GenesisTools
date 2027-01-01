@@ -54,6 +54,9 @@ private final class FakeBrain: BrainSource {
     var notesReads = 0
     var notesOff = false
     var closedLine: String?
+    var enough = true
+    var useFails = false
+    var startFails = false
 
     private func found(_ question: String) -> BrainAnswers {
         BrainAnswers(question: question,
@@ -70,7 +73,7 @@ private final class FakeBrain: BrainSource {
         written += 1
         if hold { hold = false; await withCheckedContinuation { release = $0 } }
         if answerFails { throw BrainError("No subscription account can answer.") }
-        return (found(question), BrainWritten(text: "Friday [1].", by: "a model", closed: closedLine))
+        return (found(question), BrainWritten(text: "Friday [1].", enough: enough, by: "a model", closed: closedLine))
     }
     func notes() async throws -> BrainNotes {
         notesReads += 1
@@ -80,13 +83,17 @@ private final class FakeBrain: BrainSource {
     func use(_ source: String, on: Bool?, models: Bool?) async throws -> BrainSourceRow {
         uses.append((source, on, models))
         if holdUse { holdUse = false; await withCheckedContinuation { releaseUse = $0 } }
+        if useFails { throw BrainError("The switch did not move.") }
         var row = rows[0]
         row.on = on ?? row.on
         row.models = models ?? row.models
         rows[0] = row
         return row
     }
-    func start() async throws { made += 1 }
+    func start() async throws {
+        if startFails { throw BrainError("The folder could not be made.") }
+        made += 1
+    }
 }
 
 @MainActor
@@ -145,6 +152,79 @@ final class BrainAskModelTests: XCTestCase {
         await late.value
         XCTAssertNil(model.answers)
         XCTAssertFalse(model.asking)
+    }
+
+    func testAQuestionTypedOverARunningRequestDropsItAndItsWait() async {
+        for writes in [false, true] {
+            let source = FakeBrain()
+            source.hold = true
+            let model = BrainAskModel(source: source)
+            model.question = "crate"
+            let late = Task { if writes { await model.writeAnswer() } else { await model.ask() } }
+            while source.release == nil { await Task.yield() }
+            model.question = "crate "
+            XCTAssertTrue(writes ? model.writing : model.asking, "the same words keep the request")
+            model.question = "invoice"
+            XCTAssertFalse(model.asking)
+            XCTAssertFalse(model.writing)
+            source.release?.resume()
+            await late.value
+            XCTAssertNil(model.answers)
+            XCTAssertNil(model.written)
+            XCTAssertTrue(model.canAsk)
+        }
+    }
+
+    func testTryAgainRepeatsWhatFailed() async {
+        let source = FakeBrain()
+        source.answerFails = true
+        let model = BrainAskModel(source: source)
+        model.question = "crate"
+        await model.writeAnswer()
+        source.answerFails = false
+        await model.retry()
+        XCTAssertEqual(source.written, 2)
+        XCTAssertTrue(source.asked.isEmpty)
+        XCTAssertEqual(model.written?.text, "Friday [1].")
+
+        source.refuses = true
+        await model.ask()
+        source.refuses = false
+        await model.retry()
+        XCTAssertEqual(source.asked.count, 2)
+        XCTAssertEqual(source.written, 2)
+    }
+
+    func testTryAgainRepeatsTheSwitchAndTheNotesThatFailed() async {
+        let source = FakeBrain()
+        let model = BrainAskModel(source: source)
+        await model.loadSidebar()
+        source.useFails = true
+        await model.set("mail", on: true)
+        source.useFails = false
+        await model.retrySources()
+        XCTAssertEqual(source.uses.map(\.on), [true, true])
+        XCTAssertNil(model.sourcesFailure)
+        XCTAssertEqual(model.sources?.first?.on, true)
+
+        source.startFails = true
+        await model.makeNotes()
+        XCTAssertNotNil(model.notesFailure)
+        source.startFails = false
+        await model.retryNotes()
+        XCTAssertEqual(source.made, 1)
+        XCTAssertNil(model.notesFailure)
+    }
+
+    func testAnAnswerThatIsNotCompleteSaysSo() async throws {
+        let source = FakeBrain()
+        source.enough = false
+        let model = BrainAskModel(source: source)
+        model.question = "crate"
+        await model.writeAnswer()
+        let drawn = try WidgetInboxRender.draw(BrainAskView(model: model), size: CGSize(width: 640, height: 420),
+                                               name: "p18-partial").joined(separator: "\n")
+        XCTAssertTrue(drawn.contains("do not answer the question in full"), drawn)
     }
 
     func testASwitchTakesWhatTheToolSaysAndTheNotesAreMade() async {
