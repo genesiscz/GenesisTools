@@ -54,6 +54,9 @@ interface AcceptRow {
 
 const title = (count: number) => (count === 1 ? "1 item" : `${count} items`);
 
+/** Rows of "Not planned" before a click shows the rest: a full list can have hundreds. */
+const LEFT_SHOWN = 8;
+
 /** Puts back the days from before, but keeps a day that somebody changed after the accept. */
 async function putBack(client: QueryClient, items: WeekAcceptResult["items"]) {
     const calls = [];
@@ -120,6 +123,7 @@ function WeekBoard({
 }) {
     const client = useQueryClient();
     const [moves, setMoves] = useState<Moves>({});
+    const [allLeft, setAllLeft] = useState(false);
     const rows = placedRows(week, moves);
     const accept = useMutation({
         mutationFn: async (items: AcceptRow[]) => {
@@ -252,7 +256,7 @@ function WeekBoard({
                 <section aria-label="Not planned" className="text-sm">
                     <h2 className="text-xs text-muted-foreground">Not planned ({week.left.length})</h2>
                     <ul>
-                        {week.left.map((row) => (
+                        {(allLeft ? week.left : week.left.slice(0, LEFT_SHOWN)).map((row) => (
                             <li key={row.ref} className="flex flex-wrap items-center gap-2">
                                 <ItemLink
                                     itemRef={row.ref}
@@ -265,6 +269,16 @@ function WeekBoard({
                             </li>
                         ))}
                     </ul>
+                    {week.left.length > LEFT_SHOWN && (
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-expanded={allLeft}
+                            onClick={() => setAllLeft((shown) => !shown)}
+                        >
+                            {allLeft ? "Show fewer" : `Show all ${week.left.length}`}
+                        </Button>
+                    )}
                 </section>
             )}
             {week.unranked > 0 && (
@@ -297,6 +311,13 @@ function DayColumn({
     const [over, setOver] = useState(false);
     const here = rows.filter((row) => row.start === day.day);
     const held = week.standing.filter((row) => row.day === day.day);
+    // A long item has its card on its first day, and each later day says what of it goes on there.
+    const goesOn = rows.flatMap(({ proposal, parts }) =>
+        parts
+            .slice(1)
+            .filter((part) => part.day === day.day)
+            .map((part) => ({ ref: proposal.ref, title: proposal.title, hours: part.hours }))
+    );
     const room = roomOf(day, rows);
     const meetings = day.meetings.count === 1 ? "1 meeting" : `${day.meetings.count} meetings`;
 
@@ -356,6 +377,17 @@ function DayColumn({
                     title={`${row.title} · stands here already, ${row.hours} h`}
                 >
                     {row.title}
+                </ItemLink>
+            ))}
+            {goesOn.map((row) => (
+                <ItemLink
+                    key={row.ref}
+                    itemRef={row.ref}
+                    onOpen={onOpen}
+                    className="truncate rounded border border-[var(--work-hairline)] px-1.5 py-0.5 text-xs text-muted-foreground"
+                    title={`${row.title} · goes on here, ${row.hours} h`}
+                >
+                    {row.hours} h of {row.title}
                 </ItemLink>
             ))}
             {here.map((row) => (

@@ -30,7 +30,7 @@ export function WaitsPage({ who, itemRef }: { who?: string; itemRef?: string }) 
 
     return (
         <div className="flex flex-col" data-waits>
-            <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] pb-3">
+            <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--work-hairline)] px-[var(--work-pad-x)] py-3">
                 <h1 className="text-base font-medium">Waits</h1>
                 {who === undefined ? (
                     <>
@@ -136,15 +136,18 @@ function PersonRow({
                             <ExternalLink className="size-3.5" aria-hidden="true" />
                         </a>
                     )}
-                    <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={mark.pending}
-                        title="Note that you sent a reminder. Nothing is sent. Cmd Z takes it back."
-                        onClick={() => void mark.run(person.who, refs)}
-                    >
-                        Mark as reminded
-                    </Button>
+                    {/* The open reminder has its own button below the text. */}
+                    {!open && (
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={mark.pending}
+                            title="Note that you sent a reminder. Nothing is sent. Cmd Z takes it back."
+                            onClick={() => void mark.run(person.who, refs)}
+                        >
+                            Mark as reminded
+                        </Button>
+                    )}
                 </span>
             </div>
             <ul className="mt-1.5 flex flex-col">
@@ -167,7 +170,7 @@ function PersonRow({
                 ))}
             </ul>
             {mark.error !== null && (
-                <p role="alert" className="mt-1 text-[0.75rem] text-[var(--work-danger,#c33)]">
+                <p role="alert" className="mt-1 text-[0.75rem] text-[var(--work-tone-danger)]">
                     Not marked: {mark.error}
                 </p>
             )}
