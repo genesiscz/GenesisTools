@@ -26333,6 +26333,8 @@
               "endedAt": "fixture",
               "source": "fixture",
               "about": "fixture",
+              "startedBy": "fixture",
+              "reads": "fixture",
               "accounts": [],
               "models": [],
               "outcome": "done",
@@ -26479,6 +26481,8 @@
               "endedAt": "fixture",
               "source": "fixture",
               "about": "fixture",
+              "startedBy": null,
+              "reads": null,
               "accounts": [
                 "fixture"
               ],
@@ -26597,6 +26601,8 @@
               "endedAt": "fixture",
               "source": "fixture",
               "about": "fixture",
+              "startedBy": "fixture",
+              "reads": "fixture",
               "accounts": [],
               "models": [],
               "outcome": "done",

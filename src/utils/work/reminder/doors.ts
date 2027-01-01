@@ -1,8 +1,10 @@
 /** The reminder methods: who is waited for, the text for one person, and the note that the reminder went out. */
+import type { StartedBy } from "@genesiscz/utils/ai/consent/types";
 import { workWaitsCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { errorDiagnostic, failReply, okReply, type Reply } from "@genesiscz/utils/output/reply";
 import { OUTSIDE_TEXT } from "../model/origin";
 import type { WorkContext } from "../service";
+import { pageOf } from "../started-by";
 import type { PersonWaits, ReminderChange, ReminderDraftResult, ReminderWriteResult, WaitedItem } from "../wire";
 import { waitsByPerson } from "./people";
 import {
@@ -17,12 +19,14 @@ import {
 /** The parts of the Mac that a model draft needs: the owner's notes that a model may read, and a subscription model. */
 export interface ReminderWriterPort {
     notes(who: string): Promise<OwnerNotes>;
-    /** `items`: the ids it writes about, for the log of the AI runs. An agent does not wait in front of a question. */
+    /** `items`: the ids it writes about, for the log of the AI runs. `notes`: how many of the owner's notes the prompt holds. */
     write(ask: {
         system: string;
         prompt: string;
+        who: string;
         items: string[];
-        asker: "person" | "agent";
+        notes: number;
+        startedBy: StartedBy | undefined;
     }): Promise<{ text: string; by: string }>;
 }
 
@@ -135,8 +139,10 @@ export async function writeReply(
         const { text, by } = await ask.writer.write({
             system,
             prompt,
+            who: owed.person.who,
             items: result.refs,
-            asker: ask.ctx.actor.kind === "agent" ? "agent" : "person",
+            notes: [notes.style, notes.person].filter((note) => note !== null).length,
+            startedBy: pageOf(ask.ctx.actor),
         });
         return okReply("reminderWrite", { ...result, text: text.trim(), by });
     } catch (error) {

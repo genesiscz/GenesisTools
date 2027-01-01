@@ -109,6 +109,8 @@ function runText(run: AiRun, titles: ReadonlyMap<string, string>, names: Readonl
     return [
         `  ${minute(run.at)}  ${titles.get(run.source) ?? run.source}  ${run.outcome}  ${escapeTerminalControls(run.about)}`,
         ...(run.calls === 0 ? [] : [`    ${escapeTerminalControls(who.join(", "))}: ${sumText(run)}`]),
+        ...(run.startedBy === null ? [] : [`    started by: ${escapeTerminalControls(run.startedBy)}`]),
+        ...(run.reads === null ? [] : [`    it read: ${escapeTerminalControls(run.reads)}`]),
         ...(run.why === null ? [] : [`    why: ${escapeTerminalControls(run.why)}`]),
         ...run.items.map(
             ({ id, title, unaccepted }) =>

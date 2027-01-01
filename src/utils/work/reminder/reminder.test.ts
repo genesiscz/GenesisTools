@@ -30,7 +30,7 @@ const ago = (days: number) => new Date(NOW - days * DAY).toISOString();
 let db: Database;
 let clock = ago(0);
 let n = 0;
-let asked: { system: string; prompt: string }[] = [];
+let asked: Parameters<ReminderWriterPort["write"]>[0][] = [];
 
 const writer: ReminderWriterPort = {
     notes: async (who) => ({ style: "Short.", person: who === "alice" ? "Likes a deadline." : null }),
@@ -453,6 +453,7 @@ describe("reminderWrite", () => {
         expect(asked[0].system).toContain("English");
         expect(asked[0].prompt).toContain("- Send the offer (since 10 Dec, 20 days)");
         expect(asked[0].prompt).toContain("Likes a deadline.");
+        expect(asked[0]).toMatchObject({ who: "alice", notes: 2 });
         expect(names(await call<PersonWaits[]>("waits", {}))).toEqual(["alice"]);
     });
 
@@ -518,8 +519,16 @@ describe("the note on a person", () => {
 
 describe("the model call", () => {
     const schema = z.object({ text: z.string() });
-    const use: AiUse = { tool: "work", toolTitle: "Work", use: "reminder", title: "Write a reminder", offers: [] };
-    const asked = { use, about: "It writes a reminder.", asker: "person", system: "s", prompt: "p", schema } as const;
+    const use: AiUse = {
+        tool: "work",
+        toolTitle: "Work",
+        use: "reminder",
+        title: "Write a reminder",
+        covers: "reminders",
+        notCovered: [],
+        offers: [],
+    };
+    const asked = { use, purpose: "To write a reminder to alice.", sources: [], system: "s", prompt: "p", schema };
     const ask = (store: AiConfigStore, calls: string[]) =>
         askModel({
             ...asked,
@@ -637,7 +646,9 @@ describe("the model call", () => {
             });
 
             expect(reply).toEqual({ object: { text: "made up" }, by: "personal, claude-sonnet-5-6" });
-            expect(questions).toMatchObject([{ use, about: "It writes a reminder.", asker: "person" }]);
+            expect(questions).toMatchObject([
+                { use, purpose: "To write a reminder to alice.", sends: { sources: [], text: "s\n\np" } },
+            ]);
             expect(tags).toEqual([{ ...tag, items: ["w_1"] }]);
             expect(close).toHaveBeenCalledTimes(1);
 

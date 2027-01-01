@@ -5,10 +5,10 @@
 
 import { AccountRefusal, askModel, type ModelAsk } from "@genesiscz/utils/ai/consent/ask-model";
 import { TEXT_OFFERS } from "@genesiscz/utils/ai/consent/offers";
-import type { AiUse, Asker } from "@genesiscz/utils/ai/consent/types";
+import type { AiUse, Sends, StartedBy } from "@genesiscz/utils/ai/consent/types";
 import { z } from "zod";
 import type { Answers, CitedPassage } from "./ask";
-import { BrainRefusal } from "./types";
+import { BrainRefusal, type SourceId } from "./types";
 
 const answerSchema = z.object({
     enough: z.boolean().describe("whether the passages answer the question"),
@@ -17,7 +17,8 @@ const answerSchema = z.object({
 export type ModelAnswer = z.output<typeof answerSchema>;
 
 export type AnswerModel = (ask: {
-    asker: Asker;
+    read: Answers;
+    startedBy?: StartedBy;
     system: string;
     prompt: string;
     signal?: AbortSignal;
@@ -80,7 +81,7 @@ function whyNoModel(read: Answers, shown: Answers, withheld: number): string {
 
 /** `read` is what the model gets. `shown` is what the asker sees of the same search, and no model gets it. */
 export async function writeAnswer(
-    { read, shown = read, asker }: { read: Answers; shown?: Answers; asker: Asker },
+    { read, shown = read, startedBy }: { read: Answers; shown?: Answers; startedBy?: StartedBy },
     model: AnswerModel,
     now = new Date()
 ): Promise<WrittenAnswer> {
@@ -94,7 +95,7 @@ export async function writeAnswer(
         withheld === 0
             ? null
             : `No model may read ${withheld === 1 ? "1 source, so the answer does not use it" : `${withheld} sources, so the answer does not use them`}.`;
-    const { answer, by } = await model({ asker, system: SYSTEM, prompt: promptOf(read, now) });
+    const { answer, by } = await model({ read, startedBy, system: SYSTEM, prompt: promptOf(read, now) });
     const cited = citedIn(answer.answer);
     const known = new Set(read.passages.map(({ n }) => n));
 
@@ -121,20 +122,50 @@ const ANSWER: AiUse = {
     toolTitle: "Brain",
     use: "answer",
     title: "Answer a question from your notes, mail and meetings",
+    covers: "answers to your questions",
+    notCovered: ["reading mail for tasks", "reminders", "the check of replies"],
     offers: TEXT_OFFERS,
 };
+
+const PIECES: Readonly<Record<SourceId, { one: string; many: string }>> = {
+    notes: { one: "note", many: "notes" },
+    work: { one: "work item", many: "work items" },
+    sessions: { one: "agent session", many: "agent sessions" },
+    meetings: { one: "meeting", many: "meetings" },
+    mail: { one: "mail", many: "mails" },
+    teams: { one: "Teams message", many: "Teams messages" },
+};
+const MESSAGES: ReadonlySet<SourceId> = new Set(["mail", "teams"]);
+
+/** What the model gets, by place. Two passages of one note or one meeting are one piece; each message is its own. */
+export function piecesOf({ passages }: Answers): Sends["sources"] {
+    const pieces = new Map<SourceId, Set<string>>();
+
+    for (const { source, title, by, at } of passages) {
+        const known = pieces.get(source) ?? new Set();
+        known.add(MESSAGES.has(source) ? [title, by, at].join("\n") : title);
+        pieces.set(source, known);
+    }
+
+    return [...pieces].map(([source, { size }]) => ({ count: size, ...PIECES[source] }));
+}
+
+const QUESTION_SHOWN = 160;
+const shortened = (question: string) =>
+    question.length > QUESTION_SHOWN ? `${question.slice(0, QUESTION_SHOWN).trimEnd()}…` : question;
 
 /**
  * The model of this Mac: the `brain` default when he set one, else a subscription that he says yes to. Never an account
  * that bills per call.
  */
 export function modelOn(deps: Pick<ModelAsk<ModelAnswer>, "store" | "call" | "openUse"> = {}): AnswerModel {
-    return async (ask) => {
+    return async ({ read, ...ask }) => {
         try {
             const { object, by } = await askModel({
                 ...ask,
                 use: ANSWER,
-                about: "It answers a question from what this Mac knows.",
+                purpose: `To answer: "${shortened(read.question)}"`,
+                sources: piecesOf(read),
                 schema: answerSchema,
                 ...deps,
             });

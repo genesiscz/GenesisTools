@@ -34,7 +34,15 @@ const call = (time: string, over: Partial<UsageEvent> = {}): UsageEvent => ({
     inputTokens: 100,
     outputTokens: 10,
     costUsd: 0.5,
-    meta: { use: "read-mail", run: `run-${time}`, about: "It read 3 mails.", cacheReadTokens: 1000, ms: 2000 },
+    meta: {
+        use: "read-mail",
+        run: `run-${time}`,
+        about: "It read 3 mails.",
+        startedBy: "You, in the hub",
+        reads: "3 mails",
+        cacheReadTokens: 1000,
+        ms: 2000,
+    },
     ...over,
 });
 
@@ -125,6 +133,8 @@ describe("the log", () => {
         expect(runs.map(({ items }) => items.map(({ id }) => id))).toEqual([["w_second"], ["w_first"]]);
         expect(runs[0]).toMatchObject({
             about: "It read 3 mails.",
+            startedBy: "You, in the hub",
+            reads: "3 mails",
             tokens: { input: 100, output: 10, cacheRead: 1000, cacheWrite: 0 },
             listUsd: 0.5,
             paidUsd: 0,

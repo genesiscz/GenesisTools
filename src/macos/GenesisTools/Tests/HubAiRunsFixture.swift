@@ -11,10 +11,11 @@ enum HubAiRunsFixture {
 
     static func run(id: String, at: String, source: String, about: String, account: String, model: String,
                     outcome: String = "done", why: String? = nil, items: Int = 0, session: Bool = false,
-                    usage: [String: Any]) -> [String: Any] {
+                    startedBy: String? = nil, reads: String? = nil, usage: [String: Any]) -> [String: Any] {
         var row: [String: Any] = [
             "id": id, "at": at, "endedAt": at, "source": source, "about": about, "accounts": [account], "models": [model],
             "outcome": outcome, "why": why ?? NSNull(), "itemCount": items,
+            "startedBy": startedBy ?? NSNull(), "reads": reads ?? NSNull(),
             "items": (0..<min(items, 12)).map { index -> [String: Any] in
                 var item: [String: Any] = [
                     "id": "w_\(id)\(index)", "project": "work", "state": "open",
@@ -88,10 +89,11 @@ enum HubAiRunsFixture {
                     usage: sum(calls: 41, tokens: 2_400_000, list: 3.1, ms: 900_000, timed: 41)),
                 run(id: "r2", at: "2026-03-02T09:10:00.000Z", source: "mail",
                     about: "It read 12 new mails and made a task from one.", account: "acc_work", model: "claude-haiku",
-                    items: 1, usage: sum(calls: 3, tokens: 21_000, list: 0.02, ms: 4200, timed: 3)),
+                    items: 1, startedBy: "The task work-intake of this Mac, every 30 minutes", reads: "12 mails",
+                    usage: sum(calls: 3, tokens: 21_000, list: 0.02, ms: 4200, timed: 3)),
                 run(id: "r3", at: "2026-03-01T18:30:00.000Z", source: "ask", about: "What is still open for the spring event?",
                     account: "acc_home", model: "gpt-mini", outcome: "failed", why: "The account had no quota left.",
-                    usage: sum(calls: 1, failed: 1, tokens: 900, unpriced: 1)),
+                    startedBy: "You, in the hub, page Ask", reads: "3 notes, 2 mails", usage: sum(calls: 1, failed: 1, tokens: 900, unpriced: 1)),
                 run(id: "r4", at: "2026-03-01T07:05:00.000Z", source: "clips", about: "It made the narration of a short video.",
                     account: "acc_video", model: "video-one", outcome: "waits", why: "It waits for your yes to pay.",
                     usage: sum(calls: 2, tokens: 3000, paid: 0.35, ms: 41000, timed: 2)),

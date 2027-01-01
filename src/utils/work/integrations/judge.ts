@@ -4,6 +4,7 @@
  * owner's yes for it, belong to the port (`JudgeCall`), so a test has no model and a door without one files nothing by it.
  */
 
+import type { StartedBy } from "@genesiscz/utils/ai/consent/types";
 import { formatLocalDate } from "@genesiscz/utils/date";
 import type { Fix } from "@genesiscz/utils/genesis-tools/actions/define";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -76,6 +77,8 @@ export interface JudgeAsk {
     label: string;
     /** "finds your tasks in the chats that you named" */
     does: string;
+    /** The page that asked for this read. Absent: this process knows who started it. */
+    startedBy?: StartedBy;
     reader: ActiveReader;
     lines: readonly JudgeLine[];
     /** When a row is a task, the day of today and what matters to the owner: what a reader without a prompt needs of `system`. */

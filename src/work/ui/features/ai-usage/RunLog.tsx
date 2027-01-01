@@ -252,6 +252,8 @@ export function RunLog({
 function RunDetails({ run }: { run: AiRun }) {
     const exact = (value: number): string => value.toLocaleString("en-US");
     const facts: [string, string][] = [
+        ...(run.startedBy === null ? [] : [["Started by", run.startedBy] satisfies [string, string]]),
+        ...(run.reads === null ? [] : [["It read", run.reads] satisfies [string, string]]),
         ["Calls", run.failed === 0 ? exact(run.calls) : `${exact(run.calls)}, ${exact(run.failed)} failed`],
         ["Tokens in", exact(run.tokens.input)],
         ["Tokens out", exact(run.tokens.output)],

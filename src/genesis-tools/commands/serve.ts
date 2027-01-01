@@ -31,7 +31,7 @@ export function registerServeCommand(program: Command): void {
                     async (signal) => {
                         registerCliAppBuilder();
                         registerCliWorkDoor();
-                        registerCliBrainDoor();
+                        registerCliBrainDoor({ kind: "page", page: "the hub, page Ask" });
                         const start = await startGenesisToolsService({ sourceRoot: genesisToolsSourceRoot() });
                         if (start.status === "running") {
                             out.printlnErr("A GenesisTools service is already running.");

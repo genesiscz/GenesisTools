@@ -187,6 +187,8 @@ private struct AiRunLine: View, Equatable {
 
     private var details: some View {
         Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 3) {
+            if let startedBy = run.startedBy { detail("Started by", startedBy) }
+            if let reads = run.reads { detail("It read", reads) }
             detail("Calls", "\(run.sum.calls), \(run.sum.failed) failed")
             detail("Tokens", "in \(UsageFormat.tokens(run.sum.tokens.input)), out \(UsageFormat.tokens(run.sum.tokens.output)), "
                 + "cache read \(UsageFormat.tokens(run.sum.tokens.cacheRead)), "

@@ -100,6 +100,10 @@ const runSchema = sumSchema.extend({
     source: z.string(),
     /** One plain sentence: what it was for. */
     about: z.string(),
+    /** Who started it: "You, in the hub, page Ask". null: the tool did not say. */
+    startedBy: z.string().nullable(),
+    /** What the model got: "3 notes, 2 mails". null: the tool did not say. */
+    reads: z.string().nullable(),
     accounts: z.array(z.string()),
     models: z.array(z.string()),
     outcome: z.enum(AI_RUN_OUTCOMES),

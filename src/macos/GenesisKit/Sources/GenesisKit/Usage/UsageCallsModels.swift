@@ -209,6 +209,10 @@ public struct AiRun: Decodable, Equatable, Sendable, Identifiable {
     public let endedAt: String
     public let source: String
     public let about: String
+    /// Who started it, in words; nil when the tool did not say.
+    public let startedBy: String?
+    /// What the model got, in words: "3 notes, 2 mails"; nil when the tool did not say.
+    public let reads: String?
     public let accounts: [String]
     public let models: [String]
     /// "done", "running", "failed" or "waits".
@@ -220,7 +224,7 @@ public struct AiRun: Decodable, Equatable, Sendable, Identifiable {
     public let sum: AiSum
 
     private enum Key: String, CodingKey {
-        case id, at, endedAt, source, about, accounts, models, outcome, why, items, itemCount, session
+        case id, at, endedAt, source, about, startedBy, reads, accounts, models, outcome, why, items, itemCount, session
     }
 
     public init(from decoder: Decoder) throws {
@@ -230,6 +234,8 @@ public struct AiRun: Decodable, Equatable, Sendable, Identifiable {
         endedAt = try box.decode(String.self, forKey: .endedAt)
         source = try box.decode(String.self, forKey: .source)
         about = try box.decode(String.self, forKey: .about)
+        startedBy = try box.decodeIfPresent(String.self, forKey: .startedBy)
+        reads = try box.decodeIfPresent(String.self, forKey: .reads)
         accounts = try box.decode([String].self, forKey: .accounts)
         models = try box.decode([String].self, forKey: .models)
         outcome = try box.decode(String.self, forKey: .outcome)

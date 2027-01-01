@@ -14,6 +14,8 @@ const REMINDER: AiUse = {
     toolTitle: "Work",
     use: "reminder",
     title: "Write a reminder to a person",
+    covers: "reminders to people who owe you something",
+    notCovered: ["reading mail for tasks", "answers to your questions"],
     offers: TEXT_OFFERS,
 };
 
@@ -53,12 +55,16 @@ export function reminderWriterPort(): ReminderWriterPort {
                 return { style: null, person: null };
             }
         },
-        async write({ system, prompt, items, asker }) {
+        async write({ system, prompt, who, items, notes: noted, startedBy }) {
             const { object, by } = await askModel({
                 use: REMINDER,
-                about: `It writes a reminder about ${items.length} ${items.length === 1 ? "item" : "items"}.`,
+                purpose: `To write a reminder to ${who}.`,
+                sources: [
+                    { count: items.length, one: "work item", many: "work items" },
+                    { count: noted, one: "note", many: "notes" },
+                ],
                 items,
-                asker,
+                startedBy,
                 system,
                 prompt,
                 schema: z.object({ text: z.string().min(1) }),

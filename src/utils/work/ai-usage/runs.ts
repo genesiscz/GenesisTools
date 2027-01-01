@@ -22,6 +22,8 @@ export interface RawRun {
     id: string;
     source: AiSource;
     about: string;
+    startedBy: string | null;
+    reads: string | null;
     /** Oldest first. Empty for a time in which an integration stood still. */
     calls: AiCall[];
     at: number;
@@ -132,6 +134,8 @@ export function foldRuns(raw: readonly RawRun[], accounts: ReadonlyMap<string, A
             endedAt: new Date(run.endedAt).toISOString(),
             source: run.source.id,
             about: run.about,
+            startedBy: run.startedBy,
+            reads: run.reads,
             accounts: [...payers],
             models: [...models],
             outcome: run.outcome,

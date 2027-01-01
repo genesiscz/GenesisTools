@@ -12,8 +12,10 @@ import { isSubscriptionTarget } from "../core/model-access";
 import { resolveModelTarget } from "../core/resolve";
 import type { ResolvedBinding } from "../core/types";
 import type { UsageTag } from "../usage/types";
+import { usageTagOf } from "./facts";
 import { AiUseStopped, openAiUse } from "./open";
-import type { AiUse, Asker } from "./types";
+import { startedHere } from "./started-here";
+import type { AiUse, Sends, StartedBy } from "./types";
 
 /** No account may answer now, and how the owner repairs it. */
 export class AccountRefusal extends Error {
@@ -32,11 +34,14 @@ const ANSWER_TOKENS = 500;
 export interface ModelAsk<T> {
     /** What the question says, and the tool whose default model is looked up. */
     use: AiUse;
-    /** One plain sentence, for the question and for the log of the AI runs. */
-    about: string;
+    /** One plain sentence about this case, for the question and for the log of the AI runs. */
+    purpose: string;
+    /** What the prompt is made of. */
+    sources: Sends["sources"];
     /** The work items it is about, for the same log. */
     items?: readonly string[];
-    asker: Asker;
+    /** The page it came from. Absent: this process knows who started it. */
+    startedBy?: StartedBy;
     system: string;
     prompt: string;
     schema: z.ZodType<T>;
@@ -48,7 +53,13 @@ export interface ModelAsk<T> {
 }
 
 export async function askModel<T>(ask: ModelAsk<T>): Promise<{ object: T; by: string }> {
-    const { use, about, items, signal } = ask;
+    const { use, purpose, items, signal } = ask;
+    const facts = {
+        use,
+        purpose,
+        startedBy: ask.startedBy ?? startedHere(),
+        sends: { sources: ask.sources, text: `${ask.system}\n\n${ask.prompt}` },
+    };
     const store = ask.store ?? (await AiConfigStore.readOnly());
     const call = ask.call ?? callLLMStructured;
     const setDefault = `Name a model: ${aiConfigDefaultSetCommand("chat")} --app ${use.tool}`;
@@ -80,7 +91,7 @@ export async function askModel<T>(ask: ModelAsk<T>): Promise<{ object: T; by: st
         const binding = await target.plugin.bind({ account: target.account });
 
         try {
-            const object = await send({ ...target, binding }, { use: use.use, run: randomUUID(), about });
+            const object = await send({ ...target, binding }, usageTagOf(facts, randomUUID()));
             return { object, by: `${target.account.name}, ${target.model.id}` };
         } finally {
             await binding.dispose?.();
@@ -89,7 +100,7 @@ export async function askModel<T>(ask: ModelAsk<T>): Promise<{ object: T; by: st
 
     try {
         const counted = Math.ceil((ask.system.length + ask.prompt.length) / 4) + ANSWER_TOKENS;
-        const session = await (ask.openUse ?? openAiUse)({ use, about, counted, asker: ask.asker }, { signal });
+        const session = await (ask.openUse ?? openAiUse)({ ...facts, counted }, { signal });
         const answer = await session.call(async (model, tag) => ({
             object: await send(model, tag),
             by: `${model.account.name}, ${model.model.id}`,
