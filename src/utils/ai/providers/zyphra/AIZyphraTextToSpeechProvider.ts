@@ -83,7 +83,7 @@ const zyphraDialect: Zonos3SmallDialect = {
         // Without a voice the model speaks with its own.
         ...(options?.voice ? { voice: options.voice } : {}),
         response_format: "wav",
-        text_norm: textNormOf(options?.language),
+        text_norm: options?.textNormalization === false ? null : textNormOf(options?.language),
     }),
     refusal: refusalSentence,
     shouldRetry,

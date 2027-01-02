@@ -113,15 +113,18 @@ export class Zonos3SmallSpeech implements AITextToSpeechProvider {
     }
 
     private async synthesizeOnce(text: string, options?: TTSOptions): Promise<TTSResult> {
+        const signal = AbortSignal.timeout(this.dialect.timeoutMs);
         const response = await this.site.fetch(this.dialect.path, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(this.dialect.timeoutMs),
+            signal,
             body: SafeJSON.stringify(this.dialect.body({ text, model: this.options.modelId, options })),
         });
 
         if (!response.ok) {
             const said = await logRefusal(response, this.dialect.providerId, "no sound was made");
+            // The time can also run out while the refusal is read, and then the request counts as one whose time ran out.
+            signal.throwIfAborted();
             throw speechRefused(this.dialect.refusal(response.status, said), response);
         }
 
