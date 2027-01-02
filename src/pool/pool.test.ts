@@ -32,13 +32,17 @@ import {
 import { COMMAND_LINES } from "@genesiscz/utils/pool/__fixtures__/command-lines";
 import { ownerRecord, type Ticket, writeTicket } from "@genesiscz/utils/pool/tickets";
 import { emptyPolicy } from "@genesiscz/utils/power/policy";
+import { pathWithoutShims, programOnPath } from "@genesiscz/utils/process/program-on-path";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { persistentFixture } from "@genesiscz/utils/test/persistent-fixture";
 import { isMac } from "@genesiscz/utils/test/skip";
+import { Command } from "commander";
+import { registerTrialCommands } from "./commands/trial";
 import { front } from "./front";
 import { type ShimSandbox, STAND_IN, shimSandbox } from "./lib/check";
 import { folderOf, lineOfProcess, shownCommand } from "./lib/command-line";
-import { buildFront, installPool, SHELL_FILES, uninstallPool, writeShims } from "./lib/install";
+import { examine } from "./lib/doctor";
+import { binDir, buildFront, frontPath, installPool, SHELL_FILES, uninstallPool, writeShims } from "./lib/install";
 import { type JobSeen, keepLook, measuredState, readMemory, remember } from "./lib/look";
 import { BLOCK_START, renderBlock, renderPassThrough, withBlock } from "./lib/shim";
 import { chooseMode, forgetChoice, setPoolState } from "./lib/state-change";
@@ -121,9 +125,10 @@ describe("a shim", () => {
     });
 
     test("runs the command when the front crashes or says nothing", async () => {
-        for (const front of ["process.exit(3);", 'throw new Error("broken");']) {
+        // No turn, so no `GT_POOL_JOB`: a check below this command writes its own time.
+        for (const front of ["process.exit(3);", 'throw new Error("broken");', ""]) {
             const run = await sandbox(front).run("swift", ["build"], AGENT);
-            expect(run).toMatchObject({ code: 7, stdout: "swift build <from stdin> job=s1 workers=" });
+            expect(run).toMatchObject({ code: 7, stdout: "swift build <from stdin> job= workers=" });
         }
     });
 
@@ -249,6 +254,11 @@ describe("what the lists show", () => {
         // A folder of this one run would make a row of its own in the table of times.
         expect(shownCommand("ffmpeg", ["-i", "a.mov", "/tmp/shots-x1/out"])).toBe("ffmpeg");
         expect(shownCommand("bun", ["test", "/code/shop/src/a.test.ts"])).toBe("bun test a.test.ts");
+        const stream = "rtmp://alice:not-a-real-secret@example.com/live/key";
+        expect(shownCommand("ffmpeg", ["-i", "a.mov", stream])).toBe("ffmpeg");
+        expect(shownCommand("ffmpeg", ["-i", "a.mov", "https://example.com/live/stream-key"])).toBe("ffmpeg");
+        expect(shownCommand("ffmpeg", ["-i", "a.mov", "alice:not-a-real-secret@example.com/live"])).toBe("ffmpeg");
+        expect(shownCommand("bun", ["add", "@scope/pkg@1.2.0"])).toBe("bun add @scope/pkg@1.2.0");
     });
 
     test("is the line of a process as a shim would see it", () => {
@@ -280,7 +290,7 @@ describe("what the lists show", () => {
 test("a look waits for the one that is writing, and adds to what it wrote", async () => {
     const at = Date.now();
     mkdirSync(poolDir(), { recursive: true });
-    let second: Promise<void> | undefined;
+    let second: Promise<string[]> | undefined;
 
     try {
         await withFileLock(poolDir("looks.json.lock"), async () => {
@@ -393,6 +403,25 @@ test("a look remembers heavy work without a turn, and forgets it after a month",
     });
 });
 
+test("a look that cannot write its file keeps the skipped commands for the next one", async () => {
+    const at = Date.now();
+    mkdirSync(join(poolDir("looks.json"), "in-the-way"), { recursive: true });
+    writeFileSync(poolDir("skipped"), "tests\n");
+    const look = () => keepLook({ at, jobs: [], skipped: [] }, { at, mode: "low", felt: { loopMs: 1, lateMs: 0 } });
+
+    try {
+        await expect(look()).rejects.toThrow();
+        rmSync(poolDir("looks.json"), { recursive: true });
+        writeFileSync(poolDir("skipped"), "lint\n");
+        expect(await look()).toEqual(["tests"]);
+        expect(await look()).toEqual(["lint"]);
+        expect(readMemory(at).skipped).toMatchObject({ tests: { times: 1 }, lint: { times: 1 } });
+    } finally {
+        rmSync(poolDir("looks.json"), { recursive: true, force: true });
+        rmSync(poolDir("skipped.taken"), { force: true });
+    }
+});
+
 test("a choice waits for the owner's choice that is being written, and then yields to it", async () => {
     const until = Date.now() + 60_000;
     mkdirSync(poolDir(), { recursive: true });
@@ -449,6 +478,101 @@ test.skipIf(!isMac)(
                 writeFileSync(config, before);
             }
         }
+    },
+    30_000
+);
+
+test("a choice that ends while another one waits for the lock counts as ended", async () => {
+    mkdirSync(poolDir(), { recursive: true });
+    let asked: ReturnType<typeof chooseMode> | undefined;
+
+    try {
+        writeFileSync(chosenFile(), SafeJSON.stringify({ mode: "away", until: Date.now() + 150, by: "owner" }));
+        await withPoolLock(async () => {
+            asked = chooseMode({ mode: "low", until: Date.now() + 60_000, by: "agent" });
+            await Bun.sleep(300);
+        });
+        expect((await asked)?.ok).toBe(true);
+    } finally {
+        forgetChoice();
+    }
+});
+
+test("trial end waits for a start that writes, and ends all of it", async () => {
+    mkdirSync(trialDir(), { recursive: true });
+    const trialOf = (session: string) =>
+        writeFileSync(trialFile(session), SafeJSON.stringify({ v: 1, session, state: "on", until: 4e12, by: "owner" }));
+    const program = new Command().exitOverride();
+    registerTrialCommands(program);
+    let ended: Promise<unknown> = Promise.resolve();
+
+    try {
+        trialOf("session-of-a-start-a");
+        await withPoolLock(async () => {
+            ended = program.parseAsync(["trial", "end"], { from: "user" });
+            await Bun.sleep(100);
+            expect(readTrials()).toHaveLength(1);
+            trialOf("session-of-a-start-b");
+        });
+        await ended;
+        expect(readTrials()).toEqual([]);
+    } finally {
+        dropTrials("all");
+    }
+});
+
+test("PATH without the shims also leaves out a shim folder that is written another way", () => {
+    const root = mkdtempSync(join(tmpdir(), "pool-path-"));
+    const bin = join(root, "pool", "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "gt-path-tool"), "#!/bin/sh\n", { mode: 0o755 });
+
+    for (const folder of [bin, `${bin}/.`, `${root}/pool//bin`, `${bin}/../bin/`]) {
+        expect(programOnPath("gt-path-tool", folder)).toBeNull();
+    }
+
+    expect(pathWithoutShims("/a::/b/./c")).toBe("/a::/b/./c");
+});
+
+test.skipIf(!isMac)(
+    "doctor reports a missing front also when the shims are older than the code",
+    async () => {
+        const home = mkdtempSync(join(tmpdir(), "pool-doctor-"));
+        const shims = shimPrograms().map((program) => join(binDir(), program));
+        mkdirSync(binDir(), { recursive: true });
+        const before = existsSync(frontPath()) ? readFileSync(frontPath()) : null;
+        rmSync(frontPath(), { force: true });
+
+        for (const shim of shims) {
+            writeFileSync(shim, "#!/bin/sh\n# an older shim\n");
+        }
+
+        try {
+            const findings = await examine(home);
+            expect(findings).toContainEqual(expect.objectContaining({ level: "err", what: "front" }));
+        } finally {
+            for (const shim of shims) {
+                rmSync(shim, { force: true });
+            }
+
+            if (before) {
+                writeFileSync(frontPath(), before);
+            }
+        }
+    },
+    60_000
+);
+
+test.skipIf(!isMac)(
+    "an install that cannot write one shell file puts the others back",
+    async () => {
+        const home = mkdtempSync(join(tmpdir(), "pool-readonly-"));
+        writeFileSync(join(home, ".zprofile"), "alias a=b\n");
+        writeFileSync(join(home, ".zshrc"), "alias c=d\n", { mode: 0o444 });
+
+        await expect(installPool(home, standIns)).rejects.toThrow("No shell file was changed");
+        expect(readFileSync(join(home, ".zprofile"), "utf8")).toBe("alias a=b\n");
+        expect(existsSync(join(home, ".zshenv"))).toBe(false);
     },
     30_000
 );
@@ -625,6 +749,23 @@ describe("a trial that an agent starts", () => {
                 await expect(start(words, [ids[2]])).rejects.toThrow("2 sessions on trial at once");
                 dropTrials("all");
 
+                // Two trials that end while the start prepares are over when it counts.
+                for (const session of [ids[1], ids[2]]) {
+                    const trial = { v: 1, session, state: "on", until: Date.now() + 100, by: "agent" };
+                    writeFileSync(trialFile(session), SafeJSON.stringify(trial));
+                }
+
+                const late = {
+                    sessions: [ids[0]],
+                    state: "on",
+                    lastsMs: 60_000,
+                    quote: words,
+                    saidIn: ids[2],
+                } as const;
+                const [begun] = await startTrial(late, "agent", undefined, () => Bun.sleep(300));
+                expect(begun.until).toBeGreaterThan(Date.now() + 59_000);
+                dropTrials("all");
+
                 const wished = {
                     sessions: [ids[0]],
                     state: "on",
@@ -677,6 +818,14 @@ describe("the table of times", () => {
         };
         expect((await everyEvent(page, 4)).map(({ id }) => id).sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
         expect(asked).toEqual([undefined, 9, 8, 4]);
+    });
+
+    test("goes on to the older events when one millisecond fills a whole page", async () => {
+        const all = [9, 9, 9, 7, 5].map((at, id) => ({ id, at, value: 1, dims: {} }));
+        const page = async (until: number | undefined) =>
+            all.filter(({ at }) => until === undefined || at < until).slice(0, 2);
+        // The third event of that millisecond is out of reach of the service; the older ones are not.
+        expect((await everyEvent(page, 2)).map(({ id }) => id).sort()).toEqual([0, 1, 3, 4]);
     });
 
     const event = (value: number, dims: Dims, context?: unknown) => ({ id: 1, at: 1, value, dims, context });

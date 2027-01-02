@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
+import { logger } from "@genesiscz/utils/logger";
 import {
     dropTrials,
     isPoolSupported,
@@ -183,6 +184,22 @@ export function readShellFile(path: string): string | null {
     }
 }
 
+/** Puts one shell file back as it was; false when that fails too. */
+function restore({ path, before }: { path: string; before: string | null }): boolean {
+    try {
+        if (before === null) {
+            unlinkSync(path);
+        } else {
+            atomicWriteFileSync(path, before);
+        }
+
+        return true;
+    } catch (error) {
+        logger.warn({ error, path }, "pool: a shell file could not be put back");
+        return false;
+    }
+}
+
 /** Every new text first, then the writes: a file that cannot be changed leaves all of them as they were. */
 function writeBlocks(userHome: string, block: string | null): string[] {
     const changes = SHELL_FILES.flatMap((name) => {
@@ -202,8 +219,18 @@ function writeBlocks(userHome: string, block: string | null): string[] {
         }
     });
 
-    for (const { path, before, after } of changes) {
-        atomicWriteFileSync(path, after, { backup: before !== null });
+    const written: typeof changes = [];
+
+    try {
+        for (const change of changes) {
+            atomicWriteFileSync(change.path, change.after, { backup: change.before !== null });
+            written.push(change);
+        }
+    } catch (error) {
+        const kept = written.filter((change) => !restore(change)).map(({ name }) => name);
+        const why = error instanceof Error ? error.message : String(error);
+        const state = kept.length > 0 ? `These stay changed: ${kept.join(", ")}.` : "No shell file was changed.";
+        throw new Error(`${why} ${state}`, { cause: error });
     }
 
     return changes.map(({ name }) => name);

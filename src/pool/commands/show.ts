@@ -58,7 +58,7 @@ export function registerShowCommands(program: Command): void {
                 return;
             }
 
-            const table = createBoxTable(["COMMAND", "ROW", "MINUTES SEEN", "MOST CORES", "LAST"]);
+            const table = createBoxTable(["COMMAND", "ROW", "OBSERVATIONS", "MOST CORES", "LAST"]);
 
             for (const [command, { kind, times, cores, lastAt }] of rows) {
                 table.push([

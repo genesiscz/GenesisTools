@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, normalize } from "node:path";
 import { env } from "@genesiscz/utils/env";
 
 /** The folder of the pool's shims (`tools pool install`), also the one of another home. */
@@ -8,10 +8,13 @@ const SHIM_FOLDER = /[\\/]pool[\\/]bin[\\/]?$/;
 /** PATH without the pool's shims, for a PATH that is saved for later or that must name the real programs. */
 export function pathWithoutShims(path: string = env.getProcessEnv().PATH ?? ""): string {
     const separator = process.platform === "win32" ? ";" : ":";
-    return path
-        .split(separator)
-        .filter((folder) => !SHIM_FOLDER.test(folder))
-        .join(separator);
+    return (
+        path
+            .split(separator)
+            // Compared normalized (`pool/bin/.` is the same folder), kept as written. An empty entry stays empty.
+            .filter((folder) => !folder || !SHIM_FOLDER.test(normalize(folder)))
+            .join(separator)
+    );
 }
 
 /** The program of this name on PATH, never a shim of the pool. */

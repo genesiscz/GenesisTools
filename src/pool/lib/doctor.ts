@@ -5,10 +5,12 @@ import {
     agentVariables,
     isPoolSupported,
     isSwitchedOff,
+    kindsOf,
     type PoolConfig,
     poolDir,
     readPoolConfig,
     readTrials,
+    shimPrograms,
 } from "@genesiscz/utils/pool";
 import { bunProgram } from "@genesiscz/utils/process/program-on-path";
 import { binDir, frontPath, readShellFile, SHELL_FILES, shimTexts } from "./install";
@@ -148,7 +150,10 @@ export async function examine(userHome = env.paths.getHome()): Promise<Finding[]
 
     const config = readPoolConfig();
     const shims = shimFindings(config);
-    const isInstalled = shims[0].level !== "warn" || existsSync(frontPath());
+    // By the files and not by a finding: old shims warn first, and a missing front must still be an error.
+    const isInstalled =
+        existsSync(frontPath()) ||
+        shimPrograms(kindsOf(config.policy)).some((program) => existsSync(join(binDir(), program)));
     const measured: Finding = (await isSamplerOn())
         ? { level: "ok", what: "numbers", detail: "one look each minute" }
         : { level: "warn", what: "numbers", detail: "no look each minute, so nothing says what the pool changes" };

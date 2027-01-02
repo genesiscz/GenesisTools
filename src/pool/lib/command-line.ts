@@ -7,6 +7,9 @@ const RUNNERS: ReadonlySet<string> = new Set(["bun", "node", "php"]);
 /** A file of code says what runs. Any other absolute path is a place, often a new one for each run. */
 const CODE_FILE = /\.([cm]?[jt]sx?|php|swift)$/;
 
+/** A URL, or `user:password@host`: it can hold a password, and a stream key is a part of its path. */
+const CAN_HOLD_SECRET = /:\/\/|:[^/]*@/;
+
 function shownWord(word: string): string[] {
     if (!isAbsolute(word)) {
         return [word];
@@ -21,7 +24,9 @@ function shownWord(word: string): string[] {
  */
 export function shownCommand(program: string, args: readonly string[]): string {
     const words = args.filter((word, at) => !word.startsWith("-") && !(args[at - 1] ?? "").startsWith("-"));
-    const [first = "", ...rest] = words.filter((word) => SAFE_WORD.test(word) && !word.includes("="));
+    const [first = "", ...rest] = words.filter(
+        (word) => SAFE_WORD.test(word) && !word.includes("=") && !CAN_HOLD_SECRET.test(word)
+    );
     const isScript = RUNNERS.has(program) && first.includes("/");
     const head = isScript ? [basename(first)] : [program, ...shownWord(first)];
     return [...head, ...rest.flatMap(shownWord)].filter(Boolean).slice(0, 3).join(" ").slice(0, 80);

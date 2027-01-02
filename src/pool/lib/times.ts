@@ -1,3 +1,4 @@
+import { logger } from "@genesiscz/utils/logger";
 import { maxOf, percentile } from "@genesiscz/utils/math";
 import type { MetricEventRow } from "@genesiscz/utils/metrics";
 import { shownCommand } from "./command-line";
@@ -23,8 +24,18 @@ export async function everyEvent(
 
         const oldest = rows.at(-1);
 
-        if (!oldest || rows.length < size || events.size === before) {
+        if (!oldest || rows.length < size) {
             return [...events.values()];
+        }
+
+        if (events.size === before) {
+            // One millisecond fills a whole page: the service cannot page inside it. Step past it for the older ones.
+            logger.warn(
+                { at: oldest.at, size },
+                "pool times: one millisecond holds a full page of events, so some of its runs can be missing"
+            );
+            until = oldest.at;
+            continue;
         }
 
         until = oldest.at + 1;

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync } from "node:fs";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -218,11 +218,19 @@ export function remember(
     return { ...memory, missed, skipped };
 }
 
-/** Adds a look to the file. The look of the daemon and one by hand can run at once: each adds to what the other wrote. */
-export async function keepLook(seen: Parameters<typeof remember>[1], last: LookMemory["last"]): Promise<void> {
-    await withFileLock(`${memoryPath()}.lock`, async () => {
-        const memory = { ...remember(readMemory(seen.at), seen), last };
+/**
+ * Adds a look to the file. The look of the daemon and one by hand can run at once: each adds to what the other wrote.
+ * It takes the list of skipped commands with it and answers them. The list is removed only after the file is written,
+ * so a write that fails leaves it for the next look.
+ */
+export async function keepLook(seen: Parameters<typeof remember>[1], last: LookMemory["last"]): Promise<string[]> {
+    return await withFileLock(`${memoryPath()}.lock`, async () => {
+        const skipped = claimSkipped();
+        const all = { ...seen, skipped: [...seen.skipped, ...skipped] };
+        const memory = { ...remember(readMemory(seen.at), all), last };
         atomicWriteFileSync(memoryPath(), SafeJSON.stringify(memory));
+        dropClaim();
+        return skipped;
     });
 }
 
@@ -230,22 +238,35 @@ export function isMissed(job: JobSeen): boolean {
     return job.ticket === null && job.cores > HEAVY_CORES && (job.ageMs ?? 0) > HEAVY_AGE_MS;
 }
 
-/** The kinds in the list that the shims write for `GT_POOL=off`, which is empty afterwards. */
-function takeSkipped(): string[] {
-    const path = poolDir("skipped");
-    const taken = poolDir(`skipped.${process.pid}`);
+const claimed = (): string => poolDir("skipped.taken");
 
+/**
+ * The kinds in the list that the shims write for `GT_POOL=off`. The list is renamed, so the shims start a new one. One
+ * that an earlier look left behind is read first. Call it with the lock of the memory held.
+ */
+function claimSkipped(): string[] {
     try {
-        renameSync(path, taken);
-        const kinds = readFileSync(taken, "utf8").split("\n").filter(Boolean);
-        unlinkSync(taken);
-        return kinds;
+        if (!existsSync(claimed())) {
+            renameSync(poolDir("skipped"), claimed());
+        }
+
+        return readFileSync(claimed(), "utf8").split("\n").filter(Boolean);
     } catch (error) {
         if (!isMissingFileError(error)) {
             logger.debug({ error }, "pool: the list of skipped commands could not be read");
         }
 
         return [];
+    }
+}
+
+function dropClaim(): void {
+    try {
+        unlinkSync(claimed());
+    } catch (error) {
+        if (!isMissingFileError(error)) {
+            logger.warn({ error }, "pool: the taken list of skipped commands stays, and is counted again");
+        }
     }
 }
 
@@ -292,13 +313,12 @@ export async function look(): Promise<LookResult> {
         }
     }
 
-    const skipped = takeSkipped();
+    const skipped = await keepLook({ at, jobs, skipped: [] }, { at, mode: mode.name, felt });
 
     for (const kind of skipped) {
         metrics.record(POOL_METRICS_PROJECT, "pool.skipped", 1, { kind });
     }
 
-    await keepLook({ at, jobs, skipped }, { at, mode: mode.name, felt });
     logger.debug({ felt, mode: mode.name, jobs: jobs.length, home: env.paths.getHome() }, "pool: one look");
     return { felt, mode: mode.name, jobs };
 }

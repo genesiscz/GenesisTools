@@ -41,10 +41,10 @@ export async function setPoolState(state: PoolState): Promise<void> {
 export type Choice = { ok: true; chosen: ChosenMode } | { ok: false; stays: ChosenMode };
 
 /** Chooses a mode by hand. An agent never ends a choice of the owner: that one stays until its time is over. */
-export async function chooseMode(wanted: ChosenMode, now = Date.now()): Promise<Choice> {
+export async function chooseMode(wanted: ChosenMode, now?: number): Promise<Choice> {
     return await withPoolLock((): Choice => {
         const before = readChosen();
-        const isOpen = before !== null && (before.until === null || before.until > now);
+        const isOpen = before !== null && (before.until === null || before.until > (now ?? Date.now()));
 
         if (wanted.by === "agent" && isOpen && before.by === "owner") {
             return { ok: false, stays: before };

@@ -4,7 +4,7 @@ import { agentHere } from "@genesiscz/utils/cli/person";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatClock, parseDuration } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
-import { dropTrials, isPoolSupported, readTrials } from "@genesiscz/utils/pool";
+import { dropTrials, isPoolSupported, readTrials, withPoolLock } from "@genesiscz/utils/pool";
 import type { Command } from "commander";
 import { binDir, writeShims } from "../lib/install";
 import { trialLines } from "../lib/status-text";
@@ -63,7 +63,7 @@ export function registerTrialCommands(program: Command): void {
             try {
                 const { quote, saidIn } = flags;
                 const wish = { sessions, state, lastsMs, quote, saidIn };
-                const trials = await startTrial(wish, by, Date.now(), () => writeShims());
+                const trials = await startTrial(wish, by, undefined, () => writeShims());
                 out.log.success(`The pool is ${state} for these sessions until ${formatClock(trials[0].until)}.`);
                 out.println(trialLines(trials).join("\n"));
                 out.println(
@@ -79,8 +79,9 @@ export function registerTrialCommands(program: Command): void {
     trial
         .command("end")
         .description("End every trial now; a job that runs goes on, and one that waits starts")
-        .action(() => {
-            const gone = dropTrials("all");
+        .action(async () => {
+            // Under the lock: a start that writes its files now is ended whole, not one session of it.
+            const gone = await withPoolLock(() => dropTrials("all"));
             out.log.success(gone.length > 0 ? `Ended for ${gone.join(", ")}.` : "No session had a trial.");
         });
 }

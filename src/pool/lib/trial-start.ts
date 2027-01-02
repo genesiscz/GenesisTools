@@ -76,7 +76,7 @@ async function provenWords(quote: string, saidIn: string, now: number): Promise<
 export async function startTrial(
     wish: TrialWish,
     by: PoolTrial["by"],
-    now = Date.now(),
+    now?: number,
     prepare: () => Promise<unknown> = async () => {}
 ): Promise<PoolTrial[]> {
     const refusal = by === "agent" ? agentRefusal(wish) : null;
@@ -85,7 +85,7 @@ export async function startTrial(
         throw new Error(refusal);
     }
 
-    const words = wish.quote && wish.saidIn ? await provenWords(wish.quote, wish.saidIn, now) : undefined;
+    const words = wish.quote && wish.saidIn ? await provenWords(wish.quote, wish.saidIn, now ?? Date.now()) : undefined;
     const sessions = [
         ...new Set(await Promise.all(wish.sessions.map(async (name) => (await resolveTranscript(name)).sessionId))),
     ];
@@ -99,7 +99,9 @@ export async function startTrial(
 
     // Counted and written under one lock: two starts at the same moment see each other.
     return await withPoolLock(() => {
-        const others = readTrials(now).filter(({ session }) => !sessions.includes(session));
+        // The clock of this moment: a trial can end while the words are looked up and the shims are written.
+        const at = now ?? Date.now();
+        const others = readTrials(at).filter(({ session }) => !sessions.includes(session));
 
         if (by === "agent" && others.length + sessions.length > AGENT_LIMITS.sessions) {
             const names = others.map(({ session }) => session).join(", ");
@@ -114,7 +116,7 @@ export async function startTrial(
                 v: 1,
                 session,
                 state: wish.state,
-                until: now + wish.lastsMs,
+                until: at + wish.lastsMs,
                 by,
                 ...(words ? { words } : {}),
             };
