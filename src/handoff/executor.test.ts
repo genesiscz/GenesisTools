@@ -447,6 +447,41 @@ describe("fold-after-append truthfulness (§8.9c)", () => {
     });
 });
 
+describe("a session without a claim", () => {
+    test("comments with a screenshot, and still cannot tick, deny or finish", () => {
+        const env = freshEnv();
+        const { handoff } = postHandoff({ title: "T", tasks: [{ text: "one" }] }, env.depsFor(A));
+        getHandoff({ id: handoff.id, claim: true }, env.depsFor(B));
+        const shot = join(env.base, "..", "evidence.png");
+        writeFileSync(shot, new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]));
+
+        const comment = executeHandoffActions(
+            { id: handoff.id, actions: [{ action: "comment", text: "seen 14 times more", screenshots: [shot] }] },
+            env.depsFor(C)
+        );
+        expect(comment.results.map((result) => result.ok)).toEqual([true]);
+        expect(comment.handoff.comments[0]).toMatchObject({
+            text: "seen 14 times more",
+            by: { sessionId: "session-c" },
+        });
+        expect(comment.handoff.comments[0].attachmentIds).toHaveLength(1);
+        expect(comment.handoff.claimedBy.map((claimer) => claimer.sessionId)).toEqual(["session-b"]);
+
+        const others = executeHandoffActions(
+            {
+                id: handoff.id,
+                actions: [
+                    { action: "check_task", taskId: "t1", proof: { answer: "x" } },
+                    { action: "deny_task", taskId: "t1", reason: "no" },
+                    { action: "attach_file", path: shot, taskId: "t1" },
+                    "finish_handoff",
+                ],
+            },
+            env.depsFor(C)
+        );
+        expect(others.results.map((result) => result.ok)).toEqual([false, false, false, false]);
+    });
+});
 describe("handoff_list (§8.12)", () => {
     test("mine includes targeted-but-never-claimed", () => {
         const env = freshEnv();

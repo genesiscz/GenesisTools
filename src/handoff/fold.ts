@@ -500,10 +500,7 @@ export function applyHandoffEvent(
         }
 
         case "comment": {
-            if (!isClaimer(next, event) && !isPoster(next, event)) {
-                return { state, outcome: { applied: false, error: CLAIM_FIRST } };
-            }
-
+            // Open to every session: evidence for somebody else's work changes no task, so it needs no claim.
             const comment = { text: event.text, by: actorOf(event.by), ts: event.ts } as Handoff["comments"][number];
 
             if (event.attachmentIds !== undefined && event.attachmentIds.length > 0) {
@@ -515,7 +512,8 @@ export function applyHandoffEvent(
         }
 
         case "attach": {
-            if (!isClaimer(next, event) && !isPoster(next, event)) {
+            // A file on the handoff itself is what a comment carries as its screenshot; one on a task speaks for that task.
+            if (event.taskId !== undefined && !isClaimer(next, event) && !isPoster(next, event)) {
                 return { state, outcome: { applied: false, error: CLAIM_FIRST } };
             }
 

@@ -15,9 +15,10 @@
 ## Sources
 
 - Handoff `h_ab12cd34` ("notes-export"), 3 open tasks: t1 (the command), t2 (private notes), t3 (the hub button).
-  - Claim: `tools handoff claim h_ab12cd34`. Tick: `tools handoff check h_ab12cd34 <task> --proof "<command, where
-    it ran, commit>"`. Deny: `tools handoff deny h_ab12cd34 <task> --reason "<why>"`. Comment: `tools handoff
-    comment h_ab12cd34 "<text>"`.
+  - MCP server genesis-tools. Claim: `handoff_get { id: "h_ab12cd34", claim: true }`. Everything else is an entry of
+    `handoff_action { id: "h_ab12cd34", actions: [...] }`. Tick: `{ action: "check_task", taskId: "t1", proof: {
+    answer: "<command, where it ran, commit>" } }`. Deny: `{ action: "deny_task", taskId: "t1", reason: "<why>" }`.
+    Comment: `{ action: "comment", text: "<text>" }`. The shell command `tools handoff` has only `watch` and `modify`.
 - The truth table: 9 rows, checked 2026-11-17 at head 1a2b3c4d5e, all hold. It is in the plan folder beside this
   file (new).
 - Repository rules that apply: `.claude/rules/tools.md`, `.claude/rules/code.md`.
