@@ -23,6 +23,8 @@ export * from "./spikes";
 export async function loadAttributedSpend(input: {
     from: Date;
     now: Date;
+    /** Events from this time on are left out; omitted reads until now. */
+    to?: Date;
     directory: readonly AccountKey[];
     /** Only the transcripts these agents wrote (`--harness`); omitted reads every agent. */
     sources?: readonly AgentId[];
@@ -43,6 +45,7 @@ export async function loadAttributedSpend(input: {
         home: homedir(),
         sources: input.sources ?? AGENT_IDS,
         minMtimeMs: input.from.getTime(),
+        ...(input.to === undefined ? {} : { maxTimeMs: input.to.getTime() }),
         accounts: context.accounts,
         now: input.now,
         withFile: true,

@@ -2,16 +2,15 @@
  * Jev, a paid classifier. It gives a probability for a closed question and writes no words, so an item gets the title of its
  * source, and no day.
  */
+import { failureWords } from "@genesiscz/utils/ai/core/failure-words";
 import { booleanProbability } from "@genesiscz/utils/ai/evaluation/answers";
 import type { Evaluator } from "@genesiscz/utils/ai/evaluation/service";
-import { errorMessage } from "@genesiscz/utils/error-message";
 import { judgeRows } from "@genesiscz/utils/work/integrations/judge";
 import { READER_APP, type ReaderKind, stopped, withoutKey } from "./kind";
 
 /** Below it, Jev is not sure enough: a false task costs a person a look. */
 const SURE = 0.7;
 const TIMEOUT_MS = 30_000;
-const REASON_MAX = 200;
 
 const liveEvaluator = async (): Promise<Evaluator> =>
     (await import("@genesiscz/utils/ai/evaluation/service")).createEvaluator({ usageLabel: READER_APP });
@@ -66,8 +65,7 @@ export function jevReader(evaluator: () => Promise<Evaluator> = liveEvaluator): 
                 };
             } catch (error) {
                 return (
-                    withoutKey(error, integration) ??
-                    stopped("failed", `Jev did not answer: ${errorMessage(error).slice(0, REASON_MAX)}`)
+                    withoutKey(error, integration) ?? stopped("failed", `Jev did not answer. ${failureWords(error)}`)
                 );
             }
         },

@@ -24,6 +24,9 @@ function itemsOf(event: UsageEvent): string[] {
     return Array.isArray(items) ? items.filter((item) => typeof item === "string") : [];
 }
 
+/** Each part is encoded, so two groups of calls never get one id. */
+const idOf = (parts: readonly string[]) => parts.map(encodeURIComponent).join(":");
+
 /** `events` oldest first, as `queryUsage` gives them. The rows of the limit poller are no calls and are left out. */
 export function callRuns(events: readonly UsageEvent[]): CallRun[] {
     const runs: CallRun[] = [];
@@ -37,7 +40,7 @@ export function callRuns(events: readonly UsageEvent[]): CallRun[] {
         const use = textOf(event.meta?.use);
         const named = textOf(event.meta?.run);
         const key = SafeJSON.stringify(
-            named === null ? [event.app, use, event.accountId] : [event.app, use, named, "run"]
+            named === null ? [event.app, use, event.provider, event.accountId] : [event.app, use, named, "run"]
         );
         const known = open.get(key);
         const last = known?.events.at(-1);
@@ -51,7 +54,11 @@ export function callRuns(events: readonly UsageEvent[]): CallRun[] {
         }
 
         const run: CallRun = {
-            id: [event.app, named ?? event.at].join(":"),
+            id: idOf(
+                named === null
+                    ? [event.app, use ?? "", event.provider, event.accountId, event.at]
+                    : [event.app, use ?? "", named]
+            ),
             app: event.app,
             use,
             about: textOf(event.meta?.about) ?? "",

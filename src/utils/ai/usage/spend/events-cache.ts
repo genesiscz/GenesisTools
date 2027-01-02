@@ -71,6 +71,8 @@ export interface CollectSeriesEventsOptions {
     sources: readonly AgentId[];
     /** Transcripts older than this are never opened (append-only files), and older events are left out. */
     minMtimeMs: number;
+    /** Events from this time on are left out. */
+    maxTimeMs?: number;
     accounts?: readonly AccountEntry[];
     discoveredHomes?: Partial<ByAgent<readonly DiscoveredHome[]>>;
     /** Injectable, so a test can assert an unchanged file is never re-read. */
@@ -146,7 +148,7 @@ function collectFrom(store: SpendEventStore, options: CollectSeriesEventsOptions
             parsedFiles += number.parsed ? 1 : 0;
             const accountId = accountIdForFile(file, roots);
 
-            for (const event of store.events(number.file, from)) {
+            for (const event of store.events(number.file, from, options.maxTimeMs)) {
                 const existing = byId.get(event.id);
 
                 if (existing) {

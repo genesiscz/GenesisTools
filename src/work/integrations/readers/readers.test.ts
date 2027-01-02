@@ -216,7 +216,7 @@ describe("an account of the owner", () => {
     test("a broken call and an unreadable answer are told apart, and the reason quotes no chat", async () => {
         expect(await reader({ call: broken }).ask({ by: "account" }, ask)).toMatchObject({
             stop: "failed",
-            reason: "The model did not answer: overloaded",
+            reason: "The model did not answer. The call broke before an answer came.",
         });
         const odd = async () => {
             throw new NoObjectGeneratedError({

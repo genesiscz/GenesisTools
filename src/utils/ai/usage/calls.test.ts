@@ -3,10 +3,14 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
-import type { LanguageModel } from "ai";
-import { MockLanguageModelV4 } from "ai/test";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { APICallError, type LanguageModel } from "ai";
+import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
+import { z } from "zod";
 import type { AccountEntry } from "../config/schema";
-import { coreChat } from "../core/call";
+import { callLLMStructured, coreChat } from "../core/call";
+import { failureWords } from "../core/failure-words";
+import { callRuns } from "./call-runs";
 import { queryCalls } from "./calls";
 import { queryUsage } from "./query";
 import { recordUsage } from "./record";
@@ -203,6 +207,105 @@ describe("usage tag", () => {
             from: new Date(now - 60_000).toISOString(),
             to: new Date(now + 60_000).toISOString(),
         });
-        expect(events.map(({ meta }) => meta)).toEqual([{ failed: "the line went dead", ms: expect.any(Number) }]);
+        expect(events.map(({ meta }) => meta)).toEqual([
+            { failed: "The call broke before an answer came.", ms: expect.any(Number) },
+        ]);
+    });
+
+    test("the words of the error never reach the log, and the time is measured with no profiler", async () => {
+        const model = new MockLanguageModelV4({
+            doGenerate: async () => {
+                await Bun.sleep(15);
+                throw new APICallError({
+                    message: "Rejected credential secret-value",
+                    url: "https://example.com",
+                    requestBodyValues: {},
+                    statusCode: 401,
+                    isRetryable: false,
+                });
+            },
+        }) as unknown as LanguageModel;
+        const target = { model, label: "work/claude-sonnet", accountId: "acc_work", app: "clips" };
+        await expect(coreChat({ target, prompt: "hi" })).rejects.toThrow("secret-value");
+        await Bun.sleep(20);
+
+        const { events } = queryUsage({
+            from: new Date(Date.now() - 60_000).toISOString(),
+            to: new Date(Date.now() + 60_000).toISOString(),
+        });
+        expect(events.map(({ meta }) => meta?.failed)).toEqual(["The service refused the credential of the account."]);
+        expect(SafeJSON.stringify(events)).not.toContain("secret-value");
+        expect(Number(events[0]?.meta?.ms)).toBeGreaterThan(5);
+    });
+});
+
+test("a refusal keeps its status and a service that was not reached says so, each with no word of the service", () => {
+    const answered = (statusCode?: number) =>
+        failureWords(
+            new APICallError({
+                message: "secret-value",
+                url: "https://example.com",
+                requestBodyValues: {},
+                ...(statusCode === undefined ? {} : { statusCode }),
+            })
+        );
+
+    expect([404, 503, 429, undefined].map(answered)).toEqual([
+        "The service refused the request (404).",
+        "The service had an error (503).",
+        "The account reached a rate limit.",
+        "The service was not reached.",
+    ]);
+});
+
+describe("a structured stream that breaks", () => {
+    test("leaves a row, also after it gave a part of the answer", async () => {
+        const model = new MockLanguageModelV4({
+            doStream: async () => ({
+                stream: simulateReadableStream({
+                    chunks: [
+                        { type: "text-start", id: "1" },
+                        { type: "text-delta", id: "1", delta: '{"title":"a' },
+                        { type: "error", error: new Error("the line went dead") },
+                    ],
+                }),
+            }),
+        }) as unknown as LanguageModel;
+
+        await expect(
+            callLLMStructured({
+                systemPrompt: "s",
+                userPrompt: "u",
+                schema: z.object({ title: z.string() }),
+                onPartial: () => {},
+                app: "clips",
+                model: {
+                    model: { id: "claude-sonnet", provider: "anthropic" },
+                    account: { id: "acc_work", name: "work", provider: "anthropic-sub" },
+                    plugin: { kind: "anthropic-sub" },
+                    binding: { language: () => model },
+                },
+            } as never)
+        ).rejects.toThrow();
+        await Bun.sleep(20);
+
+        const { events } = queryUsage({
+            from: new Date(Date.now() - 60_000).toISOString(),
+            to: new Date(Date.now() + 60_000).toISOString(),
+        });
+        expect(events.map(({ meta }) => meta?.failed)).toEqual(["The call broke before an answer came."]);
+    });
+});
+
+describe("callRuns", () => {
+    test("two providers with one account name are two runs, each with an id of its own", () => {
+        const call = { at: "2026-03-01T10:00:00Z", app: "clips", accountId: "work", modelId: "m" };
+        const runs = callRuns([
+            { ...call, provider: "anthropic", inputTokens: 1, outputTokens: 1 },
+            { ...call, provider: "xai", inputTokens: 1, outputTokens: 1 },
+        ]);
+
+        expect(runs).toHaveLength(2);
+        expect(new Set(runs.map((run) => run.id)).size).toBe(2);
     });
 });
