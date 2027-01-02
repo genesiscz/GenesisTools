@@ -616,7 +616,7 @@ export const ItemRow = memo(function ItemRow({
                 )}
                 {!editing && (
                     // It shrinks with the title, and a long title still leaves the picture and the first words.
-                    <OriginLine origin={node.origin} className="min-w-16 flex-initial text-[0.75rem]" />
+                    <OriginLine origin={node.origin} className="min-w-16 shrink-[6] text-[0.75rem]" />
                 )}
                 {!project && seenTs !== undefined && node.updatedTs > seenTs && (
                     <span
