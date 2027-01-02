@@ -11,7 +11,7 @@ const log = logger.child({ component: "clips:moment-learn" });
 
 /**
  * What the levels of a person teach about the order. There are few answers, so there are few features: how much was
- * laughed, and whether it was a surprise without a laugh.
+ * laughed, and whether only the chat was surprised and nobody laughed. A surprise of the streamer himself is not in it.
  */
 export const FEATURES = ["laugh", "surprise"] as const;
 export type Features = Record<(typeof FEATURES)[number], number>;
