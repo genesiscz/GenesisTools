@@ -2403,7 +2403,8 @@ describe("round 7 review regressions", () => {
         const session = join(s.root, "cc", "fixture-project", "96969696-9999-4999-8999-999999999996");
         const asideDir = join(session, "rm-aside", "20261101-000000-3-abcd");
         fs.mkdirSync(asideDir, { recursive: true });
-        fs.writeFileSync(join(asideDir, "0-z-copy.txt"), "z");
+        const copy = "z".repeat(20_000_000);
+        fs.writeFileSync(join(asideDir, "0-z-copy.txt"), copy);
         const planOf = (result: ReturnType<typeof s.execute>) => /plan: (.+)/.exec(result.stdout.toString())?.[1] ?? "";
 
         const first = planOf(s.execute(["--min-age-hours", "0"]));
@@ -2419,6 +2420,7 @@ describe("round 7 review regressions", () => {
             status: "pending",
             asideDir,
             targets: [],
+            reason: null,
         };
         saveRmRequest(request);
 
@@ -2426,7 +2428,9 @@ describe("round 7 review regressions", () => {
             const second = planOf(s.execute(["--min-age-hours", "0"]));
             const applied = s.execute(["--apply", "--plan", second]);
             expect({ code: applied.exitCode, err: applied.stderr.toString() }).toEqual({ code: 0, err: "" });
-            expect(fs.readFileSync(join(asideDir, "0-z-copy.txt"), "utf8")).toBe("z");
+            expect(fs.readFileSync(join(asideDir, "0-z-copy.txt"), "utf8")).toBe(copy);
+            // The 20 MB went back where they were, so they are not reported as freed.
+            expect(applied.stdout.toString()).toContain("about 0.00 GB");
             expect(fs.readdirSync(s.root).filter((name) => name.startsWith(".tmp-reclaim-"))).toEqual([]);
         } finally {
             saveRmRequest({ ...request, status: "denied" });

@@ -1309,16 +1309,23 @@ async function main(): Promise<void> {
                 continue;
             }
 
-            if (QUARANTINE_NAME.test(basename(planned.path)) && restorePendingMoves(planned.path, pendingAsideDirs())) {
-                refused["aside-pending"] = (refused["aside-pending"] ?? 0) + 1;
-                continue;
+            let bytes = now.bytes;
+            if (QUARANTINE_NAME.test(basename(planned.path))) {
+                if (restorePendingMoves(planned.path, pendingAsideDirs())) {
+                    refused["aside-pending"] = (refused["aside-pending"] ?? 0) + 1;
+                    continue;
+                }
+
+                // What went back is not deleted, so it does not count as freed. Every `.git` is counted here.
+                const rest = scan(planned.path, lstatSync(planned.path).dev, () => true);
+                bytes = "bytes" in rest ? rest.bytes : 0;
             }
 
             if (leftBehind) {
                 try {
                     removeTree(planned.path);
                     removed++;
-                    freed += now.bytes;
+                    freed += bytes;
                 } catch (error) {
                     console.error(`could not delete ${planned.path}: ${String(error)}`);
                 }
@@ -1344,9 +1351,9 @@ async function main(): Promise<void> {
                     `${SafeJSON.stringify({ from: planned.path, to: target })}\n`
                 );
                 renameSync(planned.path, target);
-                moved.push({ from: planned.path, to: target, bytes: now.bytes, trash });
+                moved.push({ from: planned.path, to: target, bytes, trash });
                 removed++;
-                freed += now.bytes;
+                freed += bytes;
             } catch (error) {
                 console.error(`could not move ${planned.path}: ${String(error)}`);
             }
