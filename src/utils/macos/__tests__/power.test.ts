@@ -202,7 +202,7 @@ describe("desk presence", () => {
         "is read with the scheduler's PATH, which has no /usr/sbin",
         async () => {
             const module = join(import.meta.dir, "..", "desk-presence.ts");
-            const code = `import { readDeskPresence } from "${module}"; console.log((await readDeskPresence()).idleSeconds);`;
+            const code = `import { readDeskPresence } from "${module}"; console.log((await readDeskPresence({ source: async () => "device" })).idleSeconds);`;
             const child = Bun.spawn([process.execPath, "-e", code], {
                 env: { ...process.env, PATH: "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin" },
                 stdout: "pipe",
@@ -243,8 +243,11 @@ describe("desk presence", () => {
         const agent = { source: async () => ({ pid: 7, program: "click" }), isAgent: () => true };
         const person = { source: async () => "device" as const };
         rmSync(toolDataDir("power", "last-input.json"), { force: true });
-        // Nobody knows the last real input yet, so the click counts as before.
-        expect(await personIdle(3, { ...agent, now })).toBe(3);
+        // Nobody knows the last real input yet: an alert is sent then, and heavy work still waits.
+        const idleSeconds = await personIdle(3, { ...agent, now });
+        expect(idleSeconds).toBeNull();
+        expect(awayFromDesk({ locked: false, idleSeconds }, 5)).toBe(true);
+        expect(awayFromDesk({ locked: false, idleSeconds }, 5, { unknown: "here" })).toBe(false);
         expect(await personIdle(20, { ...person, now })).toBe(20);
         expect(await personIdle(2, { ...agent, now: now + 600_000 })).toBe(620);
         // The person is back, and the next click changes nothing of that.

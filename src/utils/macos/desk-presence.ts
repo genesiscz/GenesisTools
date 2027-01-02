@@ -16,7 +16,10 @@ const ASK_WHO_UNDER_S = 60 * 60;
 
 /** Whether someone sits at this Mac: seconds since the last input of a person, and whether the screen is locked. */
 export interface DeskPresence {
-    /** An event that an agent's tool posted does not count. Null when `ioreg` gave no idle time. */
+    /**
+     * An event that an agent's tool posted does not count. Null when nobody can say: `ioreg` gave no idle time, or the
+     * newest input is a tool's and no earlier one of a person is known. `awayFromDesk` decides what that means.
+     */
     idleSeconds: number | null;
     /** Null when the console session could not be read. */
     locked: boolean | null;
@@ -91,7 +94,7 @@ function readLastInput(): number | null {
     }
 }
 
-/** A cache: without it an agent's click counts as a person again, until the next real input. */
+/** A cache: without it the time is unknown while the newest input is an agent's, until the next real one. */
 function keepLastInput(at: number): void {
     const known = readLastInput();
 
@@ -126,7 +129,7 @@ interface PersonIdleDeps {
 export async function personIdle(
     idleSeconds: number,
     { source: readSource = readInputSource, isAgent = isAgentInput, now = Date.now() }: PersonIdleDeps = {}
-): Promise<number> {
+): Promise<number | null> {
     if (idleSeconds >= ASK_WHO_UNDER_S) {
         return idleSeconds;
     }
@@ -145,7 +148,7 @@ export async function personIdle(
 
     const last = readLastInput();
     log.debug({ source, idleSeconds, last }, "the newest input is an agent's");
-    return last === null ? idleSeconds : Math.max(idleSeconds, Math.floor((now - last) / 1000));
+    return last === null ? null : Math.max(idleSeconds, Math.floor((now - last) / 1000));
 }
 
 /** Reads the desk presence with two `ioreg` calls (about 20 ms each) and, after a fresh input, one of `pmset` (90 ms). */
