@@ -313,7 +313,10 @@ extension ChatEngine {
         let list = order.targets.compactMap { $0.number.map { "[\($0)]" } }.joined(separator: " ")
         switch order.targets[0].state {
         case .done: return commandResult(call, "Done \(list). The person sees it under your answer.")
-        case .failed(let why): return commandResult(call, "It failed: \(why)", isError: true)
+        case .failed(let why):
+            // Why can name a window, a file or a person. The card says it, and only a model of this Mac reads it.
+            let said = doing.turn.receiver == .thisMac ? "It failed: \(why)" : "It failed. The card under your answer says why."
+            return commandResult(call, said, isError: true)
         default:
             let about = list.isEmpty ? "it" : list
             return commandResult(call, "A card under your answer now asks the person about \(about). It is not done. "

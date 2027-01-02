@@ -1293,13 +1293,17 @@ public actor ChatEngine {
                                call.arguments.sorted { $0.key < $1.key }.compactMap { argument in
                                    Self.words(argument.value).map { ChatStep.Argument(argument.key, $0) }
                                }, activity: tool?.title(of: call, isDone: false) ?? sentences.askingFor(name))
-        func wrong(_ words: String) -> ToolResult {
+        func wrong(_ words: String, of plugin: PluginID? = nil) -> ToolResult {
             board.end(step, result: words, state: .failed)
-            return ToolResult(call: call, output: ToolOutput(text: words, items: []), of: nil, isError: true)
+            return ToolResult(call: call, output: ToolOutput(text: words, items: []), of: plugin, isError: true)
         }
         do {
             if let words = try turn.refusesCall() { return wrong(words) }
             guard let plugin, let tool else { return wrong("There is no tool \(name).") }
+            // A model can name a tool that it was not told of, and the words of its error can name a thing.
+            if plugin.leaving == .staysHere, turn.receiver != .thisMac {
+                return wrong("This tool answers only a model of this Mac.")
+            }
             // Before it reads, so that an error, a stop and a throw keep the mark.
             if plugin.leaving == .staysHere { board.stayHere() }
             let known = Set(turn.items.values.map(\.ref))
@@ -1316,7 +1320,8 @@ public actor ChatEngine {
             result.sources.subtract(known)
             return result
         } catch let problem as WrongCall {
-            return wrong(problem.words)
+            // They stand under the plug-in, so the door asks its owner for them too.
+            return wrong(problem.words, of: plugin?.id)
         } catch {
             if turn.receiver == .thisMac { board.stayHere() }
             board.end(step, state: .failed)

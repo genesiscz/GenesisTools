@@ -83,7 +83,8 @@ public struct ToolOutput: Sendable, Equatable {
     }
 }
 
-/// The call was wrong. The model reads the sentence and can try again.
+/// The call was wrong. The model reads the sentence and can try again. A model outside this Mac reads it too when the plug-in
+/// may leave, so it names no thing that stays here.
 public struct WrongCall: Error, Sendable, Equatable {
     public let words: String
     public init(_ words: String) { self.words = words }

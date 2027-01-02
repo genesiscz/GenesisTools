@@ -62,6 +62,18 @@ private final class Log: ReleaseRules, @unchecked Sendable {
     func free(_ leaving: Leaving) async {}
 }
 
+private struct FailingRunner: CommandRunner {
+    func run(_ action: CommandAction) async -> CommandOutcome { .failed("The window of Priya is closed.") }
+}
+
+/// An owner that the app closed after the engine made its list.
+private struct ClosedOwner: ReleaseOwner {
+    let id: PluginID
+    let kinds: Set<SourceKind> = []
+    let leaving = LeavingRule.staysHere
+    func existing(_ refs: Set<SourceRef>) async throws -> Set<SourceRef> { refs }
+}
+
 /// A provider that is another service, for an answer that it wrote earlier.
 private struct FarModel: ChatProvider {
     let about = ProviderAbout(id: "remote", name: "Far", place: .internet(host: "far.example"))
@@ -502,6 +514,66 @@ final class EngineProtectionTests: XCTestCase {
         _ = try await ask("Who comes?", engine)
         XCTAssertEqual(script.tools.count, 2)
         XCTAssertEqual(script.tools.last?.contains { $0.name == "orchard" }, false)
+    }
+    /// A model can name a tool that it was not told of. The error of the tool can name a thing of the plug-in, and no source
+    /// stands beside it.
+    func testAToolOfAPluginThatStaysHereDoesNotRunForAServiceThatNamesIt() async throws {
+        let runs = Counter()
+        var orchard = plugin(.staysHere)
+        orchard.tools = [PartTool {
+            runs.add()
+            throw WrongCall("Two notes have this name: Priya and Jonah.")
+        }]
+        let engine = engine(orchard)
+        script.recipient = server
+        script.plan([.call("orchard", [:]), .say("Done.")])
+        _ = try await ask("Who comes?", engine)
+        XCTAssertEqual(runs.value, 0, "it does not even read")
+        let told = try XCTUnwrap(script.results.last)
+        XCTAssertFalse(told.text.contains("Priya"), told.text)
+        XCTAssertTrue(told.isError)
+        await chats.delete(chat)
+        script.recipient = .thisMac
+        script.plan([.call("orchard", [:]), .say("Done.")])
+        _ = try await ask("Who comes?", engine)
+        XCTAssertEqual(runs.value, 1)
+        XCTAssertEqual(script.results.last?.text.contains("Priya"), true, "control: this Mac is told")
+    }
+    /// The words of an error go the way of every text of the plug-in: its owner is asked when they leave.
+    func testTheOwnerIsAskedForTheErrorWordsOfItsTool() async throws {
+        var orchard = plugin(mayLeave)
+        orchard.tools = [PartTool { throw WrongCall("Two notes have this name: Priya and Jonah.") }]
+        var app = setup(script, [], chats: chats)
+        app.plugins = { [orchard] _ in [orchard] }
+        // The app closed the source after the engine made its list, so only the door knows.
+        app.door = { [log] _ in ReleaseDoor(owners: [ClosedOwner(id: PluginID("orchard"))], rules: log) }
+        script.recipient = server
+        script.plan([.call("orchard", [:]), .say("Done.")])
+        let reply = try await ask("Who comes?", ChatEngine(app))
+        XCTAssertFalse(script.results.contains { $0.text.contains("Priya") })
+        XCTAssertEqual(reply.state, .failed)
+    }
+    /// Why a command failed can name a window, a file or a person. The card says it. A service only hears that it failed.
+    func testWhyACommandFailedStaysOnTheCardForAService() async throws {
+        grove.add("Apples.", address: "https://orchard.example/lanterna")
+        let pages = CommandPack.pages()
+        var always = CommandRules()
+        always.set(.always, of: try XCTUnwrap(pages.commands.first { $0.about.id == "page.open" }).about)
+        for (receiver, isTold) in [(server, false), (.thisMac, true)] {
+            await chats.delete(chat)
+            var app = setup(script, [], chats: chats)
+            app.plugins = { [notes] _ in [notes] }
+            app.commands = CommandDesk(catalog: CommandCatalog(pages.commands.map { (PluginID("notes"), $0 as any ChatCommand) },
+                                                               presets: pages.presets),
+                                       rules: { [always] in always }, runner: FailingRunner())
+            script.recipient = receiver
+            script.plan([.call(ChatTools.commandName, ["name": .string("page.open"), "sources": .string("1")]), .say("Done.")])
+            let reply = try await ask("open [1]", ChatEngine(app))
+            guard case .failed(let why) = reply.orders.first?.targets.first?.state else { return XCTFail("nothing failed") }
+            XCTAssertTrue(why.contains("Priya"), "the card says why")
+            XCTAssertEqual(script.results.last?.text.contains("Priya"), isTold)
+            XCTAssertEqual(script.results.last?.isError, true)
+        }
     }
     func testASecretInTheWordsOfAToolIsCovered() async throws {
         var orchard = plugin(mayLeave)
