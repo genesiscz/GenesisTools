@@ -71,28 +71,21 @@ struct GpuCopySheet: View {
         let _ = RenderProbe.hit("voices.copySheet")
         VStack(alignment: .leading, spacing: 12) {
             Text("Make a copy for a rented GPU").font(.headline)
-            if let plan = now.plan {
-                LabeledContent("Name") {
-                    TextField("Name", text: Binding(get: { now.name }, set: { model.copySheet?.name = $0 }))
-                        .labelsHidden().accessibilityLabel("The name of the copy").accessibilityIdentifier("voices.copy.name")
-                }
-                Text(verbatim: plan.question).fixedSize(horizontal: false, vertical: true)
-                Text(verbatim: "\(plan.company) (\(plan.site)). Nothing is sent now: the codes go with each sentence that is spoken there.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Text(verbatim: plan.money).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            } else if now.note == nil {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Looking at the voice…").foregroundStyle(.secondary)
-                }
+            LabeledContent("Name") {
+                TextField("Name", text: Binding(get: { now.name }, set: { model.copySheet?.name = $0 }))
+                    .labelsHidden().accessibilityLabel("The name of the copy").accessibilityIdentifier("voices.copy.name")
             }
+            Text(verbatim: sheet.plan.question).fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: "\(sheet.plan.company) (\(sheet.plan.site)). Nothing is sent now: the codes go with each sentence that is spoken there.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: sheet.plan.money).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let note = now.note { VoiceNoteLine(note: note) }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { model.copySheet = nil }.keyboardShortcut(.cancelAction)
                 Button("Make the copy") { Task { await model.makeCopy() } }
                     .buttonStyle(.borderedProminent)
-                    .disabled(now.plan == nil || now.isMaking || now.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(now.isMaking || now.name.trimmingCharacters(in: .whitespaces).isEmpty)
                     .accessibilityIdentifier("voices.copy.make")
             }
         }

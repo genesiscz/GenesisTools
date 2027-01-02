@@ -69,13 +69,19 @@ final class VoicesModel {
     struct CopySheet: Identifiable, Equatable {
         /// The voice that is copied.
         let id: String
-        var plan: GpuCopyPlan?
-        var name = ""
+        let plan: GpuCopyPlan
+        var name: String
         var isMaking = false
         var note: Note?
     }
 
+    /// The open sheet. It opens with its whole content: a sheet that changed while it slid in, when a program asked at the same
+    /// time what is under the pointer, sent SwiftUI round in circles and the window hung.
     var copySheet: CopySheet?
+    /// The voice whose copy is being looked up, before the sheet opens.
+    private(set) var asksCopy: String?
+    /// Why the sheet did not open. It stands beside the button.
+    private(set) var copyNote: Note?
     /// The rented GPU that starts now; `name` is the id of the copy.
     private(set) var waking: VoicesState.Learning?
     /// The copy that this window plays or wakes, so its button says so.
@@ -187,7 +193,7 @@ final class VoicesModel {
         guard place != next else { return }
         player.stop()
         // A sentence about one page says nothing on another one.
-        (place, voiceNote) = (next, nil)
+        (place, voiceNote, copyNote) = (next, nil, nil)
         showVoice()
     }
 
@@ -557,27 +563,28 @@ final class VoicesModel {
     // MARK: - A copy for a rented GPU
 
     func askCopy(_ voice: VoicesState.Voice) async {
-        copySheet = CopySheet(id: voice.id)
+        guard asksCopy == nil else { return }
+        (asksCopy, copyNote) = (voice.id, nil)
+        defer { asksCopy = nil }
         do {
             let plan = try await client.gpuCopyPlan(voice.id)
-            guard copySheet?.id == voice.id else { return }
-            copySheet?.plan = plan
-            copySheet?.name = plan.name
+            guard self.voice?.id == voice.id else { return }
+            copySheet = CopySheet(id: voice.id, plan: plan, name: plan.name)
         } catch {
-            guard copySheet?.id == voice.id else { return }
-            copySheet?.note = failed(error, "The voice cannot be copied", "Copy a voice to a rented GPU")
+            guard self.voice?.id == voice.id else { return }
+            copyNote = failed(error, "The voice cannot be copied", "Copy a voice to a rented GPU")
         }
     }
 
     /// The press of a person: the service refuses an agent.
     func makeCopy() async {
-        guard let sheet = copySheet, let plan = sheet.plan, !sheet.isMaking else { return }
+        guard let sheet = copySheet, !sheet.isMaking else { return }
         let name = sheet.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         copySheet?.isMaking = true
         copySheet?.note = nil
         do {
-            let made = try await client.copyToGpu(sheet.id, name: name, sendsTo: plan.site)
+            let made = try await client.copyToGpu(sheet.id, name: name, sendsTo: sheet.plan.site)
             copySheet = nil
             await read()
             go(.voice(made.id))

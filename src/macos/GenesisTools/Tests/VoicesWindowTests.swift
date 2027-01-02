@@ -28,6 +28,8 @@ final class VoicesWindowTests: XCTestCase {
         var file: (bytes: Data, mode: Int)?
         var learned = LearnedVoices(voices: [.init(id: "alice-exact-1a2b3c4d", name: "Alice (exact)")], failed: [])
         var refusal: AreaAnswer.Refusal?
+        /// What the person does while the copy is being looked up.
+        var whilePlanning: (() -> Void)?
         var stopRefusal: AreaAnswer.Refusal?
         var stopHangs = false
         var stopWaits: CheckedContinuation<Void, Never>?
@@ -108,6 +110,7 @@ final class VoicesWindowTests: XCTestCase {
         var playRefusal: AreaAnswer.Refusal?
         func gpuCopyPlan(_ id: String) async throws -> GpuCopyPlan {
             calls.append("plan \(id)")
+            whilePlanning?()
             if let refusal { throw refusal }
             return VoicesWindowTests.plan
         }
@@ -142,7 +145,7 @@ final class VoicesWindowTests: XCTestCase {
         let voice = try XCTUnwrap(model.voice)
         await model.askCopy(voice)
         XCTAssertEqual(model.copySheet?.name, "modal-alice")
-        XCTAssertEqual(model.copySheet?.plan?.money, "A start takes about 65 s, about $0.19. $3.14 of $30.00 used this month.")
+        XCTAssertEqual(model.copySheet?.plan.money, "A start takes about 65 s, about $0.19. $3.14 of $30.00 used this month.")
         XCTAssertEqual(client.calls, ["plan \(voice.id)"], "nothing is made before the press")
         model.copySheet?.name = "  "
         await model.makeCopy()
@@ -152,10 +155,20 @@ final class VoicesWindowTests: XCTestCase {
         XCTAssertEqual(client.calls.last, "copy \(voice.id) modal-alice modal.com")
         XCTAssertNil(model.copySheet)
 
+        model.go(.voice(voice.id))
+        client.whilePlanning = { XCTAssertEqual(model.asksCopy, voice.id); model.go(.new) }
+        await model.askCopy(voice)
+        XCTAssertNil(model.copySheet, "a person who went to another page gets no sheet there")
+        client.whilePlanning = nil
+
+        model.go(.voice(voice.id))
         client.refusal = .init(message: "Its recording holds lines of work meetings.")
         await model.askCopy(voice)
-        XCTAssertNotNil(model.copySheet?.note?.failure)
-        XCTAssertNil(model.copySheet?.plan)
+        XCTAssertNil(model.copySheet, "an error is no reason for a sheet")
+        XCTAssertNotNil(model.copyNote?.failure)
+        XCTAssertNil(model.asksCopy)
+        model.go(.new)
+        XCTAssertNil(model.copyNote, "the error stays with its page")
     }
 
     func testPlayNeverWakesAndAWakeIsItsOwnPress() async throws {

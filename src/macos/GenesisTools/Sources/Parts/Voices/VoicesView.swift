@@ -111,8 +111,14 @@ private struct VoicePage: View {
             } header: { Text("Listen") }
             if voice.canCopy {
                 Section {
-                    Button("Make a copy for a rented GPU…") { Task { await model.askCopy(voice) } }
-                        .accessibilityIdentifier("voices.copyToGpu")
+                    HStack {
+                        Button("Make a copy for a rented GPU…") { Task { await model.askCopy(voice) } }
+                            .disabled(model.asksCopy != nil)
+                            .accessibilityIdentifier("voices.copyToGpu")
+                        Spacer()
+                        if model.asksCopy == voice.id { Text("Looking at the voice…").font(.callout).foregroundStyle(.secondary) }
+                    }
+                    if let note = model.copyNote { VoiceNoteLine(note: note) }
                 } footer: {
                     Text("The copy speaks on a fast graphics card that a company rents by the second. You see what leaves this Mac before it is made.")
                         .frame(maxWidth: .infinity, alignment: .leading)
