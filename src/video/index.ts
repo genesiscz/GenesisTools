@@ -29,6 +29,7 @@ import { registerYoutubeCommands } from "./commands/youtube";
 import { collectInputs, encodeVideos, exitCodeFor, renderRows, summarize } from "./encode";
 import { createEncodeReporter, ENCODE_FORMATS, isEncodeFormat } from "./encode-progress";
 import { VIDEO_STEPS } from "./lib/api";
+import { registerMeasureCommands } from "./measure/commands";
 import { registerShrinkCommand } from "./shrink/command";
 import { registerStreamCommands } from "./stream/command";
 
@@ -335,6 +336,7 @@ export function registerVideoCommands(program: Command): void {
             }
         );
     registerSheetsCommand(program);
+    registerMeasureCommands(program);
     registerShrinkCommand(program);
     registerStreamCommands(program);
     registerYoutubeCommands(program);

@@ -6,6 +6,7 @@ import { prepareVideoEvidence } from "@genesiscz/utils/video/evidence";
 import { videoFacts } from "@genesiscz/utils/video/look";
 import { VIDEO_SAMPLING, type VideoProgress } from "@genesiscz/utils/video/types";
 import { z } from "zod";
+import { MEASURE_METHODS, measureHandlers } from "../measure/api";
 
 const path = z.string().min(1).describe("a local video file");
 
@@ -82,8 +83,9 @@ export const videoApi = defineApi({
     id: "video",
     global: "video",
     title: "Video",
-    summary: "Look at a local video: its facts, and contact sheets of the whole of it or of one moment.",
-    methods: [facts, sheets],
+    summary:
+        "Look at a local video: its facts, and contact sheets of the whole of it or of one moment. Measure what happens in it (readout_*).",
+    methods: [facts, sheets, ...MEASURE_METHODS],
 });
 
 export type SheetsResult = z.infer<typeof sheets.result>;
@@ -106,6 +108,8 @@ export const VIDEO_STEPS: Record<VideoProgress["phase"], string> = {
 const toUs = (seconds: number | undefined) => (seconds === undefined ? undefined : Math.round(seconds * 1_000_000));
 
 const handlers: RpcHandlers<typeof videoApi, VideoCallContext> = {
+    ...measureHandlers,
+
     facts: ({ path: input }, { signal }) => videoFacts({ input, signal }),
 
     sheets: async (params, { signal, progress }): Promise<SheetsResult> => {

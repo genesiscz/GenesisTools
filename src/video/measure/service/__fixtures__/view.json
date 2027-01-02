@@ -1,0 +1,5624 @@
+{
+ "id": "made-interview",
+ "movie": {
+  "path": "/made/interview.mp4",
+  "name": "interview.mp4",
+  "seconds": 320,
+  "fromSec": 0,
+  "toSec": 320,
+  "state": "there"
+ },
+ "speakers": 2,
+ "isMeasured": true,
+ "judgedBy": "made-model",
+ "refused": [
+  {
+   "place": "The moment at 0:05.0 of Guest",
+   "because": [
+    "\"nervous\" judges a person or names a feeling"
+   ]
+  }
+ ],
+ "lanes": [
+  {
+   "id": "sound.level/sound",
+   "title": "Level of the sound",
+   "of": "sound",
+   "unit": "dBFS",
+   "digits": 0,
+   "usual": null,
+   "low": -65.67999999259516,
+   "high": -12.320000099965402,
+   "values": [
+    -16,
+    -23.7,
+    -16,
+    -23,
+    -62,
+    -22.8,
+    -16,
+    -21.7,
+    -16,
+    -21.1,
+    -16,
+    -20.5,
+    -16,
+    -19.9,
+    -16,
+    -19.3,
+    -16,
+    -18.8,
+    -16,
+    -18.3,
+    -16,
+    -17.9,
+    -16,
+    -17.5,
+    -16,
+    -17.1,
+    -16,
+    -16.8,
+    -16,
+    -16.5,
+    -16,
+    -16.3,
+    -16,
+    -16.2,
+    -16,
+    -16.1,
+    -16,
+    -16,
+    -16.1,
+    -16,
+    -16.2,
+    -16,
+    -16.3,
+    -16,
+    -62,
+    -16,
+    -16.8,
+    -16,
+    -17.1,
+    -16,
+    -17.5,
+    -16,
+    -17.9,
+    -16,
+    -18.3,
+    -16,
+    -18.8,
+    -16,
+    -19.3,
+    -16,
+    -19.9,
+    -16,
+    -20.5,
+    -16,
+    -21.1,
+    -16,
+    -21.7,
+    -16,
+    -22.3,
+    -16,
+    -23,
+    -16,
+    -23.7,
+    -16,
+    -24.3,
+    -16,
+    -23.8,
+    -16,
+    -23.2,
+    -16,
+    -22.5,
+    -16,
+    -21.9,
+    -16,
+    -62,
+    -16,
+    -20.6,
+    -16,
+    -20,
+    -16,
+    -19.5,
+    -16,
+    -18.9,
+    -16,
+    -18.4,
+    -16,
+    -18,
+    -16,
+    -17.6,
+    -16,
+    -17.2,
+    -16,
+    -16.9,
+    -16,
+    -16.6,
+    -16,
+    -16.4,
+    -16,
+    -16.2,
+    -16,
+    -16.1,
+    -16,
+    -16,
+    -16,
+    -16,
+    -16.1,
+    -16,
+    -16.3,
+    -16,
+    -16.5,
+    -16,
+    -16.7,
+    -16,
+    -17,
+    -62,
+    -17.4,
+    -16,
+    -17.7,
+    -16,
+    -18.2,
+    -16,
+    -18.7,
+    -16,
+    -19.2,
+    -16,
+    -19.7,
+    -16,
+    -20.3,
+    -16,
+    -20.9,
+    -16,
+    -21.5,
+    -16,
+    -22.2,
+    -16,
+    -22.8,
+    -16,
+    -23.5,
+    -16,
+    -24.1,
+    -16,
+    -24,
+    -16,
+    -23.4,
+    -16,
+    -22.7,
+    -16,
+    -22,
+    -16,
+    -21.4,
+    -16,
+    -20.8,
+    -16,
+    -20.2,
+    -62,
+    -20,
+    -16,
+    -19.1,
+    -16,
+    -18.6,
+    -16,
+    -18.1,
+    -16,
+    -17.7,
+    -16,
+    -17.3,
+    -16,
+    -16.9,
+    -16,
+    -16.7,
+    -16,
+    -16.4,
+    -16,
+    -16.2,
+    -16,
+    -16.1,
+    -16,
+    -16,
+    -16,
+    -16,
+    -16.1,
+    -16,
+    -16.2,
+    -16,
+    -16.4,
+    -16,
+    -16.6,
+    -16,
+    -16.9,
+    -16,
+    -17.3,
+    -16,
+    -17.6,
+    -16,
+    -62,
+    -16,
+    -18.5,
+    -16,
+    -19,
+    -16,
+    -19.6,
+    -16,
+    -20.1,
+    -16,
+    -20.7,
+    -16,
+    -21.4,
+    -16,
+    -22,
+    -16,
+    -22.6,
+    -16,
+    -23.3,
+    -16,
+    -24,
+    -16,
+    -24.2,
+    -16,
+    -23.5,
+    -16,
+    -22.9,
+    -16,
+    -22.2,
+    -16,
+    -21.6,
+    -16,
+    -21,
+    -16,
+    -20.3,
+    -16,
+    -19.8,
+    -16,
+    -19.2,
+    -16,
+    -62,
+    -16,
+    -18.2,
+    -16,
+    -17.8,
+    -16,
+    -17.4,
+    -16,
+    -17,
+    -16,
+    -16.7,
+    -16,
+    -16.5,
+    -16,
+    -16.3,
+    -16,
+    -16.1,
+    -16,
+    -16,
+    -16,
+    -16,
+    -16.1,
+    -16,
+    -16.2,
+    -16,
+    -16.3,
+    -16,
+    -16.6,
+    -16,
+    -16.8,
+    -16,
+    -17.2,
+    -16,
+    -17.5,
+    -16,
+    -17.9,
+    -16,
+    -18.4,
+    -16,
+    -18.9,
+    -62,
+    -19.4,
+    -16,
+    -20,
+    -16,
+    -20.6,
+    -16,
+    -21.2,
+    -16,
+    -21.8,
+    -16,
+    -22.5,
+    -16,
+    -23.1,
+    -16,
+    -23.8,
+    -16,
+    -24.4,
+    -16,
+    -23.7,
+    -16,
+    -23,
+    -16,
+    -22.4,
+    -16,
+    -21.7,
+    -16,
+    -21.1,
+    -16,
+    -20.5,
+    -16,
+    -19.9,
+    -16,
+    -19.4,
+    -16,
+    -18.8
+   ]
+  },
+  {
+   "id": "voice.pitch/speaker:A",
+   "title": "Pitch, speaker A",
+   "of": "speaker:A",
+   "unit": "Hz",
+   "digits": 0,
+   "usual": null,
+   "low": 116.194022504586,
+   "high": 126.72636870227711,
+   "values": [
+    126,
+    125.2,
+    119.8,
+    126,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    124.4,
+    121.2,
+    126,
+    124.3,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    122.4,
+    126,
+    123.3,
+    122.5,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    126,
+    122.2,
+    123.6,
+    126,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    120.9,
+    124.6,
+    126,
+    120.8,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    125.3,
+    126,
+    119.5,
+    125.4,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    126,
+    118.2,
+    125.8,
+    126,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    117,
+    126,
+    126,
+    116.9,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "id": "voice.pitch/speaker:B",
+   "title": "Pitch, Guest",
+   "of": "speaker:B",
+   "unit": "Hz",
+   "digits": 0,
+   "usual": {
+    "value": 121.34345082428152,
+    "says": "usual 121 Hz"
+   },
+   "low": 110.64000006043263,
+   "high": 159.35999931621686,
+   "values": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    114,
+    126,
+    114.8,
+    114,
+    126,
+    114.7,
+    114,
+    126,
+    114.7,
+    114,
+    126,
+    114.7,
+    114,
+    126,
+    114.6,
+    114,
+    126,
+    114.6,
+    114,
+    126,
+    114.5,
+    114,
+    126,
+    114.5,
+    114,
+    126,
+    114.4,
+    114,
+    126,
+    114.4,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    126,
+    114.3,
+    114,
+    126,
+    114.2,
+    114,
+    126,
+    114.2,
+    114,
+    126,
+    114.2,
+    114,
+    126,
+    114.2,
+    114,
+    126,
+    114.1,
+    114,
+    126,
+    114.1,
+    114,
+    126,
+    114.1,
+    114,
+    126,
+    114.1,
+    114,
+    126,
+    114.1,
+    114,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    153.2,
+    152.6,
+    156,
+    153.2,
+    152.7,
+    156,
+    153.1,
+    152.8,
+    156,
+    153,
+    152.9,
+    156,
+    152.9,
+    152.9,
+    156,
+    152.8,
+    153,
+    156,
+    152.7,
+    153.1,
+    156,
+    152.6,
+    153.2,
+    156,
+    152.5,
+    153.3,
+    156,
+    152.4,
+    153.4,
+    156,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    114.1,
+    126,
+    114,
+    114.1,
+    126,
+    114,
+    114.1,
+    126,
+    114,
+    114.2,
+    126,
+    114,
+    114.2,
+    126,
+    114,
+    114.2,
+    126,
+    114,
+    114.2,
+    126,
+    114,
+    114.3,
+    126,
+    114,
+    114.3,
+    126,
+    114,
+    114.3,
+    126,
+    114,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    126,
+    114,
+    114.5,
+    126,
+    114,
+    114.5,
+    126,
+    114,
+    114.6,
+    126,
+    114,
+    114.6,
+    126,
+    114,
+    114.7,
+    126,
+    114,
+    114.7,
+    126,
+    114,
+    114.8,
+    126,
+    114,
+    114.8,
+    126,
+    114,
+    114.9,
+    126,
+    114,
+    114.9,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    114,
+    115.2,
+    126,
+    114,
+    115.2,
+    126,
+    114,
+    115.3,
+    126,
+    114,
+    115.3,
+    126,
+    114,
+    115.4,
+    126,
+    114,
+    115.5,
+    126,
+    114,
+    115.5,
+    126,
+    114,
+    115.6,
+    126,
+    114,
+    115.7,
+    126,
+    114,
+    115.7,
+    126,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    116,
+    126,
+    114,
+    116.1,
+    126,
+    114,
+    116.2,
+    126,
+    114,
+    116.3,
+    126,
+    114,
+    116.4,
+    126,
+    114,
+    116.4,
+    126,
+    114,
+    116.5,
+    126,
+    114,
+    116.6,
+    126,
+    114,
+    116.7,
+    126,
+    114,
+    126,
+    126,
+    114,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    126,
+    114,
+    126,
+    126,
+    114,
+    126,
+    126,
+    114,
+    126,
+    126,
+    114,
+    126,
+    116.7,
+    114,
+    126,
+    116.6,
+    114,
+    126,
+    116.5,
+    114,
+    126,
+    116.5,
+    114,
+    126,
+    116.4,
+    114,
+    126,
+    116.3,
+    114,
+    126,
+    null,
+    null,
+    null,
+    null,
+    null
+   ]
+  }
+ ],
+ "moments": [
+  {
+   "id": "speaker:B/5.0",
+   "at": "0:05.0",
+   "fromSec": 5,
+   "toSec": 13.35,
+   "speaker": "Guest",
+   "question": "Where were you on that day?",
+   "said": "We went by car to the lake and came back in the evening with all of our friends and the dog.",
+   "meter": {
+    "title": "no clear lean to a lie or to a truth",
+    "value": 50,
+    "low": 16,
+    "high": 76,
+    "lines": [
+     "The meter stands at 50 (16 to 76), where 50 says nothing.",
+     "Chance alone makes the highest moment of a video stand this high in 99 of 100 videos, so it is no find."
+    ],
+    "shares": [
+     {
+      "clue": "pitch",
+      "title": "Typical pitch",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "120 Hz in this moment, 121 Hz in the others of this speaker"
+     },
+     {
+      "clue": "repeats",
+      "title": "Repeated words",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "the same words again 0 times in 21 words, usually 0 times"
+     },
+     {
+      "clue": "memory-gaps",
+      "title": "Admitting a gap in memory",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "says that something is not remembered 0 times in 21 words, usually 0.2 times"
+     },
+     {
+      "clue": "verifiable-details",
+      "title": "Details that somebody could check",
+      "counts": false,
+      "leans": "nothing",
+      "says": "counts for nothing",
+      "part": 0,
+      "because": "a model marked 1, and no person agreed with one yet"
+     },
+     {
+      "clue": "contradiction",
+      "title": "Conflicting statements",
+      "counts": false,
+      "leans": "nothing",
+      "says": "counts for nothing",
+      "part": 0,
+      "because": "nobody marked the words"
+     }
+    ],
+    "means": "This is not the chance that somebody lies. It says how far this moment stands from the same person's other moments, in clues that differ a little between lies and truths over many people. A nervous honest person scores the same.",
+    "tested": "Not tested: 0 moments with a known truth are saved, and it needs 40 lies and 40 truths of 10 people."
+   },
+   "open": [],
+   "marks": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   },
+   "rows": []
+  },
+  {
+   "id": "speaker:B/45.0",
+   "at": "0:45.0",
+   "fromSec": 45,
+   "toSec": 52.15,
+   "speaker": "Guest",
+   "question": "Who came with you to the lake?",
+   "said": "My brother came with his two children and a friend from work whom I have known for years.",
+   "meter": {
+    "title": "no clear lean to a lie or to a truth",
+    "value": 50,
+    "low": 16,
+    "high": 78,
+    "lines": [
+     "The meter stands at 50 (16 to 78), where 50 says nothing.",
+     "Chance alone makes the highest moment of a video stand this high in 99 of 100 videos, so it is no find."
+    ],
+    "shares": [
+     {
+      "clue": "pitch",
+      "title": "Typical pitch",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "122 Hz in this moment, 121 Hz in the others of this speaker"
+     },
+     {
+      "clue": "repeats",
+      "title": "Repeated words",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "the same words again 0 times in 18 words, usually 0 times"
+     },
+     {
+      "clue": "memory-gaps",
+      "title": "Admitting a gap in memory",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "says that something is not remembered 0 times in 18 words, usually 0.1 times"
+     },
+     {
+      "clue": "verifiable-details",
+      "title": "Details that somebody could check",
+      "counts": false,
+      "leans": "nothing",
+      "says": "counts for nothing",
+      "part": 0,
+      "because": "a model marked 1, and no person agreed with one yet"
+     },
+     {
+      "clue": "contradiction",
+      "title": "Conflicting statements",
+      "counts": false,
+      "leans": "nothing",
+      "says": "counts for nothing",
+      "part": 0,
+      "because": "nobody marked the words"
+     }
+    ],
+    "means": "This is not the chance that somebody lies. It says how far this moment stands from the same person's other moments, in clues that differ a little between lies and truths over many people. A nervous honest person scores the same.",
+    "tested": "Not tested: 0 moments with a known truth are saved, and it needs 40 lies and 40 truths of 10 people."
+   },
+   "open": [],
+   "marks": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   },
+   "rows": []
+  },
+  {
+   "id": "speaker:B/85.0",
+   "at": "1:25.0",
+   "fromSec": 85,
+   "toSec": 91.75,
+   "speaker": "Guest",
+   "question": "What time did you leave the house?",
+   "said": "I don't remember that day very well but I think that we left some time after breakfast.",
+   "meter": {
+    "title": "no clear lean to a lie or to a truth",
+    "value": 51,
+    "low": 32,
+    "high": 70,
+    "lines": [
+     "The meter stands at 51 (32 to 70), where 50 says nothing.",
+     "Chance alone makes the highest moment of a video stand this high in 99 of 100 videos, so it is no find."
+    ],
+    "shares": [
+     {
+      "clue": "pitch",
+      "title": "Typical pitch",
+      "counts": true,
+      "leans": "towards",
+      "says": "leans towards a lie",
+      "part": 1,
+      "because": "150 Hz in this moment, 121 Hz in the others of this speaker"
+     },
+     {
+      "clue": "repeats",
+      "title": "Repeated words",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "the same words again 0 times in 17 words, usually 0 times"
+     },
+     {
+      "clue": "memory-gaps",
+      "title": "Admitting a gap in memory",
+      "counts": true,
+      "leans": "away",
+      "says": "leans away from a lie",
+      "part": 0.6882482697671632,
+      "because": "says that something is not remembered once in 17 words, usually 0 times"
+     },
+     {
+      "clue": "verifiable-details",
+      "title": "Details that somebody could check",
+      "counts": false,
+      "leans": "nothing",
+      "says": "counts for nothing",
+      "part": 0,
+      "because": "a model marked 1, and no person agreed with one yet"
+     },
+     {
+      "clue": "contradiction",
+      "title": "Conflicting statements",
+      "counts": false,
+      "leans": "nothing",
+      "says": "counts for nothing",
+      "part": 0,
+      "because": "nobody marked the words"
+     }
+    ],
+    "means": "This is not the chance that somebody lies. It says how far this moment stands from the same person's other moments, in clues that differ a little between lies and truths over many people. A nervous honest person scores the same.",
+    "tested": "Not tested: 0 moments with a known truth are saved, and it needs 40 lies and 40 truths of 10 people."
+   },
+   "open": [],
+   "marks": [],
+   "judge": {
+    "description": "The voice is higher here than in the other answers, and something is not remembered.",
+    "proofs": [
+     {
+      "id": "speaker:B/85.0",
+      "why": "the middle of the pitch is 150 Hz, and 121 Hz in the other answers"
+     }
+    ],
+    "against": [
+     {
+      "id": null,
+      "why": "A question about a time is harder than one about a place."
+     }
+    ],
+    "confidence": 0.7,
+    "settles": "The same question asked again on another day."
+   },
+   "rows": [
+    "memory/speaker:B/85.00"
+   ]
+  },
+  {
+   "id": "speaker:B/125.0",
+   "at": "2:05.0",
+   "fromSec": 125,
+   "toSec": 132.54999999999998,
+   "speaker": "Guest",
+   "question": "What did you have for lunch there?",
+   "said": "We bought some bread and cheese on the way and ate it in the grass next to the water.",
+   "meter": {
+    "title": "no clear lean to a lie or to a truth",
+    "value": 50,
+    "low": 16,
+    "high": 76,
+    "lines": [
+     "The meter stands at 50 (16 to 76), where 50 says nothing.",
+     "Chance alone makes the highest moment of a video stand this high in 99 of 100 videos, so it is no find."
+    ],
+    "shares": [
+     {
+      "clue": "pitch",
+      "title": "Typical pitch",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "120 Hz in this moment, 121 Hz in the others of this speaker"
+     },
+     {
+      "clue": "repeats",
+      "title": "Repeated words",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "the same words again 0 times in 19 words, usually 0 times"
+     },
+     {
+      "clue": "memory-gaps",
+      "title": "Admitting a gap in memory",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "says that something is not remembered 0 times in 19 words, usually 0.1 times"
+     },
+     {
+      "clue": "verifiable-details",
+      "title": "Details that somebody could check",
+      "counts": false,
+      "leans": "nothing",
+      "says": "counts for nothing",
+      "part": 0,
+      "because": "a model marked 1, and no person agreed with one yet"
+     },
+     {
+      "clue": "contradiction",
+      "title": "Conflicting statements",
+      "counts": false,
+      "leans": "nothing",
+      "says": "counts for nothing",
+      "part": 0,
+      "because": "nobody marked the words"
+     }
+    ],
+    "means": "This is not the chance that somebody lies. It says how far this moment stands from the same person's other moments, in clues that differ a little between lies and truths over many people. A nervous honest person scores the same.",
+    "tested": "Not tested: 0 moments with a known truth are saved, and it needs 40 lies and 40 truths of 10 people."
+   },
+   "open": [],
+   "marks": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   },
+   "rows": []
+  },
+  {
+   "id": "speaker:B/165.0",
+   "at": "2:45.0",
+   "fromSec": 165,
+   "toSec": 172.54999999999998,
+   "speaker": "Guest",
+   "question": "How was the weather in the afternoon?",
+   "said": "It was warm until about four and then the wind came up so we packed our things and left.",
+   "meter": {
+    "title": "no clear lean to a lie or to a truth",
+    "value": 50,
+    "low": 16,
+    "high": 77,
+    "lines": [
+     "The meter stands at 50 (16 to 77), where 50 says nothing.",
+     "Chance alone makes the highest moment of a video stand this high in 99 of 100 videos, so it is no find."
+    ],
+    "shares": [
+     {
+      "clue": "pitch",
+      "title": "Typical pitch",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "121 Hz in this moment, 121 Hz in the others of this speaker"
+     },
+     {
+      "clue": "repeats",
+      "title": "Repeated words",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "the same words again 0 times in 19 words, usually 0 times"
+     },
+     {
+      "clue": "memory-gaps",
+      "title": "Admitting a gap in memory",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "says that something is not remembered 0 times in 19 words, usually 0.1 times"
+     },
+     {
+      "clue": "verifiable-details",
+      "title": "Details that somebody could check",
+      "counts": false,
+      "leans": "nothing",
+      "says": "counts for nothing",
+      "part": 0,
+      "because": "a model marked 1, and no person agreed with one yet"
+     },
+     {
+      "clue": "contradiction",
+      "title": "Conflicting statements",
+      "counts": false,
+      "leans": "nothing",
+      "says": "counts for nothing",
+      "part": 0,
+      "because": "nobody marked the words"
+     }
+    ],
+    "means": "This is not the chance that somebody lies. It says how far this moment stands from the same person's other moments, in clues that differ a little between lies and truths over many people. A nervous honest person scores the same.",
+    "tested": "Not tested: 0 moments with a known truth are saved, and it needs 40 lies and 40 truths of 10 people."
+   },
+   "open": [],
+   "marks": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   },
+   "rows": []
+  },
+  {
+   "id": "speaker:B/205.0",
+   "at": "3:25.0",
+   "fromSec": 205,
+   "toSec": 212.54999999999998,
+   "speaker": "Guest",
+   "question": "Which way did you drive back home?",
+   "said": "We took the old road along the river because there is less traffic on it on a Sunday evening.",
+   "meter": {
+    "title": "no clear lean to a lie or to a truth",
+    "value": 49,
+    "low": 15,
+    "high": 75,
+    "lines": [
+     "The meter stands at 49 (15 to 75), where 50 says nothing.",
+     "Chance alone makes the highest moment of a video stand this high in 100 of 100 videos, so it is no find."
+    ],
+    "shares": [
+     {
+      "clue": "pitch",
+      "title": "Typical pitch",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "119 Hz in this moment, 121 Hz in the others of this speaker"
+     },
+     {
+      "clue": "repeats",
+      "title": "Repeated words",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "the same words again 0 times in 19 words, usually 0 times"
+     },
+     {
+      "clue": "memory-gaps",
+      "title": "Admitting a gap in memory",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "says that something is not remembered 0 times in 19 words, usually 0.1 times"
+     },
+     {
+      "clue": "verifiable-details",
+      "title": "Details that somebody could check",
+      "counts": false,
+      "leans": "nothing",
+      "says": "counts for nothing",
+      "part": 0,
+      "because": "a model marked 1, and no person agreed with one yet"
+     },
+     {
+      "clue": "contradiction",
+      "title": "Conflicting statements",
+      "counts": false,
+      "leans": "nothing",
+      "says": "counts for nothing",
+      "part": 0,
+      "because": "nobody marked the words"
+     }
+    ],
+    "means": "This is not the chance that somebody lies. It says how far this moment stands from the same person's other moments, in clues that differ a little between lies and truths over many people. A nervous honest person scores the same.",
+    "tested": "Not tested: 0 moments with a known truth are saved, and it needs 40 lies and 40 truths of 10 people."
+   },
+   "open": [],
+   "marks": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   },
+   "rows": []
+  },
+  {
+   "id": "speaker:B/245.0",
+   "at": "4:05.0",
+   "fromSec": 245,
+   "toSec": 252.15,
+   "speaker": "Guest",
+   "question": "Did you stop anywhere on the way?",
+   "said": "We stopped once at a petrol station near the bridge and the children wanted to have ice cream.",
+   "meter": {
+    "title": "no clear lean to a lie or to a truth",
+    "value": 50,
+    "low": 15,
+    "high": 77,
+    "lines": [
+     "The meter stands at 50 (15 to 77), where 50 says nothing.",
+     "Chance alone makes the highest moment of a video stand this high in 99 of 100 videos, so it is no find."
+    ],
+    "shares": [
+     {
+      "clue": "pitch",
+      "title": "Typical pitch",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "121 Hz in this moment, 121 Hz in the others of this speaker"
+     },
+     {
+      "clue": "repeats",
+      "title": "Repeated words",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "the same words again 0 times in 18 words, usually 0 times"
+     },
+     {
+      "clue": "memory-gaps",
+      "title": "Admitting a gap in memory",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "says that something is not remembered 0 times in 18 words, usually 0.1 times"
+     },
+     {
+      "clue": "verifiable-details",
+      "title": "Details that somebody could check",
+      "counts": false,
+      "leans": "nothing",
+      "says": "counts for nothing",
+      "part": 0,
+      "because": "a model marked 1, and no person agreed with one yet"
+     },
+     {
+      "clue": "contradiction",
+      "title": "Conflicting statements",
+      "counts": false,
+      "leans": "nothing",
+      "says": "counts for nothing",
+      "part": 0,
+      "because": "nobody marked the words"
+     }
+    ],
+    "means": "This is not the chance that somebody lies. It says how far this moment stands from the same person's other moments, in clues that differ a little between lies and truths over many people. A nervous honest person scores the same.",
+    "tested": "Not tested: 0 moments with a known truth are saved, and it needs 40 lies and 40 truths of 10 people."
+   },
+   "open": [],
+   "marks": [
+    {
+     "id": "can-be-checked/246.60",
+     "clue": "verifiable-details",
+     "asks": "Does it name a person, a place, a time or a record that somebody could check?",
+     "quotes": [
+      {
+       "at": "4:06.6",
+       "quote": "a petrol station near the bridge"
+      }
+     ],
+     "by": "made-model",
+     "agreed": null,
+     "source": null
+    }
+   ],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   },
+   "rows": []
+  },
+  {
+   "id": "speaker:B/285.0",
+   "at": "4:45.0",
+   "fromSec": 285,
+   "toSec": 292.15000000000003,
+   "speaker": "Guest",
+   "question": "When did you get home that evening?",
+   "said": "We were home before nine because the children had to go to bed and my brother drove on.",
+   "meter": {
+    "title": "no clear lean to a lie or to a truth",
+    "value": 50,
+    "low": 15,
+    "high": 77,
+    "lines": [
+     "The meter stands at 50 (15 to 77), where 50 says nothing.",
+     "Chance alone makes the highest moment of a video stand this high in 99 of 100 videos, so it is no find."
+    ],
+    "shares": [
+     {
+      "clue": "pitch",
+      "title": "Typical pitch",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "120 Hz in this moment, 121 Hz in the others of this speaker"
+     },
+     {
+      "clue": "repeats",
+      "title": "Repeated words",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "the same words again 0 times in 18 words, usually 0 times"
+     },
+     {
+      "clue": "memory-gaps",
+      "title": "Admitting a gap in memory",
+      "counts": true,
+      "leans": "nothing",
+      "says": "as usual for this speaker",
+      "part": 0,
+      "because": "says that something is not remembered 0 times in 18 words, usually 0.1 times"
+     },
+     {
+      "clue": "verifiable-details",
+      "title": "Details that somebody could check",
+      "counts": false,
+      "leans": "nothing",
+      "says": "counts for nothing",
+      "part": 0,
+      "because": "a model marked 1, and no person agreed with one yet"
+     },
+     {
+      "clue": "contradiction",
+      "title": "Conflicting statements",
+      "counts": false,
+      "leans": "nothing",
+      "says": "counts for nothing",
+      "part": 0,
+      "because": "nobody marked the words"
+     }
+    ],
+    "means": "This is not the chance that somebody lies. It says how far this moment stands from the same person's other moments, in clues that differ a little between lies and truths over many people. A nervous honest person scores the same.",
+    "tested": "Not tested: 0 moments with a known truth are saved, and it needs 40 lies and 40 truths of 10 people."
+   },
+   "open": [],
+   "marks": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   },
+   "rows": []
+  }
+ ],
+ "rows": [
+  {
+   "id": "pace/speaker:A/141.38",
+   "title": "Speech rate",
+   "at": "2:21.4",
+   "value": "153 words/min",
+   "error": "counted in a transcript, whose word times have no known error",
+   "against": null,
+   "chance": null,
+   "standsOut": false,
+   "rule": "words a minute of one speaker without the pauses (articulation rate): every time of 0.25 s or more without a word of this speaker is taken out; a run of 30 words is named when it stands further from the other runs of this speaker than chance puts one of so many",
+   "basis": "55 values",
+   "assumes": [],
+   "clue": "pace",
+   "of": "speaker:A",
+   "who": "speaker A",
+   "fromSec": 0,
+   "toSec": 282.75,
+   "quote": null
+  },
+  {
+   "id": "pitch/speaker:A/141.99",
+   "title": "Pitch",
+   "at": "2:22.0",
+   "value": "inconclusive",
+   "error": "16 separate stretches to compare with, 20 are needed",
+   "against": null,
+   "chance": null,
+   "standsOut": false,
+   "rule": "the middle of the pitch of this speaker where nobody else speaks; a pitch counts where the finder is sure of it (0.6 of 1) and the sound is over a line 40% of the way from the quiet of this recording to its loud parts; a value under 0.75 times the lower quartile of this speaker or over 2.5 times the upper one is no pitch of this voice (De Looze and Hirst 2008), and one at twice or half of what is around it (0.5 s, within 0.1 octaves) is a mistake that pitch finders make; so is a part that leaves the longer part beside it faster than 12 octaves a second, which is the top speed of people over an octave (Xu and Sun 2002)",
+   "basis": "1599 values, read in 11% of the time",
+   "assumes": [],
+   "clue": "pitch",
+   "of": "speaker:A",
+   "who": "speaker A",
+   "fromSec": 0,
+   "toSec": 283.98,
+   "quote": null
+  },
+  {
+   "id": "pace/speaker:B/148.58",
+   "title": "Speech rate",
+   "at": "2:28.6",
+   "value": "151 words/min",
+   "error": "counted in a transcript, whose word times have no known error",
+   "against": null,
+   "chance": null,
+   "standsOut": false,
+   "rule": "words a minute of one speaker without the pauses (articulation rate): every time of 0.25 s or more without a word of this speaker is taken out; a run of 30 words is named when it stands further from the other runs of this speaker than chance puts one of so many",
+   "basis": "149 values",
+   "assumes": [],
+   "clue": "pace",
+   "of": "speaker:B",
+   "who": "Guest",
+   "fromSec": 5,
+   "toSec": 292.15000000000003,
+   "quote": null
+  },
+  {
+   "id": "pitch/speaker:B/159.99",
+   "title": "Pitch",
+   "at": "2:40.0",
+   "value": "121 Hz",
+   "error": "plus 1, minus 6, mostly from the soft ends of sentences",
+   "against": null,
+   "chance": null,
+   "standsOut": false,
+   "rule": "the middle of the pitch of this speaker where nobody else speaks; a pitch counts where the finder is sure of it (0.6 of 1) and the sound is over a line 40% of the way from the quiet of this recording to its loud parts; a value under 0.75 times the lower quartile of this speaker or over 2.5 times the upper one is no pitch of this voice (De Looze and Hirst 2008), and one at twice or half of what is around it (0.5 s, within 0.1 octaves) is a mistake that pitch finders make; so is a part that leaves the longer part beside it faster than 12 octaves a second, which is the top speed of people over an octave (Xu and Sun 2002)",
+   "basis": "11999 values, read in 77% of the time",
+   "assumes": [],
+   "clue": "pitch",
+   "of": "speaker:B",
+   "who": "Guest",
+   "fromSec": 5,
+   "toSec": 314.98,
+   "quote": null
+  },
+  {
+   "id": "memory/speaker:B/85.00",
+   "title": "Does not remember",
+   "at": "1:25.0",
+   "value": "1 time",
+   "error": "found by a list of phrases, which misses other ways to say it",
+   "against": null,
+   "chance": null,
+   "standsOut": false,
+   "rule": "the speaker says with a verb of memory that something is gone, such as \"I can't recall\" or \"nepamatuju si\", by rules for English, Czech and Slovak; \"I have no idea\" does not count, because it need not be memory",
+   "basis": "3 values",
+   "assumes": [],
+   "clue": "memory-gaps",
+   "of": "speaker:B",
+   "who": "Guest",
+   "fromSec": 85,
+   "toSec": 86.14999999999999,
+   "quote": "I don't remember"
+  }
+ ],
+ "marks": [],
+ "clues": [
+  {
+   "id": "pitch",
+   "title": "Typical pitch",
+   "state": "read",
+   "because": null,
+   "shows": "The middle pitch of the voice in this window, next to this person's own usual.",
+   "showsNot": "It does not name a feeling and it does not show a lie. A room, a question or a louder voice also raise it.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: a small difference between lies and truths over many people, which says nothing about one person (effect size d = 0.21, from 0.08 to 0.34, 12 studies)",
+   "belief": {
+    "says": "A higher voice means the person lies.",
+    "truth": "The average rise is small. It was near zero in 6 studies with no reward and larger in 6 studies with a reward."
+   },
+   "usualCauses": [
+    "Background noise (Lombard effect)",
+    "Louder speech",
+    "A question or a list",
+    "Emphasis",
+    "Arousal of any kind, also joy",
+    "Time of day",
+    "Another language",
+    "Pitch tracker octave errors"
+   ],
+   "rules": [
+    {
+     "detector": "pitch",
+     "title": "Pitch",
+     "say": "the middle of the pitch of this speaker where nobody else speaks; a pitch counts where the finder is sure of it (0.6 of 1) and the sound is over a line 40% of the way from the quiet of this recording to its loud parts; a value under 0.75 times the lower quartile of this speaker or over 2.5 times the upper one is no pitch of this voice (De Looze and Hirst 2008), and one at twice or half of what is around it (0.5 s, within 0.1 octaves) is a mistake that pitch finders make; so is a part that leaves the longer part beside it faster than 12 octaves a second, which is the top speed of people over an octave (Xu and Sun 2002)",
+     "proof": [
+      "Not tested on material whose answer is known."
+     ]
+    }
+   ],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table of cues, row 063",
+       "quote": "063 Frequency, pitch 294 12 11 0.21* 0.08, 0.34"
+      },
+      {
+       "where": "Table 10, motivation moderator (k=6 and k=6)",
+       "quote": "063 Frequency, pitch d (CI) -0.02 (-0.23, 0.20) 0.59* (0.31, 0.88)"
+      }
+     ]
+    },
+    {
+     "authors": "Sporer, Schwandt",
+     "year": 2006,
+     "title": "Paraverbal indicators of deception: a meta-analytic synthesis",
+     "url": "https://www.researchgate.net/publication/229806802_Paraverbal_indicators_of_deception_A_meta-analytic_synthesis",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Moderator 'Motivation' and Table 6, high motivation k=2, N=47",
+       "quote": "pitch was positively related to deception under high motivation (r = .529, p<.001), but not under low motivation"
+      }
+     ]
+    },
+    {
+     "authors": "de Lacerda Veiga et al.",
+     "year": 2025,
+     "title": "The fundamental frequency of voice as a potential stress biomarker",
+     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12531429",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "trim-and-fill attenuated the pooled estimate to a nonsignificant effect (SMD=0.1710"
+      }
+     ]
+    },
+    {
+     "authors": "Lu, Cooke",
+     "year": 2008,
+     "title": "Speech production modifications produced by competing talkers, babble and stationary noise",
+     "url": "https://laslab.org/wp-content/uploads/2021/09/speech_production_modifications_produced_by_competing_talkers_babble_and_stationary_noise.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Results",
+       "quote": "mean F0 (0.6–2.5 semitones)"
+      }
+     ]
+    },
+    {
+     "authors": "Arantes, Eriksson, Gutzeit",
+     "year": 2017,
+     "title": "Effect of language, speaking style and speaker on long-term F0 estimation",
+     "url": "https://www.isca-archive.org/interspeech_2017/arantes17_interspeech.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "Average stabilisation times for the mean, median and base value are 9.76, 9.67 and 8.01 s."
+      }
+     ]
+    }
+   ],
+   "rows": [
+    "pitch/speaker:A/141.99",
+    "pitch/speaker:B/159.99"
+   ],
+   "judge": {
+    "description": "Only one answer is far from the usual pitch of this speaker.",
+    "proofs": [
+     {
+      "id": "speaker:B/85.0",
+      "why": "the middle of the pitch is 150 Hz, and 121 Hz in the other answers"
+     }
+    ],
+    "against": [
+     {
+      "id": null,
+      "why": "A question about a time is harder than one about a place."
+     }
+    ],
+    "confidence": 0.7,
+    "settles": "The same question asked again on another day."
+   }
+  },
+  {
+   "id": "pace",
+   "title": "Speech rate",
+   "state": "read",
+   "because": null,
+   "shows": "How fast this person talked, in words per minute, compared with their own usual.",
+   "showsNot": "It does not show honesty. Topic, sentence length, mood and the listener all change speed.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: lies and truths do not differ in it (effect size d = 0.07, from -0.03 to 0.16, 23 studies)",
+   "belief": {
+    "says": "Liars talk faster to get it over with, or slower because they invent.",
+    "truth": "Neither holds on average."
+   },
+   "usualCauses": [
+    "Topic and difficulty",
+    "Short turns versus long turns",
+    "Excitement",
+    "Mental load (slower)",
+    "Second language",
+    "Reading from a script",
+    "Video sped up by the uploader"
+   ],
+   "rules": [
+    {
+     "detector": "pace",
+     "title": "Speech rate",
+     "say": "words a minute of one speaker without the pauses (articulation rate): every time of 0.25 s or more without a word of this speaker is taken out; a run of 30 words is named when it stands further from the other runs of this speaker than chance puts one of so many",
+     "proof": [
+      "Not tested on material whose answer is known."
+     ]
+    }
+   ],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table of cues, row 010",
+       "quote": "010 Rate of speaking 806 23 14 0.07 -0.03, 0.16"
+      }
+     ]
+    },
+    {
+     "authors": "Arantes, Lima",
+     "year": 2017,
+     "title": "Towards a methodology to estimate minimum sample length for speaking rate",
+     "url": "https://revistas.gel.org.br/rg/article/view/1810",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract, 8 speakers reading",
+       "quote": "Stabilization intervals take up a median number of 41 (speech rate) and 59 (articulation rate) syllables."
+      }
+     ]
+    },
+    {
+     "authors": "Berthold, Jameson",
+     "year": 1999,
+     "title": "Interpreting symptoms of cognitive load in speech input",
+     "url": "https://media.contaction.li/homepage-2017/pdf/um99.berthold.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Section 4, load studies",
+       "quote": "rate reductions in the higher-load condition ranged from 8.8% to 19.7%, with an average of 13.6%"
+      }
+     ]
+    },
+    {
+     "authors": "Yuan, Liberman, Cieri",
+     "year": 2006,
+     "title": "Towards an integrated understanding of speaking rate in conversation",
+     "url": "https://www.isca-archive.org/interspeech_2006/yuan06_interspeech.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "speaking rate as a function of “turn” length rises rapidly for turns from one to seven words"
+      }
+     ]
+    }
+   ],
+   "rows": [
+    "pace/speaker:A/141.38",
+    "pace/speaker:B/148.58"
+   ],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "memory-gaps",
+   "title": "Admitting a gap in memory",
+   "state": "read",
+   "because": null,
+   "shows": "The speaker says they do not know or do not remember a part. This is a little more common in true accounts.",
+   "showsNot": "It does not make the rest true. A person can also use I do not recall to avoid an answer.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: a small difference between lies and truths over many people, which says nothing about one person (effect size d = -0.42, from -0.7 to -0.15, 5 studies)",
+   "belief": {
+    "says": "I do not remember means hiding something.",
+    "truth": "In free accounts it goes the other way on average. Under accusation this was not measured here."
+   },
+   "usualCauses": [
+    "old event",
+    "legal advice",
+    "honest forgetting",
+    "a way to decline"
+   ],
+   "rules": [
+    {
+     "detector": "memory",
+     "title": "Says that something is not remembered",
+     "say": "the speaker says with a verb of memory that something is gone, such as \"I can't recall\" or \"nepamatuju si\", by rules for English, Czech and Slovak; \"I have no idea\" does not count, because it need not be memory",
+     "proof": [
+      "Not tested on material whose answer is known."
+     ]
+    }
+   ],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 7, cue 073",
+       "quote": "Admitted lack of memory 183 5 5 −0.42* −0.70, −0.15"
+      }
+     ]
+    },
+    {
+     "authors": "Amado BG, Arce R, Fariña F, Vilariño M",
+     "year": 2016,
+     "title": "Criteria-Based Content Analysis reality criteria in adults: a meta-analytic review",
+     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6225082",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 2, criterion 15, d = 0.25 [0.17, 0.33], k = 34",
+       "quote": "15. Admitting lack of memory 34 2,305 0.25"
+      }
+     ]
+    }
+   ],
+   "rows": [
+    "memory/speaker:B/85.00"
+   ],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "repeats",
+   "title": "Repeated words",
+   "state": "nothing",
+   "because": "it was looked for and not found",
+   "shows": "Words or phrases said twice in a row, counted next to this person's usual.",
+   "showsNot": "It does not show a lie. Repeats are a normal part of free speech and planning.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: a small difference between lies and truths over many people, which says nothing about one person (effect size d = 0.21, from 0.02 to 0.41, 4 studies)",
+   "belief": {
+    "says": "Repeating the question or a phrase buys time for a lie.",
+    "truth": "One pooled result is small, from 4 studies and 100 people. A second meta-analysis found nothing clear."
+   },
+   "usualCauses": [
+    "Planning the next phrase",
+    "Emphasis",
+    "Being interrupted",
+    "Stutter",
+    "Transcription error"
+   ],
+   "rules": [
+    {
+     "detector": "repeats",
+     "title": "Same words again",
+     "say": "the same 1 to 4 words of one speaker said again at once, each time within 3 s; case and punctuation do not count",
+     "proof": [
+      "Not tested on material whose answer is known."
+     ]
+    }
+   ],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table of cues, row 036",
+       "quote": "036 Word and phrase repetitions 100 4 4 0.21* 0.02, 0.41"
+      }
+     ]
+    },
+    {
+     "authors": "Sporer, Schwandt",
+     "year": 2006,
+     "title": "Paraverbal indicators of deception: a meta-analytic synthesis",
+     "url": "https://www.researchgate.net/publication/229806802_Paraverbal_indicators_of_deception_A_meta-analytic_synthesis",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 3, r=.084, k=4, N=136",
+       "quote": "Repetitions 4 136 .084 .084 .164"
+      }
+     ]
+    },
+    {
+     "authors": "Bortfeld et al.",
+     "year": 2001,
+     "title": "Disfluency rates in conversation",
+     "url": "https://heatherbortfeld.com/wp-content/uploads/2016/09/bortfeld_etal_ls2001.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Section 3.2",
+       "quote": "Speakers produced, on average, 5.97 disfluencies every 100 words."
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "pitch-peak",
+   "title": "Pitch peaks and range",
+   "state": "missing",
+   "because": "8 moments to compare, 21 are needed",
+   "shows": "A short stretch where the voice went clearly higher or moved more than this person usually does.",
+   "showsNot": "It does not show why. Most peaks are emphasis, questions, surprise or a tracking error.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "A voice that jumps up gives the liar away.",
+    "truth": "No meta-analysis found shows that single peaks separate lies from truth."
+   },
+   "usualCauses": [
+    "Stress on one word",
+    "A question",
+    "Laughter",
+    "Quoting another person",
+    "Octave error of the tracker",
+    "Noise or music"
+   ],
+   "rules": [
+    {
+     "detector": "pitch-peak",
+     "title": "Pitch peaks",
+     "say": "the highest pitch that a stretch of speech (without a hole of 0.15 s) holds for 0.1 s, when it stands further from the tops of the speaker's other stretches than chance explains, and else the farthest one; a tone under 0.2 s that is an octave or more over the middle of this voice is a mistake of the finder; a pitch counts where the finder is sure of it (0.6 of 1) and the sound is over a line 40% of the way from the quiet of this recording to its loud parts; a value under 0.75 times the lower quartile of this speaker or over 2.5 times the upper one is no pitch of this voice (De Looze and Hirst 2008), and one at twice or half of what is around it (0.5 s, within 0.1 octaves) is a mistake that pitch finders make; so is a part that leaves the longer part beside it faster than 12 octaves a second, which is the top speed of people over an octave (Xu and Sun 2002)",
+     "proof": [
+      "Not tested on material whose answer is known."
+     ]
+    }
+   ],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Ritchart, Arvaniti",
+     "year": 2014,
+     "title": "The form and use of uptalk in Southern Californian English",
+     "url": "https://www.isca-archive.org/speechprosody_2014/ritchart14_speechprosody.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "Questions, on the other hand, showed a rise that typically started within the stressed vowel and had a large pitch excursion"
+      }
+     ]
+    },
+    {
+     "authors": "Goberman, Hughes, Haydock",
+     "year": 2011,
+     "title": "Acoustic characteristics of public speaking: anxiety and practice effects",
+     "url": "https://www.researchgate.net/publication/220120700_Acoustic_characteristics_of_public_speaking_Anxiety_and_practice_effects",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Discussion: only pitch variability tracked listener ratings of anxiety",
+       "quote": "The only acoustic measure to show significant correlation to listener ratings of anxiety was Fo SD."
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "pause",
+   "title": "Silent pauses",
+   "state": "missing",
+   "because": "the room is too loud to tell silence: speech is 8 dB over the floor, 15 are needed",
+   "shows": "How often and how long this person stayed silent inside their own speech.",
+   "showsNot": "It does not show that an answer was made up. People pause to breathe, think, recall, or for effect.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: lies and truths do not differ in it (effect size d = 0.01, from -0.09 to 0.11, 15 studies)",
+   "belief": {
+    "says": "Liars stop and hesitate more.",
+    "truth": "The lab average is near zero. Police suspects in one small study paused longer when lying, with large differences between people."
+   },
+   "usualCauses": [
+    "Hard question or hard memory",
+    "A second language",
+    "Breathing",
+    "Rhetorical effect",
+    "Reading versus free talk",
+    "Edits that cut or join speech"
+   ],
+   "rules": [
+    {
+     "detector": "pause",
+     "title": "Pauses",
+     "say": "a silence of 0.25 to 8 s between two words of one speaker, in which nobody else speaks: the level is under a line 40% of the way from the quiet floor of this recording (its lowest 5%) to the usual level of its speech; with less than 15 dB between the two nothing is read; a sound outside the words that stays 6 dB under usual speech is no voice, and a louder one that is still under usual speech leaves the edge open; a room that gives echoes is measured and taken out, up to 1 s",
+     "proof": [
+      "Not tested on material whose answer is known."
+     ]
+    }
+   ],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table of cues, row 037",
+       "quote": "037 Silent pauses 655 15 11 0.01 -0.09, 0.11"
+      }
+     ]
+    },
+    {
+     "authors": "Mann, Vrij, Bull",
+     "year": 2002,
+     "title": "Suspects, lies, and videotape",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/12061624",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract, 16 suspects",
+       "quote": "The suspects blinked less frequently and made longer pauses during deceptive clips than during truthful clips."
+      }
+     ]
+    },
+    {
+     "authors": "Berthold, Jameson",
+     "year": 1999,
+     "title": "Interpreting symptoms of cognitive load in speech input",
+     "url": "https://media.contaction.li/homepage-2017/pdf/um99.berthold.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 1: more silent pauses in 4 of 5 studies under load, longer in 8 of 10",
+       "quote": "Silent pauses (number) + 4/5 ... Silent pauses (duration) + 8/10"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "gap",
+   "title": "Gap before an answer",
+   "state": "missing",
+   "because": "the room is too loud to tell silence: speech is 8 dB over the floor, 15 are needed",
+   "shows": "The time from the end of a question to the start of the answer.",
+   "showsNot": "It does not show a lie. A long gap often comes before a no, a refusal or a difficult answer.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: lies and truths do not differ in it (effect size d = 0.02, from -0.06 to 0.1, 32 studies)",
+   "belief": {
+    "says": "A slow answer means the person is inventing it.",
+    "truth": "One large review found about no difference, and another found slightly longer gaps in lies. Lies that were not planned also started later. Reaction-time studies use button presses, not talk."
+   },
+   "usualCauses": [
+    "The answer is a no or an unwelcome one",
+    "Hard or long question",
+    "Thinking or recalling",
+    "Video call delay",
+    "Interpreter",
+    "The editor cut the gap"
+   ],
+   "rules": [
+    {
+     "detector": "gap",
+     "title": "Time before an answer",
+     "say": "from the last sound of the other speaker to the first sound of this one, between turns of 1 s or more and up to 8 s; below 0 when both talk; silence is where the level is under a line 40% of the way from the quiet floor of this recording (its lowest 5%) to the usual level of its speech; with less than 15 dB between the two nothing is read; a sound outside the words that stays 6 dB under usual speech is no voice, and a louder one that is still under usual speech leaves the edge open; a room that gives echoes is measured and taken out, up to 1 s",
+     "proof": [
+      "Not tested on material whose answer is known."
+     ]
+    }
+   ],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table of cues, row 009",
+       "quote": "009 Response latency 1,330 32 20 0.02 -0.06, 0.10 112.4*"
+      },
+      {
+       "where": "Moderator analysis of planned and unplanned messages",
+       "quote": "When social actors did not plan their messages, there was a longer latency"
+      }
+     ]
+    },
+    {
+     "authors": "Sporer, Schwandt",
+     "year": 2006,
+     "title": "Paraverbal indicators of deception: a meta-analytic synthesis",
+     "url": "https://www.researchgate.net/publication/229806802_Paraverbal_indicators_of_deception_A_meta-analytic_synthesis",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 3, r=.106, k=18, N=890",
+       "quote": "Response latency 18 890 .106 .106 .001 108.82**"
+      }
+     ]
+    },
+    {
+     "authors": "Kendrick, Torreira",
+     "year": 2015,
+     "title": "The timing and construction of preference",
+     "url": "https://eprints.whiterose.ac.uk/id/eprint/116177/1/Kendrick_and_Torreira_2015_.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "after approximately 700 ms, the proportion of dispreferreds was greater than that of preferreds"
+      }
+     ]
+    },
+    {
+     "authors": "Stivers et al.",
+     "year": 2009,
+     "title": "Universals and cultural variation in turn-taking in conversation",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/19553212",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "differences across the languages in the average gap between turns, within a range of 250 ms"
+      }
+     ]
+    },
+    {
+     "authors": "Suchotzki et al.",
+     "year": 2017,
+     "title": "Lying takes time: a meta-analysis on reaction time measures of deception",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/28182460",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract, computerized reaction-time tasks only",
+       "quote": "meta-analysis of 114 studies (n = 3307) using computerized RT paradigms"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "laugh",
+   "title": "Laughter",
+   "state": "missing",
+   "because": "the score for laughter was not read",
+   "shows": "That laughter is heard, and when.",
+   "showsNot": "It does not show amusement, nerves or a lie. People laugh in talk for many reasons.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "Nervous laughter gives a liar away.",
+    "truth": "We found no pooled study that tests laughter as a lie cue."
+   },
+   "usualCauses": [
+    "Politeness",
+    "Joining another person",
+    "Own remark",
+    "Embarrassment",
+    "A studio audience"
+   ],
+   "rules": [
+    {
+     "detector": "laugh",
+     "title": "Laughter",
+     "say": "where Apple's sound classifier gives laughter a score of 0.5 or more, in windows of 1.5 s; windows that overlap are one laugh",
+     "proof": [
+      "Not tested on material whose answer is known."
+     ]
+    }
+   ],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Vettin, Todt",
+     "year": 2004,
+     "title": "Laughter in conversation: features of occurrence and acoustic structure",
+     "url": "https://link.springer.com/article/10.1023/B:JONB.0000023654.73558.72",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "Conversational laughter occurs more frequently than previously reported, averaging 5.8 bouts per 10 minutes."
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "tilt",
+   "title": "Head tilt",
+   "state": "missing",
+   "because": "no face was found",
+   "shows": "The angle of the head to the side, up or down. With the eyes looking ahead, a downward tilt can make viewers see the speaker as more dominant.",
+   "showsNot": "It shows no lie, mood or trait of the speaker. We found no study that links side tilt to deception.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": null,
+   "usualCauses": [
+    "camera height or angle",
+    "reading notes or a screen",
+    "emphasis in speech",
+    "habit or neck comfort",
+    "a new shot"
+   ],
+   "rules": [
+    {
+     "detector": "tilt",
+     "title": "Head tilt",
+     "say": "the tilt of the line between the eyes, its middle in each 0.5 s of one camera shot, when it stands further from the other windows than chance explains, and else the farthest one; a window whose values scatter by more than 6 degrees is not read, because no head moves like that",
+     "proof": [
+      "Not tested on material whose answer is known."
+     ]
+    }
+   ],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Witkower, Tracy",
+     "year": 2019,
+     "title": "A facial-action imposter: how head tilt influences perceptions of dominance",
+     "url": "https://drjesstracy.com/wp-content/uploads/2025/08/witkowertracyinpresspsychsci.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "tilting one's head downward (compared to a neutral angle) increased perceptions of dominance"
+      }
+     ]
+    },
+    {
+     "authors": "Hammadi, Grondin, Ferland, Lebel",
+     "year": 2022,
+     "title": "Evaluation of head pose estimation algorithms",
+     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9502716",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Results, Table 2",
+       "quote": "All approaches estimate head pose on lateral flexion (Roll) within 1.37"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "free-fall",
+   "title": "Pull in free flight",
+   "state": "missing",
+   "because": "no point was chosen to follow",
+   "shows": "How fast a thing that nothing holds is pulled down: about 9.8 m/s2 on the Earth and 1.6 on the Moon.",
+   "showsNot": "It cannot tell a low pull from a film in slow motion. The value also falls with a wrong length or a length that stands nearer.",
+   "strength": "good",
+   "evidence": "The evidence is good",
+   "belief": {
+    "says": "A slow fall in a film proves that it was not filmed on the Earth.",
+    "truth": "A film of the Earth that plays at 0.41 of its speed gives the value of the Moon. The speed needs a proof of its own."
+   },
+   "usualCauses": [
+    "The film plays slower or faster",
+    "The known length stands nearer or further away",
+    "Something holds, lifts or brakes the thing",
+    "The camera is held at an angle"
+   ],
+   "rules": [
+    {
+     "detector": "fall",
+     "title": "Free flight",
+     "say": "a parabola is laid through the heights of one flight by least squares; it needs 8 frames and lies within 5% of the height",
+     "proof": [
+      "Not tested on material whose answer is known."
+     ]
+    }
+   ],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "NIST",
+     "year": 2022,
+     "title": "CODATA value: standard acceleration of gravity",
+     "url": "https://physics.nist.gov/cgi-bin/cuu/Value?gn",
+     "read": "full",
+     "quotes": [
+      {
+       "where": "Value",
+       "quote": "standard acceleration of gravity Numerical value 9.806 65 m s-2"
+      }
+     ]
+    },
+    {
+     "authors": "NASA Space Science Data Coordinated Archive",
+     "year": 2024,
+     "title": "Moon Fact Sheet",
+     "url": "https://nssdc.gsfc.nasa.gov/planetary/factsheet/moonfact.html",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table: Moon, Earth",
+       "quote": "Surface gravity (m/s2) 1.62 9.80"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "verifiable-details",
+   "title": "Details that somebody could check",
+   "state": "reader",
+   "because": "a person or a model marks it on the words",
+   "shows": "Named people, places, times, records, receipts and witnesses that a third party could check. Shown as a list to check.",
+   "showsNot": "That a detail can be checked does not make it true. Until somebody checks it, it proves nothing.",
+   "strength": "mixed",
+   "evidence": "Studies disagree: a small difference between lies and truths over many people, which says nothing about one person (effect size g = -0.42, from -0.59 to -0.25, 20 studies)",
+   "belief": {
+    "says": "Precise names and times mean it is true.",
+    "truth": "Only a check can show that. The group difference is moderate. It was larger when people were told that details get checked, and unclear for accounts that were not about events."
+   },
+   "usualCauses": [
+    "topic with few public facts",
+    "protecting other people",
+    "privacy",
+    "opinion question, not an event question"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Palena N, Caso L, Vrij A, Nahari G",
+     "year": 2021,
+     "title": "The verifiability approach: a meta-analysis",
+     "url": "https://pure.port.ac.uk/ws/portalfiles/portal/23375868/The_Verifiability_Approach_A_Meta_Analysis.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Results, total number of verifiable details",
+       "quote": "truth tellers reported more Verifiable Details than liars ( k = 20, N = 1532, g = 0.42)"
+      },
+      {
+       "where": "Table 1, total number of verifiable details",
+       "quote": "20 0.42*** [0.25, 0.59]"
+      }
+     ]
+    },
+    {
+     "authors": "Verschuere B, Schutte M, van Opzeeland S, Kool I",
+     "year": 2021,
+     "title": "The verifiability approach: a preregistered direct replication of the information protocol condition",
+     "url": "https://pure.uva.nl/ws/files/59017958/acp.3769.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Summary, n = 72",
+       "quote": "the replication effect size (d = 0.49) was less than half that of the original ( d = 1.14)"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "contradiction",
+   "title": "Conflicting statements",
+   "state": "reader",
+   "because": "a person or a model marks it on the words",
+   "shows": "The speaker said two things in this video that appear to conflict. Both are shown with their times.",
+   "showsNot": "It does not show which one is false, or that either is a lie. Honest people also mix up and correct.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: a small difference between lies and truths over many people, which says nothing about one person (effect size g = 0.22, from 0.03 to 0.41, 18 studies)",
+   "belief": {
+    "says": "Liars trip over their own story.",
+    "truth": "The difference is small and fragile. It comes mainly from rare outright contradictions."
+   },
+   "usualCauses": [
+    "memory error",
+    "a slip of the tongue",
+    "a changed topic or time frame",
+    "cut or reordered video",
+    "transcription or translation error"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Vredeveldt A, Van Rosmalen EAJ, Wiechert S, Verschuere B",
+     "year": 2026,
+     "title": "What does consistency reveal about credibility? Four meta-analyses (preprint, not peer reviewed)",
+     "url": "https://osf.io/download/69d64a70fb6c4d4e56b285cc",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract and within-statement results, 108 effect sizes",
+       "quote": "effect was small, fragile, and driven mainly by rare contradictions ( g = 0.22"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "outside-evidence",
+   "title": "Statement against an outside record",
+   "state": "reader",
+   "because": "a person or a model marks it on the words",
+   "shows": "What was said differs from a dated record, document or recording. Both are shown with the source.",
+   "showsNot": "It does not show intent. The record can be wrong, and the speaker can remember wrongly. The number comes from lab interviews in a study that is not peer reviewed.",
+   "strength": "mixed",
+   "evidence": "Studies disagree: a large difference between lies and truths over many people, which says nothing about one person (effect size g = 1.38, from 1.02 to 1.74, 19 studies)",
+   "belief": null,
+   "usualCauses": [
+    "honest memory error",
+    "the record is wrong or about something else",
+    "words used in a different sense"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Vredeveldt A, Van Rosmalen EAJ, Wiechert S, Verschuere B",
+     "year": 2026,
+     "title": "What does consistency reveal about credibility? Four meta-analyses (preprint, not peer reviewed)",
+     "url": "https://osf.io/download/69d64a70fb6c4d4e56b285cc",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Statement-evidence consistency, overall effect, 61 effect sizes from 19 studies",
+       "quote": "g = 1.38; 95% CI [1.02; 1.74]"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "evasion",
+   "title": "Answer that avoids the question",
+   "state": "reader",
+   "because": "a person or a model marks it on the words",
+   "shows": "The answer talks around the question, answers a nearby one, or declines. A reader judges this against the exact question.",
+   "showsNot": "It does not show a lie. Speakers avoid questions for law, privacy, politics or because the question is loaded.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "A dodge means the person hides the truth.",
+    "truth": "No study found here measures that. In political interviews non-answers are very common."
+   },
+   "usualCauses": [
+    "loaded or double question",
+    "legal limits",
+    "the speaker does not know",
+    "protecting others",
+    "message discipline"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Bull P",
+     "year": 2003,
+     "title": "Slippery politicians? (The Psychologist)",
+     "url": "https://www.shareradio.co.uk/media/9216/bps-slippery-politicians.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Equivocation by politicians, 33 televised interviews",
+       "quote": "Results showed a mean reply rate of just 46 per cent"
+      }
+     ]
+    },
+    {
+     "authors": "Thomas K et al.",
+     "year": 2024,
+     "title": "A dataset, taxonomy and baselines on response clarity classification",
+     "url": "https://arxiv.org/html/2409.13879",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Introduction, summary of Bull 2003",
+       "quote": "politicians gave clear responses to only 39-46% of questions during televised interviews, while non-politicians had a significantly higher 70-89% reply rate."
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "question-answered",
+   "title": "Was the question answered?",
+   "state": "reader",
+   "because": "a person or a model marks it on the words",
+   "shows": "Whether the answer gives what was asked: clear reply, partly or unclear, or no reply. Shown next to the question.",
+   "showsNot": "It says nothing about whether the reply is true. Readers also disagree on the middle cases.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "I would notice if somebody dodged.",
+    "truth": "Often not. When a speaker answered a similar question, only 45% recalled the real question, against 85%."
+   },
+   "usualCauses": [
+    "unclear question",
+    "answer given earlier in the interview",
+    "interruption"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Rogers T, Norton MI",
+     "year": 2011,
+     "title": "The artful dodger: answering the wrong question the right way",
+     "url": "https://www.hbs.edu/ris/Publication%20Files/rogers%20norton%20the%20artful%20dodger_521e3847-bb69-46a5-a29d-38cce5ef1ac4.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Study 1, N = 333",
+       "quote": "listeners who heard the speaker answer a correct question were more accurate at recalling the question asked"
+      }
+     ]
+    },
+    {
+     "authors": "Thomas K et al.",
+     "year": 2026,
+     "title": "SemEval-2026 Task 6: CLARITY, unmasking political question evasions",
+     "url": "https://arxiv.org/html/2603.14027v2",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract, US presidential interviews",
+       "quote": "the best system achieved 0.89 Macro-F1 on clarity classification"
+      }
+     ]
+    },
+    {
+     "authors": "Thomas K et al.",
+     "year": 2024,
+     "title": "A dataset, taxonomy and baselines on response clarity classification",
+     "url": "https://arxiv.org/html/2409.13879",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Annotator agreement: Fleiss kappa 0.644 clarity, 0.48 evasion type",
+       "quote": "indicates moderate to high agreement among non-expert annotators at 0.644"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "level",
+   "title": "Loudness",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "How strong the recorded sound is, compared with the same person in the same recording.",
+   "showsNot": "It does not show how loud the person really spoke, how they felt, or whether they told the truth.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person: lies and truths do not differ in it (effect size d = -0.05, from -0.26 to 0.15, 5 studies)",
+   "belief": {
+    "says": "A raised voice shows anger or that the person is defending a lie.",
+    "truth": "Loudness has no clear link to lying. In a web video the microphone, the editor and the distance set the level."
+   },
+   "usualCauses": [
+    "Distance to the microphone",
+    "Automatic gain control",
+    "Editing and loudness processing",
+    "Room noise (speakers talk louder)",
+    "Emphasis"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table of cues, row 032",
+       "quote": "032 Amplitude, loudness 177 5 3 -0.05 -0.26, 0.15"
+      }
+     ]
+    },
+    {
+     "authors": "Švec, Granqvist",
+     "year": 2018,
+     "title": "Tutorial and guidelines on measurement of sound pressure level in voice and speech",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/29450495",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Conclusions",
+       "quote": "SPL of voice and speech should be reported together with the mouth-to-microphone distance"
+      }
+     ]
+    },
+    {
+     "authors": "Lu, Cooke",
+     "year": 2008,
+     "title": "Speech production modifications produced by competing talkers, babble and stationary noise",
+     "url": "https://laslab.org/wp-content/uploads/2021/09/speech_production_modifications_produced_by_competing_talkers_babble_and_stationary_noise.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Results",
+       "quote": "energy (which increased by between 3 and 9 dB relative to quiet)"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "fillers",
+   "title": "Um and uh",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "How often this person said um, uh or similar.",
+   "showsNot": "It does not show a lie, nerves or weak knowledge. Each person has their own habit.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person: lies and truths do not differ in it (effect size d = 0, from -0.08 to 0.08, 16 studies)",
+   "belief": {
+    "says": "Many ums mean the person is lying or unsure.",
+    "truth": "The pooled difference is zero. One lab study even found fewer um in lies. Um often announces a longer delay."
+   },
+   "usualCauses": [
+    "Personal habit",
+    "Keeping the turn",
+    "Searching for a word",
+    "Long free turns",
+    "Dialogue versus monologue",
+    "Edited-out fillers",
+    "Speech-to-text drops them"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table of cues, row 038",
+       "quote": "038 Filled pauses 805 16 14 0.00 -0.08, 0.08"
+      }
+     ]
+    },
+    {
+     "authors": "Clark, Fox Tree",
+     "year": 2002,
+     "title": "Using uh and um in spontaneous speaking",
+     "url": "http://www.columbia.edu/~rmk7/HC/HC_Readings/Clark_Fox.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Section 7.3",
+       "quote": "ranged from 1.2 to 88.5 fillers per 1000 words (median 17.3)"
+      }
+     ]
+    },
+    {
+     "authors": "Arciuli, Mallard, Villar",
+     "year": 2010,
+     "title": "Um, I can tell you're lying",
+     "url": "https://doi.org/10.1017/S0142716410000044",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract, lab false-opinion task",
+       "quote": "instances of “um” occur less frequently and are of shorter duration during lying"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "voice-tension",
+   "title": "Tense-sounding voice",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "That listeners would call the voice tense.",
+   "showsNot": "It is a human impression, not a number we can measure from web audio. It does not show a lie.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: a small difference between lies and truths over many people, which says nothing about one person (effect size d = 0.26, from 0.13 to 0.39, 10 studies)",
+   "belief": {
+    "says": "You can hear the strain when someone lies.",
+    "truth": "Raters found liars a little more tense on average. The studies disagree, and many other things sound tense."
+   },
+   "usualCauses": [
+    "Effort in a noisy room",
+    "Illness",
+    "Fear of the situation",
+    "Compression"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table of cues, row 062",
+       "quote": "062 Vocal tension 328 10 8 0.26* 0.13, 0.39 25.4*"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "voice-emotion",
+   "title": "Emotion in the voice",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Whether the voice is more or less activated than usual: higher, louder, faster.",
+   "showsNot": "It cannot say which emotion. Anger, fear and joy move pitch, loudness and speed the same way.",
+   "strength": "mixed",
+   "evidence": "Studies disagree",
+   "belief": {
+    "says": "The voice reveals what a person really feels.",
+    "truth": "Listeners guess acted emotions above chance. The acoustics mostly carry activation, and real speech is weaker than acting."
+   },
+   "usualCauses": [
+    "Noise",
+    "Emphasis",
+    "Performance and acting",
+    "Exercise",
+    "Culture and language"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Scherer",
+     "year": 2003,
+     "title": "Vocal communication of emotion: a review of research paradigms",
+     "url": "http://www.cs.columbia.edu/~julia/papers/Scherer03.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Section 2.2",
+       "quote": "F0, energy, and rate may be most indicative of arousal whereas qualitative, valence differences"
+      }
+     ]
+    },
+    {
+     "authors": "Juslin, Laukka",
+     "year": 2003,
+     "title": "Communication of emotions in vocal expression and music performance",
+     "url": "https://www.researchgate.net/publication/10581244_Communication_of_Emotions_in_Vocal_Expression_and_Music_Performance_Different_Channels_Same_Code",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "This review of 104 studies of vocal expression and 41 studies of music performance"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "stress",
+   "title": "Stress and pitch",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Under stress, pitch rises on average in groups.",
+   "showsNot": "For one person it does not show that stress happened. The pooled effect may be inflated by publication bias.",
+   "strength": "weak",
+   "evidence": "The evidence is weak",
+   "belief": {
+    "says": "Stress raises the voice, so a higher voice shows stress.",
+    "truth": "The first half holds weakly in groups. The second half does not follow: many things raise pitch."
+   },
+   "usualCauses": [
+    "Noise",
+    "Loud speech",
+    "Question",
+    "Time of day"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "de Lacerda Veiga et al.",
+     "year": 2025,
+     "title": "The fundamental frequency of voice as a potential stress biomarker",
+     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12531429",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract, 10 studies",
+       "quote": "significant increase in F0 after stress (SMD=0.5504, 95% CI [0.3014, 0.7995]"
+      }
+     ]
+    },
+    {
+     "authors": "Goberman, Hughes, Haydock",
+     "year": 2011,
+     "title": "Acoustic characteristics of public speaking: anxiety and practice effects",
+     "url": "https://www.researchgate.net/publication/220120700_Acoustic_characteristics_of_public_speaking_Anxiety_and_practice_effects",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Discussion, 16 students",
+       "quote": "no significant correlations between mean Fo or rate and either self-perceived or listener-perceived anxiety-related measures"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "voice-stress-analysis",
+   "title": "Voice stress lie detectors",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Nothing that this product can rely on.",
+   "showsNot": "It does not detect lies or stress above chance in independent tests. We do not build or imitate it.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "Software can hear hidden micro-tremors that show a lie.",
+    "truth": "A jail field test and a lab test found chance-level results. A review found no scientific base for the tremor idea in speech."
+   },
+   "usualCauses": [],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Damphousse et al.",
+     "year": 2007,
+     "title": "Assessing the validity of voice stress analysis tools in a jail setting",
+     "url": "https://www.ojp.gov/pdffiles1/nij/grants/219031.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Executive summary, 319 arrestees",
+       "quote": "Both VSA programs show poor validity"
+      }
+     ]
+    },
+    {
+     "authors": "Harnsberger, Hollien et al.",
+     "year": 2009,
+     "title": "Stress and deception in speech: evaluating layered voice analysis",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/19432740",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "the ''true positive'' (or hit) rates for all examiners averaged near chance (42-56%)"
+      }
+     ]
+    },
+    {
+     "authors": "Eriksson, Lacerda",
+     "year": 2007,
+     "title": "Charlatanry in forensic speech science",
+     "url": "https://www.cs.columbia.edu/~julia/papers/eriksson&lacerda07.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "these machines perform at chance level when tested for reliability"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "baseline",
+   "title": "This person's own usual",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "How far a value is from the same person's other moments.",
+   "showsNot": "A difference from usual is not a sign of a lie. The two moments must be the same kind of talk.",
+   "strength": "weak",
+   "evidence": "The evidence is weak",
+   "belief": {
+    "says": "Learn how someone acts when relaxed, then any change shows the lie.",
+    "truth": "Small talk is a poor baseline. Researchers advise a truthful answer on a matching topic, and a video rarely has one."
+   },
+   "usualCauses": [
+    "Topic change",
+    "Question type",
+    "Warm-up over the talk",
+    "Noise change",
+    "New microphone or shot"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Caso, Palena, Vrij et al.",
+     "year": 2019,
+     "title": "Observers' performance with comparable truth or small talk baselines",
+     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6762160",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract, N=74",
+       "quote": "discourages the use of a small talk baseline"
+      }
+     ]
+    },
+    {
+     "authors": "Arantes, Eriksson, Gutzeit",
+     "year": 2017,
+     "title": "Effect of language, speaking style and speaker on long-term F0 estimation",
+     "url": "https://www.isca-archive.org/interspeech_2017/arantes17_interspeech.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "Average stabilisation times for the mean, median and base value are 9.76, 9.67 and 8.01 s."
+      }
+     ]
+    },
+    {
+     "authors": "Mann, Vrij, Bull",
+     "year": 2002,
+     "title": "Suspects, lies, and videotape",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/12061624",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "However, large individual differences were present."
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "head-move",
+   "title": "Head movement",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "How much the head moves. Head motion goes with pitch and loudness and helps listeners understand speech.",
+   "showsNot": "It does not separate truth from lies.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person: lies and truths do not differ in it (effect size d = -0.02, from -0.12 to 0.08, 14 studies)",
+   "belief": {
+    "says": "Liars move their head in a special way.",
+    "truth": "Two meta-analyses find no reliable change in head movement."
+   },
+   "usualCauses": [
+    "emphasis",
+    "speech rhythm",
+    "listening or agreeing",
+    "camera motion",
+    "video editing"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 4, cue 045",
+       "quote": "045 Head movements (undifferentiated) 536 14 8 ⫺0.02 ⫺0.12, 0.08 9.4"
+      }
+     ]
+    },
+    {
+     "authors": "Munhall, Jones, Callan, Kuratate, Vatikiotis-Bateson",
+     "year": 2004,
+     "title": "Visual prosody and speech intelligibility",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/14738521",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "The head movement correlated strongly with the pitch (fundamental frequency) and amplitude of the talker's voice."
+      }
+     ]
+    },
+    {
+     "authors": "Sporer, Schwandt",
+     "year": 2007,
+     "title": "Moderators of nonverbal indicators of deception: a meta-analytic synthesis",
+     "url": "https://www.researchgate.net/publication/232579068_MODERATORS_OF_NONVERBAL_INDICATORS_OF_DECEPTION_A_Meta-Analytic_Synthesis",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract: head movements are not among the 3",
+       "quote": "only 3 were reliably associated with deception. Nodding, foot and leg movements, and hand movements"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "mouth",
+   "title": "Mouth movement",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "How far and how often the lips open and move. This is mainly the movement of speech itself.",
+   "showsNot": "We found no research that links mouth opening to an inner state or to lying.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": null,
+   "usualCauses": [
+    "the sounds being said",
+    "speech rate and loudness",
+    "eating, chewing, swallowing",
+    "microphone or hand in front",
+    "video blur"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Tables 3 to 8 (no mouth opening cue listed)",
+       "quote": "The combined results of 1,338 estimates of 158 cues to deception are reported."
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "lids",
+   "title": "Eye opening (lids)",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "How open the eyes look. It changes a lot with where the eyes look: looking down makes them look more closed.",
+   "showsNot": "It shows no honesty. From a web video it cannot reliably show tiredness or surprise either.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": null,
+   "usualCauses": [
+    "looking down at notes or screen",
+    "head pitch or camera height",
+    "bright light or squint",
+    "tiredness",
+    "smiling",
+    "glasses, makeup"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Culemann, Hooge, Niehorster, Heine, Nyström",
+     "year": 2026,
+     "title": "Blink parameters are confounded by vertical eye orientation",
+     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13004733",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "Eye openness at blink onset and closing amplitude decreased with downward eye orientation."
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "blink",
+   "title": "Blink rate",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "How often the eyes close. It changes strongly with the task: about 17 a minute at rest, 26 in talk, 4.5 in reading.",
+   "showsNot": "It does not show lying. Studies find more blinks, fewer blinks or no change.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: lies and truths do not differ in it (effect size d = 0.07, from -0.01 to 0.14, 17 studies)",
+   "belief": {
+    "says": "Liars blink more because they are nervous, or freeze their eyes.",
+    "truth": "On average there is no reliable change. Studies disagree strongly with each other."
+   },
+   "usualCauses": [
+    "talking versus reading",
+    "mental effort",
+    "dry air, contact lenses, screens",
+    "bright studio light",
+    "looking down",
+    "a large difference between people"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 6, cue 066",
+       "quote": "066 Blinking 850 17 13 0.07 ⫺0.01, 0.14 54.4*"
+      }
+     ]
+    },
+    {
+     "authors": "Bentivoglio, Bressman, Cassetta, Carretta, Tonali, Albanese",
+     "year": 1997,
+     "title": "Analysis of blink rate patterns in normal subjects",
+     "url": "https://albertoalbanese.it/wp-content/uploads/2022/06/Bentivoglio-1997-Mov.-Disord.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Summary p.1028",
+       "quote": "Mean BR at rest was 17 blinkdmin, during conversation it increased to 26"
+      }
+     ]
+    },
+    {
+     "authors": "Mann, Vrij, Bull",
+     "year": 2002,
+     "title": "Suspects, lies, and videotape",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/12061624",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "The suspects blinked less frequently and made longer pauses during deceptive clips than during truthful clips."
+      }
+     ]
+    },
+    {
+     "authors": "ten Brinke, Porter",
+     "year": 2012,
+     "title": "Cry me a river: extremely high-stakes interpersonal deception",
+     "url": "https://www.humintell.com/wp-content/uploads/2022/04/Crymeariver20121.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Results, a trend only, p = .13",
+       "quote": "to blink at a faster rate than genuinely distressed individuals"
+      }
+     ]
+    },
+    {
+     "authors": "Leal, Vrij, Fisher, van Hooff",
+     "year": 2008,
+     "title": "The time of the crime: cognitively induced tonic arousal suppression when lying",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/18504035",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "Both increased cognitive difficulty and deception resulted in decreased tonic arousal and blinking."
+      }
+     ]
+    },
+    {
+     "authors": "Soukupova, Cech",
+     "year": 2016,
+     "title": "Real-time eye blink detection using facial landmarks (technical report)",
+     "url": "https://cmp.felk.cvut.cz/ftp/articles/cech/Soukupova-TR-2016-05.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 5.2",
+       "quote": "Blink frequencies of Eyeblink8, Silesian and ZJU datasets."
+      }
+     ]
+    },
+    {
+     "authors": "Navascues-Cornago, Maldonado-Codina, Morgan, Read",
+     "year": 2026,
+     "title": "Video frame rate influences the accuracy of blink dynamics measurement",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/41565104",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "Blink amplitude and duration showed minimal bias and narrow LoA across all frame rates."
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "gaze-away",
+   "title": "Looking away",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Time the eyes are off the listener or camera. People look away more when a question is hard to think about.",
+   "showsNot": "It is not a sign of lying. In a video the camera is often not where the listener is.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: lies and truths do not differ in it (effect size d = 0.03, from -0.11 to 0.16, 6 studies)",
+   "belief": {
+    "says": "Liars cannot look you in the eye.",
+    "truth": "This is the most common belief about liars in the world, and research does not support it."
+   },
+   "usualCauses": [
+    "thinking or remembering",
+    "reading notes or a prompter",
+    "an interviewer beside the camera",
+    "culture and shyness",
+    "a second screen"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 4, cue 028",
+       "quote": "028 Gaze aversion 411 6 4 0.03 ⫺0.11, 0.16 7.4"
+      }
+     ]
+    },
+    {
+     "authors": "The Global Deception Research Team",
+     "year": 2006,
+     "title": "A world of lies",
+     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC2957901",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "These two studies reveal a dominant pan-cultural stereotype: that liars avert gaze."
+      }
+     ]
+    },
+    {
+     "authors": "Doherty-Sneddon, Phelps",
+     "year": 2005,
+     "title": "Gaze aversion: a response to cognitive or social difficulty?",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/16248336",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "question difficulty had a very strong influence on aversion in both interview conditions"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "smile",
+   "title": "Smile",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "The mouth corners pull up. Viewers read a smile with narrowed eyes as more positive.",
+   "showsNot": "It does not prove joy, and its eye part does not prove a smile is real. Smiling alone shows no lie.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: lies and truths do not differ in it (effect size d = 0, from -0.07 to 0.07, 27 studies)",
+   "belief": {
+    "says": "A smile with the eyes (Duchenne) is real, and any other smile is put on.",
+    "truth": "People can pose it. The eye squeeze mostly follows how strong the smile is."
+   },
+   "usualCauses": [
+    "politeness",
+    "nervous laugh",
+    "irony",
+    "speech sounds that spread the lips",
+    "a joke off screen"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 5, cue 058",
+       "quote": "058 Smiling (undifferentiated) 1,313 27 16 0.00 ⫺0.07, 0.07 18.3"
+      }
+     ]
+    },
+    {
+     "authors": "Girard, Cohn, Yin, Morency",
+     "year": 2021,
+     "title": "Reconsidering the Duchenne smile: formalizing and testing hypotheses",
+     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC8317937",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Conclusion",
+       "quote": "this information was lacking in specificity, already provided by other smile characteristics, and highly dependent on context"
+      }
+     ]
+    },
+    {
+     "authors": "Girard, Shandar, Liu, Cohn, Yin, Morency",
+     "year": 2019,
+     "title": "Reconsidering the Duchenne smile: artifact of smile intensity?",
+     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7193529",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "the Duchenne smile is likely an artifact of smile intensity rather than a reliable and unique indicator"
+      }
+     ]
+    },
+    {
+     "authors": "Krumhuber, Manstead",
+     "year": 2009,
+     "title": "Can Duchenne smiles be feigned?",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/20001124",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "These findings raise doubts about the reliability and validity of the D smile"
+      }
+     ]
+    },
+    {
+     "authors": "ten Brinke, Sprigings, Brown, Kam, Delmas",
+     "year": 2025,
+     "title": "Behavioral detection of emotional, high-stakes deception: registered replication",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/40146559",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract, Results",
+       "quote": "Liars in both samples smiled more than truth-tellers, although this relationship was statistically significant only in the replication sample."
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "micro-expression",
+   "title": "Micro-expressions",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Face movements that flash by in a fraction of a second.",
+   "showsNot": "They do not catch liars. They are rare and show up in truth tellers too.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "A trained eye sees a flash of the true emotion and catches the lie.",
+    "truth": "They are rare, not more common in liars, and the training tool did not help lie detection."
+   },
+   "usualCauses": [
+    "speech movements",
+    "blinks",
+    "video compression noise",
+    "ordinary quick expressions"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Burgoon",
+     "year": 2018,
+     "title": "Microexpressions are not the best way to catch a liar",
+     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6158306",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Section on frequency",
+       "quote": "only six instances of microexpressions among deceivers and slightly more (8) among genuine pleaders"
+      }
+     ]
+    },
+    {
+     "authors": "Jordan, Brimbal, Wallace, Kassin, Hartwig, Street",
+     "year": 2019,
+     "title": "A test of the micro-expressions training tool",
+     "url": "https://onlinelibrary.wiley.com/doi/10.1002/jip.1532",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "the METT group did not outperform those in the bogus training and no training groups."
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "facial-emotion",
+   "title": "Facial expression and emotion",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Which face movements appear. Some go with some situations more often than chance.",
+   "showsNot": "A face movement does not tell what a person feels. Never name an emotion as a fact. The number on this card is only about how pleasant raters found the face.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: a very small difference between lies and truths over many people, which says nothing about one person (effect size d = -0.12, from -0.22 to -0.02, 13 studies)",
+   "belief": {
+    "says": "Six basic emotions show on every face in the same way.",
+    "truth": "Felt emotion and the expected face match only weakly. Some patterns repeat across cultures."
+   },
+   "usualCauses": [
+    "social display",
+    "concentration",
+    "speech",
+    "individual face shape",
+    "culture and setting"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Durán, Fernández-Dols",
+     "year": 2021,
+     "title": "Do emotions result in their predicted facial expressions? A meta-analysis",
+     "url": "https://repositorio.uam.es/bitstreams/19b1cbc7-967c-4e9b-895e-176722d167ec/download",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "the six classic basic emotions do not reliably co-occur with their predicted facial signal"
+      }
+     ]
+    },
+    {
+     "authors": "Barrett, Adolphs, Marsella, Martinez, Pollak",
+     "year": 2019,
+     "title": "Emotional expressions reconsidered",
+     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6640856",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "often communicates something other than an emotional state"
+      }
+     ]
+    },
+    {
+     "authors": "Cowen, Keltner, Schroff, Jou, Adam, Prasad",
+     "year": 2021,
+     "title": "Sixteen facial expressions occur in similar contexts worldwide",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/33328631",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "distinct associations with a set of contexts that were 70% preserved across 12 world regions"
+      }
+     ]
+    },
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 5, cue 054",
+       "quote": "054 Facial pleasantness 635 13 6 ⴚ0.12* ⫺0.22, ⫺0.02 25.1*"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "lip-press",
+   "title": "Pressed lips",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "The lips press together. In lab studies it was slightly more common in lies.",
+   "showsNot": "The effect is tiny and rests on few studies. It cannot point at one statement.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: a very small difference between lies and truths over many people, which says nothing about one person (effect size d = 0.16, from 0.01 to 0.3, 4 studies)",
+   "belief": {
+    "says": "Pressed lips mean the person holds something back.",
+    "truth": "Only 4 estimates, and they disagree with each other."
+   },
+   "usualCauses": [
+    "thinking",
+    "waiting to speak",
+    "the sounds p, b, m",
+    "dry lips",
+    "habit"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 3, cue 011",
+       "quote": "011 Presses lips 199 4 3 0.16* 0.01, 0.30 30.9*"
+      }
+     ]
+    },
+    {
+     "authors": "Luke",
+     "year": 2019,
+     "title": "Lessons from Pinocchio: cues to deception may be highly exaggerated",
+     "url": "https://osf.io/preprints/osf/xt8fq_v1",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "not possible to determine whether any given effect is real"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "self-touch",
+   "title": "Self touch",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Hands touch the face or body. People differ a lot. One study found more touching in more anxious people.",
+   "showsNot": "It does not show lying.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: lies and truths do not differ in it (effect size d = -0.01, from -0.09 to 0.08, 18 studies)",
+   "belief": {
+    "says": "Liars fidget and touch their face.",
+    "truth": "Self-fidgeting is the same in lies and truth on average."
+   },
+   "usualCauses": [
+    "itch, hair, glasses",
+    "thinking",
+    "anxiety about the interview",
+    "habit",
+    "heat"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 6, cue 068",
+       "quote": "068 Self-fidgeting 991 18 10 ⫺0.01 ⫺0.09, 0.08 19.5"
+      }
+     ]
+    },
+    {
+     "authors": "Pang, Canarslan, Chu",
+     "year": 2022,
+     "title": "Individual differences in conversational self-touch frequency correlate with state anxiety",
+     "url": "https://d-nb.info/1263739326/34",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Regression result, Abstract",
+       "quote": "the state anxiety score was the only significant predictor of the conversational self-touch frequency"
+      }
+     ]
+    },
+    {
+     "authors": "Sporer, Schwandt",
+     "year": 2007,
+     "title": "Moderators of nonverbal indicators of deception: a meta-analytic synthesis",
+     "url": "https://www.researchgate.net/publication/232579068_MODERATORS_OF_NONVERBAL_INDICATORS_OF_DECEPTION_A_Meta-Analytic_Synthesis",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Text after Table 2",
+       "quote": "the association of adaptors with deception was not reliable"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "hands",
+   "title": "Hand gestures",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Gestures that go with speech. Their number depends on the person, the topic and how easy it is to speak.",
+   "showsNot": "Fewer gestures do not mean a lie. The two big reviews disagree.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: a very small difference between lies and truths over many people, which says nothing about one person (effect size d = -0.14, from -0.24 to -0.04, 16 studies)",
+   "belief": {
+    "says": "Liars move their hands more.",
+    "truth": "On average they move them the same or slightly less."
+   },
+   "usualCauses": [
+    "topic with shapes or places",
+    "sitting or holding an object",
+    "culture and personality",
+    "hands out of frame"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 4, cue 018",
+       "quote": "018 Illustrators 839 16 10 ⴚ0.14* ⫺0.24, ⫺0.04 23.9"
+      }
+     ]
+    },
+    {
+     "authors": "Sporer, Schwandt",
+     "year": 2007,
+     "title": "Moderators of nonverbal indicators of deception: a meta-analytic synthesis",
+     "url": "https://www.researchgate.net/publication/232579068_MODERATORS_OF_NONVERBAL_INDICATORS_OF_DECEPTION_A_Meta-Analytic_Synthesis",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 2 and text",
+       "quote": "the reduction of hand movements"
+      }
+     ]
+    },
+    {
+     "authors": "Vrij, Hartwig, Granhag",
+     "year": 2019,
+     "title": "Reading lies: nonverbal communication and deception",
+     "url": "https://gwern.net/doc/psychology/2019-vrij.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table of significant cues",
+       "quote": "Illustrators: gestures that accompany speech"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "posture",
+   "title": "Posture",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "How upright or open the body is.",
+   "showsNot": "It shows no honesty. A held pose did not change hormones or other body measures.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person: lies and truths do not differ in it (effect size d = -0.02, from -0.14 to 0.1, 13 studies)",
+   "belief": {
+    "says": "Closed or shifting posture shows that a person hides something.",
+    "truth": "Relaxed posture and posture shifts do not separate lies from truth."
+   },
+   "usualCauses": [
+    "chair",
+    "camera framing",
+    "comfort",
+    "back pain",
+    "studio rules"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 6, cue 064",
+       "quote": "064 Relaxed posture 488 13 3 ⫺0.02 ⫺0.14, 0.10 19.6"
+      }
+     ]
+    },
+    {
+     "authors": "Körner, Röseler, Schütz, Bushman",
+     "year": 2022,
+     "title": "Dominance and prestige: meta-analysis of body position effects",
+     "url": "https://psycnet.apa.org/record/2022-61115-003",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "showed effects for self-report and behavioral dependent variables but not for physiological dependent variables."
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "pupil",
+   "title": "Pupil size",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Pupils widen with effort and arousal. In lab lie studies they were larger in lies.",
+   "showsNot": "A web video cannot measure this: the pupil is a few pixels and light changes it more than the mind does.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: a small difference between lies and truths over many people, which says nothing about one person (effect size d = 0.39, from 0.21 to 0.56, 4 studies)",
+   "belief": null,
+   "usualCauses": [
+    "light",
+    "distance of the object looked at",
+    "drugs, age",
+    "effort of any kind"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 6, cue 065",
+       "quote": "065 Pupil dilation 328 4 4 0.39* 0.21, 0.56 1.1"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "behavior-screening",
+   "title": "Airport behaviour screening (SPOT)",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "A US airport programme that watched for signs of stress, fear and deception.",
+   "showsNot": "Auditors found no valid evidence for most of its signs.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "Security services can spot bad intent from behaviour.",
+    "truth": "GAO found no valid evidence for 28 of 36 revised indicators."
+   },
+   "usualCauses": [
+    "not applicable"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "US Government Accountability Office",
+     "year": 2013,
+     "title": "GAO-14-159: TSA should limit future funding for behavior detection activities",
+     "url": "https://www.gao.gov/assets/gao-14-159.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Highlights",
+       "quote": "the human ability to accurately identify deceptive behavior based on behavioral indicators is the same as or slightly better than chance"
+      }
+     ]
+    },
+    {
+     "authors": "US Government Accountability Office",
+     "year": 2017,
+     "title": "GAO-17-608R: TSA does not have valid evidence for most behavioral indicators",
+     "url": "https://www.gao.gov/assets/gao-17-608r.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Results in Brief",
+       "quote": "TSA does not have valid evidence to support 28 of its 36 revised behavioral indicators"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "details",
+   "title": "Amount of detail",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "How many concrete facts an account holds: who, where, when, what was seen or heard. On average, invented accounts hold a bit less.",
+   "showsNot": "It does not tell if this person lies. Many true answers are short and many false ones are rich.",
+   "strength": "mixed",
+   "evidence": "Studies disagree: a small difference between lies and truths over many people, which says nothing about one person (effect size d = -0.3, from -0.38 to -0.21, 24 studies)",
+   "belief": {
+    "says": "Liars give vague stories.",
+    "truth": "True on average across many people, with a small to medium effect. It gives no verdict for one answer."
+   },
+   "usualCauses": [
+    "short question or short time",
+    "edited clip",
+    "bad memory or old event",
+    "topic the speaker knows well or badly",
+    "speaking style",
+    "caution or legal advice"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 3, cue 004 Details",
+       "quote": "Our prediction that liars would provide fewer details than would truth tellers was clearly supported (d = −0.30)."
+      }
+     ]
+    },
+    {
+     "authors": "Amado BG, Arce R, Fariña F, Vilariño M",
+     "year": 2016,
+     "title": "Criteria-Based Content Analysis reality criteria in adults: a meta-analytic review",
+     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6225082",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract; Table 2, quantity of details, d = 0.55 [0.47, 0.63], k = 35",
+       "quote": "the results were not generalizable"
+      }
+     ]
+    },
+    {
+     "authors": "Sporer SL, Hauch V, Masip J, Martschuk N",
+     "year": 2025,
+     "title": "A meta-analysis of field studies on criteria-based content analysis",
+     "url": "https://psycnet.apa.org/fulltext/2026-45334-001.html",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Results, field studies, k = 12",
+       "quote": "The performing best was Quantity of Details (CBCA03), g = 1.15, 95% CI [0.679, 1.611]"
+      }
+     ]
+    },
+    {
+     "authors": "Vrij A, Palena N, Leal S, Caso L",
+     "year": 2021,
+     "title": "Complications, common knowledge details, self-handicapping strategies and veracity: a meta-analysis",
+     "url": "https://journals.copmadrid.org/ejpalc/archivos/1889_1861_ejpalc_13_2_0055.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 2, total details, d = 0.45 [0.35, 0.55]",
+       "quote": "Truth tellers reported more details ( d = 0.28 to d = 0.45) and more complications"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "consistency-over-time",
+   "title": "Same story on two occasions",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "The speaker tells the same matter again, and parts match or differ.",
+   "showsNot": "On average, changed details and matching details did not separate lies from truth.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person: lies and truths do not differ in it (effect size g = 0.05, from -0.14 to 0.25, 13 studies)",
+   "belief": {
+    "says": "A changing story means lying.",
+    "truth": "Liars were as consistent as truth tellers."
+   },
+   "usualCauses": [
+    "normal forgetting",
+    "a different question",
+    "a rehearsed answer",
+    "new information"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Vredeveldt A, Van Rosmalen EAJ, Wiechert S, Verschuere B",
+     "year": 2026,
+     "title": "What does consistency reveal about credibility? Four meta-analyses (preprint, not peer reviewed)",
+     "url": "https://osf.io/download/69d64a70fb6c4d4e56b285cc",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Between-statement results, 58 effect sizes",
+       "quote": "the analysis revealed a non-significant effect, g = 0.05, 95% CI [-0.14; 0.25]"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "hedges",
+   "title": "Hedges and unsure words",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Words such as maybe, I think, probably, roughly. A count of how cautiously something is said.",
+   "showsNot": "It does not show doubt about the truth or a lie. Liars did not use more of these words.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person: a very small difference between lies and truths over many people, which says nothing about one person (effect size g = -0.13, from -0.2 to -0.06)",
+   "belief": {
+    "says": "Liars hedge.",
+    "truth": "Counted words show slightly fewer tentative words in lies, and no difference in certainty words."
+   },
+   "usualCauses": [
+    "careful or scientific style",
+    "politeness",
+    "honest uncertainty",
+    "legal caution",
+    "language and culture"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Hauch V, Blandón-Gitlin I, Masip J, Sporer SL",
+     "year": 2015,
+     "title": "Are computers effective lie detectors? A meta-analysis of linguistic cues to deception",
+     "url": "https://jlupub.ub.uni-giessen.de/bitstreams/bb35ff10-146c-4d06-bb68-4f39aced0faa/download",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "However, liars were not more uncertain than truth-tellers."
+      },
+      {
+       "where": "Research Question 2, sign: positive means more in true accounts",
+       "quote": "deceptive accounts contained slightly fewer tentative words (such as may, seem, perhaps) than truthful accounts (0.13 [0.06, 0.20]"
+      }
+     ]
+    },
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 4, cue 030, d = −0.16 [−0.37, 0.05], k = 3",
+       "quote": "Tentative constructions 138 3 3 −0.16 −0.37, 0.05"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "self-reference",
+   "title": "How often people say I",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "The share of I, me, my against we, you, they. A description of style.",
+   "showsNot": "It does not show honesty or distance from a claim. The direction changes with task and culture. Not tested in Czech.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person: lies and truths do not differ in it (effect size d = -0.03, from -0.15 to 0.09, 12 studies)",
+   "belief": {
+    "says": "Liars avoid saying I.",
+    "truth": "Human-coded studies show no difference. Word counts show a very small one for all first-person words, none for I alone."
+   },
+   "usualCauses": [
+    "Czech and Slovak often drop the pronoun",
+    "the question asks about a group",
+    "role or office (we)",
+    "culture"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 4, cue 022",
+       "quote": "Self-references 595 12 9 −0.03 −0.15, 0.09"
+      }
+     ]
+    },
+    {
+     "authors": "Hauch V, Blandón-Gitlin I, Masip J, Sporer SL",
+     "year": 2015,
+     "title": "Are computers effective lie detectors? A meta-analysis of linguistic cues to deception",
+     "url": "https://jlupub.ub.uni-giessen.de/bitstreams/bb35ff10-146c-4d06-bb68-4f39aced0faa/download",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Research Question 4, one extreme outlier excluded",
+       "quote": "liars used fewer total first-person pronouns than truth-tellers (0.14 [0.06, 0.22]"
+      }
+     ]
+    },
+    {
+     "authors": "Taylor PJ, Larner S, Conchie SM, Menacere T",
+     "year": 2017,
+     "title": "Culture moderates changes in linguistic self-presentation and detail provision when deceiving others",
+     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5493910",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Results, pronoun use",
+       "quote": "first-person pronouns were used the most by North African participants when lying and the least by White British participants when lying"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "corrections",
+   "title": "Self-corrections",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "The speaker stops and fixes what they said. On average, true accounts hold slightly more of this.",
+   "showsNot": "It does not show that this sentence is true. Missing corrections do not show a lie.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: a small difference between lies and truths over many people, which says nothing about one person (effect size d = -0.29, from -0.56 to -0.02, 5 studies)",
+   "belief": {
+    "says": "Correcting yourself looks suspicious.",
+    "truth": "In the group data it goes the other way, by a small amount."
+   },
+   "usualCauses": [
+    "careful speaker",
+    "fast speech",
+    "prepared text has none",
+    "edited video or cleaned transcript"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 7, cue 072",
+       "quote": "Spontaneous corrections 183 5 5 −0.29* −0.56, −0.02"
+      }
+     ]
+    },
+    {
+     "authors": "Amado BG, Arce R, Fariña F, Vilariño M",
+     "year": 2016,
+     "title": "Criteria-Based Content Analysis reality criteria in adults: a meta-analytic review",
+     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6225082",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 2, criterion 14, d = 0.16 [0.06, 0.26], k = 29",
+       "quote": "14. Spontaneous corrections 29 1,842 0.16"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "length",
+   "title": "How much the speaker says",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Number of words in the answer.",
+   "showsNot": "Answer length is close to useless alone. Word counts show a small gap in some tasks, ratings of answer length show none.",
+   "strength": "weak",
+   "evidence": "The evidence is weak: lies and truths do not differ in it (effect size d = -0.03, from -0.09 to 0.03, 49 studies)",
+   "belief": {
+    "says": "Short answers hide something.",
+    "truth": "Across 49 estimates the length of answers hardly differed."
+   },
+   "usualCauses": [
+    "interview format",
+    "interruption",
+    "edit",
+    "topic"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 3, cue 001",
+       "quote": "we found just a tiny and nonsignificant effect in the predicted direction (d = −0.03)"
+      }
+     ]
+    },
+    {
+     "authors": "Hauch V, Blandón-Gitlin I, Masip J, Sporer SL",
+     "year": 2015,
+     "title": "Are computers effective lie detectors? A meta-analysis of linguistic cues to deception",
+     "url": "https://jlupub.ub.uni-giessen.de/bitstreams/bb35ff10-146c-4d06-bb68-4f39aced0faa/download",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Research Question 1, g = 0.24 [0.19, 0.29], positive means more in true accounts",
+       "quote": "liars used fewer words than truth-tellers (word quantity, 0.24 [0.19, 0.29])"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "scan",
+   "title": "SCAN statement analysis",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "A commercial checklist for written statements, used by some police. It is listed so the user knows it does not work.",
+   "showsNot": "It does not separate true from invented statements in the tests found.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person: a very small difference between lies and truths over many people, which says nothing about one person (effect size d = -0.12, 1 studies)",
+   "belief": {
+    "says": "Experts can read lies in the wording with SCAN.",
+    "truth": "Tests found chance level."
+   },
+   "usualCauses": [
+    "writing style",
+    "education"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Bogaard G, Meijer EH, Vrij A, Merckelbach H",
+     "year": 2016,
+     "title": "Scientific Content Analysis (SCAN) cannot distinguish between truthful and fabricated accounts of a negative event",
+     "url": "https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2016.00243/full",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract and discriminant analysis: 49.60% of liars, 53% of truth tellers correct",
+       "quote": "SCAN was not able to correctly classify true and fabricated statements."
+      }
+     ]
+    },
+    {
+     "authors": "Areh I et al.",
+     "year": 2026,
+     "title": "Inefficacy of the SCAN technique in discriminating between genuine and false statements",
+     "url": "https://link.springer.com/article/10.1007/s11896-026-09834-1",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Results, sum score d = −0.09",
+       "quote": "Analysis revealed no differences in SCAN sum scores between true"
+      }
+     ]
+    },
+    {
+     "authors": "Oberlader VA, Quinten L, Banse R, Volbert R, Schmidt AF, Schönbrodt FD",
+     "year": 2021,
+     "title": "Validity of content-based techniques for credibility assessment, taking research bias into account",
+     "url": "https://doi.org/10.1002/acp.3776",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "failed to discriminate between truth and lies"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "word-count-lie-profile",
+   "title": "Lie score from words",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Programs can count word types. In the first well known study such a score got about 61% right.",
+   "showsNot": "It is not a lie test. It failed on two of its own five data sets, and cues change with topic and language.",
+   "strength": "weak",
+   "evidence": "The evidence is weak",
+   "belief": {
+    "says": "Software can spot lies from word choice.",
+    "truth": "Effects are very small on average and depend on the task."
+   },
+   "usualCauses": [
+    "topic",
+    "written or spoken",
+    "language",
+    "culture"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Newman ML, Pennebaker JW, Berry DS, Richards JM",
+     "year": 2003,
+     "title": "Lying words: predicting deception from linguistic styles",
+     "url": "https://web.stanford.edu/class/linguist197a/Lying%20words%20predicting%20deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "General equation, 5 studies, N = 568 texts",
+       "quote": "explained 8% of the variance and correctly classified 59% of liars and 62% of truth-tellers"
+      }
+     ]
+    },
+    {
+     "authors": "Hauch V, Blandón-Gitlin I, Masip J, Sporer SL",
+     "year": 2015,
+     "title": "Are computers effective lie detectors? A meta-analysis of linguistic cues to deception",
+     "url": "https://jlupub.ub.uni-giessen.de/bitstreams/bb35ff10-146c-4d06-bb68-4f39aced0faa/download",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Interpretation, 44 studies, mean absolute g = 0.26",
+       "quote": "without a priori theoretical pre-dictions, computer analyses of linguistic cues to deception are a futile exercise"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "model-verdict",
+   "title": "A language model's truth verdict",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "A model can label text as true or false, and does well on the kind of data it was trained on.",
+   "showsNot": "On a new kind of situation it can fall to chance. The product does not ask a model who lies.",
+   "strength": "weak",
+   "evidence": "The evidence is weak",
+   "belief": {
+    "says": "AI detects lies better than people.",
+    "truth": "Pooled accuracy was 74.4% on known kinds of data, mostly without verified truth. In one study it fell to 49 to 56% on a new kind of data."
+   },
+   "usualCauses": [
+    "topic and data set artefacts",
+    "writing style",
+    "translation"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Loconte R, Festor J, Fatjanova Z, Bolkvadze M, Kleinberg B",
+     "year": 2026,
+     "title": "A persistent accuracy ceiling in automated verbal deception detection (preprint)",
+     "url": "https://arxiv.org/pdf/2610.12118",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract, 97 datasets",
+       "quote": "Only 12.46% of reports used data with verifiable ground-truth"
+      }
+     ]
+    },
+    {
+     "authors": "Loconte R, Russo R, Capuozzo P, Pietrini P, Sartori G",
+     "year": 2023,
+     "title": "Verbal lie detection using large language models",
+     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10739834",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Table 5, scenario 2, accuracy 49.40 to 55.67%",
+       "quote": "test accuracy for the three experiments in this scenario significantly dropped to the chance level"
+      }
+     ]
+    },
+    {
+     "authors": "Velutharambath A, Sassenberg K, Klinger R",
+     "year": 2026,
+     "title": "What if deception cannot be detected? A cross-linguistic study on the limits of deception detection from text",
+     "url": "https://arxiv.org/pdf/2505.13147",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract, German and English",
+       "quote": "they consistently perform near chance on DEFABEL"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "many-comparisons",
+   "title": "Unusual moments by chance",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "How rare a value is among this person's other values.",
+   "showsNot": "With many windows and many measures, some \"unusual\" moments appear with nothing behind them.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "A clear spike on the chart must mean something.",
+    "truth": "With 20 usual values and 200 windows, random noise alone gives about 2 flags per measure at |M| above 3.5."
+   },
+   "usualCauses": [
+    "chance",
+    "small baseline",
+    "overlapping windows",
+    "measurement glitches"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "NIST/SEMATECH",
+     "year": 2012,
+     "title": "e-Handbook of Statistical Methods, detection of outliers",
+     "url": "https://www.itl.nist.gov/div898/handbook/eda/section3/eda35h.htm",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Section 1.3.5.17",
+       "quote": "These authors recommend that modified Z-scores with an absolute value of greater than 3.5 be labeled as potential outliers"
+      }
+     ]
+    },
+    {
+     "authors": "Luke",
+     "year": 2019,
+     "title": "Lessons from Pinocchio: cues to deception may be highly exaggerated",
+     "url": "https://osf.io/preprints/osf/xt8fq_v1",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Preprint, conclusions",
+       "quote": "may have produced a literature like the one we have, even if all the true effects we have studied are zero"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "judges",
+   "title": "How well people spot lies",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "People who only watch and listen are right slightly more often than a coin.",
+   "showsNot": "Your own impression of this video is not a test of honesty.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "I can tell when someone lies.",
+    "truth": "Average 54% correct where 50% is chance. Judges differ very little in skill."
+   },
+   "usualCauses": [
+    "the speaker looks credible by nature",
+    "the judge tends to believe or to doubt"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Bond, DePaulo",
+     "year": 2006,
+     "title": "Accuracy of deception judgments",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/16859438",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "people achieve an average of 54% correct lie-truth judgments, correctly classifying 47% of lies as deceptive and 61% of truths"
+      }
+     ]
+    },
+    {
+     "authors": "Bond, DePaulo",
+     "year": 2008,
+     "title": "Individual differences in judging deception: accuracy and bias",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/18605814",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "the outcome of a deception judgment depends more on the liar's credibility than any other individual difference"
+      }
+     ]
+    },
+    {
+     "authors": "Hartwig, Bond",
+     "year": 2011,
+     "title": "Why do lie-catchers fail? A lens model meta-analysis",
+     "url": "https://doi.org/10.1037/a0023589",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "limitations in lie detection accuracy are mainly attributable to weaknesses in behavioral cues to deception"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "experts",
+   "title": "Experts and professionals",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Police and other professionals scored about the same as students.",
+   "showsNot": "A job title does not make a judgement of this video reliable.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "Trained investigators can read liars.",
+    "truth": "55.51% for professionals against 54.22% for students."
+   },
+   "usualCauses": [
+    "experience raises the tendency to say \"lie\""
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Aamodt, Custer",
+     "year": 2006,
+     "title": "Who can best catch a liar?",
+     "url": "https://maamodt.asp.radford.edu/Research%20-%20Forensic/Forensic%20Examiner%20(2006)%20-%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Results, 55.51% against 54.22%",
+       "quote": "were no more accurate at detecting deception than were students and other citizens"
+      }
+     ]
+    },
+    {
+     "authors": "Meissner, Kassin",
+     "year": 2002,
+     "title": "\"He's guilty!\": investigator bias in judgments of truth and deception",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/12412493",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "training and prior experience appeared to increase the likelihood of responding \"deceit\" as opposed to \"truth.\""
+      }
+     ]
+    },
+    {
+     "authors": "Bond, DePaulo",
+     "year": 2006,
+     "title": "Accuracy of deception judgments",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/16859438",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "people achieve an average of 54% correct lie-truth judgments, correctly classifying 47% of lies as deceptive and 61% of truths"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "confirmation-bias",
+   "title": "Once somebody is suspected",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "A belief in guilt changes the questions asked and how listeners judge the answers.",
+   "showsNot": "A flag in the product can itself create the impression of guilt.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "Suspicion only makes me look more carefully.",
+    "truth": "Presumption of guilt changed interviewer behaviour, and listeners then rated those suspects as guilty more often."
+   },
+   "usualCauses": [
+    "label, title or comment seen first"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Kassin, Goldstein, Savitsky",
+     "year": 2003,
+     "title": "Behavioral confirmation in the interrogation room",
+     "url": "https://www.ojp.gov/ncjrs/virtual-library/abstracts/behavioral-confirmation-interrogation-room-dangers-presuming-guilt",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "participants tended to rate as guilty those suspects presumed to be guilty by the interrogator"
+      }
+     ]
+    },
+    {
+     "authors": "Meissner, Kassin",
+     "year": 2002,
+     "title": "\"He's guilty!\": investigator bias in judgments of truth and deception",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/12412493",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "training and prior experience appeared to increase the likelihood of responding \"deceit\" as opposed to \"truth.\""
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "gut-feeling",
+   "title": "\"Trust your gut\"",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Quick or unconscious reactions were proposed to detect lies better.",
+   "showsNot": "A reanalysis found no evidence for accurate unconscious lie detection.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "Your gut knows before you do.",
+    "truth": "The statistical difference did not allow accurate sorting of single cases."
+   },
+   "usualCauses": [
+    "stereotypes",
+    "liking",
+    "looks"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Franz, von Luxburg",
+     "year": 2015,
+     "title": "No evidence for unconscious lie detection",
+     "url": "https://tml-tuebingen.de/team/luxburg/publications/FranzLuxburg2015.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Accepted version, argument and conclusion",
+       "quote": "do not provide any evidence for accurate unconscious lie detection"
+      }
+     ]
+    },
+    {
+     "authors": "Hartwig, Bond",
+     "year": 2011,
+     "title": "Why do lie-catchers fail? A lens model meta-analysis",
+     "url": "https://doi.org/10.1037/a0023589",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "limitations in lie detection accuracy are mainly attributable to weaknesses in behavioral cues to deception"
+      }
+     ]
+    },
+    {
+     "authors": "Bond, DePaulo",
+     "year": 2008,
+     "title": "Individual differences in judging deception: accuracy and bias",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/18605814",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "the outcome of a deception judgment depends more on the liar's credibility than any other individual difference"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "mehrabian",
+   "title": "The 7-38-55 rule",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "In Mehrabian's studies of liking with mixed signals, tone and face weighed more than the words.",
+   "showsNot": "It says nothing about how much of any message is non-verbal, and nothing about lies.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "93% of communication is non-verbal.",
+    "truth": "Mehrabian himself limits it to talk about feelings and attitudes."
+   },
+   "usualCauses": [],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Mehrabian",
+     "year": 2016,
+     "title": "\"Silent Messages\": description and ordering information",
+     "url": "http://www.kaaj.com/psych/smorder.html",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "His own note under the equation",
+       "quote": "Unless a communicator is talking about their feelings or attitudes, these equations are not applicable"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "eye-direction",
+   "title": "Which way the eyes go",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Where the person looks while speaking.",
+   "showsNot": "Looking up right or left does not mark a lie.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "Up and right means inventing a lie (from NLP).",
+    "truth": "Three studies found no such pattern and no gain from teaching it."
+   },
+   "usualCauses": [
+    "thinking",
+    "reading a prompter or screen",
+    "looking at a person off camera",
+    "habit"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Wiseman, Watt, ten Brinke, Porter, Couper, Rankin",
+     "year": 2012,
+     "title": "The eyes don't have it: lie detection and neuro-linguistic programming",
+     "url": "https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0040259",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract, experiments 1 to 3",
+       "quote": "the results of the three studies fail to support the claims of NLP"
+      }
+     ]
+    },
+    {
+     "authors": "Vrij, Hartwig, Granhag",
+     "year": 2019,
+     "title": "Reading lies: nonverbal communication and deception",
+     "url": "https://gwern.net/doc/psychology/2019-vrij.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Section Neurolinguistic Programming",
+       "quote": "the founders of NLP (Bandler & Grinder 1979) never suggested this"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "crossed-arms",
+   "title": "Crossed arms",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "That the arms are folded.",
+   "showsNot": "No study found that tests folded arms against lying. It does not show defence or a lie.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "Crossed arms mean closed, defensive or lying.",
+    "truth": "Direct test for lying: not found. Related posture cues show no link."
+   },
+   "usualCauses": [
+    "cold",
+    "comfort",
+    "no armrest",
+    "habit"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+     "year": 2003,
+     "title": "Cues to deception",
+     "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract and result tables 3 to 8",
+       "quote": "many behaviors showed no discernible links, or only weak links, to deceit"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "polygraph",
+   "title": "Polygraph (lie detector machine)",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "A test with body sensors and set questions that beats chance in specific-incident lab tests.",
+   "showsNot": "It does not read lies. It is no proof of what a camera can do, and screening use is poorly supported.",
+   "strength": "mixed",
+   "evidence": "Studies disagree",
+   "belief": {
+    "says": "The lie detector knows.",
+    "truth": "In lab studies the middle score on an accuracy index was 0.86, where 0.5 is chance and 1 is perfect. The panel says this likely overstates real accuracy. Tricks to beat the test are a threat."
+   },
+   "usualCauses": [
+    "fear of being disbelieved",
+    "stigma",
+    "countermeasures"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "National Research Council",
+     "year": 2003,
+     "title": "The polygraph and lie detection",
+     "url": "https://www.nationalacademies.org/read/10420/chapter/10",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Chapter 8 conclusions",
+       "quote": "can discriminate lying from truth telling at rates well above chance, though well below perfection"
+      }
+     ]
+    },
+    {
+     "authors": "National Research Council",
+     "year": 2003,
+     "title": "The polygraph and lie detection, chapter 5",
+     "url": "https://www.nationalacademies.org/read/10420/chapter/7",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Chapter 5, figure 5-2",
+       "quote": "The median accuracy index in these data sets is 0.86."
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "power-pose",
+   "title": "Power pose",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Holding an expansive posture can change how people say they feel.",
+   "showsNot": "No effect on hormones or physiology; behaviour effects may come from publication bias. It is not a lie cue.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "Standing big changes your hormones and shows confidence.",
+    "truth": "Self-report effects, no physiological effects, possible demand effects."
+   },
+   "usualCauses": [
+    "instruction to pose",
+    "expectation"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Körner, Röseler, Schütz, Bushman",
+     "year": 2022,
+     "title": "Dominance and prestige: meta-analysis of body position effects",
+     "url": "https://psycnet.apa.org/record/2022-61115-003",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract, 88 studies, 9,779 people",
+       "quote": "effects for self-report and behavioral dependent variables but not for physiological dependent variables"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "lie-to-me",
+   "title": "Lie-reading television",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "In one study, people who watched one episode of Lie to Me doubted honest people more.",
+   "showsNot": "It did not make them better at telling lies from truths.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "Watching experts on TV teaches the skill.",
+    "truth": "In that study with 108 people, viewers were no better at telling lies from truths."
+   },
+   "usualCauses": [],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Levine, Serota, Shulman",
+     "year": 2010,
+     "title": "The impact of Lie to Me on viewers' actual ability to detect deception",
+     "url": "https://journals.sagepub.com/doi/10.1177/0093650210362686",
+     "read": "abstract",
+     "quotes": [
+      {
+       "where": "Abstract",
+       "quote": "Participants (N = 108) watched an episode of Lie to Me, a different drama, or no program"
+      },
+      {
+       "where": "Abstract",
+       "quote": "viewers were no better at distinguishing truths from lies but were more likely than control participants"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "emotion-from-face-by-machine",
+   "title": "Emotion software for faces",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Software can label posed faces with an emotion word fairly often.",
+   "showsNot": "It does not know what the person feels. Real-life faces are much harder.",
+   "strength": "weak",
+   "evidence": "The evidence is weak",
+   "belief": {
+    "says": "AI can see your real emotion.",
+    "truth": "Eight products: 48% to 62% on six basic emotions, humans 72%. The same face movement means different things."
+   },
+   "usualCauses": [
+    "speech movements",
+    "light, angle, glasses, beard",
+    "culture and context"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Dupré, Krumhuber, Küster, McKeown",
+     "year": 2020,
+     "title": "A performance comparison of eight commercial classifiers for facial affect recognition",
+     "url": "https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0231968",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract, results, 937 videos",
+       "quote": "there was considerable variance in recognition accuracy ranging from 48% to 62%"
+      }
+     ]
+    },
+    {
+     "authors": "Barrett, Adolphs, Marsella, Martinez, Pollak",
+     "year": 2019,
+     "title": "Emotional expressions reconsidered",
+     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6640856",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Introduction and summary of evidence",
+       "quote": "a given configuration of facial movements, such as a scowl, often communicates something other than an emotional state"
+      }
+     ]
+    },
+    {
+     "authors": "European Union",
+     "year": 2024,
+     "title": "Regulation (EU) 2024/1689 (AI Act)",
+     "url": "https://eur-lex.europa.eu/eli/reg/2024/1689/oj",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Recitals 18 and 44; Articles 2, 3(39), 5(1)(f), 50(3)",
+       "quote": "AI systems to infer emotions of a natural person in the areas of workplace and education institutions"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  },
+  {
+   "id": "video-lie-detectors",
+   "title": "Machine lie detectors for video",
+   "state": "card",
+   "because": "no part of this program reads it",
+   "shows": "Programs can score well on the small dataset they were built on.",
+   "showsNot": "On other data they fall to about chance. There is no validated general video lie detector.",
+   "strength": "none",
+   "evidence": "Research found nothing that it says about a person",
+   "belief": {
+    "says": "AI catches liars better than people.",
+    "truth": "Published 51% to 100% on mostly mock data; cross-dataset average 53.66% in one benchmark."
+   },
+   "usualCauses": [
+    "dataset shortcuts",
+    "actors",
+    "lighting, person identity"
+   ],
+   "rules": [],
+   "standOut": 0,
+   "sources": [
+    {
+     "authors": "Guo et al.",
+     "year": 2024,
+     "title": "Benchmarking cross-domain audio-visual deception detection",
+     "url": "https://arxiv.org/html/2405.06995",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Tables II to VI",
+       "quote": "Domain-by-Domain achieves the best overall average accuracy (average across all the results) of 53.66%"
+      }
+     ]
+    },
+    {
+     "authors": "Constancio et al.",
+     "year": 2023,
+     "title": "Deception detection with machine learning: a systematic review",
+     "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9910662",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Abstract and findings",
+       "quote": "The studies report a detection performance ranging from 51% to 100%"
+      }
+     ]
+    },
+    {
+     "authors": "Sánchez-Monedero, Dencik",
+     "year": 2020,
+     "title": "The politics of deceptive borders: iBorderCtrl",
+     "url": "https://arxiv.org/pdf/1911.09156",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Sections 5 and 6",
+       "quote": "32 participants (actors) were assigned a “truthful” or “deceptive” role"
+      }
+     ]
+    }
+   ],
+   "rows": [],
+   "judge": {
+    "description": null,
+    "proofs": [],
+    "against": [],
+    "confidence": null,
+    "settles": null
+   }
+  }
+ ],
+ "judge": {
+  "description": "One answer stands apart from the other seven. The others are as usual for this speaker.",
+  "proofs": [
+   {
+    "id": "speaker:B/85.0",
+    "why": "the middle of the pitch is 150 Hz, and 121 Hz in the other answers"
+   }
+  ],
+  "against": [
+   {
+    "id": null,
+    "why": "A question about a time is harder than one about a place."
+   }
+  ],
+  "confidence": 0.7,
+  "settles": null
+ },
+ "run": null
+}
