@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import { CONFIG_VERSION } from "@genesiscz/utils/ai/config/schema";
 import { setLimit } from "@genesiscz/utils/ai/media/person";
-import { listOrders, placeOrder, saveOrder } from "@genesiscz/utils/ai/media/store";
+import { listOrders, ordersDir, placeOrder, saveOrder } from "@genesiscz/utils/ai/media/store";
 import { env } from "@genesiscz/utils/env";
 import type { WatcherOptions } from "@genesiscz/utils/fs/watcher";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -17,7 +17,7 @@ import { wordsKey } from "../studio/spoken";
 import { newVideo, readVideo } from "../studio/store";
 import { sentence, toneFile, yesTo } from "../studio/test-video";
 import { FolderWatch } from "./folder-watch";
-import type { ClipsMethod } from "./protocol";
+import type { Changed, ClipsMethod } from "./protocol";
 import { type ClipsService, startClipsService } from "./service";
 import { asWindow, quietClock, quietMac } from "./test-service";
 
@@ -293,6 +293,19 @@ describe("money and the scripts of the Studio", () => {
         expect(isWatched).toBe(false);
     });
 
+    test("an orders folder that cannot be made is not watched, and the start goes on", async () => {
+        rmSync(ordersDir(), { recursive: true, force: true });
+        mkdirSync(join(ordersDir(), ".."), { recursive: true });
+        writeFileSync(ordersDir(), "a file stands where the folder belongs");
+        const watch = new FolderWatch(
+            () => {},
+            async () => ({ unsubscribe: async () => {} })
+        );
+
+        await watch.start();
+        await watch.stop();
+    });
+
     test("a system that never lets go of the folder does not hold the end of the service", async () => {
         const watch = new FolderWatch(
             () => {},
@@ -303,6 +316,33 @@ describe("money and the scripts of the Studio", () => {
         expect(await Promise.race([watch.stop().then(() => "ended"), Bun.sleep(2_000).then(() => "held")])).toBe(
             "ended"
         );
+    });
+
+    test("a part that a command orders is told too, because the orders do not lie in the clips folder", async () => {
+        const heard: Changed[] = [];
+        const sources = new Map<string, Parameters<NonNullable<WatcherOptions["subscribe"]>>[1]>();
+        const watch = new FolderWatch(
+            (changes) => heard.push(...changes),
+            async (dir, callback) => {
+                sources.set(dir, callback);
+                return { unsubscribe: async () => {} };
+            }
+        );
+        await watch.start();
+        const dir = realpathSync(ordersDir());
+        const files = ["mo_6a54da24cec3.json", "mo_33c27b2e40b1.json", ".mo_6a54da24cec3.json.tmp", "notes.json"];
+        sources.get(dir)?.(
+            null,
+            files.map((name) => ({ type: "create", path: join(dir, name) }))
+        );
+        const end = Date.now() + 5_000;
+
+        while (heard.length === 0 && Date.now() < end) {
+            await Bun.sleep(25);
+        }
+
+        expect(heard).toEqual([{ what: "studio", id: null }]);
+        await watch.stop();
     });
 
     test("only a person may call a recording his own voice", async () => {

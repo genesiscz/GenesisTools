@@ -1,14 +1,6 @@
-import { existsSync } from "node:fs";
 import { logger } from "@genesiscz/utils/logger";
-import {
-    defaultRuleContext,
-    kickDrainer,
-    loadRmConfig,
-    moveToTrash,
-    resolveTarget,
-    rmCallerFromRuntime,
-} from "@genesiscz/utils/rm";
 import { clipDir } from "../paths";
+import { toTrash } from "../trash";
 import { clipIdOf } from "./build";
 import { partFiles, posterPath } from "./part-files";
 import { compilationDir, compilationRows, readCompilation } from "./store";
@@ -21,22 +13,6 @@ const DAY_MS = 86_400_000;
 export const PARTS_STAY_DAYS = 14;
 /** A part that no clip of the video plays any more stays for an Undo of the same day. */
 const UNUSED_STAY_DAYS = 1;
-
-function toTrash(paths: readonly string[], rule: string): void {
-    const there = paths.filter((path) => existsSync(path));
-
-    if (there.length === 0) {
-        return;
-    }
-
-    const config = loadRmConfig();
-    const caller = rmCallerFromRuntime();
-    const { cwd } = defaultRuleContext(config, caller, process.cwd());
-    const targets = there.map((path) => ({ target: resolveTarget(path, cwd), rule }));
-    const batch = moveToTrash(targets, { config, caller, graceMinutes: config.grace.otherMinutes });
-    kickDrainer(config);
-    logger.debug({ rule, batch: batch?.id, count: there.length }, "[clips] files of a video moved to the trash");
-}
 
 /** Deletes a video with its parts, its movies and the clip that it was. The clips in it stay as they are. */
 export function forgetCompilation(id: string): void {

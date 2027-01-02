@@ -22,7 +22,7 @@ struct StreamWithFrames: View {
                 // The taken one lies over the others, so that its grips can be reached.
                 ForEach(model.streamParts.filter { $0 != model.chosenPart } + [model.chosenPart].compactMap { $0 }, id: \.self) { part in if let box = model.box(part) { frame(part, box, size) } }
                 ClockReader({ marks }) { marks in
-                    ForEach(marks) { item in if let box = held?.item == item.id ? held?.box : model.streamBox(of: item) { mark(item, box, size) } }
+                    ForEach(marks) { item in if let box = held?.item == item.id ? held?.box : model.streamBox(of: item) { mark(item, model.drawn(box), size) } }
                 }
                 HandleGuideLines(guides, size: size).allowsHitTesting(false)
             }

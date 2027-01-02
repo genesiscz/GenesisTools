@@ -1,6 +1,7 @@
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { type Built, ClipEffect } from "../clip-effect";
 import { UPRIGHT_ONLY } from "../clip-format";
+import { clockAt } from "../clock-text";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import { bandsOf, type LayoutSpan, type StackWishes } from "../layout";
 import type { ClipLook } from "../look";
@@ -145,7 +146,7 @@ export class FaceOverGame extends ClipEffect<typeof PARAMS> {
         });
         // Shots of the same face follow each other without a gap: that is one stretch for a person who reads it.
         const timesOf = (list: readonly LaidOut[]) =>
-            listed(stretchesOf(list).map(({ fromSec, toSec }) => `${fromSec.toFixed(1)} to ${toSec.toFixed(1)} s`));
+            listed(stretchesOf(list).map(({ fromSec, toSec }) => `${clockAt(fromSec)} to ${clockAt(toSec)}`));
         const pauses = spans.filter((span) => span.kind === "parts" && span.paused);
         const when = timesOf(spans.filter((span) => !pauses.includes(span)));
         const paused =

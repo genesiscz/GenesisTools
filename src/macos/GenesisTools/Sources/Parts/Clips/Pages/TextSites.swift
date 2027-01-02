@@ -292,7 +292,7 @@ private struct SentLine: View {
                 }
                 FlowRow(gap: 8) {
                     if let address = (record.url ?? record.look).flatMap(URL.init), record.can(.open) || record.url != nil {
-                        Button(ClipsPostAct.open.title) { NSWorkspace.shared.open(address) }.buttonStyle(.clipsKey())
+                        Button(ClipsPostAct.open.title) { ClipsPage.open(address) }.buttonStyle(.clipsKey())
                     }
                     if record.can(.signin) { Button(ClipsPostAct.signin.title) { post.connect(site.platform) }.buttonStyle(.clipsKey(.main)) }
                     if record.can(.done) { Button(ClipsPostAct.done.title) { post.finish(site.platform, url: nil) }.buttonStyle(.clipsKey()) }

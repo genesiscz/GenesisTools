@@ -92,7 +92,7 @@ struct LookFontKey: View {
         let font = LookFonts.shared[chosen]
         Button { isOpen.toggle() } label: {
             HStack(spacing: 6) {
-                LookFittedName(text: font?.title ?? chosen, font: { LookFonts.shared.font(chosen, size: $0) }, sizes: [14, 12.5, 11, 9.5, 8]).frame(height: 28).clipped()
+                LookFittedName(text: font?.title ?? chosen, font: { LookFonts.shared.font(chosen, size: $0) }, sizes: [14, 12.5, 11, 9.5], lines: 2).frame(height: 28).clipped()
                 Spacer(minLength: 0)
                 LookChevron()
             }
@@ -103,7 +103,7 @@ struct LookFontKey: View {
         .lookFontList(isOpen: $isOpen, door: door, chosen: chosen, isOptional: isOptional, pick: pick)
         .accessibilityLabel(title)
         .accessibilityValue(font?.title ?? chosen)
-        .instantTooltip(title)
+        .instantTooltip("\(title): \(font?.title ?? chosen)")
     }
 }
 

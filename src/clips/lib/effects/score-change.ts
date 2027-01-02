@@ -1,4 +1,5 @@
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { defineFact, helped, type Moment, type Scene, signal } from "../conditions";
 import type { Box, FactOf, FactsFile } from "../facts";
 import { factsOf } from "../facts";
@@ -164,7 +165,7 @@ const counted = defineFact<Change>({
                     peakSec: at,
                     score: 0.5 + Math.min(0.5, (more / Math.max(1, from.value, to.value)) * 0.5),
                     sure: Math.min(1, 0.6 + 0.05 * Math.min(from.readings, to.readings)),
-                    say: `the counter on the screen goes from ${from.shown} to ${to.shown} between ${from.toSec.toFixed(1)} and ${to.atSec.toFixed(1)} s`,
+                    say: `the counter on the screen goes from ${from.shown} to ${to.shown} between ${clockAt(from.toSec)} and ${clockAt(to.atSec)}`,
                     data: change,
                 };
             });
@@ -210,7 +211,7 @@ export class ScoreChange extends ClipEffect<typeof TEXT> {
             ? written
             : {
                   ops: [written.op],
-                  does: `Show "${text}" large at ${during.fromSec.toFixed(1)} s${label ? ` for "${label}"` : ""}`,
+                  does: `Show "${text}" large at ${clockAt(during.fromSec)}${label ? ` for "${label}"` : ""}`,
                   note: "Compare it with the picture: the number was read by the text reader.",
                   ...during,
                   values: { ...written.values, text, when: during },

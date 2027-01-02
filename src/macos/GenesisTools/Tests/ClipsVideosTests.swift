@@ -40,6 +40,30 @@ final class ClipsVideosTests: ClipsWindowCase {
         return (model, backend)
     }
 
+    /// A video that was drawn and then changed is in work again, also when only its row says so yet.
+    func testAPlanThatItsRowHasOvertakenDoesNotDecideWhatIsInWork() async throws {
+        let backend = try VideosFake(file: Self.file)
+        let model = CompilationModel(backend: backend, player: ClipsPlayer(defaults: defaults, silent: true))
+        var list = try XCTUnwrap(backend.answers["compilation.list"] as? [String: Any])
+        var rows = Array(try XCTUnwrap(list["compilations"] as? [[String: Any]]).prefix(2))
+        let finished: [String: Any] = ["kind": "finished", "changed": 0]
+        for index in rows.indices {
+            rows[index]["made"] = finished
+            rows[index]["state"] = "ready"
+        }
+        let first = try XCTUnwrap(rows[0]["id"] as? String), second = try XCTUnwrap(rows[1]["id"] as? String)
+        backend.video["made"] = finished
+        backend.others[first] = backend.video
+        await model.look(at: second)
+        rows[1]["made"] = ["kind": "changed", "changed": 1]
+        list["compilations"] = rows
+        backend.answers["compilation.list"] = list
+        backend.video["made"] = ["kind": "changed", "changed": 1]
+        model.chosenVideo = first
+        await model.readList()
+        XCTAssertEqual(model.inWork?.id, second)
+    }
+
     /// A dial that cannot be read says why; before, it turned for ever.
     func testADialThatCannotBeReadSaysSo() async throws {
         let (model, backend) = try await openVideo()

@@ -133,7 +133,7 @@ private struct PictureCell: View {
                     model.take(.init(from: picture.from, title: picture.title, author: picture.author, archive: picture.archive, page: picture.page, licence: picture.licence, licenceText: picture.licenceText), from: finder)
                 }
                 .buttonStyle(.clipsKey()).fixedSize().disabled(finder.isTaking).accessibilityLabel("Take \(picture.title)")
-                Button { if let page = URL(string: picture.page) { NSWorkspace.shared.open(page) } } label: { Image(systemName: "arrow.up.right") }
+                Button { ClipsPage.open(URL(string: picture.page)) } label: { Image(systemName: "arrow.up.right") }
                     .buttonStyle(.clipsKey(.quiet)).fixedSize().instantTooltip("Open its page").accessibilityLabel("Open the page of \(picture.title)")
             }
         }

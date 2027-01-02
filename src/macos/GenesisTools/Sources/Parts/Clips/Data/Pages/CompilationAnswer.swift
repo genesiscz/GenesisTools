@@ -11,6 +11,8 @@ struct ClipsCompilations: Decodable, Equatable {
         /// Of the finished video, with its cards.
         let durationSec: Double
         let state: ClipsCompilation.State
+        /// What stands on the disk of it. An older service says nothing.
+        var made: ClipsCompilation.Made?
         let poster: String?
         /// The clip that its last build made.
         let clipId: String?
@@ -297,13 +299,13 @@ extension ClipsAPI {
     enum CompilationBuild: ClipsMethod {
         static let name = "compilation.build"
         /// `confirmed` is a person's yes, so it is only ever true or left out.
-        struct Params: Encodable { let id: String; let quality: String; var confirmed: Bool?; var seen: CompilationSeen? }
+        struct Params: Encodable { let id: String; let quality: String; var confirmed: Bool?; var seen: CompilationSeen?; var front: String? }
         typealias Result = CompilationStarted
     }
 
     enum CompilationExport: ClipsMethod {
         static let name = "compilation.export"
-        struct Params: Encodable { let id: String; var confirmed: Bool?; var seen: CompilationSeen? }
+        struct Params: Encodable { let id: String; var confirmed: Bool?; var seen: CompilationSeen?; var front: String? }
         typealias Result = CompilationStarted
     }
 

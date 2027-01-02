@@ -115,6 +115,16 @@ describe("an error in the window", () => {
         });
     });
 
+    test("a person reads only the reason of a refused change of the editor", () => {
+        const told = (text: string) => plainRefusal(new Error(text));
+        expect(told("op 2 (zoom) refused, nothing was saved: the zoom would leave the picture")).toMatchObject({
+            message: "The zoom would leave the picture.",
+        });
+        expect(told("cut refused, nothing was saved: nothing is left of the clip")).toMatchObject({
+            message: "Nothing is left of the clip.",
+        });
+    });
+
     test("our own rule about a param is a sentence, and the words of zod are not", () => {
         const wrong = (message: string) => plainRefusal(new RpcError(-32602, message));
         expect(wrong("night.set: hours: The night ends at another time than it begins")).toMatchObject({

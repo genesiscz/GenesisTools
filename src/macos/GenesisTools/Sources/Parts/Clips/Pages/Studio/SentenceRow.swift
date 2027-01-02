@@ -22,6 +22,7 @@ struct SentenceRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .trailing, spacing: 2) {
                 Text(verbatim: row.picture).font(ClipsFont.read(12.5)).foregroundStyle(skin(.second)).truncationMode(.middle)
+                if row.lacksPhoto, model.canFindPictures { Button("Find one") { model.findPicture(row.id) }.buttonStyle(.clipsKey(.quiet)).instantTooltip("Searches the free archives") }
                 // The foot of the page says that it is free, so a row speaks only of money that it costs.
                 if row.price != .free { Text(verbatim: row.price.words).font(ClipsFont.name(13.5)).monospacedDigit().foregroundStyle(skin(.text)) }
             }
@@ -49,6 +50,7 @@ struct SentenceRow: View {
         .accessibilityAction { model.choose(row.id) }
         .accessibilityAction(named: "Change the words") { model.edit(row.id) }
         .accessibilityAction(named: "Show the source") { model.choose(row.id, source: true) }
+        .accessibilityAction(named: "Find a picture") { model.findPicture(row.id) }
         .accessibilityAction(named: "Take out") { model.takeOut(row.id) }
     }
 

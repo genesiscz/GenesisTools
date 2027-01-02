@@ -106,7 +106,10 @@ final class StudioModel {
     @ObservationIgnored private var unsaved: [(id: Int, edit: Edit)] = []
     @ObservationIgnored private var saves = 0
     @ObservationIgnored private var line: Task<Void, Never>?
-    private var steps: [Step] = []
+    /// What gives back a price that was not ordered, and how many of them are still on their way.
+    @ObservationIgnored var takingBack: Task<Void, Never>?
+    @ObservationIgnored var takeBacksLeft = 0
+    private(set) var steps: [Step] = []
     private var undone: [Step] = []
     @ObservationIgnored private var turn = 0
     /// Sentences that a hand changed and that nobody has said yes to: their new words by video and sentence. It outlives the
@@ -130,6 +133,8 @@ final class StudioModel {
     }
 
     func can(_ method: String) -> Bool { backend.methods.contains(method) }
+    /// The service answered and has no Studio. Before its first answer nobody knows that.
+    var isMissing: Bool { !backend.methods.isEmpty && !can(ClipsAPI.StudioList.name) }
     var studio: ClipsStudio? { video.value }
     var row: StudioRow? { rows.first { $0.id == chosen } }
     var language: String { studio?.video.series.language ?? "en" }
@@ -214,6 +219,8 @@ final class StudioModel {
 
     func close() {
         guard openId != nil else { return }
+        // Before anything of the video goes: its price sheet closes with it.
+        if case .make(let order) = sheet { takeBack(order, isClosing: true) }
         drawing?.cancel()
         drawing = nil
         left()

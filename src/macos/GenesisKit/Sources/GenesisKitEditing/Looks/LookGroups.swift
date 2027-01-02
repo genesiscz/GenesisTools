@@ -117,7 +117,8 @@ extension LookUse {
 
     private static func letters(hasSize: Bool) -> LookGroup {
         LookGroup(title: "Letters", lines: [
-            LookLine(title: "Font", about: "type.font", parts: [.value("type.font"), .value("type.italic"), .value("type.case")]),
+            LookLine(title: "Font", about: "type.font", parts: [.value("type.font"), .value("type.italic")]),
+            LookLine(title: "Capitals", about: "type.case", parts: [.value("type.case")]),
             hasSize ? LookLine(title: "Size", form: .elementSize, about: "size", parts: []) : LookLine(title: "Size", form: .slider, about: "type.size", parts: [.value("type.size")]),
             numbers("Numbers", "type", ["type.weight", "type.spacing", "type.line", "type.slant", "card.turn"] + (hasSize ? ["type.size"] : [])),
         ], own: .letters)

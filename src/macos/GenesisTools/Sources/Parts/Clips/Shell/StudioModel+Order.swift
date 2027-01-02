@@ -25,24 +25,49 @@ extension StudioModel {
         sheet = nil
     }
 
-    /// Every step that asking for a price made, also when the words were changed and asked for again.
-    private func takeBack(_ order: PictureOrder) {
+    /// A price was asked for and nothing was ordered: the app does not go before the service of before is back.
+    var owesTakeBack: Bool {
+        if case .make(let order) = sheet, !order.isOrdered, order.videoId != nil, order.makersBefore != nil || order.firstStep != nil { return true }
+        return takeBacksLeft > 0
+    }
+
+    func takeBackBeforeQuit() async {
+        if case .make = sheet { closeSheet() }
+        await takingBack?.value
+    }
+
+    /// Every step that asking for a price made, also when the words were changed and asked for again. A video that closes
+    /// takes no step any more, so what the price put into its shot goes back in one save with the service.
+    func takeBack(_ order: PictureOrder, isClosing: Bool = false) {
         guard !order.isOrdered, let id = order.videoId else { return }
+        var shot: (before: [StudioScene], after: [StudioScene])?
         if openId == id, let first = order.firstStep {
             order.firstStep = nil
-            // Undo does nothing while Claude writes, so the loop must not wait for it.
-            while writing?.kind != .write, stepCount > first, undoTitle == "Undo \(Self.orderStep)" { undo() }
+            if !isClosing {
+                // Undo does nothing while Claude writes, so the loop must not wait for it.
+                while writing?.kind != .write, stepCount > first, undoTitle == "Undo \(Self.orderStep)" { undo() }
+            } else if first < steps.count, steps[first...].allSatisfy({ $0.title == Self.orderStep }) {
+                shot = (steps[first].before, steps[steps.count - 1].after)
+            }
         }
-        guard let makers = order.makersBefore else { return }
+        let makers = order.makersBefore
+        guard makers != nil || shot != nil else { return }
         order.makersBefore = nil
-        Task {
+        let last = takingBack
+        takeBacksLeft += 1
+        takingBack = Task {
+            defer { takeBacksLeft -= 1 }
+            await last?.value
             await settled()
             do {
-                // The video of this order can be closed by now, and another one open. Only its own services go back.
-                var revision = openId == id ? studio?.video.revision : nil
-                if revision == nil { revision = try await backend.call(ClipsAPI.StudioGet.self, .init(videoId: id)).video.revision }
-                guard let revision else { return }
-                take(try await backend.call(ClipsAPI.StudioSet.self, .init(videoId: id, revision: revision, change: .init(makers: makers))))
+                // The video of this order can be closed by now, and another one open. Only its own things go back.
+                var now = openId == id && shot == nil ? studio : nil
+                if now == nil { now = try await backend.call(ClipsAPI.StudioGet.self, .init(videoId: id)) }
+                guard let now else { return }
+                // Somebody else changed the sentences since, so they stay.
+                let scenes = shot.flatMap { now.video.scenes.map(\.content) == $0.after.map(\.content) ? $0.before.map(\.input) : nil }
+                guard scenes != nil || makers != nil else { return }
+                take(try await backend.call(ClipsAPI.StudioSet.self, .init(videoId: id, revision: now.video.revision, change: .init(scenes: scenes, makers: makers))))
             } catch {
                 tell(.init(ClipsService.failure(error, of: ClipsAPI.StudioSet.name)))
             }

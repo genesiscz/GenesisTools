@@ -30,7 +30,7 @@ import { quietMac } from "../service/test-service";
 import { readyToPaint } from "../studio/paint/canvas";
 import { factsWith, speech } from "../test-facts";
 import { WorkAsks, type WorkQuestion } from "./ask";
-import { type BuildRequest, buildCompilation, masterOf, movieOf, settled } from "./build";
+import { type BuildRequest, buildCompilation, masterOf, movieOf, nearestFirst, settled } from "./build";
 import { cardStill } from "./card-still";
 import { clipMovie } from "./clip-movie";
 import { changeCompilation, startCompilation, undoCompilation } from "./edit-plan";
@@ -374,6 +374,9 @@ describe.skipIf(!here)("the build of a compilation", () => {
         expect(await compilationDetail(id)).toMatchObject({ state: "stale", toRender: { draft: { parts: 3 } } });
         await undoCompilation(id);
         expect((await compilationDetail(id)).state).toBe("ready");
+        // The list says what stands on the disk the same way as the page of the video: a draft is not finished.
+        expect((await compilationList())[0].made).toEqual((await compilationDetail(id)).made);
+        expect((await compilationList())[0].made.kind).toBe("draft");
 
         await undoCompilation(id);
         expect((await compilationDetail(id)).state).toBe("stale");
@@ -510,10 +513,25 @@ describe.skipIf(!here)("the build of a compilation", () => {
             shown: false,
         });
         expect(await call("compilation.list", {})).toMatchObject({
+            compilations: expect.arrayContaining([expect.objectContaining({ id, made: expect.any(Object) })]),
             formats: [{ id: "16x9" }, { id: "9x16" }, { id: "1x1" }],
         });
         expect(told).toContain("compilation seventh");
         jobs.close();
+    });
+});
+
+describe("the order in which the parts are drawn", () => {
+    const plans = ["a", "b", "c", "d", "e"].map((id) => ({ entry: { id } }));
+    const drawn = (front?: string) => nearestFirst(plans, front).map(({ entry }) => entry.id);
+
+    test("is the order of the video without an entry in front, and also for one that is gone", () => {
+        expect(drawn()).toEqual(["a", "b", "c", "d", "e"]);
+        expect(drawn("zz")).toEqual(["a", "b", "c", "d", "e"]);
+    });
+
+    test("starts at the entry in front and goes to what lies nearest", () => {
+        expect(drawn("d")).toEqual(["d", "c", "e", "b", "a"]);
     });
 });
 

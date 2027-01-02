@@ -123,6 +123,9 @@ function plainStart(text: string): string | null {
     return start && isPlain(start) && isSentence(start) ? asSentence(start) : null;
 }
 
+/** How the editor of the recorder wraps its reason (recorder/lib/edit.ts); the log keeps the whole of it. */
+const REFUSED = /^(?:op \d+ \([\w-]+\)|[\w-]+) refused, nothing was saved: /u;
+
 /**
  * The one place that turns an error into words for the window. What a person can read stays as it is; the rest goes to
  * `details`, and `otherwise` says what did not work.
@@ -130,6 +133,12 @@ function plainStart(text: string): string | null {
 export function plainError(error: unknown, otherwise = "This did not work."): PlainError {
     const whole = errorText(error);
     const message = (error instanceof Error ? error.message : String(error)).trim();
+    const wrapper = REFUSED.exec(message);
+
+    if (wrapper) {
+        return plainError(message.slice(wrapper[0].length), otherwise);
+    }
+
     const text = withoutFirstPath(withoutIds(message && wordsForWindow(message)));
     const known = KNOWN.find(([is]) => is.test(whole))?.[1];
     const say = known ?? (text && isPlain(text) ? asSentence(text) : (plainStart(text) ?? otherwise));

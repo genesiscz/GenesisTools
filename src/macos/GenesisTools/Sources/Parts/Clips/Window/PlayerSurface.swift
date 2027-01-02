@@ -10,7 +10,7 @@ struct PlayerUnavailable: View {
     var body: some View {
         if let page {
             PaneMessage(title: sentence, symbol: "play.slash", button: "Watch it at \(ClipsTime.clock(second)) on the site") {
-                NSWorkspace.shared.open(ClipsPage.at(second, of: page))
+                ClipsPage.open(ClipsPage.at(second, of: page))
             }
         } else {
             PaneMessage(title: sentence, symbol: "play.slash")
@@ -19,6 +19,12 @@ struct PlayerUnavailable: View {
 }
 
 enum ClipsPage {
+    /// Opens a page of the web in the browser. An address that a site or a source gave is nothing else than that: a file or the
+    /// scheme of another app does not open.
+    @MainActor static func open(_ address: URL?) { if let address, isWeb(address) { NSWorkspace.shared.open(address) } }
+
+    static func isWeb(_ address: URL) -> Bool { ["https", "http"].contains(address.scheme?.lowercased()) && address.host?.isEmpty == false }
+
     /// The page of a recording at one second, in the way each site reads it. Kick has no such address.
     static func at(_ second: Double, of page: URL) -> URL {
         guard var parts = URLComponents(url: page, resolvingAgainstBaseURL: false), let host = parts.host else { return page }

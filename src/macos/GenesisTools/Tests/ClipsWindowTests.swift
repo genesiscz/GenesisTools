@@ -5,6 +5,12 @@ import XCTest
 /// What a person decides in the Clips window, its keys, its timeline and its preview.
 @MainActor
 final class ClipsWindowTests: ClipsWindowCase {
+    /// Only a second that the service calls cut out loses its picture for good; any other failure can be tried again.
+    func testOnlyACutOutSecondHasNoPictureForGood() {
+        XCTAssertTrue(ClipsFailure(sentence: "This stands in a part that was cut out of the clip, so nothing of it can be seen.").saysCutOut)
+        XCTAssertFalse(ClipsFailure(sentence: "Clips did not answer. Try it again.").saysCutOut)
+    }
+
     // MARK: Decisions
 
     func testAcceptAndUndoAProposal() async throws {
@@ -280,5 +286,7 @@ final class ClipsWindowTests: ClipsWindowCase {
         XCTAssertEqual(ClipsPage.at(3731, of: twitch).absoluteString, "https://www.twitch.tv/videos/1?t=1h2m11s")
         let kick = try XCTUnwrap(URL(string: "https://kick.com/video/1"))
         XCTAssertEqual(ClipsPage.at(3731, of: kick), kick)
+        XCTAssertTrue(ClipsPage.isWeb(kick))
+        for other in ["file:///etc/hosts", "genesis-tools://x", "https:", "x"].compactMap(URL.init) { XCTAssertFalse(ClipsPage.isWeb(other), other.absoluteString) }
     }
 }

@@ -459,6 +459,8 @@ describe("the clips service on its socket: the subjects that stand alone", () =>
         await expect(call("who.set", { job: "words", choice: null })).rejects.toThrow("Somebody has to do this");
         expect((await call("who.limit", { usd: 2, confirmed: true })).spend.limitUsd).toBe(2);
         expect((await call("disk.get", {})).streamers.map(({ streamer }) => streamer)).toContain("streamer-a");
+        expect(await call("disk.clean", { on: true })).toMatchObject({ on: true, dropDays: 7, outDays: 14 });
+        await call("disk.clean", { on: false });
         await expect(call("clip.add", { url: "https://kick.com/streamer-a" })).rejects.toThrow("This is a channel");
         rmSync(clip.movie);
         const gone = (await call("clip.list", {})).clips.find((card) => card.clipId === clip.id);

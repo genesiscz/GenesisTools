@@ -1,4 +1,5 @@
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import { factsOf } from "../facts";
 import { defineParams, type ValuesOf } from "../params";
@@ -101,7 +102,7 @@ export class DoNotClip extends ClipEffect<typeof PARAMS> {
         return {
             ops: own.action === "cut" ? [cut] : [],
             does: "",
-            reason: `Somebody says "${said.heard}" at ${said.fromSec.toFixed(1)} s. It can be a joke, so listen to it before you publish the clip.`,
+            reason: `Somebody says "${said.heard}" at ${clockAt(said.fromSec)}. It can be a joke, so listen to it before you publish the clip.`,
         };
     }
 }

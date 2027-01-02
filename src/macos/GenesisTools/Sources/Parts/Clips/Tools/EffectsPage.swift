@@ -83,6 +83,12 @@ struct EffectsPage: View {
 
     private func why(_ effect: String) -> String? { stills.reasons[effect] ?? model.whyNotByHand(effect) }
 
+    /// What stands on a tile without a picture: why it cannot be put in, or what a warning found.
+    private func words(_ tile: Tile) -> String? {
+        guard let id = tile.proposal else { return why(tile.effect) }
+        return model.warned.first { $0.id == id }?.reason
+    }
+
     private func pick(_ tile: Tile) {
         if tile.id == chosen { return model.letGo() }
         if let id = tile.proposal { return model.pick(proposal: id) }
@@ -96,10 +102,10 @@ struct EffectsPage: View {
             Color(red: 0.067, green: 0.067, blue: 0.078)
             if let picture = stills.pictures[tile.id] {
                 Color.clear.overlay { Image(decorative: picture, scale: 1).resizable().aspectRatio(contentMode: .fill) }.clipped()
-            } else if tile.proposal == nil, let reason = why(tile.effect) {
+            } else if let reason = words(tile) {
                 Text(verbatim: WhenSection.sentence(reason)).font(ClipsFont.read(10.5)).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center).padding(6).minimumScaleFactor(0.8)
             } else if stills.missing.contains(tile.id) || stills.reasons[tile.id] != nil {
-                Image(systemName: tint.symbol).font(.system(size: 22, weight: .semibold)).foregroundStyle(ToolNames[.effects].color)
+                Image(systemName: EffectPicture.sign(of: tile.effect) ?? tint.symbol).font(.system(size: 22, weight: .semibold)).foregroundStyle(ToolNames[.effects].color)
             } else {
                 ProgressView().controlSize(.small).environment(\.colorScheme, .dark)
             }

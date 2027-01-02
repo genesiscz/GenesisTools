@@ -12,6 +12,8 @@ struct TimelineContent: Equatable {
         var row: Int
         /// The kind of an effect, for its sign.
         var tint = ClipsReason.game
+        /// The sign of the effect itself, when it has one.
+        var own: String?
         var lane = TimelineLane.effects
         /// The tool that owns it, for its colour.
         var tool = EditorToolID.effects
@@ -94,7 +96,7 @@ struct TimelineContent: Equatable {
             // Taken apart it is no block any more: each of its parts stands in its own lane.
             guard proposal.apart != true else { continue }
             place(Bar(id: proposal.id, title: isHook ? clip.hook?.text ?? titles[proposal.effect] ?? "Hook" : titles[proposal.effect] ?? ClipsWords.effect(proposal.effect),
-                      from: proposal.atSec, to: proposal.toSec, state: proposal.state, row: 0, tint: isHook ? .shout : tints[proposal.effect] ?? .other,
+                      from: proposal.atSec, to: proposal.toSec, state: proposal.state, row: 0, tint: isHook ? .shout : tints[proposal.effect] ?? .other, own: isHook ? nil : EffectPicture.sign(of: proposal.effect),
                       lane: isHook ? .text : .effects, tool: isHook ? .text : .effects,
                       moves: proposal.may?.move ?? false, stretches: proposal.may?.stretch ?? false,
                       copies: proposal.may?.move == true && clip.effects?.first { $0.effect == proposal.effect }?.notByHand == nil))

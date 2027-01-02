@@ -71,7 +71,7 @@ struct SubmitKey: View {
         let _ = RenderProbe.hit("clips.submitKey")
         Group {
             if let form = submit.form {
-                Button("Open the form") { NSWorkspace.shared.open(form) }.instantTooltip("Opens \(form.host ?? "the form") in the browser")
+                Button("Open the form") { ClipsPage.open(form) }.instantTooltip("Opens \(form.host ?? "the form") in the browser")
             } else {
                 Button(isCopied ? "Copied" : "Copy the address") {
                     Clipboard.copy(submit.to)
@@ -188,7 +188,7 @@ struct PublicationRow: View {
                 SiteSign(platform: item.platform, size: 24)
                 Text(verbatim: title).font(ClipsFont.name(14)).foregroundStyle(skin(.text)).lineLimit(1)
                 Spacer(minLength: 8)
-                if let url { IconButton(systemName: "arrow.up.right", tooltip: "Open the post in the browser", size: 13, tint: skin(.second)) { NSWorkspace.shared.open(url) } }
+                if let url { IconButton(systemName: "arrow.up.right", tooltip: "Open the post in the browser", size: 13, tint: skin(.second)) { ClipsPage.open(url) } }
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if let views = item.views.last {

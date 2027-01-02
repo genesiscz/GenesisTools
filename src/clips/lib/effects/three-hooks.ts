@@ -1,5 +1,6 @@
 import { CHAT_DELAY_SEC } from "../chat-signal";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import type { FactOf, FactsFile } from "../facts";
 import { factsOf } from "../facts";
@@ -54,7 +55,7 @@ function loudest(facts: FactsFile): Range[] {
     return factsOf(facts, "loudness")
         .filter((fact) => fact.z >= LOUD_Z)
         .sort((a, b) => b.z - a.z)
-        .map((fact) => around(facts, fact.atSec, `the loudest moment, at ${fact.atSec.toFixed(1)} s`));
+        .map((fact) => around(facts, fact.atSec, `the loudest moment, at ${clockAt(fact.atSec)}`));
 }
 
 /** Where most people laugh in the chat within three seconds, dated back to what they laugh at. */
@@ -76,7 +77,7 @@ function mostLaughs(facts: FactsFile, context: ClipContext): Range[] {
         .filter((spike) => spike.count > 0)
         .sort((a, b) => b.count - a.count)
         .map(({ atSec, count }) =>
-            around(facts, atSec, `the moment with most laughs in chat (${count}), at ${atSec.toFixed(1)} s`)
+            around(facts, atSec, `the moment with most laughs in chat (${count}), at ${clockAt(atSec)}`)
         );
 }
 

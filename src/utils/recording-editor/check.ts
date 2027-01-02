@@ -783,7 +783,7 @@ export function textBoxes(note: TextBoxNote, canvas: TextCanvas): { plate: Canva
  * and its blank lines are empty space, and a subtitle may sit inside a title's inset without touching its letters.
  * Nothing for a plain text with no letters.
  */
-function shownBox(note: EditTextNote, canvas: TextCanvas, looks: EditProject["looks"]): CanvasBox | undefined {
+export function shownBox(note: EditTextNote, canvas: TextCanvas, looks: EditProject["looks"]): CanvasBox | undefined {
     const look = note.look ? ownValue(looks, note.look) : undefined;
 
     if (look) {

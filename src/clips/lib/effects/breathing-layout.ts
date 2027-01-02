@@ -2,6 +2,7 @@ import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { BREATHING, type BreathingValues } from "../breathing";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { UPRIGHT_ONLY } from "../clip-format";
+import { clockAt } from "../clock-text";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import type { Stack } from "../layout";
 import { defineParams, type ReadValues, type ValuesOf } from "../params";
@@ -143,7 +144,7 @@ const moving = defineFact<Stack[]>({
             return [];
         }
 
-        const when = talks.map((span) => `${span.fromSec.toFixed(1)} to ${span.toSec.toFixed(1)} s`).join(", ");
+        const when = talks.map((span) => `${clockAt(span.fromSec)} to ${clockAt(span.toSec)}`).join(", ");
         return [
             {
                 fromSec: stacks[0].fromSec,

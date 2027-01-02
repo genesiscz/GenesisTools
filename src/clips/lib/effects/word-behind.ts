@@ -1,5 +1,6 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { all, defineFact, type Moment, rule, type Scene } from "../conditions";
 import type { FactOf, FactsFile } from "../facts";
 import { factsOf } from "../facts";
@@ -220,7 +221,7 @@ export class WordBehind extends ClipEffect<typeof PARAMS> {
                     behind: "person",
                 },
             ],
-            does: `Put "${text}" large behind the head at ${during.fromSec.toFixed(1)} s`,
+            does: `Put "${text}" large behind the head at ${clockAt(during.fromSec)}`,
             note: loud?.word.estimated ? "The time of the word is estimated, so check it with the voice." : undefined,
             quality: 0.85 + 0.15 * steady.score,
             ...during,

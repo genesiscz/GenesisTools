@@ -30,6 +30,21 @@ final class ClipsStudioTests: ClipsWindowCase {
 
     private func sign(_ model: StudioModel, _ id: String) -> StudioRow.Sign? { model.rows.first { $0.id == id }?.sign }
 
+    /// The window can open at the Studio, and the page is then drawn before the service has said what it can do.
+    func testAPageThatWasDrawnBeforeTheServiceAnsweredLearnsWhatItCan() {
+        let service = ClipsService(folder: FileManager.default.temporaryDirectory)
+        let model = StudioModel(backend: service, player: ClipsPlayer(defaults: defaults, silent: true), defaults: defaults, voices: StudioVoices(silent: true))
+        XCTAssertFalse(model.isMissing, "nobody has answered yet")
+        let drawn = expectation(description: "the page is drawn again")
+        // lint-rules-ignore: one shot on purpose, the test waits for the first change only
+        withObservationTracking { _ = model.can(ClipsAPI.StudioList.name) } onChange: { drawn.fulfill() }
+        service.methods = [ClipsAPI.Overview.name]
+        wait(for: [drawn], timeout: 1)
+        XCTAssertTrue(model.isMissing, "an older service has no Studio")
+        service.methods.insert(ClipsAPI.StudioList.name)
+        XCTAssertFalse(model.isMissing)
+    }
+
     // MARK: Signs
 
     func testEachSentenceSaysWhoSaysItAndWhatItCosts() async throws {
@@ -686,6 +701,43 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertNil(model.sheet)
     }
 
+    /// A video that is closed under the sheet gets its service and its shot back, and the one that opens is not touched.
+    func testAVideoThatClosesUnderThePriceSheetGetsItsServiceOfBeforeBack() async throws {
+        let (model, backend) = try await openStudio { self.services($0) }
+        let before = see(backend, 0)
+        backend.made = bill(0.04)
+        model.orderPicture("s1")
+        guard case .make(let order) = model.sheet else { return XCTFail("the sheet is up") }
+        try await until("the services") { order.picture != nil }
+        order.words = "a cloud over a town"
+        model.askPrice(of: order)
+        try await until("the price") { if case .priced = order.state { true } else { false } }
+        await model.settled()
+        XCTAssertTrue(model.owesTakeBack)
+        model.open("another")
+        let makers = { backend.names("studio.set").compactMap { ($0["change"] as? [String: Any])?["makers"] as? [String: Any] } }
+        try await until("the service of before") { makers().last?["picture"] is NSNull }
+        XCTAssertEqual(see(backend, 0)["from"] as? String, before["from"] as? String)
+        XCTAssertEqual(Set(backend.names("studio.set").compactMap { $0["videoId"] as? String }), ["venuse"])
+        XCTAssertNil(model.sheet)
+    }
+
+    func testFindOneOpensOnTheShotThatHasNoPhoto() async throws {
+        let (model, _) = try await openStudio { backend in
+            var scenes = backend.scenes
+            scenes[0]["shots"] = [
+                ["id": "a", "fromWord": 0, "see": ["from": "drawing"]],
+                ["id": "b", "fromWord": 2, "see": ["from": "found", "picture": "nothing-here", "move": "in"]],
+            ] as [[String: Any]]
+            backend.scenes = scenes
+        }
+        let row = try XCTUnwrap(model.rows.first)
+        XCTAssertTrue(row.lacksPhoto)
+        model.findPicture(row.id)
+        guard case .find(let finder) = model.sheet else { return XCTFail("the search is up") }
+        XCTAssertEqual(finder.shot, "b")
+    }
+
     func testAPriceThatComesForOldWordsIsNotOffered() async throws {
         let (model, backend) = try await openStudio { self.services($0) }
         backend.made = bill(0.04)
@@ -726,7 +778,7 @@ final class ClipsStudioTests: ClipsWindowCase {
 
     func testAnotherTakeIsChosenAsOneStep() async throws {
         let (model, backend) = try await openStudio { fake in
-            let takes: [[String: Any]] = [["orderId": "o-1", "take": 0, "path": "/dev/null/a.mp3"], ["orderId": "o-2", "take": 1, "path": "/dev/null/b.mp3"]]
+            let takes: [[String: Any]] = [["orderId": "o-1", "take": 1, "path": "/dev/null/a.mp3"], ["orderId": "o-2", "take": 2, "path": "/dev/null/b.mp3"]]
             fake.setTakes(takes, scene: "s1", part: "voice")
         }
         XCTAssertEqual(model.takes(of: "s1").first?.takes?.count, 2)

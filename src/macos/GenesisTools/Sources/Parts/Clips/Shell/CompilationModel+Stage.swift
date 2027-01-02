@@ -17,7 +17,7 @@ extension CompilationModel {
 
     var shownVideo: ClipsCompilations.Row? { list.value?.compilations.first { $0.id == chosenVideo } }
     /// The video that somebody works on: the newest one that is not drawn as it is planned.
-    var inWork: ClipsCompilations.Row? { list.value?.compilations.first { $0.state != .ready } }
+    var inWork: ClipsCompilations.Row? { list.value?.compilations.first { !isFinished($0) } }
 
     /// The movie of the last build. It can be older than the plan, and then the page says so.
     func movie(of video: ClipsCompilation?) -> String? { card(video?.clipId)?.plays }

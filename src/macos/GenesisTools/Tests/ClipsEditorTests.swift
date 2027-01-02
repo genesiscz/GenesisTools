@@ -216,6 +216,21 @@ final class ClipsEditorTests: ClipsWindowCase {
         XCTAssertLessThanOrEqual(far["focus"]?["x"]?.amount ?? 9, 1, "it stays on what the clip shows")
     }
 
+    /// A zoom of the whole picture is wider than one piece of the clip: its frame stays on the stream.
+    func testTheFrameOfAZoomOfTheWholePictureStaysOnTheStream() async throws {
+        let model = try await openWindow(try fixture(), clip: "the-bridge")
+        try await until("the clip") { !model.stripCuts.isEmpty }
+        let game = try XCTUnwrap(model.laid(at: 1).last)
+        let zoom = ClipsItem(id: "z", kind: "zoom", title: "Zoom", fromSec: 1, toSec: 3, box: ClipsBox(x: 0.02, y: game.canvas.maxY - 0.5, width: 0.96, height: 0.96), by: .init(who: .you), depth: 1, space: .canvas)
+        let mapped = try XCTUnwrap(model.streamBox(of: zoom))
+        XCTAssertGreaterThan(mapped.y + mapped.height, 1, "the map itself leaves the stream at its foot, which is the case that is drawn")
+        let drawn = model.drawn(mapped)
+        XCTAssertGreaterThanOrEqual(drawn.x, 0)
+        XCTAssertGreaterThanOrEqual(drawn.y, 0)
+        XCTAssertLessThanOrEqual(drawn.x + drawn.width, 1)
+        XCTAssertLessThanOrEqual(drawn.y + drawn.height, 1)
+    }
+
     func testAnEffectIsTakenApartAndUndoPutsItTogether() async throws {
         let model = try await openWindow(try fixture(), clip: "the-bridge")
         model.set(try XCTUnwrap(model.proposals.first { $0.id == "p5" }), on: true)

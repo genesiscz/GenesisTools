@@ -36,7 +36,7 @@ struct LookPartView: View {
         case .number: LookNumberField(hand: hand, path: path)
         case .font: off(path) {
             let isRow = LookField[path]?.isOptional ?? false
-            LookFontKey(title: LookField[path]?.says ?? "Font", chosen: hand.value(path)?.text ?? "inter", isOptional: isRow, width: (isRow ? 128 : 116) - (isNarrow ? 28 : 0), door: hand.shelf.fontDoor) { hand.set(path, to: $0.map(LookValue.text)) }
+            LookFontKey(title: LookField[path]?.says ?? "Font", chosen: hand.value(path)?.text ?? "inter", isOptional: isRow, width: isRow ? 128 - (isNarrow ? 28 : 0) : 190, door: hand.shelf.fontDoor) { hand.set(path, to: $0.map(LookValue.text)) }
         }
         case .flag: off(path) {
             LookToggleKey(title: LookField[path]?.says ?? path, isOn: hand.value(path)?.flag ?? false, set: { hand.set(path, to: .flag($0)) }) { Text("I").font(.system(size: 14, weight: .bold, design: .serif).italic()) }

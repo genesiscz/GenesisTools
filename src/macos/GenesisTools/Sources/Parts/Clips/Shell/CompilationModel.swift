@@ -111,7 +111,7 @@ final class CompilationModel {
     /// The file is there some seconds before its job ends, and until then the room says what the job does.
     var isFinished: Bool { !isWorking && (open?.made.map { $0.kind == .finished } ?? (finished != nil)) }
     /// The finished file of a video of the list is that video.
-    func isFinished(_ row: ClipsCompilations.Row) -> Bool { looks[row.id]?.made.map { $0.kind == .finished } ?? (row.state == .ready) }
+    func isFinished(_ row: ClipsCompilations.Row) -> Bool { (looks[row.id]?.made ?? row.made).map { $0.kind == .finished } ?? (row.state == .ready) }
 
     /// The next step of a video of the list that has no finished file.
     func finish(_ id: String) {
@@ -195,7 +195,8 @@ final class CompilationModel {
         }
         let rows = list.value?.compilations ?? []
         if !rows.contains(where: { $0.id == chosenVideo }) { chosenVideo = (rows.first { $0.state == .ready } ?? rows.first)?.id }
-        looks = looks.filter { id, _ in rows.contains { $0.id == id } }
+        // A plan that says another thing than its row is old, and In work goes by the plan.
+        looks = looks.filter { id, look in rows.contains { $0.id == id && ($0.made == nil || $0.made == look.made) } }
         for id in Set([inWork?.id, chosenVideo].compactMap { $0 }) { await look(at: id) }
     }
 
@@ -449,6 +450,7 @@ extension CompilationModel {
         HubMainBusy.measure("clips.videos.order")
         // The yes goes with what was on the screen: more than that is asked about again.
         let seen = confirmed ? question.map { ClipsAPI.CompilationSeen(lost: $0.lost, touched: $0.touched) } : nil
+        let front = chosen
         (question, isAsking) = (nil, true)
         if let told { untell(told) }
         told = nil
@@ -458,8 +460,8 @@ extension CompilationModel {
             do {
                 let span = HubPerf.begin("clips.videos.build", id, awaits: true)
                 defer { span.end() }
-                let answer = order == .draft ? try await backend.call(ClipsAPI.CompilationBuild.self, .init(id: id, quality: "draft", confirmed: confirmed ? true : nil, seen: seen))
-                    : try await backend.call(ClipsAPI.CompilationExport.self, .init(id: id, confirmed: confirmed ? true : nil, seen: seen))
+                let answer = order == .draft ? try await backend.call(ClipsAPI.CompilationBuild.self, .init(id: id, quality: "draft", confirmed: confirmed ? true : nil, seen: seen, front: front))
+                    : try await backend.call(ClipsAPI.CompilationExport.self, .init(id: id, confirmed: confirmed ? true : nil, seen: seen, front: front))
                 if let job = answer.jobId { orders[job] = order } else {
                     question = Question(order: order, words: answer.question ?? "Something that you changed in the editor would go.", lost: answer.lost ?? [], touched: answer.touched ?? [])
                 }

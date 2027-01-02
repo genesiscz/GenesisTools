@@ -36,6 +36,22 @@ export const PART_STATES = ["have", "to-make", "working", "failed"] as const;
  */
 export const FACES = ["own", "derived", "by-hand"] as const;
 
+/**
+ * What stands on the disk of a video. draft: something plays in the window and no file was finished. changed: a file was
+ * finished and the video is another one since. finished: the file is the video as it is.
+ */
+export const MADE_KINDS = ["none", "draft", "changed", "finished"] as const;
+
+export const madeSchema = z.object({
+    kind: z.enum(MADE_KINDS),
+    /** Clips that are not as they were in what was made last. */
+    changed: z.number().int().nonnegative(),
+});
+export type Made = z.infer<typeof madeSchema>;
+
+/** The entry in front of the person, so that its part is drawn first. */
+const front = id.optional();
+
 export const compilationRowSchema = z.object({
     id,
     title: z.string(),
@@ -44,6 +60,8 @@ export const compilationRowSchema = z.object({
     /** Of the finished video, with its cards. */
     durationSec: sec,
     state: z.enum(COMPILATION_STATES),
+    /** What stands on the disk of it, the same as compilation.get says. */
+    made: madeSchema,
     /** A picture of its first clip, or null. */
     poster: z.string().nullable(),
     /** The clip that its last build made, or null. */
@@ -116,19 +134,6 @@ const toRenderSchema = z.object({
     /** "2 clips are to be rendered, 74 s of video." or "Nothing is to be rendered." */
     say: z.string(),
 });
-
-/**
- * What stands on the disk of a video. draft: something plays in the window and no file was finished. changed: a file was
- * finished and the video is another one since. finished: the file is the video as it is.
- */
-export const MADE_KINDS = ["none", "draft", "changed", "finished"] as const;
-
-export const madeSchema = z.object({
-    kind: z.enum(MADE_KINDS),
-    /** Clips that are not as they were in what was made last. */
-    changed: z.number().int().nonnegative(),
-});
-export type Made = z.infer<typeof madeSchema>;
 
 export const compilationDetailSchema = z.object({
     /** The plan as it is saved, without what was built. */
@@ -235,14 +240,14 @@ export const compilationMethods = [
     }),
     defineMethod({
         name: "compilation.build",
-        params: z.object({ id, quality, confirmed, seen }).strict(),
+        params: z.object({ id, quality, confirmed, seen, front }).strict(),
         result: buildAnswer,
         doc: "Renders the clips that changed, joins all of them to the film under the edit, and lays the notes, the transitions, the cards and the music into the edit over it. `path` is that film, without them: compilation.export makes the file that has them. When something that a person did in the editor would be lost, it asks first and does nothing.",
         effect: "reversible",
     }),
     defineMethod({
         name: "compilation.export",
-        params: z.object({ id, confirmed, seen }).strict(),
+        params: z.object({ id, confirmed, seen, front }).strict(),
         result: buildAnswer,
         doc: "Makes the finished file: what is missing in full quality, joined, with everything on it drawn once. The job's result names the file.",
         effect: "reversible",

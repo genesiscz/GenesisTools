@@ -2,6 +2,7 @@ import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { screamsIn } from "../audience/screams";
 import { takePath } from "../audience/voice-takes";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
+import { clockAt } from "../clock-text";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import { defineParams, type ValuesOf } from "../params";
 import { sec } from "./make";
@@ -79,7 +80,7 @@ export class SofterScream extends ClipEffect<typeof PARAMS> {
                 },
             ]),
             does: "",
-            reason: `Makes the scream at ${span.fromSec.toFixed(1)} s softer.`,
+            reason: `Makes the scream at ${clockAt(span.fromSec)} softer.`,
             ...span,
         };
     }

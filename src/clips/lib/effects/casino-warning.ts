@@ -1,3 +1,4 @@
+import { clockAt } from "../clock-text";
 import { HeardWarning, mentions, noted } from "./heard-warning";
 
 export const casinoWarning = new HeardWarning({
@@ -9,5 +10,5 @@ export const casinoWarning = new HeardWarning({
     phrase: "a casino or a betting brand is said or shows on screen",
     none: "nobody names a casino or a betting brand",
     reason: (hits, context) =>
-        `Casino or betting words: ${mentions(hits)}, first "${hits[0].text}" ${hits[0].where} at ${hits[0].atSec.toFixed(1)} s. It can be a game in a game, so look before you decide.${noted(context, /casino|kasin|gambl|betting/i)}`,
+        `Casino or betting words: ${mentions(hits)}, first "${hits[0].text}" ${hits[0].where} at ${clockAt(hits[0].atSec)}. It can be a game in a game, so look before you decide.${noted(context, /casino|kasin|gambl|betting/i)}`,
 });

@@ -40,12 +40,12 @@ struct TakesSheet: View {
                 HStack(spacing: 12) {
                     if isVoice {
                         Button { model.playTake(take.path) } label: { Image(systemName: "play.fill") }
-                            .buttonStyle(.clipsKey()).fixedSize().instantTooltip("Hear take \(take.take + 1)").accessibilityLabel("Hear take \(take.take + 1)")
+                            .buttonStyle(.clipsKey()).fixedSize().instantTooltip("Hear take \(take.take)").accessibilityLabel("Hear take \(take.take)")
                     } else {
                         SmallPicture(address: take.path, isMoving: need.isMotion)
                             .frame(width: 60, height: 96).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                     }
-                    Text(verbatim: "Take \(take.take + 1)").font(ClipsFont.read(13.5)).monospacedDigit()
+                    Text(verbatim: "Take \(take.take)").font(ClipsFont.read(13.5)).monospacedDigit()
                     Spacer(minLength: 0)
                     if take.orderId == need.orderId {
                         Text("In the video").font(ClipsFont.read(12.5)).foregroundStyle(skin(.second))

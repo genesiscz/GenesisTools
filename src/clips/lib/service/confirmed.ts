@@ -48,6 +48,8 @@ const CONFIRMED_BY_PERSON: Partial<Record<ClipsMethod, (params: Record<string, u
     // Who does a kind of work when that costs something, and how much the app may spend.
     "who.set": (params) => params.confirmed === true,
     "who.limit": () => true,
+    // It deletes files, though only ones that a site still has.
+    "disk.clean": () => true,
     "studio.build": (params) => params.confirmed === true,
     "compilation.build": (params) => params.confirmed === true,
     "compilation.export": (params) => params.confirmed === true,

@@ -132,6 +132,7 @@ export const ONLY_STUDIO_METHODS = [
     "compilation.still",
     "compilation.thumbnail",
     "compilation.undo",
+    "disk.clean",
     "disk.get",
     "draft.set",
     "job.again",
