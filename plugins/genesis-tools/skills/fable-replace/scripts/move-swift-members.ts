@@ -7,7 +7,7 @@
  * Read with patterns on masked text, like the Swift import planner: every doubt is a refusal that names the reason.
  */
 
-import { lineStartOffsets } from "./internal";
+import { dominantEol, lineStartOffsets } from "./internal";
 import { MODIFIER, maskSwift, usesUnshadowed } from "./move-imports-swift";
 import type { LiteralOp, Op, PastedBlock } from "./types";
 
@@ -27,6 +27,8 @@ export interface SwiftHome {
     header: string;
     access: string;
     where: string;
+    /** `@MainActor` of an extension: its members have it, so the extension they go to needs it too. */
+    attributes: string;
 }
 
 interface Header {
@@ -135,6 +137,7 @@ export const swiftHomeOf = (masked: string, line: number): SwiftHome | null => {
         header: [attributes, access, "extension", name, where].filter((part) => part !== "").join(" "),
         access,
         where,
+        attributes,
     };
 };
 
@@ -147,6 +150,38 @@ export const swiftTypeAt = (source: string, line: number): string | null => {
         return null;
     }
 };
+/** The further names of `var a = 0, b = 0`: one line declares each of them. */
+const furtherBindings = (rest: string): string[] => {
+    const names: string[] = [];
+    let depth = 0;
+    let angle = 0;
+    for (let at = 0; at < rest.length; at++) {
+        const char = rest[at];
+        if (char === "(" || char === "[" || char === "{") {
+            depth += 1;
+        } else if (char === ")" || char === "]" || char === "}") {
+            depth -= 1;
+        } else if (char === "<" && /\w/.test(rest[at - 1] ?? "")) {
+            angle += 1;
+        } else if (char === ">" && angle > 0 && rest[at - 1] !== "-") {
+            angle -= 1;
+        } else if (char === "," && depth === 0 && angle === 0) {
+            const next = /^\s*(?:`(\w+)`|([A-Za-z_]\w*))\s*(?=[:=,\n]|$)/.exec(rest.slice(at + 1));
+            if (next !== null) {
+                names.push(next[1] ?? next[2]);
+            }
+        } else if (char === "\n" && depth === 0 && !/,\s*$/.test(rest.slice(0, at))) {
+            break;
+        }
+
+        if (depth < 0) {
+            break;
+        }
+    }
+
+    return names;
+};
+
 /** Every declaration that stands directly in `depth` open braces. */
 const membersAt = (masked: string, depth: number): Member[] => {
     const offsets = lineOffsets(masked);
@@ -164,7 +199,7 @@ const membersAt = (masked: string, depth: number): Member[] => {
             const mark = /[{=\n]/.exec(after);
             const computed =
                 mark !== null && mark[0] === "{" && !/^\{\s*(?:didSet|willSet)\b/.test(after.slice(mark.index));
-            members.push({
+            const member: Member = {
                 name: name.replace(/`/g, ""),
                 kind,
                 line,
@@ -172,7 +207,11 @@ const membersAt = (masked: string, depth: number): Member[] => {
                 stored: kind === "case" || (!shared && (kind === "let" || (kind === "var" && !computed))),
                 private: access !== null,
                 setterOnly: access !== null && access[1] !== undefined,
-            });
+            };
+            members.push(member);
+            if (kind === "let" || kind === "var") {
+                members.push(...furtherBindings(after).map((further) => ({ ...member, name: further })));
+            }
         }
 
         for (const char of masked.slice(start, end)) {
@@ -275,10 +314,24 @@ export const planSwiftMember = ({
     const restMasked = maskedLines
         .map((line, index) => (together.some((span) => within(index, span)) ? "" : line))
         .join("\n");
+    // A member without an access word has the one of its extension.
+    const byExtension = (member: Member): boolean => {
+        if (ACCESS.test(member.modifiers)) {
+            return false;
+        }
+
+        try {
+            return /^(?:file)?private$/.test(swiftHomeOf(masked, member.line)?.access ?? "");
+        } catch {
+            // A local of a function is no member, and no extension stands around it.
+            return false;
+        }
+    };
+    const isHidden = (member: Member): boolean => member.private || byExtension(member);
     // The members of the same type; a private name of another one is out of reach today already.
     const staying = members.filter(
         (member) =>
-            member.private &&
+            isHidden(member) &&
             !together.some((span) => within(member.line, span)) &&
             swiftHomeOf(masked, member.line)?.name === home.name
     );
@@ -286,9 +339,16 @@ export const planSwiftMember = ({
         setterOnly ? writes(blockMasked, name) : names(blockMasked, name)
     );
     const leaving = moving.filter(
-        ({ name, setterOnly, private: hidden }) =>
-            hidden && (setterOnly ? writes(restMasked, name) : names(restMasked, name))
+        (member) =>
+            isHidden(member) && (member.setterOnly ? writes(restMasked, member.name) : names(restMasked, member.name))
     );
+    const fromExtension = [...reached, ...leaving].filter(byExtension).map(({ name }) => name);
+    if (fromExtension.length > 0) {
+        // The word stands on the extension and holds for all its members, so no one line can widen them.
+        throw new Error(
+            `${fromExtension.join(", ")}: private through its extension, and used on the other side of the cut to ${to}. Drop private from that extension first, or move them together`
+        );
+    }
     if (!widen && reached.length + leaving.length > 0) {
         const why = [
             ...(reached.length > 0
@@ -345,8 +405,10 @@ const bodyIn = (target: string, home: SwiftHome): { closing: number } | null => 
                 header !== null &&
                 header.name === home.name &&
                 (header.kind === "extension"
-                    ? header.where === home.where && header.access === home.access
-                    : home.where === "" && home.access === "");
+                    ? header.where === home.where &&
+                      header.access === home.access &&
+                      header.attributes === home.attributes
+                    : home.where === "" && home.access === "" && home.attributes === "");
             if (fits && lines[line].trim() === "}") {
                 closing = line;
             }
@@ -372,7 +434,10 @@ export interface PasteMemberParams {
 export const pasteMember = ({ target, home, text, previous, startsFile, label, pasted }: PasteMemberParams): Op => {
     const into = (find: string, replace: string): LiteralOp => ({ find, replace, wholeLines: true, label, pasted });
     if (previous !== undefined) {
-        return into(`${previous}\n}`, `${previous}\n\n${text}\n}`);
+        // The block before was pasted with the line ends of the target, so the anchor needs them too.
+        const eol = dominantEol(target ?? previous);
+        const inTarget = (one: string): string => one.replace(/\r?\n/g, eol).replace(/\r$/, "");
+        return into(`${inTarget(previous)}${eol}}`, `${inTarget(previous)}${eol}${eol}${inTarget(text)}${eol}}`);
     }
 
     const body = target === undefined ? null : bodyIn(target, home);

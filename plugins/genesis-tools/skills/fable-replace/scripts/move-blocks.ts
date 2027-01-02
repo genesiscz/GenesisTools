@@ -356,11 +356,14 @@ const ATTRIBUTE_LINE = /^(?:#\[|@[A-Za-z_])/;
  * declaration: a cut that left `#[Attr]` behind broke the source file and stripped the class.
  * An attribute over several lines counts from its opening line down to its closing `)` or `]`.
  */
+const OPENS_TYPE = /\b(?:class|struct|enum|actor|protocol|extension|interface|namespace)\b[^(){}]*\{$/;
+
 export function attributesStart(lines: string[], line: number): number {
     let first = line;
     while (first > 0) {
         const previous = lines[first - 1].trim();
-        if (ATTRIBUTE_LINE.test(previous)) {
+        // `@MainActor extension Model {` is the declaration the block stands in, not an attribute of it.
+        if (ATTRIBUTE_LINE.test(previous) && !OPENS_TYPE.test(previous)) {
             first--;
             continue;
         }
@@ -742,7 +745,9 @@ function blocksByRoute(
     readAbs: (abs: string) => string | undefined
 ): Map<string, LocatedBlock[]> {
     const routes = new Map<string, LocatedBlock[]>();
-    for (const move of moves.filter((one) => one.members === "extension" && one.from.endsWith(".swift"))) {
+    // A copy stays in the source, so it does not move with the cut blocks and hides no private name from them.
+    const cuts = moves.filter((one) => one.mode !== "copy");
+    for (const move of cuts.filter((one) => one.members === "extension" && one.from.endsWith(".swift"))) {
         const fromAbs = path.resolve(cwd, move.from);
         const source = readAbs(fromAbs);
         if (source === undefined) {

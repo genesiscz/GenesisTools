@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { applyOps } from "./edit-one-file";
 import { FableReplaceError } from "./internal";
 import { editsOfRequest, handledBy } from "./move-batch";
+import { expandMoves } from "./move-blocks";
 import { editsFromJson, requestFromJson } from "./report-json";
 import { run } from "./sweep-many-files";
 import type { ImportRequest } from "./types";
@@ -348,6 +349,71 @@ describe("move: a member of a Swift type", () => {
         ]);
         expect(read(dir, "Model.swift")).toContain("    @Published var count = 0\n");
         expect(read(dir, "B.swift")).toContain("extension Model {\n    func bump() {");
+    });
+
+    test("a second binding, the access of an extension and its attributes count, and a copy hides nothing", async () => {
+        const model = [
+            "struct Model {}",
+            "",
+            "extension Model {",
+            "    private var first = 0, second = 0",
+            "",
+            "    func read() -> Int {",
+            "        second",
+            "    }",
+            "}",
+            "",
+            "private extension Model {",
+            "    func helper() {}",
+            "}",
+            "",
+            "extension Model {",
+            "    func caller() {",
+            "        helper()",
+            "    }",
+            "}",
+            "",
+            "@MainActor extension Model {",
+            "    func draw() {}",
+            "}",
+            "",
+        ].join("\n");
+        const dir = project({ "Model.swift": model, "Extra.swift": "extension Model {\n}\n" });
+        const move = (symbol: string, to = "Extra.swift", more: object = {}): object => ({
+            move: { from: "Model.swift", symbol },
+            to,
+            ...more,
+        });
+        expect(await refusal(dir, [move("read", "R.swift")])).toContain("uses second, private in Model.swift");
+        expect(await refusal(dir, [move("helper", "H.swift", { visibility: "widen" })])).toContain(
+            "helper: private through its extension"
+        );
+        // Only a caller of the planner can copy into an extension; the copy stays, so it is still across the cut.
+        const both = [
+            { from: "Model.swift", symbol: "caller", to: "Extra.swift", members: "extension" as const },
+            {
+                from: "Model.swift",
+                symbol: "helper",
+                to: "Extra.swift",
+                members: "extension" as const,
+                mode: "copy" as const,
+            },
+        ];
+        expect(() => expandMoves(both, { cwd: dir })).toThrow("helper: private through its extension");
+        await send(dir, [move("draw")]);
+        expect(read(dir, "Extra.swift")).toContain("@MainActor extension Model {\n    func draw() {}\n}");
+    });
+
+    test("two members go into a CRLF file one after the other", async () => {
+        const dir = project({
+            "Model.swift": "struct Model {\n    func a() {}\n\n    func b() {}\n}\n",
+            "New.swift": "import Foundation\r\n",
+        });
+        await send(dir, [
+            { move: { from: "Model.swift", symbol: "a" }, to: "New.swift" },
+            { move: { from: "Model.swift", symbol: "b" }, to: "New.swift" },
+        ]);
+        expect(read(dir, "New.swift")).toContain("extension Model {\r\n    func a() {}\r\n\r\n    func b() {}\r\n}");
     });
 
     test("an extension keeps its access and its where clause in the other file", async () => {
