@@ -21,7 +21,10 @@ struct ReadoutStage: View {
         }
     }
 
-    @ViewBuilder private var picture: some View {
+    /// One view for the split, whatever it holds: a pane that becomes another view falls to its least height.
+    private var picture: some View { ZStack { shown } }
+
+    @ViewBuilder private var shown: some View {
         if data.movie.state == .gone {
             VStack(spacing: 10) {
                 EmptyState(symbol: "film.stack", text: "The video is gone", detail: "The values stay. Put the file back to see and measure it again.").fixedSize(horizontal: false, vertical: true)
