@@ -1,13 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { namesOthers, orderHints } from "./detect";
 import { confirmOrder, endOrders, issueOrder, noticeLine, type OrderIssuer, orderReach } from "./issue";
 import { deliveryText, orderEnd, ordersFor, type StandingOrder } from "./orders";
-import { decodeOrders, readOrders } from "./store";
+import { decodeOrders, ordersPath, readOrders } from "./store";
 import { findUserWords } from "./words";
 
 const now = new Date(2030, 0, 9, 12, 0); // a Wednesday
@@ -44,6 +44,7 @@ describe("who an order reaches", () => {
         const rows = [good, { ...good, scope: { kind: "team" } }, { ...good, until: 5 }, { ...good, state: "on" }, 7];
 
         expect(decodeOrders({ orders: rows }).orders).toEqual([good]);
+        expect(decodeOrders({ orders: rows }).unread).toEqual(rows.slice(1));
         expect(() => decodeOrders([])).toThrow("no list of orders");
     });
 
@@ -149,15 +150,16 @@ describe("giving an order", () => {
             expect(first).toMatchObject({ reach: "proposed", again: false, order: { text: "Use staging only." } });
             expect(ordersFor(readOrders(), { sessionId: "x", project: null, now })).toEqual([]);
 
-            const confirmed = await confirmOrder(first.order.id, { quote: "yes do it", sessionId: "s1" }, now);
+            const yes = { quote: "yes do it", sessionId: "s1", at: now.toISOString() };
+            const confirmed = await confirmOrder(first.order.id, yes, now);
             expect(confirmed).toMatchObject({ state: "active", words: { quote: "yes do it" } });
             expect(await confirmOrder(first.order.id, null, now)).toBeNull();
 
-            // The same order again gets the new end. A proposal of it does not take it out of force.
+            // The person gives the same order again: one row, with the new end.
             const again = await issueOrder({
                 ...input,
                 text: "use staging only.",
-                issuer: agent(null),
+                issuer: { kind: "person" },
                 until: new Date(2030, 0, 15),
             });
             expect(again).toMatchObject({ reach: "active", again: true, order: { id: first.order.id } });
@@ -169,6 +171,89 @@ describe("giving an order", () => {
             expect((await endOrders([first.order.id, "o_none"], now)).map((one) => one.id)).toEqual([first.order.id]);
             expect(ordersFor(readOrders(), { sessionId: "x", project: null, now })).toEqual([]);
             await expect(issueOrder({ ...input, text: "x".repeat(301), issuer: agent(null) })).rejects.toThrow("300");
+        });
+    });
+
+    const inHome = async (run: () => Promise<void>): Promise<void> => {
+        const home = mkdtempSync(join(tmpdir(), "gt-orders-"));
+        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, run);
+    };
+    const day = (n: number): Date => new Date(2030, 0, n);
+    const give = (issuer: OrderIssuer, until: Date, at = now) =>
+        issueOrder({ text: "Use staging only.", scope: session, until, issuer, propose: false, now: at });
+    const said = (at: Date) => ({ ...words, at: at.toISOString() });
+    const inForce = (at = now) => ordersFor(readOrders(), { sessionId: "s1", project: null, now: at });
+
+    it("without the user's words an order in force stays as it is, and the new end waits as a proposal", async () => {
+        await inHome(async () => {
+            const held = await give(agent(said(day(8))), day(12));
+            const asked = await give(agent(null), day(20));
+
+            expect(asked).toMatchObject({ reach: "proposed", again: true });
+            expect(asked.order.id).not.toBe(held.order.id);
+            expect(inForce()).toEqual([held.order]);
+            // The same terms change nothing, so there is nothing to ask.
+            expect(await give(agent(null), day(12))).toMatchObject({ reach: "active", order: held.order });
+
+            const later = new Date(now.getTime() + 60_000);
+            const confirmed = await confirmOrder(asked.order.id, said(later), later);
+
+            expect(confirmed).toMatchObject({ id: held.order.id, until: day(20).toISOString() });
+            expect(readOrders()).toHaveLength(1);
+        });
+    });
+
+    it("an old quote neither extends an order nor revives one that ended or ran out", async () => {
+        await inHome(async () => {
+            const old = agent(said(day(8)));
+            const held = await give(old, day(12));
+
+            expect((await give(old, day(20))).reach).toBe("proposed");
+            expect(inForce()).toEqual([held.order]);
+
+            await endOrders([held.order.id], now);
+            expect(inForce()).toEqual([]);
+            // The end of an order also drops the proposal of new terms for it.
+            expect(readOrders().map((one) => one.state)).toEqual(["ended", "ended"]);
+            expect((await give(old, day(12))).reach).toBe("proposed");
+            expect(inForce()).toEqual([]);
+
+            const afterwards = new Date(now.getTime() + 60_000);
+            expect((await give(agent(said(afterwards)), day(12), afterwards)).reach).toBe("active");
+
+            // Ran out on day 12: words from before that do not bring it back.
+            const muchLater = day(14);
+            expect((await give(agent(said(afterwards)), day(20), muchLater)).reach).toBe("proposed");
+            expect((await give(agent(said(day(13))), day(20), muchLater)).reach).toBe("active");
+        });
+    });
+
+    it("a yes counts only when it is newer than the terms, and only while the proposal runs", async () => {
+        await inHome(async () => {
+            const first = await give(agent(null), day(12));
+            const minute = (n: number) => new Date(now.getTime() + n * 60_000);
+            const yes = said(minute(1));
+            const wider = await give(agent(null), day(20), minute(2));
+
+            expect(wider.order.id).toBe(first.order.id);
+            await expect(confirmOrder(first.order.id, yes, minute(3))).rejects.toThrow("before the current terms");
+            await expect(confirmOrder(first.order.id, words, minute(3))).rejects.toThrow("before the current terms");
+            await expect(confirmOrder(first.order.id, said(minute(3)), day(21))).rejects.toThrow("ran out");
+            expect(inForce()).toEqual([]);
+            expect(await confirmOrder(first.order.id, said(minute(3)), minute(4))).toMatchObject({ state: "active" });
+        });
+    });
+
+    it("a write keeps a stored row that this version cannot read", async () => {
+        await inHome(async () => {
+            const unknown = { id: "o_new", scope: { kind: "team" }, text: "From a newer version." };
+
+            mkdirSync(dirname(ordersPath()), { recursive: true });
+            writeFileSync(ordersPath(), SafeJSON.stringify({ version: 1, orders: [unknown] }));
+            const added = await give(agent(null), day(12));
+            await endOrders([added.order.id], now);
+
+            expect(SafeJSON.parse(readFileSync(ordersPath(), "utf8"), { strict: true }).orders).toContainEqual(unknown);
         });
     });
 
@@ -213,8 +298,8 @@ describe("giving an order", () => {
             expect(await find("all agents push to master")).toBeNull();
             expect(await find("from now on", "2030-01-09T10:02:00.000Z")).toBeNull();
             expect(await find("yes", "2030-01-09T10:02:00.000Z")).toEqual({ at: "2030-01-09T10:05:00.000Z" });
-            // Nobody can say that a message without a readable time is new enough.
-            expect(await find("ship it")).not.toBeNull();
+            // Nobody can say when a message without a readable time was written.
+            expect(await find("ship it")).toBeNull();
             expect(await find("ship it", "2030-01-09T10:02:00.000Z")).toBeNull();
             expect(await find("  ")).toBeNull();
         });

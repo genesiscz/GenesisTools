@@ -72,7 +72,8 @@ function scopeFor(name: OrderScopeName, sessionId: string | null): OrderScope {
 }
 
 function printOrder(order: StandingOrder): void {
-    const state = order.state === "active" ? "in force" : order.state;
+    const over = order.state !== "ended" && Date.parse(order.until) <= Date.now();
+    const state = over ? "expired" : order.state === "active" ? "in force" : order.state;
     out.println(`${order.id}  ${state}, until ${orderDate(order.until)}, for ${scopeWords(order.scope)}`);
     out.println(`    ${order.text}`);
 }
@@ -203,7 +204,11 @@ export function registerOrdersCommand(program: Command): void {
 
             const words =
                 byAgent && options.quote
-                    ? await provenWords(options.quote, getAgentRuntimeContext().sessionId, proposal.createdAt)
+                    ? await provenWords(
+                          options.quote,
+                          getAgentRuntimeContext().sessionId,
+                          proposal.termsAt ?? proposal.createdAt
+                      )
                     : null;
             const order = await confirmOrder(id, words, new Date());
 

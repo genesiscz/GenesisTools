@@ -13,11 +13,11 @@ export async function findUserWords(options: {
     kind: string;
     transcriptPath: string;
     quote: string;
-    /** Only messages written after this time. A message without a time that can be read does not count then. */
+    /** Only messages written after this time. */
     after?: string;
     /** How much of the transcript is read from its end. Default: that of the reader. */
     maxBytes?: number;
-}): Promise<{ at?: string } | null> {
+}): Promise<{ at: string } | null> {
     const wanted = flat(options.quote);
 
     if (!wanted) {
@@ -25,7 +25,7 @@ export async function findUserWords(options: {
     }
 
     const after = options.after ? Date.parse(options.after) : Number.NEGATIVE_INFINITY;
-    let found: { at?: string } | null = null;
+    let found: { at: string } | null = null;
 
     await readSessionBackward({
         kind: options.kind,
@@ -44,11 +44,12 @@ export async function findUserWords(options: {
                 return false;
             }
 
-            if (options.after && Number.isNaN(at)) {
+            // Nobody can say when these words were written, so they prove nothing.
+            if (!entry.timestamp || Number.isNaN(at)) {
                 return false;
             }
 
-            found = entry.timestamp ? { at: entry.timestamp } : {};
+            found = { at: entry.timestamp };
             return true;
         },
     });

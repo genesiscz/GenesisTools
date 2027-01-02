@@ -11,6 +11,8 @@ const KEEP_ENDED_MS = 60 * 86_400_000;
 export interface OrdersFile {
     version: typeof VERSION;
     orders: StandingOrder[];
+    /** Stored rows that this version cannot read. A write puts them back as they are. */
+    unread: unknown[];
 }
 
 export function ordersPath(): string {
@@ -43,13 +45,13 @@ function wordsOf(value: unknown): OrderWords | undefined {
         : undefined;
 }
 
-/** A row that is not an order is dropped: an unknown scope must never read as "everywhere". */
+/** A row that is not an order reads as none: an unknown scope must never read as "everywhere". */
 function orderOf(value: unknown): StandingOrder[] {
     if (!isJsonObject(value)) {
         return [];
     }
 
-    const { id, text, state, createdAt, until } = value;
+    const { id, text, state, createdAt, termsAt, until } = value;
     const scope = scopeOf(value.scope);
     const words = wordsOf(value.words);
 
@@ -64,7 +66,18 @@ function orderOf(value: unknown): StandingOrder[] {
         return [];
     }
 
-    return [{ id, text, scope, state, createdAt, until, ...(words ? { words } : {}) }];
+    return [
+        {
+            id,
+            text,
+            scope,
+            state,
+            createdAt,
+            ...(typeof termsAt === "string" ? { termsAt } : {}),
+            until,
+            ...(words ? { words } : {}),
+        },
+    ];
 }
 
 export function decodeOrders(raw: unknown): OrdersFile {
@@ -72,7 +85,20 @@ export function decodeOrders(raw: unknown): OrdersFile {
         throw new Error("orders.json holds no list of orders");
     }
 
-    return { version: VERSION, orders: raw.orders.flatMap(orderOf) };
+    const orders: StandingOrder[] = [];
+    const unread: unknown[] = [];
+
+    for (const row of raw.orders) {
+        const read = orderOf(row);
+
+        if (read.length > 0) {
+            orders.push(...read);
+        } else {
+            unread.push(row);
+        }
+    }
+
+    return { version: VERSION, orders, unread };
 }
 
 /** Every stored order. No file is no order; a broken file throws. Light: a hook reads it at every prompt. */
@@ -97,8 +123,9 @@ async function document(path: string): Promise<JsonDocument<OrdersFile>> {
     const { jsonDocument } = await import("@genesiscz/utils/storage/locked-document");
     return jsonDocument<OrdersFile>({
         path,
-        empty: () => ({ version: VERSION, orders: [] }),
+        empty: () => ({ version: VERSION, orders: [], unread: [] }),
         decode: decodeOrders,
+        encode: ({ version, orders, unread }) => SafeJSON.stringify({ version, orders: [...orders, ...unread] }),
         onUnreadable: "refuse",
     });
 }

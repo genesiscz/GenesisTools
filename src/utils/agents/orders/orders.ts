@@ -32,6 +32,8 @@ export interface StandingOrder {
     /** A proposal reaches nobody until the user confirms it. */
     state: "proposed" | "active" | "ended";
     createdAt: string;
+    /** When the terms (the end) were last set. A yes to them is newer than this; absent: `createdAt`. */
+    termsAt?: string;
     /** Every order ends. */
     until: string;
     /** Absent for one that a person typed in a terminal, and for a proposal without words of theirs. */

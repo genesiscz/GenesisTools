@@ -50,7 +50,46 @@ function sameScope(a: OrderScope, b: OrderScope): boolean {
     return a.kind === "project" ? b.kind === "project" && a.root === b.root : b.kind === "everywhere";
 }
 
-/** Stores an order. The same text in the same scope is the same order: it gets the new end and stays one row. */
+/** The same text in the same scope is the same order. */
+function sameOrder(order: StandingOrder, other: { text: string; scope: OrderScope }): boolean {
+    return order.text.toLowerCase() === other.text.toLowerCase() && sameScope(order.scope, other.scope);
+}
+
+function isLive(order: StandingOrder, now: Date): boolean {
+    return order.state !== "ended" && Date.parse(order.until) > now.getTime();
+}
+
+/** Whether the words were written at or after this time. Words without a time that can be read never are. */
+function writtenSince(words: OrderWords, time: string): boolean {
+    return Date.parse(words.at ?? "") >= Date.parse(time);
+}
+
+/**
+ * Whether the words are too old to change what is stored: they were written before an order in force got its terms, or
+ * before an order ended or ran out. Else an agent could renew or revive an order with the words that once gave it.
+ */
+function wordsAreStale(
+    rows: readonly StandingOrder[],
+    input: { words: OrderWords; until: string; now: Date }
+): boolean {
+    return rows.some((row) => {
+        if (!isLive(row, input.now)) {
+            // A proposal that only ran out was never anybody's decision.
+            return row.state !== "proposed" && !writtenSince(input.words, row.until);
+        }
+
+        return (
+            row.state === "active" &&
+            row.until !== input.until &&
+            !writtenSince(input.words, row.termsAt ?? row.createdAt)
+        );
+    });
+}
+
+/**
+ * Stores an order. The same text in the same scope is the same order: with words or a person behind it, it gets the new
+ * end and stays one row. Without them an order in force stays as it is, and the new terms wait beside it as a proposal.
+ */
 export async function issueOrder(input: {
     text: string;
     scope: OrderScope;
@@ -69,25 +108,34 @@ export async function issueOrder(input: {
         throw new Error(`The order has ${text.length} characters, and ${MAX_ORDER_CHARS} is the most. Say one thing.`);
     }
 
-    const reach = orderReach(input.scope, input.issuer, input.propose);
+    const asked = orderReach(input.scope, input.issuer, input.propose);
     const words = input.issuer.kind === "agent" ? input.issuer.words : null;
+    const until = input.until.toISOString();
+    const now = input.now.toISOString();
 
     return changeOrders(
         (orders) => {
-            const old = orders.find(
-                (order) =>
-                    order.state !== "ended" &&
-                    order.text.toLowerCase() === text.toLowerCase() &&
-                    sameScope(order.scope, input.scope)
-            );
+            const rows = orders.filter((order) => sameOrder(order, { text, scope: input.scope }));
+            const held = rows.find((order) => order.state === "active" && isLive(order, input.now));
+            const proposal = rows.find((order) => order.state === "proposed" && isLive(order, input.now));
+            const reach =
+                asked.reach === "active" && words && wordsAreStale(rows, { words, until, now: input.now })
+                    ? { reach: "proposed" as const, why: "the user's words are older than what they would change" }
+                    : asked;
+
+            if (reach.reach === "proposed" && held && held.until === until) {
+                return { order: { ...held }, again: true, reach: "active" };
+            }
+
+            const old = reach.reach === "active" ? (held ?? proposal) : proposal;
             const order: StandingOrder = {
                 id: old?.id ?? `o_${randomBytes(4).toString("hex")}`,
                 text,
                 scope: input.scope,
-                // A proposal never takes back an order that is in force already.
-                state: old?.state === "active" ? "active" : reach.reach,
-                createdAt: old?.createdAt ?? input.now.toISOString(),
-                until: input.until.toISOString(),
+                state: reach.reach,
+                createdAt: old?.createdAt ?? now,
+                termsAt: old && old.until === until && old.state === reach.reach ? (old.termsAt ?? old.createdAt) : now,
+                until,
                 ...(words ? { words } : old?.words ? { words: old.words } : {}),
             };
 
@@ -97,30 +145,53 @@ export async function issueOrder(input: {
                 orders.push(order);
             }
 
-            return order.state === "active"
-                ? { order, again: old !== undefined, reach: "active" }
-                : {
-                      order,
-                      again: old !== undefined,
-                      reach: "proposed",
-                      why: reach.reach === "proposed" ? reach.why : "",
-                  };
+            // Once the order is in force, a proposal of other terms for it is answered.
+            if (reach.reach === "active" && proposal && proposal !== old) {
+                orders.splice(orders.indexOf(proposal), 1);
+            }
+
+            const again = held !== undefined || proposal !== undefined;
+
+            return reach.reach === "active"
+                ? { order, again, reach: "active" }
+                : { order, again, reach: "proposed", why: reach.why };
         },
         { now: input.now }
     );
 }
 
-/** Puts a proposal in force. Null when no proposal has this id. */
+/**
+ * Puts a proposal in force. Null when no proposal has this id. It is checked again under the file's lock: a proposal
+ * that ran out, or words that are older than its current terms, are refused. A proposal of new terms for an order in
+ * force changes that order, which keeps its id.
+ */
 export async function confirmOrder(id: string, words: OrderWords | null, now: Date): Promise<StandingOrder | null> {
     return changeOrders(
         (orders) => {
-            const order = orders.find((one) => one.id === id && one.state === "proposed");
+            const proposal = orders.find((one) => one.id === id && one.state === "proposed");
 
-            if (!order) {
+            if (!proposal) {
                 return null;
             }
 
+            if (!isLive(proposal, now)) {
+                throw new Error(`The proposal ${id} ran out. Propose the order again with a new end.`);
+            }
+
+            if (words && !writtenSince(words, proposal.termsAt ?? proposal.createdAt)) {
+                throw new Error(`These words were written before the current terms of ${id}. Ask the user again.`);
+            }
+
+            const held = orders.find((one) => one.state === "active" && isLive(one, now) && sameOrder(one, proposal));
+            const order = held ?? proposal;
+
+            if (held) {
+                orders.splice(orders.indexOf(proposal), 1);
+                held.until = proposal.until;
+            }
+
             order.state = "active";
+            order.termsAt = now.toISOString();
 
             if (words) {
                 order.words = words;
@@ -132,11 +203,17 @@ export async function confirmOrder(id: string, words: OrderWords | null, now: Da
     );
 }
 
-/** Ends orders now. Answers the ones that were not ended yet. */
+/** Ends orders now, and with one in force the proposals of new terms for it. Answers the ones that were not ended yet. */
 export async function endOrders(ids: readonly string[], now: Date): Promise<StandingOrder[]> {
     return changeOrders(
         (orders) => {
-            const ending = orders.filter((order) => ids.includes(order.id) && order.state !== "ended");
+            const named = orders.filter((order) => ids.includes(order.id) && order.state !== "ended");
+            const inForce = named.filter((order) => order.state === "active");
+            const ending = orders.filter(
+                (order) =>
+                    named.includes(order) ||
+                    (order.state === "proposed" && inForce.some((one) => sameOrder(one, order)))
+            );
 
             for (const order of ending) {
                 order.state = "ended";
