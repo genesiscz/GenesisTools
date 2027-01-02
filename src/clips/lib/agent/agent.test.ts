@@ -153,6 +153,24 @@ it("the cuts between two people that somebody chose are no restless picture", ()
     expect(cutsEvery("Person")).not.toContain("restless");
 });
 
+it("a cut with movement and no change of size is a jump, and a zoom at the cut answers it", () => {
+    const pieces = edit().clips;
+    const project = edit({
+        clips: [
+            { ...pieces[0], id: "one", fromUs: 0, toUs: 2 * SECOND },
+            { ...pieces[0], id: "two", fromUs: 3 * SECOND, toUs: 5 * SECOND },
+        ],
+    });
+    const frames = Array.from({ length: 16 }, (_, index) => ({
+        atSec: index / LOOK.fps,
+        light: new Uint8Array(LOOK.width * LOOK.height).fill(index < 8 ? 60 : 90),
+    }));
+    const found = findingsOf(evidence({ project, frames })).find(({ rule }) => rule === "jump-cut");
+
+    expect(found?.repair?.ops).toEqual([expect.objectContaining({ op: "zoom", from: 3, to: 5, target: "canvas" })]);
+    expect(rules({ project: edit(), frames })).not.toContain("jump-cut");
+});
+
 const facesAllAlong = Array.from({ length: 40 }, (_, index) => ({
     atSec: index / 2,
     box: { x: 0.3, y: 0.2, width: 0.4, height: 0.25 },
