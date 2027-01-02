@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentInstructionsError } from "@genesiscz/utils/ai/agent-instructions";
@@ -19,8 +19,9 @@ import { voiceLearners } from "./learners";
 import { getRecording, recordingDir } from "./recordings";
 import { rentedNotice, speakRented } from "./rented";
 import { sayVoiceOf } from "./say-voice";
+import { gpuCopyPlanSchema } from "./schemas";
 import { askToSend, type SendAskDeps } from "./send-ask";
-import { copySend, SendNotAllowed, type SendQuestion, takeBackSend } from "./sends";
+import { copySend, SendNotAllowed, type SendQuestion, sendQuestion, takeBackSend } from "./sends";
 import { getLearnedVoice, listLearnedVoices, saveVoice, voiceDir } from "./store";
 import type { LearnedVoice } from "./types";
 import { wakingNow } from "./waking";
@@ -427,6 +428,27 @@ async function speakWith(id: string, through: GpuDoor) {
 }
 
 describe("codes that need their own yes", () => {
+    test("the pictures of the window ask in the words of the tool", async () => {
+        const asks = SafeJSON.parse(readFileSync(join(import.meta.dir, "__fixtures__/asks.json"), "utf8"), {
+            strict: true,
+        });
+        const { voice, plan } = await copyOf("meetings");
+        const copy = gpuCopyPlanSchema.parse(asks.copy);
+        expect(copy.question).toBe(gpuCopyQuestion(plan));
+        expect(voice.name).toBe("Alice (exact)");
+
+        const held = getRecording("rec-one");
+        const pieces = ["m1", "m2", "m3"].map((meeting) => ({ meeting, line: "l1", fromSec: 0, toSec: 3 }));
+        const record = {
+            ...held,
+            id: "alice-meetings-3d4e5f",
+            seconds: 164,
+            source: { kind: "meetings" as const, pieces },
+        };
+        const to = { site: "elevenlabs.io", accountId: "acc_work", accountName: "work" };
+        expect(asks.send).toEqual([sendQuestion({ subject: { kind: "recording", record }, thing: "sound", to })]);
+    });
+
     test("a voice from meetings: no yes, no copy; an agent opens the question and cannot answer it", async () => {
         const { plan } = await copyOf("meetings");
         const question = plan.send;

@@ -1,0 +1,27 @@
+{
+    "send": [
+        {
+            "subject": "recording",
+            "id": "alice-meetings-3d4e5f",
+            "site": "elevenlabs.io",
+            "accountId": "acc_work",
+            "title": "Send it to elevenlabs.io?",
+            "text": "What goes: 164 seconds of sound, with lines from 3 meetings. To: elevenlabs.io, with your account \"work\".",
+            "confirm": "Send it to elevenlabs.io",
+            "decline": "Keep it here"
+        }
+    ],
+    "copy": {
+        "question": "The copy sends the codes of the voice \"Alice (exact)\" to modal.com with each sentence that is spoken there. Codes can be turned back into sound. Make the copy?",
+        "site": "modal.com",
+        "send": null,
+        "company": "Modal",
+        "name": "modal-alice",
+        "wake": {
+            "sec": 65,
+            "usd": 0.26
+        },
+        "usedUsd": 4.1,
+        "limitUsd": 30
+    }
+}

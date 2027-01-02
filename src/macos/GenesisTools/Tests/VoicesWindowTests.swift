@@ -271,6 +271,22 @@ final class VoicesWindowTests: XCTestCase {
         XCTAssertTrue(ready(), what)
     }
 
+    /// The door of the pictures goes the way of the real press, so a picture never shows a question that the window does not ask.
+    func testThePictureDoorOpensBothQuestionsBeforeSomethingLeavesThisMac() async throws {
+        let model = VoicesModel(client: try FixtureVoicesClient(file: Self.answer), defaults: defaults)
+        await model.read()
+        model.go(.new)
+        await model.openQuestion(.sending)
+        XCTAssertEqual(model.sendAsk?.after, .make)
+        XCTAssertEqual(model.sendAsk?.questions.first?.title, "Send it to elevenlabs.io?")
+        XCTAssertFalse(model.isMaking)
+
+        model.go(.voice(try XCTUnwrap(model.state?.voices.first).id))
+        await model.openQuestion(.copying)
+        XCTAssertEqual(model.copySheet?.name, "modal-alice")
+        XCTAssertEqual(model.copySheet?.plan.site, "modal.com")
+    }
+
     func testTheWindowOpensOnTheNewestVoiceAndWithoutOneOnANewVoice() async throws {
         let (model, _, _) = try await opened()
         XCTAssertEqual(model.place, .voice("alice-exact-1a2b3c4d"))

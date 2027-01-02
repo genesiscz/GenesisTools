@@ -300,7 +300,6 @@ struct VoiceSample: Decodable, Equatable {
     let note: String?
 }
 
-/// What a copy for a rented GPU would send and cost.
 /// What a person is asked before a sound that needs its own yes goes: to which site, with which account.
 struct SendQuestion: Decodable, Equatable {
     /// "recording" or "voice".
@@ -314,6 +313,7 @@ struct SendQuestion: Decodable, Equatable {
     let decline: String
 }
 
+/// What a copy for a rented GPU would send and cost.
 struct GpuCopyPlan: Decodable, Equatable {
     /// What the person is asked, in these words.
     let question: String
