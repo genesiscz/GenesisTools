@@ -14,7 +14,7 @@ const YIELD_EVERY = 2000;
 
 /**
  * The engine in its own process, so the deadline can end it (an FFI call blocks the event loop and cannot be
- * aborted). Never `--include-cloud`; `auto` performance follows the load.
+ * aborted). Never `--include-cloud`.
  */
 async function scanTree(
     path: string,
@@ -22,7 +22,7 @@ async function scanTree(
     signal?: AbortSignal
 ): Promise<ClonesizeResult | "timeout" | null> {
     const started = Date.now();
-    const proc = Bun.spawn([ensureBinary(), "--format", "json", "--performance", "auto", "--freeable", path], {
+    const proc = Bun.spawn([ensureBinary(), "--format", "json", "--freeable", path], {
         stdout: "pipe",
         stderr: "ignore",
         timeout: timeoutMs,
