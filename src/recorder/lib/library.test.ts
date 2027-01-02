@@ -656,17 +656,21 @@ describe("find-screen on a movie recording", () => {
         const { folder, project } = movieRecording();
         const hits = await findOnScreenOf(folder, async () => project, "notification");
 
+        // Two samples of a line that stands still are one hit: a counter that stood for a minute filled 60 rows.
         expect(hits.map((hit) => [hit.sec, hit.untilSec, hit.shown, hit.file, hit.lines])).toEqual([
-            [0, 1, true, undefined, ["Notification sound"]],
-            [1, 2, true, undefined, ["Notification sound"]],
+            [0, 2, true, undefined, ["Notification sound"]],
         ]);
-        expect(hits[0].boxes).toEqual([
-            { text: "Notification sound", x: 0, y: 0.19, width: 0.06, height: 0.02, untilSec: 2 },
-        ]);
+        expect(hits[0].boxes).toEqual([{ text: "Notification sound", x: 0, y: 0.19, width: 0.06, height: 0.02 }]);
         const [first] = screenHitsWithOps(hits, 6);
         expect(first.ops.hide[0]).toMatchObject({ op: "redact", from: 0, to: 2 });
-        expect(first.ops.cut).toHaveLength(1);
-        expect(await findOnScreenOf(folder, async () => project, "notification", { limit: 1 })).toHaveLength(1);
+        expect(first.ops.cut).toMatchObject([{ op: "cut", from: 0, to: 2 }]);
+        // "o" is in both lines of the first sample and in one of the second: the line that stays runs on.
+        const both = await findOnScreenOf(folder, async () => project, "o");
+        expect(both.map((hit) => [hit.sec, hit.untilSec, hit.boxes.map((box) => box.untilSec)])).toEqual([
+            [0, 1, [2, undefined]],
+            [1, 2, [undefined]],
+        ]);
+        expect(await findOnScreenOf(folder, async () => project, "o", { limit: 1 })).toHaveLength(1);
         expect(await findOnScreenOf(folder, async () => project, "   ")).toEqual([]);
     });
 

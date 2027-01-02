@@ -291,38 +291,24 @@ struct ScreenFindResults: View {
                 Text(verbatim: "No frame shows “\(model.screenQuery.trimmingCharacters(in: .whitespaces))”.")
                     .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
             } else {
-                Text(verbatim: Plural.count(hits.count, "moment")).font(.system(size: 12.5, weight: .medium))
-                LazyVStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: Plural.count(hits.count, "moment")).font(.system(size: 13.5, weight: .bold, design: RecorderSkin.current.letters))
+                    .frame(minHeight: 22)
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(hits.enumerated()), id: \.element.id) { index, hit in
                         ScreenHitRow(model: model, hit: hit, selected: model.selectedScreenHit == index)
-                            .rowButton(cornerRadius: 5) { model.goToScreenHit(index) }
+                            .rowButton(cornerRadius: 10) { model.goToScreenHit(index) }
                             .accessibilityAction(named: "Hide the Text") { model.hideScreenText(hit) }
                             .accessibilityAction(named: "Mark the Text") { model.markScreenText(hit) }
                             .accessibilityAction(named: "Cut this moment") { model.cutScreenMoment(hit) }
                             .accessibilityAddTraits(model.selectedScreenHit == index ? .isSelected : [])
                             .accessibilityIdentifier("recorder.find.hit.\(index)")
                             .liveRow(selected: model.selectedScreenHit == index)
+                        // Under its own row: below the list they would stand off the screen.
+                        if model.selectedScreenHit == index { ScreenHitKeys(model: model, hit: hit) }
                     }
                 }
-                if let index = model.selectedScreenHit, let hit = hits.indices.contains(index) ? hits[index] : nil {
-                    if hit.boxes.isEmpty {
-                        Text(hit.shown ? "This frame has no line boxes to hide." : "The movie shows another display then, so there is nothing to hide.")
-                            .font(.system(size: 11)).foregroundStyle(RecorderPalette.dim)
-                    } else {
-                        let lines = hit.boxes.count == 1 ? "this line" : "these \(hit.boxes.count) lines"
-                        PageKey("Hide this text", symbol: "eye.slash",
-                                tooltip: "Blur \(lines) while the frame shows; the preview outlines them",
-                                fullWidth: true, identifier: "recorder.find.hide") { model.hideScreenText(hit) }
-                        PageKey("Mark it", symbol: "square.dashed",
-                                tooltip: "Draw a box round \(lines) while the frame shows",
-                                fullWidth: true, identifier: "recorder.find.mark") { model.markScreenText(hit) }
-                    }
-                    if !hit.ops.cut.isEmpty {
-                        PageKey("Cut this moment", symbol: "scissors",
-                                tooltip: "Cut the \(String(format: "%.1f s", hit.untilSec - hit.sec)) this frame shows from the movie",
-                                fullWidth: true, identifier: "recorder.find.cut") { model.cutScreenMoment(hit) }
-                    }
-                }
+                // The words of a row stand under the title.
+                .padding(.horizontal, -9)
             }
         } else {
             Text("Type a word you saw on the screen. Accents and case do not matter.")
@@ -332,7 +318,38 @@ struct ScreenFindResults: View {
     }
 }
 
-/// One moment: where it plays (or that it was cut), its display, and the lines that hold the text.
+/// What can be done with the chosen moment.
+private struct ScreenHitKeys: View {
+    let model: EditorModel
+    let hit: ScreenHit
+
+    var body: some View {
+        let _ = RenderProbe.hit("recorder.screenHitKeys")
+        VStack(alignment: .leading, spacing: 6) {
+            if hit.boxes.isEmpty {
+                Text(hit.shown ? "This frame has no line boxes to hide." : "The movie shows another display then, so there is nothing to hide.")
+                    .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                if !hit.boxes.isEmpty {
+                    let lines = hit.boxes.count == 1 ? "this line" : "these \(hit.boxes.count) lines"
+                    PageKey("Hide it", symbol: "eye.slash", tooltip: "Blur \(lines) for as long as it stands there; the picture shows a frame around it",
+                            fullWidth: true, identifier: "recorder.find.hide") { model.hideScreenText(hit) }
+                    PageKey("Mark it", symbol: "square.dashed", tooltip: "Draw a box round \(lines) for as long as it stands there",
+                            fullWidth: true, identifier: "recorder.find.mark") { model.markScreenText(hit) }
+                }
+                if !hit.ops.cut.isEmpty {
+                    PageKey("Cut it out", symbol: "scissors", tooltip: "Cut the \(NumberWords.seconds(hit.untilSec - hit.sec)) that show it from the movie",
+                            fullWidth: true, identifier: "recorder.find.cut") { model.cutScreenMoment(hit) }
+                }
+            }
+        }
+        .padding(.horizontal, 9).padding(.top, 5).padding(.bottom, 10)
+    }
+}
+
+/// One moment as a row of the lists of the other pages: where it plays (or that it was cut), the lines that hold the text, its
+/// display, and how long it stands there.
 private struct ScreenHitRow: View {
     let model: EditorModel
     let hit: ScreenHit
@@ -341,26 +358,30 @@ private struct ScreenHitRow: View {
     var body: some View {
         let _ = RenderProbe.hit("recorder.screenHitRow")
         let out = hit.playsOut(in: model.project)
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                Text(verbatim: out.map { formatClock($0, tenths: true) } ?? "cut")
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(out == nil ? RecorderPalette.dim : RecorderPalette.text)
+        let letters = RecorderSkin.current.letters
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(verbatim: out.map { formatClock($0, tenths: true) } ?? "cut")
+                .font(.system(size: 12.5, weight: .semibold, design: letters).monospacedDigit()).foregroundStyle(RecorderPalette.dim)
+                .frame(minWidth: 40, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: hit.lines.joined(separator: "\n"))
+                    .font(.system(size: 13, weight: .semibold, design: letters))
+                    .foregroundStyle(hit.shown ? RecorderPalette.text : RecorderPalette.dim)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
                 if let id = hit.displayId, let plan = model.displayPlan, plan.displays.count > 1 {
                     Text(verbatim: hit.shown ? plan.name(of: id) : "\(plan.name(of: id)), not shown then")
-                        .font(.system(size: 10.5)).foregroundStyle(RecorderPalette.dim)
+                        .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
                         .lineLimit(1)
                 }
             }
-            Text(verbatim: hit.lines.joined(separator: "\n"))
-                .font(.system(size: 12))
-                .foregroundStyle(hit.shown ? RecorderPalette.text : RecorderPalette.dim)
-                .lineLimit(2)
-                .truncationMode(.tail)
+            Spacer(minLength: 6)
+            Text(verbatim: NumberWords.seconds(hit.untilSec - hit.sec))
+                .font(.system(size: 12, weight: .semibold, design: letters).monospacedDigit()).foregroundStyle(RecorderPalette.dim).fixedSize()
         }
-        .padding(.horizontal, 6).padding(.vertical, 4)
+        .padding(.horizontal, 9).padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 5).fill(selected ? RecorderPalette.zoom.opacity(0.25) : Color.clear))
+        .background(selected ? RecorderSkin.current.colors.well : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

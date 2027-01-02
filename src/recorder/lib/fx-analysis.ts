@@ -80,7 +80,15 @@ import { z } from "zod";
 import { exportAs, exportProgressPrinter, openProject, readTranscriptSegments } from "./edit";
 import { boxInProxy, proxyCanvas, readDisplayPlan } from "./proxy";
 import { readProgress, throwIfRequestCancelled } from "./request-context";
-import { displaySizes, extendBoxRuns, findOnScreen, frameShows, frameTexts, type ScreenHit } from "./screen-search";
+import {
+    displaySizes,
+    extendBoxRuns,
+    findOnScreen,
+    frameShows,
+    frameTexts,
+    joinStillHits,
+    type ScreenHit,
+} from "./screen-search";
 
 const { log } = logger.scoped("recorder-fx-analysis");
 
@@ -461,7 +469,7 @@ export async function findOnScreenOf(
     }
 
     log.debug({ video: project.source.video, query, hits: hits.length }, "find-screen read the movie's screen text");
-    return extendBoxRuns(hits, options.limit ?? 50);
+    return extendBoxRuns(joinStillHits(hits), options.limit ?? 50);
 }
 
 /** Frames a second around a hit's edges and while it moves: a scrolling line is placed every 0.2 s. */

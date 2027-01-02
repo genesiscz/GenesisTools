@@ -322,7 +322,7 @@ final class RecorderScreenFindViewTests: XCTestCase {
         // The selected moment offers to hide its text, and the preview outlines the line where the movie shows it.
         let selected = try EditorShots.write(ScreenFindInspector(model: model).padding(18), name: "find-on-screen-selected", width: 300)
         let offers = try EditorShots.text(selected).lowercased()
-        for word in ["hide this text", "mark it", "cut this moment"] {
+        for word in ["hide it", "mark it", "cut it out"] {
             XCTAssertTrue(offers.contains(word), "\(word) missing from: \(offers)")
         }
         let preview = ZStack {
