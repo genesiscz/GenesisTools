@@ -19,6 +19,26 @@ const TOKENS =
 /** A quotation in prose may break over lines, but not over an empty one. */
 const PROSE_QUOTED = /"(?:[^"\n]|\n(?![ \t]*\n))*"|`(?:[^`\n]|\n(?![ \t]*\n))*`/g;
 const QUOTED = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g;
+/**
+ * The signs of a comment that ends with its line, by the ending of the file, for a language without a scanner. Null: the
+ * language has no such comment. A file that stands in no row may use any of them.
+ */
+const LINE_SIGNS: [RegExp, RegExp | null][] = [
+    [
+        /\.(?:go|rs|java|kt|kts|scala|cs|dart|zig|proto|groovy|gradle|scss|less|jsonc?|json5|vue|svelte|astro|html?)$/i,
+        /\/\//,
+    ],
+    [/\.(?:c|h|cc|cpp|cxx|hh|hpp|m|mm)$/i, /\/\/|^\s*#/m],
+    [/\.(?:sh|bash|zsh|fish|rb|pl|pm|r|ex|exs|ps1|toml|properties|env|cmake|nix)$/i, /#/],
+    [/\.(?:tf|hcl)$/i, /#|\/\//],
+    [/\.sql$/i, /--|#/],
+    [/\.(?:lua|hs|elm|ada|adb|ads)$/i, /--/],
+    [/\.(?:clj|cljs|edn|lisp|el|scm|asm|ini)$/i, /;|#/],
+    [/\.(?:css|xml|svg)$/i, null],
+];
+const ANY_LINE_SIGN = /\/\/|#|--/;
+/** A character and then a string: a sign in one of them, as in a URL, starts no comment. */
+const SHORT_LITERALS = /'(?:\\.|[^'\\\n])'|"(?:[^"\\\n]|\\.)*"/g;
 
 export interface LooseMatch {
     from: number;
@@ -58,7 +78,11 @@ const meansSpace = ({
     inFind: number[];
 }): boolean => {
     const prose = PROSE.test(file);
-    const spans = prose ? between(content, PROSE_QUOTED) : (literalSpans(content, file) ?? between(content, QUOTED));
+    const scanned = prose ? between(content, PROSE_QUOTED) : literalSpans(content, file);
+    const spans = scanned ?? between(content, QUOTED);
+    const row = LINE_SIGNS.find(([ending]) => ending.test(file));
+    // Without a scanner nothing says where a comment starts, so a sign in the line is enough to refuse.
+    const sign = scanned !== null ? null : row === undefined ? ANY_LINE_SIGN : row[1];
     for (let index = 1; index < inFile.length; index++) {
         const a = inFile[index - 1];
         const b = inFile[index];
@@ -75,6 +99,12 @@ const meansSpace = ({
         }
 
         if (!prose && content[a] === content[b] && /["'`]/.test(content[a])) {
+            return true;
+        }
+
+        // Up to the character behind the gap, which may be the sign itself.
+        const inLine = content.slice(content.lastIndexOf("\n", a) + 1, b + 2).replace(SHORT_LITERALS, "");
+        if (lineEnd && sign?.test(inLine)) {
             return true;
         }
 

@@ -75,6 +75,40 @@ describe("a find that differs in white space only", () => {
     });
 });
 
+describe("a comment keeps its line end", () => {
+    const miss = (content: string, find: string, file: string) =>
+        edit(content, { find, replace: "x" }, `/repo/${file}`).status;
+
+    test("comments that touch are each their own, in Swift and PHP", () => {
+        const text = "/* note */\n// see\nstop();\n";
+        for (const file of ["a.swift", "a.php", "a.ts"]) {
+            expect(miss(text, "// see stop();", file)).toBe("MISS");
+        }
+        expect(miss("$a = <<<EOT\n# two  words\nEOT;\n", "# two words", "a.php")).toBe("MISS");
+    });
+
+    test("without a scanner a sign of a comment keeps the line ends beside it", () => {
+        for (const file of ["a.go", "a.rs", "a.java", "a.c", "a.unknown"]) {
+            expect(miss("// note stop();\n", "// note\nstop();", file)).toBe("MISS");
+            expect(miss("// note\nstop();\n", "// note stop();", file)).toBe("MISS");
+        }
+
+        expect(miss("go # see\nstop\n", "# see stop", "a.sh")).toBe("MISS");
+        expect(miss("go -- see\nstop\n", "-- see stop", "a.sql")).toBe("MISS");
+        expect(miss("#define A 1\nint b;\n", "#define A 1 int b;", "a.c")).toBe("MISS");
+    });
+
+    test("a sign in a string, or one the language does not have, refuses nothing", () => {
+        expect(miss('call("http://x", a,\n    b)\n', 'call("http://x", a, b)', "a.go")).toBe("OK");
+        expect(miss("a {\n    width: var(--w);\n}\n", "width: var(--w); }", "a.css")).toBe("OK");
+        expect(miss("#[derive(Debug)]\nstruct A;\n", "#[derive(Debug)] struct A;", "a.rs")).toBe("OK");
+    });
+
+    test("a string that goes on behind a backslash and CR LF keeps its white space", () => {
+        expect(miss("const a = 'one \\\r\ntwo  words';\r\n", "two words", "a.ts")).toBe("MISS");
+    });
+});
+
 describe("a refusal shows what stands there", () => {
     test("lines in the wrong order are marked, and a line repeated in a big file costs no quadratic copy", () => {
         const { reason } = edit("const a = 1;\nconst b = 2;\n", { find: "const b = 2;\nconst a = 1;", replace: "x" });

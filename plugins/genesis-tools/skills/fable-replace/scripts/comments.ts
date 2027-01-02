@@ -132,7 +132,13 @@ export const scanComments = (
         while (i < n) {
             const c = src[i];
             if (c === "\\") {
-                i += 2;
+                // A backslash before a line end continues the string, and CR LF is one line end.
+                const crlf = src[i + 1] === "\r" && src[i + 2] === "\n";
+                if (crlf || src[i + 1] === "\n") {
+                    line += 1;
+                }
+
+                i += crlf ? 3 : 2;
                 continue;
             }
             if (c === "\n") {
@@ -169,6 +175,10 @@ export const scanComments = (
                 literals?.push({ start: i, end: Math.min(n, i + (c === "\\" ? 2 : 1)) });
             }
             if (c === "\\") {
+                if (next === "\n") {
+                    line += 1;
+                }
+
                 i += 2;
                 continue;
             }

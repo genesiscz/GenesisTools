@@ -65,48 +65,15 @@ const typeScriptSpans = (text: string): LiteralSpan[] => {
     for (const span of strings) {
         const quote = text[span.start - 1];
         const newline = text.indexOf("\n", span.start);
-        if ((quote === '"' || quote === "'") && newline !== -1 && newline < span.end && text[newline - 1] !== "\\") {
-            span.end = newline;
+        if ((quote === '"' || quote === "'") && newline !== -1 && newline < span.end) {
+            const continued = /\\\r?$/.test(text.slice(Math.max(0, newline - 2), newline));
+            if (!continued) {
+                span.end = newline;
+            }
         }
     }
 
     return [...comments, ...strings];
-};
-
-/** The runs that a mask blanked, and what each one was. */
-const maskedSpans = (text: string, mask: string): LiteralSpan[] => {
-    const spans: LiteralSpan[] = [];
-    const blank = (at: number): boolean => mask[at] === " " || mask[at] === "\n";
-    let at = 0;
-    while (at < text.length) {
-        if (!blank(at)) {
-            at += 1;
-            continue;
-        }
-
-        let end = at;
-        let first = -1;
-        while (end < text.length && blank(end)) {
-            if (first === -1 && mask[end] !== text[end]) {
-                first = end;
-            }
-
-            end += 1;
-        }
-
-        if (first !== -1) {
-            const before = text.slice(0, first).trimEnd().at(-1);
-            const head = text.slice(first, first + 2);
-            const quoted = before === '"' || before === "'";
-            const line = head === "//" || head.startsWith("#");
-            const kind = quoted ? "string" : line ? "line-comment" : head === "/*" ? "comment" : "string";
-            spans.push({ start: at, end, kind });
-        }
-
-        at = end;
-    }
-
-    return spans;
 };
 
 /** The strings and comments of a text; null for a language without a scanner. */
@@ -115,6 +82,16 @@ export const literalSpans = (text: string, file: string): LiteralSpan[] | null =
         return typeScriptSpans(text);
     }
 
-    const mask = codeMask(text, file);
-    return mask === null ? null : maskedSpans(text, mask);
+    // The scanner says where each one starts and ends: a mask shows two comments that touch as one blank run.
+    const spans: LiteralSpan[] = [];
+    switch (importLanguage(file)) {
+        case "swift":
+            maskSwift(text, spans);
+            return spans;
+        case "php":
+            maskPhp(text, spans);
+            return spans;
+        default:
+            return null;
+    }
 };

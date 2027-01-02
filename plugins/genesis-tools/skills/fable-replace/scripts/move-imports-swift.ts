@@ -19,6 +19,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { scanComments } from "./comments";
+import type { LiteralSpan } from "./lexical";
 import {
     displayPath,
     listProjectFiles,
@@ -83,7 +84,7 @@ const interpolationEnd = (text: string, from: number): number => {
  * `text` with comments (nested block comments too) and string bodies blanked; offsets are kept.
  * An interpolation (`\(expr)`, `\#(expr)` in a raw string) is code and stays, itself masked.
  */
-export const maskSwift = (text: string): string => {
+export const maskSwift = (text: string, spans?: LiteralSpan[]): string => {
     const chars = text.split("");
     const blank = (from: number, to: number): void => {
         for (let k = from; k < to && k < chars.length; k++) {
@@ -92,12 +93,19 @@ export const maskSwift = (text: string): string => {
             }
         }
     };
+    const content = (from: number, to: number): void => {
+        blank(from, to);
+        if (to > from) {
+            spans?.push({ start: from, end: Math.min(to, text.length), kind: "string" });
+        }
+    };
     let i = 0;
     while (i < text.length) {
         if (text.startsWith("//", i)) {
             const newline = text.indexOf("\n", i);
             const end = newline === -1 ? text.length : newline;
             blank(i, end);
+            spans?.push({ start: i, end, kind: "line-comment" });
             i = end;
             continue;
         }
@@ -125,6 +133,7 @@ export const maskSwift = (text: string): string => {
             }
 
             blank(i, j);
+            spans?.push({ start: i, end: Math.min(j, text.length), kind: "comment" });
             i = j;
             continue;
         }
@@ -141,8 +150,10 @@ export const maskSwift = (text: string): string => {
                 if (text.startsWith(interpolation, j)) {
                     const from = j + interpolation.length;
                     const end = interpolationEnd(text, from);
-                    blank(literal, from);
-                    const inner = maskSwift(text.slice(from, end));
+                    content(literal, from);
+                    const nested: LiteralSpan[] = [];
+                    const inner = maskSwift(text.slice(from, end), nested);
+                    spans?.push(...nested.map((one) => ({ ...one, start: one.start + from, end: one.end + from })));
                     for (let k = 0; k < inner.length; k++) {
                         chars[from + k] = inner[k];
                     }
@@ -168,7 +179,7 @@ export const maskSwift = (text: string): string => {
                 j++;
             }
 
-            blank(literal, j);
+            content(literal, j);
             i = Math.min(text.length, j + close.length);
             continue;
         }

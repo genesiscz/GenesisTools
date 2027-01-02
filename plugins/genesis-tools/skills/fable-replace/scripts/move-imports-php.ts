@@ -16,6 +16,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { LiteralSpan } from "./lexical";
 import {
     displayPath,
     listProjectFiles,
@@ -31,7 +32,7 @@ import {
 import type { FileEdit, Op } from "./types";
 
 /** `text` with comments, string bodies and heredocs blanked; offsets are kept. */
-export const maskPhp = (text: string): string => {
+export const maskPhp = (text: string, spans?: LiteralSpan[]): string => {
     const chars = text.split("");
     const blank = (from: number, to: number): void => {
         for (let k = from; k < to && k < chars.length; k++) {
@@ -47,6 +48,7 @@ export const maskPhp = (text: string): string => {
             const newline = text.indexOf("\n", i);
             const end = newline === -1 ? text.length : newline;
             blank(i, end);
+            spans?.push({ start: i, end, kind: "line-comment" });
             i = end;
             continue;
         }
@@ -55,6 +57,7 @@ export const maskPhp = (text: string): string => {
             const close = text.indexOf("*/", i + 2);
             const end = close === -1 ? text.length : close + 2;
             blank(i, end);
+            spans?.push({ start: i, end, kind: "comment" });
             i = end;
             continue;
         }
@@ -66,6 +69,11 @@ export const maskPhp = (text: string): string => {
             const found = closer.exec(text.slice(bodyStart));
             const end = found === null ? text.length : bodyStart + (found.index ?? 0);
             blank(bodyStart, end);
+            if (end > bodyStart) {
+                // From the line end in front of the body, so its first line counts as inside of the string.
+                spans?.push({ start: bodyStart - 1, end, kind: "string" });
+            }
+
             i = end;
             continue;
         }
@@ -77,6 +85,10 @@ export const maskPhp = (text: string): string => {
             }
 
             blank(i + 1, j);
+            if (j > i + 1) {
+                spans?.push({ start: i + 1, end: Math.min(j, text.length), kind: "string" });
+            }
+
             i = j + 1;
             continue;
         }
