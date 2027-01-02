@@ -249,6 +249,35 @@ describe("giving an order", () => {
         });
     });
 
+    it("the message of an order that was ended gives no other order, in any wording or scope", async () => {
+        await inHome(async () => {
+            const words = said(now);
+            const order = (text: string, issuer: OrderIssuer) =>
+                issueOrder({
+                    text,
+                    scope: { kind: "session", sessionId: "s1" },
+                    until: day(12),
+                    issuer,
+                    propose: false,
+                    now,
+                });
+            const first = await order("Use staging.", agent(words));
+            const second = await order("Push on Fridays only.", agent(words));
+            expect([first.reach, second.reach]).toEqual(["active", "active"]);
+
+            await endOrders([first.order.id], now);
+            expect(await order("Work on staging from now on.", agent(words))).toMatchObject({
+                reach: "proposed",
+                why: "an order from the same message was ended",
+            });
+            // The other order of that message stays in force, and a person or newer words are free.
+            expect((await order("Push on Fridays only.", agent(words))).reach).toBe("active");
+            expect((await order("Work on staging.", { kind: "person" })).reach).toBe("active");
+            const newer = said(new Date(now.getTime() + 60_000));
+            expect((await order("Use staging again.", agent(newer))).reach).toBe("active");
+        });
+    });
+
     it("a yes counts only when it is newer than the terms, and only while the proposal runs", async () => {
         await inHome(async () => {
             const first = await give(agent(null), day(12));

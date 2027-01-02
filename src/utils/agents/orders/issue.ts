@@ -87,6 +87,17 @@ function wordsAreStale(
 }
 
 /**
+ * Whether an order that came from the same message was ended. The agent writes the order and only quotes the message, so
+ * with other wording the old words could bring back what was ended. They prove nothing more, also for a second order
+ * that the message held: that one becomes a proposal.
+ */
+function wordsAreSpent(orders: readonly StandingOrder[], words: OrderWords): boolean {
+    return orders.some(
+        (row) => row.state === "ended" && row.words?.sessionId === words.sessionId && row.words.at === words.at
+    );
+}
+
+/**
  * Stores an order. The same text in the same scope is the same order: with words or a person behind it, it gets the new
  * end and stays one row. Without them an order in force stays as it is, and the new terms wait beside it as a proposal.
  */
@@ -118,10 +129,15 @@ export async function issueOrder(input: {
             const rows = orders.filter((order) => sameOrder(order, { text, scope: input.scope }));
             const held = rows.find((order) => order.state === "active" && isLive(order, input.now));
             const proposal = rows.find((order) => order.state === "proposed" && isLive(order, input.now));
+            const doubt = !words
+                ? null
+                : wordsAreStale(rows, { words, until, now: input.now })
+                  ? "the user's words are older than what they would change"
+                  : wordsAreSpent(orders, words)
+                    ? "an order from the same message was ended"
+                    : null;
             const reach =
-                asked.reach === "active" && words && wordsAreStale(rows, { words, until, now: input.now })
-                    ? { reach: "proposed" as const, why: "the user's words are older than what they would change" }
-                    : asked;
+                asked.reach === "active" && doubt !== null ? { reach: "proposed" as const, why: doubt } : asked;
 
             if (reach.reach === "proposed" && held && held.until === until) {
                 return { order: { ...held }, again: true, reach: "active" };
