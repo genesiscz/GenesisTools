@@ -14,10 +14,11 @@ import XCTest
 final class RmApproveTests: XCTestCase {
     @MainActor
     func testALargeRequestRendersItsHeadingAndDecisionControls() async throws {
-        let items = (0..<1_000).map { RmApproveItem(path: "/samples/frame-\($0).png", kind: "file", bytes: 4_096,
+        // One window for ten requests had 8,178 rows (2027-01-02).
+        let items = (0..<8_200).map { RmApproveItem(path: "/samples/frame-\($0).png", kind: "file", bytes: 4_096,
                                                   empty: false, storedAt: nil, reason: "Sample capture") }
         let content = RmWindowContent.build(request(items, asker: nil), icons: false, markdownApp: false)
-        let model = ApprovalDialogModel(title: "Approval layout check", purpose: "Preview of 1000 sample files. No deletion is connected.",
+        let model = ApprovalDialogModel(title: "Approval layout check", purpose: "Preview of 8200 sample files. No deletion is connected.",
                                         symbol: "trash.fill", facts: [], details: [], warning: nil, footnote: "Preview only",
                                         rememberChoices: [], rememberNote: nil, allowTitle: "Approve", deadline: nil,
                                         identifier: "approval-render-test", items: content.items, summary: content.summary,
