@@ -299,23 +299,19 @@ final class RentedGpuCardTests: XCTestCase {
 
     private func setUpCard() throws -> RentedGpuState { try card(state: "asleep", words: "Asleep. Wakes in about 65 s, about $0.19.") }
 
-    func testTheLimitIsAnAmountAndIsSavedByThePress() async throws {
-        XCTAssertEqual(RentedGpuStore.amount(" $12,50 "), 12.5)
-        XCTAssertNil(RentedGpuStore.amount("0"))
-        XCTAssertNil(RentedGpuStore.amount("ten"))
+    func testAPickedLimitIsSavedAtOnce() async throws {
         let client = FakeGpu(try setUpCard()), store = RentedGpuStore(client: client)
         await store.read()
-        XCTAssertEqual(store.limitText, "30.00")
+        XCTAssertEqual(store.shownLimitCents, 3_000)
         XCTAssertEqual(store.card.flatMap { RentedGpuStore.moneyWords($0) }, "$3.14 of $30.00 used this month, as this Mac counts it.")
         XCTAssertEqual(client.calls, [], "reading the card changes nothing")
-        store.limitText = "12,50"
-        await store.saveLimit()
+        await store.pickLimit(1_250)
         XCTAssertEqual(client.calls, ["setLimit 12.5"])
         XCTAssertEqual(store.card?.limitUsd, 12.5)
         client.refuses = true
-        store.limitText = "20"
-        await store.saveLimit()
+        await store.pickLimit(2_000)
         XCTAssertEqual(store.actionError, "Only a person does this.")
+        XCTAssertEqual(store.shownLimitCents, 1_250, "a refused limit is not shown as saved")
     }
 
     func testSetUpNeedsAnAccountAndALimit() async throws {
@@ -323,7 +319,7 @@ final class RentedGpuCardTests: XCTestCase {
         let client = FakeGpu(off), store = RentedGpuStore(client: client)
         await store.read()
         XCTAssertFalse(store.canSetUp, "there is no hidden limit")
-        store.limitText = "30"
+        await store.pickLimit(3_000)
         XCTAssertTrue(store.canSetUp)
         await store.setUp()
         XCTAssertEqual(client.calls, ["setUp work 30.0"])

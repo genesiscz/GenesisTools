@@ -92,7 +92,9 @@ final class RentedGpuStore: ObservableObject {
     @Published private(set) var isSettingUp = false
     @Published private(set) var isBusy = false
     @Published var account = ""
-    @Published var limitText = ""
+    /// The limit that he picked here, in cents; zero until he did.
+    @Published private(set) var limitCents = 0
+    private var reads = 0
     /// The first read answered, well or not: a snapshot of the page waits for it.
     private(set) var settled = false
     private let client: any RentedGpuClient
@@ -113,38 +115,39 @@ final class RentedGpuStore: ObservableObject {
     }
 
     func read() async {
+        reads += 1
+        let mine = reads
         do {
             let fresh = try await client.card()
-            let old = card?.limitUsd
+            // A later read was asked meanwhile, and an older answer must not put a number back.
+            guard mine == reads else { return }
             card = fresh
             loadError = nil
             if account.isEmpty { account = fresh.accounts.first ?? "" }
-            // What he types stays; only a limit that changed replaces it.
-            if limitText.isEmpty || old != fresh.limitUsd { limitText = fresh.limitUsd.map { Self.dollars($0) } ?? limitText }
         } catch {
+            guard mine == reads else { return }
             loadError = error.localizedDescription
         }
         settled = true
     }
 
-    static func dollars(_ usd: Double) -> String { String(format: "%.2f", usd) }
+    static func cents(_ usd: Double) -> Int { Int((usd * 100).rounded()) }
 
-    /// Nil when the text is no amount of money above zero. A comma is a decimal point too.
-    static func amount(_ text: String) -> Double? {
-        let typed = text.trimmingCharacters(in: CharacterSet(charactersIn: "$ ").union(.whitespacesAndNewlines)).replacingOccurrences(of: ",", with: ".")
-        guard let usd = Double(typed), usd > 0, usd.isFinite else { return nil }
-        return usd
-    }
+    /// What the limit field shows: the limit of the set-up, or before one what he picked.
+    var shownLimitCents: Int { card?.limitUsd.map(Self.cents) ?? limitCents }
+
+    static func dollars(_ usd: Double) -> String { String(format: "%.2f", usd) }
 
     static func moneyWords(_ card: RentedGpuState) -> String? {
         guard let used = card.usedUsd, let limit = card.limitUsd else { return nil }
         return "$\(dollars(used)) of $\(dollars(limit)) used this month, as this Mac counts it."
     }
 
-    var canSetUp: Bool { !account.trimmingCharacters(in: .whitespaces).isEmpty && Self.amount(limitText) != nil && !isSettingUp && card?.missing == nil }
+    var canSetUp: Bool { !account.trimmingCharacters(in: .whitespaces).isEmpty && limitCents > 0 && !isSettingUp && card?.missing == nil }
 
     func setUp() async {
-        guard canSetUp, let limit = Self.amount(limitText) else { return }
+        guard canSetUp else { return }
+        let limit = Double(limitCents) / 100
         isSettingUp = true
         defer { isSettingUp = false }
         await act { try await self.client.setUp(account: self.account.trimmingCharacters(in: .whitespaces), limitUsd: limit) }
@@ -154,9 +157,12 @@ final class RentedGpuStore: ObservableObject {
         do { try await client.stop() } catch { actionError = error.localizedDescription }
     }
 
-    func saveLimit() async {
-        guard let limit = Self.amount(limitText) else { return actionError = "Write the limit as an amount of dollars above zero." }
-        await act { try await self.client.setLimit(limit) }
+    /// One committed value of the number field. After the set-up it is saved at once, as every number of the settings is.
+    func pickLimit(_ cents: Int) async {
+        guard cents > 0 else { return }
+        limitCents = cents
+        guard card?.isSetUp == true else { return }
+        await act { try await self.client.setLimit(Double(cents) / 100) }
     }
 
     func remove() async {
@@ -244,15 +250,12 @@ struct RentedGpuCard: View {
 
     private func limitRow(_ card: RentedGpuState) -> some View {
         NativeSettingsRow("Limit of the month", detail: "In dollars. The GPU never starts when a start could pass it.") {
-            HStack(spacing: 6) {
-                TextField("30.00", text: $store.limitText).frame(width: 80).multilineTextAlignment(.trailing)
-                    .accessibilityLabel("Limit of the month in dollars").accessibilityIdentifier("rentedGpu.limit")
-                if card.isSetUp {
-                    Button("Save") { Task { await store.saveLimit() } }
-                        .buttonStyle(.bordered).nativeSettingsPointer()
-                        .disabled(store.isBusy || RentedGpuStore.amount(store.limitText) == card.limitUsd)
-                }
-            }
+            KitNumberField("Limit of the month in dollars",
+                           value: Binding(get: { store.shownLimitCents }, set: { cents in Task { await store.pickLimit(cents) } }),
+                           // Zero is "not picked yet", which only a GPU that is not set up can have.
+                           in: (card.isSetUp ? 1 : 0)...10_000_000, step: 100, prefix: .text("$"),
+                           identifier: "rentedGpu.limit", minWidth: 136, fractionDigits: 2)
+                .disabled(store.isBusy)
         }
     }
 
@@ -261,7 +264,14 @@ struct RentedGpuCard: View {
             TextField("Name", text: $store.account).frame(width: 160).accessibilityLabel("\(card.company) account")
                 .accessibilityIdentifier("rentedGpu.account")
         }
-        Button("Set up the rented GPU") { Task { await store.setUp() } }
+        Button(store.limitCents > 0 ? "Set up with a limit of $\(RentedGpuStore.dollars(Double(store.limitCents) / 100))" : "Set up the rented GPU") {
+            // A click does not end the editing of the number field, so a number that is typed and not entered is taken first.
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            Task {
+                try? await Task.sleep(for: .milliseconds(50))
+                await store.setUp()
+            }
+        }
             .buttonStyle(.borderedProminent).nativeSettingsPointer().disabled(!store.canSetUp)
             .accessibilityIdentifier("rentedGpu.setUp")
     }

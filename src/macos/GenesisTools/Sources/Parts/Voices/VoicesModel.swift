@@ -628,6 +628,8 @@ final class VoicesModel {
         let seconds = max(next.timeIntervalSinceNow, 0) + 1
         sleepWatch = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
+            // A window that nobody sees reads when it is seen again.
+            while !Task.isCancelled, self?.isSeen == false { try? await Task.sleep(for: .seconds(1)) }
             if !Task.isCancelled { await self?.read() }
         }
     }
