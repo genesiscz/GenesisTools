@@ -71,7 +71,9 @@ measured. So the rule of this skill is simple: no change, and no claim, without 
   command in `references/profiling.md` section 5.
 - "Does it write too much?" Check bytes written per poll and the macOS `.diag` disk-writes report.
 - "What reads, writes or computes on this Mac now, short processes too?" → `bun scripts/benchmarks/io/watch.ts --seconds
-  60 --by read|written|cpu|memory`. A load average and `top` show neither a 2 s process nor a disk read.
+  60 --by read` (`--by` also takes `written`, `cpu` and `memory`). A load average and `top` show neither a 2 s process
+  nor a disk read. The ranking is sampled every 200 ms (`--every`): a shorter process can be missed, the last interval of
+  a process is not counted, and only the processes of your own user are read.
 - "What starts all the time, and what does one start cost?" → `bun scripts/benchmarks/io/pollers.ts` ranks the starts from
   the logs; `bun scripts/benchmarks/io/polled.ts` runs each polled command first, again, after a touch and after one new
   line, and a command that costs the same each time remembers nothing (`scripts/benchmarks/README.md`).
