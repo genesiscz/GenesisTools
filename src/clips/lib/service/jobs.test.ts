@@ -441,7 +441,8 @@ describe("Stop all", () => {
         await until("the renderer", () => calls().some((line) => line.startsWith("renderer")));
         await stopAll();
         await until("the renderer is ended", () => !descendantPids(child.pid).some(lives), 10_000);
-        expect(readdirSync(join(clipDir("v-1"), "exports"))).toEqual([]);
+        // The service removes it after it heard of the end, which is a moment later.
+        await until("the half movie is gone", () => readdirSync(join(clipDir("v-1"), "exports")).length === 0);
         writeFileSync(clipsDir("finish"), "");
         await goOn();
         await until("the export", () => !jobsNow().some(isOpen));
