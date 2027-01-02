@@ -208,6 +208,14 @@ final class RecorderTransitionsPageTests: XCTestCase {
         XCTAssertEqual(sizes(2, "c"), ["c": .sign], "no room, and only the chosen one is seen")
     }
 
+    // Regression test: the sign lay over the grip of a chosen piece, so a hand that wanted to trim opened the transitions.
+    func testAtTheEdgesOfTheChosenPieceASignLeavesTheGripFree() {
+        let joins = EditJoin.all(project())
+        XCTAssertEqual(JoinChips.sizes(joins, chosen: nil, trimmed: "c", scale: TimelineScale(pointsPerSecond: 40)), ["b": .sign, "c": .dot, "d": .dot])
+        XCTAssertEqual(joins.filter { $0.isEdge(of: "c") }.map(\.id), ["c", "d"])
+        XCTAssertEqual(joins.filter { $0.isEdge(of: nil) }, [])
+    }
+
     func testTheFilmOfATileRestsBetweenTwoRounds() {
         let frames = stride(from: 0.0, to: 1.42, by: 0.02).map { TransitionPicture.frame(at: Date(timeIntervalSinceReferenceDate: 1.42 * 100 + $0), of: 14, ms: 420) }
         XCTAssertEqual(frames.first, 0)

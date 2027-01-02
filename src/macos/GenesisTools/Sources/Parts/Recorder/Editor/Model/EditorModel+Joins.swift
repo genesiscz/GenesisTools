@@ -20,6 +20,8 @@ struct EditJoin: Identifiable, Equatable {
     /// The longest transition that has room: half of each neighbour, on both sides.
     var roomMs: Int { Int(min(before.outputDurationUs, after.outputDurationUs) / 1000) }
 
+    func isEdge(of piece: String?) -> Bool { piece == before.id || piece == after.id }
+
     /// Every one in the order of playing. The rule is `transitionJoins` of fx.ts, with the splits in it.
     static func all(_ project: EditProject) -> [EditJoin] {
         let settings = project.transitions

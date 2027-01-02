@@ -10,14 +10,15 @@ struct JoinChips: View {
 
     var body: some View {
         let _ = RenderProbe.hit("recorder.joinChips")
-        let joins = model.joins, sizes = Self.sizes(joins, chosen: model.selection.ref?.id, scale: scale)
+        let trimmed: String? = if case let .clip(id) = model.selection { id } else { nil }
+        let joins = model.joins, sizes = Self.sizes(joins, chosen: model.selection.ref?.id, trimmed: trimmed, scale: scale)
         let library = TransitionLibrary.shared
         ForEach(joins) { join in
             if let size = sizes[join.id] {
                 JoinChip(join: join, size: size, isOn: model.selection == .join(join.id), says: Self.says(join, library.name(of: join.transition, model.shape(of: join)))) {
                     model.choose(ItemRef(kind: "join", id: join.id))
                 }
-                    .offset(x: scale.x(join.atUs) - size.rawValue / 2, y: (TimelineView.clipLaneHeight - size.rawValue) / 2)
+                    .offset(x: scale.x(join.atUs) - size.rawValue / 2, y: join.isEdge(of: trimmed) ? 3 : (TimelineView.clipLaneHeight - size.rawValue) / 2)
             }
         }
     }
@@ -27,13 +28,16 @@ struct JoinChips: View {
         return join.transition.lookID == EditProject.Transition.cut ? "A cut. Click to give it a transition" : "\(name), \(join.transition.ms) ms"
     }
 
-    /// The room of a join is the way to its nearer neighbour. A split is always small: nobody sees it in the movie.
-    static func sizes(_ joins: [EditJoin], chosen: String?, scale: TimelineScale) -> [String: Size] {
+    /// The room of a join is the way to its nearer neighbour. A split is always small: nobody sees it in the movie. At the edges of
+    /// the chosen piece a join is small too and stands at the top, because there the hand takes the edge to trim it.
+    static func sizes(_ joins: [EditJoin], chosen: String?, trimmed: String? = nil, scale: TimelineScale) -> [String: Size] {
         let places = joins.map { scale.x($0.atUs) }
         return joins.indices.reduce(into: [:]) { sizes, at in
             let left = at == 0 ? CGFloat.infinity : places[at] - places[at - 1], right = at + 1 == places.count ? .infinity : places[at + 1] - places[at], room = min(left, right)
             if joins[at].id == chosen {
                 sizes[joins[at].id] = .sign
+            } else if joins[at].isEdge(of: trimmed) {
+                sizes[joins[at].id] = .dot
             } else if room >= 34, !joins[at].isSplit {
                 sizes[joins[at].id] = .sign
             } else if room >= 15 {
