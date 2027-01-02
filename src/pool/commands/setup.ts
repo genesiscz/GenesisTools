@@ -28,12 +28,12 @@ export function registerSetupCommands(program: Command): void {
     program
         .command("uninstall")
         .description("Take the block out of the shell files; the shims become files that only find the real program")
-        .action(() => {
+        .action(async () => {
             if (refuseWithoutPerson("Changing your shell files")) {
                 return;
             }
 
-            const { programs, files } = uninstallPool();
+            const { programs, files } = await uninstallPool();
             out.log.success(
                 `Shims that only pass through: ${list(programs)}. Shell files that changed: ${list(files)}.`
             );

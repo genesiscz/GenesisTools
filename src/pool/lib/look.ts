@@ -23,6 +23,7 @@ import {
     settle,
     type Ticket,
     ticketsDir,
+    withPoolLock,
 } from "@genesiscz/utils/pool";
 import { classifyCommand } from "@genesiscz/utils/process/classify";
 import { listProcesses, readProcess, readProcessEnvKeys, readProcessUsages } from "@genesiscz/utils/process/processes";
@@ -225,7 +226,7 @@ export async function look(): Promise<LookResult> {
     const jobs = await sampleJobs(line.running);
     const at = Date.now();
     const round = (value: number): number => Math.round(value * 100) / 100;
-    dropTrials("ended");
+    await withPoolLock(() => dropTrials("ended"));
     const dims = { mode: mode.name, state: measuredState(config.policy.state, readTrials().length) };
     metrics.record(POOL_METRICS_PROJECT, "desk.felt", round(felt.loopMs), dims);
     metrics.record(POOL_METRICS_PROJECT, "desk.late", round(felt.lateMs), dims);

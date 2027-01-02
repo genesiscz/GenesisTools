@@ -77,14 +77,14 @@ export function registerSteerCommands(program: Command): void {
         .command("quiet")
         .description('Be nicer to the Mac: the small numbers of the mode "low" for all sessions, also from an agent')
         .argument("[time]", "how long, such as 30m or 2h", DEFAULT_TIME)
-        .action((time: string) => {
+        .action(async (time: string) => {
             const until = endOf(time);
 
             if (until === null) {
                 return;
             }
 
-            const choice = chooseMode({ mode: "low", until, by: agentHere() ? "agent" : "owner" });
+            const choice = await chooseMode({ mode: "low", until, by: agentHere() ? "agent" : "owner" });
 
             if (!choice.ok) {
                 const end =
@@ -104,14 +104,14 @@ export function registerSteerCommands(program: Command): void {
         .command("away")
         .description("Nobody is at the Mac: the big numbers, also while somebody uses it")
         .argument("[time]", "how long, such as 30m or 2h", DEFAULT_TIME)
-        .action((time: string) => {
+        .action(async (time: string) => {
             const until = endOf(time);
 
             if (until === null || refuseWithoutPerson("Lifting the limits")) {
                 return;
             }
 
-            chooseMode({ mode: "away", until, by: "owner" });
+            await chooseMode({ mode: "away", until, by: "owner" });
             out.log.success(`The big numbers until ${formatClock(until)}.`);
             warnWhenItDoesNothing();
         });

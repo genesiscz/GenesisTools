@@ -62,8 +62,8 @@ export function registerTrialCommands(program: Command): void {
 
             try {
                 const { quote, saidIn } = flags;
-                const trials = await startTrial({ sessions, state, lastsMs, quote, saidIn }, by);
-                await writeShims();
+                const wish = { sessions, state, lastsMs, quote, saidIn };
+                const trials = await startTrial(wish, by, Date.now(), () => writeShims());
                 out.log.success(`The pool is ${state} for these sessions until ${formatClock(trials[0].until)}.`);
                 out.println(trialLines(trials).join("\n"));
                 out.println(

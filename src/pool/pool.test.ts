@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { env } from "@genesiscz/utils/env";
+import { getGenesisToolsConfigPath } from "@genesiscz/utils/GenesisTools/config";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Dims } from "@genesiscz/utils/metrics";
 import {
     agentVariables,
+    chosenFile,
     dropTrials,
     POOL_KINDS,
     type PoolState,
@@ -16,14 +18,16 @@ import {
     shimPrograms,
     trialDir,
     trialFile,
+    withPoolLock,
 } from "@genesiscz/utils/pool";
 import { COMMAND_LINES } from "@genesiscz/utils/pool/__fixtures__/command-lines";
 import { ownerRecord, type Ticket, writeTicket } from "@genesiscz/utils/pool/tickets";
 import { persistentFixture } from "@genesiscz/utils/test/persistent-fixture";
 import { isMac } from "@genesiscz/utils/test/skip";
+import { front } from "./front";
 import { type ShimSandbox, STAND_IN, shimSandbox } from "./lib/check";
 import { folderOf, lineOfProcess, shownCommand } from "./lib/command-line";
-import { buildFront, installPool, uninstallPool } from "./lib/install";
+import { buildFront, installPool, uninstallPool, writeShims } from "./lib/install";
 import { type JobSeen, measuredState, remember } from "./lib/look";
 import { BLOCK_START, renderBlock, withBlock } from "./lib/shim";
 import { chooseMode, forgetChoice, setPoolState } from "./lib/state-change";
@@ -177,7 +181,7 @@ test.skipIf(!isMac)(
         mkdirSync(trialDir(), { recursive: true });
         writeFileSync(trialFile("session-of-a-trial"), "{}");
 
-        expect(uninstallPool(home).files).toEqual([".zshenv", ".zshrc"]);
+        expect((await uninstallPool(home)).files).toEqual([".zshenv", ".zshrc"]);
         expect(readdirSync(trialDir())).toEqual([]);
         expect(readFileSync(join(home, ".zshrc"), "utf8").trim()).toBe("alias a=b");
         expect(readFileSync(poolDir("bin", "swift"), "utf8")).not.toContain("front.js");
@@ -252,17 +256,77 @@ test("a look remembers heavy work without a turn, and forgets it after a month",
     });
 });
 
-test("an agent never ends a choice of the owner, and the owner ends every choice", () => {
+test("a choice waits for the owner's choice that is being written, and then yields to it", async () => {
+    const until = Date.now() + 60_000;
+    mkdirSync(poolDir(), { recursive: true });
+    let asked: ReturnType<typeof chooseMode> | undefined;
+
+    try {
+        await withPoolLock(async () => {
+            asked = chooseMode({ mode: "low", until, by: "agent" });
+            await Bun.sleep(50);
+            writeFileSync(chosenFile(), SafeJSON.stringify({ mode: "away", until, by: "owner" }));
+        });
+        expect(await asked).toEqual({ ok: false, stays: { mode: "away", until, by: "owner" } });
+    } finally {
+        forgetChoice();
+    }
+});
+
+test("the front drops an ended trial for a shim, and not for doctor, which names no session", async () => {
+    const session = "0199f0c2-7a11-7d33-9f00-dddddddddddd";
+    mkdirSync(trialDir(), { recursive: true });
+    mkdirSync(poolDir(), { recursive: true });
+    writeFileSync(poolDir("off"), "");
+    writeFileSync(trialFile(session), SafeJSON.stringify({ v: 1, session, state: "on", until: 1, by: "owner" }));
+
+    try {
+        expect(await front([])).toBe("");
+        expect(existsSync(trialFile(session))).toBe(true);
+        expect(await front(["tests", "1", session])).toBe("");
+        expect(existsSync(trialFile(session))).toBe(false);
+    } finally {
+        dropTrials("all");
+        rmSync(poolDir("off"), { force: true });
+    }
+});
+
+test.skipIf(!isMac)(
+    "an install that runs while somebody switches the pool on does not bring the off file back",
+    async () => {
+        const config = getGenesisToolsConfigPath();
+        const before = existsSync(config) ? readFileSync(config, "utf8") : null;
+        mkdirSync(dirname(config), { recursive: true });
+        writeFileSync(config, SafeJSON.stringify({ pool: { state: "off" } }));
+        rmSync(poolDir("off"), { force: true });
+
+        try {
+            const written = writeShims(standIns);
+            writeFileSync(config, SafeJSON.stringify({ pool: { state: "on" } }));
+            await written;
+            expect(existsSync(poolDir("off"))).toBe(false);
+        } finally {
+            if (before === null) {
+                rmSync(config, { force: true });
+            } else {
+                writeFileSync(config, before);
+            }
+        }
+    },
+    30_000
+);
+
+test("an agent never ends a choice of the owner, and the owner ends every choice", async () => {
     const hour = 60 * 60_000;
     mkdirSync(poolDir(), { recursive: true });
     const quiet = { mode: "low", until: 2 * hour, by: "agent" } as const;
     const away = { mode: "away", until: 3 * hour, by: "owner" } as const;
 
     try {
-        expect(chooseMode(quiet, hour).ok).toBe(true);
-        expect(chooseMode(away, hour).ok).toBe(true);
-        expect(chooseMode(quiet, hour)).toEqual({ ok: false, stays: away });
-        expect(chooseMode(quiet, 4 * hour).ok).toBe(true);
+        expect((await chooseMode(quiet, hour)).ok).toBe(true);
+        expect((await chooseMode(away, hour)).ok).toBe(true);
+        expect(await chooseMode(quiet, hour)).toEqual({ ok: false, stays: away });
+        expect((await chooseMode(quiet, 4 * hour)).ok).toBe(true);
     } finally {
         forgetChoice();
     }
@@ -412,6 +476,35 @@ describe("a trial that an agent starts", () => {
                 expect(started).toMatchObject([{ session: ids[0], words: { quote: words, sessionId: ids[2] } }, {}]);
                 expect(readTrials(now)).toHaveLength(2);
                 await expect(start(words, [ids[2]])).rejects.toThrow("2 sessions on trial at once");
+                dropTrials("all");
+
+                const wished = {
+                    sessions: [ids[0]],
+                    state: "on",
+                    lastsMs: 3_600_000,
+                    quote: words,
+                    saidIn: ids[2],
+                } as const;
+                const broken = () => Promise.reject(new Error("the shims failed their check"));
+                await expect(startTrial(wished, "agent", now, broken)).rejects.toThrow("failed their check");
+                expect(readTrials(now)).toEqual([]);
+
+                // Two other starts write while this one stands at the lock: it counts them, and does not add a third.
+                const { promise: isReady, resolve: ready } = Promise.withResolvers<void>();
+                let third: Promise<unknown> = Promise.resolve();
+                await withPoolLock(async () => {
+                    third = startTrial(wished, "agent", now, async () => ready()).catch((error: unknown) => error);
+                    await isReady;
+                    await Bun.sleep(50);
+                    mkdirSync(trialDir(), { recursive: true });
+
+                    for (const session of [ids[1], ids[2]]) {
+                        const trial = { v: 1, session, state: "on", until: now + 3_600_000, by: "agent" };
+                        writeFileSync(trialFile(session), SafeJSON.stringify(trial));
+                    }
+                });
+                expect(String(await third)).toContain("2 sessions on trial at once");
+                expect(readTrials(now)).toHaveLength(2);
                 expect(trialLines(started)[0]).toContain(`on your words: "${words}"`);
 
                 await setPoolState("off");

@@ -10,6 +10,7 @@ import {
     poolDir,
     readPoolConfig,
     shimPrograms,
+    withPoolLock,
 } from "@genesiscz/utils/pool";
 import { bunProgram, programOnPath } from "@genesiscz/utils/process/program-on-path";
 import { atomicWriteFileSync, isMissingFileError } from "@genesiscz/utils/storage/atomic-file";
@@ -116,21 +117,25 @@ export async function writeShims(standIns = writeStandIns(poolDir("check", "real
         throw new Error(`Nothing was installed, because the new shims failed their check: ${problems.join("; ")}`);
     }
 
-    mkdirSync(binDir(), { recursive: true });
+    return await withPoolLock(() => {
+        // Read again: `on` or `off` can run while the front builds, and the `off` file follows what is saved now.
+        const saved = readPoolConfig();
+        mkdirSync(binDir(), { recursive: true });
 
-    if (config.policy.state === "off") {
-        atomicWriteFileSync(poolDir("off"), "");
-    }
+        if (saved.policy.state === "off") {
+            atomicWriteFileSync(poolDir("off"), "");
+        }
 
-    atomicWriteFileSync(frontPath(), front);
-    atomicWriteFileSync(watcherPath(), WATCH_END);
-    const shims = shimTexts(config);
+        atomicWriteFileSync(frontPath(), front);
+        atomicWriteFileSync(watcherPath(), WATCH_END);
+        const shims = shimTexts(saved);
 
-    for (const [program, text] of shims) {
-        atomicWriteFileSync(join(binDir(), program), text, { mode: 0o755 });
-    }
+        for (const [program, text] of shims) {
+            atomicWriteFileSync(join(binDir(), program), text, { mode: 0o755 });
+        }
 
-    return [...shims.keys()];
+        return [...shims.keys()];
+    });
 }
 
 /** `writeShims`, and the block that puts them on the PATH of every agent. */
@@ -140,18 +145,21 @@ export async function installPool(userHome = env.paths.getHome(), standIns?: str
 }
 
 /** Takes the block away and leaves small files in the place of the shims that only find the real program. */
-export function uninstallPool(userHome = env.paths.getHome()): InstallResult {
-    const programs = shimPrograms(kindsOf(readPoolConfig().policy)).filter((name) => existsSync(join(binDir(), name)));
-    atomicWriteFileSync(poolDir("off"), "");
-    dropTrials("all");
+export async function uninstallPool(userHome = env.paths.getHome()): Promise<InstallResult> {
+    return await withPoolLock(() => {
+        const names = shimPrograms(kindsOf(readPoolConfig().policy));
+        const programs = names.filter((name) => existsSync(join(binDir(), name)));
+        atomicWriteFileSync(poolDir("off"), "");
+        dropTrials("all");
 
-    for (const program of programs) {
-        atomicWriteFileSync(join(binDir(), program), renderPassThrough(program, programOnPath(program)), {
-            mode: 0o755,
-        });
-    }
+        for (const program of programs) {
+            atomicWriteFileSync(join(binDir(), program), renderPassThrough(program, programOnPath(program)), {
+                mode: 0o755,
+            });
+        }
 
-    return { programs, files: writeBlocks(userHome, null) };
+        return { programs, files: writeBlocks(userHome, null) };
+    });
 }
 
 export function readShellFile(path: string): string | null {

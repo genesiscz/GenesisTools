@@ -7,6 +7,7 @@ import { logger, out } from "@genesiscz/utils/logger";
 import { dayLogName, dayLogsDir } from "@genesiscz/utils/logger/day-logs";
 // The modules and not the index: this file is started by every heavy command, and the index loads every harness.
 import { waitForTurn } from "@genesiscz/utils/pool/ask";
+import { withPoolLock } from "@genesiscz/utils/pool/command-lock";
 import { placeOf } from "@genesiscz/utils/pool/job-run";
 import { callersWorkers } from "@genesiscz/utils/pool/kinds";
 import { kindsOf } from "@genesiscz/utils/pool/policy";
@@ -27,9 +28,10 @@ export async function front(argv: readonly string[]): Promise<string> {
     const row = kindsOf(config.policy)[kind];
     const state = stateFor(session, config);
 
-    if (state === "off") {
-        // A trial whose time is over: without its file the next shim of this session does not ask any more.
-        dropTrials("ended");
+    // A trial whose time is over: without its file the next shim of this session does not ask any more. Only a shim
+    // names a session: `doctor` starts the front without one, and it changes nothing.
+    if (state === "off" && session) {
+        await withPoolLock(() => dropTrials("ended"));
     }
 
     if (!row || state === "off") {

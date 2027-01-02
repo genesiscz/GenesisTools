@@ -9,6 +9,7 @@ import {
     type TrialWords,
     trialDir,
     trialFile,
+    withPoolLock,
 } from "@genesiscz/utils/pool";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 
@@ -68,8 +69,16 @@ async function provenWords(quote: string, saidIn: string, now: number): Promise<
     return { quote, sessionId, ...found };
 }
 
-/** Starts the trial: one file for each session. The pool stays off for every other one. */
-export async function startTrial(wish: TrialWish, by: PoolTrial["by"], now = Date.now()): Promise<PoolTrial[]> {
+/**
+ * Starts the trial: one file for each session. The pool stays off for every other one. `prepare` runs after the wish
+ * is proven and before a file is written, so a setup that fails leaves no trial behind.
+ */
+export async function startTrial(
+    wish: TrialWish,
+    by: PoolTrial["by"],
+    now = Date.now(),
+    prepare: () => Promise<unknown> = async () => {}
+): Promise<PoolTrial[]> {
     const refusal = by === "agent" ? agentRefusal(wish) : null;
 
     if (refusal) {
@@ -80,29 +89,37 @@ export async function startTrial(wish: TrialWish, by: PoolTrial["by"], now = Dat
     const sessions = [
         ...new Set(await Promise.all(wish.sessions.map(async (name) => (await resolveTranscript(name)).sessionId))),
     ];
-    const others = readTrials(now).filter(({ session }) => !sessions.includes(session));
     const odd = sessions.find((session) => !isTrialSession(session));
 
     if (odd !== undefined) {
         throw new Error(`The session "${odd}" has a name that the shims cannot use.`);
     }
 
-    if (by === "agent" && others.length + sessions.length > AGENT_LIMITS.sessions) {
-        const names = others.map(({ session }) => session).join(", ");
-        throw new Error(`An agent may have ${AGENT_LIMITS.sessions} sessions on trial at once, and ${names} has one.`);
-    }
+    await prepare();
 
-    mkdirSync(trialDir(), { recursive: true });
-    return sessions.map((session) => {
-        const trial: PoolTrial = {
-            v: 1,
-            session,
-            state: wish.state,
-            until: now + wish.lastsMs,
-            by,
-            ...(words ? { words } : {}),
-        };
-        atomicWriteFileSync(trialFile(session), `${SafeJSON.stringify(trial, null, 2)}\n`);
-        return trial;
+    // Counted and written under one lock: two starts at the same moment see each other.
+    return await withPoolLock(() => {
+        const others = readTrials(now).filter(({ session }) => !sessions.includes(session));
+
+        if (by === "agent" && others.length + sessions.length > AGENT_LIMITS.sessions) {
+            const names = others.map(({ session }) => session).join(", ");
+            throw new Error(
+                `An agent may have ${AGENT_LIMITS.sessions} sessions on trial at once, and ${names} has one.`
+            );
+        }
+
+        mkdirSync(trialDir(), { recursive: true });
+        return sessions.map((session) => {
+            const trial: PoolTrial = {
+                v: 1,
+                session,
+                state: wish.state,
+                until: now + wish.lastsMs,
+                by,
+                ...(words ? { words } : {}),
+            };
+            atomicWriteFileSync(trialFile(session), `${SafeJSON.stringify(trial, null, 2)}\n`);
+            return trial;
+        });
     });
 }

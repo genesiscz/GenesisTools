@@ -1,6 +1,7 @@
 export { agentVariables, isAgentShell, poolSession, sessionVariables } from "./agent";
 export { type Grant, settle, type TurnRequest, waitForTurn } from "./ask";
 export { type BusyJob, type BusyProcess, busyJobs } from "./busy";
+export { withPoolLock } from "./command-lock";
 export { type Felt, feltNow } from "./felt";
 export {
     JOB_RUN_METRIC,

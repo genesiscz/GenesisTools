@@ -10,6 +10,7 @@ import {
     type PoolState,
     readChosen,
     readPoolConfig,
+    withPoolLock,
 } from "@genesiscz/utils/pool";
 import { atomicWriteFileSync, isMissingFileError } from "@genesiscz/utils/storage/atomic-file";
 import { clearOffFile } from "./install";
@@ -22,33 +23,37 @@ export async function setPoolState(state: PoolState): Promise<void> {
         throw new Error(`The key "pool" of the config does not parse, so the state was not changed: ${problem}`);
     }
 
-    if (state === "off") {
-        mkdirSync(dirname(offFile()), { recursive: true });
-        atomicWriteFileSync(offFile(), "");
-        dropTrials("all");
-    }
+    await withPoolLock(async () => {
+        if (state === "off") {
+            mkdirSync(dirname(offFile()), { recursive: true });
+            atomicWriteFileSync(offFile(), "");
+            dropTrials("all");
+        }
 
-    await getGenesisToolsStorage().setConfigValue("pool.state", state);
+        await getGenesisToolsStorage().setConfigValue("pool.state", state);
 
-    if (state !== "off") {
-        clearOffFile();
-    }
+        if (state !== "off") {
+            clearOffFile();
+        }
+    });
 }
 
 export type Choice = { ok: true; chosen: ChosenMode } | { ok: false; stays: ChosenMode };
 
 /** Chooses a mode by hand. An agent never ends a choice of the owner: that one stays until its time is over. */
-export function chooseMode(wanted: ChosenMode, now = Date.now()): Choice {
-    const before = readChosen();
-    const isOpen = before !== null && (before.until === null || before.until > now);
+export async function chooseMode(wanted: ChosenMode, now = Date.now()): Promise<Choice> {
+    return await withPoolLock((): Choice => {
+        const before = readChosen();
+        const isOpen = before !== null && (before.until === null || before.until > now);
 
-    if (wanted.by === "agent" && isOpen && before.by === "owner") {
-        return { ok: false, stays: before };
-    }
+        if (wanted.by === "agent" && isOpen && before.by === "owner") {
+            return { ok: false, stays: before };
+        }
 
-    mkdirSync(dirname(chosenFile()), { recursive: true });
-    atomicWriteFileSync(chosenFile(), SafeJSON.stringify(wanted));
-    return { ok: true, chosen: wanted };
+        mkdirSync(dirname(chosenFile()), { recursive: true });
+        atomicWriteFileSync(chosenFile(), SafeJSON.stringify(wanted));
+        return { ok: true, chosen: wanted };
+    });
 }
 
 export function forgetChoice(): void {
