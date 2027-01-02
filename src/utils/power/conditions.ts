@@ -265,10 +265,11 @@ export const CONDITIONS: { [K in ConditionKey]-?: ConditionDef<ConditionValues[K
             return presence.idleSeconds === null || presence.idleSeconds < value * 60;
         },
         describe: (value, snapshot) => {
-            const idle = signalValue(snapshot, "presence")?.idleSeconds ?? null;
+            const presence = signalValue(snapshot, "presence");
+            const idle = presence?.idleSeconds ?? null;
             return idle === null
                 ? "the Mac did not say when it was last used"
-                : `somebody used the Mac ${idle < 60 ? `${idle} s` : `${Math.floor(idle / 60)} min`} ago (under ${value} min)`;
+                : `somebody used the Mac ${idle < 60 ? `${idle} s` : `${Math.floor(idle / 60)} min`} ago${presence?.isAtLeast ? " or earlier" : ""} (under ${value} min)`;
         },
     },
 };

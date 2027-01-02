@@ -11,16 +11,17 @@ const log = logger.child({ component: "macos:desk-presence" });
 /** By its full path: the scheduler's PATH has no /usr/sbin, and an unread idle time counts as "somebody is there". */
 const IOREG = "/usr/sbin/ioreg";
 const PMSET = "/usr/bin/pmset";
-/** An older input is "nobody there" for every rule, whoever made it. */
-const ASK_WHO_UNDER_S = 60 * 60;
+/** A person who comes and goes between two readings this close is seen by one of them; a held job looks every 15 minutes. */
+const FOLLOWED_MS = 20 * 60_000;
+/** One reading may take this long, so an event this close to the last reading may be one that it missed. */
+const READING_MS = 5_000;
 
 /** Whether someone sits at this Mac: seconds since the last input of a person, and whether the screen is locked. */
 export interface DeskPresence {
-    /**
-     * An event that an agent's tool posted does not count. Null when nobody can say: `ioreg` gave no idle time, or the
-     * newest input is a tool's and no earlier one of a person is known. `awayFromDesk` decides what that means.
-     */
+    /** Since a person's last input; an event that an agent's tool posted does not count. Null when `ioreg` did not say. */
     idleSeconds: number | null;
+    /** Set when it may be longer than `idleSeconds`: the newer events are an agent's, and nobody looked before them. */
+    isAtLeast?: boolean;
     /** Null when the console session could not be read. */
     locked: boolean | null;
 }
@@ -78,13 +79,29 @@ export function isAgentInput(
 
 const lastInputPath = (): string => toolDataDir("power", "last-input.json");
 
-/** When a person used the Mac last (epoch ms), as the newest reading before an agent's events saw it. */
-function readLastInput(): number | null {
+/** A person's last input (epoch ms), as the reading at `seenAt` knew it. */
+interface LastInput {
+    at: number;
+    /** The person's last input is at `at` or earlier. */
+    isAtLeast: boolean;
+    seenAt: number;
+}
+
+function readLastInput(): LastInput | null {
     try {
         const value: unknown = SafeJSON.parse(readFileSync(lastInputPath(), "utf8"), { strict: true });
-        return typeof value === "object" && value !== null && "at" in value && typeof value.at === "number"
-            ? value.at
-            : null;
+
+        if (
+            typeof value !== "object" ||
+            value === null ||
+            !("at" in value && typeof value.at === "number") ||
+            !("isAtLeast" in value && typeof value.isAtLeast === "boolean") ||
+            !("seenAt" in value && typeof value.seenAt === "number")
+        ) {
+            return null;
+        }
+
+        return { at: value.at, isAtLeast: value.isAtLeast, seenAt: value.seenAt };
     } catch (error) {
         if (!isMissingFileError(error)) {
             log.debug({ error }, "the last input of a person could not be read");
@@ -94,17 +111,11 @@ function readLastInput(): number | null {
     }
 }
 
-/** A cache: without it the time is unknown while the newest input is an agent's, until the next real one. */
-function keepLastInput(at: number): void {
-    const known = readLastInput();
-
-    if (known !== null && Math.abs(at - known) < 5_000) {
-        return;
-    }
-
+/** A cache: without it an agent's click hides when the person was here, until the next reading. */
+function keepLastInput(last: LastInput): void {
     try {
         mkdirSync(dirname(lastInputPath()), { recursive: true });
-        atomicWriteFileSync(lastInputPath(), SafeJSON.stringify({ at }));
+        atomicWriteFileSync(lastInputPath(), SafeJSON.stringify(last));
     } catch (error) {
         log.debug({ error }, "the last input of a person could not be kept");
     }
@@ -115,11 +126,37 @@ async function readInputSource(): ReturnType<Required<PersonIdleDeps>["source"]>
     return status === 0 ? parseInputSource(stdout) : null;
 }
 
-/** For tests: who made the newest event, who counts as an agent, and the time. */
 interface PersonIdleDeps {
+    /** False for a command that only shows: it reads the last input and writes nothing. */
+    keep?: boolean;
+    /** For tests, as the two below: who made the newest event. */
     source?: () => Promise<InputPoster | "device" | null>;
     isAgent?: (poster: InputPoster) => boolean;
     now?: number;
+}
+
+async function findLastInput({
+    newest,
+    now,
+    known,
+    source: readSource,
+    isAgent,
+}: Required<Omit<PersonIdleDeps, "keep">> & { newest: number; known: LastInput | null }): Promise<
+    Omit<LastInput, "seenAt">
+> {
+    if (known !== null && newest <= known.seenAt - READING_MS) {
+        return known;
+    }
+
+    const source = await readSource();
+
+    // An event that macOS does not name counts as a person's.
+    if (source === null || source === "device" || !isAgent(source)) {
+        return { at: newest, isAtLeast: false };
+    }
+
+    log.debug({ source, newest, known }, "the newest input is an agent's");
+    return known !== null && now - known.seenAt <= FOLLOWED_MS ? known : { at: newest, isAtLeast: true };
 }
 
 /**
@@ -128,30 +165,20 @@ interface PersonIdleDeps {
  */
 export async function personIdle(
     idleSeconds: number,
-    { source: readSource = readInputSource, isAgent = isAgentInput, now = Date.now() }: PersonIdleDeps = {}
-): Promise<number | null> {
-    if (idleSeconds >= ASK_WHO_UNDER_S) {
-        return idleSeconds;
+    { keep = true, source = readInputSource, isAgent = isAgentInput, now = Date.now() }: PersonIdleDeps = {}
+): Promise<Pick<DeskPresence, "idleSeconds" | "isAtLeast">> {
+    const newest = now - idleSeconds * 1000;
+    const { at, isAtLeast } = await findLastInput({ newest, now, known: readLastInput(), source, isAgent });
+
+    if (keep) {
+        keepLastInput({ at, isAtLeast, seenAt: now });
     }
 
-    const source = await readSource();
-
-    // Not named: it counts as a person, as before, but nobody may remember it as one.
-    if (source === null) {
-        return idleSeconds;
-    }
-
-    if (source === "device" || !isAgent(source)) {
-        keepLastInput(now - idleSeconds * 1000);
-        return idleSeconds;
-    }
-
-    const last = readLastInput();
-    log.debug({ source, idleSeconds, last }, "the newest input is an agent's");
-    return last === null ? null : Math.max(idleSeconds, Math.floor((now - last) / 1000));
+    const idle = Math.max(idleSeconds, Math.floor((now - at) / 1000));
+    return isAtLeast ? { idleSeconds: idle, isAtLeast } : { idleSeconds: idle };
 }
 
-/** Reads the desk presence with two `ioreg` calls (about 20 ms each) and, after a fresh input, one of `pmset` (90 ms). */
+/** Reads the desk presence with two `ioreg` calls (about 20 ms each) and, after a new event, one of `pmset` (90 ms). */
 export async function readDeskPresence(deps: PersonIdleDeps = {}): Promise<DeskPresence> {
     const [idle, root] = await Promise.all([
         boundedCommand({
@@ -162,7 +189,7 @@ export async function readDeskPresence(deps: PersonIdleDeps = {}): Promise<DeskP
     ]);
     const idleSeconds = idle.status === 0 ? parseIdleSeconds(idle.stdout) : null;
     const presence: DeskPresence = {
-        idleSeconds: idleSeconds === null ? null : await personIdle(idleSeconds, deps),
+        ...(idleSeconds === null ? { idleSeconds } : await personIdle(idleSeconds, deps)),
         locked: root.status === 0 ? parseScreenLocked(root.stdout) : null,
     };
 
@@ -181,7 +208,7 @@ export async function readDeskPresence(deps: PersonIdleDeps = {}): Promise<DeskP
  * for a push, so that none is lost. Work that must not disturb him passes `unknown: "here"`: it began while he typed.
  */
 export function awayFromDesk(
-    { locked, idleSeconds }: DeskPresence,
+    { locked, idleSeconds, isAtLeast = false }: DeskPresence,
     idleMinutes: number,
     { unknown = "away" }: { unknown?: "away" | "here" } = {}
 ): boolean {
@@ -191,5 +218,5 @@ export function awayFromDesk(
         return locked === true || isIdle;
     }
 
-    return locked !== false || idleSeconds === null || isIdle;
+    return locked !== false || idleSeconds === null || isAtLeast || isIdle;
 }

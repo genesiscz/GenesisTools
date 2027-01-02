@@ -436,7 +436,10 @@ function holdRun(input: {
     state.slotAt = state.slotAt ?? state.nextRunAt;
     state.reason = input.reason === "scheduled" ? undefined : input.reason;
 
-    state.nextRunAt = new Date(now.getTime() + POWER_RECHECK_MS);
+    // Not later than the moment from which the use of the Mac holds it no more.
+    const limit = state.slotAt.getTime() + IN_USE_HOLD_LIMIT_MS;
+    const recheck = now.getTime() + POWER_RECHECK_MS;
+    state.nextRunAt = new Date(limit > now.getTime() ? Math.min(limit, recheck) : recheck);
     state.powerHeld = true;
     input.onHold(verdict, {
         where: `daemon task ${task.name}`,

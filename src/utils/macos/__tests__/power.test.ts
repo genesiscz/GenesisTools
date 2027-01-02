@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { readFileSync, rmSync } from "node:fs";
+import { beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import {
@@ -238,37 +238,69 @@ describe("desk presence", () => {
         expect(at("/System/Library/CoreServices/RemoteManagement/screensharingd")).toBe(false);
     });
 
-    test("an agent's click leaves the person's own last input as it was", async () => {
-        const now = Date.now();
+    describe("an agent's click is no person", () => {
+        const LAST_INPUT = toolDataDir("power", "last-input.json");
+        const T = 1_800_000_000_000;
+        const MIN = 60_000;
         const agent = { source: async () => ({ pid: 7, program: "click" }), isAgent: () => true };
         const person = { source: async () => "device" as const };
-        rmSync(toolDataDir("power", "last-input.json"), { force: true });
-        // Nobody knows the last real input yet: an alert is sent then, and heavy work still waits.
-        const idleSeconds = await personIdle(3, { ...agent, now });
-        expect(idleSeconds).toBeNull();
-        expect(awayFromDesk({ locked: false, idleSeconds }, 5)).toBe(true);
-        expect(awayFromDesk({ locked: false, idleSeconds }, 5, { unknown: "here" })).toBe(false);
-        expect(await personIdle(20, { ...person, now })).toBe(20);
-        expect(await personIdle(2, { ...agent, now: now + 600_000 })).toBe(620);
-        // The person is back, and the next click changes nothing of that.
-        expect(await personIdle(1, { ...person, now: now + 700_000 })).toBe(1);
-        expect(await personIdle(0, { ...agent, now: now + 760_000 })).toBe(61);
-        // An event without a name counts as a person for now, and is not remembered as one.
-        expect(await personIdle(5, { source: async () => null, now: now + 800_000 })).toBe(5);
-        expect(await personIdle(0, { ...agent, now: now + 810_000 })).toBe(111);
-        // A remote desktop is its person.
-        expect(await personIdle(4, { source: agent.source, isAgent: () => false, now: now + 900_000 })).toBe(4);
-        expect(awayFromDesk({ locked: false, idleSeconds: 620 }, 5)).toBe(true);
-    });
 
-    test.skipIf(process.platform !== "darwin")(
-        "the presence counts from the person and not from the click",
-        async () => {
-            const now = Date.now();
-            await personIdle(0, { source: async () => "device", now: now - 50 * 60_000 });
-            const click = { source: async () => ({ pid: 7, program: "click" }), isAgent: () => true };
-            const { idleSeconds } = await readDeskPresence(click);
-            expect(idleSeconds).toBeGreaterThanOrEqual(50 * 60);
-        }
-    );
+        beforeEach(() => rmSync(LAST_INPUT, { force: true }));
+
+        test("the time counts from the person, until the next input of a person", async () => {
+            expect(await personIdle(20, { ...person, now: T })).toEqual({ idleSeconds: 20 });
+            expect(await personIdle(2, { ...agent, now: T + 10 * MIN })).toEqual({ idleSeconds: 620 });
+            expect(await personIdle(1, { ...person, now: T + 12 * MIN })).toEqual({ idleSeconds: 1 });
+            expect(await personIdle(0, { ...agent, now: T + 13 * MIN })).toEqual({ idleSeconds: 61 });
+            // A remote desktop is its person.
+            const remote = { source: agent.source, isAgent: () => false };
+            expect(await personIdle(4, { ...remote, now: T + 15 * MIN })).toEqual({ idleSeconds: 4 });
+        });
+
+        test("without a reading shortly before, the click is the latest time a person can have been there", async () => {
+            const first = await personIdle(3, { ...agent, now: T });
+            expect(first).toEqual({ idleSeconds: 3, isAtLeast: true });
+            // An alert is sent then, and heavy work waits. The next look decides.
+            expect(awayFromDesk({ locked: false, ...first }, 5)).toBe(true);
+            expect(awayFromDesk({ locked: false, ...first }, 5, { unknown: "here" })).toBe(false);
+            const next = await personIdle(1, { ...agent, now: T + 15 * MIN });
+            expect(next).toEqual({ idleSeconds: 903, isAtLeast: true });
+            expect(awayFromDesk({ locked: false, ...next }, 10, { unknown: "here" })).toBe(true);
+
+            // The person was there at some time in these 40 minutes, for all that is known.
+            await personIdle(0, { ...person, now: T + 20 * MIN });
+            expect(await personIdle(2, { ...agent, now: T + 60 * MIN })).toEqual({ idleSeconds: 2, isAtLeast: true });
+        });
+
+        test("an event that macOS does not name counts as a person's, also after the next click", async () => {
+            await personIdle(0, { ...person, now: T });
+            expect(await personIdle(5, { source: async () => null, now: T + 10 * MIN })).toEqual({ idleSeconds: 5 });
+            expect(await personIdle(0, { ...agent, now: T + 11 * MIN })).toEqual({ idleSeconds: 65 });
+        });
+
+        test("while nothing new happened, the last answer holds and nobody is asked", async () => {
+            const nobody = {
+                source: async () => {
+                    throw new Error("asked");
+                },
+            };
+            await personIdle(0, { ...person, now: T });
+            await personIdle(60, { ...agent, now: T + 15 * MIN });
+            expect(await personIdle(66 * 60, { ...nobody, now: T + 80 * MIN })).toEqual({ idleSeconds: 80 * 60 });
+            // An event during the last reading can have been missed.
+            await personIdle(0, { ...person, now: T + 90 * MIN });
+            await expect(personIdle(60, { ...nobody, now: T + 91 * MIN })).rejects.toThrow("asked");
+        });
+
+        test("a command that shows the presence writes nothing", async () => {
+            expect(await personIdle(7, { ...person, now: T, keep: false })).toEqual({ idleSeconds: 7 });
+            expect(existsSync(LAST_INPUT)).toBe(false);
+        });
+
+        test.skipIf(process.platform !== "darwin")("the presence of this Mac counts that way", async () => {
+            await personIdle(0, { ...person, now: Date.now() - 10 * MIN });
+            const { idleSeconds } = await readDeskPresence(agent);
+            expect(idleSeconds).toBeGreaterThanOrEqual(600);
+        });
+    });
 });

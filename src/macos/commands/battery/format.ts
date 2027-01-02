@@ -99,11 +99,11 @@ export function powerRows(snapshot: PowerSnapshot): Array<[string, string]> {
     }
 
     if (s.presence?.ok) {
-        const { idleSeconds, locked } = s.presence.value;
+        const { idleSeconds, isAtLeast, locked } = s.presence.value;
         const last =
             idleSeconds === null
                 ? "last input unknown"
-                : `last input ${formatDuration(idleSeconds, "s", "hm-smart")} ago`;
+                : `last input ${formatDuration(idleSeconds, "s", "hm-smart")} ago${isAtLeast ? " or earlier" : ""}`;
         rows.push(["In use", locked === true ? "no, the screen is locked" : last]);
     } else {
         rows.push(["In use", failed(s.presence)]);
