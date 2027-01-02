@@ -195,6 +195,8 @@ private struct AiRunLine: View, Equatable {
 
     private var details: some View {
         Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 3) {
+            if let startedBy = run.startedBy { detail("Started by", startedBy) }
+            if let reads = run.reads { detail("It read", reads) }
             if run.sum.calls > 0 { calls }
             detail(run.sum.calls > 0 ? "First call" : "Since", UsageFormat.clock(UsageTime.date(run.at)))
             detail(run.sum.calls > 0 ? "Last call" : "Last look", UsageFormat.clock(UsageTime.date(run.endedAt)))

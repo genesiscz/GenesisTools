@@ -45766,6 +45766,8 @@ public struct WorkAiUsageResultOption0ValueDataRunsItem: Codable, Sendable {
     public var `endedAt`: String
     public var `source`: String
     public var `about`: String
+    public var `startedBy`: String?
+    public var `reads`: String?
     public var `accounts`: [String]
     public var `models`: [String]
     public var `outcome`: WorkAiUsageResultOption0ValueDataRunsItemOutcome
@@ -45773,7 +45775,7 @@ public struct WorkAiUsageResultOption0ValueDataRunsItem: Codable, Sendable {
     public var `items`: [WorkAiUsageResultOption0ValueDataRunsItemItemsItem]
     public var `itemCount`: Int
     public var `session`: WorkAiUsageResultOption0ValueDataRunsItemSession?
-    public init(`calls`: Int, `failed`: Int, `tokens`: WorkAiUsageResultOption0ValueDataRunsItemTokens, `listUsd`: Double, `paidUsd`: Double, `unpriced`: Int, `ms`: Double, `timed`: Int, `id`: String, `at`: String, `endedAt`: String, `source`: String, `about`: String, `accounts`: [String], `models`: [String], `outcome`: WorkAiUsageResultOption0ValueDataRunsItemOutcome, `why`: String? = nil, `items`: [WorkAiUsageResultOption0ValueDataRunsItemItemsItem], `itemCount`: Int, `session`: WorkAiUsageResultOption0ValueDataRunsItemSession? = nil) {
+    public init(`calls`: Int, `failed`: Int, `tokens`: WorkAiUsageResultOption0ValueDataRunsItemTokens, `listUsd`: Double, `paidUsd`: Double, `unpriced`: Int, `ms`: Double, `timed`: Int, `id`: String, `at`: String, `endedAt`: String, `source`: String, `about`: String, `startedBy`: String? = nil, `reads`: String? = nil, `accounts`: [String], `models`: [String], `outcome`: WorkAiUsageResultOption0ValueDataRunsItemOutcome, `why`: String? = nil, `items`: [WorkAiUsageResultOption0ValueDataRunsItemItemsItem], `itemCount`: Int, `session`: WorkAiUsageResultOption0ValueDataRunsItemSession? = nil) {
         self.`calls` = `calls`
         self.`failed` = `failed`
         self.`tokens` = `tokens`
@@ -45787,6 +45789,8 @@ public struct WorkAiUsageResultOption0ValueDataRunsItem: Codable, Sendable {
         self.`endedAt` = `endedAt`
         self.`source` = `source`
         self.`about` = `about`
+        self.`startedBy` = `startedBy`
+        self.`reads` = `reads`
         self.`accounts` = `accounts`
         self.`models` = `models`
         self.`outcome` = `outcome`
@@ -45795,7 +45799,7 @@ public struct WorkAiUsageResultOption0ValueDataRunsItem: Codable, Sendable {
         self.`itemCount` = `itemCount`
         self.`session` = `session`
     }
-    private enum CodingKeys: String, CodingKey { case `calls`; case `failed`; case `tokens`; case `listUsd`; case `paidUsd`; case `unpriced`; case `ms`; case `timed`; case `id`; case `at`; case `endedAt`; case `source`; case `about`; case `accounts`; case `models`; case `outcome`; case `why`; case `items`; case `itemCount`; case `session` }
+    private enum CodingKeys: String, CodingKey { case `calls`; case `failed`; case `tokens`; case `listUsd`; case `paidUsd`; case `unpriced`; case `ms`; case `timed`; case `id`; case `at`; case `endedAt`; case `source`; case `about`; case `startedBy`; case `reads`; case `accounts`; case `models`; case `outcome`; case `why`; case `items`; case `itemCount`; case `session` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`calls` = try box.decode(Int.self, forKey: .`calls`)
@@ -45811,6 +45815,8 @@ public struct WorkAiUsageResultOption0ValueDataRunsItem: Codable, Sendable {
         self.`endedAt` = try box.decode(String.self, forKey: .`endedAt`)
         self.`source` = try box.decode(String.self, forKey: .`source`)
         self.`about` = try box.decode(String.self, forKey: .`about`)
+        self.`startedBy` = try box.decode(String?.self, forKey: .`startedBy`)
+        self.`reads` = try box.decode(String?.self, forKey: .`reads`)
         self.`accounts` = try box.decode([String].self, forKey: .`accounts`)
         self.`models` = try box.decode([String].self, forKey: .`models`)
         self.`outcome` = try box.decode(WorkAiUsageResultOption0ValueDataRunsItemOutcome.self, forKey: .`outcome`)
@@ -45834,6 +45840,8 @@ public struct WorkAiUsageResultOption0ValueDataRunsItem: Codable, Sendable {
         try box.encode(`endedAt`, forKey: .`endedAt`)
         try box.encode(`source`, forKey: .`source`)
         try box.encode(`about`, forKey: .`about`)
+        try box.encode(`startedBy`, forKey: .`startedBy`)
+        try box.encode(`reads`, forKey: .`reads`)
         try box.encode(`accounts`, forKey: .`accounts`)
         try box.encode(`models`, forKey: .`models`)
         try box.encode(`outcome`, forKey: .`outcome`)

@@ -10,6 +10,9 @@ export interface CallRun {
     about: string;
     /** The work items it was for. */
     items: string[];
+    /** Who started it and what the model read, in words; null in a row from before the tools said so. */
+    startedBy: string | null;
+    reads: string | null;
     /** Oldest first, never empty. */
     events: UsageEvent[];
 }
@@ -63,6 +66,8 @@ export function callRuns(events: readonly UsageEvent[]): CallRun[] {
             use,
             about: textOf(event.meta?.about) ?? "",
             items: itemsOf(event),
+            startedBy: textOf(event.meta?.startedBy),
+            reads: textOf(event.meta?.reads),
             events: [event],
         };
         open.set(key, run);

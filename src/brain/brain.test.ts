@@ -10,6 +10,7 @@ import { HISTORY_METADATA_LIMITS } from "@genesiscz/utils/agent-sessions/metadat
 import type { AgentSearchFilters } from "@genesiscz/utils/agent-sessions/types";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import { CONFIG_VERSION } from "@genesiscz/utils/ai/config/schema";
+import { AiUseStopped } from "@genesiscz/utils/ai/consent/open";
 import { brainMethods } from "@genesiscz/utils/brain/api";
 import { registerBrainDoor } from "@genesiscz/utils/brain/door";
 import { env } from "@genesiscz/utils/env";
@@ -24,7 +25,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { questionTerms } from "@genesiscz/utils/text/question-terms";
 import { z } from "zod";
-import { type AnswerModel, type ModelAnswer, modelOn } from "./lib/answer";
+import { type AnswerModel, type ModelAnswer, modelOn, piecesOf } from "./lib/answer";
 import type { BrainSources } from "./lib/ask";
 import { callBrain } from "./lib/door";
 import { createBrainHttpHandler } from "./lib/http";
@@ -389,6 +390,52 @@ describe("a written answer", () => {
         } finally {
             AiConfigStore.invalidate();
         }
+    });
+
+    test("the question about the account says the question, the page and how many pieces go out", async () => {
+        const asks: unknown[] = [];
+        const model = modelOn({
+            store: { data: () => ({ defaults: {} }) } as never,
+            openUse: async (ask) => {
+                asks.push(ask);
+                throw new AiUseStopped("waiting", "The question is open.");
+            },
+        });
+        const page = { kind: "page", page: "the hub, page Ask" } as const;
+        const question = `invoice ${"x".repeat(300)}`;
+        await expect(
+            brain("owner", { work }, { model, startedBy: page }).brain.call("answer", { question })
+        ).rejects.toThrow("The question is open.");
+        expect(asks).toMatchObject([
+            {
+                startedBy: page,
+                purpose: `To answer: "${question.slice(0, 160)}…"`,
+                sends: {
+                    sources: [{ count: 1, one: "work item", many: "work items" }],
+                    text: expect.stringContaining("The invoice is 40 euro."),
+                },
+            },
+        ]);
+    });
+
+    test("two lines of one meeting are one piece, and two mails with one subject are two", () => {
+        const at = (source: "meetings" | "mail", title: string, time: string) => ({
+            ...passage(title, "text"),
+            source,
+            at: time,
+            n: 1,
+            outside: true,
+        });
+        const passages = [
+            at("meetings", "Weekly", "2026-12-01T09:00:00Z"),
+            at("meetings", "Weekly", "2026-12-01T09:05:00Z"),
+            at("mail", "Invoice", "2026-12-01T09:00:00Z"),
+            at("mail", "Invoice", "2026-12-02T09:00:00Z"),
+        ];
+        expect(piecesOf({ question: "", words: [], passages, sources: [], weak: false })).toMatchObject([
+            { count: 1, one: "meeting" },
+            { count: 2, many: "mails" },
+        ]);
     });
 
     test("an answer that cites a passage that is not there, or none, is left out", async () => {

@@ -255,6 +255,10 @@ export function RunLog({
 
 function RunDetails({ run }: { run: AiRun }) {
     const exact = (value: number): string => value.toLocaleString("en-US");
+    const facts: [string, string][] = [
+        ...(run.startedBy === null ? [] : [["Started by", run.startedBy] satisfies [string, string]]),
+        ...(run.reads === null ? [] : [["It read", run.reads] satisfies [string, string]]),
+    ];
     const calls: [string, string][] = [
         ["Calls", run.failed === 0 ? exact(run.calls) : `${exact(run.calls)}, ${exact(run.failed)} failed`],
         ["Tokens in", exact(run.tokens.input)],
@@ -283,7 +287,7 @@ function RunDetails({ run }: { run: AiRun }) {
 
     return (
         <dl className="m-0 mt-1 grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-x-4 gap-y-1 rounded-md bg-[var(--work-wash)] p-2 text-xs">
-            {(run.calls === 0 ? still : calls).map(([label, value]) => (
+            {[...facts, ...(run.calls === 0 ? still : calls)].map(([label, value]) => (
                 <div key={label} className="min-w-0">
                     <dt className="text-muted-foreground">{label}</dt>
                     <dd className="m-0 tabular-nums">{value}</dd>

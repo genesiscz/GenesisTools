@@ -25,6 +25,7 @@ const ask: JudgeAsk = {
     integration: "teams",
     label: "Teams",
     does: "finds your tasks",
+    startedBy: { kind: "page", page: "the hub" },
     reader: { by: "account" },
     lines: [line, line],
     task: "task",
@@ -148,7 +149,9 @@ describe("an account of the owner", () => {
         await reader().ask({ by: "account" }, { ...ask, integration: "mail", label: "Mail" });
         expect(uses[0]).toMatchObject({
             wait: false,
-            purpose: "It finds your tasks, and files them in triage. This read has 2 rows.",
+            purpose: "It finds your tasks, and files them in triage.",
+            startedBy: { kind: "page", page: "the hub" },
+            sends: { sources: [{ count: 2, one: "line of Teams", many: "lines of Teams" }] },
         });
         expect(uses.map(({ use }) => use.use)).toEqual(["read-teams", "read-mail"]);
         // Only subscriptions are offered.
@@ -162,7 +165,9 @@ describe("an account of the owner", () => {
         await reader().ask(named, ask);
         const tag = {
             use: "read-teams",
-            about: "It finds your tasks, and files them in triage. This read has 2 rows.",
+            about: "It finds your tasks, and files them in triage.",
+            startedBy: "You, in the hub",
+            reads: "2 lines of Teams",
         };
         expect(sent).toMatchObject([{ usageTag: tag }, { usageTag: tag }]);
         const runs = (sent as { usageTag: { run: string } }[]).map(({ usageTag }) => usageTag.run);

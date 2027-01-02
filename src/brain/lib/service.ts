@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import type { StartedBy } from "@genesiscz/utils/ai/consent/types";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { parseSince, parseUntil } from "@genesiscz/utils/date";
 import { resolveVaultRoot } from "@genesiscz/utils/obsidian/config";
@@ -19,6 +20,8 @@ export type BrainResults = { [M in BrainMethodName]: z.output<(typeof brainMetho
 
 export interface BrainDeps {
     reader: Reader;
+    /** The page that asks. Absent: this process knows who started it. */
+    startedBy?: StartedBy;
     document?: ReturnType<typeof brainDocument>;
     sources?: (folder: string | undefined) => BrainSources;
     model?: AnswerModel;
@@ -66,7 +69,7 @@ export class Brain {
             const { shown, read } = await askForAnswer(this.question(params), this.askDeps());
             const model = this.deps.model ?? modelHere;
             const answer: WrittenAnswer = await writeAnswer(
-                { read, shown, asker: this.deps.reader === "owner" ? "person" : "agent" },
+                { read, shown, startedBy: this.deps.startedBy },
                 model,
                 this.deps.now
             );

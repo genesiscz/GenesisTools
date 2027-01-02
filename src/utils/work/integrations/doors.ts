@@ -20,6 +20,7 @@ import {
 } from "@genesiscz/utils/output/reply";
 import type { JsonDocument } from "@genesiscz/utils/storage/locked-document";
 import { type WorkContext, write } from "../service";
+import { pageOf } from "../started-by";
 import { itemOfEntry } from "../store/decide";
 import { sqlView } from "../store/view";
 import type { TriggerTask, TriggerTaskRemoval } from "../triggers/types";
@@ -495,6 +496,7 @@ export async function intakeRun(
     const limit = limitMs ?? (rest ? REST_LIMIT_MS : RUN_LIMIT_MS);
     const signal = AbortSignal.timeout(limit);
     const began = performance.now();
+    const startedBy = pageOf(ctx.actor);
     const reports: IntakeRunResult["reports"] = [];
     const left: string[] = [];
 
@@ -509,6 +511,7 @@ export async function intakeRun(
 
         const { config, problem } = configOf(read.file, integration.id);
         const writer: WorkContext = { ...ctx, actor: intakeActor(integration.id) };
+        const readers = port.readers();
         const report = await runIntake(
             integration,
             {
@@ -526,7 +529,7 @@ export async function intakeRun(
                     const made = store.made(reply.data.changes);
                     return { made, known: command.entries.length - made };
                 },
-                judge: port.readers()?.call ?? null,
+                judge: readers === null ? null : (asked) => readers.call({ ...asked, startedBy }),
                 notes: async () => (await port.readers()?.notes()) ?? "",
                 owner: randomUUID(),
                 now: () => new Date(ctx.now?.() ?? Date.now()),

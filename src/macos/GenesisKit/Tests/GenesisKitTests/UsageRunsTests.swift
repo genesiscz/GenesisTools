@@ -34,7 +34,8 @@ final class UsageRunsTests: XCTestCase {
          "data":{"window":{"from":"a","to":"b","tz":"Europe/Prague","label":"Last 24 hours","grain":"hour","buckets":[]},
           "pauses":[],"held":[{"integration":"mail","label":"Mail","until":"2026-03-02T17:14:00.000Z"}],"sources":[],
           "accounts":[],"cells":[],"matching":1,"next":null,"notes":["A note."],
-          "runs":[{"id":"r1","at":"a","endedAt":"b","source":"mail","about":"It read mail.","accounts":[],"models":[],
+          "runs":[{"id":"r1","at":"a","endedAt":"b","source":"mail","about":"It read mail.",
+           "startedBy":"You, in the hub","reads":"12 mails","accounts":[],"models":[],
            "outcome":"done","why":null,"itemCount":1,"session":null,"calls":1,"failed":0,"unpriced":0,"ms":0,"timed":0,
            "listUsd":0,"paidUsd":0,"tokens":{"input":1,"output":2,"cacheRead":3,"cacheWrite":4},
            "items":[{"id":"w_1","title":"Book the room","project":"work","state":"spotted","unaccepted":true}]}]}}}
@@ -42,6 +43,8 @@ final class UsageRunsTests: XCTestCase {
         let generated = try JSONDecoder().decode(WorkAiUsageResult.self, from: Data(json.utf8))
         let data = try AiRunsService.data(from: generated)
         XCTAssertEqual(data.runs.first?.sum.tokens.total, 10)
+        XCTAssertEqual(data.runs.first?.startedBy, "You, in the hub")
+        XCTAssertEqual(data.runs.first?.reads, "12 mails")
         XCTAssertEqual(data.runs.first?.items.first?.unaccepted, true)
         XCTAssertEqual(data.held.first?.integration, "mail")
         XCTAssertNil(data.next)

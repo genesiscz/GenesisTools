@@ -4,6 +4,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
+import { usageTagOf } from "@genesiscz/utils/ai/consent/facts";
 import { TEXT_OFFERS } from "@genesiscz/utils/ai/consent/offers";
 import { AiUseStopped, openAiUse } from "@genesiscz/utils/ai/consent/open";
 import { startedHere } from "@genesiscz/utils/ai/consent/started-here";
@@ -50,8 +51,30 @@ const modelFor = (provider: string) => TEXT_OFFERS.find((offer) => offer.provide
 
 /** What the usage ledger and the account question say about one read of an integration. */
 const readUse = (integration: string) => `read-${integration}`;
-const aboutOf = ({ does, lines }: JudgeAsk) =>
-    `It ${does}, and files them in triage. This read has ${lines.length} ${lines.length === 1 ? "row" : "rows"}.`;
+const factsOf = ({ integration, label, does, lines, startedBy, system, prompt }: JudgeAsk) => ({
+    // One yes for each integration: who may read his chats may not read his mail by that.
+    use: {
+        tool: READER_APP,
+        toolTitle: "Work",
+        use: readUse(integration),
+        title: `Read ${label} and find your tasks`,
+        covers: `reading ${label} to find your tasks`,
+        notCovered: ["reading another source", "reminders", "answers to your questions"],
+        offers: TEXT_OFFERS,
+    },
+    purpose: `It ${does}, and files them in triage.`,
+    startedBy: startedBy ?? startedHere(),
+    sends: {
+        sources: [
+            {
+                count: lines.length,
+                ...(integration === "mail" ? MAIL : { one: `line of ${label}`, many: `lines of ${label}` }),
+            },
+        ],
+        text: `${system}\n\n${prompt}`,
+    },
+});
+const MAIL = { one: "mail", many: "mails" };
 
 export function accountReader(deps: Partial<AccountDeps> = {}): ReaderKind<"account"> {
     const { openUse, call, target, accounts } = { ...live, ...deps };
@@ -89,11 +112,7 @@ export function accountReader(deps: Partial<AccountDeps> = {}): ReaderKind<"acco
         ask.signal.throwIfAborted();
         const binding = await found.plugin.bind({ account: found.account });
         // Naming the account was the yes, so there is no question and no session that would tag the tokens.
-        const tag: UsageTag = {
-            use: readUse(ask.integration),
-            run: randomBytes(6).toString("hex"),
-            about: aboutOf(ask),
-        };
+        const tag = usageTagOf(factsOf(ask), randomBytes(6).toString("hex"));
 
         try {
             sending();
@@ -104,28 +123,10 @@ export function accountReader(deps: Partial<AccountDeps> = {}): ReaderKind<"acco
     };
 
     const byQuestion = async (ask: JudgeAsk, sending: () => void) => {
-        const { integration, label, system, prompt, signal } = ask;
-        const session = await openUse(
-            {
-                // One yes for each integration: who may read his chats may not read his mail by that.
-                use: {
-                    tool: READER_APP,
-                    toolTitle: "Work",
-                    use: readUse(integration),
-                    title: `Read ${label} and find your tasks`,
-                    covers: `reading ${label} to find your tasks`,
-                    notCovered: ["reading another source", "reminders", "answers to your questions"],
-                    offers: TEXT_OFFERS,
-                },
-                purpose: aboutOf(ask),
-                startedBy: startedHere(),
-                sends: { sources: [], text: `${system}\n\n${prompt}` },
-                counted: Math.ceil((system.length + prompt.length) / 4) + MAX_OUTPUT_TOKENS / 4,
-                // One read has a limit of its own, which is shorter than the question stays open.
-                wait: false,
-            },
-            { signal }
-        );
+        const { system, prompt, signal } = ask;
+        const counted = Math.ceil((system.length + prompt.length) / 4) + MAX_OUTPUT_TOKENS / 4;
+        // One read has a limit of its own, which is shorter than the question stays open.
+        const session = await openUse({ ...factsOf(ask), counted, wait: false }, { signal });
         // Not closed on purpose, like the reply check: closing tells "this used your account" after each read.
         return session.call<JudgeReply>((model, usageTag) => {
             sending();
