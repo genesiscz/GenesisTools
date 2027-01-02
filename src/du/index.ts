@@ -19,7 +19,7 @@ import { diffScans, humanBytes, renderDiff, renderHuman, renderPartners, renderT
 import { registerGrowthCommands } from "./lib/growth/commands";
 import { registerIndexCommands } from "./lib/index/commands";
 import { durationToCutoff, intOpt } from "./lib/options";
-import { type PerformanceMode, performanceOption } from "./lib/performance";
+import { performanceOption, pickPerformance } from "./lib/performance";
 import { registerSizeCommand } from "./lib/size-command";
 import type { ClonesizeResult, Engine, ScanOptions } from "./lib/types";
 import { detectWorktreeExcludes } from "./lib/worktrees";
@@ -177,7 +177,7 @@ program
             o: {
                 format: "human" | "json";
                 engine: Engine;
-                performance: PerformanceMode;
+                performance: unknown;
                 threads?: number;
                 freeable?: boolean;
                 compressed?: boolean;
@@ -193,6 +193,11 @@ program
                 diff?: string;
             }
         ) => {
+            const performanceMode = await pickPerformance(o.performance, "clonesize");
+            if (!performanceMode) {
+                return;
+            }
+
             const root = assertDir(dir);
             if (o.json) {
                 o.format = "json";
@@ -241,7 +246,7 @@ program
             const scanOpts: ScanOptions = {
                 path: root,
                 threads: o.threads,
-                performance: o.performance,
+                performance: performanceMode,
                 freeable: o.freeable,
                 minBytes: o.minBytes,
                 depth,
@@ -342,12 +347,17 @@ program
             mount: string,
             o: {
                 format: "human" | "json";
-                performance: PerformanceMode;
+                performance: unknown;
                 threads?: number;
                 depth?: number;
                 includeCloud?: boolean;
             }
         ) => {
+            const performanceMode = await pickPerformance(o.performance, "volume");
+            if (!performanceMode) {
+                return;
+            }
+
             const root = assertDir(mount);
             const vol = readVolumeInfo(root);
             logger.debug({ mount: root, used: vol.used_bytes }, "du: read volume attributes");
@@ -357,7 +367,7 @@ program
                 {
                     path: root,
                     threads: o.threads,
-                    performance: o.performance,
+                    performance: performanceMode,
                     depth: o.depth,
                     cacheDir: await cacheDir(),
                     includeCloud: o.includeCloud,
@@ -385,7 +395,7 @@ program
 interface PartnersCliOptions {
     against?: string;
     format: "human" | "json";
-    performance: PerformanceMode;
+    performance: unknown;
     threads?: number;
     top?: number;
 }
@@ -416,6 +426,11 @@ program
         ].join("\n")
     )
     .action(async (dir: string, o: PartnersCliOptions) => {
+        const performanceMode = await pickPerformance(o.performance, "partners");
+        if (!performanceMode) {
+            return;
+        }
+
         const target = assertDir(dir);
         const searchRoot = assertDir(o.against ?? resolve(target, ".."));
 
@@ -432,7 +447,7 @@ program
             target,
             root: searchRoot,
             threads: o.threads,
-            performance: o.performance,
+            performance: performanceMode,
             top: o.top,
         });
         const ms = performance.now() - t0;

@@ -1762,7 +1762,7 @@ half a million entries, extent cache warm), medians of 3 interleaved rounds, loa
 | 16 | 4.77 / 35.28 s | 3.93 / 36.62 s | 0.92 / 8.18 s | 0.92 / 7.52 s |
 
 Now a scan uses 1, 2 or 4 threads and a listing walk 2, 4 or 8, by level; `auto` follows the load (README, "How it
-works"). `index build` defaults to 2 threads (4 with `--no-private`, before: 8), `index update` to 2 (before: 4).
+works"). `index build` defaults to 2 threads (4 with `--no-private`, before: 8), `index update` to 2 (4 for an index built with `--no-private`; before: 4).
 Old and new binary, medians of 5 interleaved rounds, load average 46 to 49, so `auto` ran at `low` most of the time:
 
 | Command | Old wall / CPU | New `auto` wall / CPU |

@@ -453,7 +453,11 @@ export function registerIndexCommands(program: Command): void {
         .option("--shallow", "The paths are entries: recheck their parent directory only")
         .option("--recursive", "Re-walk each path's whole subtree, stored folders included (FSEvents MustScanSubDirs)")
         .option("--from-queue", "Also consume the paths queued while a build held the lock")
-        .option("--threads <n>", "Walker threads per region (default 2)", intOpt("--threads", { min: 1, max: 256 }))
+        .option(
+            "--threads <n>",
+            "Walker threads per region (default 2, or 4 for an index built with --no-private)",
+            intOpt("--threads", { min: 1, max: 256 })
+        )
         .option(
             "--lock-wait <ms>",
             "Wait this long for a running build before queueing (default 2000)",

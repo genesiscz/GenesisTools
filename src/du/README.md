@@ -70,7 +70,7 @@ tools du clonesize ~ --depth 2 --diff mon.json           # per folder: grown, sh
 |------|-------------|
 | `--format <fmt>` | `human` or `json` (default: `human`) |
 | `--engine <engine>` | `c-ffi` (default), `c` or `bun` (see below) |
-| `--performance <mode>` | `auto` (default), `low`, `balanced` or `fast`: how much of the Mac to use (see [How it works](#how-it-works)) |
+| `--performance [mode]` | `auto` (default), `low`, `balanced` or `fast`: how much of the Mac to use (see [How it works](#how-it-works)) |
 | `--threads <n>` | A fixed number of worker threads (default: what `--performance` decides) |
 | `--freeable` | Also sum the per-file `ATTR_CMNEXT_PRIVATESIZE` |
 | `--min-bytes <n>` | Skip files whose allocated size is below N bytes |
@@ -148,7 +148,7 @@ tools du volume --depth 1       # also a per-directory tree
 | Flag | Description |
 |------|-------------|
 | `--format <fmt>` | `human` or `json` (default: `human`) |
-| `--performance <mode>` | `auto` (default), `low`, `balanced` or `fast`: how much of the Mac to use (see [How it works](#how-it-works)) |
+| `--performance [mode]` | `auto` (default), `low`, `balanced` or `fast`: how much of the Mac to use (see [How it works](#how-it-works)) |
 | `--threads <n>` | A fixed number of worker threads (default: what `--performance` decides) |
 | `--depth <n>` | Also print a per-directory tree down to depth N |
 | `--include-cloud` | Also walk the cloud-provider roots and open cloud-backed files (may download them) |
@@ -175,7 +175,7 @@ tools du partners ~/Projects/app/.worktrees/feat-x --against ~/Projects/app
 |------|-------------|
 | `--against <root>` | Where to search for partners (default: the dir's parent) |
 | `--format <fmt>` | `human` or `json` (default: `human`) |
-| `--performance <mode>` | `auto` (default), `low`, `balanced` or `fast`: how much of the Mac to use (see [How it works](#how-it-works)) |
+| `--performance [mode]` | `auto` (default), `low`, `balanced` or `fast`: how much of the Mac to use (see [How it works](#how-it-works)) |
 | `--threads <n>` | A fixed number of worker threads (default: what `--performance` decides) |
 | `--top <n>` | Rows to show (default: 30) |
 
@@ -360,7 +360,7 @@ Stored children whose name and inode still match are not entered. The byte delta
 | `--recursive` | Re-walk each path's whole subtree, stored folders included (FSEvents MustScanSubDirs) |
 | `--from-queue` | Also drain the paths queued while a build held the lock |
 | `--root <path>` | Fail unless the index root is this directory |
-| `--threads <n>` | Walker threads per region (default: 2) |
+| `--threads <n>` | Walker threads per region (default: 2, or 4 for an index built with `--no-private`) |
 | `--lock-wait <ms>` | Wait this long for a running build before queueing (default: 2000) |
 | `--stop-on-stdin` | Cancel when stdin reaches EOF |
 | `--stall-seconds <s>` | As for `build` (default: 10) |

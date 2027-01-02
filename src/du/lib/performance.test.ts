@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureBinary, scanWithC, scanWithCFfi } from "@app/du/lib/engine";
-import { PERFORMANCE_MODES, performanceCode } from "@app/du/lib/performance";
+import { levelThreads, PERFORMANCE_MODES, performanceCode } from "@app/du/lib/performance";
 import type { ClonesizeResult } from "@app/du/lib/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { skip } from "@genesiscz/utils/test/skip";
@@ -20,6 +20,15 @@ const totals = (r: ClonesizeResult) => [
 test("a mode's code is its place in the C enum", () => {
     expect(PERFORMANCE_MODES.map((mode) => performanceCode(mode))).toEqual([0, 1, 2, 3]);
     expect(performanceCode()).toBe(0);
+});
+
+test("an engine without a pacer gets the thread count of the level, from the load for auto", () => {
+    const machine = { cpus: 16, load: 1 };
+
+    expect(PERFORMANCE_MODES.map((mode) => levelThreads(mode, machine))).toEqual([4, 1, 2, 4]);
+    expect(levelThreads("auto", { cpus: 16, load: 12 })).toBe(1);
+    expect(levelThreads("auto", { cpus: 16, load: 8 })).toBe(2);
+    expect(levelThreads("fast", { cpus: 2 })).toBe(2);
 });
 
 describe.skipIf(skip.onWindows || process.platform !== "darwin")("--performance", () => {
