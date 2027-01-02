@@ -930,6 +930,10 @@ describe("edit project (edit.json)", () => {
 
     test("parses ops with one readable line per problem", () => {
         expect(parseEditOps({ op: "split", at: 2 })).toEqual([{ op: "split", at: 2 }]);
+        // The command tells an agent that a wrong field names the right ones.
+        expect(() => parseEditOps({ op: "cut", start: 1, end: 2 })).toThrow(
+            'op (cut) fields: Unrecognized keys: "start", "end"; it takes from, to'
+        );
         expect(() => parseEditOps([{ op: "bogus" }, { op: "cut", from: 1 }])).toThrow(
             /op 1: "op" must be one of split[\s\S]*op 2 \(cut\) to: is required/
         );
