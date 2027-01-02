@@ -2,15 +2,18 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { type NextStepsReader, nextStepsReader, type RecordedSummary } from "@app/meetings/lib/next-steps";
 import { saveSourceCopy } from "@app/meetings/lib/source-copy";
+import { getConfigPath, getTask } from "@genesiscz/utils/daemon/config";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MeetingStore, SOURCE_COPY_FOLDER } from "@genesiscz/utils/meetings/record";
 import type { SourceMeeting } from "@genesiscz/utils/meetings/sources";
 import { makeTempDir } from "@genesiscz/utils/paths";
+import { VAULT_UNLOCK_TIMEOUT_MS } from "@genesiscz/utils/security/keyring/app-gate";
 import type { WorkMethodName } from "@genesiscz/utils/work/api";
 import type { WorkDoorCall } from "@genesiscz/utils/work/door";
 import { workFormatters } from "@genesiscz/utils/work/formatters";
 import type { WorkResults } from "@genesiscz/utils/work/handlers";
+import { RUN_LIMIT_MS } from "@genesiscz/utils/work/integrations/doors";
 import type { IntegrationConfig } from "@genesiscz/utils/work/integrations/shapes";
 import type { RunTally } from "@genesiscz/utils/work/integrations/types";
 import { callWorkDoor } from "../doors";
@@ -18,6 +21,7 @@ import { updateStores } from "../lib/stores";
 import { TRIGGER_KINDS } from "../triggers";
 import { INTEGRATIONS } from ".";
 import { meetingsIntegration } from "./meetings";
+import { INTAKE_TASK_NAME, integrationPort } from "./port";
 
 const DOOR: WorkDoorCall = {
     caller: { kind: "surface", project: "Home", surface: "hub" },
@@ -55,6 +59,7 @@ test("a Mac with no meeting records says so, and not that nothing is new", async
         from: "2020-01-01",
         scopes: { "Shop-calls": { project: "Shop", from: "2020-01-01" } },
         settings: {},
+        ai: { callsPerDay: 40, about: "", notes: true },
         approvals: {},
     };
     const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
@@ -66,6 +71,7 @@ test("a Mac with no meeting records says so, and not that nothing is new", async
         looking: false,
         signal: AbortSignal.timeout(1000),
         tally,
+        outcomes: new Map(),
     };
     const found = await meetingsIntegration(async () => reader).reads?.page(input, () => true);
     expect(found).toMatchObject({ kind: "blocked", code: "nothing-to-read" });
@@ -81,6 +87,21 @@ describe("meetings through the door", () => {
 
     afterAll(() => {
         env.testing.set("GENESIS_TOOLS_HOME", before);
+    });
+
+    test("the scheduled task outlives the window of the vault, so a window that nobody answered is written down", async () => {
+        expect(getConfigPath().startsWith(env.tools.getHome())).toBe(true);
+        const port = integrationPort();
+
+        try {
+            await port.install({ dryRun: false });
+            // No integration starts after half of a run, so the window opens before that.
+            expect((await getTask(INTAKE_TASK_NAME))?.timeoutMs).toBeGreaterThan(
+                RUN_LIMIT_MS / 2 + VAULT_UNLOCK_TIMEOUT_MS
+            );
+        } finally {
+            await port.uninstall({ dryRun: false });
+        }
     });
 
     /** A record with its own copy of what the recording app answered. */
@@ -150,7 +171,8 @@ describe("meetings through the door", () => {
         );
         expect(used).toMatchObject({ ok: true, diagnostics: [{ code: "INTAKE_NOT_SCHEDULED" }] });
 
-        const dry = await call("intakeRun", {}, { dryRun: true });
+        // Named: a dry run of all looks at the mail and the chats of the Mac that runs the test.
+        const dry = await call("intakeRun", { integration: "meetings" }, { dryRun: true });
         expect(dry.reports[0]).toMatchObject({
             made: 0,
             preview: [{ title: "Send the offer", project: "Shop", place: "Harbor sync" }],
@@ -283,6 +305,7 @@ describe("whose step it is", () => {
             from: "2020-01-01",
             scopes: { "Shop-calls": { project: "Shop", from: "2020-01-01" } },
             settings,
+            ai: { callsPerDay: 40, about: "", notes: true },
             approvals: {},
         };
         const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
@@ -294,6 +317,7 @@ describe("whose step it is", () => {
             looking: false,
             signal: AbortSignal.timeout(1000),
             tally,
+            outcomes: new Map(),
         };
         const found = await meetingsIntegration(async () => reader).reads?.page(input, () => true);
 
@@ -350,12 +374,12 @@ describe("whose step it is", () => {
             const source = meetingsIntegration(async () => reader);
             const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
             const scopes = { "Shop-calls": { project: "Shop", from: "2020-01-01" } };
-            const config = { enabled: true, project: "Home", from: "2020-01-01", scopes, settings: {}, approvals: {} };
+            const ai = { callsPerDay: 40, about: "", notes: true };
+            const from = "2020-01-01";
+            const config = { enabled: true, project: "Home", from, scopes, settings: {}, ai, approvals: {} };
             const signal = AbortSignal.timeout(1000);
-            await source.reads?.page(
-                { config, cursor: null, since: null, limit: 10, looking: false, signal, tally },
-                () => true
-            );
+            const page = { config, cursor: null, since: null, limit: 10, looking: false, signal, tally };
+            await source.reads?.page({ ...page, outcomes: new Map() }, () => true);
             return tally.counts;
         };
         for (const text of ['{"title":"Harbor sy', '{"title":', ""]) {

@@ -28,6 +28,7 @@ import type {
     LastRead,
     OutboxResult,
     OutboxRow,
+    ReadersResult,
     ReplyResult,
 } from "./integrations/shapes";
 import type { CloseCheck, OutsideBlocker, WaitingFor, WaitingRow } from "./model/item";
@@ -171,10 +172,18 @@ const LEFT_OUT: Readonly<Record<string, string>> = {
     "another-person": "for another person",
     "unknown-person": "with no named person",
     stranger: "from somebody you never wrote to",
+    promotion: "that Mail holds for promotions",
+    "left-out-sender": "from a sender that you left out",
+    "same-again": "of a series, read once",
+    "dropped-before": "of a kind that you dropped before",
+    "answered-already": "answered already",
+    "no-reader": "that only a model can judge (none is chosen)",
     "owner-not-known": "with nobody known as the owner",
     "no-summary": "with no summary",
     "no-copy": "with no copy of the recording",
-    "no-judge": "that only a judge could tell",
+    "no-judge": "that a model would read (this run asked none)",
+    "no-task": "that the model found no task in",
+    "not-judged": "that the model gave no answer for",
     "not-readable": "that do not read",
     "no-title": "with no words",
     "bad-due": "with a due day that is no day (filed without it)",
@@ -188,6 +197,21 @@ function readText({ read, made, known, counts, unnamed }: Omit<LastRead, "at">):
     ];
 }
 
+function readerLine({ reader, callsPerDay, today, does, notes }: NonNullable<IntegrationRow["ai"]>): string {
+    if (reader.by === "off") {
+        return `no model reads. One ${does} (--ai '{"reader": {"by": "account"}}')`;
+    }
+
+    const named = {
+        account: reader.by === "account" ? (reader.account ?? "a subscription, asked once") : "",
+        proxy: reader.by === "proxy" ? `ai-proxy ${reader.model}` : "",
+        jev: "Jev",
+    }[reader.by];
+    const paid = reader.paid ? ", which costs money for each call" : "";
+    const owner = notes ? ", with your notes about yourself" : "";
+    return `a model reads: ${escapeTerminalControls(named)}${paid}${owner}. ${today} of ${callsPerDay} calls today`;
+}
+
 function integrationText(row: IntegrationRow): string[] {
     const scopes = Object.entries(row.scopes).map(([name, { project, from }]) => `${name} → ${project} (from ${from})`);
     return [
@@ -196,6 +220,7 @@ function integrationText(row: IntegrationRow): string[] {
         ...(row.actions.length > 0
             ? [`  may send: ${row.actions.map(({ id, level }) => `${id} (${level})`).join(", ")}`]
             : []),
+        ...(row.ai === null ? [] : [`  ${readerLine(row.ai)}`]),
         ...(row.lastRun === null ? [] : [`  last run ${minuteOf(row.lastRun)}  ${row.outcome ?? ""}`]),
         ...(row.problem === null ? [] : [`  problem: ${escapeTerminalControls(row.problem)}`]),
         ...(row.since === null ? [] : [`  still reads what is there since ${row.since}`]),
@@ -1052,6 +1077,17 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         integrations: defineFormatter<IntegrationsResult>({
             text: ({ integrations }) =>
                 integrations.length === 0 ? ["(no integrations)"] : integrations.flatMap(integrationText),
+        }),
+        readers: defineFormatter<ReadersResult>({
+            text: ({ readers }) =>
+                readers.map(({ reader, title, costs, note }) => {
+                    const price = {
+                        nothing: "costs nothing",
+                        plan: "in your plan",
+                        money: "COSTS MONEY for each call",
+                    }[costs];
+                    return `${title}  ${price}  ${SafeJSON.stringify(reader, { strict: true })}${note === null ? "" : `  ${note}`}`;
+                }),
         }),
         integrationUse: defineFormatter<IntegrationUseResult>({
             text: ({ integration, file }) => [...integrationText(integration), `  saved in ${file}`],

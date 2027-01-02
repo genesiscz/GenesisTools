@@ -9,10 +9,13 @@ import { agentsResultSchema, startAgentResultSchema } from "./agents/shapes";
 import { PAIRING_STATES, SYNCED_FACTS } from "./connectors/types";
 import {
     APPROVAL_LEVELS,
+    aiSchema,
     intakeRunResultSchema,
     integrationsResultSchema,
     integrationUseResultSchema,
     outboxResultSchema,
+    readerSchema,
+    readersResultSchema,
     replyResultSchema,
 } from "./integrations/shapes";
 import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES, WAIT_KINDS } from "./model/vocab";
@@ -1080,6 +1083,14 @@ export const workMethods = {
         effect: "read",
         doc: "The integrations of this Mac: which are on, what each may read and where its items go, the last run with its problem, and how many facts were filed or left out, by reason. It only reads.",
     }),
+    readers: defineMethod({
+        name: "readers",
+        params: z.object({}),
+        result: readersResultSchema,
+        resultName: `${reply}, data: { readers: { reader, title, costs, note }[] }`,
+        effect: "read",
+        doc: "The models that can read for an integration on this Mac: no model, a subscription, a model of the ai-proxy, or Jev. costs says which ones cost money for each call. It only reads.",
+    }),
     integrationUse: defineMethod({
         name: "integrationUse",
         params: z.object({
@@ -1098,6 +1109,17 @@ export const workMethods = {
                 .record(z.string(), z.unknown())
                 .optional()
                 .describe("its own settings, as JSON, laid over the ones that are there"),
+            ai: z
+                .strictObject({
+                    reader: readerSchema.nullable().optional(),
+                    callsPerDay: aiSchema.shape.callsPerDay.unwrap().optional(),
+                    about: aiSchema.shape.about.unwrap().optional(),
+                    notes: aiSchema.shape.notes.unwrap().optional(),
+                })
+                .optional()
+                .describe(
+                    'which model reads for it, as JSON: {"reader": {"by": "off"}}, {"by": "account"} asks once which subscription, {"by": "account", "account": "<id>"}, {"by": "proxy", "model": "<id>"}, {"by": "jev", "paid": true}. The method readers lists them. A reader that costs money for each call needs "paid": true. Also callsPerDay, about: what matters to the owner, in his words, and notes: false keeps his notes about himself from it'
+                ),
             approvals: z
                 .record(z.string(), z.enum(APPROVAL_LEVELS))
                 .optional()
@@ -1174,6 +1196,10 @@ export const workMethods = {
                 .describe("read again from this day (YYYY-MM-DD); what is filed already makes nothing")
                 .meta({ examples: ["2026-12-01"] }),
             force: z.boolean().optional().describe("read now, also when it is not due"),
+            rest: z
+                .boolean()
+                .optional()
+                .describe("read now and go on to the end, until nothing waits or a model used its calls of today"),
         }),
         result: intakeRunResultSchema,
         resultName: `${reply}, data: { dryRun, reports: { integration, outcome, read, made, known, counts, unnamed, problem, fix, preview }[] }`,

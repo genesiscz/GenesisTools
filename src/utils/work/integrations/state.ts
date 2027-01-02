@@ -1,9 +1,13 @@
 /** The run state of each integration on this Mac: one row of `intake_state`, with a lease, so two runs never read at once. */
 import type { Database } from "bun:sqlite";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { ORIGIN_KEY_SQL } from "../store/schema";
 import { type IntakeOutcome, type LastRead, lastReadSchema } from "./shapes";
+import type { Outcome } from "./types";
 
 export const INTAKE_LEASE_MS = 300_000;
+/** So many earlier items tell a source what the owner thinks of its finds, and which of them still stand. */
+export const OUTCOMES_KEPT = 1000;
 
 export interface IntakeRow {
     cursor: unknown;
@@ -49,11 +53,22 @@ export interface IntakeStore {
         lease: { owner: string; now: Date },
         saved: { cursor: unknown; readWith: string; since: string | null }
     ): boolean;
+    /** Counts one call of the model on this day; false when the limit is reached. */
+    countJudge(integration: string, day: string, limit: number): boolean;
+    /** Takes the last one back, because nothing was sent. */
+    uncountJudge(integration: string, day: string): void;
+    /** How many calls this day had. */
+    judgeCalls(integration: string, day: string): number;
+    /** What became of the newest items of an integration, by the source's own id. */
+    outcomes(integration: string): Map<string, Outcome>;
     /** How many of these changes made an item; the others gave a known one more keys. */
     made(changes: readonly number[]): number;
     /** Gives the lease back and keeps what the run did. */
     end(integration: string, owner: string, run: RunEnd): void;
 }
+
+const OUTCOME_OF: Readonly<Record<string, Outcome>> = { spotted: "waits", done: "done", dropped: "dropped" };
+const outcomeOf = (state: string): Outcome => OUTCOME_OF[state] ?? "open";
 
 export function intakeStore(db: Database): IntakeStore {
     const until = (now: Date) => new Date(now.getTime() + INTAKE_LEASE_MS).toISOString();
@@ -96,6 +111,42 @@ export function intakeStore(db: Database): IntakeStore {
                 [saved, readWith, since, until(now), integration, owner, now.toISOString()]
             );
             return moved.changes > 0;
+        },
+
+        countJudge(integration, day, limit) {
+            const counted = db.run(
+                `UPDATE intake_state SET judge_calls = CASE WHEN judge_day = ?1 THEN judge_calls + 1 ELSE 1 END, judge_day = ?1
+                 WHERE integration = ?2 AND (CASE WHEN judge_day = ?1 THEN judge_calls ELSE 0 END) < ?3`,
+                [day, integration, limit]
+            );
+            return counted.changes > 0;
+        },
+
+        uncountJudge(integration, day) {
+            db.run(
+                "UPDATE intake_state SET judge_calls = judge_calls - 1 WHERE integration = ? AND judge_day = ? AND judge_calls > 0",
+                [integration, day]
+            );
+        },
+
+        judgeCalls(integration, day) {
+            const row = db
+                .query<{ calls: number }, [string, string]>(
+                    "SELECT judge_calls AS calls FROM intake_state WHERE integration = ? AND judge_day = ?"
+                )
+                .get(integration, day);
+            return row?.calls ?? 0;
+        },
+
+        outcomes(integration) {
+            const rows = db
+                .query<{ key: string; state: string }, [number, string, number]>(
+                    `SELECT substr(${ORIGIN_KEY_SQL}, ?) AS key, state FROM items
+                     WHERE ${ORIGIN_KEY_SQL} IS NOT NULL AND instr(${ORIGIN_KEY_SQL}, ?) = 1
+                     ORDER BY updated_ts DESC LIMIT ?`
+                )
+                .all(integration.length + 2, `${integration}:`, OUTCOMES_KEPT);
+            return new Map(rows.map(({ key, state }) => [key, outcomeOf(state)]));
         },
 
         made(changes) {

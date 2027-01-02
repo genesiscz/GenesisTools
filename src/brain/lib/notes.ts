@@ -12,6 +12,8 @@ const BYTES_PER_CHAR = 4;
 /** What one read of the folder loads at most, the notes that turn out not to fit included. */
 const READ_BYTES_AT_MOST = 2 * BYTES_PER_CHAR * CHARS_AT_MOST;
 
+export const STYLE_NOTE = "Writing style";
+
 /** The first text of each note. A note that still reads so says nothing, and nobody gets to see it. */
 export const STARTERS: Readonly<Record<string, string>> = {
     "Goals.md": `# Goals
@@ -27,7 +29,7 @@ What is yours, project by project, and what is not yours although people ask you
 
 One heading for each person: who it is, what you do together, how the person likes to be written to.
 `,
-    "Writing style.md": `# Writing style
+    [`${STYLE_NOTE}.md`]: `# Writing style
 
 How you write: the language for whom, how long, what you never write. Two or three real messages of yours say more than rules.
 `,

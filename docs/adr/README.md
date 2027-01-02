@@ -203,6 +203,8 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0173 | [A text goes outside once, after a yes to that exact text](0173-a-text-goes-outside-once-after-a-yes-to-that-text.md) | Accepted | 2026-12-31 | The owner and his agents answer in other tools from an item, and nobody can take such a comment back |
 | 0174 | [Only the owner starts an agent on an item](0174-only-the-owner-starts-an-agent-on-an-item.md) | Accepted | 2026-12-31 | One button joins a work item and an agent, and a session costs budget |
 | 0175 | [A question reads everything, and a model only what the owner opened](0175-a-question-reads-everything-and-a-model-only-what-the-owner-opened.md) | Accepted | 2026-12-31 | One question over notes, work, sessions, meetings, mail and Teams |
+| 0176 | [A model reads only the chats that the owner named, and what it did not read waits](0176-a-model-reads-only-the-chats-that-the-owner-named.md) | Accepted | 2026-12-31 | Teams as a source of the work store |
+| 0178 | [Each integration names who reads for it, and a reader that costs money only when the choice says so](0178-each-integration-names-who-reads-and-money-only-by-name.md) | Accepted | 2026-12-31 | One setting for a model in every integration, and Mail for hundreds of mails a day |
 
 ## Live computer use
 

@@ -2,6 +2,7 @@
 import { type GitLabApi, hostnameOf, projectBase, restWrite } from "@genesiscz/utils/gitlab/client";
 import { HttpError } from "@genesiscz/utils/gitlab/http";
 import {
+    ASSIGNED_READER,
     assignedCursor,
     assignedPage,
     findAssigned,
@@ -77,6 +78,7 @@ export function gitlabIntegration(connect: (host?: string) => Promise<GitLabApi>
             everyMinutes: 10,
             scopes: "named",
             cursor: assignedCursor,
+            ai: ASSIGNED_READER,
             async read({ settings, cursor, from, named, looking, limit, signal }) {
                 let api: GitLabApi;
 

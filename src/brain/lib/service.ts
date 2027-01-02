@@ -8,7 +8,7 @@ import type { z } from "zod";
 import { type AnswerModel, modelHere, type WrittenAnswer, writeAnswer } from "./answer";
 import { type BrainMethodName, brainMethods } from "./api";
 import { type Answers, askSources, type BrainSources } from "./ask";
-import { readNotes, startNotes } from "./notes";
+import { type BrainNote, readNotes, STYLE_NOTE, startNotes } from "./notes";
 import { accessOf, type BrainConfig, brainDocument, closedTo } from "./settings";
 import { brainSources } from "./sources";
 import { notesSource } from "./sources/notes";
@@ -185,12 +185,45 @@ export class Brain {
     }
 }
 
+/** The notes of the owner that a model may read. None: he wrote none, or they are closed to models. */
+function openNotes(document: ReturnType<typeof brainDocument>): readonly BrainNote[] {
+    const config = document.read();
+
+    if (config.folder === undefined || closedTo(config, "notes", notesSource(config.folder), "model") !== null) {
+        return [];
+    }
+
+    return readNotes(config.folder)?.notes ?? [];
+}
+
 /** Whether the owner wrote notes that a model may read, for a brief that points an agent at them. */
 export function hasNotes(document = brainDocument()): boolean {
-    const config = document.read();
-    return (
-        config.folder !== undefined &&
-        closedTo(config, "notes", notesSource(config.folder), "model") === null &&
-        (readNotes(config.folder)?.notes.length ?? 0) > 0
-    );
+    return openNotes(document).length > 0;
+}
+
+const FOR_A_READER = 4_000;
+
+/**
+ * His goals, what is his and who the people are, for a model that looks for his tasks in what others wrote. How he writes
+ * is left out, because that model writes nothing. A note that does not fit is cut at the end of a line.
+ */
+export function notesForReader(document = brainDocument()): string {
+    let said = "";
+
+    for (const { name, text } of openNotes(document)) {
+        if (name === STYLE_NOTE) {
+            continue;
+        }
+
+        const next = `${said === "" ? "" : "\n\n"}${text.trim()}`;
+
+        if (said.length + next.length > FOR_A_READER) {
+            const part = next.slice(0, FOR_A_READER - said.length);
+            return `${said}${part.slice(0, Math.max(part.lastIndexOf("\n"), 0))}`.trim();
+        }
+
+        said += next;
+    }
+
+    return said;
 }

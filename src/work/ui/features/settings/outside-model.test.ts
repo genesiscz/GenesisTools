@@ -1,6 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import type { LastRead } from "@genesiscz/utils/work/integrations/shapes";
-import { guessProject, namesToChoose, routineWords, withScope } from "./outside-model";
+import type { LastRead, ReaderOption } from "@genesiscz/utils/work/integrations/shapes";
+import {
+    guessProject,
+    lookWords,
+    namesToChoose,
+    namesWith,
+    projectsToOffer,
+    readerGroups,
+    readerKey,
+    readerWords,
+    routineWords,
+    withScope,
+} from "./outside-model";
 
 const lastRead = (unnamed: string[]): LastRead => ({ at: "", read: 0, made: 0, known: 0, counts: {}, unnamed });
 const scopes = {
@@ -26,6 +37,59 @@ describe("the names an integration may read", () => {
             "acme/docs": "Docs",
         });
         expect(withScope({ scopes }, "acme/web", "")).toEqual({ "acme/api": "Api" });
+    });
+
+    test("a filter finds a name without its accents, and an empty one keeps them all", () => {
+        const names = ["Petra Malá", "Shop release", "Žaneta"];
+        expect(namesWith(names, "mala")).toEqual(["Petra Malá"]);
+        expect(namesWith(names, " zan")).toEqual(["Žaneta"]);
+        expect(namesWith(names, "")).toEqual(names);
+    });
+
+    test("a project without an item yet is still offered, so its name never looks unread", () => {
+        expect(projectsToOffer(["Home"], "Shop")).toEqual(["Shop", "Home"]);
+        expect(projectsToOffer(["Home"], "Home")).toEqual(["Home"]);
+        expect(projectsToOffer(["Home"], undefined)).toEqual(["Home"]);
+    });
+
+    test("a look never says that nothing would come from lines that only a model can read", () => {
+        const one = { title: "a", project: "Home", place: "b", at: "2026-12-30T09:00:00.000Z" };
+        expect(lookWords({ preview: [], counts: { "no-judge": 12 } })).toStartWith("A model would read 12 lines.");
+        expect(lookWords({ preview: [one], counts: { "no-judge": 1 } })).toContain("would file 1 without it:");
+        expect(lookWords({ preview: [], counts: { "no-task": 3 } })).toContain("would file nothing");
+        expect(lookWords({ preview: [one, one], counts: {} })).toBe("A read now would file 2:");
+        expect(lookWords({ preview: [], counts: { "no-reader": 5 } })).toBe(
+            "Only a model can judge 5 lines, and you chose none."
+        );
+    });
+
+    test("who reads says what a model gets, how often, and when a window asks first", () => {
+        const ai = { chosen: false, does: "finds your tasks", callsPerDay: 40, today: 3, about: "", notes: true };
+        const asks = readerWords({ ...ai, reader: { by: "account" } });
+        expect(asks).toContain("asks which of your subscriptions");
+        expect(asks).toContain("At most 40 calls a day, 3 today.");
+        const work = readerWords({ ...ai, reader: { by: "account", account: "work" } });
+        expect(work).not.toContain("asks which");
+        expect(work).not.toContain("costs money");
+        expect(readerWords({ ...ai, reader: { by: "jev", paid: true } })).toContain("Each call costs money.");
+        expect(readerWords({ ...ai, reader: { by: "off" } })).toBe(
+            "No model reads anything. One that you choose finds your tasks."
+        );
+    });
+
+    test("the choices stand by what they cost, and the present one is there when this Mac offers it no more", () => {
+        const off: ReaderOption = { reader: { by: "off" }, title: "No model", costs: "nothing", note: null };
+        const jev: ReaderOption = { reader: { by: "jev", paid: true }, title: "Jev", costs: "money", note: null };
+        const plan: ReaderOption = { reader: { by: "account" }, title: "Ask me", costs: "plan", note: null };
+        const titles = (now: ReaderOption["reader"]) =>
+            readerGroups([off, jev, plan], now).map((group) => group.options.map(({ title }) => title));
+        expect(titles({ by: "off" })).toEqual([["No model"], ["Ask me"], ["Jev"]]);
+        expect(titles({ by: "proxy", model: "gone/small" })).toEqual([["No model"], ["gone/small", "Ask me"], ["Jev"]]);
+        expect(titles({ by: "account", account: "old", paid: true })[2]).toEqual(["old", "Jev"]);
+        // The same account with "paid" is another choice: it may cost money.
+        expect(readerKey({ by: "account", account: "a" })).not.toBe(
+            readerKey({ by: "account", account: "a", paid: true })
+        );
     });
 
     test("a project with the name of the repository is offered as such", () => {

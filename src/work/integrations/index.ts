@@ -5,9 +5,11 @@ import { githubIntegration } from "./github";
 import { gitlabIntegration } from "./gitlab";
 import { mailIntegration } from "./mail";
 import { meetingsIntegration } from "./meetings";
+import { teamsIntegration } from "./teams";
 
 export const INTEGRATIONS = defineIntegrations({
     meetings: meetingsIntegration(),
+    teams: teamsIntegration(),
     mail: mailIntegration(),
     github: githubIntegration(),
     gitlab: gitlabIntegration(),
