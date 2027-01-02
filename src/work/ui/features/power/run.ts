@@ -2,8 +2,7 @@
  * The writes of the power dialogs: one `batch` per action with one request id, one refresh after it and one undo
  * entry that drops what it made (the store has no delete), plus the shared "Open" of a new item.
  */
-import { callWork, newRequestId, WorkCallError } from "@app/work/ui/lib/api";
-import { workKeys, writeWorkLoose } from "@app/work/ui/lib/hooks";
+import { writeWork, writeWorkLoose } from "@app/work/ui/lib/hooks";
 import { parseWorkSearch, patchWorkSearch } from "@app/work/ui/lib/search";
 import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { pushUndo, UNDO_NOTE_MS, type UndoEntry, type UndoResult, workUndo } from "@app/work/ui/lib/undo";
@@ -39,34 +38,24 @@ export interface BatchMade {
 export async function runBatch(client: QueryClient, run: BatchRun): Promise<BatchMade> {
     const calls = run.calls.map((call) => ({ method: call.method, params: call.params }));
 
-    try {
-        const reply = await callWork("batch", { calls }, { project: run.project, request: newRequestId() });
+    const reply = await writeWork(client, "batch", { params: { calls }, call: { project: run.project } });
+    const ids = madeIds(reply.data, run.calls);
 
-        if (!reply.ok) {
-            throw new WorkCallError("batch", reply.diagnostics);
-        }
-
-        const ids = madeIds(reply.data, run.calls);
-
-        if (ids.length === 0) {
-            return { ids };
-        }
-
-        const drop = () =>
-            writeWorkLoose(client, "drop", { refs: [...ids], why: UNDO_DROP_WHY }, { project: run.project });
-        const undo: UndoEntry = {
-            label: run.label(ids),
-            undo: async () => {
-                const result = await run.alsoUndo?.(reply.data);
-                await drop();
-                return result;
-            },
-        };
-        pushUndo(undo);
-        return { ids, undo };
-    } finally {
-        void client.invalidateQueries({ queryKey: workKeys.all });
+    if (ids.length === 0) {
+        return { ids };
     }
+
+    const drop = () => writeWorkLoose(client, "drop", { refs: [...ids], why: UNDO_DROP_WHY }, { project: run.project });
+    const undo: UndoEntry = {
+        label: run.label(ids),
+        undo: async () => {
+            const result = await run.alsoUndo?.(reply.data);
+            await drop();
+            return result;
+        },
+    };
+    pushUndo(undo);
+    return { ids, undo };
 }
 
 /** The 1-based number of the call a stopped batch names ("Call 3 (add) failed"). */

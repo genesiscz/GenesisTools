@@ -11,6 +11,8 @@ const GLOBALS = {
     document: dom.window.document,
     navigator: dom.window.navigator,
     sessionStorage: dom.window.sessionStorage,
+    localStorage: dom.window.localStorage,
+    scrollTo: () => undefined,
     MutationObserver: dom.window.MutationObserver,
     IS_REACT_ACT_ENVIRONMENT: true,
 };
@@ -27,6 +29,10 @@ const { CodeForm, JOIN_DEVICE_SCOPE } = await import("@app/work/ui/features/join
 const { ADD_PERSON_SCOPE, AddPerson, OneTimeCode } = await import("@app/work/ui/features/people/PeopleSettings");
 const { AskPage } = await import("@app/work/ui/features/ask/AskPage");
 const { savedTokenServes } = await import("@app/work/ui/features/settings/ConnectionSettings");
+const { ReminderPanel } = await import("@app/work/ui/features/waits/ReminderPanel");
+const { WaitsPage } = await import("@app/work/ui/features/waits/WaitsPage");
+const { WeekPage } = await import("@app/work/ui/features/week/WeekPage");
+const { createMemoryHistory, createRootRoute, createRouter, RouterProvider } = await import("@tanstack/react-router");
 
 let root: ReturnType<typeof createRoot> | undefined;
 let clipboard: string[] = [];
@@ -231,5 +237,235 @@ describe("the saved token of the HTTP API", () => {
         expect(savedTokenServes(saved, "not an address")).toBe(false);
         expect(savedTokenServes({ tokenSaved: false, baseUrl: "https://a.example" }, "https://a.example")).toBe(false);
         expect(savedTokenServes({ tokenSaved: true }, "https://a.example")).toBe(false);
+    });
+});
+
+describe("the waits page", () => {
+    const item = (ref: string) => ({
+        ref,
+        title: `Item ${ref}`,
+        what: "answer" as const,
+        since: "2026-12-10",
+        days: 3,
+        unaccepted: false,
+    });
+    const person = { who: "Alice", days: 3, remindedAt: null, items: [item("w_a"), item("w_b")] };
+    const reply = (data: unknown) => Response.json({ v: 1, verb: "x", ok: true, data, diagnostics: [], next: [] });
+    const refusal = () =>
+        Response.json({
+            v: 1,
+            verb: "reminded",
+            ok: false,
+            diagnostics: [{ code: "REFUSED", severity: "error", message: "the store is busy" }],
+            next: [],
+        });
+    /** What each method answers; a test replaces one. */
+    let answers: Record<string, () => Promise<Response> | Response>;
+    let spy: { mockRestore: () => void };
+
+    beforeEach(() => {
+        dom.window.localStorage.clear();
+        answers = {
+            waits: () => reply([person]),
+            triggers: () => reply({ reminders: { wait: { afterDays: 7 } } }),
+            reminderDraft: () => reply({ text: "Fixed text", language: "en" }),
+            reminderWrite: () => reply({ text: "Model text", language: "en" }),
+            reminded: refusal,
+        };
+        spy = spyOn(globalThis, "fetch").mockImplementation(
+            Object.assign(
+                async (address: RequestInfo | URL) => {
+                    const method = String(address).split("/").at(-1) ?? "";
+                    return (await answers[method]?.()) ?? refusal();
+                },
+                { preconnect: fetch.preconnect }
+            )
+        );
+    });
+
+    afterEach(() => spy.mockRestore());
+
+    const settle = () => act(() => Bun.sleep(20));
+
+    async function press(words: string): Promise<void> {
+        const found = [...app().querySelectorAll<HTMLElement>("button, [role=radio], [role=tab]")].find(
+            (element) => element.textContent?.trim() === words
+        );
+
+        if (found === undefined) {
+            throw new Error(`no control ${words}`);
+        }
+
+        await act(async () => {
+            found.click();
+            await Bun.sleep(20);
+        });
+    }
+
+    function textarea(): HTMLTextAreaElement {
+        const found = app().querySelector("textarea");
+
+        if (found === null) {
+            throw new Error("no text field");
+        }
+
+        return found;
+    }
+
+    async function write(text: string): Promise<void> {
+        const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value")?.set;
+        await act(async () => {
+            setter?.call(textarea(), text);
+            textarea().dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+        });
+    }
+
+    async function panel(refs?: string[], client = new QueryClient()): Promise<InstanceType<typeof QueryClient>> {
+        root ??= createRoot(app());
+        await act(async () =>
+            root?.render(
+                <QueryClientProvider client={client}>
+                    <ReminderPanel person={person} refs={refs} />
+                </QueryClientProvider>
+            )
+        );
+        await settle();
+        return client;
+    }
+
+    async function page(who: string | undefined, itemRef: string): Promise<void> {
+        const rootRoute = createRootRoute({ component: () => <WaitsPage who={who} itemRef={itemRef} /> });
+        const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory() });
+        await show(<RouterProvider router={router} />);
+        await settle();
+    }
+
+    test("a text written for one item does not stand when the selection widens", async () => {
+        const client = await panel(["w_a"]);
+        await write("Only about w_a");
+        await panel(undefined, client);
+
+        expect(textarea().value).toBe("Fixed text");
+
+        await panel(["w_a"], client);
+        expect(textarea().value).toBe("Only about w_a");
+    });
+
+    test("the text cannot be typed into while a model writes, and the field says why", async () => {
+        const { promise, resolve } = Promise.withResolvers<Response>();
+        answers.reminderWrite = () => promise;
+        await panel();
+        await press("Write with a model");
+
+        expect(textarea().readOnly).toBe(true);
+        expect(app().textContent).toContain("A model writes the text.");
+
+        await act(async () => {
+            resolve(reply({ text: "Model text", language: "en" }));
+            await Bun.sleep(20);
+        });
+        expect([textarea().readOnly, textarea().value]).toEqual([false, "Model text"]);
+    });
+
+    test("while the draft of another tone loads, the text is not editable and cannot be copied or marked", async () => {
+        await panel();
+        const { promise } = Promise.withResolvers<Response>();
+        answers.reminderDraft = () => promise;
+        await press("Firm");
+
+        expect([textarea().readOnly, button("Copy").disabled, button("Mark as reminded").disabled]).toEqual([
+            true,
+            true,
+            true,
+        ]);
+    });
+
+    test("a failed mark shows its error in the panel, which stays open", async () => {
+        await panel();
+        await press("Mark as reminded");
+
+        expect(app().textContent).toContain("Not marked: the store is busy");
+        expect(textarea().value).toBe("Fixed text");
+    });
+
+    test("a named item that no longer waits is said, and nothing widens to the other waits by itself", async () => {
+        await page("Alice", "w_gone");
+
+        expect(app().textContent).toContain("The item w_gone no longer waits for Alice.");
+        expect(app().textContent).toContain("Show all waits of Alice");
+        expect(app().textContent).not.toContain("Mark as reminded");
+        expect(app().textContent).not.toContain("Write a reminder");
+        expect(app().querySelector("textarea")).toBeNull();
+    });
+});
+
+describe("the week page in a narrow window", () => {
+    const day = (date: string) => ({
+        day: date,
+        past: date < "2027-01-08",
+        meetings: null,
+        free: 8,
+        standing: 0,
+        room: 6,
+    });
+    const week = {
+        today: "2027-01-08",
+        monday: "2027-01-04",
+        days: ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08"].map(day),
+        proposals: [],
+        left: [],
+        standing: [],
+        unranked: 0,
+        calendar: { state: "without", reason: null, fix: null, seen: [] },
+        settings: { from: "09:00", to: "17:00", days: [1, 2, 3, 4, 5], defaultHours: 1, keepFree: 20, calendars: [] },
+    };
+
+    test("today comes to the left edge at the first paint, and a new read leaves the scroll alone", async () => {
+        const proto = dom.window.HTMLElement.prototype;
+        const spies = [
+            spyOn(proto, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+                return { left: this.dataset.weekDay === week.today ? 500 : 12 } as DOMRect;
+            }),
+            spyOn(globalThis, "fetch").mockImplementation(
+                Object.assign(
+                    async () => Response.json({ v: 1, verb: "week", ok: true, data: week, diagnostics: [], next: [] }),
+                    { preconnect: fetch.preconnect }
+                )
+            ),
+        ];
+        Object.defineProperty(proto, "scrollWidth", { configurable: true, get: () => 900 });
+        const client = new QueryClient();
+        const rootRoute = createRootRoute({ component: () => <WeekPage search={{}} onSearch={() => undefined} /> });
+        const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory() });
+
+        try {
+            root ??= createRoot(app());
+            await act(async () =>
+                root?.render(
+                    <QueryClientProvider client={client}>
+                        <RouterProvider router={router} />
+                    </QueryClientProvider>
+                )
+            );
+            await act(() => Bun.sleep(30));
+            const days = app().querySelector<HTMLElement>(`[data-week-day="${week.today}"]`)?.parentElement;
+            expect(days?.scrollLeft).toBe(488);
+
+            if (days) {
+                days.scrollLeft = 30;
+            }
+
+            await act(async () => {
+                await client.invalidateQueries();
+                await Bun.sleep(30);
+            });
+            expect(days?.scrollLeft).toBe(30);
+        } finally {
+            Reflect.deleteProperty(proto, "scrollWidth");
+
+            for (const spy of spies) {
+                spy.mockRestore();
+            }
+        }
     });
 });

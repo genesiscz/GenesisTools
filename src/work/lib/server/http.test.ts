@@ -130,7 +130,11 @@ describe("the web door", () => {
         };
 
         try {
-            expect(await next("hello")).toStartWith("event: hello\ndata: {");
+            const hello = await next("hello");
+            expect(hello).toStartWith("event: hello\ndata: {");
+            expect(SafeJSON.parse(hello.split("data: ")[1], { strict: true })).toMatchObject({
+                outside: feed.outside(),
+            });
             const made = await data<{ items: Item[] }>(
                 await post("add", { title: "heard by the tab", type: "task" }, { call: { request: "web-req-1" } })
             );

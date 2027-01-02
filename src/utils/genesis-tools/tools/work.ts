@@ -42,12 +42,32 @@ export function workIntakeInstallCommand(): string {
 
 /** Makes a routine, turns it on or off, or changes when and where it tells. */
 export function workRoutineSetCommand(id: string, flags: string): string {
-    return `${toolCommand("work routine-set")} ${id} ${flags}`;
+    return `${toolCommand("work routine-set", id)} ${flags}`;
 }
 
 /** Installs the daemon task that tells the routines that are due. */
 export function workRoutinesInstallCommand(): string {
     return toolCommand("work routines-install");
+}
+
+/** Lists every person that somebody waits for. */
+export function workWaitsCommand(): string {
+    return `${toolCommand("work waits")} --days 0`;
+}
+
+/** Notes that the owner reminded a person. */
+export function workRemindedCommand(who: string): string {
+    return toolCommand("work reminded", who);
+}
+
+/** Proposes the week: what an item needs and on which days. */
+export function workWeekCommand(): string {
+    return toolCommand("work week");
+}
+
+/** Proposes the week without reading the calendar. */
+export function workWeekWithoutCalendarCommand(): string {
+    return toolCommand("work week", "--without-calendar");
 }
 
 /** Lists the saved item templates of the work dashboard. */

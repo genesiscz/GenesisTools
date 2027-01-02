@@ -6,8 +6,7 @@
 import { InlineError } from "@app/work/ui/components/Failure";
 import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { nodesFromCache } from "@app/work/ui/features/filters/BulkActions";
-import { callWork } from "@app/work/ui/lib/api";
-import { workKeys } from "@app/work/ui/lib/hooks";
+import { writeWork, writeWorkLoose } from "@app/work/ui/lib/hooks";
 import { selection } from "@app/work/ui/lib/selection";
 import { pushUndo } from "@app/work/ui/lib/undo";
 import { stateFace, toneClass } from "@app/work/ui/lib/vocab";
@@ -58,16 +57,16 @@ export function MergeDialog({ refs, onClose }: { refs: readonly string[]; onClos
         setFailure(undefined);
 
         try {
-            const reply = await callWork("batch", { calls: mergeCalls(kept.ref, others, kept.title) }, { project });
-
-            if (!reply.ok) {
-                throw new Error(reply.diagnostics.map((diagnostic) => diagnostic.message).join(" "));
-            }
+            await writeWork(client, "batch", {
+                params: { calls: mergeCalls(kept.ref, others, kept.title) },
+                call: { project },
+            });
 
             pushUndo({
                 label: `Marked ${others.length} ${others.length === 1 ? "item" : "items"} as duplicates of "${kept.title}"`,
                 undo: async () => {
-                    await callWork(
+                    await writeWorkLoose(
+                        client,
                         "batch",
                         {
                             calls: others.flatMap((ref) => [
@@ -80,7 +79,6 @@ export function MergeDialog({ refs, onClose }: { refs: readonly string[]; onClos
                         },
                         { project }
                     );
-                    void client.invalidateQueries({ queryKey: workKeys.all });
                 },
             });
             selection.clear();
@@ -89,7 +87,6 @@ export function MergeDialog({ refs, onClose }: { refs: readonly string[]; onClos
             setFailure(reasonsOf(error));
         } finally {
             setBusy(false);
-            void client.invalidateQueries({ queryKey: workKeys.all });
         }
     };
 

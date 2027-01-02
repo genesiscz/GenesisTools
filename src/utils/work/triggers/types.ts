@@ -189,10 +189,16 @@ export const MACHINE_SETTING_PATHS = [
     "links.paths.code",
     "links.paths.folder",
     "links.paths.file",
+    "week.from",
+    "week.to",
+    "week.days",
+    "week.defaultHours",
+    "week.keepFree",
+    "week.calendars",
 ] as const;
 export type MachineSettingPath = (typeof MACHINE_SETTING_PATHS)[number];
-/** A switch, a number of minutes, hours or days, the battery mode or an opener's id; the machine file's shape checks which. */
-export type MachineSettingValue = boolean | number | string;
+/** A switch, a number of minutes, hours or days, the battery mode, an opener's id, work days or calendar names; the machine file's shape checks which. */
+export type MachineSettingValue = boolean | number | string | (number | string)[];
 
 /** One reminder a run told, or that a dry run would tell. */
 export interface ReminderSent {

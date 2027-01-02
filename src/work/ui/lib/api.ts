@@ -53,7 +53,7 @@ export interface WorkCallRecord {
  * The read methods of the method table, the set the HTTP door treats as no write. The browser bundle carries no server
  * code, so the names stand here; `foundation.test.ts` fails when they differ from the table.
  */
-export const WORK_READ_METHODS: ReadonlySet<string> = new Set<WorkMethodName>([
+export const WORK_READ_NAMES = [
     "about",
     "agents",
     "changes",
@@ -72,6 +72,7 @@ export const WORK_READ_METHODS: ReadonlySet<string> = new Set<WorkMethodName>([
     "outside",
     "people",
     "projects",
+    "reminderDraft",
     "routines",
     "sessions",
     "show",
@@ -81,8 +82,14 @@ export const WORK_READ_METHODS: ReadonlySet<string> = new Set<WorkMethodName>([
     "triage",
     "triggers",
     "uiGet",
+    "waits",
     "watching",
-]);
+    "week",
+] as const satisfies readonly WorkMethodName[];
+
+export type WorkReadName = (typeof WORK_READ_NAMES)[number];
+
+export const WORK_READ_METHODS: ReadonlySet<string> = new Set(WORK_READ_NAMES);
 
 const callListeners = new Set<(call: WorkCallRecord) => void>();
 

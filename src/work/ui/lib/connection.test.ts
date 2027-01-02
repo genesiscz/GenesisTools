@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { restoreCalls } from "@app/work/ui/features/waits/use-reminded";
 import { arrival, authFor, onceUntilFailed, resolveServerBase, serverOfFile } from "@app/work/ui/lib/connection";
+import { missedOutside } from "@app/work/ui/lib/live";
 import { openWorkFeed } from "@app/work/ui/lib/live-feed";
 import { withTimeout } from "@genesiscz/utils/async";
 
@@ -159,5 +161,35 @@ describe("work client connection", () => {
     it("signs in with the cookie only at another server", () => {
         expect(authFor(ORIGIN, ORIGIN)).toEqual({ kind: "none" });
         expect(authFor("https://work.example.com", ORIGIN)).toEqual({ kind: "cookie" });
+    });
+});
+
+describe("what a tab missed while it was away", () => {
+    it("is read again when the count of changes outside the journal differs", () => {
+        expect(missedOutside(7, { seq: 3, outside: 8 })).toMatchObject({
+            seq: 3,
+            subjects: ["watches", "tags", "sprints", "settings"],
+        });
+        expect(missedOutside(7, { seq: 3, outside: 7 })).toBeNull();
+        expect(missedOutside(null, { seq: 3, outside: 7 })).toBeNull();
+        expect(missedOutside(7, { seq: 3 })).toBeNull();
+    });
+});
+
+describe("the calls that take a reminder back or make it again", () => {
+    it("name the time that each item must still hold", () => {
+        const marks = [
+            { ref: "w_a", from: null, to: "T2" },
+            { ref: "w_b", from: "T1", to: "T2" },
+        ];
+
+        expect(restoreCalls("Alice", marks, "from")).toEqual([
+            { who: "Alice", refs: ["w_a"], at: "none", expect: "T2" },
+            { who: "Alice", refs: ["w_b"], at: "T1", expect: "T2" },
+        ]);
+        expect(restoreCalls("Alice", marks, "to")).toEqual([
+            { who: "Alice", refs: ["w_a"], at: "T2", expect: "none" },
+            { who: "Alice", refs: ["w_b"], at: "T2", expect: "T1" },
+        ]);
     });
 });

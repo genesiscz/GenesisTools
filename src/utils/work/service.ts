@@ -14,6 +14,7 @@ import type {
     PeoplePort,
     SessionDelivery,
 } from "./ports";
+import type { ReminderWriterPort } from "./reminder/doors";
 import type { RoutinePort } from "./routines/doors";
 import { type LoadProjectRules, loadWorkRules, type ProjectLocation } from "./rules/load";
 import type { ResolvedRules } from "./rules/resolve";
@@ -31,6 +32,7 @@ import {
 } from "./store/transact";
 import { sqlView } from "./store/view";
 import type { TriggerPort } from "./triggers/types";
+import type { ReminderMark } from "./wire";
 
 export interface WorkPorts {
     /** The old handoff log; absent on a host without one, where a handoff and its members live in the store alone. */
@@ -47,6 +49,8 @@ export interface WorkPorts {
     routines?: RoutinePort;
     /** The agents of this Mac; a door without them answers agents and startAgent with AGENTS_MISSING. */
     agents?: AgentPort;
+    /** The model and notes of this Mac for a reminder draft; without them reminderWrite answers WRITER_MISSING. */
+    reminderWriter?: ReminderWriterPort;
     /** The people of the store; a host without people answers people, peopleAdd and peopleSet with PEOPLE_MISSING. */
     people?: PeoplePort;
 }
@@ -83,6 +87,10 @@ export interface WriteData {
     /** The id of a handoff that `handoff --from` posted. */
     handoff?: string;
     noop?: boolean;
+    /** Of a `reminded` write: the time before and after on each item. */
+    marks?: ReminderMark[];
+    /** Of a `reminded` write: the items left alone, because their note changed since. */
+    kept?: string[];
 }
 
 /** What a host without the old handoff log answers for a write meant for it. */
@@ -262,6 +270,7 @@ export async function write(
                     ? { legacy: result.data.legacy.map((a) => ({ action: a.action, ok: true })) }
                     : {}),
                 noop: result.data.noop,
+                ...result.data.reminded,
             },
             { diagnostics: result.diagnostics, next: result.next, dryRun: true }
         );
@@ -425,6 +434,7 @@ async function finishWrite({
             ...(completed.length > 0 ? { legacy: completed } : {}),
             ...(handoff !== undefined ? { handoff } : {}),
             ...(outcome.noop ? { noop: true } : {}),
+            ...outcome.reminded,
         },
         {
             diagnostics: result.diagnostics,

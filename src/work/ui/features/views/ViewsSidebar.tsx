@@ -12,7 +12,7 @@ import type { SidebarNavGroup } from "@genesiscz/utils/ui/custom";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { CalendarDays, ChartColumn, Gauge, MessageCircleQuestion, Search, X } from "lucide-react";
+import { CalendarDays, CalendarRange, ChartColumn, Gauge, MessageCircleQuestion, Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { PeekHost } from "./Peek";
 import { isGone, type Pin, type Recent, useFavorites, useRecents } from "./pins";
@@ -28,6 +28,7 @@ export function viewsNavGroup(): SidebarNavGroup {
             { title: "Search", url: "/search", icon: Search },
             { title: "Ask", url: "/ask", icon: MessageCircleQuestion },
             { title: "Calendar", url: "/calendar", icon: CalendarDays },
+            { title: "Week", url: "/week", icon: CalendarRange },
             { title: "Workload", url: "/workload", icon: Gauge },
             { title: "Charts", url: "/charts", icon: ChartColumn },
         ],
@@ -106,6 +107,12 @@ export function ViewsHost() {
                     title: "Calendar",
                     group: "Go to",
                     run: () => void navigate({ to: "/calendar" }),
+                },
+                {
+                    id: "views.week",
+                    title: "Plan your week",
+                    group: "Go to",
+                    run: () => void navigate({ to: "/week" }),
                 },
                 {
                     id: "views.workload",

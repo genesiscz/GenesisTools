@@ -40,7 +40,9 @@ import {
     filterKey,
     type GridColumn,
     type GridItem,
+    groupsAbove,
     inBucketOrder,
+    itemRows,
     listItems,
     nextOverrides,
     nextSort,
@@ -140,6 +142,13 @@ type GridRowModel = Row<typeof gridFeatures, GridItem>;
 
 /** One painted line of the grid: a table row, or the quick add field placed among them. */
 type Entry = { kind: "row"; row: GridRowModel } | { kind: "add" };
+
+/** The index of the item row that matches. A group header is never it: its `original` is the first item under it. */
+function itemAt(entries: readonly Entry[], matches: (node: OutlineNode) => boolean): number {
+    return entries.findIndex(
+        (entry) => entry.kind === "row" && !entry.row.getIsGrouped() && matches(entry.row.original.node)
+    );
+}
 
 /** The kit's width of the ref slot, set to the longest ref the rows show. */
 const REF_WIDTH: string = "--row-col-key";
@@ -441,7 +450,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         const second = then === undefined ? undefined : GROUP_COLUMN[then];
         return second === undefined || second === first ? [first] : [first, second];
     }, [mode, group, then]);
-    // A group of buckets (due day, last change, estimate) comes in the buckets' order, not in the order first seen.
+    // A group of buckets (severity, due day, last change, estimate) comes in the buckets' order, not in the order first seen.
     const tableItems = useMemo(() => {
         const first = grouping[0];
         const bucketOf =
@@ -451,7 +460,9 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                   ? (item: GridItem) => updatedBucket(item.node.updatedTs)
                   : first === "estimate"
                     ? (item: GridItem) => estimateBucket(item.node.estimate)
-                    : undefined;
+                    : first === "severity"
+                      ? (item: GridItem) => item.node.severity ?? ""
+                      : undefined;
         return bucketOf === undefined || first === undefined ? items : inBucketOrder(items, first, bucketOf);
     }, [items, grouping]);
 
@@ -613,12 +624,12 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
         // its handoff) keeps the row that was clicked.
         const here = entries[cursor];
 
-        if (here?.kind === "row" && here.row.original.node.ref === search.item) {
+        if (here?.kind === "row" && !here.row.getIsGrouped() && here.row.original.node.ref === search.item) {
             placedFor.current = search.item;
             return;
         }
 
-        const at = entries.findIndex((entry) => entry.kind === "row" && entry.row.original?.node.ref === search.item);
+        const at = itemAt(entries, (node) => node.ref === search.item);
 
         if (at >= 0) {
             placedFor.current = search.item;
@@ -636,7 +647,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
             return;
         }
 
-        const at = entries.findIndex((entry) => entry.kind === "row" && entry.row.original?.node.ref === ref);
+        const at = itemAt(entries, (node) => node.ref === ref);
 
         if (at >= 0) {
             wantRow(undefined);
@@ -1024,7 +1035,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
     /** A verb of a row's hover menu (M1-27). */
     const rowVerb = (item: GridItem, verb: RowVerb): void => {
         const { node } = item;
-        const at = entries.findIndex((entry) => entry.kind === "row" && entry.row.original.node.key === node.key);
+        const at = itemAt(entries, (other) => other.key === node.key);
 
         if (verb === "add-child" || verb === "add-below") {
             if (at >= 0) {
@@ -1126,7 +1137,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
             return;
         }
 
-        const at = entries.findIndex((entry) => entry.kind === "row" && entry.row.original.node.ref === ref);
+        const at = itemAt(entries, (node) => node.ref === ref);
 
         if (at >= 0) {
             pendingFocus.current = undefined;
@@ -1174,7 +1185,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
             return;
         }
 
-        const at = entries.findIndex((entry) => entry.kind === "row" && entry.row.original?.node.key === made.key);
+        const at = itemAt(entries, (node) => node.key === made.key);
 
         if (at >= 0) {
             setAddedRef(undefined);
@@ -1182,18 +1193,28 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
             return;
         }
 
-        // It sits under a folded row: open the rows above it, and the next draw finds it.
+        // It sits under a folded group or row: open the ones above it, and the next draw finds it.
+        if (mode === "list") {
+            const above = groupsAbove(table.getSortedRowModel().rows, made.key) ?? [];
+
+            if (groupsOpen !== true && above.some((id) => groupsOpen[id] !== true)) {
+                setGroupsOpen({ ...groupsOpen, ...Object.fromEntries(above.map((id) => [id, true])) });
+            }
+
+            return;
+        }
+
         const steps = made.key.split(">");
         const shut = steps.slice(1).map((_, depth) => steps.slice(0, depth + 1).join(">"));
 
-        if (mode === "tree" && shut.length > 0) {
+        if (shut.length > 0) {
             const open = Object.fromEntries(shut.map((key) => [key, true]));
 
             if (shut.some((key) => overrides[key] !== true)) {
                 setOverrides({ ...overrides, ...open });
             }
         }
-    }, [addedRef, adding, entries, nodes, mode, overrides, setOverrides]);
+    }, [addedRef, adding, entries, nodes, mode, overrides, setOverrides, groupsOpen, table]);
 
     // The rows are memoized, so they get one object of actions that always calls the latest handlers.
     const latest = useRef({
@@ -1485,7 +1506,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                                 nodes={
                                     mode === "tree"
                                         ? nodes
-                                        : table.getSortedRowModel().rows.map((row) => row.original.node)
+                                        : itemRows(table.getSortedRowModel().rows).map((row) => row.original.node)
                                 }
                                 columns={states.filter((state) => state.visible).map((state) => state.id)}
                                 titles={titles}

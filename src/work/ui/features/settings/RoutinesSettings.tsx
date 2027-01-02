@@ -2,7 +2,7 @@
 import { InlineError, ReadError } from "@app/work/ui/components/Failure";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { DaemonTask, type DaemonTaskText } from "@app/work/ui/features/settings/DaemonTask";
-import { DAYS, routineWords } from "@app/work/ui/features/settings/outside-model";
+import { DAYS, routineWords, untouchedReads, withUntouched } from "@app/work/ui/features/settings/outside-model";
 import { CONTROL_CLASS, NumberField, Setting } from "@app/work/ui/features/settings/parts";
 import { workQuery, writeWork } from "@app/work/ui/lib/hooks";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -64,6 +64,7 @@ interface Change {
     at?: string;
     days?: number[];
     minutesBefore?: number;
+    reads?: string[];
     deliver?: RoutineTarget[];
 }
 
@@ -101,6 +102,7 @@ function RoutineSetting({ row }: { row: RoutineRow }) {
         }
     };
     const shown = run.variables?.made === made ? run.data : undefined;
+    const untouched = untouchedReads(chosen.reads);
 
     return (
         <Setting name="routines" label={row.label} detail={routineWords(row)} keywords={row.id} wide>
@@ -129,6 +131,17 @@ function RoutineSetting({ row }: { row: RoutineRow }) {
                             onCommit={(minutesBefore) => change.mutate({ minutesBefore })}
                         />
                     )}
+                    {untouched.map(({ read, days }, index) => (
+                        <NumberField
+                            key={read}
+                            label={`Days without a touch before ${row.label} names a find${untouched.length > 1 ? `, list ${index + 1}` : ""}`}
+                            value={days}
+                            min={1}
+                            max={999}
+                            unit="days untouched"
+                            onCommit={(count) => change.mutate({ reads: withUntouched(chosen.reads, read, count) })}
+                        />
+                    ))}
                     <Button
                         variant="ghost"
                         size="sm"

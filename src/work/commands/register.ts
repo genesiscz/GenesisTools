@@ -112,6 +112,23 @@ export async function runMethod(
         }
     }
 
+    if (method === "weekAccept" && params.items !== undefined) {
+        // The command builder reads JSON already; only text that it could not read is still a string.
+        try {
+            const items =
+                typeof params.items === "string" ? SafeJSON.parse(params.items, { strict: true }) : params.items;
+            params.items = Array.isArray(items) ? items : [items];
+        } catch (error) {
+            const message = `items is not JSON: ${String(error)}`;
+            emitAs(
+                failReply("weekAccept", [errorDiagnostic("BAD_JSON", message, "items")]),
+                workFormatters().weekAccept,
+                formatFlags(extra)
+            );
+            return;
+        }
+    }
+
     if (method === "watch" && extra.off === true) {
         params.on = false;
     }
@@ -444,6 +461,9 @@ export function registerWorkCommands(program: Command): void {
     commands.get("integrationUse")?.alias("integration-use");
     commands.get("outboxRun")?.alias("outbox-run");
     commands.get("startAgent")?.alias("start-agent");
+    commands.get("reminderDraft")?.alias("reminder-draft");
+    commands.get("reminderWrite")?.alias("reminder-write");
+    commands.get("weekAccept")?.alias("week-accept");
     commands.get("intakeRun")?.alias("intake-run");
     commands.get("intakeInstall")?.alias("intake-install");
     commands.get("intakeUninstall")?.alias("intake-uninstall");

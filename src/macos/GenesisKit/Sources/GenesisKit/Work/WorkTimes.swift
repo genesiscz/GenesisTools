@@ -200,6 +200,8 @@ public enum WorkTimeWords {
     public static func text(kind: String, at: String, text: String, room: WorkTimeRoom, now: Date,
                             calendar: Calendar) -> String {
         if readsRelative(kind: kind, text: text, room: room) {
+            // A change is never ahead of now: a list's clock is up to a minute behind a row that changed just now.
+            let now = WorkTimeRules.planDays.contains(kind) ? now : max(now, WorkMoment(at, calendar: calendar)?.date ?? now)
             return room == .cell ? WorkDateWords.cellAge(at, now: now, calendar: calendar)
                 : WorkDateWords.text(at, style: "relative", now: now, calendar: calendar)
         }

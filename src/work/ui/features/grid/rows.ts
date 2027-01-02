@@ -8,7 +8,7 @@ import type { WorkSearch } from "@app/work/ui/lib/search";
 import { GRID_COLUMNS } from "@app/work/ui/lib/settings";
 import { TIME_DEFAULTS, timeVerdict } from "@app/work/ui/lib/time-tone";
 import { SafeJSON } from "@genesiscz/utils/json";
-import type { ItemState } from "@genesiscz/utils/work/model/vocab";
+import { type ItemState, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
 
 export type GridColumn = (typeof GRID_COLUMNS)[number];
@@ -53,6 +53,40 @@ export function listItems(nodes: readonly OutlineNode[]): GridItem[] {
     }
 
     return items;
+}
+
+/** A row of the table model. A group header holds its rows under it, and its `original` is only the first item of them. */
+interface ModelRow<Self> {
+    id: string;
+    original: GridItem;
+    subRows: Self[];
+    getIsGrouped: () => boolean;
+}
+
+/** The item rows of a model, in the order of the page, also the ones under a folded group. */
+export function itemRows<T extends ModelRow<T>>(rows: readonly T[]): T[] {
+    return rows.flatMap((row) => (row.getIsGrouped() ? itemRows(row.subRows) : [row]));
+}
+
+/** The ids of the group headers over the item with this key, outermost first; null when no row holds it. */
+export function groupsAbove<T extends ModelRow<T>>(rows: readonly T[], key: string): string[] | null {
+    for (const row of rows) {
+        if (!row.getIsGrouped()) {
+            if (row.original.node.key === key) {
+                return [];
+            }
+
+            continue;
+        }
+
+        const below = groupsAbove(row.subRows, key);
+
+        if (below !== null) {
+            return [row.id, ...below];
+        }
+    }
+
+    return null;
 }
 
 /** The search keys that narrow the outline to matches and their paths. `under` and `closed` do not. */
@@ -606,8 +640,9 @@ export function estimateBucket(hours: number | undefined): string {
     return hours <= 1 ? "hour" : hours <= 4 ? "half" : hours <= 8 ? "day" : hours <= 24 ? "days" : "more";
 }
 
-/** The order of the bucket groups (due day, last change, estimate): nearest first, "no value" last. */
+/** The order of the bucket groups (severity, due day, last change, estimate): most urgent or nearest first, "no value" last. */
 const BUCKET_ORDER: Record<string, readonly string[]> = {
+    severity: [...SEVERITIES, ""],
     due: ["overdue", "today", "week", "later", "past", ""],
     updated: ["today", "week", "older"],
     estimate: ["hour", "half", "day", "days", "more", ""],

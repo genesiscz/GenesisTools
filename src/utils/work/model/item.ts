@@ -26,6 +26,8 @@ export interface WaitingFor {
      * and the date trigger made with it clears the wait. Only `snooze` sets it; a new who or what drops it.
      */
     until?: string;
+    /** When the owner last reminded the person. Only `reminded` sets it; a new who or what drops it. */
+    remindedAt?: string;
 }
 
 /** The wait as a list row, an outline node and the facets carry it: no note. */

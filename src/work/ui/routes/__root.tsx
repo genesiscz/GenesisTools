@@ -51,7 +51,17 @@ import {
     DropdownMenuRadioItem,
     DropdownMenuTrigger,
 } from "@ui/vitrinka/atoms/dropdown-menu";
-import { Bot, History, Layers3, LayoutDashboard, Palette, Settings, Tags as TagsIcon, UserRound } from "lucide-react";
+import {
+    Bot,
+    History,
+    Hourglass,
+    Layers3,
+    LayoutDashboard,
+    Palette,
+    Settings,
+    Tags as TagsIcon,
+    UserRound,
+} from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Toaster, toast } from "sonner";
 
@@ -224,6 +234,8 @@ const VIEW_PLACES: Record<string, string | undefined> = {
     "/search": "Search",
     "/ask": "Ask",
     "/calendar": "Calendar",
+    "/week": "Week",
+    "/waits": "Waits",
     "/workload": "Workload",
     "/charts": "Charts",
 };
@@ -515,6 +527,7 @@ function WorkShell({ children }: { children: ReactNode }) {
 
     // The project nodes of a shallow read across projects carry the counts of every project (M2-21, M2-29).
     const counts = useQuery({ ...COUNTS_QUERY, select: projectCounts });
+    const waiting = useQuery({ ...workQuery("waits", {}), select: (people) => people.length }).data;
     const tabCount = titleCount(counts.data, settings.tab.count);
     const handoffs = useHandoffsNavGroup(missing ? undefined : project);
     const under = search.under;
@@ -529,6 +542,12 @@ function WorkShell({ children }: { children: ReactNode }) {
                 items: [
                     { title: "Overview", url: "/", icon: LayoutDashboard },
                     { title: "My work", url: "/me", icon: UserRound },
+                    {
+                        title: "Waits",
+                        url: "/waits",
+                        icon: Hourglass,
+                        ...(waiting !== undefined && waiting > 0 ? { accessoryLabel: String(waiting) } : {}),
+                    },
                     { title: "Activity", url: "/activity", icon: History },
                     { title: "Workers", url: "/workers", icon: Bot },
                 ],
@@ -580,7 +599,7 @@ function WorkShell({ children }: { children: ReactNode }) {
                 ],
             },
         ],
-        [project, missing, under, navigate, handoffs, projects.data, settings.sidebar, counts.data]
+        [project, missing, under, navigate, handoffs, projects.data, settings.sidebar, counts.data, waiting]
     );
     const onSettings = pathname.startsWith("/settings");
     const linkComponent = useMemo(() => sidebarLink(project), [project]);

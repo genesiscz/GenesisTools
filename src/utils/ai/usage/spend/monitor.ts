@@ -6,6 +6,7 @@ import type { DiscoveredHome } from "@genesiscz/utils/ai/providers/account-featu
 import { byHarness } from "@genesiscz/utils/ai/providers/alias-list";
 import { CLAUDE_ALL_ACCOUNT_ID, CLAUDE_ALL_ACCOUNT_NAME } from "@genesiscz/utils/ai/usage";
 import { isZstdPath } from "@genesiscz/utils/compress/zstd";
+import { mondayOfWeek } from "@genesiscz/utils/date";
 import { readWholeTextSync } from "@genesiscz/utils/fs/read-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -111,15 +112,7 @@ export function localDayString(date: Date): string {
     return `${y}-${m}-${d}`;
 }
 
-/** Local midnight of the Monday of `date`'s week. */
-export function mondayOfWeek(date: Date): Date {
-    const midnight = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-    // getDay(): Sunday=0 … Saturday=6; Monday-start offset.
-    const offset = (midnight.getDay() + 6) % 7;
-    midnight.setDate(midnight.getDate() - offset);
-
-    return midnight;
-}
+export { mondayOfWeek };
 
 /** Local midnight `days` calendar days before `date` (DST-safe: calendar fields, not ms). */
 export function daysBefore(date: Date, days: number): Date {

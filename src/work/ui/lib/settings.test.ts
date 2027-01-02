@@ -383,3 +383,15 @@ describe("the settings store reads the person's document", () => {
         expect(store.get().mine?.global).toMatchObject({ density: "compact", showClosed: true });
     });
 });
+
+describe("the grouping of the list", () => {
+    test("is by severity until a person picks one, and a saved choice stays, also no grouping", () => {
+        expect(parseSettings({}).groupBy).toEqual(["severity"]);
+        expect(parseSettingsDoc({ v: 2, global: {}, projects: {} }).global.groupBy).toEqual(["severity"]);
+        expect(parseSettingsDoc({ v: 2, global: { groupBy: [] }, projects: {} }).global.groupBy).toEqual([]);
+        expect(parseSettingsDoc({ v: 2, global: { groupBy: ["type"] }, projects: {} }).global.groupBy).toEqual([
+            "type",
+        ]);
+        expect(patchDoc(parseSettingsDoc(undefined), { groupBy: [] }, "global").global.groupBy).toEqual([]);
+    });
+});

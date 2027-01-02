@@ -215,6 +215,8 @@ describe("spot", () => {
         expect(reply.ok && reply.data.items[0].id).toMatch(/^w_[a-z0-9]{8}$/);
         expect(reply.ok && reply.data.items[0].state).toBe("spotted");
         expect(reply.ok && reply.data.items[0].severity).toBeUndefined();
+        // The receipt names what the write touched, so a tab of the dashboard reads only that again.
+        expect(reply.receipt?.subjects).toContain(`items:${reply.ok ? reply.data.items[0].project : ""}`);
     });
 
     test("pairs with the caller's one live claim, also from a native subagent of the same session", async () => {

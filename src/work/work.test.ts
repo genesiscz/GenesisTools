@@ -7,6 +7,7 @@ import { executeHandoffActions, getHandoff, type HandoffDeps, postHandoff } from
 import { byFor, freshEnv, type TestEnv } from "@app/handoff/test-utils";
 import { getConfigPath, getTask } from "@genesiscz/utils/daemon/config";
 import { unregisterTask } from "@genesiscz/utils/daemon/register";
+import { env as processEnv } from "@genesiscz/utils/env";
 import { workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
@@ -313,6 +314,36 @@ describe("doors", () => {
         await expect(channel("say", () => true)(message)).rejects.toThrow("sandbox home");
     });
 
+    test("a sandbox calendar gives only the events that overlap the asked range", async () => {
+        const { routinePort } = await import("./routines/port");
+        const event = (title: string, start: string, end: string) => ({ title, start, end, calendar: "Work" });
+        await Bun.write(
+            genesisToolsDir("work", "calendar-fixture.json"),
+            SafeJSON.stringify([
+                event("before", "2027-01-04T09:00:00Z", "2027-01-04T10:00:00Z"),
+                event("spans the start", "2027-01-10T23:00:00Z", "2027-01-11T01:00:00Z"),
+                event("inside", "2027-01-11T09:00:00Z", "2027-01-11T10:00:00Z"),
+                event("after", "2027-01-18T09:00:00Z", "2027-01-18T10:00:00Z"),
+            ])
+        );
+
+        const read = await routinePort().meetings(new Date("2027-01-11T00:00:00Z"), new Date("2027-01-12T00:00:00Z"));
+
+        expect(read.ok && read.meetings.map(({ title }) => title)).toEqual(["spans the start", "inside"]);
+    });
+
+    test("the week page is given only while something serves the port of the work web", async () => {
+        const { routinePort } = await import("./routines/port");
+        const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") });
+        const port = String(server.port);
+
+        await processEnv.testing.withOverrides({ WORK_UI_PORT: port }, async () => {
+            expect(await routinePort().page?.("week")).toBe(`http://127.0.0.1:${port}/week`);
+            await server.stop(true);
+            expect(await routinePort().page?.("week")).toBeNull();
+        });
+    });
+
     test("work_spot and work_list answer through the MCP tool group, and work.list through the REPL toolset", async () => {
         const { toolGroup } = await import("./mcp/genesis-tools");
         const group = toolGroup();
@@ -343,6 +374,7 @@ describe("doors", () => {
             "work_outside",
             "work_people",
             "work_projects",
+            "work_reminderDraft",
             "work_reopen",
             // It sends a comment outside, and that cannot be undone: a tool of its own.
             "work_reply",
@@ -359,7 +391,9 @@ describe("doors", () => {
             "work_triage",
             "work_triggers",
             "work_uiGet",
+            "work_waits",
             "work_watching",
+            "work_week",
             "work_write",
         ]);
         const spotted = await group.entries.work_spot.handler({
@@ -2126,6 +2160,48 @@ describe("store follow-ups on the CLI (followups round 2026-12-09)", () => {
         const machineSet = await commandOf("machineSet");
         expect(machineSet.args).toEqual(["path", "value"]);
         expect(machineSet.aliases).toContain("machine-set");
+    });
+
+    test("week-accept takes an array or one object of --items, with and without --dry-run", async () => {
+        const { Command } = await import("commander");
+        const cli = async (...words: string[]) => {
+            const program = new Command().exitOverride();
+            registerWorkCommands(program);
+            const write = process.stdout.write;
+            const code = process.exitCode;
+            let printed = "";
+            process.stdout.write = (chunk: string | Uint8Array) => {
+                printed += String(chunk);
+                return true;
+            };
+
+            try {
+                await program.parseAsync([...words, "--json"], { from: "user" });
+            } finally {
+                process.stdout.write = write;
+                process.exitCode = code ?? 0;
+            }
+
+            return SafeJSON.parse(printed, { strict: true }) as {
+                ok: boolean;
+                data?: { items: { id?: string; ref?: string }[] };
+                diagnostics?: { code: string }[];
+            };
+        };
+        const added = await cli("add", "Send the offer", "--type", "task");
+        const ref = added.data?.items[0]?.id ?? "";
+        const row = { ref, start: "2027-01-04", due: "2027-01-05" };
+        const dry = async (items: string) => cli("week-accept", "--items", items, "--dry-run");
+
+        for (const items of [SafeJSON.stringify([row]), SafeJSON.stringify(row)]) {
+            expect(await dry(items)).toMatchObject({ ok: true, data: { items: [{ ref }] } });
+        }
+
+        expect((await dry("[{")).diagnostics?.[0]?.code).toBe("BAD_JSON");
+        // Without --dry-run an agent is refused by the role rule, never for its JSON.
+        const real = await cli("week-accept", "--items", SafeJSON.stringify([row]));
+        expect(real.diagnostics?.map(({ code }) => code) ?? []).not.toContain("BAD_JSON");
+        expect(real.ok || real.diagnostics?.[0]?.code === "OWNER_REQUIRED").toBe(true);
     });
 
     test("snooze: snooze and unsnooze take the ref as an argument, snooze takes --until and --note, list takes --snoozed", async () => {

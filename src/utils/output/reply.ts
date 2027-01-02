@@ -22,6 +22,8 @@ export interface NextAction {
 export interface ReplyReceipt {
     requestId?: string;
     changes: number[];
+    /** What the changes touch, for a reader that keeps cached answers (the words are the store's own). */
+    subjects?: string[];
     replayed: boolean;
 }
 

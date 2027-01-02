@@ -55,6 +55,7 @@ import {
     readSettingsFile,
 } from "@app/work/ui/features/settings/settings-file";
 import { TimeSettings } from "@app/work/ui/features/settings/TimeSettings";
+import { WeekSettings } from "@app/work/ui/features/week/WeekSettings";
 import { GLOSSARY } from "@app/work/ui/lib/glossary";
 import { useWorkWrite, workQuery } from "@app/work/ui/lib/hooks";
 import { WORK_GROUPS, WORK_VIEWS, type WorkView } from "@app/work/ui/lib/search";
@@ -1092,6 +1093,10 @@ function SettingsGroups() {
 
             <Group title="Reminders">
                 <ReminderSettings />
+            </Group>
+
+            <Group title="Week" keywords="plan working hours calendar meetings estimate free">
+                <WeekSettings />
             </Group>
 
             <Group title="Integrations" keywords="meetings github gitlab azure devops intake triage found">

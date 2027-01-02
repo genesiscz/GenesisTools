@@ -32,7 +32,8 @@ export type SettingName =
     | "triggers"
     | "reminders"
     | "integrations"
-    | "routines";
+    | "routines"
+    | "week";
 
 /** The lib's guard, kept under this module's name for the settings files that read it here. */
 export { isOneOf };

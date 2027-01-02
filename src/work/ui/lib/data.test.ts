@@ -1,22 +1,30 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { triggerPort } from "@app/work/triggers";
 import { failureWords, readErrorWords, refusalWords } from "@app/work/ui/components/Failure";
 import { enterRow } from "@app/work/ui/components/pickers/data";
 import { templatesBack } from "@app/work/ui/features/power/use-templates";
 import { globalNotices, type NoticeConfig, noticeSummary, overrideWords } from "@app/work/ui/features/settings/notice";
-import { isOwnRequest, WorkCallError, WorkOfflineError } from "@app/work/ui/lib/api";
+import { acceptWeek, putBack as putWeekBack } from "@app/work/ui/features/week/week-writes";
+import { isOwnRequest, WORK_READ_NAMES, WorkCallError, WorkOfflineError } from "@app/work/ui/lib/api";
 import { formatDate } from "@app/work/ui/lib/dates";
 import { notifyRestoreParams, planUndo, workKeys, workQuery, workQueryClient, writeWork } from "@app/work/ui/lib/hooks";
-import { applyWorkChange, pacedCall } from "@app/work/ui/lib/live";
+import { applyWorkChange, changeBatch, pacedCall } from "@app/work/ui/lib/live";
 import { moveInOutline, outlineParams, patchOutline, refineOutline } from "@app/work/ui/lib/outline";
+import { invalidateWork, invalidateWritten, showsAny, touchedBy } from "@app/work/ui/lib/subjects";
 import { retag, tagsOfRefs, typedTags } from "@app/work/ui/lib/tags";
-import { putBack } from "@app/work/ui/lib/undo";
+import { putBack, workUndo } from "@app/work/ui/lib/undo";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { workMethods } from "@genesiscz/utils/work/api";
+import { callWork, type WorkSession } from "@genesiscz/utils/work/handlers";
 import type { ItemState } from "@genesiscz/utils/work/model/vocab";
 import { setWorkNotifyConfig } from "@genesiscz/utils/work/rules/load";
+import type { WorkContext } from "@genesiscz/utils/work/service";
+import { openWorkDb } from "@genesiscz/utils/work/store/db";
+import { createWorkFeed, type WorkChange } from "@genesiscz/utils/work/store/feed";
+import { SUBJECT_NAMES } from "@genesiscz/utils/work/store/subjects";
 import type { WorkTemplate } from "@genesiscz/utils/work/templates";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
 import { QueryClient } from "@tanstack/react-query";
@@ -428,6 +436,383 @@ describe("a write through the web door", () => {
     });
 });
 
+describe("subjects of live reads", () => {
+    const realFetch = globalThis.fetch;
+
+    afterEach(() => {
+        globalThis.fetch = realFetch;
+    });
+
+    const harbor = { project: "Harbor" };
+    const reads = {
+        projects: workKeys.method("projects", {}),
+        harbor: workKeys.method("outline", harbor),
+        everywhere: workKeys.method("outline", { all: true }),
+        lantern: workKeys.method("outline", { project: "Lantern" }),
+        count: workKeys.method("count", harbor),
+        latest: workKeys.method("list", { project: "Harbor", order: "updated" }),
+        list: workKeys.method("list", harbor),
+        facets: workKeys.method("facets", harbor),
+        watching: workKeys.method("watching", {}),
+        about: workKeys.method("about", {}),
+        shown: workKeys.method("show", { ref: "w_a2" }),
+        unrelated: workKeys.method("show", { ref: "w_b1" }),
+    };
+
+    /** The names of the reads that a report of another surface leaves stale. */
+    function staleAfter(change: Parameters<typeof applyWorkChange>[1]): string[] {
+        const client = new QueryClient();
+
+        for (const key of Object.values(reads)) {
+            client.setQueryData(key, key === reads.shown ? { item: { id: "w_a2" } } : {});
+        }
+
+        applyWorkChange(client, change);
+        return Object.entries(reads)
+            .filter(([, key]) => client.getQueryState(key)?.isInvalidated === true)
+            .map(([name]) => name);
+    }
+
+    const report = { seq: 2, items: ["w_a2"], requests: [], unnamed: 1 };
+
+    test("a comment, a rank and an edit each leave only the reads that show them stale", () => {
+        expect(staleAfter({ ...report, subjects: ["comments:Harbor"] })).toEqual([
+            "harbor",
+            "everywhere",
+            "latest",
+            "facets",
+            "shown",
+        ]);
+        expect(staleAfter({ ...report, subjects: ["order:Harbor"] })).toEqual([
+            "harbor",
+            "everywhere",
+            "latest",
+            "list",
+            "shown",
+        ]);
+        expect(staleAfter({ ...report, subjects: ["items:Harbor"] })).toEqual([
+            "projects",
+            "harbor",
+            "everywhere",
+            "count",
+            "latest",
+            "list",
+            "facets",
+            "shown",
+        ]);
+        expect(staleAfter({ ...report, subjects: ["items:Lantern"] })).toEqual([
+            "projects",
+            "everywhere",
+            "lantern",
+            "shown",
+        ]);
+        expect(staleAfter({ ...report, subjects: ["watches:Harbor"] })).toContain("watching");
+    });
+
+    test("a server that names no subjects leaves every read stale, but only the item pages that name the item", () => {
+        expect(staleAfter(report)).toEqual(Object.keys(reads).filter((name) => name !== "unrelated"));
+    });
+
+    test("a watch set elsewhere reads the watch list and the page of that item", () => {
+        const stale = staleAfter({ ...report, items: [], watched: ["w_a2"], subjects: ["watches:Harbor"] });
+
+        expect(stale).toContain("watching");
+        expect(stale).toContain("shown");
+        expect(stale).not.toContain("unrelated");
+        expect(stale).not.toContain("count");
+    });
+
+    test("a write of many calls marks what its receipts name, and one without a receipt marks everything", () => {
+        const call = (subjects: string[]) => ({
+            v: 1 as const,
+            verb: "comment",
+            ok: true as const,
+            data: {},
+            diagnostics: [],
+            next: [],
+            receipt: { changes: subjects.length === 0 ? [] : [1], subjects, replayed: false },
+        });
+        const batch = (data: unknown[]) => ({ ...call([]), verb: "batch", data, receipt: undefined });
+
+        expect(touchedBy(batch([call(["items:Harbor"]), call(["tree:Harbor"]), call([])]))).toEqual({
+            subjects: ["items:Harbor", "tree:Harbor"],
+        });
+        expect(touchedBy(batch([call([])]))).toBeNull();
+        expect(touchedBy(batch([call(["items:Harbor"]), { ...call([]), receipt: undefined }]))).toEqual({});
+    });
+
+    test("every read that shows the journal goes stale for some subject", () => {
+        const everything = [...SUBJECT_NAMES];
+        const quiet = WORK_READ_NAMES.filter((name) => !showsAny(name, {}, everything));
+
+        expect(quiet.map(String).sort()).toEqual(["about", "connectorCheck", "myGet", "openers", "people", "uiGet"]);
+        expect(showsAny("a-method-of-a-newer-table", {}, ["items"])).toBe(true);
+        expect([showsAny("integrations", {}, ["settings"]), showsAny("routines", {}, ["settings"])]).toEqual([
+            true,
+            true,
+        ]);
+    });
+
+    test("a write of this tab marks stale by its receipt, and one that changed nothing marks nothing", async () => {
+        const client = new QueryClient();
+        const prime = () => {
+            for (const key of Object.values(reads)) {
+                client.setQueryData(key, {});
+            }
+        };
+        const stale = () =>
+            Object.entries(reads)
+                .filter(([, key]) => client.getQueryState(key)?.isInvalidated === true)
+                .map(([name]) => name);
+        const replyWith = (receipt: { changes: number[]; subjects?: string[]; replayed: boolean }) => {
+            const reply = { v: 1, verb: "comment", ok: true, data: { items: [] }, diagnostics: [], next: [], receipt };
+            globalThis.fetch = Object.assign(async () => Response.json(reply), { preconnect: realFetch.preconnect });
+        };
+        const comment = () => writeWork(client, "comment", { params: { ref: "w_a2", text: "seen" } });
+
+        prime();
+        replyWith({ changes: [], subjects: [], replayed: false });
+        await comment();
+        expect(stale()).toEqual([]);
+
+        replyWith({ changes: [9], subjects: ["watches:Harbor"], replayed: false });
+        await comment();
+        expect(stale()).toEqual(["harbor", "everywhere", "latest", "watching", "shown", "unrelated"]);
+
+        prime();
+        replyWith({ changes: [10], replayed: false });
+        await comment();
+        expect(stale()).toEqual(Object.keys(reads));
+    });
+});
+
+const unused = (): never => {
+    throw new Error("no read of this test calls it");
+};
+
+/** A store with invented items, and one door to it: the owner at his own surface. */
+function staleStore() {
+    const folder = makeTempDir("work-stale-");
+    const path = join(folder, "work.db");
+    const configPath = join(folder, "config.json");
+    const db = openWorkDb(path);
+    let made = 0;
+    let now = "2026-12-10T12:00:00.000Z";
+    const context = (project: string): WorkContext => ({
+        db,
+        project,
+        actor: {
+            kind: "owner",
+            harness: "web",
+            sessionId: null,
+            sessionTitle: null,
+            model: null,
+            host: null,
+            subagentId: null,
+            project,
+            // A folder that exists and is in no repository: the config read has no repository layer.
+            repoRoot: folder,
+            branch: null,
+            commitSha: null,
+        },
+        ports: {
+            legacy: { write: async () => ({ ok: false }), check: async (actions) => actions.map(() => ({ ok: true })) },
+            delivery: { place: async () => null, deliver: async () => ({ outcome: "unknown", to: null, at: "" }) },
+            triggers: triggerPort(),
+            connectors: {
+                show: async () => ({ enabled: true, status: "ready", ways: [], settings: {} }),
+                syncDeps: unused,
+                check: unused,
+                use: unused,
+                outside: unused,
+            },
+        },
+        now: () => now,
+        random: () => `r${String(made++).padStart(7, "0")}`,
+    });
+    const go = (method: string, params: Record<string, unknown>) => {
+        const session: WorkSession = {
+            ctx: context(typeof params.project === "string" ? params.project : "App"),
+            call: {},
+            configPath,
+            alive: async () => null,
+            context: async () => {
+                throw new Error("no session context in this test");
+            },
+            sessionIndex: { recent: () => [], named: () => new Map() },
+            threadTitles: async () => new Map(),
+        };
+        return callWork(method, params, session);
+    };
+    const add = async (title: string, extra: Record<string, unknown> = {}) => {
+        const reply = await go("add", { title, type: "task", ...extra });
+        const id = reply.ok ? (reply.data as { items: { id: string }[] }).items[0]?.id : undefined;
+
+        if (id === undefined) {
+            throw new Error(reply.diagnostics.map(({ message }) => message).join("; "));
+        }
+
+        return id;
+    };
+
+    return {
+        db,
+        path,
+        configPath,
+        go,
+        add,
+        later: () => {
+            now = "2026-12-30T12:00:00.000Z";
+        },
+    };
+}
+
+describe("a write and the reads that it changes", () => {
+    test("each read with another answer is marked stale, in the tab that wrote and in a second tab", async () => {
+        const { db, path, configPath, go, add, later } = staleStore();
+        const app = await add("Send the offer", { severity: "high", tags: ["urgent"] });
+        const wait = await add("Sign the contract", { waitingFor: "Alice", waitingWhat: "answer" });
+        await add("Send the logo", { waitingFor: "Carol", waitingWhat: "answer" });
+        const moving = await add("Move me");
+        const plan = await add("Plan me", { severity: "high" });
+        // An epic of another project with one item of App three levels below it: the ends of no link near the top
+        // are in App, and a list of App under the epic still changes when the chain breaks.
+        const epic = await add("The launch", { type: "epic", project: "Other" });
+        const other = await add("Check the logo", { project: "Other", parent: epic });
+        const below = await add("Draw the logo", { project: "Other", parent: other });
+        const leaf = await add("Print the logo");
+        // A move under a parent of another project leaves the item in its own.
+        await go("move", { ref: leaf, parent: below });
+        const find = await add("Reply about the invoice");
+        db.run("UPDATE items SET state = 'spotted', fields = json_set(fields, '$.origin', json(?)) WHERE id = ?", [
+            SafeJSON.stringify({ key: "mail:1", label: "Mail", glyph: "mail", place: "Invoice", at: "2026-12-10" }),
+            find,
+        ]);
+        // An agent works on the find, and it is paired with nothing left to send.
+        const agent = SafeJSON.stringify({ kind: "agent", harness: "claude", sessionId: "s-1", sessionTitle: "Mail" });
+        db.run("UPDATE items SET worker = ? WHERE id = ?", [agent, find]);
+        db.run(
+            "INSERT INTO pairings (item, connector, remote_key, born, origin, state, updated_ts) VALUES (?, 'fake', 'F-1', 'here', '{}', 'synced', ?)",
+            [find, "2026-12-10T12:00:00.000Z"]
+        );
+        db.run("INSERT INTO cursors (consumer, seq) SELECT 'sync', MAX(seq) FROM changes");
+        later();
+
+        const week = { from: "2027-01-04", withoutCalendar: true };
+        const reads: [string, Record<string, unknown>][] = [
+            ["list", { project: "App" }],
+            ["list", { project: "App", under: epic, deep: true }],
+            ["count", { project: "App" }],
+            ["outline", { project: "App" }],
+            ["show", { ref: app }],
+            ["facets", { project: "App" }],
+            ["triage", {}],
+            ["week", week],
+            ["waits", {}],
+            ["tags", { all: true }],
+            ["sprints", { project: "App" }],
+            ["config", {}],
+            ["triggers", {}],
+            ["watching", {}],
+            ["list", { project: "App", fields: ["ref", "updated"] }],
+            ["sessions", {}],
+            ["connectorShow", { connector: "fake", project: "App" }],
+        ];
+        const writes: [string, Record<string, unknown>][] = [
+            ["comment", { ref: find, text: "seen" }],
+            ["move", { ref: moving, project: "Other" }],
+            ["move", { ref: other, parent: null }],
+            ["reminded", { who: "Alice" }],
+            ["edit", { ref: wait, waitingFor: "Bob", waitingWhat: "answer" }],
+            ["edit", { ref: wait, waitingFor: "Alice", title: "Sign the new contract" }],
+            ["weekAccept", { items: [{ ref: plan, start: "2027-01-05", due: "2027-01-06" }] }],
+            ["watch", { ref: app }],
+            ["link", { ref: app, kind: "related", to: other }],
+            ["tagSet", { name: "urgent", color: "#aa0000" }],
+            ["sprintSet", { project: "App", name: "One", start: "2027-01-04", end: "2027-01-10" }],
+            ["machineSet", { path: "reminders.wait.afterDays", value: 40 }],
+            ["machineSet", { path: "week.from", value: "10:00" }],
+            ["machineSet", { path: "triggers.everyMinutes", value: 30 }],
+            ["configSet", { scope: "global", notify: { type: "bug", action: "due", level: "off" } }],
+        ];
+        const feed = createWorkFeed({ path, settingsPaths: [configPath] });
+        const reports: WorkChange[] = [];
+        feed.head();
+        feed.subscribe((report) => reports.push(report));
+
+        const answers = async () => {
+            const out: string[] = [];
+
+            for (const [method, params] of reads) {
+                const reply = await go(method, params);
+                const data = reply.ok ? reply.data : reply.diagnostics;
+                out.push(SafeJSON.stringify(data, (key: string, value: unknown) => (key === "head" ? 0 : value)) ?? "");
+            }
+
+            return out;
+        };
+        const keys = reads.map(([method, params]) => ["work", method, params]);
+        const tabs = { writing: new QueryClient(), second: new QueryClient() };
+        let before = await answers();
+        const missed: string[] = [];
+
+        for (const [method, params] of writes) {
+            for (const client of Object.values(tabs)) {
+                for (const [index, key] of keys.entries()) {
+                    client.setQueryData(key, SafeJSON.parse(before[index] ?? "null", { strict: true }));
+                }
+            }
+
+            const reply = await go(method, params);
+            expect([method, reply.ok ? [] : reply.diagnostics]).toEqual([method, []]);
+            feed.check();
+            invalidateWritten(tabs.writing, reply);
+            const batch = changeBatch();
+
+            for (const report of reports.splice(0)) {
+                batch.add(report);
+            }
+
+            if (batch.pending) {
+                invalidateWork(tabs.second, batch.take());
+            }
+
+            const after = await answers();
+            const changed = [...keys.entries()].filter(([index]) => after[index] !== before[index]);
+            // A write that changes no answer here would prove nothing.
+            expect(changed.length > 0 ? "" : `nothing changed by ${method} ${SafeJSON.stringify(params)}`).toBe("");
+
+            for (const [index, key] of changed) {
+                for (const [tab, client] of Object.entries(tabs)) {
+                    if (client.getQueryState(key)?.isInvalidated !== true) {
+                        missed.push(`${method} ${tab}: ${SafeJSON.stringify(reads[index])}`);
+                    }
+                }
+            }
+
+            before = after;
+        }
+
+        expect(missed).toEqual([]);
+        db.close();
+    });
+
+    test("a report that names no subjects makes the whole batch stale, whatever the others name", () => {
+        const batch = changeBatch();
+        const report = { seq: 1, items: ["w_a2"], requests: [], unnamed: 1 };
+        batch.add({ ...report, subjects: ["comments:Harbor"] });
+        batch.add(report);
+        batch.add({ ...report, items: [], subjects: ["tags"] });
+
+        expect(batch.take()).toEqual({ items: ["w_a2"], subjects: undefined });
+        expect(batch.pending).toBe(false);
+        batch.add({ ...report, items: [], subjects: ["tags"] });
+        // A report with no item still waits: a hidden tab reads it when it shows again.
+        expect(batch.pending).toBe(true);
+        expect(batch.take()).toEqual({ items: [], subjects: ["tags"] });
+    });
+});
+
 describe("a read that fails again (Y-01)", () => {
     const realFetch = globalThis.fetch;
 
@@ -653,5 +1038,78 @@ describe("the person picker's Enter", () => {
 
         expect(enterRow(rows, "ann").row?.value).toBe("Ann");
         expect(enterRow(rows, "an").row?.value).toBe("Anna");
+    });
+});
+
+describe("the writes of the week page", () => {
+    const realFetch = globalThis.fetch;
+    const calls: { method: string; params: Record<string, unknown> }[] = [];
+    const planned = { start: "2027-01-05", due: "2027-01-05" };
+    const row = (ref: string) => ({ ref, ...planned, before: { start: null, due: "2027-01-08" } });
+    const done = (data: unknown) => ({ v: 1, verb: "x", ok: true, data, diagnostics: [], next: [] });
+    const refused = (code: string, completed: unknown[]) => ({
+        v: 1,
+        verb: "x",
+        ok: false,
+        diagnostics: [
+            { code: "BATCH_STOPPED", severity: "error", message: "stopped", data: { completed } },
+            { code, severity: "error", message: "the row was refused" },
+        ],
+        next: [],
+    });
+
+    function answer(replyTo: (method: string) => unknown): void {
+        globalThis.fetch = Object.assign(
+            async (input: RequestInfo | URL, init?: RequestInit) => {
+                const method = String(input).split("/").at(-1) ?? "";
+                const body = SafeJSON.parse(String(init?.body), { strict: true }) as {
+                    params: Record<string, unknown>;
+                };
+                calls.push({ method, params: body.params });
+                return Response.json(replyTo(method));
+            },
+            { preconnect: realFetch.preconnect }
+        );
+    }
+
+    const shown = () => done({ item: { rev: 4, fields: planned } });
+
+    afterEach(() => {
+        globalThis.fetch = realFetch;
+        calls.length = 0;
+        workUndo.clear();
+    });
+
+    test("an undo names the revision it read, and a change in the meantime is told with what went back", async () => {
+        answer((method) => (method === "show" ? shown() : refused("REV_CONFLICT", [done({})])));
+
+        await expect(putWeekBack(new QueryClient(), [row("w_a"), row("w_b")])).rejects.toThrow(
+            "w_b changed in the meantime, so the undo stopped there. Put back before it: w_a."
+        );
+        expect(calls.at(-1)?.params.calls).toMatchObject([{ params: { ifRev: 4 } }, { params: { ifRev: 4 } }]);
+    });
+
+    test("an accept that stops half way still gets an undo for the rows it wrote", async () => {
+        answer(() => refused("REV_CONFLICT", [row("w_a")]));
+
+        await expect(acceptWeek(new QueryClient(), [row("w_a"), row("w_b")])).rejects.toThrow("the row was refused");
+        expect(workUndo.peekUndo()?.label).toBe("Planned 1 item");
+    });
+
+    test("a refused accept that wrote nothing gets no undo", async () => {
+        answer(() => refused("DUE_LATER", []));
+
+        await expect(acceptWeek(new QueryClient(), [row("w_a")])).rejects.toThrow("the row was refused");
+        expect(workUndo.peekUndo()).toBeUndefined();
+    });
+
+    test("a redo adds no second undo", async () => {
+        answer(() => done({ items: [row("w_a")] }));
+        await acceptWeek(new QueryClient(), [row("w_a")]);
+        const first = workUndo.peekUndo();
+
+        await first?.redo?.();
+
+        expect(workUndo.peekUndo()).toBe(first);
     });
 });

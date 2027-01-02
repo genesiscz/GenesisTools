@@ -7,10 +7,12 @@
 import { isOwnRequest } from "@app/work/ui/lib/api";
 import { MINE_KEY, workKeys } from "@app/work/ui/lib/hooks";
 import { type FeedStatus, openWorkFeed } from "@app/work/ui/lib/live-feed";
+import { invalidateWork } from "@app/work/ui/lib/subjects";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { WorkChange } from "@genesiscz/utils/work/store/feed";
+import type { WorkSubject } from "@genesiscz/utils/work/store/subjects";
 import type { OutlineResult } from "@genesiscz/utils/work/tree";
-import { type Query, type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 export type LiveStatus = "connecting" | "live" | "offline";
@@ -131,19 +133,56 @@ export function isEcho(change: Pick<WorkChange, "requests" | "unnamed">): boolea
     return change.unnamed === 0 && change.requests.length > 0 && change.requests.every(isOwnRequest);
 }
 
-function touches(query: Query, items: readonly string[]): boolean {
-    // Only the detail of one item can be told apart: it stays fresh when its data names none of the changed ids.
-    if (query.queryKey[1] !== "show" || query.state.data === undefined) {
-        return true;
-    }
+/** The reports that arrive within one settle time, taken together as what the next read has to cover. */
+export function changeBatch() {
+    let items = new Set<string>();
+    let subjects = new Set<WorkSubject>();
+    // A report with no subjects: everything is stale then, whatever the others name.
+    let untold = false;
+    let pending = false;
 
-    const text = SafeJSON.stringify(query.state.data);
-    return items.some((item) => text.includes(item));
+    return {
+        add(change: WorkChange): void {
+            pending = true;
+
+            for (const item of [...change.items, ...(change.watched ?? [])]) {
+                items.add(item);
+            }
+
+            untold ||= change.subjects === undefined;
+
+            for (const subject of change.subjects ?? []) {
+                subjects.add(subject);
+            }
+        },
+        /** True when a report waits, also one that names no item. */
+        get pending(): boolean {
+            return pending;
+        },
+        take(): { items: string[]; subjects: WorkSubject[] | undefined } {
+            const taken = { items: [...items], subjects: untold ? undefined : [...subjects] };
+            items = new Set();
+            subjects = new Set();
+            untold = false;
+            pending = false;
+            return taken;
+        },
+    };
 }
 
-/** Marks stale every work query that a change of these items can touch. */
-export function invalidateWork(client: QueryClient, items: readonly string[]): void {
-    void client.invalidateQueries({ queryKey: workKeys.all, predicate: (query) => touches(query, items) });
+/** What the journal does not hold: the feed counts its changes, so a report of one can be missed with no trace. */
+const OUTSIDE_SUBJECTS: WorkSubject[] = ["watches", "tags", "sprints", "settings"];
+
+/**
+ * The report that stands for what a tab missed while it was away, from the count it saw last and the count of the
+ * hello. Null when nothing was missed, for a new tab, and with an older server that sends no count.
+ */
+export function missedOutside(seen: number | null, hello: { seq: number; outside?: number }): WorkChange | null {
+    if (seen === null || hello.outside === undefined || hello.outside === seen) {
+        return null;
+    }
+
+    return { seq: hello.seq, items: [], requests: [], unnamed: 1, subjects: OUTSIDE_SUBJECTS };
 }
 
 /** One report of the stream: dropped as an echo, or the queries it touches are marked stale. */
@@ -152,7 +191,9 @@ export function applyWorkChange(client: QueryClient, change: WorkChange): "echo"
         return "echo";
     }
 
-    invalidateWork(client, change.items);
+    const batch = changeBatch();
+    batch.add(change);
+    invalidateWork(client, batch.take());
     return "stale";
 }
 
@@ -222,13 +263,14 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
 
     useEffect(() => {
         let seq: number | null = null;
+        let outside: number | null = null;
         let stream: FeedStatus = "connecting";
         let failures = 0;
         let downSince: number | null = null;
         // The feed opens below; a retry before it is open does nothing.
         let retry = (): void => {};
         const retryNow = (): void => retry();
-        let waiting = new Set<string>();
+        const batch = changeBatch();
         let missed = false;
         let newBuild = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -251,18 +293,16 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
 
             if (missed) {
                 missed = false;
-                waiting = new Set();
+                batch.take();
                 void client.invalidateQueries({ queryKey: workKeys.all });
                 return;
             }
 
-            const items = [...waiting];
-            waiting = new Set();
-            invalidateWork(client, items);
+            invalidateWork(client, batch.take());
         };
 
         const onShown = () => {
-            if (document.visibilityState !== "hidden" && (missed || waiting.size > 0)) {
+            if (document.visibilityState !== "hidden" && (missed || batch.pending)) {
                 clearTimeout(timer);
                 flush();
             }
@@ -312,7 +352,7 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
         };
 
         const onHello = (data: string) => {
-            const hello = parseData<{ seq: number; access?: string | null; build?: string }>(data);
+            const hello = parseData<{ seq: number; outside?: number; access?: string | null; build?: string }>(data);
 
             if (hello === null) {
                 return;
@@ -327,7 +367,15 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
                 timer ??= setTimeout(flush, LIVE_SETTLE_MS);
             }
 
+            const unheard = missedOutside(outside, hello);
+
+            if (unheard !== null) {
+                batch.add(unheard);
+                timer ??= setTimeout(flush, LIVE_SETTLE_MS);
+            }
+
             seq = hello.seq;
+            outside = hello.outside ?? outside;
         };
 
         const onChanged = (data: string) => {
@@ -338,15 +386,13 @@ export function useLiveWork(options: LiveWorkOptions = {}): LiveStatus {
             }
 
             seq = change.seq;
+            outside = change.outside ?? outside;
 
             if (isEcho(change)) {
                 return;
             }
 
-            for (const item of change.items) {
-                waiting.add(item);
-            }
-
+            batch.add(change);
             timer ??= setTimeout(flush, LIVE_SETTLE_MS);
             onRemoteChange.current?.(change);
         };

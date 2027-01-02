@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { pathSteps } from "@app/work/ui/components/item-path";
 import { batchDone, bulkApplies, callsByProject, planEdits, stateInverse } from "@app/work/ui/features/filters/bulk";
+import { gridColumns, gridFeatures } from "@app/work/ui/features/grid/columns";
 import { scratchFor } from "@app/work/ui/features/grid/open-rows";
 import {
     columnStates,
@@ -9,7 +10,10 @@ import {
     expandedOf,
     filterKey,
     type GridItem,
+    groupsAbove,
+    inBucketOrder,
     itemCountWords,
+    itemRows,
     listItems,
     movedColumns,
     nextOverrides,
@@ -33,6 +37,9 @@ import {
     zoneAt,
 } from "@app/work/ui/features/grid/rows";
 import type { OutlineNode } from "@genesiscz/utils/work/tree";
+import { useTable } from "@tanstack/react-table";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 function node(ref: string, depth: number, above: string | null, extra: Partial<OutlineNode> = {}): OutlineNode {
     return {
@@ -451,5 +458,57 @@ describe("counts from a capped read", () => {
     test("a cut read of the snoozed items says at least", () => {
         expect(snoozedWords(1, false)).toBe("One snoozed item is hidden until its day.");
         expect(snoozedWords(2, true)).toBe("At least 2 snoozed items are hidden until their day.");
+    });
+});
+
+describe("groups by severity", () => {
+    test("come from the most urgent one down, and items with none come last", () => {
+        const rows = ["", "low", "critical", "high"];
+
+        expect(inBucketOrder(rows, "severity", (severity) => severity)).toEqual(["critical", "high", "low", ""]);
+    });
+});
+
+/** The sorted rows of the grid's own table, grouped by severity. */
+function groupedRows(items: GridItem[]) {
+    const rows: { current: ReturnType<typeof useGrouped>["rows"] } = { current: [] };
+    const Probe = () => {
+        rows.current = useGrouped(items).rows;
+        return null;
+    };
+    renderToStaticMarkup(createElement(Probe));
+    return rows.current;
+}
+
+function useGrouped(items: GridItem[]) {
+    const table = useTable({
+        features: gridFeatures,
+        columns: gridColumns,
+        data: items,
+        getRowId: (item) => item.node.key,
+        state: { grouping: ["severity"] },
+    });
+    return { rows: table.getSortedRowModel().rows };
+}
+
+describe("a grouped list", () => {
+    const items = listItems([
+        node("w_1", 0, null, { severity: "high" }),
+        node("w_2", 0, null, { severity: "low" }),
+        node("w_3", 0, null, { severity: "high" }),
+    ]);
+
+    test("copy and export take every item under the groups, in the order of the page", () => {
+        const rows = groupedRows(items);
+
+        expect(rows.every((row) => row.getIsGrouped())).toBe(true);
+        expect(itemRows(rows).map((row) => row.original.node.ref)).toEqual(["w_1", "w_3", "w_2"]);
+    });
+
+    test("the group over a new item is found, also when the item is not the first one in it", () => {
+        const rows = groupedRows(items);
+
+        expect(groupsAbove(rows, "w_3")).toEqual([rows[0].id]);
+        expect(groupsAbove(rows, "w_none")).toBeNull();
     });
 });

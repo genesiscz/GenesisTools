@@ -382,6 +382,16 @@ export function formatLocalDate(d: Date): string {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+/** Local midnight of the Monday of `date`'s week. */
+export function mondayOfWeek(date: Date): Date {
+    const midnight = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    // getDay(): Sunday=0 … Saturday=6; Monday-start offset.
+    const offset = (midnight.getDay() + 6) % 7;
+    midnight.setDate(midnight.getDate() - offset);
+
+    return midnight;
+}
+
 interface LocalDateTimeOptions {
     seconds?: boolean;
 }
