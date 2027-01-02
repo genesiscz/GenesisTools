@@ -471,7 +471,11 @@ describe("talk about a video", () => {
         });
         const analysis = await opened(movie(`measured-${laugh}.mp4`), { speakers: 2 });
         const sensors = interviewSensors({
-            voice: [heard("voice.pitch", () => 120), heard("sound.level", () => -20)],
+            // Each ten seconds the finder jumps to twice the pitch, as pitch finders do.
+            voice: [
+                heard("voice.pitch", (sec) => (sec % 10 > 5.4 && sec % 10 < 5.5 ? 240 : 120)),
+                heard("sound.level", () => -20),
+            ],
             heard: [heard("sound.laugh", (sec) => (Math.floor(sec) % 2 === 0 ? laugh : 0))],
         });
         const readsBoth = detector({
@@ -493,6 +497,8 @@ describe("talk about a video", () => {
         const said = SafeJSON.stringify(moments);
 
         expect(lanes.map(({ title }) => title)).toEqual(["Level of the sound", "Pitch, speaker A", "Pitch, speaker B"]);
+        const drawn = lanes.slice(1).flatMap(({ values }) => values.filter((value) => value !== null));
+        expect(new Set(drawn)).toEqual(new Set([120]));
         expect(moments).toHaveLength(2);
         expect(said).not.toContain("the pitch was not read");
         expect(said.includes("laughter is heard in")).toBe(laugh === 1);

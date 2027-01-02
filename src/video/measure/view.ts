@@ -9,6 +9,7 @@ import {
 } from "@genesiscz/utils/video/measure/channel";
 import { CLUE_STATES, type Clue, cluesOf } from "@genesiscz/utils/video/measure/clues";
 import { type Evidence, isMissing } from "@genesiscz/utils/video/measure/detector";
+import { ownPitch } from "@genesiscz/utils/video/measure/detectors/pitch";
 import { QUANTITIES } from "@genesiscz/utils/video/measure/quantity";
 import type { Reading } from "@genesiscz/utils/video/measure/reading";
 import type { ReadingsFile } from "@genesiscz/utils/video/measure/run";
@@ -237,12 +238,14 @@ interface LaneInput {
 }
 
 function laneOf({ name, of, evidence, readings, range, who, places }: LaneInput): Lane[] {
-    const channel = evidence.channel(name, of);
+    const sensed = evidence.channel(name, of);
 
-    if (isMissing(channel)) {
+    if (isMissing(sensed)) {
         return [];
     }
 
+    // The values leave out the jumps of a pitch finder, so the curve beside them does too.
+    const channel = name === "voice.pitch" ? ownPitch(sensed) : sensed;
     const reading = readings.find(
         ({ shape, of: whose }) => whose === of && shape.kind === "curve" && shape.channel === name
     );
