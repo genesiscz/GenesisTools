@@ -503,7 +503,7 @@ final class RecorderTimelineTests: XCTestCase {
         try recognizeText(in: image, with: request)
         let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " | ")
         // OCR reads a small "s" as "S" at this size, so the words compare without case.
-        for word in ["00:01.5", "00:04.0", "2.5 s", "Cut", "Speed", "Zoom", "Hide a part", "Spotlight", "Text", "Add a marker", "Comment", "Export this part"] {
+        for word in ["0:01.5", "0:04.0", "2.5 s", "Cut", "Speed", "Zoom", "Hide a part", "Spotlight", "Text", "Add a marker", "Comment", "Export this part"] {
             XCTAssertTrue(text.lowercased().contains(word.lowercased()), "\(word) missing from: \(text)")
         }
     }

@@ -83,10 +83,10 @@ struct PaperParagraph: View, Equatable {
         let _ = RenderProbe.hit("recorder.paperParagraph")
         HStack(alignment: .top, spacing: 8) {
             LiveButton(tooltip: "Choose all of it", pressable: true, action: pickAll) {
-                Text(verbatim: plays.map { shownClock($0) } ?? "cut").font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(TranscriptPaper.ink.opacity(0.55))
+                Text(verbatim: plays.map { formatClock($0) } ?? "cut").font(.system(size: 11.5, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(TranscriptPaper.ink.opacity(0.55))
                     .frame(width: 38, alignment: .leading).padding(.top, 4)
             }
-            .accessibilityLabel("Words from \(plays.map { shownClock($0) } ?? "a part that is cut out")")
+            .accessibilityLabel("Words from \(plays.map { formatClock($0) } ?? "a part that is cut out")")
             .accessibilityIdentifier("recorder.words.lines.\(lines.lowerBound)")
             WrapLayout(spacing: 0, lineSpacing: 1) {
                 ForEach(words, id: \.place) { item in
@@ -129,7 +129,7 @@ private struct PaperWord: View {
                 .contentShape(Rectangle())
         }
         .onHover { isPointed = $0 }
-        .accessibilityLabel([word.reads, plays.map { shownClock($0) }].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([word.reads, plays.map { formatClock($0) }].compactMap { $0 }.joined(separator: ", "))
         .accessibilityValue([isOut ? "cut out" : nil, word.isHidden ? "not in the captions" : nil, isFiller ? "a filler" : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(isPicked ? .isSelected : [])
     }

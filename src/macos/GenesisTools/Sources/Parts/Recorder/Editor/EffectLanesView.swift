@@ -433,7 +433,8 @@ struct EffectSegment: View {
                                   shortLabel: item.kind == .zoom ? label.replacingOccurrences(of: "Zoom ", with: "") : nil,
                                   isSelected: selected, rampIn: isCutout ? 0 : scale.width(Int64(item.easeInMs) * 1000),
                                   rampOut: isCutout ? 0 : scale.width(Int64(item.easeOutMs) * 1000))
-        look.symbol = isNote ? ToolNames[.notes].symbol : item.kind.symbol
+        // The curve of a zoom says what it is, and the sign would stand on the line.
+        look.symbol = isNote ? ToolNames[.notes].symbol : isCutout && zoom != nil && width > 46 ? nil : item.kind.symbol
         look.hasKeys = zoom?.track != nil || item.kind == .text && model.project.texts?.first { $0.id == item.id }?.track != nil
         return look
     }

@@ -79,7 +79,7 @@ private struct JoinChip: View {
         .buttonStyle(.plain)
         .onHover { isPointed = $0 }
         .instantTooltip(says)
-        .accessibilityLabel("Join \(join.number) at \(shownClock(join.atUs))")
+        .accessibilityLabel("Join \(join.number) at \(formatClock(join.atUs))")
         .accessibilityValue(says)
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .accessibilityIdentifier("recorder.join.\(join.number)")

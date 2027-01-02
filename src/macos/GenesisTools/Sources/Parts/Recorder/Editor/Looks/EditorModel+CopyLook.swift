@@ -7,7 +7,7 @@ extension EditorModel {
     func alike(_ ref: ItemRef) -> [CopyLookPanel.Row] {
         func rows<Thing>(_ list: [Thing], _ id: (Thing) -> String, _ title: (Thing) -> String, _ startUs: (Thing) -> Int64) -> [CopyLookPanel.Row] {
             list.filter { id($0) != ref.id }.sorted { startUs($0) < startUs($1) }
-                .map { .init(id($0), title($0), note: shownClock(TimelineMap.outputTime(ofSource: startUs($0), in: project) ?? startUs($0))) }
+                .map { .init(id($0), title($0), note: formatClock(TimelineMap.outputTime(ofSource: startUs($0), in: project) ?? startUs($0))) }
         }
         switch ref.kind {
         case "text", "note": return rows((project.texts ?? []).filter { isNote($0.id) == (ref.kind == "note") }, \.id, { $0.text.replacingOccurrences(of: "\n", with: ", ") }, \.startUs)

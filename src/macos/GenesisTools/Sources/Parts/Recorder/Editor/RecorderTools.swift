@@ -80,7 +80,7 @@ extension EditorModel {
     /// An element of the edit in the list of its tool: when it starts to play and, without a note, how long.
     func item(_ selection: EditorSelection, _ title: String, fromUs: Int64, toUs: Int64, note: String? = nil, delete: (() -> Void)? = nil) -> ToolItem {
         let spans = TimelineMap.outputSpans(fromUs: fromUs, toUs: toUs, in: project)
-        return ToolItem(ref(of: selection) ?? ItemRef(kind: "", id: ""), title: title, time: spans.first.map { shownClock($0.fromUs) } ?? "cut",
+        return ToolItem(ref(of: selection) ?? ItemRef(kind: "", id: ""), title: title, time: spans.first.map { formatClock($0.fromUs) } ?? "cut",
                         note: note ?? Self.seconds(TimelineMap.playedUs(fromUs: fromUs, toUs: toUs, in: project)), delete: delete)
     }
 
@@ -91,7 +91,7 @@ extension EditorModel {
     func plays(fromUs: Int64, toUs: Int64) -> String {
         let spans = TimelineMap.outputSpans(fromUs: fromUs, toUs: toUs, in: project)
         guard let first = spans.first, let last = spans.last else { return "Cut from the edit" }
-        return shownRange(first.fromUs, last.toUs)
+        return formatClockRange(first.fromUs, last.toUs)
     }
 
     /// "1.7 s"

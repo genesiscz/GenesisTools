@@ -139,7 +139,7 @@ private struct CutoutKeys: View {
     /// "0:16, 7 effects, 2 cuts take 1.1 s away"
     static func words(_ model: EditorModel) -> String {
         let effects = model.effectLanes.reduce(0) { $0 + $1.items.count }, cuts = model.cuts
-        return [shownClock(model.durationUs), effects > 0 ? Plural.count(effects, "effect") : nil,
+        return [formatClock(model.durationUs), effects > 0 ? Plural.count(effects, "effect") : nil,
                 cuts.count > 0 ? "\(Plural.count(cuts.count, "cut")) \(cuts.count == 1 ? "takes" : "take") \(EditorModel.seconds(cuts.awayUs)) away" : nil].compactMap { $0 }.joined(separator: ", ")
     }
 }
@@ -149,7 +149,7 @@ private struct CutoutClock: View {
     let model: EditorModel
 
     var body: some View {
-        TransportClock(clock: model.clock, durationUs: model.durationUs, identifier: "recorder.clock") { shownClock($0) }.fixedSize()
+        TransportClock(clock: model.clock, durationUs: model.durationUs, identifier: "recorder.clock") { formatClock($0) }.fixedSize()
     }
 }
 

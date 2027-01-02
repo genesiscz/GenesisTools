@@ -35,7 +35,7 @@ struct CutPage: View {
             return AnyView(ToolItems(.cut, title: EditorModel.all(placed.count, "piece"), items: placed.map { piece in
                 let speed = piece.clip.speed == 1 ? nil : ", \(speedLabel(piece.clip.speed))"
                 // By its place in the edit and not by its first moment in the movie: a replay plays the same part again.
-                return ToolItem(ItemRef(kind: "piece", id: piece.clip.id), title: model.pieceName(piece.clip) ?? "Piece \(piece.index + 1)", time: shownClock(piece.outStartUs),
+                return ToolItem(ItemRef(kind: "piece", id: piece.clip.id), title: model.pieceName(piece.clip) ?? "Piece \(piece.index + 1)", time: formatClock(piece.outStartUs),
                                 note: EditorModel.seconds(piece.clip.outputDurationUs) + (speed ?? ""))
             }, context: context))
         }) { AnyView(CutPage(model: model, context: $0)) }
@@ -53,7 +53,7 @@ private struct PieceValues: View {
     var body: some View {
         let _ = RenderProbe.hit("recorder.pieceValues")
         let clip = placed.clip, id = clip.id, end = Double(model.project.source.durationUs) / 1_000_000, from = Double(clip.fromUs) / 1_000_000, to = Double(clip.toUs) / 1_000_000
-        ToolSection("This piece", value: shownRange(placed.outStartUs, placed.outEndUs)) {
+        ToolSection("This piece", value: formatClockRange(placed.outStartUs, placed.outEndUs)) {
             FittedNumbers([
                 number("from", "Starts", from, 0...max(0.01, to - 0.02), help: "The second of the movie where this piece starts. Less brings back what was cut before it") { model.trimClip(id, fromUs: Int64($0 * 1_000_000)) },
                 number("to", "Ends", to, min(end, from + 0.02)...max(end, from + 0.03), help: "The second of the movie where this piece ends") { model.trimClip(id, toUs: Int64($0 * 1_000_000)) },

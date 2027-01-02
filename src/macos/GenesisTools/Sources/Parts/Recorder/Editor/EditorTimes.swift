@@ -21,22 +21,17 @@ struct DragTimeTag: View {
     }
 }
 
-/// "01:05", or "01:05.4" when tenths matter.
+/// A time as the look of the window writes it, everywhere: "0:03", or "0:03.4" when tenths matter ("00:03" in the classic look).
 func formatClock(_ us: Int64, tenths: Bool = false) -> String {
-    TimelineTime.clock(us, tenths: tenths)
+    RecorderSkin.current.short(TimelineTime.clock(us, tenths: tenths))
 }
 
-/// A time as the look of the window writes it: "0:03" in the new one.
-func shownClock(_ us: Int64, tenths: Bool = false) -> String { RecorderSkin.current.short(formatClock(us, tenths: tenths)) }
-
-func shownRange(_ fromUs: Int64, _ toUs: Int64) -> String { "\(shownClock(fromUs, tenths: true)) to \(shownClock(toUs, tenths: true))" }
-
-/// A time range in words, "00:03.0 to 00:08.0", as the change banner says it (no dash between the two times).
+/// A time range in words, "0:03.0 to 0:08.0", as the change banner says it (no dash between the two times).
 func formatClockRange(_ fromUs: Int64, _ toUs: Int64) -> String {
     "\(formatClock(fromUs, tenths: true)) to \(formatClock(toUs, tenths: true))"
 }
 
-/// A source range as the edit plays it, the time the ruler shows ("00:00.5 to 00:03.0", or "Cut from the edit" when
+/// A source range as the edit plays it, the time the ruler shows ("0:00.5 to 0:03.0", or "Cut from the edit" when
 /// none of it plays), and the range in the recording when the edit moved it (nil when the two read the same).
 func editRange(_ project: EditProject, fromUs: Int64, toUs: Int64) -> (edit: String, recording: String?) {
     let source = formatClockRange(fromUs, toUs)

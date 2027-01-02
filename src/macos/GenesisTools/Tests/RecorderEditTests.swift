@@ -270,7 +270,7 @@ final class RecorderScreenFindViewTests: XCTestCase {
 
         let image = try EditorShots.write(ScreenFindInspector(model: model).padding(18), name: "find-on-screen", width: 300)
         let text = try EditorShots.text(image).lowercased()
-        for word in ["find on screen", "4 moments", "api token: sk-123", "studio, not shown then", "00:12.5", "tokén list"] {
+        for word in ["find on screen", "4 moments", "api token: sk-123", "studio, not shown then", "0:12.5", "tokén list"] {
             XCTAssertTrue(text.contains(word), "\(word) missing from: \(text)")
         }
 
@@ -543,9 +543,9 @@ final class RecorderEditTests: XCTestCase {
         var item = RecorderMenu.Recent(folder: folder, title: "Demo", started: .distantPast, thumbnail: nil, hasMovie: true)
         item.durationMs = 31_000
         let hit = LibraryModel.SpokenHit(at: 17, text: "marker one", marker: true, more: [21, 25])
-        XCTAssertEqual(LibraryCard.accessibilityLabel(item, spoken: nil), "Demo, 00:31, not edited")
+        XCTAssertEqual(LibraryCard.accessibilityLabel(item, spoken: nil), "Demo, 0:31, not edited")
         XCTAssertEqual(LibraryCard.accessibilityLabel(item, spoken: hit),
-                       "Demo, 00:31, not edited, marker at 00:17: marker one, 2 more matches")
+                       "Demo, 0:31, not edited, marker at 0:17: marker one, 2 more matches")
         item.failure = "cannot record the window"
         XCTAssertEqual(LibraryCard.accessibilityLabel(item, spoken: nil), "Demo, did not record: cannot record the window")
     }
@@ -1482,7 +1482,7 @@ final class RecorderEditTests: XCTestCase {
         request.usesLanguageCorrection = false
         try recognizeText(in: image, with: request)
         let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
-        XCTAssertTrue(text.contains("00:03.0"), text)
+        XCTAssertTrue(text.contains("0:03.0"), text)
         // OCR reads a small "s" as "S" at this size.
         XCTAssertTrue(text.lowercased().contains("1.5 s"), text)
     }
@@ -1562,7 +1562,7 @@ final class RecorderEditTests: XCTestCase {
         after.updatedBy = "agent"
 
         let added = try XCTUnwrap(EditDiff.describe(old: before, new: after, by: "agent", at: Date()))
-        XCTAssertEqual(added.lines.map(\.text), ["Added the text “Hello”, 00:00.2 to 00:03.2", "Turned the frame on (gradient)"])
+        XCTAssertEqual(added.lines.map(\.text), ["Added the text “Hello”, 0:00.2 to 0:03.2", "Turned the frame on (gradient)"])
         XCTAssertEqual(added.itemIDs, ["t1"])
         XCTAssertEqual(added.startUs, 200_000)
         XCTAssertTrue(added.touchesPicture)
@@ -1572,12 +1572,12 @@ final class RecorderEditTests: XCTestCase {
         let move = try XCTUnwrap(EditDiff.describe(old: after, new: moved, by: "agent", at: Date()))
         // Regression test: deep test 2026-11-06 RE14 (live re-check) — "Trimmed a circle to 00:19.9 to 00:20.0" read as
         // two targets once a range said "to".
-        XCTAssertEqual(move.lines.map(\.text), ["Moved the text “Hello”, now 00:01.2 to 00:04.2"])
+        XCTAssertEqual(move.lines.map(\.text), ["Moved the text “Hello”, now 0:01.2 to 0:04.2"])
         XCTAssertFalse(move.touchesPicture)
         var trimmed = moved
         trimmed.texts = [EditProject.TextNote(id: "t1", startUs: 1_200_000, endUs: 2_000_000, text: "Hello")]
         XCTAssertEqual(EditDiff.describe(old: moved, new: trimmed, by: "agent", at: Date())?.lines.map(\.text),
-                       ["Trimmed the text “Hello”, now 00:01.2 to 00:02.0"])
+                       ["Trimmed the text “Hello”, now 0:01.2 to 0:02.0"])
 
         var removed = moved
         removed.texts = []
@@ -1604,7 +1604,7 @@ final class RecorderEditTests: XCTestCase {
 
         let undone = try XCTUnwrap(EditDiff.describe(old: before, new: after, by: "agent", at: Date(), action: "undo"))
         XCTAssertEqual(undone.lines.map(\.text),
-                       ["Added 2 spotlights", "Added the marker “Intro” at 00:05.0", "Showed the captions", "Showed the cursor"])
+                       ["Added 2 spotlights", "Added the marker “Intro” at 0:05.0", "Showed the captions", "Showed the cursor"])
         XCTAssertEqual(undone.title, "Undo by agent")
         XCTAssertEqual(undone.hint, "⇧⌘Z in this window does it again")
 
@@ -1656,7 +1656,7 @@ final class RecorderEditTests: XCTestCase {
     // Regression test: deep test 2026-11-06 RE14 — "WEBM" beside "WebVTT", and en dashes in the time ranges.
     func testFormatNamesAndTimeRangesReadAsWords() {
         XCTAssertEqual(EditProject.ExportFormat.allCases.map(\.title), ["MP4", "GIF", "WebM"])
-        XCTAssertEqual(formatClockRange(3_000_000, 8_000_000), "00:03.0 to 00:08.0")
+        XCTAssertEqual(formatClockRange(3_000_000, 8_000_000), "0:03.0 to 0:08.0")
     }
 
     func testSelectNextAndPreviousWalkTheItemsInTimeOrder() {

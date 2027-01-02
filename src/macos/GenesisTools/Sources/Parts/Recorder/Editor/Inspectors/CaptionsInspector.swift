@@ -193,7 +193,7 @@ struct CaptionLineRows: View {
     /// A fix without words hides the line, and the row shows what was heard.
     private func shown(_ line: CaptionTrack.Line, fix: String?) -> CaptionLine {
         let plays = TimelineMap.outputTime(ofSource: line.fromUs, in: model.project)
-        return .init(time: plays.map { shownClock($0) },
+        return .init(time: plays.map { formatClock($0) },
               words: fix == "" ? line.text : fix ?? line.text, heard: fix == nil ? nil : line.text, isHidden: fix == "",
               name: "Caption line at \(plays.map { formatClock($0) } ?? "a part that is cut out")")
     }

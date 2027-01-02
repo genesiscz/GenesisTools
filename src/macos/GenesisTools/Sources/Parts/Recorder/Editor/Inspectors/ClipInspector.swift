@@ -79,9 +79,9 @@ struct ClipTimes: View {
 
     var body: some View {
         let _ = RenderProbe.hit("recorder.clipTimes")
-        SectionLabel(text: "In the edit", value: shownRange(placed.outStartUs, placed.outEndUs))
-        SectionLabel(text: "In the recording", value: shownRange(placed.clip.fromUs, placed.clip.toUs))
-        SectionLabel(text: "Plays for", value: shownClock(placed.clip.outputDurationUs, tenths: true))
+        SectionLabel(text: "In the edit", value: formatClockRange(placed.outStartUs, placed.outEndUs))
+        SectionLabel(text: "In the recording", value: formatClockRange(placed.clip.fromUs, placed.clip.toUs))
+        SectionLabel(text: "Plays for", value: formatClock(placed.clip.outputDurationUs, tenths: true))
     }
 }
 

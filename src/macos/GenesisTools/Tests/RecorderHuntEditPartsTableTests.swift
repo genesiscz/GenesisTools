@@ -75,7 +75,7 @@ final class RecorderHuntEditPartsTableTests: XCTestCase {
         var after = before
         after.camera?.hidden = [.init(id: "k1", startUs: 1_000_000, endUs: 2_000_000)]
         let said = try XCTUnwrap(EditDiff.describe(old: before, new: after, by: "agent", at: Date()))
-        XCTAssertEqual(said.lines.map(\.text), ["Added a camera-hidden part, 00:01.0 to 00:02.0"])
+        XCTAssertEqual(said.lines.map(\.text), ["Added a camera-hidden part, 0:01.0 to 0:02.0"])
         XCTAssertEqual(said.itemIDs, ["k1"])
         XCTAssertEqual(said.startUs, 1_000_000)
     }
@@ -92,7 +92,7 @@ final class RecorderHuntEditPartsTableTests: XCTestCase {
         var late = before
         late.zooms = [EditProject.Zoom(id: "z", startUs: 7_000_000, endUs: 8_000_000)]
         let played = try XCTUnwrap(EditDiff.describe(old: before, new: late, by: "agent", at: Date()))
-        XCTAssertEqual(played.lines.map(\.text), ["Added a 1.5× zoom, 00:03.0 to 00:04.0"])
+        XCTAssertEqual(played.lines.map(\.text), ["Added a 1.5× zoom, 0:03.0 to 0:04.0"])
         XCTAssertEqual(played.startUs, 3_000_000)
     }
 

@@ -263,8 +263,8 @@ struct ExportPartValues: View {
         let cards = part == nil ? CardSpans.cardsNote(model.project) : nil
         let fileLength = part == nil ? CardSpans.exportLengthUs(model.project) : length
         HStack {
-            SectionLabel(text: "Part", value: part.map { shownRange($0.fromUs, $0.toUs) }
-                ?? "Everything (\(shownClock(model.durationUs, tenths: true))\(cards == nil ? "" : " + cards"))")
+            SectionLabel(text: "Part", value: part.map { formatClockRange($0.fromUs, $0.toUs) }
+                ?? "Everything (\(formatClock(model.durationUs, tenths: true))\(cards == nil ? "" : " + cards"))")
             if part != nil {
                 IconButton(systemName: "xmark.circle.fill", tooltip: "Export the whole edit again", size: 12) { model.clearPart() }
                     .accessibilityIdentifier("recorder.export.clearPart")
@@ -281,7 +281,7 @@ struct ExportPartValues: View {
                 .font(.system(size: 11)).foregroundStyle(RecorderPalette.dim)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        let played = shownClock(fileLength, tenths: true) + (cards.map { " (\($0))" } ?? "")
+        let played = formatClock(fileLength, tenths: true) + (cards.map { " (\($0))" } ?? "")
         SectionLabel(text: "Output", value: movie ? "\(Int(size.width)) × \(Int(size.height)) · \(played)" : played)
         if movie {
             let bytes = EditExporter.estimatedBytes(size: size, lengthUs: length, codec: settings.codec, fps: plan.fps)
