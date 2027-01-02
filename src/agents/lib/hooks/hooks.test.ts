@@ -90,7 +90,7 @@ import {
 } from "./mods";
 import { nativeDiffState } from "./native-diff";
 import { createdRequestUrls, openArgs, openCreatedRequests } from "./open-prs";
-import { hintText, promptOrders } from "./orders";
+import { allOrders, hintText, promptOrders, type SeenOrders } from "./orders";
 import { resolveOutcome } from "./outcome";
 import { callDir, hookDataRoot, safeSegment, sessionDir, unpushedRoot } from "./paths";
 import {
@@ -2344,7 +2344,7 @@ describe("hook state across processes", () => {
             },
             worktreeCleanup: { told: {} },
             openPrs: { opened: [] },
-            orders: { told: [] },
+            orders: { told: [], ends: {} },
         };
 
         await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, async () => {
@@ -3656,7 +3656,10 @@ describe("the subagent edit nudge", () => {
         mkdirSync(join(home, ".genesis-tools", "agents"), { recursive: true });
         mkdirSync(claude, { recursive: true });
         mkdirSync(join(project, ".claude", "agents"), { recursive: true });
-        writeFileSync(join(home, ".genesis-tools", "agents", "hooks.json"), SafeJSON.stringify({ replaceNudge: ON }));
+        writeFileSync(
+            join(home, ".genesis-tools", "agents", "hooks.json"),
+            SafeJSON.stringify({ shadow: false, replaceNudge: ON })
+        );
         writeFileSync(join(project, ".claude", "agents", "reader.md"), "---\ntools: Read, Grep\n---\n");
 
         const run = async (registration: unknown, agentType: string): Promise<string> => {
@@ -3899,7 +3902,14 @@ describe("the worktree clean-up note", () => {
             return printed;
         };
 
+        const hooksJson = join(home, ".genesis-tools", "agents", "hooks.json");
+        const live = readFileSync(hooksJson, "utf8");
+
         expect(await stop(true)).toBe("");
+        // A shadowed turn end sends nothing, so the note is still owed afterwards.
+        writeFileSync(hooksJson, live.replace('"shadow":false', '"shadow":true'));
+        expect(await stop(false)).toBe("");
+        writeFileSync(hooksJson, live);
         expect(SafeJSON.parse(await stop(false))).toMatchObject({
             decision: "block",
             reason: expect.stringContaining(root),
@@ -3919,7 +3929,9 @@ describe("the standing orders in the hooks", () => {
         until: "2030-01-12T12:00:00Z",
         words: { quote: "all agents use staging only", sessionId: "origin" },
     };
-    const reader = { sessionId: "s1", cwd: "/", now, orders: [order], told: [] as string[], prompt: "go on" };
+    const nothing: SeenOrders = { told: [], ends: {} };
+    const held: SeenOrders = { told: ["o_1"], ends: { o_1: order.until } };
+    const reader = { sessionId: "s1", cwd: "/", now, orders: [order], seen: nothing, prompt: "go on" };
 
     it("are off by default; deliver wires three entries, detect the prompt alone", () => {
         const section = HOOK_CONFIG_SECTIONS.orders;
@@ -3942,10 +3954,35 @@ describe("the standing orders in the hooks", () => {
         const first = promptOrders(config, reader);
 
         expect(first.text).toContain("Use the staging database only.");
-        expect(first.told).toEqual(["o_1"]);
-        expect(promptOrders(config, { ...reader, told: ["o_1"] })).toEqual({ text: null, told: null });
-        expect(promptOrders(config, { ...reader, sessionId: "origin" })).toEqual({ text: null, told: ["o_1"] });
-        expect(promptOrders({ deliver: false, detect: false }, reader)).toEqual({ text: null, told: null });
+        expect(first.seen).toEqual(held);
+        expect(promptOrders(config, { ...reader, seen: held })).toEqual({ text: null, seen: null });
+        expect(promptOrders(config, { ...reader, sessionId: "origin" })).toEqual({ text: null, seen: held });
+        expect(promptOrders({ deliver: false, detect: false }, reader)).toEqual({ text: null, seen: null });
+    });
+
+    it("a session hears a changed end of an order that it holds, and that an order is over", () => {
+        const config = { deliver: true, detect: false };
+        const renewed = { ...order, until: "2030-01-20T12:00:00Z" };
+        const changed = promptOrders(config, { ...reader, orders: [renewed], seen: held });
+
+        expect(changed.text).toContain("changed the end of these orders");
+        expect(changed.seen).toEqual({ told: ["o_1"], ends: { o_1: renewed.until } });
+
+        for (const orders of [[{ ...order, state: "ended" as const }], []]) {
+            const over = promptOrders(config, { ...reader, orders, seen: held });
+
+            expect(over.text).toContain("no longer in force");
+            expect(over.seen).toEqual(nothing);
+        }
+
+        // An order of another project is still held while the session works elsewhere.
+        const elsewhere = { ...order, scope: { kind: "project" as const, root: "/code/shop" } };
+
+        expect(promptOrders(config, { ...reader, orders: [elsewhere], seen: held })).toEqual({
+            text: null,
+            seen: null,
+        });
+        expect(allOrders({ ...reader, orders: [], seen: held }).text).toContain("no longer in force");
     });
 
     it("the hint quotes the sentence, leaves the judgement to the agent and forbids a broadcast", () => {
@@ -4001,5 +4038,19 @@ describe("the standing orders in the hooks", () => {
                 })
             )
         ).toContain(order.text);
+
+        // Shadowed: nothing is printed and nothing counts as delivered, so the first prompt after it still brings them.
+        const config = (shadow: boolean) =>
+            writeFileSync(join(agents, "hooks.json"), SafeJSON.stringify({ shadow, orders: { deliver: true } }));
+        const other = { session_id: "s10" };
+
+        config(true);
+        expect(await run("hook-session-start.ts", { ...other, hook_event_name: "SessionStart" })).toBe("");
+        expect(await run("hook-prompt.ts", { ...other, ...prompt })).toBe("");
+        expect(
+            await run("hook-subagent-start.ts", { ...other, hook_event_name: "SubagentStart", agent_id: "a2" })
+        ).toBe("");
+        config(false);
+        expect(context(await run("hook-prompt.ts", { ...other, ...prompt }))).toContain(order.text);
     }, 30_000);
 });

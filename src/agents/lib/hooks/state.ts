@@ -72,8 +72,8 @@ export interface HookSessionState {
     worktreeCleanup: { told: Record<string, string> };
     /** The pull and merge requests the session's calls created and the hook opened. */
     openPrs: { opened: string[] };
-    /** The standing orders in force that the session was told about. */
-    orders: { told: string[] };
+    /** The standing orders that the session was told about, and the end that each one had then. */
+    orders: { told: string[]; ends: Record<string, string> };
 }
 
 export function emptyHookState(): HookSessionState {
@@ -83,7 +83,7 @@ export function emptyHookState(): HookSessionState {
         decisions: { stopBlocks: 0, nudge: { blocks: 0 }, chat: { offsets: {}, sentBack: [] } },
         worktreeCleanup: { told: {} },
         openPrs: { opened: [] },
-        orders: { told: [] },
+        orders: { told: [], ends: {} },
     };
 }
 
@@ -165,6 +165,7 @@ export function migrateHookState(raw: unknown): HookSessionState {
         state.worktreeCleanup.told = textMapOf(isJsonObject(raw.worktreeCleanup) ? raw.worktreeCleanup.told : {});
         state.openPrs.opened = textsOf(isJsonObject(raw.openPrs) ? raw.openPrs.opened : []);
         state.orders.told = textsOf(isJsonObject(raw.orders) ? raw.orders.told : []);
+        state.orders.ends = textMapOf(isJsonObject(raw.orders) ? raw.orders.ends : {});
         return state;
     }
 

@@ -1,14 +1,26 @@
 import { type OrderHint, orderHints } from "@genesiscz/utils/agents/orders/detect";
-import { deliveryText, ordersFor, type StandingOrder } from "@genesiscz/utils/agents/orders/orders";
+import {
+    deliveryText,
+    ordersFor,
+    overText,
+    renewedText,
+    type StandingOrder,
+} from "@genesiscz/utils/agents/orders/orders";
 import { readOrders } from "@genesiscz/utils/agents/orders/store";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { mainCheckoutOf } from "@genesiscz/utils/git/repo-root";
 import type { OrdersConfig } from "./sections/orders";
 
+/** The orders a session was told about, and the end that each one had then. */
+export interface SeenOrders {
+    told: string[];
+    ends: Record<string, string>;
+}
+
 export interface OrderDelivery {
     text: string | null;
-    /** The orders the session has seen after this text. */
-    told: string[];
+    /** What the session holds after this text. */
+    seen: SeenOrders;
 }
 
 interface Reader {
@@ -16,26 +28,65 @@ interface Reader {
     cwd: string;
     now?: Date;
     orders?: readonly StandingOrder[];
+    /** What the session was told before; absent for a new context. */
+    seen?: SeenOrders;
 }
 
-function inForce({ sessionId, cwd, now = new Date(), orders = readOrders() }: Reader): StandingOrder[] {
-    return orders.length > 0 ? ordersFor(orders, { sessionId, project: mainCheckoutOf(cwd), now }) : [];
+/** The orders in force for a reader, and what of its earlier ones is over. */
+function view({ sessionId, cwd, now = new Date(), orders = readOrders(), seen }: Reader) {
+    const inForce = orders.length > 0 ? ordersFor(orders, { sessionId, project: mainCheckoutOf(cwd), now }) : [];
+    const told = seen?.told ?? [];
+    const running = (order: StandingOrder): boolean =>
+        order.state === "active" && Date.parse(order.until) > now.getTime();
+    const over = told
+        .filter((id) => !orders.some((order) => order.id === id && running(order)))
+        .map((id) => orders.find((order) => order.id === id) ?? { id });
+    // One of another project is kept while the session works elsewhere, so its end is still told.
+    const held = [
+        ...inForce,
+        ...orders.filter((order) => told.includes(order.id) && running(order) && !inForce.includes(order)),
+    ];
+    const after: SeenOrders = {
+        told: held.map((order) => order.id),
+        ends: Object.fromEntries(held.map((order) => [order.id, order.until])),
+    };
+
+    return { inForce, over, after };
 }
 
-/** Every order in force: for a session whose context is new or was compacted, and for a new subagent. */
+/**
+ * Every order in force: for a session whose context is new or was compacted, and for a new subagent. A context that
+ * still holds an order which is over is told so.
+ */
 export function allOrders(reader: Reader): OrderDelivery {
-    const orders = inForce(reader);
-    return { text: deliveryText(orders, { fresh: false }), told: orders.map((order) => order.id) };
+    const { inForce, over, after } = view(reader);
+    const text = [deliveryText(inForce, { fresh: false }), overText(over)].filter(Boolean).join("\n\n");
+
+    return { text: text || null, seen: after };
 }
 
-/** The orders a running session has not seen. One that came from its own user message is known there. */
-export function newOrders(reader: Reader & { told: readonly string[] }): OrderDelivery {
-    const orders = inForce(reader);
-    const fresh = orders.filter(
-        (order) => !reader.told.includes(order.id) && order.words?.sessionId !== reader.sessionId
+/** What a running session has not heard: new orders, changed ends, and orders that are over. */
+export function newOrders(reader: Reader & { seen: SeenOrders }): OrderDelivery {
+    const { inForce, over, after } = view(reader);
+    const { told, ends } = reader.seen;
+    const others = inForce.filter((order) => order.words?.sessionId !== reader.sessionId);
+    const fresh = others.filter((order) => !told.includes(order.id));
+    const renewed = others.filter(
+        (order) => told.includes(order.id) && ends[order.id] !== undefined && ends[order.id] !== order.until
     );
+    const text = [deliveryText(fresh, { fresh: true }), renewedText(renewed), overText(over)]
+        .filter(Boolean)
+        .join("\n\n");
 
-    return { text: deliveryText(fresh, { fresh: true }), told: orders.map((order) => order.id) };
+    return { text: text || null, seen: after };
+}
+
+/** Whether two records of what a session holds differ, so the new one is worth a write. */
+export function seenChanged(before: SeenOrders, after: SeenOrders): boolean {
+    return (
+        before.told.length !== after.told.length ||
+        after.told.some((id) => !before.told.includes(id) || before.ends[id] !== after.ends[id])
+    );
 }
 
 /** What the agent reads about sentences that may be a standing order. It judges them; nothing is stored here. */
@@ -59,18 +110,18 @@ export function hintText(hints: readonly OrderHint[]): string | null {
 export interface PromptOrders {
     text: string | null;
     /** Null: nothing to write down. */
-    told: string[] | null;
+    seen: SeenOrders | null;
 }
 
 /** The orders' part of one prompt: what is new for this session, and what the prompt itself may order. */
 export function promptOrders(
     config: OrdersConfig,
-    reader: Reader & { told: readonly string[]; prompt: string }
+    reader: Reader & { seen: SeenOrders; prompt: string }
 ): PromptOrders {
     const delivery = config.deliver ? newOrders(reader) : null;
     const hint = config.detect ? hintText(orderHints(reader.prompt)) : null;
     const text = [delivery?.text, hint].filter(Boolean).join("\n\n");
-    const changed = delivery !== null && delivery.told.some((id) => !reader.told.includes(id));
+    const changed = delivery !== null && seenChanged(reader.seen, delivery.seen);
 
-    return { text: text || null, told: changed ? delivery.told : null };
+    return { text: text || null, seen: changed ? delivery.seen : null };
 }

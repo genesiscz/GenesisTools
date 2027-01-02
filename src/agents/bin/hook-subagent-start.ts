@@ -44,29 +44,34 @@ try {
         }
     }
 
-    if (starts && nudgesAnySubagent(config.replaceNudge)) {
-        let server: ReplaceNudgeFacts["server"] = "unreadable";
+    // Nothing in here may cost the subagent its orders.
+    try {
+        if (starts && nudgesAnySubagent(config.replaceNudge)) {
+            let server: ReplaceNudgeFacts["server"] = "unreadable";
 
-        try {
-            server = isReplaceServerConfigured(starts.cwd) ? "configured" : "absent";
-        } catch (err) {
-            hookDiag("Could not read the MCP configuration; no edit nudge", { err });
+            try {
+                server = isReplaceServerConfigured(starts.cwd) ? "configured" : "absent";
+            } catch (err) {
+                hookDiag("Could not read the MCP configuration; no edit nudge", { err });
+            }
+
+            const verdict = decideReplaceNudge({
+                caller: starts.caller,
+                settings: config.replaceNudge,
+                agentType: starts.agentType,
+                agentTools: readAgentTools(starts.agentType, starts.cwd),
+                server,
+            });
+
+            if (verdict.speak) {
+                context.push(verdict.text);
+            }
         }
-
-        const verdict = decideReplaceNudge({
-            caller: starts.caller,
-            settings: config.replaceNudge,
-            agentType: starts.agentType,
-            agentTools: readAgentTools(starts.agentType, starts.cwd),
-            server,
-        });
-
-        if (verdict.speak) {
-            context.push(verdict.text);
-        }
+    } catch (err) {
+        hookDiag("The edit nudge failed; the subagent starts without it", { err });
     }
 
-    if (context.length > 0) {
+    if (context.length > 0 && !config.shadow) {
         process.stdout.write(
             SafeJSON.stringify({
                 hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext: context.join("\n\n") },

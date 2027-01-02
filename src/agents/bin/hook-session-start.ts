@@ -6,7 +6,7 @@ import { loadHooksConfig, megabytes } from "../lib/hooks/config";
 import { hookDiag, logDecision, setDiagLogPath, setMaxLogBytes } from "../lib/hooks/log";
 import { allOrders } from "../lib/hooks/orders";
 import { normalizeEvent, parseHookPayload } from "../lib/hooks/payload";
-import { safeSessionId, updateHookState } from "../lib/hooks/state";
+import { readHookState, safeSessionId, updateHookState } from "../lib/hooks/state";
 
 if (env.agents.areHooksDisabled()) {
     process.exit(0);
@@ -25,12 +25,10 @@ if (!payload || !session || normalizeEvent(payload.event) !== "sessionstart" || 
 }
 
 try {
-    const { text, told } = allOrders({ sessionId: session, cwd: payload.cwd });
+    const before = readHookState(session).orders;
+    const { text, seen } = allOrders({ sessionId: session, cwd: payload.cwd, seen: before });
 
     if (text) {
-        await updateHookState(session, (state) => {
-            state.orders.told = told;
-        });
         logDecision(
             {
                 at: new Date().toISOString(),
@@ -38,15 +36,19 @@ try {
                 harness: payload.harness,
                 session,
                 decision: config.shadow ? "shadow" : "delivered",
-                reason: `session start: ${told.join(", ")}`,
+                reason: `session start: ${text.slice(0, 400)}`,
             },
             config.logPath
         );
 
+        // A shadowed hook delivered nothing, so it remembers nothing as delivered.
         if (!config.shadow) {
             process.stdout.write(
                 SafeJSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: text } })
             );
+            await updateHookState(session, (state) => {
+                state.orders = seen;
+            });
         }
     }
 } catch (err) {

@@ -31,14 +31,14 @@ function writeStdout(text: string): Promise<void> {
 }
 
 const session = safeSessionId(payload.sessionId);
-let orders: PromptOrders = { text: null, told: null };
+let orders: PromptOrders = { text: null, seen: null };
 
 if (session && !payload.agentId && (config.orders.deliver || config.orders.detect)) {
     try {
         orders = promptOrders(config.orders, {
             sessionId: session,
             cwd: payload.cwd,
-            told: readHookState(session).orders.told,
+            seen: readHookState(session).orders,
             prompt: payload.prompt ?? "",
         });
     } catch (err) {
@@ -53,7 +53,7 @@ if (session && orders.text) {
             phase: "orders",
             harness: payload.harness,
             session,
-            decision: config.shadow ? "shadow" : orders.told ? "delivered" : "hint",
+            decision: config.shadow ? "shadow" : orders.seen ? "delivered" : "hint",
             reason: orders.text.slice(0, 400),
         },
         config.logPath
@@ -97,10 +97,10 @@ try {
         await emit(null);
     }
 
-    if (session && orders.told && !config.shadow) {
-        const { told } = orders;
+    if (session && orders.seen && !config.shadow) {
+        const { seen } = orders;
         await updateHookState(session, (state) => {
-            state.orders.told = told;
+            state.orders = seen;
         });
     }
 } catch (err) {

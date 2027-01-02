@@ -123,11 +123,15 @@ if (config.worktreeCleanup.enabled && !payload.stopHookActive && output?.decisio
                 });
 
                 // Written before the note goes out: a note that repeats at every turn is worse than a lost one.
-                await updateHookState(session, (state) => {
-                    for (const { root, head } of done) {
-                        state.worktreeCleanup.told[root] = head;
-                    }
-                });
+                // A shadowed hook sends no note, so it remembers none.
+                if (!config.shadow) {
+                    await updateHookState(session, (state) => {
+                        for (const { root, head } of done) {
+                            state.worktreeCleanup.told[root] = head;
+                        }
+                    });
+                }
+
                 logDecision(
                     {
                         at: new Date().toISOString(),

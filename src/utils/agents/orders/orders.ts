@@ -156,3 +156,27 @@ export function deliveryText(orders: readonly StandingOrder[], options: { fresh:
             : []),
     ].join("\n");
 }
+
+/** What a running session reads when the end of an order that it holds was changed. Null when there are none. */
+export function renewedText(orders: readonly StandingOrder[]): string | null {
+    if (orders.length === 0) {
+        return null;
+    }
+
+    return [
+        "[standing-orders] The user changed the end of these orders:",
+        ...orders.map((order) => `- ${order.text} (now until ${orderDate(order.until)}, ${order.id})`),
+    ].join("\n");
+}
+
+/** What a session reads about orders that it holds and that are over. An id whose row is gone stands alone. */
+export function overText(orders: ReadonlyArray<Pick<StandingOrder, "id"> & { text?: string }>): string | null {
+    if (orders.length === 0) {
+        return null;
+    }
+
+    return [
+        "[standing-orders] These orders are no longer in force. Do not follow them any more:",
+        ...orders.map((order) => (order.text ? `- ${order.text} (${order.id})` : `- ${order.id}`)),
+    ].join("\n");
+}
