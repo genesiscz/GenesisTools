@@ -29,6 +29,7 @@ public struct InspectorNumberField: View {
             .multilineTextAlignment(.trailing)
             .focused($types)
             .frame(width: width)
+            .endsTyping(atAClickElsewhereWhile: types, selectsAll: true, write)
             // Return writes through the end of typing, so it is one write, and the plain keys go to the window again.
             .onSubmit { types = false }
             .onExitCommand {
@@ -121,6 +122,7 @@ public struct InspectorTextField: View {
             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.separator))
             .focused($types)
+            .endsTyping(atAClickElsewhereWhile: types, write)
             .onSubmit { types = false }
             .onChange(of: value, initial: true) { words.arrived(value, isTyping: types) }
             .onChange(of: words.text) { if types { move(words.text) } }

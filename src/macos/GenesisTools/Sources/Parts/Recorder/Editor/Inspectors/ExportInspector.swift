@@ -178,6 +178,22 @@ struct ExportPresets: View {
     }
 }
 
+/// One choice of the file: beside its name in the colourful look, and under it over the whole width in the classic one.
+private struct FileChoice<Tabs: View>: View {
+    let title: String
+    @ViewBuilder let tabs: (_ fillsWidth: Bool) -> Tabs
+
+    var body: some View {
+        let _ = RenderProbe.hit("recorder.exportFileChoice")
+        if RecorderSkin.isCutout {
+            ToolLine(title) { tabs(false) }
+        } else {
+            SectionLabel(text: title)
+            tabs(true)
+        }
+    }
+}
+
 /// The file: its format, its codec, its size, and what goes with it.
 struct ExportFormatValues: View {
     @Bindable var model: EditorModel
@@ -186,10 +202,11 @@ struct ExportFormatValues: View {
     var body: some View {
         let _ = RenderProbe.hit("recorder.exportFormatValues")
         let settings = model.project.export, plan = model.plannedExport
-        SectionLabel(text: "Format")
-        GenSegmentedTabs("Format", items: EditProject.ExportFormat.allCases.map { .init($0, $0.title) },
-                         selection: Binding(get: { settings.format ?? .mp4 }, set: { format in model.setExport { $0.format = format == .mp4 ? nil : format } }),
-                         minSegmentWidth: 70, identifier: "recorder.export.format", fillsWidth: true)
+        FileChoice(title: "Format") { fills in
+            GenSegmentedTabs("Format", items: EditProject.ExportFormat.allCases.map { .init($0, $0.title) },
+                             selection: Binding(get: { settings.format ?? .mp4 }, set: { format in model.setExport { $0.format = format == .mp4 ? nil : format } }),
+                             minSegmentWidth: 70, identifier: "recorder.export.format", fillsWidth: fills)
+        }
         if let format = settings.format, format != .mp4 {
             Text(format == .gif ? "A GIF is 10 fps and at most 960 pixels wide, without sound." : "WebM is VP9 with Opus sound.")
                 .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
@@ -197,10 +214,11 @@ struct ExportFormatValues: View {
         }
         // A GIF has its own size and both converted formats their own codec, so those choices show for MP4 only.
         if (settings.format ?? .mp4) == .mp4 {
-            SectionLabel(text: "Codec")
-            GenSegmentedTabs("Codec", items: [.init(EditProject.Codec.h264, "H.264"), .init(.hevc, "HEVC")],
-                             selection: Binding(get: { settings.codec }, set: { codec in model.setExport { $0.codec = codec } }),
-                             minSegmentWidth: 110, identifier: "recorder.export.codec", fillsWidth: true)
+            FileChoice(title: "Codec") { fills in
+                GenSegmentedTabs("Codec", items: [.init(EditProject.Codec.h264, "H.264"), .init(.hevc, "HEVC")],
+                                 selection: Binding(get: { settings.codec }, set: { codec in model.setExport { $0.codec = codec } }),
+                                 minSegmentWidth: fills ? 110 : 70, identifier: "recorder.export.codec", fillsWidth: fills)
+            }
         }
         if settings.format != .gif {
             // A size at or above the recording's own is the same as Source, so it is not offered.
@@ -208,13 +226,14 @@ struct ExportFormatValues: View {
                                                aspect: model.project.frame?.aspect)
             let offered = heights.filter { $0 == 0 || CGFloat($0) < side || $0 == settings.maxHeight }
             if offered.count > 1 {
-                SectionLabel(text: "Size")
-                GenSegmentedTabs("Size", items: offered.map { .init($0, $0 == 0 ? "Source" : ($0 == 2160 ? "4K" : "\($0)p")) },
-                                 selection: Binding(get: { settings.maxHeight }, set: { value in model.setExport { $0.maxHeight = value } }),
-                                 minSegmentWidth: 36, identifier: "recorder.export.size", fillsWidth: true)
+                FileChoice(title: "Size") { fills in
+                    GenSegmentedTabs("Size", items: offered.map { .init($0, $0 == 0 ? "Source" : ($0 == 2160 ? "4K" : "\($0)p")) },
+                                     selection: Binding(get: { settings.maxHeight }, set: { value in model.setExport { $0.maxHeight = value } }),
+                                     minSegmentWidth: 36, identifier: "recorder.export.size", fillsWidth: fills)
+                }
             } else {
                 // A small movie has no smaller size, and one key alone is no choice.
-                SectionLabel(text: "Size", value: "As recorded")
+                FileChoice(title: "Size") { _ in Text("As recorded").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(RecorderPalette.text) }
             }
             // A fixed size (the exportSettings op) wins over Size and the presets, so it says so and can be cleared.
             if let fixed = settings.size, fixed.width != nil || fixed.height != nil {
@@ -232,11 +251,12 @@ struct ExportFormatValues: View {
         }
         // A GIF has no sound and no player for subtitles or chapters; WebM players read WebVTT; only an MP4 carries chapters.
         if settings.format != .gif {
-            SectionLabel(text: "Subtitle file")
-            GenSegmentedTabs("Subtitle file", items: [.init(Optional<EditProject.SubtitleFormat>.none, "None"), .init(.srt, "SRT"), .init(.vtt, "WebVTT")],
-                             selection: Binding(get: { settings.subtitles }, set: { format in model.setExport { $0.subtitles = format } }),
-                             minSegmentWidth: 60, identifier: "recorder.export.subtitles", fillsWidth: true)
-                .instantTooltip("A subtitle file beside the movie, from the transcript with your fixes, in the movie's time")
+            FileChoice(title: "Subtitle file") { fills in
+                GenSegmentedTabs("Subtitle file", items: [.init(Optional<EditProject.SubtitleFormat>.none, "None"), .init(.srt, "SRT"), .init(.vtt, "WebVTT")],
+                                 selection: Binding(get: { settings.subtitles }, set: { format in model.setExport { $0.subtitles = format } }),
+                                 minSegmentWidth: 60, identifier: "recorder.export.subtitles", fillsWidth: fills)
+                    .instantTooltip("A subtitle file beside the movie, from the transcript with your fixes, in the movie's time")
+            }
         }
         if !model.markers.isEmpty && (settings.format ?? .mp4) == .mp4 {
             SwitchRow("Chapters from the markers", isOn: Binding(get: { settings.chapters != false }, set: { on in
@@ -287,8 +307,12 @@ struct ExportPartValues: View {
                 .font(.system(size: 11)).foregroundStyle(RecorderPalette.dim)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        let played = formatClock(fileLength, tenths: true) + (cards.map { " (\($0))" } ?? "")
+        let played = formatClock(fileLength, tenths: true)
         SectionLabel(text: "Output", value: movie ? "\(Int(size.width)) × \(Int(size.height)) · \(played)" : played)
+        if let cards {
+            // On its own line: beside the size it broke the value in two.
+            Text(verbatim: "With \(cards)").font(.system(size: 11)).foregroundStyle(RecorderPalette.dim).frame(maxWidth: .infinity, alignment: .trailing)
+        }
         if movie {
             let bytes = EditExporter.estimatedBytes(size: size, lengthUs: length, codec: settings.codec, fps: plan.fps)
             SectionLabel(text: "File size", value: "about \(ByteFormat.file(bytes))")

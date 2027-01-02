@@ -142,6 +142,29 @@ final class LookPageTests: XCTestCase {
         XCTAssertEqual(settled, ["#222222"])
     }
 
+    func testAClickElsewhereKeepsTheTypedNumberForTheElementThatHadIt() async throws {
+        var kept: [Double] = []
+        let number = InspectorRow.Number(2, in: 0...10, step: 0.5, words: { String(format: "%g s", $0) }, move: { kept.append($0) })
+        let host = NSHostingView(rootView: InspectorNumberField("From", number).frame(width: 200, height: 40, alignment: .leading))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        func field(in view: NSView) -> NSTextField? { view as? NSTextField ?? view.subviews.lazy.compactMap(field).first }
+        XCTAssertTrue(window.makeFirstResponder(try XCTUnwrap(field(in: host))))
+        try await Task.sleep(for: .milliseconds(200))
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        XCTAssertEqual(editor.selectedRange().length, 3, "the whole value is chosen")
+        editor.insertText("5", replacementRange: editor.selectedRange())
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(kept, [], "nothing is written while a person types")
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 180, y: 20), modifierFlags: [], timestamp: 0,
+                                                     windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        NSApplication.shared.sendEvent(click)
+        XCTAssertEqual(kept, [5], "written before the click counts")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(kept, [5], "and only one time")
+    }
+
     func testAFieldThatNobodyTypedInKeepsItsExactNumber() {
         let number = InspectorRow.Number(1.44, in: 0...10, step: 0.01, words: { String(format: "%.1f s", $0) }, move: { _ in })
         XCTAssertNil(InspectorNumberField.kept("1.4 s", given: "1.4 s", of: number))
