@@ -371,6 +371,7 @@ private struct ChatOrderRow: View {
     /// A row that was opened keeps the space, so the pictures stay in one column.
     private func box(_ isTicked: Bool) -> some View {
         let waits = target.state == .offered
+        // lint-rules-ignore: short list (the things of one card, at most 10)
         return Button(action: tick) {
             Image(systemName: isTicked ? "checkmark.square.fill" : "square")
                 .font(.system(size: 16, weight: .medium))
