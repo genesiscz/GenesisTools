@@ -1,4 +1,6 @@
 #!/usr/bin/env bun
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 /**
  * The measurement with the real model, in one go: two videos from their questions, the judge over both, a picture of
  * every shot, and the judge over the set of pairs. It asks only the Claude subscription. What is done is kept, so a run
@@ -6,12 +8,10 @@
  *
  *   bun src/clips/lib/studio/writer/live-proof.ts <folder for the report> [--ask-vault]
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { startedHere } from "@genesiscz/utils/ai/consent/started-here";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
-import { askerHere } from "../../ai-uses";
 import { openDoor } from "../door";
 import { stillOfShot } from "../stills";
 import { listVideos, newVideo, readVideo } from "../store";
@@ -69,8 +69,13 @@ interface PairResult extends Judged {
 async function pairs(folder: string, askVault: boolean, deps: WriterDeps) {
     const door = await deps.openModel(null, {
         askAgain: askVault,
-        about: "It measures the writer and the judge on made-up pairs.",
-        asker: askerHere(),
+        purpose: "It measures the writer and the judge on made-up pairs.",
+        sends: {
+            // Nothing is counted: the pairs do not exist yet.
+            sources: [{ count: 0, one: "made-up check", many: "made-up checks" }],
+            text: { later: "The pairs are made up while it runs." },
+        },
+        startedBy: startedHere(),
     });
     const resultsPath = join(folder, "judge-set-results.json");
     // The pairs of a run that stopped are not asked again. Another folder measures anew.

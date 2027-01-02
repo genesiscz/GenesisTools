@@ -9,6 +9,10 @@ export interface UsageTag {
     use: string;
     run: string;
     about: string;
+    /** Who started the run, in words: "You, in the hub, page Ask". */
+    startedBy?: string;
+    /** What the model got, in words: "3 notes, 2 mails". */
+    reads?: string;
 }
 
 /**

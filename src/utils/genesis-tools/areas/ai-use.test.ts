@@ -50,11 +50,28 @@ function deps(options: { agent?: boolean; service?: ServiceDoor } = {}): EngineD
     };
 }
 
-const use = { tool: "clips", toolTitle: "Clips", use: "script", title: "Write and check a script", offers: [] };
+const use = {
+    tool: "clips",
+    toolTitle: "Clips",
+    use: "script",
+    title: "Write and check a script",
+    covers: "scripts of your videos",
+    notCovered: [],
+    offers: [],
+};
 const request: ConsentRequest = {
     id: "ai-use:clips:script:1",
-    use: { tool: "clips", toolTitle: "Clips", use: "script", title: use.title },
-    about: "It writes a script.",
+    use: {
+        tool: "clips",
+        toolTitle: "Clips",
+        use: "script",
+        title: use.title,
+        covers: use.covers,
+        notCovered: [],
+    },
+    purpose: "It writes a script.",
+    startedBy: { kind: "command", command: "tools clips script" },
+    sends: { sources: [], text: { later: "The text is built later." } },
     guess: null,
     why: { kind: "first" },
     accounts: [

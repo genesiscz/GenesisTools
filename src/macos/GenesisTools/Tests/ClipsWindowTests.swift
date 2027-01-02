@@ -5,6 +5,12 @@ import XCTest
 /// What a person decides in the Clips window, its keys, its timeline and its preview.
 @MainActor
 final class ClipsWindowTests: ClipsWindowCase {
+    /// Only a second that the service calls cut out loses its picture for good; any other failure can be tried again.
+    func testOnlyACutOutSecondHasNoPictureForGood() {
+        XCTAssertTrue(ClipsFailure(sentence: "This stands in a part that was cut out of the clip, so nothing of it can be seen.").saysCutOut)
+        XCTAssertFalse(ClipsFailure(sentence: "Clips did not answer. Try it again.").saysCutOut)
+    }
+
     // MARK: Decisions
 
     func testAcceptAndUndoAProposal() async throws {
@@ -205,6 +211,25 @@ final class ClipsWindowTests: ClipsWindowCase {
         close.zoom(by: 4, around: 30)
         let before = close.start
         XCTAssertEqual(close.with(gaps: [10...16]).start, before, accuracy: 0.05, "what is on screen stays there")
+    }
+
+    func testAnUndoOfACutBringsTheEndBackIntoView() {
+        let timeline = TimelineState()
+        timeline.scale.width = 900
+        timeline.show(duration: 46, gaps: [14...17], played: 3...40)
+        let fitted = timeline.scale
+        XCTAssertTrue(fitted.holds(3...40))
+        timeline.follow(gaps: [10...17], played: 3...40)
+        XCTAssertEqual(timeline.scale.span, fitted.span, accuracy: 0.01, "a cut changes no zoom")
+        // Close around what the cut left, so the seconds that the undo brings back have no room.
+        timeline.fit()
+        XCTAssertLessThan(timeline.scale.span, fitted.span)
+        timeline.follow(gaps: [14...17], played: 3...40)
+        XCTAssertTrue(timeline.scale.holds(3...40), "the end stood outside of the window after the undo")
+        timeline.zoom(by: 5, around: 20)
+        let close = timeline.scale
+        timeline.follow(gaps: [14...17], played: 5...40)
+        XCTAssertEqual(timeline.scale, close, "who looks at a part keeps that part")
     }
 
     func testAClipIsCutAndAPieceGoesOutAndComesBack() async throws {

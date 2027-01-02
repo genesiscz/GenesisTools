@@ -1,6 +1,6 @@
 import { MODEL_ROLES } from "@genesiscz/utils/ai/catalog/roles";
 import { AiUseStopped } from "@genesiscz/utils/ai/consent/open";
-import type { Asker } from "@genesiscz/utils/ai/consent/types";
+import type { Sends, StartedBy } from "@genesiscz/utils/ai/consent/types";
 import { callLLMStructured } from "@genesiscz/utils/ai/core/call";
 import { logger } from "@genesiscz/utils/logger";
 import { NoObjectGeneratedError } from "ai";
@@ -177,8 +177,10 @@ export function doorOver({
 
 export interface ModelAsk extends VaultGate, ClipsUseDeps {
     /** One plain sentence about this piece of work, for the dialog. */
-    about: string;
-    asker: Asker;
+    purpose: string;
+    sends: Sends;
+    startedBy: StartedBy;
+    wait?: false;
     signal?: AbortSignal;
     onWait?: (say: string) => void;
 }
@@ -196,9 +198,11 @@ export async function openModelDoor(maker: Maker | null, ask: ModelAsk): Promise
     try {
         session = await openClipsUse({
             use: "script",
-            about: ask.about,
+            purpose: ask.purpose,
+            sends: ask.sends,
             counted: null,
-            asker: ask.asker,
+            startedBy: ask.startedBy,
+            wait: ask.wait,
             account: maker?.accountId,
             signal: ask.signal,
             onWait: ask.onWait,

@@ -125,14 +125,19 @@ function hasRow(id: string, at: Date): boolean {
 
 const MADE = { speech: "voice", image: "picture", video: "movie" } as const;
 
-/** What the usage log says about an order beside its price. The time of one that a crash cut is not known. */
+/**
+ * What the usage log says about an order beside its price. Its rows stay for good, so of a failure it keeps our own code
+ * and never `why.text`, which can hold the answer of the service and with it a part of the key.
+ * A ready order got its end when its result landed. A failed one that was found at its end may have got it from a person
+ * who settled it later, so its time is not known.
+ */
 function metaOf(
     { id, scope, ask, quote, usedCredits, file, sentAt, endedAt, state, why }: MediaOrder,
     crashed: boolean
 ) {
     const words = ask.prompt.replace(/\s+/g, " ").trim();
     const credits = usedCredits ?? quote.credits;
-    const isTimed = !crashed && sentAt !== null && endedAt !== null;
+    const isTimed = (!crashed || state === "ready") && sentAt !== null && endedAt !== null;
     return {
         kind: ask.kind,
         orderId: id,
@@ -145,7 +150,7 @@ function metaOf(
         ...(file?.seconds ? { seconds: file.seconds } : {}),
         ...(credits === null ? {} : { credits }),
         ...(isTimed ? { ms: Math.max(0, Date.parse(endedAt) - Date.parse(sentAt)) } : {}),
-        ...(state === "failed" ? { failed: why?.text ?? "It failed." } : {}),
+        ...(state === "failed" ? { failed: `The order failed: ${why?.code ?? "failed"}.` } : {}),
     };
 }
 

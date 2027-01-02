@@ -28,6 +28,8 @@ export interface TickDeps {
     disarm(): Promise<void>;
     /** Reads the views of the posts that are due. It never throws. */
     views(signal: AbortSignal): Promise<void>;
+    /** Removes the old movies and answers their clips. A test has its own, which asks no site. */
+    clean?(signal?: AbortSignal): Promise<string[]>;
 }
 
 /** One recording and what the clock does with it. */
@@ -48,6 +50,8 @@ export interface TickAnswer {
     held: string | null;
     /** Work on this Mac can go on now, so the service was started. */
     started: boolean;
+    /** The clips whose old movie was removed at this look. */
+    removed: string[];
 }
 
 /** The run of the clock ends after ten minutes, so the views take no more than half of them. */
@@ -179,9 +183,13 @@ export async function tick({
         await deps.views(AbortSignal.any([AbortSignal.timeout(VIEWS_MS), ...(signal ? [signal] : [])]));
     }
 
-    if (!dry) {
-        await removeOldMovies().catch((error) => log.warn({ error }, "old movies were not removed"));
-    }
+    const clean = deps.clean ?? ((stop?: AbortSignal) => removeOldMovies({ signal: stop }));
+    const removed = dry
+        ? []
+        : await clean(signal).catch((error) => {
+              log.warn({ error }, "old movies were not removed");
+              return [];
+          });
 
     const jobs = store.list();
     const started = !dry && hasWork(jobs, mac) ? await deps.start() : false;
@@ -191,5 +199,5 @@ export async function tick({
     }
 
     log.info({ dry, held, started, added: rows.filter(({ state }) => state === "new").length }, "the clock looked");
-    return { rows, held, started };
+    return { rows, held, started, removed };
 }

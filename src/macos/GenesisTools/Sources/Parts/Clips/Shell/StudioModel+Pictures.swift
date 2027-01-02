@@ -51,7 +51,10 @@ extension StudioModel {
         choose(id)
         draft = nil
         HubMainBusy.measure("clips.studio.findSheet")
-        sheet = .find(PictureFinder(backend: backend, video: openId ?? "", scene: scene))
+        let finder = PictureFinder(backend: backend, video: openId ?? "", scene: scene)
+        // The shot that has no photo, so that a shot with a photo keeps it.
+        if let lacking = rows.first(where: { $0.id == id })?.lackingShot { finder.shot = lacking }
+        sheet = .find(finder)
     }
 
     /// The picture is taken into the video, with its page and its licence, and shows in that shot. One Undo takes it out of
@@ -60,6 +63,8 @@ extension StudioModel {
         guard let id = openId, !finder.isTaking else { return }
         finder.isTaking = true
         finder.failure = nil
+        // The one that stood at the press: the menu stays live while the picture is on its way.
+        let shot = finder.shot
         HubMainBusy.measure("clips.studio.takePicture")
         Task {
             defer { finder.isTaking = false }
@@ -71,7 +76,6 @@ extension StudioModel {
                 let answer = try await backend.call(ClipsAPI.StudioFind.self, .init(videoId: id, id: name, picture: picture))
                 guard openId == id else { return }
                 take(answer)
-                let shot = finder.shot
                 change("Put a Picture In") { scenes in
                     scenes.map { scene in
                         scene.id == finder.scene ? scene.showing(.fields(["from": .text("found"), "picture": .text(name), "move": .text("in")]), shot: shot) : scene

@@ -6,8 +6,8 @@ import { GRANT_ALWAYS_UNTIL } from "./types";
 
 const { log } = logger.scoped("ai-gate");
 
-/** A span the window never offered is "allow once". */
-function allowForSpan(span: string, method: ApprovalMethod, now: Date): ApprovalDecision {
+/** A span the window never offered is "allow once". The length counts from `answeredAt`. */
+function allowForSpan(span: string, method: ApprovalMethod, answeredAt: Date): ApprovalDecision {
     const howLong = HOW_LONG.find((entry) => entry === span);
 
     if (howLong === undefined) {
@@ -18,9 +18,9 @@ function allowForSpan(span: string, method: ApprovalMethod, now: Date): Approval
         return { decision: "allow", rememberSeconds: 0, method };
     }
 
-    const end = endOf(howLong, now);
+    const end = endOf(howLong, answeredAt);
     const rememberUntil = end === null ? GRANT_ALWAYS_UNTIL : Date.parse(end);
-    const rememberSeconds = Math.ceil((rememberUntil - now.getTime()) / 1000);
+    const rememberSeconds = Math.ceil((rememberUntil - answeredAt.getTime()) / 1000);
 
     return { decision: "allow", rememberSeconds, rememberUntil, method };
 }
@@ -30,6 +30,25 @@ export const APPROVAL_TIMEOUT_MS = 180_000;
 
 /** For an app older than `rememberSpans`, which offers these. "Allow once" is 0; the rest remember for that long. */
 export const REMEMBER_CHOICES_SECONDS = [0, 8 * 3600, 7 * 24 * 3600] as const;
+
+/**
+ * When the person answered, as the window says it. An app older than `answeredAt` sends none, and a moment in the future
+ * or older than the window can wait is not one of this window: then the time of reading counts.
+ */
+function answerMoment(answeredAt: number | undefined, readAt: Date): Date {
+    if (answeredAt === undefined) {
+        return readAt;
+    }
+
+    const age = typeof answeredAt === "number" ? readAt.getTime() - answeredAt : Number.NaN;
+
+    if (!(age >= 0 && age <= APPROVAL_TIMEOUT_MS)) {
+        log.warn({ answeredAt }, "approval window replied with an answer time it cannot have: count from now");
+        return readAt;
+    }
+
+    return new Date(answeredAt);
+}
 
 export interface ApprovalRequest {
     client: ClientIdentity;
@@ -46,6 +65,8 @@ export interface GateApproveReply {
     rememberSeconds?: number;
     /** The chosen id of `HOW_LONG`; absent from an app older than `rememberSpans`. */
     rememberSpan?: string;
+    /** The moment of the person's answer, in milliseconds since 1970. */
+    answeredAt?: number;
     method?: string;
     reason?: string;
 }
@@ -106,7 +127,9 @@ export function decisionFromReply(
     }
 
     if (outcome.result.rememberSpan !== undefined) {
-        return allowForSpan(outcome.result.rememberSpan, asMethod(outcome.result.method), now);
+        const answeredAt = answerMoment(outcome.result.answeredAt, now);
+
+        return allowForSpan(outcome.result.rememberSpan, asMethod(outcome.result.method), answeredAt);
     }
 
     const asked = outcome.result.rememberSeconds;

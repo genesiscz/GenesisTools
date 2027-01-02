@@ -40,6 +40,29 @@ final class ClipsVideosTests: ClipsWindowCase {
         return (model, backend)
     }
 
+    /// A video that was drawn and then changed is in work again, also when only its row says so yet.
+    func testAPlanThatItsRowHasOvertakenDoesNotDecideWhatIsInWork() async throws {
+        let backend = try VideosFake(file: Self.file)
+        let model = CompilationModel(backend: backend, player: ClipsPlayer(defaults: defaults, silent: true))
+        var list = try XCTUnwrap(backend.answers["compilation.list"] as? [String: Any])
+        var rows = Array(try XCTUnwrap(list["compilations"] as? [[String: Any]]).prefix(2))
+        let finished: [String: Any] = ["kind": "finished", "changed": 0]
+        for index in rows.indices {
+            rows[index]["made"] = finished
+            rows[index]["state"] = "ready"
+        }
+        let first = try XCTUnwrap(rows[0]["id"] as? String), second = try XCTUnwrap(rows[1]["id"] as? String)
+        backend.video["made"] = finished
+        await model.look(at: second)
+        rows[1]["made"] = ["kind": "changed", "changed": 1]
+        list["compilations"] = rows
+        backend.answers["compilation.list"] = list
+        backend.video["made"] = ["kind": "changed", "changed": 1]
+        model.chosenVideo = first
+        await model.readList()
+        XCTAssertEqual(model.inWork?.id, second)
+    }
+
     /// A dial that cannot be read says why; before, it turned for ever.
     func testADialThatCannotBeReadSaysSo() async throws {
         let (model, backend) = try await openVideo()
@@ -478,6 +501,25 @@ final class ClipsVideosTests: ClipsWindowCase {
         model.hear(try job("job-3", "compilation.build", "running"))
         model.hear(try job("job-3", "compilation.build", "done"))
         try await until("the editor") { editor == ["/invented/video/draft.mp4"] }
+    }
+
+    func testADrawingThatEndsAfterAnotherVideoWasOpenedDoesNotOpenItsEditor() async throws {
+        let (model, backend) = try await openVideo {
+            $0.video["state"] = "stale"
+            $0.answers["compilation.build"] = ["status": "started", "jobId": "job-3"]
+        }
+        var editor: [String] = []
+        model.editMovie = { editor.append($0) }
+        model.cards = { [ClipCard(draftless: "compilation-best-of-the-week")] }
+        model.movieOf = { _ in "/invented/video/draft.mp4" }
+        model.editWhole()
+        // Before the answer to the build is there.
+        model.open("another-week")
+        try await until("the draft") { backend.named("compilation.build").count == 1 && !model.isAsking }
+        model.hear(try job("job-3", "compilation.build", "running"))
+        model.hear(try job("job-3", "compilation.build", "done"))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(editor, [])
     }
 
     func testTheWholeVideoIsChangedInTheRecordingEditorAndNeverInTheEditorOfAClip() async throws {

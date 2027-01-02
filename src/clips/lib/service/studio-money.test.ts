@@ -293,6 +293,19 @@ describe("money and the scripts of the Studio", () => {
         expect(isWatched).toBe(false);
     });
 
+    test("an orders folder that cannot be made is not watched, and the start goes on", async () => {
+        rmSync(ordersDir(), { recursive: true, force: true });
+        mkdirSync(join(ordersDir(), ".."), { recursive: true });
+        writeFileSync(ordersDir(), "a file stands where the folder belongs");
+        const watch = new FolderWatch(
+            () => {},
+            async () => ({ unsubscribe: async () => {} })
+        );
+
+        await watch.start();
+        await watch.stop();
+    });
+
     test("a system that never lets go of the folder does not hold the end of the service", async () => {
         const watch = new FolderWatch(
             () => {},
