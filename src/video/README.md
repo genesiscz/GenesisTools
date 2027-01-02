@@ -696,6 +696,8 @@ remember", and two marks on words (details that somebody could check, statements
 them or agreed. Pauses, blinks and the pace of speech push nothing, because lies and truths do not differ in them. One
 clue that stands far off gives about 57, with a range of 50 to 72.
 
+- "I do not remember" counts only when nobody asked for it. In the first 15 words of an answer it is a reply, and the
+  studies leave replies out.
 - A moment that may not be compared says "cannot say". Open questions give a range without a point. Laughter in a tenth of
   the speech or more ends the comparison by itself, until you say that the sound is clean.
 - It says how often chance alone makes the highest moment of a video stand that high.

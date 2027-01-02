@@ -1031,12 +1031,12 @@
    "said": "We went by car to the lake and came back in the evening with all of our friends and the dog.",
    "meter": {
     "title": "no clear lean to a lie or to a truth",
-    "value": 50,
-    "low": 16,
-    "high": 76,
+    "value": 49,
+    "low": 15,
+    "high": 74,
     "lines": [
-     "The meter stands at 50 (16 to 76), where 50 says nothing.",
-     "Chance alone makes the highest moment of a video stand this high in 99 of 100 videos, so it is no find."
+     "The meter stands at 49 (15 to 74), where 50 says nothing.",
+     "Chance alone makes the highest moment of a video stand this high in 100 of 100 videos, so it is no find."
     ],
     "shares": [
      {
@@ -1064,7 +1064,7 @@
       "leans": "nothing",
       "says": "as usual for this speaker",
       "part": 0,
-      "because": "says that something is not remembered 0 times in 21 words, usually 0.2 times"
+      "because": "says that something is not remembered 0 times in 21 words, usually 0 times"
      },
      {
       "clue": "verifiable-details",
@@ -1110,11 +1110,11 @@
    "meter": {
     "title": "no clear lean to a lie or to a truth",
     "value": 50,
-    "low": 16,
-    "high": 78,
+    "low": 15,
+    "high": 76,
     "lines": [
-     "The meter stands at 50 (16 to 78), where 50 says nothing.",
-     "Chance alone makes the highest moment of a video stand this high in 99 of 100 videos, so it is no find."
+     "The meter stands at 50 (15 to 76), where 50 says nothing.",
+     "Chance alone makes the highest moment of a video stand this high in 100 of 100 videos, so it is no find."
     ],
     "shares": [
      {
@@ -1142,7 +1142,7 @@
       "leans": "nothing",
       "says": "as usual for this speaker",
       "part": 0,
-      "because": "says that something is not remembered 0 times in 18 words, usually 0.1 times"
+      "because": "says that something is not remembered 0 times in 18 words, usually 0 times"
      },
      {
       "clue": "verifiable-details",
@@ -1186,13 +1186,13 @@
    "question": "What time did you leave the house?",
    "said": "I don't remember that day very well but I think that we left some time after breakfast.",
    "meter": {
-    "title": "no clear lean to a lie or to a truth",
-    "value": 51,
-    "low": 32,
-    "high": 70,
+    "title": "1.3 times more expected in a lie than in a truth",
+    "value": 56,
+    "low": 50,
+    "high": 78,
     "lines": [
-     "The meter stands at 51 (32 to 70), where 50 says nothing.",
-     "Chance alone makes the highest moment of a video stand this high in 99 of 100 videos, so it is no find."
+     "The meter stands at 56 (50 to 78), where 50 says nothing.",
+     "Chance alone makes the highest moment of a video stand this high in 58 of 100 videos, so it is no find."
     ],
     "shares": [
      {
@@ -1216,11 +1216,11 @@
      {
       "clue": "memory-gaps",
       "title": "Admitting a gap in memory",
-      "counts": true,
-      "leans": "away",
-      "says": "leans away from a lie",
-      "part": 0.6882482697671632,
-      "because": "says that something is not remembered once in 17 words, usually 0 times"
+      "counts": false,
+      "leans": "nothing",
+      "says": "counts for nothing",
+      "part": 0,
+      "because": "it is the reply to the question, and the studies count only a gap that nobody asked about"
      },
      {
       "clue": "verifiable-details",
@@ -1277,12 +1277,12 @@
    "said": "We bought some bread and cheese on the way and ate it in the grass next to the water.",
    "meter": {
     "title": "no clear lean to a lie or to a truth",
-    "value": 50,
-    "low": 16,
-    "high": 76,
+    "value": 49,
+    "low": 14,
+    "high": 74,
     "lines": [
-     "The meter stands at 50 (16 to 76), where 50 says nothing.",
-     "Chance alone makes the highest moment of a video stand this high in 99 of 100 videos, so it is no find."
+     "The meter stands at 49 (14 to 74), where 50 says nothing.",
+     "Chance alone makes the highest moment of a video stand this high in 100 of 100 videos, so it is no find."
     ],
     "shares": [
      {
@@ -1310,7 +1310,7 @@
       "leans": "nothing",
       "says": "as usual for this speaker",
       "part": 0,
-      "because": "says that something is not remembered 0 times in 19 words, usually 0.1 times"
+      "because": "says that something is not remembered 0 times in 19 words, usually 0 times"
      },
      {
       "clue": "verifiable-details",
@@ -1355,12 +1355,12 @@
    "said": "It was warm until about four and then the wind came up so we packed our things and left.",
    "meter": {
     "title": "no clear lean to a lie or to a truth",
-    "value": 50,
-    "low": 16,
-    "high": 77,
+    "value": 49,
+    "low": 14,
+    "high": 74,
     "lines": [
-     "The meter stands at 50 (16 to 77), where 50 says nothing.",
-     "Chance alone makes the highest moment of a video stand this high in 99 of 100 videos, so it is no find."
+     "The meter stands at 49 (14 to 74), where 50 says nothing.",
+     "Chance alone makes the highest moment of a video stand this high in 100 of 100 videos, so it is no find."
     ],
     "shares": [
      {
@@ -1388,7 +1388,7 @@
       "leans": "nothing",
       "says": "as usual for this speaker",
       "part": 0,
-      "because": "says that something is not remembered 0 times in 19 words, usually 0.1 times"
+      "because": "says that something is not remembered 0 times in 19 words, usually 0 times"
      },
      {
       "clue": "verifiable-details",
@@ -1434,10 +1434,10 @@
    "meter": {
     "title": "no clear lean to a lie or to a truth",
     "value": 49,
-    "low": 15,
-    "high": 75,
+    "low": 13,
+    "high": 72,
     "lines": [
-     "The meter stands at 49 (15 to 75), where 50 says nothing.",
+     "The meter stands at 49 (13 to 72), where 50 says nothing.",
      "Chance alone makes the highest moment of a video stand this high in 100 of 100 videos, so it is no find."
     ],
     "shares": [
@@ -1466,7 +1466,7 @@
       "leans": "nothing",
       "says": "as usual for this speaker",
       "part": 0,
-      "because": "says that something is not remembered 0 times in 19 words, usually 0.1 times"
+      "because": "says that something is not remembered 0 times in 19 words, usually 0 times"
      },
      {
       "clue": "verifiable-details",
@@ -1511,12 +1511,12 @@
    "said": "We stopped once at a petrol station near the bridge and the children wanted to have ice cream.",
    "meter": {
     "title": "no clear lean to a lie or to a truth",
-    "value": 50,
-    "low": 15,
-    "high": 77,
+    "value": 49,
+    "low": 14,
+    "high": 75,
     "lines": [
-     "The meter stands at 50 (15 to 77), where 50 says nothing.",
-     "Chance alone makes the highest moment of a video stand this high in 99 of 100 videos, so it is no find."
+     "The meter stands at 49 (14 to 75), where 50 says nothing.",
+     "Chance alone makes the highest moment of a video stand this high in 100 of 100 videos, so it is no find."
     ],
     "shares": [
      {
@@ -1544,7 +1544,7 @@
       "leans": "nothing",
       "says": "as usual for this speaker",
       "part": 0,
-      "because": "says that something is not remembered 0 times in 18 words, usually 0.1 times"
+      "because": "says that something is not remembered 0 times in 18 words, usually 0 times"
      },
      {
       "clue": "verifiable-details",
@@ -1604,12 +1604,12 @@
    "said": "We were home before nine because the children had to go to bed and my brother drove on.",
    "meter": {
     "title": "no clear lean to a lie or to a truth",
-    "value": 50,
-    "low": 15,
-    "high": 77,
+    "value": 49,
+    "low": 14,
+    "high": 75,
     "lines": [
-     "The meter stands at 50 (15 to 77), where 50 says nothing.",
-     "Chance alone makes the highest moment of a video stand this high in 99 of 100 videos, so it is no find."
+     "The meter stands at 49 (14 to 75), where 50 says nothing.",
+     "Chance alone makes the highest moment of a video stand this high in 100 of 100 videos, so it is no find."
     ],
     "shares": [
      {
@@ -1637,7 +1637,7 @@
       "leans": "nothing",
       "says": "as usual for this speaker",
       "part": 0,
-      "because": "says that something is not remembered 0 times in 18 words, usually 0.1 times"
+      "because": "says that something is not remembered 0 times in 18 words, usually 0 times"
      },
      {
       "clue": "verifiable-details",
@@ -2003,8 +2003,8 @@
    "title": "Admitting a gap in memory",
    "state": "read",
    "because": null,
-   "shows": "The speaker says they do not know or do not remember a part. This is a little more common in true accounts.",
-   "showsNot": "It does not make the rest true. A person can also use I do not recall to avoid an answer.",
+   "shows": "The speaker says, without being asked for it, that a part is not remembered. This is a little more common in true accounts.",
+   "showsNot": "It does not make the rest true. The reply to a question does not count, because a person can also use it to avoid an answer.",
    "strength": "weak",
    "evidence": "The evidence is weak: a small difference between lies and truths over many people, which says nothing about one person (effect size d = -0.42, from -0.7 to -0.15, 5 studies)",
    "belief": {
@@ -2042,6 +2042,19 @@
       {
        "where": "Table 2, criterion 15, d = 0.25 [0.17, 0.33], k = 34",
        "quote": "15. Admitting lack of memory 34 2,305 0.25"
+      }
+     ]
+    },
+    {
+     "authors": "Jagodzinski R",
+     "year": 2018,
+     "title": "A critical evaluation of the usefulness of criteria-based content analysis for judging the credibility of public appeals for missing persons",
+     "url": "https://knowledge.lancashire.ac.uk/id/eprint/23955/",
+     "read": "part",
+     "quotes": [
+      {
+       "where": "Definition of criterion 15",
+       "quote": "this criterion is only present when the utterance is made without being prompted by the interviewer. Thus, saying \"I don't know\" or \"I can't remember\" as an answer to a direct question (...) does not count as admitting lack of memory"
       }
      ]
     }
