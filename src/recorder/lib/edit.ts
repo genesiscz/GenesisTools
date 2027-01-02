@@ -230,10 +230,11 @@ export function ownedEdit(editPath: string): OwnedEdit | undefined {
 }
 
 /** Ops that read the whole recording once; the analysis cache keeps what they read. */
-const READS_RECORDING: ReadonlySet<EditOp["op"]> = new Set(["hideText", "hidePrivate", "speedUpWaits"]);
+const READS_RECORDING: ReadonlySet<string> = new Set<EditOp["op"]>(["hideText", "hidePrivate", "speedUpWaits"]);
 
-export function readsRecording(op: EditOp): boolean {
-    return READS_RECORDING.has(op.op);
+/** Takes the name of an op as it came, also before anything checked it. */
+export function readsRecording(name: unknown): boolean {
+    return typeof name === "string" && READS_RECORDING.has(name);
 }
 
 /**
@@ -241,7 +242,7 @@ export function readsRecording(op: EditOp): boolean {
  * the ops take their turn: a first read takes minutes, and every change behind it would wait and then be too late.
  */
 export async function readRecordingFor(project: EditProject, ops: readonly EditOp[]): Promise<void> {
-    for (const op of ops.filter(readsRecording)) {
+    for (const op of ops.filter(({ op }) => readsRecording(op))) {
         await probeFacts({ project, op });
     }
 }

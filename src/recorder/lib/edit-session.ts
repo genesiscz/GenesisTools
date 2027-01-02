@@ -229,7 +229,7 @@ export class EditSession {
         options: ChangeWriter & { baseRevision?: number; playheadUs?: number }
     ): Promise<EditAnswer> {
         // Every other change keeps its place: it takes its turn in this same tick, as an undo right after it does.
-        return ops.some(readsRecording)
+        return ops.some(({ op }) => readsRecording(op))
             ? this.readAhead(ops).then(() => this.applyInTurn(ops, options))
             : this.applyInTurn(ops, options);
     }

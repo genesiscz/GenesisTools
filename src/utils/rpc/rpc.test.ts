@@ -230,6 +230,7 @@ describe("the supersede lane of a peer", () => {
             handle,
             supersedes: (method) => (method === "cut" ? "cut" : undefined),
             ahead: (method) => method === "stop",
+            aside: (method) => method.startsWith("read"),
             invalid: "answer",
             log: logger.scoped("rpc-test").log,
             label: "fixture",
@@ -255,6 +256,29 @@ describe("the supersede lane of a peer", () => {
             [1, "load"],
             [2, "status"],
         ]);
+    });
+
+    test("the calls after a long read go on, and the next long read waits for it and starts in its turn", async () => {
+        const slow = Promise.withResolvers<void>();
+        const first = Promise.withResolvers<void>();
+        const started: string[] = [];
+        const { peer, replies, frame } = lanePeer(async ({ method }) => {
+            started.push(method);
+            await (method === "edit one" ? first.promise : method === "read one" ? slow.promise : undefined);
+            return method;
+        });
+        peer.receive(
+            Buffer.from(frame(1, "edit one") + frame(2, "read one") + frame(3, "read two") + frame(4, "edit two"))
+        );
+        await Bun.sleep(5);
+        expect(started).toEqual(["edit one"]);
+        first.resolve();
+        await Bun.sleep(5);
+        expect([...replies.values()]).toEqual(["edit one", "edit two"]);
+        expect(started).not.toContain("read two");
+        slow.resolve();
+        await Bun.sleep(5);
+        expect([...replies.values()]).toEqual(["edit one", "edit two", "read one", "read two"]);
     });
 
     test("a call beside the queue that is refused at once is only answered", async () => {

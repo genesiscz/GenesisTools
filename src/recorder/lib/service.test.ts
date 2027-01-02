@@ -57,7 +57,7 @@ import { chaptersOfPart } from "./moments";
 import { applyEdit, callerParams, redoLastEdit, sendOnce, serviceRoutedMovie, undoLastEdit } from "./movie-client";
 import { editorGolden, helloMethods, protocolJsonSchemas, screenHitOpsFixture } from "./protocol-fixtures";
 import { readProgress, withRequest } from "./request-context";
-import { type RecorderService, type RecorderServiceOptions, startRecorderService } from "./service";
+import { type RecorderService, type RecorderServiceOptions, readsForLong, startRecorderService } from "./service";
 import * as serviceClient from "./service-client";
 import { hostCloseEditor, hostStill, ServiceConnectionLost, ServiceHost, withServiceClient } from "./service-client";
 import { launchRecorderService } from "./service-launch";
@@ -196,6 +196,14 @@ describe("an edit session", () => {
         // The fixture has no movie to read, so the edit itself is refused, in its own turn and in its own words.
         expect(await hidden).toContain("hideText refused, nothing was saved");
         expect(changes).toHaveLength(1);
+    });
+
+    test("only a call that reads the whole recording lets the later calls of its window pass", () => {
+        expect(readsForLong("edit.apply", { ops: [{ op: "text" }, { op: "hideText", text: "inbox" }] })).toBe(true);
+        expect(readsForLong("movie.findOnScreen", { text: "inbox" })).toBe(true);
+        expect(readsForLong("edit.apply", { ops: [{ op: "text" }, null] })).toBe(false);
+        expect(readsForLong("edit.apply", undefined)).toBe(false);
+        expect(readsForLong("edit.undo", {})).toBe(false);
     });
 
     test("an edit that is cancelled while it reads the recording never takes its turn", async () => {

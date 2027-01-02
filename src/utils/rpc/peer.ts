@@ -285,6 +285,11 @@ export interface RpcPeerOptions {
      * stops). Undefined: every call keeps its place.
      */
     ahead?: (method: string) => boolean;
+    /**
+     * A call that reads for minutes: it starts in its turn, and the calls after it go on while it works. Such calls
+     * wait for each other, so the second one finds what the first one read. Undefined: no call is one.
+     */
+    aside?: (method: string, params: unknown) => boolean;
 }
 
 /**
@@ -333,6 +338,8 @@ export class RpcPeer {
     private closedReason?: string;
     /** The other side's requests, answered one after another in the order they came (an in-order dialect). */
     queue: Promise<void> = Promise.resolve();
+    /** The long calls that run beside `queue` (`RpcPeerOptions.aside`), one after another. */
+    private long: Promise<void> = Promise.resolve();
 
     constructor(private readonly options: RpcPeerOptions) {
         this.dialect = { ...DEFAULT_RPC_DIALECT, ...options.dialect };
@@ -616,17 +623,26 @@ export class RpcPeer {
             }
         };
 
+        const notSent = (error: unknown) => {
+            this.options.log.warn({ ...this.options.logFields, error }, `${this.options.label} answer not sent`);
+        };
+
+        if (this.dialect.inOrder && this.options.aside?.(incoming.method, incoming.params)) {
+            const turn = this.queue;
+            this.long = this.long
+                .then(() => turn)
+                .then(run, notSent)
+                .catch(notSent);
+            return;
+        }
+
         if (this.dialect.inOrder && !this.options.ahead?.(incoming.method)) {
             this.queue = this.queue.then(run);
             return;
         }
 
         // A handler that refuses inside the read of the socket counts as an error nobody handles in Bun's test runner.
-        Promise.resolve()
-            .then(run)
-            .catch((error) => {
-                this.options.log.warn({ ...this.options.logFields, error }, `${this.options.label} answer not sent`);
-            });
+        Promise.resolve().then(run).catch(notSent);
     }
 
     private async answer(incoming: RpcIncoming, running: Running): Promise<void> {
