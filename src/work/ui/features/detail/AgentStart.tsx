@@ -124,7 +124,7 @@ export function AgentStart({ item }: { item: Item }) {
             <Textarea
                 // The person pressed the button to type here.
                 autoFocus
-                label="Add a word (optional)"
+                label="A note for the agent (optional)"
                 description={
                     folder === null
                         ? "No checkout of this project is known on this Mac. Start it from the terminal with --folder."

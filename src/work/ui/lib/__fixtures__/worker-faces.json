@@ -1043,8 +1043,8 @@
             ],
             "face": {
                 "kind": "name",
-                "text": "Integration meetings",
-                "label": "Integration meetings",
+                "text": "Meetings",
+                "label": "Meetings",
                 "harness": null,
                 "harnessLabel": null,
                 "shortId": null,
@@ -1055,7 +1055,7 @@
                 "live": null,
                 "lastAt": null
             },
-            "tooltip": "Integration meetings"
+            "tooltip": "Meetings"
         }
     ]
 }

@@ -10,6 +10,7 @@ import {
     readerGroups,
     readerKey,
     readerWords,
+    routineLine,
     routineWords,
     switchChange,
     switchesOf,
@@ -29,6 +30,26 @@ describe("the names an integration may read", () => {
         const row = { scopes: {}, problem: null, lastRead: null };
         expect(integrationWords({ ...row, enabled: true })).toBe("It is on and reads nothing: no name has a project.");
         expect(integrationWords({ ...row, enabled: false })).toStartWith("Not set up.");
+    });
+
+    test("one or two names stand in the line, and the last read says only what is new", () => {
+        const row = { problem: null, enabled: true, scopes };
+
+        expect(integrationWords({ ...row, lastRead: null })).toBe("It reads acme/api and acme/web. No read yet.");
+        expect(integrationWords({ ...row, lastRead: { ...lastRead([]), made: 1, known: 4 } })).toEndWith(
+            "The last read filed 1 new item."
+        );
+        expect(integrationWords({ ...row, lastRead: { ...lastRead([]), known: 4, behind: true } })).toEndWith(
+            "The last read found nothing new. It is still at the older ones."
+        );
+        expect(
+            integrationWords({
+                ...row,
+                scopes: { ...scopes, "acme/docs": scopes["acme/web"] },
+                enabled: false,
+                lastRead: null,
+            })
+        ).toBe("It reads 3 names when it is on.");
     });
 
     test("the chosen ones come first, and a name that a look and the last read both met stands once", () => {
@@ -137,6 +158,25 @@ test("a routine says what it tells, and why the last time was silent", () => {
     expect(words).toContain("what was done today, then what meetings found and is still open");
     expect(words).toContain("there was nothing to tell");
     expect(routineWords({ reads: ["today"], problem: "phone: off", outcome: "told" })).toContain("phone: off");
+});
+
+test("the closed line of a routine says when and where, and what went wrong", () => {
+    const row = {
+        at: "08:00",
+        days: [5, 1, 2, 3, 4],
+        minutesBefore: null,
+        deliver: ["inbox", "say"],
+        problem: null,
+    } as const;
+
+    expect(routineLine({ ...row, days: [...row.days], deliver: [...row.deliver] })).toBe(
+        "Monday to Friday at 08:00 · Widget inbox, Voice"
+    );
+    expect(routineLine({ ...row, days: null, deliver: ["note"] })).toBe("Every day at 08:00 · Vault note");
+    expect(routineLine({ ...row, days: [6, 3], deliver: ["note"] })).toBe("Wed, Sat at 08:00 · Vault note");
+    expect(routineLine({ at: null, days: null, minutesBefore: 10, deliver: ["system"], problem: "phone: off" })).toBe(
+        "10 minutes before a meeting · Banner. phone: off"
+    );
 });
 
 test("each untouched read has its own days, and two that get the same number become one", () => {

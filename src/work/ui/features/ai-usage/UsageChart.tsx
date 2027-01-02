@@ -1,6 +1,7 @@
 /** The stacked bars of the range, one bar for each hour, day or week, or the same numbers as a table. */
 import type { AiUsageResult } from "@genesiscz/utils/work/ai-usage/shapes";
-import { SegmentedControl } from "@ui/components/segmented-control";
+import { isOneOf } from "@genesiscz/utils/work/model/vocab";
+import SegmentedControl from "@ui/arc/segmented-control/segmented-control";
 import {
     Bar,
     BarChart,
@@ -123,17 +124,15 @@ export function UsageChart({
                     {MEASURE_WORDS[measure]} by {SPLIT_WORDS[split].toLowerCase()}
                 </h2>
                 <SegmentedControl
-                    aria-label="What the chart measures"
-                    className="w-auto"
+                    label="What the chart measures"
                     value={measure}
-                    onValueChange={onMeasure}
+                    onValueChange={(next) => isOneOf(AI_MEASURES, next) && onMeasure(next)}
                     options={AI_MEASURES.map((value) => ({ value, label: MEASURE_WORDS[value] }))}
                 />
                 <SegmentedControl
-                    aria-label="How the chart is split"
-                    className="w-auto"
+                    label="How the chart is split"
                     value={split}
-                    onValueChange={onSplit}
+                    onValueChange={(next) => isOneOf(AI_SPLITS, next) && onSplit(next)}
                     options={AI_SPLITS.map((value) => ({ value, label: SPLIT_WORDS[value] }))}
                 />
                 <button type="button" className="work-link" aria-pressed={table} onClick={() => onTable(!table)}>

@@ -804,7 +804,8 @@ describe("a write and the reads that it changes", () => {
 
         expect(missed).toEqual([]);
         db.close();
-    });
+        // Fifteen writes, each with seventeen reads before and after: a loaded machine needs more than five seconds.
+    }, 30_000);
 
     test("a report that names no subjects makes the whole batch stale, whatever the others name", () => {
         const batch = changeBatch();

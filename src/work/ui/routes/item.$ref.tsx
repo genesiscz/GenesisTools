@@ -109,66 +109,69 @@ function ItemPage() {
         },
     }));
     const title = read?.item.title ?? ref;
+    // It stands in the item's own bar: two bars said the project and the name twice. The path ends with the title.
+    const lead =
+        project === undefined ? undefined : (
+            <nav className="flex min-w-0 flex-1 items-center gap-3" aria-label="Where this item belongs">
+                {canGoBack ? (
+                    <button
+                        type="button"
+                        className="work-link inline-flex flex-none items-center gap-1"
+                        title={`Back to the list (${keyHint("close")})`}
+                        onClick={back}
+                    >
+                        <ArrowLeft className="size-3.5" aria-hidden="true" />
+                        <span className="max-sm:hidden">Back to </span>
+                        {project}
+                        <kbd className="rounded border border-[var(--work-hairline)] px-1 font-mono text-[0.625rem] text-muted-foreground max-sm:hidden">
+                            {keyHint("close")}
+                        </kbd>
+                    </button>
+                ) : (
+                    <Link
+                        to="/p/$project"
+                        params={{ project }}
+                        className="work-link inline-flex flex-none items-center gap-1"
+                    >
+                        <ArrowLeft className="size-3.5" aria-hidden="true" />
+                        {project}
+                    </Link>
+                )}
+                <div className="min-w-0 flex-1 overflow-hidden text-xs" data-field="ancestors">
+                    <Breadcrumb items={[...above, { label: cut(title) }]} ariaLabel="Path above this item" />
+                </div>
+                {at >= 0 && (
+                    <div className="flex flex-none items-center gap-1" data-list-place="">
+                        <span className="text-xs tabular-nums text-muted-foreground">
+                            {at + 1} / {order.refs.length}
+                        </span>
+                        <IconButton
+                            size="sm"
+                            aria-label="Previous item of the list"
+                            title={`Previous item (${keyHint("previous")})`}
+                            disabled={at === 0}
+                            icon={<ChevronUp className="size-3.5" />}
+                            onClick={() => walk(-1)}
+                        />
+                        <IconButton
+                            size="sm"
+                            aria-label="Next item of the list"
+                            title={`Next item (${keyHint("next")})`}
+                            disabled={at === order.refs.length - 1}
+                            icon={<ChevronDown className="size-3.5" />}
+                            onClick={() => walk(1)}
+                        />
+                    </div>
+                )}
+            </nav>
+        );
 
     return (
         <div className="work-scroll work-scroll-item">
             <PageReadingColumn>
                 {/* The page's one heading; the title itself is an editable field below. */}
                 <h1 className="sr-only">{title}</h1>
-                {project !== undefined && (
-                    <nav className="work-bar flex-nowrap" aria-label="Where this item belongs">
-                        {canGoBack ? (
-                            <button
-                                type="button"
-                                className="work-link inline-flex flex-none items-center gap-1"
-                                title={`Back to the list (${keyHint("close")})`}
-                                onClick={back}
-                            >
-                                <ArrowLeft className="size-3.5" aria-hidden="true" />
-                                Back to {project}
-                                <kbd className="rounded border border-[var(--work-hairline)] px-1 font-mono text-[0.625rem] text-muted-foreground">
-                                    {keyHint("close")}
-                                </kbd>
-                            </button>
-                        ) : (
-                            <Link
-                                to="/p/$project"
-                                params={{ project }}
-                                className="work-link inline-flex flex-none items-center gap-1"
-                            >
-                                <ArrowLeft className="size-3.5" aria-hidden="true" />
-                                {project}
-                            </Link>
-                        )}
-                        <div className="min-w-0 flex-1 overflow-hidden text-xs" data-field="ancestors">
-                            <Breadcrumb items={[...above, { label: cut(title) }]} ariaLabel="Path above this item" />
-                        </div>
-                        {at >= 0 && (
-                            <div className="flex flex-none items-center gap-1" data-list-place="">
-                                <span className="text-xs tabular-nums text-muted-foreground">
-                                    {at + 1} / {order.refs.length}
-                                </span>
-                                <IconButton
-                                    size="sm"
-                                    aria-label="Previous item of the list"
-                                    title={`Previous item (${keyHint("previous")})`}
-                                    disabled={at === 0}
-                                    icon={<ChevronUp className="size-3.5" />}
-                                    onClick={() => walk(-1)}
-                                />
-                                <IconButton
-                                    size="sm"
-                                    aria-label="Next item of the list"
-                                    title={`Next item (${keyHint("next")})`}
-                                    disabled={at === order.refs.length - 1}
-                                    icon={<ChevronDown className="size-3.5" />}
-                                    onClick={() => walk(1)}
-                                />
-                            </div>
-                        )}
-                    </nav>
-                )}
-                <ItemPanel itemRef={ref} host="page" onOpenItem={(next) => open(next)} />
+                <ItemPanel itemRef={ref} host="page" lead={lead} onOpenItem={(next) => open(next)} />
                 {project !== undefined && <ItemPageKeys key={itemRef} itemRef={itemRef} project={project} />}
             </PageReadingColumn>
         </div>

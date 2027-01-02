@@ -33,8 +33,8 @@ import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { WeekResult } from "@genesiscz/utils/work/week/shapes";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Button } from "@ui/arc/button/button";
 import { Checkbox } from "@ui/arc/checkbox/checkbox";
+import { Button } from "@ui/vitrinka/atoms/button";
 import { ChevronLeft, ChevronRight, MoreHorizontal } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
@@ -137,7 +137,7 @@ function WeekBoard({
                     >
                         <ChevronLeft aria-hidden="true" className="size-4" />
                     </Button>
-                    <span className="text-sm tabular-nums">week of {dayTitle(week.monday)}</span>
+                    <span className="text-sm tabular-nums">Week of {dayTitle(week.monday)}</span>
                     <Button
                         variant="ghost"
                         size="sm"
@@ -160,6 +160,7 @@ function WeekBoard({
                     Working hours
                 </Link>
                 <Button
+                    variant="primary"
                     size="sm"
                     className="ml-auto"
                     disabled={rows.length === 0}
@@ -213,9 +214,9 @@ function WeekBoard({
                 ))}
             </div>
             {out.length > 0 && (
-                <section aria-label="Left out" className="px-[var(--work-pad-x)] text-sm">
-                    <h2 className="text-xs text-muted-foreground">Left out by you</h2>
-                    <ul>
+                <section aria-label="Left out" className="px-[var(--work-pad-x)] pt-2 text-sm">
+                    <h2 className="pb-1 text-sm font-medium">Left out by you</h2>
+                    <ul className="flex flex-col gap-1">
                         {out.map((proposal) => (
                             <li key={proposal.ref} className="flex flex-wrap items-center gap-2">
                                 <ItemLink
@@ -234,9 +235,9 @@ function WeekBoard({
                 </section>
             )}
             {week.left.length > 0 && (
-                <section aria-label="Not planned" className="px-[var(--work-pad-x)] text-sm">
-                    <h2 className="text-xs text-muted-foreground">Not planned ({week.left.length})</h2>
-                    <ul>
+                <section aria-label="Not planned" className="px-[var(--work-pad-x)] pt-2 text-sm">
+                    <h2 className="pb-1 text-sm font-medium">Not planned ({week.left.length})</h2>
+                    <ul className="flex flex-col gap-1">
                         {(allLeft ? week.left : week.left.slice(0, LEFT_SHOWN)).map((row) => (
                             <li key={row.ref} className="flex flex-wrap items-center gap-2">
                                 <ItemLink
@@ -340,7 +341,7 @@ function DayColumn({
                 </h2>
                 <p className="text-xs text-muted-foreground tabular-nums">
                     {/* With a calendar that cannot be read, nobody knows how many hours are free. */}
-                    {day.past ? "over" : day.free === null ? "free hours not known" : `${day.free} h free`}
+                    {day.past ? "Past" : day.free === null ? "Free hours not known" : `${day.free} h free`}
                     {week.calendar.state === "read" && meetings !== null && ` · ${meetings}`}
                 </p>
                 {!day.past && room !== null && (
@@ -350,7 +351,11 @@ function DayColumn({
                             room < 0 ? "text-[var(--work-tone-danger)]" : "text-muted-foreground"
                         )}
                     >
-                        {room < 0 ? `${-room} h over the plan` : `${room} h left to plan`}
+                        {room < 0
+                            ? `${-room} h more than is free`
+                            : room === 0
+                              ? "Fully planned"
+                              : `${room} h still to plan`}
                     </p>
                 )}
             </header>
@@ -434,7 +439,7 @@ function ProposalCard({
             </p>
             <p className="text-xs text-muted-foreground">{reasonWords(proposal.why)}</p>
             <div className="flex items-center gap-1">
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => onTake(row)} data-week-accept="">
+                <Button size="sm" disabled={busy} onClick={() => onTake(row)} data-week-accept="">
                     Accept
                 </Button>
                 <DropdownMenu>

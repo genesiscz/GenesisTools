@@ -21,6 +21,7 @@ import { useWorkSettings } from "@app/work/ui/lib/settings";
 import { pushUndo } from "@app/work/ui/lib/undo";
 import { cn } from "@genesiscz/utils/ui/lib/utils";
 import type { ShowResult } from "@genesiscz/utils/work/read";
+import { proofWords } from "@genesiscz/utils/work/triggers/types";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, IconButton } from "@ui/vitrinka/atoms/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popover";
@@ -243,7 +244,7 @@ export function ProofBlock({ data }: { data: ShowResult }) {
                 />
             ) : (
                 <MentionMarkdown
-                    md={proof.text}
+                    md={proof.byEvent ? proofWords(proof.text) : proof.text}
                     className={MARKDOWN_CLASS}
                     links={settings.texts.linkRefs ? data.links : undefined}
                 />

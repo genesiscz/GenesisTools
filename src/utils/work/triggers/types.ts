@@ -15,6 +15,11 @@ export function isEventProof(actorKind: string, proof: string): boolean {
     return actorKind === "connector" && proof.startsWith(EVENT_PROOF);
 }
 
+/** Such a proof as a person reads it: who ended it stands beside it, so the mark for the store goes. */
+export function proofWords(proof: string): string {
+    return proof.startsWith(EVENT_PROOF) ? proof.slice(EVENT_PROOF.length) : proof;
+}
+
 /** Saved in item.fields.triggers. One-shot: it leaves the item in the change that fires it. */
 export interface TriggerDef {
     /** "r<n>": n is the item's rev when the trigger was added, so an id is never reused. */

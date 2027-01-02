@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { roleAskOf } from "../rules/roles";
-import { identityOf } from "./identity";
+import { actorName, identityOf } from "./identity";
 import type { Actor, PersonStamp } from "./item";
 
 function actor(patch: Partial<Actor>): Actor {
@@ -22,6 +22,12 @@ function actor(patch: Partial<Actor>): Actor {
 
 const dana: PersonStamp = { id: "p_dana0001", handle: "dana", name: "Dana" };
 const alice: PersonStamp = { id: "p_alice001", handle: "alice", name: "Alice" };
+
+test("an integration is named as its maker writes it, and any other harness as it is", () => {
+    expect(
+        ["intake:github", "intake:azure-devops", "intake:mail", "intake:some-tool", "tracker"].map(actorName)
+    ).toEqual(["GitHub", "Azure DevOps", "Mail", "Some tool", "tracker"]);
+});
 
 describe("identityOf", () => {
     test("an actor without person gives the values of a store without people", () => {

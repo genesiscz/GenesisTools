@@ -83,11 +83,14 @@ function PauseNotice({ pause, held }: { pause: AiPause; held: AiHeld | undefined
                 </span>
             </p>
             <p className="m-0 [overflow-wrap:anywhere]">{pause.why}</p>
-            <p className="m-0 text-xs text-muted-foreground">
-                {pause.lastRead === null
-                    ? "It never read anything."
-                    : `It last read on ${moment(pause.lastRead)} (${formatDate(pause.lastRead, "relative")}).`}
-            </p>
+            {/* Often the read that stopped it is also the last one, and the line above says that time already. */}
+            {(pause.lastRead === null || moment(pause.lastRead) !== moment(pause.since)) && (
+                <p className="m-0 text-xs text-muted-foreground">
+                    {pause.lastRead === null
+                        ? "It never read anything."
+                        : `It last read on ${moment(pause.lastRead)} (${formatDate(pause.lastRead, "relative")}).`}
+                </p>
+            )}
             {held !== undefined && <HeldLine held={held} />}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 {pause.fix.reads ? (

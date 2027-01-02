@@ -1,6 +1,7 @@
 /** The words and the choices of the integrations and the routines in the settings. */
+import { formatDate } from "@app/work/ui/lib/dates";
 import type { IntakeRunResult, IntegrationRow, Reader, ReaderOption } from "@genesiscz/utils/work/integrations/shapes";
-import type { RoutineRow } from "@genesiscz/utils/work/routines/shapes";
+import type { RoutineRow, RoutineTarget } from "@genesiscz/utils/work/routines/shapes";
 
 type IntakeReport = IntakeRunResult["reports"][number];
 
@@ -139,16 +140,23 @@ export function integrationWords(row: Pick<IntegrationRow, "problem" | "scopes" 
         return "Not set up. It reads only the names that you give a project, and it files what it finds in triage.";
     }
 
-    const reads = `It reads ${places} ${places === 1 ? "name" : "names"}`;
+    // One or two names say more than their number.
+    const reads = `It reads ${places > 2 ? `${places} names` : Object.keys(row.scopes).sort().join(" and ")}`;
 
     if (!row.enabled) {
         return `${reads} when it is on.`;
     }
 
     const last = row.lastRead;
-    return last === null
-        ? `${reads}. No read yet.`
-        : `${reads}. The last read filed ${last.made} and knew ${last.known}.${last.behind ? " It is still at the older ones." : ""}`;
+
+    if (last === null) {
+        return `${reads}. No read yet.`;
+    }
+
+    const filed =
+        last.made === 0 ? "found nothing new" : `filed ${last.made} new ${last.made === 1 ? "item" : "items"}`;
+    const when = last.at === "" ? "" : ` (${formatDate(last.at, "dayTime")})`;
+    return `${reads}. The last read${when} ${filed}.${last.behind ? " It is still at the older ones." : ""}`;
 }
 
 interface SettingSwitch {
@@ -228,6 +236,42 @@ export function untouchedReads(reads: readonly string[]): { read: string; days: 
 /** The reads after one of them got another number of days; two with the same number become one. */
 export function withUntouched(reads: readonly string[], changed: string, days: number): string[] {
     return [...new Set(reads.map((read) => (read === changed ? `untouched:${days}` : read)))];
+}
+
+export const TARGET_LABEL: Record<RoutineTarget, string> = {
+    inbox: "Widget inbox",
+    note: "Vault note",
+    system: "Banner",
+    phone: "Phone",
+    telegram: "Telegram",
+    say: "Voice",
+};
+
+/** The days in words: "Every day", "Monday to Friday", "Mon, Wed". */
+function daysWords(days: readonly number[] | null): string {
+    const sorted = [...new Set(days ?? [])].sort((a, b) => a - b);
+
+    if (days === null || sorted.length === DAYS.length) {
+        return "Every day";
+    }
+
+    return sorted.join() === "1,2,3,4,5"
+        ? "Monday to Friday"
+        : DAYS.filter(({ value }) => sorted.includes(Number(value)))
+              .map(({ label }) => label)
+              .join(", ");
+}
+
+/** The line of a routine: when it is told and where, and what went wrong the last time. */
+export function routineLine(row: Pick<RoutineRow, "at" | "days" | "minutesBefore" | "deliver" | "problem">): string {
+    const when =
+        row.at !== null
+            ? `${daysWords(row.days)} at ${row.at}`
+            : row.minutesBefore !== null
+              ? `${row.minutesBefore} minutes before a meeting`
+              : null;
+    const line = [when, row.deliver.map((target) => TARGET_LABEL[target]).join(", ")].filter(Boolean).join(" · ");
+    return row.problem === null ? line : `${line}. ${row.problem}`;
 }
 
 export function routineWords({ reads, problem, outcome }: Pick<RoutineRow, "reads" | "problem" | "outcome">): string {

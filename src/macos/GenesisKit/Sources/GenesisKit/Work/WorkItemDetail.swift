@@ -230,7 +230,9 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             let payload = try box.decodeIfPresent([String: GenesisToolsJSON].self, forKey: .payload) ?? [:]
             let said = try box.decodeIfPresent(String.self, forKey: .summary)
                 ?? payload["text"]?.workDetailString ?? payload["why"]?.workDetailString
+            // "auto: " marks for the store that an event ended the item (`proofWords` in src/utils/work/triggers/types.ts).
             let proof = payload["proof"]?.workDetailObject?["text"]?.workDetailString
+                .map { $0.hasPrefix("auto: ") ? String($0.dropFirst("auto: ".count)) : $0 }
             summary = said ?? proof ?? payload["note"]?.workDetailString
             summaryIsProof = said == nil && proof != nil
             if let measured = payload["measured"]?.workDetailString {

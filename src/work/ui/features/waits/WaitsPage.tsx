@@ -4,6 +4,7 @@
  */
 import { ReadError } from "@app/work/ui/components/Failure";
 import { LoadingRows } from "@app/work/ui/components/notes";
+import { waitLine } from "@app/work/ui/features/detail/waits-model";
 import { ReminderPanel } from "@app/work/ui/features/waits/ReminderPanel";
 import { useMarkReminded } from "@app/work/ui/features/waits/use-reminded";
 import { formatDate } from "@app/work/ui/lib/dates";
@@ -36,7 +37,7 @@ export function WaitsPage({ who, itemRef }: { who?: string; itemRef?: string }) 
                     <>
                         <span className="text-[0.75rem] text-muted-foreground">
                             {all
-                                ? "Every wait, however young"
+                                ? "Every wait, also the new ones"
                                 : `People who owe you something for ${afterDays ?? 7} days or more`}
                         </span>
                         <Button size="sm" variant="ghost" aria-pressed={all} onClick={() => setAll((on) => !on)}>
@@ -169,16 +170,12 @@ function PersonRow({
                         <Link
                             to="/item/$ref"
                             params={{ ref: item.ref }}
-                            className="work-link min-w-0 truncate"
+                            className="min-w-0 truncate rounded-sm hover:underline"
                             title={item.title}
                         >
                             {item.title}
                         </Link>
-                        <span className="shrink-0 text-[0.75rem] text-muted-foreground">
-                            {item.what}, since {formatDate(item.since, "day")}
-                            {item.days > 0 && `, ${item.days === 1 ? "1 day" : `${item.days} days`}`}
-                            {item.unaccepted && ", not accepted yet"}
-                        </span>
+                        <span className="shrink-0 text-[0.75rem] text-muted-foreground">{waitLine(item)}</span>
                     </li>
                 ))}
             </ul>
