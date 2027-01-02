@@ -842,8 +842,8 @@ final class RecorderTimelineTests: XCTestCase {
         XCTAssertEqual(title(left, .option), "Move Selection Earlier")
         XCTAssertEqual(title(right, [.option, .shift]), "Move Selection a Second Later")
         XCTAssertEqual(title(left, [.option, .numericPad, .function]), "Move Selection Earlier", "an arrow key carries these flags")
-        XCTAssertEqual(title(left), "Back One Frame (Shape: Nudge Left)")
-        XCTAssertEqual(title(up), "Nudge Shape Up")
+        XCTAssertEqual(title(left), "Back One Frame (Mark: Nudge Left)")
+        XCTAssertEqual(title(up), "Nudge Mark Up")
         XCTAssertEqual(title("b"), "Add Box at Playhead")
         XCTAssertEqual(title("c"), "Add Circle at Playhead")
         XCTAssertEqual(title("\u{7f}"), "Delete Selection", "the ⌫ key types DEL")
@@ -854,7 +854,7 @@ final class RecorderTimelineTests: XCTestCase {
 
         XCTAssertNil(title("s", singleKeys: false), "Single-Key Shortcuts off: S is not Split")
         XCTAssertNil(title(" ", singleKeys: false))
-        XCTAssertEqual(title(left, .shift, singleKeys: false), "Back One Second (Shape: Nudge More)", "⇧← stays")
+        XCTAssertEqual(title(left, .shift, singleKeys: false), "Back One Second (Mark: Nudge More)", "⇧← stays")
         XCTAssertEqual(title("z", .command, singleKeys: false), "Undo")
     }
 
