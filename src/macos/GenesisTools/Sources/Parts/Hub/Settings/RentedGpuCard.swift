@@ -273,7 +273,7 @@ struct RentedGpuCard: View {
 
     @ViewBuilder private func setUpRows(_ card: RentedGpuState) -> some View {
         NativeSettingsRow("\(card.company) account", detail: "An account of this name is made when there is none.") {
-            TextField("Name", text: $store.account).frame(width: 160).accessibilityLabel("\(card.company) account")
+            TextField("Name", text: $store.account).textFieldStyle(.roundedBorder).frame(width: 160).accessibilityLabel("\(card.company) account")
                 .accessibilityIdentifier("rentedGpu.account")
         }
         Button(store.limitCents > 0 ? "Set up with a limit of $\(RentedGpuStore.dollars(Double(store.limitCents) / 100))" : "Set up the rented GPU") {
