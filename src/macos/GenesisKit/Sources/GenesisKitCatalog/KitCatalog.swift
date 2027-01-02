@@ -110,6 +110,7 @@ public enum KitCatalog {
     public static var entries: [CatalogEntry] {
         [hues, people, tabs, buttons, toggleChips, iconButtons, ghostButton, primaryButton, hoverStyles, badges,
          autocomplete, autocompleteFolder, numberField, failureInline] + statusEntries + inputEntries + settingsEntries + dataEntries
+            + assistantEntries
     }
 }
 
