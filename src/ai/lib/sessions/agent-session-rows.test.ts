@@ -129,6 +129,15 @@ test("T3 Code's state is read again only after T3 wrote to it", () => {
     expect([...t3SessionThreads(home).keys()]).toEqual(["codex-one", "codex-two"]);
 });
 
+test("a T3 Code state that cannot be stamped answers no thread instead of throwing", () => {
+    const home = t3StateHome([{ thread: "thread:one", native: "codex-one" }]);
+    const wal = join(home, "userdata", "statev2.sqlite-wal");
+    // A link to itself: the database file is there, and reading the size of its WAL fails.
+    symlinkSync(wal, wal);
+
+    expect(t3SessionThreads(home).size).toBe(0);
+});
+
 test("a row takes its T3 thread where no pin names one; a pin with no host, another host or another thread wins", () => {
     const row = (sessionId: string, host: AgentSessionRow["host"] = null): AgentSessionRow => ({
         ...coolingRow("codex", CODEX_CACHE_TTL_MS),

@@ -61,7 +61,15 @@ export function t3SessionThreads(homeDir: string = t3Home(env.getProcessEnv())):
     }
 
     // The stamp is taken before the read, so a commit during the read leaves a newer one and the next call reads again.
-    const stamp = databaseStamp(path);
+    let stamp: string;
+
+    try {
+        stamp = databaseStamp(path);
+    } catch (error) {
+        log.debug({ error, path }, "t3code: the T3 Code state cannot be read; no row is marked as a T3 thread");
+        return threads;
+    }
+
     if (remembered?.path === path && remembered.stamp === stamp) {
         return remembered.threads;
     }
