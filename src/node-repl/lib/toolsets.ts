@@ -112,7 +112,8 @@ export const REPL_TOOLSETS = {
         },
     },
     video: {
-        summary: "Look at a local video: its facts, and contact sheets of the whole of it or of one moment.",
+        summary:
+            "Look at a local video: its facts, and contact sheets of the whole of it or of one moment. Measure what happens in it (readout_*).",
         load: async (): Promise<ReplToolset> => {
             const { VideoToolset } = await import("./toolsets/video");
             return new VideoToolset();

@@ -224,6 +224,23 @@ const PARTS = [
         afterPartsList: true,
         summary: `the Voices window: learn your own voice for ${toolCommand("say")} and the clips (staging)`,
     },
+    {
+        id: "readout",
+        faces: [
+            {
+                flag: "--readout",
+                window: true,
+                reopen: "readout",
+                quit: { name: "Readout", order: 80 },
+                menu: { title: "Readout", order: 55 },
+            },
+        ],
+        bundleSteps: [],
+        requires: ["sensors"],
+        staging: true,
+        afterPartsList: true,
+        summary: `the Readout window: what was measured in a video, ${toolCommand("video readout")} (staging)`,
+    },
 ] as const satisfies readonly AppPart[];
 
 /**

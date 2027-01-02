@@ -93,6 +93,7 @@ enum LayerSource {
         let span = HubPerf.begin("recorder.editor.layerPicture", "\(layer.kind.rawValue) \(layer.id)")
         defer { span.end() }
         if layer.source == .movie { return await frame(movie, us) }
+        guard layer.kind != .drawing else { return nil }
         let url = URL(fileURLWithPath: layer.file, relativeTo: movie.url.deletingLastPathComponent())
         guard layer.kind == .image else { return await frame(AVURLAsset(url: url), max(0, us - layer.startUs) + Int64(layer.videoStartMs) * 1000) }
         return await Task.detached(priority: .userInitiated) {

@@ -66,7 +66,7 @@ final class AppMenuBarTests: XCTestCase {
         var routed: [[String]] = []
         let menu = AppMenuBar.makeMenu(installed: Self.everyPart, recorderMenu: makeRecorderAppSubmenu, launch: { routed.append($0) })
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
-                       ["Open Hub", "Settings…", "Permissions…", "Meetings", "Clips", "Voices", "Work", "Ask", "AI runs",
+                       ["Open Hub", "Settings…", "Permissions…", "Meetings", "Clips", "Readout", "Voices", "Work", "Ask", "AI runs",
                         "Recorder", "Clicky", "Markdown", "Features"])
         let submenu = try XCTUnwrap(menu.item(withTitle: "Recorder")?.submenu)
         XCTAssertEqual(submenu.items.map(\.title), recorder.makeMenu().items.map(\.title))
@@ -78,8 +78,8 @@ final class AppMenuBarTests: XCTestCase {
         XCTAssertEqual(routed, [["--hub", "--mode", "work"]])
     }
 
-    private static let everyPart: Set<String> =
-        ["hub", "features", "widget", "recorder", "meetings", "markdown", "clicky", "clips", "voices"]
+    /// Read from the rows, so that a new part with a row is in it by itself.
+    private static let everyPart = Set(AppMenuRow.declared.compactMap(\.part))
 
     /// The table is generated from parts.ts: every row of a linked part is in the menu and starts what it names.
     @MainActor

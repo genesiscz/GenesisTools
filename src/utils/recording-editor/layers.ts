@@ -6,7 +6,11 @@ import { recordingItemId } from "./item-ids";
 import { keyLookFields, keysWithout, laterKeys, turnSchema } from "./keys";
 import type { EditOp, EditProject, OpFacts } from "./project";
 
-export const MEDIA_LAYER_KINDS = ["image", "video"] as const;
+/** What an operation can place. */
+export const LAYER_FILE_KINDS = ["image", "video"] as const;
+export type LayerFileKind = (typeof LAYER_FILE_KINDS)[number];
+/** A drawing is written by the tool that measured it and never by an operation: its numbers belong to its readings. */
+export const MEDIA_LAYER_KINDS = [...LAYER_FILE_KINDS, "drawing"] as const;
 export const CAMERA_LAYER_ID = "camera";
 
 /** A part of a picture, 0..1 from its top left. */
@@ -72,6 +76,17 @@ export const mediaLayerSchema = z.object({
     behind: z.enum(LAYER_DEPTHS).optional(),
     /** Only with source "movie" and behind "person". Under "depth" the place of the layer is the point the move goes to. */
     look: z.enum(LAYER_LOOKS).optional(),
+    /**
+     * Only with kind "drawing" (drawing.ts). "picture": its outlines are places of the movie's picture and go with every
+     * zoom, frame and crop of it. Absent: of the canvas.
+     */
+    on: z.enum(["picture"]).optional(),
+    /**
+     * Ids of clips: the layer shows only while one of them plays. A replay plays the same seconds of the source again, so
+     * without them the card of a close-up would stand in the normal pass too. A clip that is split keeps its layers
+     * (withPieces).
+     */
+    clips: z.array(z.string().min(1)).min(1).optional(),
     /** Rounds the corners of a layer that keeps its own shape: a share of its shorter side. `shape` makes it a square. */
     corner: z.number().min(0).max(0.5).optional(),
     /** 0..1: how blurred and a little darker it is drawn, for a copy of the picture that only fills the canvas. */
@@ -121,6 +136,21 @@ export function layerOrderOf(project: EditProject): LayerRef[] {
     }
 
     return [...result, ...remaining.values()];
+}
+
+/** Where a clip became two, the layers that show only in it show in the new piece too. `from`: new id to old id. */
+export function withPieces(project: EditProject, from: ReadonlyMap<string, string>): EditProject {
+    const { layers } = project;
+
+    if (!layers?.media.some(({ clips }) => clips) || from.size === 0) {
+        return project;
+    }
+
+    const media = layers.media.map((layer) => {
+        const more = [...from].flatMap(([piece, clip]) => (layer.clips?.includes(clip) ? [piece] : []));
+        return layer.clips && more.length > 0 ? { ...layer, clips: [...layer.clips, ...more] } : layer;
+    });
+    return { ...project, layers: { ...layers, media } };
 }
 
 /** Index zero is the bottom. A step past either edge leaves the edit unchanged. */

@@ -33,7 +33,8 @@ extension Looks {
         let around = frameAroundLayout(project.frame, hasMovieParts: hasMovieParts)
         var under = project
         under.frame = around.map(plain) ?? project.frame
-        let parts = project.layerOrder().compactMap { layer -> SourceToCanvas? in
+        let shown = EditProject.layers(project.layerOrder(), inClip: TimelineMap.clip(atOutput: outUs, in: project)?.clip.id)
+        let parts = shown.compactMap { layer -> SourceToCanvas? in
             guard case let .media(asked) = layer, asked.source == .movie, asked.behind == nil else { return nil }
             let layer = MotionKeys.placed(asked, atSourceUs: us)
             guard !layer.hidden, layer.opacity > 0, us >= layer.startUs, us < layer.endUs else { return nil }

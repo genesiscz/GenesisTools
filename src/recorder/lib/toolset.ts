@@ -26,7 +26,7 @@ import { MOVIE_EVENT_KINDS, type MovieEventKind, type Tap, tapSchema } from "@ge
 import { findIdle } from "@genesiscz/utils/recording-editor/idle";
 import { arrowTail } from "@genesiscz/utils/recording-editor/item-ops";
 import { DEFAULT_LANES, EFFECT_KINDS, type EffectLane } from "@genesiscz/utils/recording-editor/lanes";
-import { layerOrderOf, type MediaLayer } from "@genesiscz/utils/recording-editor/layers";
+import { type LayerFileKind, layerOrderOf } from "@genesiscz/utils/recording-editor/layers";
 import {
     recordingLaneInputs,
     recordingLanesToMonoMp3,
@@ -274,7 +274,7 @@ function editById(tag: "audioLane" | "layer", doc: string) {
 /** `addLayer` takes a file; a part of the movie itself (source "movie") goes through `apply`. */
 const layerAddFields = opParams("layerAdd").omit({ source: true });
 type LayerAddOptions = Omit<Extract<EditOp, { op: "layerAdd" }>, "op" | "file" | "kind" | "source"> & {
-    kind?: MediaLayer["kind"];
+    kind?: LayerFileKind;
 };
 
 const displayOpsResult =
@@ -1699,7 +1699,7 @@ function soundLaneName(lane: AudioLane): string {
     }
 }
 
-function layerKindOf(file: string): MediaLayer["kind"] {
+function layerKindOf(file: string): LayerFileKind {
     const kind = Bun.file(file).type.split("/")[0];
     if (kind === "image" || kind === "video") {
         return kind;

@@ -44,6 +44,8 @@ let allParts: [AppPart] = [
     AppPart(id: "clips", target: "GenesisToolsClips", path: "Sources/Parts/Clips", requires: ["sensors"], kits: ["GenesisKitEditing"]),
     // The Voices window (`--voices`): voices that are learned from a recording, for `tools say` and for Clips.
     AppPart(id: "voices", target: "GenesisToolsVoices", path: "Sources/Parts/Voices"),
+    // The Readout window (`--readout`): what was measured in a video, with each value's rule and error.
+    AppPart(id: "readout", target: "GenesisToolsReadout", path: "Sources/Parts/Readout", requires: ["sensors"], kits: ["GenesisKitEditing"]),
 ]
 
 func part(_ id: String) -> AppPart? {

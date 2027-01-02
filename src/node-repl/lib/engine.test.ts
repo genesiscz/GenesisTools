@@ -544,6 +544,9 @@ describe("toolsets", () => {
 
         expect(reaching).toEqual({
             "recorder.start": "reversible · user",
+            // A model of an account that the person allowed answers; the account question reaches the user.
+            "video.readout_conclude": "reversible · user · paid",
+            "video.readout_look": "reversible · user · paid",
             "movies.record": "reversible · user",
             "movies.demo": "reversible · user",
             "movies.Movie.transcript": "reversible · paid · user",

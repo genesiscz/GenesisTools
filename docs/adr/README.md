@@ -236,6 +236,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0184 | [The readers of a movie are a library of the kit](0184-the-readers-of-a-movie-are-a-library-of-the-kit.md) | Accepted | 2027-01-01 | A second product will measure videos and must build without the Clips window |
 | 0185 | [A reading has an error, a card and no verdict](0185-a-reading-has-an-error-a-card-and-no-verdict.md) | Accepted | 2027-01-01 | The owner asked for a tool that stands on research about faces, voices and lie clues |
 | 0186 | [The lie meter is computed, and no model sets it](0186-the-lie-meter-is-computed-and-no-model-sets-it.md) | Accepted | 2027-01-01 | The owner wants a lie meter with a confidence and its clues, and a judging model must not invent the number |
+| 0187 | [A drawing is a layer of an edit, with its data in a file](0187-a-drawing-is-a-layer-of-an-edit.md) | Accepted | 2027-01-02 | A film of Readout shows its curves and values in the recorder, where a person can still change it |
 
 ## AI: parts made to order
 

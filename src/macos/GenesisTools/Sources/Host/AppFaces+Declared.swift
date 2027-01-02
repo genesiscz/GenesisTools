@@ -17,6 +17,7 @@ extension AppFaces {
         AppFace(flag: "--clips", aliases: [], part: "clips", window: true, quit: .init(name: "Clips", order: 70)),
         AppFace(flag: "--voices", aliases: [], part: "voices", window: true, quit: .init(name: "Voices", order: 75)),
         AppFace(flag: "--speak-file", aliases: [], part: "voices", window: false, quit: nil),
+        AppFace(flag: "--readout", aliases: [], part: "readout", window: true, quit: .init(name: "Readout", order: 80)),
         AppFace(flag: "--window", aliases: [], part: nil, window: true, quit: .init(name: "Permissions", order: 100)),
         AppFace(flag: "--requests", aliases: [], part: nil, window: true, quit: .init(name: "Requests", order: 101)),
     ]
@@ -30,6 +31,7 @@ extension AppMenuRow {
         AppMenuRow(title: "Permissions…", part: nil, opens: .launch(["--window"])),
         AppMenuRow(title: "Meetings", part: "meetings", opens: .launch(["--meetings"])),
         AppMenuRow(title: "Clips", part: "clips", opens: .launch(["--clips"])),
+        AppMenuRow(title: "Readout", part: "readout", opens: .launch(["--readout"])),
         AppMenuRow(title: "Voices", part: "voices", opens: .launch(["--voices"])),
         AppMenuRow(title: "Work", part: "hub", opens: .launch(["--hub", "--mode", "work"])),
         AppMenuRow(title: "Ask", part: "hub", opens: .launch(["--hub", "--mode", "ask"])),

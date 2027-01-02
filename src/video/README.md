@@ -637,6 +637,100 @@ Measured 2026-12-27 on a Kick VOD of 3:57:12, killed after 181 of 1,424 parts: t
 per request and lets an address send about one request per second (measured 2026-12-27), so 1 hour of Kick chat takes about
 12 minutes, however quiet it was; other Kick commands on the same network slow it down. `--progress` works as for `download-vod`.
 
+## Measure what happens in a video
+
+`tools video readout` turns a video into readings: a value with its error, the rule that found it, what it was read
+from and, where there is enough to compare with, its distance from the usual of the same person. A reading never says
+what a value means. The lie meter puts a few of them together and says how little they tell.
+
+```sh
+tools video readout preflight ./talk.mp4                      # what can be measured, and what you must do first
+tools video readout run ./talk.mp4 --speakers 1               # measure; a second run starts no pass again
+tools video readout run ./talk.mp4 --words ./talk.json        # with a transcript that you already have
+tools video readout show <id> --json                          # the same readings again
+tools video readout open ./talk.mp4                           # the same in a window
+```
+
+Without `--speakers`, nothing is said about a speaker: the number is never guessed. A transcription is never started;
+`preflight` prints the command that you can run yourself. A video over 20 minutes needs `--from` and `--to`.
+
+GenesisTools.app reads the voice, the faces and the followed points (`--sense`, in its part `sensors`). With an app that
+has no such part, `preflight` says so and the other detectors still work. To measure a jump or a fall, name the thing
+(`readout follow`) and a length that you know beside it (`readout length`). Laughter comes from Apple's sound
+classifier, which the scan of Clips uses too; a laugh is never counted as the pitch of a voice.
+
+The pitch and the tilt of the head always name the farthest moment. `STANDS OUT` says whether it is further off than
+chance explains. Measured on two public films: the middle pitch of a speaker came out at 120 Hz where the film's maker
+had read 119, and two jumps on the Moon at 1.72 and 1.73 m/s2 (the Moon pulls with 1.62; the maker read 1.76 and 1.73).
+
+| Command | What it does |
+|---------|--------------|
+| `readout preflight <video>` | What can be measured (yes, weak or no, with the reason) and the time it takes; saves nothing |
+| `readout run <video or id>` | Runs the passes that are missing, then the detectors |
+| `readout sense <video or id> --passes words,turns` | Runs only these passes |
+| `readout show <id>`, `readout list` | The readings of one analysis; all analyses |
+| `readout forget <id>` | Remove an analysis with its answers, report and film; the video stays. `tools rm restore` brings it back for an hour |
+| `readout who <id> --speaker A --name <name>` | Who speaks: the number of people, a name, a face |
+| `readout follow`, `readout length` | Save a point to follow and a length that you know |
+| `readout baseline <id> --of speaker:A --from 10 --to 60` | Choose by hand what a subject is compared with |
+| `readout note <id> --reading <reading> --text <text>` | A possible meaning, kept apart from the measurement |
+| `readout clues [id or video] [--id pitch]` | Every clue: what research says with its sources, how it is read here, and the values of one analysis with their times |
+| `readout exchanges <video or id> --speakers 2` | Each question beside its answer, with times and marks |
+| `readout mark <video or id> --property replies --quote <words>` | A mark on words; refused when nobody said them. `--id <mark> --agreed` agrees with one |
+| `readout fair <video or id>` | Whether a speaker's moments may be compared; `--speaker A --question same-topic --answer no --because <why>` answers one question; `--agree` takes over what a model answered |
+| `readout meter <id>` | The lie meter of each moment: how far it leans, its range, what each clue adds, and which questions are open |
+| `readout truth <id> --moment <moment> --says lie --source <where from>` | A moment whose truth you know from outside the video; without arguments, how often the meter was right |
+| `readout look <video or id>` | A model picks moments to measure closely, marks words and answers fairness questions |
+| `readout judge <id> [--to file.json]` | Writes one JSON file for any judging model: moments, values, clues, pictures, and empty fields to fill in |
+| `readout report <file or id> [--as md,html]` | Checks the filled-in fields and makes the report, as Markdown and as one HTML page |
+| `readout conclude <id>` | A model of your account fills in the same fields |
+| `readout open [video or id]` | Opens the window: the video over its curves and moments, the lie meter of each moment, every clue, and the report |
+| `readout serve` | The service behind the window, which starts it by itself; it ends after 10 minutes without a window or a measurement |
+| `readout film <id>` | Writes an edit for the recorder: the video with its curves, and the chosen moments again with their values. `tools recorder edit <file>` opens it. A film that you changed is kept when a new one is made |
+
+### The lie meter
+
+50 says nothing. Over 50, such a moment is a little more frequent in lies than in truths over many people; under 50, a
+little less. It is never the chance that somebody lies, and that sentence stands beside every meter. Code computes it,
+and no model can set it. Only clues whose studies found a difference push it: the pitch, repeated words, "I do not
+remember", and two marks on words (details that somebody could check, statements that do not fit) when a person set
+them or agreed. Pauses, blinks and the pace of speech push nothing, because lies and truths do not differ in them. One
+clue that stands far off gives about 57, with a range of 50 to 72.
+
+- "I do not remember" counts only when nobody asked for it. In the first 15 words of an answer it is a reply, and the
+  studies leave replies out.
+- A moment that may not be compared says "cannot say". Open questions give a range without a point. Laughter in a tenth of
+  the speech or more ends the comparison by itself, until you say that the sound is clean.
+- It says how often chance alone makes the highest moment of a video stand that high.
+- It says "not tested" until `readout truth` holds 40 lies and 40 truths of 10 people.
+
+### How often it is right
+
+Each clue shows how far off it was on material whose answer is known: in `readout clues`, in the window and in the report.
+A clue without such a test says "Not tested on material whose answer is known". This says how well a value is read. It says
+nothing about lies.
+
+### Let a model judge, and read the report
+
+```sh
+tools video readout judge <id> --to ./judge/readout.json      # the file, with a picture of each moment beside it
+# give the file to any model; it fills in the fields under "judge"
+tools video readout report ./judge/readout.json --to ./report # readout.md, and readout.html as one file
+```
+
+Each moment, each clue and the whole have the same empty fields: a description, its proofs by id, reasons against it, a
+confidence, and what would settle it. The file says how to fill them in. `report` takes only these fields and reads
+every value from the analysis again, so a changed value in the file changes nothing and is named. A field is refused,
+with the reason, when it names no proof or nothing against itself, when a number in it stands in none of the rows that
+it names, or when a word judges a person or names a feeling.
+
+A mark and a judgement are no measurements: `show` prints them apart, each with its writer. `look` and `conclude`
+are the only commands that use an AI account. They ask you first, take Claude subscription accounts only, and send
+frames (`look`), the words and the values.
+
+Each command takes `--json`. Agents have the same calls over MCP (`video_readout_*`) and in the REPL
+(`video.readout_*`). An analysis is a folder under `~/.genesis-tools/video/measure/`.
+
 ## How it works
 
 Where data lives:

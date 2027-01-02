@@ -264,6 +264,7 @@ struct MediaLayers {
 
     private var images: [String: Still] = [:]
     private var videos: [String: (file: String, feed: MediaFeed)] = [:]
+    private var drawings: [String: DrawnLayer] = [:]
     private let folder: URL
 
     /// Committed placement or source changes replace the player item. Pure appearance changes can use its live frame.
@@ -304,6 +305,14 @@ struct MediaLayers {
                 } else {
                     warnings.skipped(url)
                 }
+            case .drawing where drawings[layer.file] == nil:
+                do {
+                    drawings[layer.file] = try DrawnLayer(url)
+                } catch {
+                    warnings.decodeFailed(url, error: error)
+                }
+            case .drawing:
+                break
             }
         }
     }
@@ -367,8 +376,9 @@ struct MediaLayers {
         return (fades ? shape.applyingGaussianBlur(sigma: radius / 4) : shape).cropped(to: rect)
     }
 
-    /// `movie` is the source picture of the frame, which a layer with source `.movie` shows a part of.
-    func draw(_ asked: EditProject.MediaLayer, at us: Int64, on base: CIImage, canvas: CGSize, movie: CIImage? = nil) -> CIImage {
+    /// `movie` is the source picture of the frame, which a layer with source `.movie` shows a part of. `moment` is for a drawing.
+    func draw(_ asked: EditProject.MediaLayer, at us: Int64, on base: CIImage, canvas: CGSize, movie: CIImage? = nil,
+              moment: DrawnLayer.Moment = .init()) -> CIImage {
         let layer = MotionKeys.placed(asked, atSourceUs: us)
         guard !layer.hidden, layer.opacity > 0, us >= layer.startUs, us < layer.endUs else { return base }
         let frame: CIImage?
@@ -385,6 +395,8 @@ struct MediaLayers {
             let at = layer.loop ? (elapsed % feed.durationUs + start) % feed.durationUs
                 : min(start + min(elapsed, feed.durationUs - start), feed.durationUs - 1)
             frame = feed.frame(at: at)
+        case .drawing:
+            frame = drawings[layer.file]?.picture(at: us, canvas: canvas, moment: .init(clip: moment.clip, onCanvas: layer.on == nil ? nil : moment.onCanvas))
         }
         guard var image = frame, image.extent.width > 0, image.extent.height > 0 else { return base }
         // A crop that moves takes its exact place: whole pixels of the source would make a slow move tremble.

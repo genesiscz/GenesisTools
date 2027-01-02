@@ -234,6 +234,61 @@ final class RecorderLayersRenderTests: XCTestCase {
         XCTAssertEqual(hidden, without)
     }
 
+    private func drawing(_ marks: String, in dir: URL) throws -> EditProject.MediaLayer {
+        try Data(#"{"version":1,"marks":[\#(marks)]}"#.utf8).write(to: dir.appendingPathComponent("one.drawing.json"))
+        var layer = EditProject.MediaLayer(id: "drawn", kind: .drawing, file: "one.drawing.json", startUs: 0, endUs: durationUs)
+        layer.width = 1
+        return layer
+    }
+
+    private func level(_ data: Data, _ x: Double, _ y: Double) -> UInt8 { data[(Int(y * Double(side)) * side + Int(x * Double(side))) * 4] }
+
+    func testADrawingShowsOnlyInTheClipsThatItBelongsTo() async throws {
+        let dir = try folder()
+        var edit = try await source(in: dir)
+        edit.clips = [.init(id: "plays", fromUs: 0, toUs: 500_000), .init(id: "again", fromUs: 0, toUs: 500_000)]
+        let plain = try await render(edit)
+        var layer = try drawing(##"{"kind":"panel","box":[0.25,0.25,0.5,0.5],"corner":0,"color":"#ffffff"}"##, in: dir)
+        layer.clips = ["again"]
+        edit.layers = .init(media: [layer])
+        let drawn = try await render(edit)
+        let (before, first) = (try await pixels(plain, atUs: 200_000), try await pixels(drawn, atUs: 200_000))
+        XCTAssertEqual(first, before, "the same second of the movie, in the clip that only plays")
+        let second = try await pixels(drawn, atUs: 700_000)
+        XCTAssertGreaterThan(level(second, 0.5, 0.5), 230)
+        XCTAssertLessThan(level(second, 0.1, 0.5), 60, "nothing beside the box")
+        XCTAssertTrue(drawn.warnings.isEmpty)
+    }
+
+    func testAnOutlineOnThePictureGoesWithTheZoom() async throws {
+        let dir = try folder()
+        var edit = try await source(in: dir)
+        edit.zooms = [.init(id: "z", startUs: 0, endUs: durationUs, scale: 2, focusX: 0.25, focusY: 0.25, easeInMs: 0, easeOutMs: 0)]
+        let line = ##"{"kind":"outline","as":"line","atUs":[0,500000],"points":[[[0.2,0.25],[0.3,0.25]],[[0.2,0.25],[0.3,0.25]]],"color":"#ffffff","line":0.06}"##
+        var layer = try drawing(line, in: dir)
+        edit.layers = .init(media: [layer])
+        let onCanvas = try await pixels(render(edit), atUs: 500_000)
+        XCTAssertGreaterThan(level(onCanvas, 0.25, 0.25), 200)
+        XCTAssertLessThan(level(onCanvas, 0.5, 0.5), 60)
+        layer.on = .picture
+        edit.layers = .init(media: [layer])
+        let onPicture = try await pixels(render(edit), atUs: 500_000)
+        XCTAssertGreaterThan(level(onPicture, 0.5, 0.5), 200)
+        XCTAssertLessThan(level(onPicture, 0.25, 0.25), 60)
+    }
+
+    func testADrawingOfAnotherVersionSaysSoAndTheMoviePlays() async throws {
+        let dir = try folder()
+        var edit = try await source(in: dir)
+        let plain = try await pixels(render(edit), atUs: 500_000)
+        edit.layers = .init(media: [try drawing("", in: dir)])
+        try Data(#"{"version":2,"marks":[]}"#.utf8).write(to: dir.appendingPathComponent("one.drawing.json"))
+        let drawn = try await render(edit)
+        XCTAssertEqual(drawn.warnings.map(\.message), ["Could not decode one.drawing.json. The drawing is of version 2, and this app draws version 1."])
+        let shown = try await pixels(drawn, atUs: 500_000)
+        XCTAssertEqual(shown, plain)
+    }
+
     /// The brightest pixel of a frame: a white text over a grey movie, or nothing brighter than the movie.
     private func brightest(_ edit: EditProject, atUs us: Int64) async throws -> UInt8 {
         let data = try await pixels(render(edit), atUs: us)

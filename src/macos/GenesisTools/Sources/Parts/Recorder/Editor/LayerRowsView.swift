@@ -17,15 +17,22 @@ struct EditorLayerRow: Identifiable {
     }
     var icon: String {
         guard let media else { return "video" }
-        return media.kind == .image ? "photo" : "film"
+        return switch media.kind {
+        case .image: "photo"
+        case .video: "film"
+        case .drawing: "chart.xyaxis.line"
+        }
     }
 
     static func rows(in project: EditProject, clips: [TimelineMap.Placed]) -> [Self] {
         return project.layerOrder().enumerated().reversed().map { index, layer in
             let ranges: [Range<Int64>]
             let hidden: Bool
+            var placed = clips
             switch layer {
             case let .media(media):
+                // A block stands only where the layer is seen: some belong to single clips.
+                if let only = media.clips { placed = clips.filter { only.contains($0.clip.id) } }
                 ranges = [media.startUs..<media.endUs]
                 hidden = media.hidden
             case .camera:
@@ -42,7 +49,7 @@ struct EditorLayerRow: Identifiable {
                 hidden = project.camera?.show == false
             }
             let spans = ranges.flatMap { range in
-                TimelineMap.outputSpans(fromUs: range.lowerBound, toUs: range.upperBound, placed: clips)
+                TimelineMap.outputSpans(fromUs: range.lowerBound, toUs: range.upperBound, placed: placed)
                     .map { $0.fromUs..<$0.toUs }
             }
             return Self(layer: layer, stackIndex: index, spans: spans, hidden: hidden)
@@ -253,7 +260,7 @@ struct LayerRowsView: View {
         Button(row.hidden ? "Show" : row.media == nil ? "Hide Camera" : "Hide") { model.toggleVisibility(row) }
         if let media = row.media {
             Button("Rename…") { HubMainBusy.measure("recorder.layers.renameSheet"); name = row.name; renaming = row }
-            Button("Replace File…") { model.chooseLayerFile(replacing: media) }
+            if media.kind != .drawing { Button("Replace File…") { model.chooseLayerFile(replacing: media) } }
             Divider()
             Button("Delete", role: .destructive) { model.edit([.layerRemove(.init(id: row.id))]) }
         }

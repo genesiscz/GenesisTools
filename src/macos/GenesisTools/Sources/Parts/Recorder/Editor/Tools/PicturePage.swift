@@ -129,7 +129,7 @@ private struct LayerFile: View {
                 if layer.crop != nil {
                     Button("All of it") { model.edit([.layer(.init(id: layer.id, crop: .some(nil)))]) }.buttonStyle(.genHoverPlain()).instantTooltip("Shows the whole picture again").accessibilityIdentifier("recorder.layers.uncrop")
                 }
-                if layer.source != .movie {
+                if layer.source != .movie, layer.kind != .drawing {
                     Button("Other") { model.chooseLayerFile(replacing: layer) }.buttonStyle(EditorKeyStyle(height: 27)).instantTooltip("Another file in the same place").accessibilityIdentifier("recorder.layers.replace")
                 }
             }

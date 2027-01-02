@@ -29,6 +29,7 @@ export const APP_PART_IDS = [
     "sensors",
     "clips",
     "voices",
+    "readout",
 ] as const;
 export type AppPartId = (typeof APP_PART_IDS)[number];
 
@@ -47,6 +48,7 @@ export const APP_FACES = {
     "--clips": { part: "clips", window: true },
     "--voices": { part: "voices", window: true },
     "--speak-file": { part: "voices", window: false },
+    "--readout": { part: "readout", window: true },
     "--window": { part: null, window: true },
     "--requests": { part: null, window: true },
 } as const satisfies Record<string, { part: AppPartId | null; window: boolean }>;
