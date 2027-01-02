@@ -1241,6 +1241,7 @@ describe("power rules", () => {
             presence: boolean;
             waiting?: string[];
             disabled?: string[];
+            over?: Record<string, Partial<DaemonTask>>;
         }) {
             const { tickAnswers } = await import("./scheduler");
             const quiet = { holdWhen: [{ on: "battery" }, { inUse: 10 }] };
@@ -1250,6 +1251,7 @@ describe("power rules", () => {
                     ...task,
                     name,
                     enabled: !input.disabled?.includes(name),
+                    ...input.over?.[name],
                 })),
                 taskStates: new Map(Object.entries(input.states)),
                 waiting: input.waiting ?? [],
@@ -1292,6 +1294,23 @@ describe("power rules", () => {
             expect(runs["daemon.off"]).toBeUndefined();
             expect(tasks?.has("daemon.off")).toBe(false);
             expect(tasks?.has("daemon.tonight")).toBe(true);
+        });
+
+        test("a missed run that this tick skips or defers waits for nobody", async () => {
+            const missed = () => later({ nextRunAt: new Date(now.getTime() - 3_600_000) });
+            const daily = { every: "every day at 04:00" };
+            const { runs } = await heard({
+                states: { skipped: missed(), deferred: missed(), late: missed() },
+                over: {
+                    skipped: { ...daily, missedRun: { mode: "skip" } },
+                    deferred: { ...daily, missedRun: { mode: "retry-at", times: ["23:59"] } },
+                    late: daily,
+                },
+                source: "ac",
+                presence: true,
+            });
+
+            expect(Object.entries(runs).flatMap(([gate, { run }]) => (run ? [] : [gate]))).toEqual(["daemon.late"]);
         });
 
         test("the battery holds all of it in one line, and frees it although nobody read who is at the Mac", async () => {
@@ -1391,6 +1410,21 @@ describe("power rules", () => {
             await run(false);
             expect(readPowerMemory().gates["daemon.log-loop"]?.held).toBeNull();
             expect(readPowerMemory().gates["daemon.log-loop-other"]?.held?.because).toBe("the Mac is on battery");
+
+            // Nothing is due, so the tick reads no power; the switched-off task still stops waiting.
+            const idle = runSchedulerLoop(logsBaseDir, {
+                verifyOwnership: () => true,
+                wakefulTickMs: 10,
+                loadConfig: async () => ({ tasks: [{ ...task, name: "log-loop-other", enabled: false }] }),
+                exit: () => {},
+                notify: noopNotify,
+            });
+            for (let i = 0; i < 200 && readPowerMemory().gates["daemon.log-loop-other"]?.held; i++) {
+                await Bun.sleep(10);
+            }
+            process.emit("SIGINT");
+            await idle;
+            expect(readPowerMemory().gates["daemon.log-loop-other"]?.held).toBeNull();
         });
     });
 
