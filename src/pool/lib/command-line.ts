@@ -1,8 +1,19 @@
-import { basename, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 
 const SAFE_WORD = /^[\w./:@=+-]+$/;
 /** These run a script: the script's name says more than its path. */
 const RUNNERS: ReadonlySet<string> = new Set(["bun", "node", "php"]);
+
+/** A file of code says what runs. Any other absolute path is a place, often a new one for each run. */
+const CODE_FILE = /\.([cm]?[jt]sx?|php|swift)$/;
+
+function shownWord(word: string): string[] {
+    if (!isAbsolute(word)) {
+        return [word];
+    }
+
+    return CODE_FILE.test(word) ? [basename(word)] : [];
+}
 
 /**
  * The first words of a command for a list: `jest src/a.test.ts`. Never the whole line, and no word with a space, a
@@ -12,8 +23,8 @@ export function shownCommand(program: string, args: readonly string[]): string {
     const words = args.filter((word, at) => !word.startsWith("-") && !(args[at - 1] ?? "").startsWith("-"));
     const [first = "", ...rest] = words.filter((word) => SAFE_WORD.test(word) && !word.includes("="));
     const isScript = RUNNERS.has(program) && first.includes("/");
-    const shown = isScript ? [basename(first), ...rest] : [program, first, ...rest];
-    return shown.filter(Boolean).slice(0, 3).join(" ").slice(0, 80);
+    const head = isScript ? [basename(first)] : [program, ...shownWord(first)];
+    return [...head, ...rest.flatMap(shownWord)].filter(Boolean).slice(0, 3).join(" ").slice(0, 80);
 }
 
 /** A command line of the process list as the shims see it: `/usr/local/bin/node /x/bin/jest` is `node /x/bin/jest`. */

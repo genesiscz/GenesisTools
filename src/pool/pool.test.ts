@@ -203,6 +203,9 @@ describe("what the lists show", () => {
         expect(shownCommand("node", ["/x/.bin/jest", "--token", "abc", "src/a.test.ts"])).toBe("jest src/a.test.ts");
         expect(shownCommand("bun", ["scripts/test.ts", "KEY=abc", "it's a secret"])).toBe("test.ts");
         expect(shownCommand("swift", ["build", "--product", "App"])).toBe("swift build");
+        // A folder of this one run would make a row of its own in the table of times.
+        expect(shownCommand("ffmpeg", ["-i", "a.mov", "/tmp/shots-x1/out"])).toBe("ffmpeg");
+        expect(shownCommand("bun", ["test", "/code/shop/src/a.test.ts"])).toBe("bun test a.test.ts");
     });
 
     test("is the line of a process as a shim would see it", () => {

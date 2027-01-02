@@ -81,7 +81,7 @@ start time, so a killed job holds nothing.
 
 - `off`: nothing happens. This is the default.
 - `yield`: builds and video work run in the macOS class `utility` (`taskpolicy -c utility`), so your programs come first,
-  and the keys work.
+  and the keys work. In the mode `away` they run as always: nobody is there for whom they would step back.
 - `on`: as `yield`, and tests and builds also get a number of workers. A number that the caller wrote always wins.
 
 **The mode** says how many cores all jobs together may use, and how many of them jobs may use that you can feel. The

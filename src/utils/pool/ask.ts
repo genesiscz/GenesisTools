@@ -20,7 +20,7 @@ import {
     type Ticket,
     writeTicket,
 } from "./tickets";
-import { FEWEST, turnOf } from "./turns";
+import { classIn, FEWEST, turnOf } from "./turns";
 
 export interface TurnRequest {
     kind: string;
@@ -116,13 +116,15 @@ export async function waitForTurn(request: TurnRequest, deps: AskDeps): Promise<
                 // A step is never longer than three looks: more than that was the sleep of the Mac.
                 ticket.waitedMs += Math.min(at - ticket.seenAt, 3 * LOOK_MS);
                 ticket.seenAt = at;
+                ticket.class = classIn(row.class, room);
+                ticket.felt = ticket.class === "normal";
                 writeTicket(ticket, dir);
                 const line = readLine(at, dir);
                 settle(line, at, dir);
 
                 if (jobAbove(request.ownerPid, line.running)) {
                     dropTicket(id, dir);
-                    return { id, class: row.class, cores: null, waitedMs: 0 };
+                    return { id, class: ticket.class, cores: null, waitedMs: 0 };
                 }
 
                 const others = line.running.filter((job) => job.id !== id);
@@ -163,7 +165,7 @@ export async function waitForTurn(request: TurnRequest, deps: AskDeps): Promise<
                     );
                 }
 
-                return { id, class: row.class, cores: isGiven ? turn.cores : null, waitedMs: ticket.waitedMs };
+                return { id, class: ticket.class, cores: isGiven ? turn.cores : null, waitedMs: ticket.waitedMs };
             },
             LOCK_MS
         );

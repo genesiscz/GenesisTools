@@ -25,6 +25,8 @@ nobody saw its end.
 5. **`pool.run` is the length of each job**, with its repository, folder, first words and outcome. The app builds write it also
    while the pool is off. `tools pool times` reads it together with `check.run`, which the gates of `tools power` write for each
    test run, type check and hook of this repository. A check below a job of the pool is counted once.
+6. **Nothing steps back in a mode without a limit on what one can feel** (`away`). The first hour of the trial had a video job
+   at `utility` that its caller stopped after 4 minutes on a full Mac, and no person was there to gain from it.
 
 Main disadvantage: words in a transcript prove what the owner wrote, not that they meant this command. So the words stand in
 the status, the trial is small, and it ends by itself.

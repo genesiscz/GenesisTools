@@ -1,3 +1,5 @@
+import type { JobClass } from "./kinds";
+
 /** One request for a turn, as its ticket says it. */
 export interface Ask {
     id: string;
@@ -19,6 +21,13 @@ export interface Room {
     /** Of these, for jobs that the person can feel. The one number that protects them. */
     felt: number;
 }
+
+/**
+ * The class in this room. Stepping back is for the person in front of the Mac. In a mode without a limit on what one can
+ * feel nobody is there, and at `utility` a build would only lose against the tests of other agents: on a full Mac a
+ * video job starved there until its caller gave up after 4 minutes.
+ */
+export const classIn = (wanted: JobClass, { cores, felt }: Room): JobClass => (felt >= cores ? "normal" : wanted);
 
 /** It starts now with so many cores, or it waits for the job that has its key. Nothing ever waits for cores. */
 export type Turn = { cores: number } | { key: string; by: string };

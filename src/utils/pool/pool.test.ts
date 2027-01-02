@@ -360,6 +360,17 @@ describe("tickets and waiting", () => {
         expect(readLine(Date.now(), dir).waiting).toEqual([]);
     });
 
+    test("nothing steps back while nobody is at the Mac", async () => {
+        const dir = freshDir();
+        const away = async () => ({ mode: SHIPPED_MODES[2], because: "a test", room: AWAY });
+        const free = await waitForTurn(request(sleeper().pid), { ...deps(dir, "yield"), readRoom: away });
+        expect(free).toMatchObject({ class: "normal" });
+        expect(readLine(Date.now(), dir).running).toMatchObject([{ class: "normal", felt: true }]);
+
+        const other = request(sleeper().pid, { row: { ...POOL_KINDS["app-build"], key: undefined } });
+        expect(await waitForTurn(other, deps(dir, "yield"))).toMatchObject({ class: "utility" });
+    });
+
     test("a waiter with a trial keeps its place while the pool is off for all others", async () => {
         const dir = freshDir();
         const session = "33333333-cccc";
