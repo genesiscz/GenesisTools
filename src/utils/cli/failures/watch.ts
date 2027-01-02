@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { format } from "node:util";
 import { markProcess } from "@genesiscz/utils/bun/process-mark";
-import { SECRET_FLAG, SECRET_NAME } from "@genesiscz/utils/cli/secret-names";
+import { privateArgs, SECRET_FLAG, SECRET_NAME } from "@genesiscz/utils/cli/secret-names";
 import { isBrokenPipe } from "@genesiscz/utils/cli/stdout";
 import { moduleDir, requireSibling } from "@genesiscz/utils/fs/module-dir";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -69,7 +69,12 @@ export const WITHHELD_TEXT = "[withheld: it echoes a short secret value]";
 export function redactArgv(args: readonly string[], secrets: Partial<ArgvSecrets> = {}): string[] {
     const secretFlags = secrets.flags ?? [];
     const secretIndexes = new Set(secrets.indexes ?? []);
-    const attachedAt = new Map((secrets.attached ?? []).map(({ index, at }) => [index, at]));
+    const attachedAt = new Map(privateArgs(args));
+
+    for (const { index, at } of secrets.attached ?? []) {
+        attachedAt.set(index, at);
+    }
+
     const isSecret = (flag: string) => SECRET_FLAG.test(flag) || secretFlags.includes(flag);
     const shorts = secretFlags.filter((flag) => /^-[^-]$/.test(flag));
 

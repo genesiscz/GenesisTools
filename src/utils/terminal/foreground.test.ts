@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { boundedCommand } from "@genesiscz/utils/process/bounded-command";
+import { enterOrLeave } from "./keys";
 
 const MODULE = join(import.meta.dir, "foreground.ts");
 
@@ -62,5 +64,69 @@ describe.skipIf(process.platform !== "darwin")("the terminal after a job-control
 
         expect(result.state).toMatchObject({ status: "reclaimed" });
         expect(result.raw).toBe("ok");
+    });
+});
+
+describe("enterOrLeave", () => {
+    /** A keyboard of a test: it says when it is in raw mode and who still listens. */
+    function keyboard() {
+        const input = Object.assign(new EventEmitter(), {
+            isTTY: true,
+            raw: false,
+            setRawMode(raw: boolean) {
+                input.raw = raw;
+            },
+            resume: () => input,
+            pause: () => input,
+        });
+        return input;
+    }
+
+    test("Enter goes on, Escape and Ctrl-C leave, and an arrow or a letter does nothing", async () => {
+        for (const [typed, key] of [
+            ["\r", "enter"],
+            ["\u001b", "leave"],
+            ["\u0003", "leave"],
+        ] as const) {
+            const input = keyboard();
+            const answer = enterOrLeave({ input });
+            expect(input.raw).toBe(true);
+            input.emit("data", Buffer.from("\u001b[A"));
+            input.emit("data", Buffer.from("x"));
+            expect(input.listenerCount("data")).toBe(1);
+            input.emit("data", Buffer.from(typed));
+            expect([await answer, input.raw, input.listenerCount("data")]).toEqual([key, false, 0]);
+        }
+    });
+
+    test("keys that come together count in their order, and a key that comes in two pieces is one key", async () => {
+        for (const [chunks, key] of [
+            [["\u0003\r"], "leave"],
+            [["x\u0003y"], "leave"],
+            [["\r\u0003"], "enter"],
+            [["\u001b[A\r"], "enter"],
+            [["\u001b", "[A", "\r"], "enter"],
+            [["\u001b[1;", "5C", "\u0004"], "leave"],
+            [["\u001b\u001b"], "leave"],
+        ] as const) {
+            const input = keyboard();
+            const answer = enterOrLeave({ input });
+
+            for (const chunk of chunks) {
+                input.emit("data", Buffer.from(chunk));
+            }
+
+            expect([chunks, await answer]).toEqual([chunks, key]);
+        }
+    });
+
+    test("a wait that the caller ends gives the keyboard back", async () => {
+        const input = keyboard();
+        const over = new AbortController();
+        const answer = enterOrLeave({ input, signal: over.signal });
+        over.abort();
+        expect([await answer, input.raw, input.listenerCount("data")]).toEqual([null, false, 0]);
+        expect(await enterOrLeave({ input, signal: over.signal })).toBeNull();
+        expect(input.raw).toBe(false);
     });
 });

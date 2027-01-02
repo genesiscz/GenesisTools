@@ -1,14 +1,16 @@
-import { mediaOffers } from "@genesiscz/utils/ai/catalog/media";
+import { mediaOffer, mediaOffers } from "@genesiscz/utils/ai/catalog/media";
 import type { MediaOffer } from "@genesiscz/utils/ai/catalog/media/types";
 import { THIS_MAC } from "@genesiscz/utils/ai/media/make";
 import { providerPlugin } from "@genesiscz/utils/ai/providers/registry";
 import { speechEngineFor } from "@genesiscz/utils/ai/providers/speech-engines";
+import { listLearnedVoices, spokenName } from "@genesiscz/utils/ai/voices/store";
 import { z } from "zod";
 import { downloadOf, missingModel } from "./voice-model";
 
 /**
- * The voices of this Mac that a video can name, for the menu of the window. The system voices are not here: a post may not
- * use them, and the window reads them itself.
+ * The voices of this Mac that a video can name, and those that a service learned for him, for the menu of the window. The
+ * system voices are not here: a post may not use them, and the window reads them itself. A voice is learned and ended in
+ * the Voices window or with `tools say voice`.
  */
 export const studioVoiceSchema = z.object({
     /** What `studio.set` takes. */
@@ -33,11 +35,37 @@ function whoSpeaks(name: string): string {
     return kind ? (kind === "F" ? "Woman" : "Man") : name;
 }
 
+const SAYS_SO = "A post says that the voice is made by AI.";
+const speaksIn = ({ shape }: MediaOffer, language: string) => shape.languages?.includes(language) ?? true;
+
 const speaksHere = (offer: MediaOffer, language: string) =>
     offer.kind === "speech" &&
     providerPlugin(offer.provider).kind === "local" &&
     offer.voice?.publish === true &&
-    (offer.shape.languages?.includes(language) ?? true);
+    speaksIn(offer, language);
+
+/** The voices that a service learned for him. They stay in the list when the service is off. */
+function heldVoices(language: string): StudioVoiceRow[] {
+    return listLearnedVoices().flatMap((voice): StudioVoiceRow[] => {
+        const { held, provider, model } = voice;
+        const offer = held && mediaOffer({ provider, model, ask: { kind: "speech" } });
+
+        if (!offer || !speaksIn(offer, language)) {
+            return [];
+        }
+
+        const price = offer.price?.find(({ per }) => per === "1k-chars");
+        return [
+            {
+                voice: { accountId: held.accountId, provider, model, name: spokenName(voice) },
+                title: `${voice.name}, ${offer.title}`,
+                group: "own",
+                note: `${price ? `It costs $${price.usd} for 1000 letters. ` : ""}${SAYS_SO}`,
+                missing: null,
+            },
+        ];
+    });
+}
 
 export async function studioVoices({
     language,
@@ -56,12 +84,13 @@ export async function studioVoices({
                 const absent = missingModel(offer, find);
                 return listed.map(({ id, name }) => ({
                     voice: { accountId: THIS_MAC, provider: offer.provider, model: offer.model, name: id },
-                    title: `${whoSpeaks(name)}, ${offer.title}`,
+                    // A learned voice has the name that the person gave it.
+                    title: `${groupOf(offer) === "own" ? name : whoSpeaks(name)}, ${offer.title}`,
                     group: groupOf(offer),
-                    note: offer.voice?.sayMadeByAi ? "A post says that the voice is made by AI." : null,
+                    note: offer.voice?.sayMadeByAi ? SAYS_SO : null,
                     missing: absent ? { bytes: absent.bytes, size: absent.size, model: offer.title } : null,
                 }));
             })
     );
-    return rows.flat();
+    return [...rows.flat(), ...heldVoices(short)];
 }

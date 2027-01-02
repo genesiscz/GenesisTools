@@ -1,0 +1,467 @@
+import AVFoundation
+@testable import GenesisToolsHost
+@testable import GenesisToolsVoices
+import GenesisKit
+import XCTest
+
+/// The Voices window without a microphone, a sound or a service: the source of the recording and the client are fakes.
+@MainActor
+final class VoicesWindowTests: XCTestCase {
+    private static let answer = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../../utils/ai/voices/__fixtures__/window.json").standardizedFileURL
+
+    private var suite = ""
+    private var defaults: UserDefaults { UserDefaults(suiteName: suite) ?? .standard }
+
+    override func setUp() { suite = FileManager.default.temporaryDirectory.appendingPathComponent("voices-\(UUID().uuidString)").path }
+
+    private final class Client: VoicesClient {
+        var held: VoicesState
+        var asked: [LearnRequest] = []
+        var calls: [String] = []
+        /// What the file of the recording was while the voice was made.
+        var file: (bytes: Data, mode: Int)?
+        var learned = LearnedVoices(voices: [.init(id: "alice-exact-1a2b3c4d", name: "Alice (exact)")], failed: [])
+        var refusal: AreaAnswer.Refusal?
+        var stopRefusal: AreaAnswer.Refusal?
+        var stopHangs = false
+        var stopWaits: CheckedContinuation<Void, Never>?
+        var waits: CheckedContinuation<Void, Never>?
+        var holds = false
+
+        init(_ held: VoicesState) { self.held = held }
+
+        func state() async throws -> VoicesState { held }
+        func learn(_ request: LearnRequest) async throws -> LearnedVoices {
+            asked.append(request)
+            if let bytes = FileManager.default.contents(atPath: request.recording) {
+                file = (bytes, try FileManager.default.attributesOfItem(atPath: request.recording)[.posixPermissions] as? Int ?? 0)
+            }
+            if holds { await withCheckedContinuation { waits = $0 } }
+            if let refusal { throw refusal }
+            return learned
+        }
+        func stop() async throws {
+            calls.append("stop")
+            if let stopRefusal { throw stopRefusal }
+            if stopHangs { await withCheckedContinuation { stopWaits = $0 } }
+            refusal = .init(message: "stopped")
+            waits?.resume()
+        }
+        func sample(id: String, text: String?, language: VoicesState.Language) async throws -> VoiceSample {
+            calls.append("sample \(id) \(language.rawValue) \(text ?? "-")")
+            throw AreaAnswer.Refusal(message: "The program is not here.")
+        }
+        func use(_ id: String?, for app: String) async throws { calls.append("use \(id ?? "-") \(app)") }
+        func forget(_ id: String) async throws {
+            calls.append("forget \(id)")
+            held.voices.removeAll { $0.id == id }
+        }
+        func load(_ part: VoicesState.Model.Part, of model: VoicesState.Model) async throws {
+            calls.append("load \(model.id) \(part.id) \(Int(part.missing?.bytes ?? 0))")
+            if holds { await withCheckedContinuation { waits = $0 } }
+            if let refusal { throw refusal }
+            change(part) { ($0.missing, $0.inUse) = (nil, $0.inUse.map { _ in true }) }
+        }
+        func remove(_ part: VoicesState.Model.Part, of model: VoicesState.Model) async throws {
+            calls.append("remove \(part.id)")
+            change(part) { $0.missing = $0.size }
+        }
+        func choose(_ part: VoicesState.Model.Part, of model: VoicesState.Model, on: Bool) async throws {
+            calls.append("choose \(part.id) \(on)")
+            change(part) { $0.inUse = on }
+        }
+        private func change(_ part: VoicesState.Model.Part, _ with: (inout VoicesState.Model.Part) -> Void) {
+            guard let at = held.models[0].parts.firstIndex(where: { $0.id == part.id }) else { return XCTFail("no part \(part.id)") }
+            with(&held.models[0].parts[at])
+        }
+        func set(_ service: VoicesState.Service, on: Bool) async throws { calls.append("\(service.provider) \(on)") }
+        func listen(_ hears: VoicesNews) async {}
+    }
+
+    /// A microphone that gives a tone as fast as the test asks for it.
+    private final class Tone: CompanionAudioSource {
+        let deviceLabel = "Tone"
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
+        var give: ((AVAudioPCMBuffer) -> Void)?
+        var stops = 0
+
+        func start(onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws -> AVAudioFormat {
+            give = onBuffer
+            return format
+        }
+
+        func stop() {
+            stops += 1
+            give = nil
+        }
+
+        func speak(_ seconds: Double) {
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(seconds * 48_000)) else { return XCTFail("no buffer") }
+            buffer.frameLength = buffer.frameCapacity
+            for channel in 0..<2 { for frame in 0..<Int(buffer.frameLength) { buffer.floatChannelData?[channel][frame] = sin(Float(frame) * 0.03) * 0.5 } }
+            give?(buffer)
+        }
+    }
+
+    private func state() throws -> VoicesState { try JSONDecoder().decode(VoicesState.self, from: Data(contentsOf: Self.answer)) }
+
+    private func opened(_ change: (inout VoicesState) -> Void = { _ in }) async throws -> (VoicesModel, Client, Tone) {
+        var held = try state()
+        change(&held)
+        let client = Client(held), tone = Tone()
+        let model = VoicesModel(client: client, source: tone, defaults: defaults)
+        await model.read()
+        return (model, client, tone)
+    }
+
+    private func until(_ what: String, _ ready: () -> Bool) async throws {
+        for _ in 0..<200 where !ready() { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(ready(), what)
+    }
+
+    func testTheWindowOpensOnTheNewestVoiceAndWithoutOneOnANewVoice() async throws {
+        let (model, _, _) = try await opened()
+        XCTAssertEqual(model.place, .voice("alice-exact-1a2b3c4d"))
+        let (empty, _, _) = try await opened { $0.voices = [] }
+        XCTAssertEqual(empty.place, .new)
+        XCTAssertEqual(empty.ways, [.fingerprint], "the first way that works is chosen")
+    }
+
+    func testARecordingBecomesAFileThatTheLearnerReadsAndEndsWithTheVoice() async throws {
+        let (model, client, tone) = try await opened()
+        model.go(.new)
+        XCTAssertEqual(model.stillNeeds, "Record your voice, or choose a recording.")
+        model.beginRecording(try state().speech)
+        XCTAssertEqual(model.stillNeeds, "Stop the recording first.")
+        tone.speak(12)
+        await model.endRecording()
+        XCTAssertEqual(tone.stops, 1, "the microphone is closed")
+        XCTAssertEqual(model.take?.seconds ?? 0, 12, accuracy: 0.01)
+        XCTAssertEqual(model.stillNeeds, "Give the voice a name.")
+        model.name = " Alice "
+        XCTAssertEqual(model.stillNeeds, "Say whose voice it is.")
+        model.consent = .own
+        XCTAssertNil(model.stillNeeds)
+        await model.make()
+
+        let asked = try XCTUnwrap(client.asked.first), file = try XCTUnwrap(client.file)
+        XCTAssertEqual([asked.name, asked.consent.rawValue], ["Alice", "own-voice"])
+        XCTAssertEqual(asked.ways.map(\.id), [.fingerprint])
+        XCTAssertEqual(file.mode, 0o600)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: asked.recording), "the recording is not kept")
+        // 44 bytes of head, then 16 bits for each of the 44,100 samples of a second.
+        XCTAssertEqual(Double(file.bytes.count - 44) / 2 / 44_100, 12, accuracy: 0.02)
+        let sound = try AVAudioPlayer(data: file.bytes)
+        XCTAssertEqual([sound.format.sampleRate, Double(sound.numberOfChannels)], [44_100, 1])
+        XCTAssertEqual(model.place, .voice("alice-exact-1a2b3c4d"), "the new voice shows")
+        XCTAssertNil(model.take)
+        XCTAssertNil(model.consent, "the next voice asks again")
+    }
+
+    func testARecordingEndsByItselfAndAShortOneMakesNoVoice() async throws {
+        let (model, _, tone) = try await opened()
+        model.go(.new)
+        model.beginRecording(try state().speech)
+        tone.speak(33)
+        try await until("the recording ended by itself") { model.take != nil }
+        XCTAssertEqual(model.take?.seconds, 30)
+        XCTAssertFalse(model.recorder.isRecording)
+
+        model.beginRecording(try state().speech)
+        tone.speak(2)
+        await model.endRecording()
+        XCTAssertEqual(model.stillNeeds, "The recording needs at least 5 seconds of speech.")
+    }
+
+    func testTheKeySaysWhatItLoadsAndWhereTheRecordingGoes() async throws {
+        let (model, _, _) = try await opened()
+        XCTAssertEqual(model.makeTitle, "Make the voice")
+        model.choose(.codes, on: true)
+        XCTAssertEqual(model.makeTitle, "Load 5.6 GB and make the voice")
+        model.choose(.elevenlabs, on: true)
+        XCTAssertEqual(model.makeTitle, "Send to elevenlabs.io and make the voice")
+    }
+
+    /// Without the service: it is off, as it is at first.
+    private static func serviceOff(_ held: inout VoicesState) {
+        held.ways.removeAll { $0.id == .elevenlabs }
+        held.services = held.services.map { .init(provider: $0.provider, title: $0.title, site: $0.site, on: false, why: nil) }
+    }
+
+    private static func everythingHere(_ held: inout VoicesState) {
+        for at in held.models[0].parts.indices {
+            held.models[0].parts[at].missing = nil
+            if held.models[0].parts[at].inUse != nil { held.models[0].parts[at].inUse = true }
+        }
+    }
+
+    func testThePageNamesWhoLearnsAVoiceAlsoAServiceThatIsOff() async throws {
+        let (on, _, _) = try await opened()
+        XCTAssertEqual(on.state?.learners.map(\.title), ["ZONOS3-Mini", "ElevenLabs"])
+        XCTAssertEqual(on.state?.learners.map(\.ways.count), [2, 1])
+        let (off, client, _) = try await opened(Self.serviceOff)
+        XCTAssertEqual(off.state?.learners.map(\.ways.count), [2, 0])
+        XCTAssertEqual(off.state?.learners.map(\.site), [nil, "elevenlabs.io"])
+        off.go(.new)
+        await off.set(try XCTUnwrap(off.state?.learners.last?.service), on: true)
+        XCTAssertEqual(client.calls, ["elevenlabs true"])
+        XCTAssertEqual(off.ways, [.fingerprint], "a service that is turned on is not chosen by that")
+    }
+
+    func testAServiceIsNeverChosenByItself() async throws {
+        let (model, client, _) = try await opened { held in
+            held.ways = held.ways.map {
+                .init(id: $0.id, title: $0.title, learner: $0.learner, note: $0.note, hint: $0.hint, sendsTo: $0.sendsTo, missing: $0.missing,
+                      why: $0.sendsTo == nil ? "The program that learns a voice is not on this Mac yet." : nil)
+            }
+        }
+        XCTAssertEqual(client.held.ways.filter { $0.why == nil }.map(\.id), [.elevenlabs])
+        XCTAssertEqual(model.ways, [], "a way that sends the recording away waits for a click")
+        model.choose(.elevenlabs, on: true)
+        await model.read()
+        XCTAssertEqual(model.ways, [.elevenlabs])
+    }
+
+    func testARefusalKeepsTheRecordingAndAStopIsNoFailure() async throws {
+        let (model, client, tone) = try await opened()
+        model.go(.new)
+        model.beginRecording(try state().speech)
+        tone.speak(12)
+        await model.endRecording()
+        (model.name, model.consent) = ("Alice", .written)
+        client.refusal = .init(message: "The recording holds only 3 s of speech.")
+        await model.make()
+        XCTAssertEqual(model.newNote?.words, "The voice was not made: the recording holds only 3 s of speech.")
+        XCTAssertNotNil(model.newNote?.failure, "a failed action has its details")
+        XCTAssertNotNil(model.take)
+        XCTAssertNil(model.stillNeeds, "he can try again at once")
+
+        (client.refusal, client.holds) = (nil, true)
+        let making = Task { await model.make() }
+        try await until("the voice is being made") { client.waits != nil }
+        XCTAssertTrue(model.isMaking)
+        await model.stopMaking()
+        await making.value
+        XCTAssertEqual(client.calls, ["stop"])
+        XCTAssertEqual(model.newNote, .init(words: "You stopped it. No voice was made."))
+        XCTAssertFalse(model.isMaking)
+    }
+
+    func testAVoiceSpeaksForAProfileAndTheReadySentenceFollowsTheLanguage() async throws {
+        let (model, client, _) = try await opened()
+        let voice = try XCTUnwrap(model.voice), profile = try XCTUnwrap(model.state?.profiles.first { $0.app == "grok" })
+        await model.use(voice, for: profile, on: true)
+        await model.use(voice, for: profile, on: false)
+        XCTAssertEqual(client.calls, ["use alice-exact-1a2b3c4d grok", "use - grok"])
+
+        XCTAssertTrue(model.sentence.hasPrefix("Ahoj"))
+        model.speak(in: .en)
+        XCTAssertTrue(model.sentence.hasPrefix("Hello"))
+        model.sentence = "My own words."
+        model.speak(in: .sk)
+        await model.listen()
+        XCTAssertEqual(client.calls.last, "sample alice-exact-1a2b3c4d sk My own words.")
+        XCTAssertEqual(model.voiceNote?.words, "The voice did not speak: the program is not here.")
+
+        await model.forget(voice)
+        XCTAssertEqual(model.place, .voice("alice-quick-5e6f7a8b"), "the next voice shows")
+    }
+
+    func testTwoVoicesWithOneNameAreTypedByTheirIds() throws {
+        var held = try state()
+        XCTAssertEqual(held.typedName(of: held.voices[2]), "Bob")
+        held.voices.append(.init(id: "bob-2", name: "bob", way: "quick", learner: "ZONOS3-Mini", language: "Czech", languageCode: .cs, learnedAt: "", heldAt: nil, canListen: true, problem: nil))
+        XCTAssertEqual(held.typedName(of: held.voices[2]), "bob-held-9c0d1e2f")
+        held.voices.append(.init(id: "c-3", name: "bob-2", way: "quick", learner: "ZONOS3-Mini", language: "Czech", languageCode: .cs, learnedAt: "", heldAt: nil, canListen: true, problem: nil))
+        XCTAssertEqual(held.typedName(of: held.voices[held.voices.count - 1]), "c-3", "its name is the id of another voice")
+    }
+
+    func testTheCommandOfAVoiceIsSafeInAShell() throws {
+        var now = try state()
+        now.voices = ["Al $(id) \"x\"", "O'Neil", "-Alice", "=cat"].enumerated().map { at, name in
+            .init(id: "v-\(at)", name: name, way: "quick", learner: "ZONOS3-Mini", language: "English", languageCode: .en, learnedAt: "", heldAt: nil, canListen: true, problem: nil)
+        }
+        let commands = now.voices.map { now.command(for: $0) }
+        XCTAssertTrue(commands[0].hasPrefix("tools say --voice 'Al $(id) \"x\"' "), commands[0])
+        XCTAssertTrue(commands[1].hasPrefix("tools say --voice 'O'\\''Neil' "), commands[1])
+        XCTAssertTrue(commands[2].hasPrefix("tools say --voice v-2 "), "a word with a dash in front would be an option")
+        XCTAssertTrue(commands[3].hasPrefix("tools say --voice '=cat' "), "zsh reads =cat as a path")
+    }
+
+    func testAWindowThatOpensOnAVoiceKnowsItsLanguageAndItsSentence() async throws {
+        let model = VoicesModel(client: try Client(state()), source: Tone(), defaults: defaults)
+        model.go(.voice("alice-exact-1a2b3c4d"))
+        await model.read()
+        XCTAssertEqual(model.spokenLanguage, .cs)
+        XCTAssertTrue(model.sentence.hasPrefix("Ahoj"))
+        model.sentence = "My own words."
+        await model.read()
+        XCTAssertEqual(model.sentence, "My own words.")
+    }
+
+    func testAFileThatIsChosenWhileTheRecordingIsFinishedStays() async throws {
+        let (model, _, tone) = try await opened()
+        model.go(.new)
+        model.beginRecording(try state().speech)
+        tone.speak(12)
+        let ending = Task { await model.endRecording() }
+        try await until("the recording is over") { !model.recorder.isRecording }
+        let file = URL(fileURLWithPath: "/tmp/none/talk.wav")
+        model.take(file: file)
+        await ending.value
+        guard case .file(file, _) = model.take else { return XCTFail("the older recording took the place of the file") }
+    }
+
+    func testTheAppEndsOnlyWhenTheRecordingIsOffTheDisk() async throws {
+        let (model, client, tone) = try await opened()
+        model.go(.new)
+        model.beginRecording(try state().speech)
+        tone.speak(12)
+        await model.endRecording()
+        (model.name, model.consent) = ("Alice", .own)
+        client.holds = true
+        let making = Task { await model.make() }
+        try await until("the voice is being made") { client.waits != nil }
+
+        client.stopRefusal = .init(message: "The service is busy.")
+        let refused = await model.endMaking()
+        XCTAssertFalse(refused, "it is still made, so the app stays")
+        XCTAssertFalse(model.isStopping)
+
+        (client.stopRefusal, client.stopHangs) = (nil, true)
+        let late = await model.endMaking(within: .milliseconds(120))
+        XCTAssertFalse(late, "a stop that is not answered in time keeps the app, and the person can quit again")
+        client.stopWaits?.resume()
+        let ended = await model.endMaking()
+        XCTAssertTrue(ended)
+        XCTAssertFalse(model.isMaking)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(client.asked.last?.recording)))
+        await making.value
+    }
+
+    func testTheNextVoiceOfATerminalCanBeStoppedToo() async throws {
+        let (model, client, _) = try await opened()
+        client.held.learning = .init(name: "Bob", words: "Learning", share: nil)
+        await model.read()
+        await model.stopMaking()
+        XCTAssertTrue(model.isStopping)
+        client.held.learning = nil
+        await model.read()
+        XCTAssertFalse(model.isStopping)
+    }
+
+    func testAPartIsLoadedAsHeSawItAndThenChosenAndTakenAway() async throws {
+        let (model, client, _) = try await opened()
+        model.go(.settings)
+        func sound() throws -> VoicesState.Model.Part { try XCTUnwrap(model.state?.models.first?.parts.first { $0.id == "full-sound" }) }
+        let owner = try XCTUnwrap(model.state?.models.first)
+        XCTAssertEqual(try sound().missing?.size, "2.2 GB")
+
+        client.holds = true
+        let loading = Task { await model.load(try sound(), of: owner) }
+        try await until("the load runs") { client.waits != nil }
+        XCTAssertEqual(model.loading?.part, "full-sound")
+        model.go(.new)
+        XCTAssertEqual(model.stillNeeds, "Wait until “Speaks with the full-size sound” is loaded.")
+        model.go(.settings)
+        await model.stopLoading()
+        try await loading.value
+        XCTAssertEqual(model.voiceNote, .init(words: "You stopped it. Nothing was loaded."))
+        XCTAssertNil(model.loading)
+
+        (client.holds, client.refusal) = (false, .init(message: "It is 2.2 GB, and only 1.0 GB are free on this disk."))
+        await model.load(try sound(), of: owner)
+        XCTAssertEqual(model.voiceNote?.words, "“Speaks with the full-size sound” was not loaded: it is 2.2 GB, and only 1.0 GB are free on this disk.")
+        XCTAssertNotNil(model.voiceNote?.failure)
+        model.go(.new)
+        XCTAssertNil(model.voiceNote, "a sentence about one page does not go with him")
+
+        client.refusal = nil
+        await model.load(try sound(), of: owner)
+        XCTAssertEqual([try sound().missing == nil, try sound().inUse], [true, true])
+        await model.choose(try sound(), of: owner, on: false)
+        XCTAssertEqual(try sound().inUse, false)
+        await model.remove(try sound(), of: owner)
+        let load = "load zonos3-mini full-sound 2199903264"
+        XCTAssertEqual(client.calls, [load, "stop", load, load, "choose full-sound false", "remove full-sound"])
+    }
+
+    func testAnAnswerFromBeforeALoadKeepsItsStopButton() async throws {
+        let (model, client, _) = try await opened()
+        let owner = try XCTUnwrap(model.state?.models.first)
+        client.holds = true
+        let loading = Task { await model.load(owner.parts[1], of: owner) }
+        try await until("the load runs") { client.waits != nil }
+        XCTAssertNil(client.held.loading)
+        await model.read()
+        XCTAssertEqual(model.loading?.part, "full-sound")
+        await model.stopLoading()
+        await loading.value
+        XCTAssertNil(model.loading)
+        XCTAssertEqual(client.calls.last, "stop")
+    }
+
+    func testALoadNeverKeepsTheAppWhenItIsStopped() async throws {
+        let (model, client, _) = try await opened()
+        let owner = try XCTUnwrap(model.state?.models.first), part = owner.parts[1]
+        client.holds = true
+        let loading = Task { await model.load(part, of: owner) }
+        try await until("the load runs") { client.waits != nil }
+        XCTAssertTrue(model.isLoading, "the process stays for it when the window is closed")
+        let ended = await model.endMaking()
+        XCTAssertTrue(ended)
+        XCTAssertEqual(client.calls.last, "stop")
+        await loading.value
+        XCTAssertFalse(model.isLoading)
+    }
+
+    func testAWindowWithARecordingAsksBeforeItCloses() async throws {
+        let (model, _, tone) = try await opened()
+        let window = VoicesWindow(model: model)
+        XCTAssertFalse(window.losesRecording)
+        model.beginRecording(try state().speech)
+        XCTAssertTrue(window.losesRecording)
+        tone.speak(12)
+        await model.endRecording()
+        XCTAssertTrue(window.losesRecording)
+        model.dropTake()
+        XCTAssertFalse(window.losesRecording)
+        XCTAssertEqual(window.menu().items.compactMap(\.submenu?.title), ["GenesisTools", "File", "Edit", "Window"])
+    }
+
+    func testTheRequestReadsItsWords() {
+        XCTAssertEqual(VoicesRequest(["--voices", "--place", "voice:alice"]).place, .voice("alice"))
+        XCTAssertEqual(VoicesRequest(["--voices", "--place", "settings", "--no-activate"]).activates, false)
+        XCTAssertNil(VoicesRequest(["--voices", "--snapshot"]).snapshot)
+        XCTAssertEqual(VoicesState.Language.preferred(["de-CZ", "sk-CZ", "en-US"]), .sk)
+        XCTAssertEqual(VoicesState.Language.preferred(["de-CZ"]), .en)
+    }
+
+    /// Pictures of the window in its states, for VOICES_PICTURES=<folder>. Nothing is on the screen.
+    func testPictures() async throws {
+        guard let folder = ProcessInfo.processInfo.environment["VOICES_PICTURES"] else { throw XCTSkip("pictures, for VOICES_PICTURES=<folder>") }
+        let all: [(String, VoicesModel.Place, VoicesRequest.Show?)] = [
+            ("voice", .voice("alice-exact-1a2b3c4d"), nil), ("voice-held", .voice("bob-held-9c0d1e2f"), nil), ("models", .settings, nil), ("models-all", .settings, nil),
+            ("models-loading", .settings, .loading), ("new", .new, nil), ("new-service-off", .new, nil),
+            ("new-recording", .new, .recording), ("new-taken", .new, .taken), ("new-making", .new, .making), ("new-failed", .new, .failed),
+        ]
+        for (name, place, show) in all {
+            for (look, size) in [("dark", VoicesRequest([]).size), ("light", VoicesWindow.minimumSize)] {
+                let isTall = name == "new-service-off" || name.hasPrefix("models-")
+                let (model, _, _) = try await opened { if name == "new-service-off" { Self.serviceOff(&$0) } else if name == "models-all" { Self.everythingHere(&$0) } }
+                let window = VoicesWindow.makeWindow(model: model, size: isTall ? NSSize(width: 860, height: 1180) : size)
+                window.appearance = NSAppearance(named: look == "light" ? .aqua : .darkAqua)
+                window.orderInForSnapshot()
+                model.language = .cs
+                model.go(place)
+                model.pretend(show)
+                try await Task.sleep(for: .milliseconds(700))
+                let captured = await WindowSnapshot.capture(window)
+                let capture = try XCTUnwrap(captured)
+                try XCTUnwrap(capture.image.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name)-\(look).png"))
+                window.orderOut(nil)
+            }
+        }
+    }
+}

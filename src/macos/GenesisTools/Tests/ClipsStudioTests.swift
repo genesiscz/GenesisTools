@@ -21,7 +21,7 @@ final class ClipsStudioTests: ClipsWindowCase {
         let backend = try backend ?? StudioFake(file: Self.file)
         prepare(backend)
         let model = StudioModel(backend: backend, player: ClipsPlayer(defaults: defaults, silent: true), defaults: defaults, voices: StudioVoices(silent: true))
-        model.tell = { [weak self] words, _ in self?.told.append(words) }
+        model.tell = { [weak self] in self?.told.append($0.text) }
         await model.read()
         model.open("venuse")
         try await until("the video") { !model.rows.isEmpty }
@@ -600,7 +600,53 @@ final class ClipsStudioTests: ClipsWindowCase {
         XCTAssertEqual(model.voiceLine, .missing(model: "Supertonic 3", size: "380.5 MB", failure: .init(sentence: "The model did not load.", detail: "sha256 of model.onnx is wrong")))
     }
 
-    /// Pictures of the page in the three states, for CLIPS_VOICE_PICTURES=<folder>. Nothing is on the screen.
+    func testAGoneVoiceIsSaidOnceAndNothingIsMadeWithAnother() async throws {
+        let why = "The voice \"Alice\" is not on this Mac. Choose another voice."
+        let (model, backend) = try await openStudio { backend in
+            self.ready(backend)
+            backend.setNeeds { need in if need["part"] as? String == "voice" { self.waitForModel(&need) } }
+            var video = backend.video, series = video["series"] as? [String: Any] ?? [:]
+            series["voice"] = ["accountId": "this-mac", "provider": "zonos3", "model": "zonos3-mini", "name": "alice-0a1b2c"]
+            video["series"] = series
+            backend.video = video
+            backend.studio["voiceName"] = "Alice"
+            backend.studio["voiceProblem"] = why
+        }
+        XCTAssertEqual(model.voiceLine, .unusable(why))
+        XCTAssertEqual(model.nextAct?.off, why)
+        XCTAssertEqual(model.rows.compactMap(\.trouble), [], "once under the voice, never on each sentence")
+
+        // Every sentence is spoken: the voice is still gone, and the video can be made.
+        backend.setNeeds { need in need["waitsForModel"] = nil; need["state"] = "have" }
+        await model.readVideo()
+        XCTAssertEqual(model.voiceLine, .unusable(why))
+        XCTAssertNil(model.voiceStops)
+    }
+
+    func testTheVoicesWindowOpensFromTheMenuAndItsChangesShowWhenHeComesBack() async throws {
+        let (model, backend) = try await openStudio { self.ready($0) }
+        let reads = { backend.names("studio.voices").count }
+        let before = reads()
+        model.cameBack()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(reads(), before, "nothing changed, so nothing is read")
+
+        var opened = 0
+        model.openVoicesWindow = { _ in opened += 1 }
+        model.openVoices()
+        model.cameBack()
+        try await until("the voices are read again") { reads() > before }
+        XCTAssertEqual(opened, 1)
+
+        var said: ClipsWindowModel.Notice?
+        model.tell = { said = $0 }
+        model.openVoicesWindow = { $0(CocoaError(.executableNotLoadable)) }
+        model.openVoices()
+        XCTAssertEqual(said?.text, "The Voices window did not open.")
+        XCTAssertTrue(said?.detail?.isEmpty == false, "why it did not open is behind the notice")
+    }
+
+    /// Pictures of the page in its states, for CLIPS_VOICE_PICTURES=<folder>. Nothing is on the screen.
     func testPicturesOfTheVoiceLine() async throws {
         guard let folder = ProcessInfo.processInfo.environment["CLIPS_VOICE_PICTURES"] else { throw XCTSkip("pictures, for CLIPS_VOICE_PICTURES=<folder>") }
         let answers = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.file)) as? [String: Any])

@@ -131,7 +131,7 @@ final class ShellModel {
         browse = BrowseModel(backend: work.backend)
         viewers = BrowseModel(backend: work.backend)
         for model in [browse, viewers] { wire(model) }
-        studio.tell = { [weak work] in work?.notice = .init(text: $0, isError: $1) }
+        studio.tell = { [weak work] in work?.notice = $0 }
         studio.showClip = { [weak self] in self?.open(clip: $0) }
         compilations.tell = { [weak work] in work?.notice = $0 }
         compilations.untell = { [weak work] path in if work?.notice?.link == .reveal(path) { work?.notice = nil } }

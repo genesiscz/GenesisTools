@@ -307,6 +307,12 @@ tools clips studio judge <video>   # a second look at every sentence: does the p
   `studio set`: `{"voice": {"accountId": "this-mac", "provider": "supertonic", "model": "supertonic-3", "name": "F1"}}`.
   `tools clips studio voice-model` shows the size of the model and loads it after your yes; nothing loads it by itself.
   Every post has to say that the voice is made by AI.
+- A voice of your own is learned in the Voices window, which every tool shares: "Make a voice from a recording…" in the
+  menu of the voice opens it, and so does `tools say voice open`. In a terminal, `tools clips studio voice learn` is the
+  same command as `tools say voice learn`. What it does with a recording, the ways to learn and what they load stand in
+  [the README of `tools say`](../say/README.md#a-voice-of-your-own). A video takes the voice with `studio set`:
+  `{"voice": {"accountId": "this-mac", "provider": "zonos3", "model": "zonos3-mini", "name": "<id>"}}`. A voice that is
+  gone is an error with its name, and no other voice takes its place.
 - What costs money is only named. A yes to it, the limit and the yes to a sentence belong to a person.
 
 ## Compilations: a full video from many clips

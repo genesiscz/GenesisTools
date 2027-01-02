@@ -154,6 +154,10 @@ struct ClipsStudio: Decodable, Equatable {
     let movie: String?
     let check: Check
     var extras: Extras? = nil
+    /// The name of the learned voice of the video, also when it is gone.
+    var voiceName: String? = nil
+    /// Why the voice of the video cannot speak on this Mac.
+    var voiceProblem: String? = nil
     let needs: [Need]
     let maxUsd: Double
     let limit: Limit

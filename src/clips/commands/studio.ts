@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { usdText } from "@genesiscz/utils/ai/media/order";
+import { registerVoiceCommands } from "@genesiscz/utils/ai/voices/commands";
 import { isInteractive, suggestEnumFlag } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
@@ -428,4 +429,5 @@ export function registerStudioCommand(program: Command): void {
     registerWriter(studio);
     registerMaking(studio);
     registerVoiceModel(studio);
+    registerVoiceCommands(studio);
 }

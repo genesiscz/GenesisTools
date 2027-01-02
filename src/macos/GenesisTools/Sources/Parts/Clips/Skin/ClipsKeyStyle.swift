@@ -109,10 +109,14 @@ struct KeyLabel: View {
         }
     }
 
+    /// The arrow of a menu stands after the word, as on every menu of the Mac.
+    private var opensMenu: Bool { symbol == "chevron.down" }
+
     private func row(_ letter: String?) -> some View {
         HStack(spacing: 8) {
-            if let symbol { Image(systemName: symbol).font(.system(size: 12, weight: .bold)) }
+            if let symbol, !opensMenu { Image(systemName: symbol).font(.system(size: 12, weight: .bold)) }
             Text(verbatim: title)
+            if let symbol, opensMenu { Image(systemName: symbol).font(.system(size: 10, weight: .bold)) }
             if let letter {
                 Text(verbatim: letter).font(.system(size: 12, weight: .bold, design: .rounded)).opacity(0.68).padding(.leading, 2).accessibilityHidden(true)
             }

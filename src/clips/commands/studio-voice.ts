@@ -1,13 +1,10 @@
-import { outputAgentInstructions } from "@genesiscz/utils/ai/agent-instructions";
 import { providerPlugin } from "@genesiscz/utils/ai/providers/registry";
-import { isInteractive } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
-import { agentHere } from "@genesiscz/utils/cli/person";
+import { saidYes } from "@genesiscz/utils/cli/person-yes";
 import { clipsVoiceModelCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import { out } from "@genesiscz/utils/logger";
-import * as p from "@genesiscz/utils/prompts/p";
 import type { Command } from "commander";
-import { downloadAnswer, missingModel, offersWithModel } from "../lib/studio/voice-model";
+import { missingModel, offersWithModel } from "../lib/studio/voice-model";
 
 export function registerVoiceModel(studio: Command): void {
     studio
@@ -25,27 +22,14 @@ export function registerVoiceModel(studio: Command): void {
                 }
 
                 out.println(`${offer.title} (${voices}) is not on this Mac yet. It is ${missing.size}.`);
-                const agent = agentHere() !== null;
-                const answer = downloadAnswer({ yes: Boolean(flags.yes), isAgent: agent, isTty: isInteractive() });
+                const isSure = await saidYes({
+                    yes: Boolean(flags.yes),
+                    what: `Loading ${missing.size}`,
+                    question: `Load ${missing.size} now?`,
+                    command: `${clipsVoiceModelCommand()} --yes`,
+                });
 
-                if (answer === "refuse") {
-                    const hint = `${clipsVoiceModelCommand()} --yes`;
-                    const text = `Loading ${missing.size} needs a yes of the person. Ask, and only then run: ${hint}`;
-                    process.exitCode = 1;
-
-                    if (agent) {
-                        outputAgentInstructions({ text, severity: "error", stop: true });
-                    } else {
-                        out.log.error(text);
-                    }
-
-                    continue;
-                }
-
-                if (
-                    answer === "ask" &&
-                    !(await p.confirm({ message: `Load ${missing.size} now?`, initialValue: false }))
-                ) {
+                if (!isSure) {
                     continue;
                 }
 

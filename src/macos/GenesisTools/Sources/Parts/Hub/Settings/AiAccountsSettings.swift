@@ -76,10 +76,7 @@ enum AiNoticeAfter: String, CaseIterable, Identifiable {
     }
 }
 
-struct AiAccountsFailure: Error, LocalizedError {
-    let message: String
-    var errorDescription: String? { message }
-}
+typealias AiAccountsFailure = AreaAnswer.Refusal
 
 /// The page's way to the `aiUse` area; a test passes a fake.
 @MainActor
@@ -94,22 +91,9 @@ protocol AiAccountsClient {
 struct LiveAiAccountsClient: AiAccountsClient {
     var rpc: GenesisToolsRPC = .shared
 
-    /// Each answer is an outcome around the action's own value. A refusal (a change that only a person makes) has no
-    /// value and says why in `skipped`.
-    private struct Outcome<Value: Decodable>: Decodable {
-        struct Skip: Decodable { var reason: String }
-        var value: Value?
-        var skipped: [Skip]?
-        var manual: String?
-    }
-
     private struct Nothing: Decodable {}
 
-    private func value<Value: Decodable>(_ result: some Encodable) throws -> Value {
-        let outcome = try JSONDecoder().decode(Outcome<Value>.self, from: JSONEncoder().encode(result))
-        if let value = outcome.value { return value }
-        throw AiAccountsFailure(message: outcome.skipped?.first?.reason ?? outcome.manual ?? "The service did not answer")
-    }
+    private func value<Value: Decodable>(_ result: some Encodable) throws -> Value { try AreaAnswer.value(result) }
 
     func list() async throws -> AiConsentList {
         try value(await rpc.aiUse.list(AiUseListParams()))

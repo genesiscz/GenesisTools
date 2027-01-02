@@ -57,7 +57,12 @@ function fileFault(video: StudioVideo, file: MadeFile | null, movie: string): Po
 }
 
 const SCOPE = /^clips\/studio\/([^/]+)\//;
-const plainVoice = ({ provider, model, name }: UsedVoice): UsedVoice => ({ provider, model, name });
+const plainVoice = ({ provider, model, name, learned }: UsedVoice): UsedVoice => ({
+    provider,
+    model,
+    name,
+    ...(learned ? { learned } : {}),
+});
 const unique = (voices: readonly UsedVoice[]): UsedVoice[] => [
     ...new Map(voices.map((voice) => [[voice.provider, voice.model, voice.name].join("/"), voice])).values(),
 ];

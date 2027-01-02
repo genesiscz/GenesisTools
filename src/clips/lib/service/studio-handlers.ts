@@ -1,3 +1,4 @@
+import { everyPercent } from "@genesiscz/utils/ai/local/artifacts/model-files";
 import { openOrders } from "@genesiscz/utils/ai/media/drive";
 import { finishOrder } from "@genesiscz/utils/ai/media/make";
 import { billItem, type MediaOrder, type OrderState } from "@genesiscz/utils/ai/media/order";
@@ -87,10 +88,15 @@ async function makePart(
 
     const { take, costs, beside: _beside, ...name } = asked;
     const door = await openDoor();
-    const { wish, state, why } = needOf(name, door);
+    const { wish, state, why, waitsForModel } = needOf(name, door);
 
     if (wish.costs !== "free" && !costs) {
         throw new Error("This part costs something now, so a person has to say yes to its bill first");
+    }
+
+    // Nothing is ordered for a voice that cannot speak here: the engine would name it by its id.
+    if (state === "asks" && waitsForModel) {
+        throw new Error(why ?? "This voice cannot speak on this Mac");
     }
 
     if (state === "claims-open") {
@@ -184,19 +190,7 @@ export function studioHandlers({
             throw new Error(`The voice model ${provider}/${model} has nothing to load`);
         }
 
-        // One line for each percent is enough: the file arrives in many thousands of pieces.
-        let shown = -1;
-        await download.load({
-            signal,
-            onBytes: (done, total) => {
-                const percent = Math.floor((done / total) * 100);
-
-                if (percent !== shown) {
-                    shown = percent;
-                    progress(done / total);
-                }
-            },
-        });
+        await download.load({ signal, onBytes: everyPercent((share) => progress(share)) });
         changed({ what: "studio", id: null });
         return {};
     });

@@ -441,7 +441,8 @@ describe("Stop all", () => {
         await until("the renderer", () => calls().some((line) => line.startsWith("renderer")));
         await stopAll();
         await until("the renderer is ended", () => !descendantPids(child.pid).some(lives), 10_000);
-        expect(readdirSync(join(clipDir("v-1"), "exports"))).toEqual([]);
+        // The service removes it after it heard of the end, which is a moment later.
+        await until("the half movie is gone", () => readdirSync(join(clipDir("v-1"), "exports")).length === 0);
         writeFileSync(clipsDir("finish"), "");
         await goOn();
         await until("the export", () => !jobsNow().some(isOpen));
@@ -582,7 +583,11 @@ describe("the parts of a video", () => {
         const { queue } = queueWith();
         const door = { ...fakeDoor(join(folder, "made")), ...change };
         const loadPage = () => Promise.reject(new Error("no page"));
-        const deps = { openDoor: async () => door, loadPage, download: () => undefined };
+        const deps = {
+            openDoor: async () => door,
+            loadPage,
+            download: () => undefined,
+        };
         const handlers = studioHandlers({ jobs: queue, changed: () => undefined, deps });
         return { queue, door, handlers };
     }

@@ -113,7 +113,7 @@ extension StudioModel {
     /// The voice first, and then the movie, without a second click. All of it costs nothing.
     func make() {
         guard let id = openId, !isWorking else { return }
-        guard can(ClipsAPI.StudioBuild.name), can(ClipsAPI.StudioMake.name) else { return tell("Making the video needs the next update of GenesisTools.", true) }
+        guard can(ClipsAPI.StudioBuild.name), can(ClipsAPI.StudioMake.name) else { return tell(.init(.newerService("Making the video"))) }
         (question, wantsMovie) = (nil, true)
         HubMainBusy.measure("clips.studio.make")
         start(ClipsAPI.StudioMake.name) { [self] in
@@ -251,7 +251,7 @@ extension StudioModel {
 
     /// The first look draws the clip with its captions, as it would be posted.
     func play() {
-        guard part != nil else { return tell(movie == nil ? "There is no movie yet. \"Make the video\" makes one." : "These words are new, so the movie does not have them yet.", false) }
+        guard part != nil else { return tell(.init(text: movie == nil ? "There is no movie yet. \"Make the video\" makes one." : "These words are new, so the movie does not have them yet.")) }
         if preview.shown == nil, preview.failure == nil, !preview.isRendering, can(ClipsAPI.Preview.name) {
             preview.ask(for: nil, plays: true, after: .zero)
         } else if !preview.isRendering { player.toggle() }

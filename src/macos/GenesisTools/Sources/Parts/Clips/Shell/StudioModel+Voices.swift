@@ -14,6 +14,8 @@ extension StudioModel {
         case loading(model: String, share: Double?)
         /// What a post says about this voice.
         case note(String)
+        /// The voice of the video cannot speak on this Mac.
+        case unusable(String)
     }
 
     var voiceChoice: ClipsStudio.VoiceChoice? {
@@ -22,12 +24,19 @@ extension StudioModel {
     }
 
     /// The sentences cannot be spoken before the model of their voice is on this Mac.
-    var voiceNeedsLoad: Bool { voiceChoice?.missing != nil && studio?.needs.contains { $0.waitsForModel == true } == true }
+    var voiceNeedsLoad: Bool { voiceChoice?.missing != nil && speechWaits }
+
+    /// A sentence that is not spoken yet waits for the voice. What is spoken already needs no voice any more.
+    private var speechWaits: Bool { studio?.needs.contains { $0.waitsForModel == true } == true }
+
+    /// Why nothing can be made with this voice, for the large key.
+    var voiceStops: String? { voiceNeedsLoad ? "Load the voice first. The key is beside its size." : speechWaits ? studio?.voiceProblem : nil }
 
     private func key(_ choice: ClipsStudio.VoiceChoice) -> String { "\(choice.voice.provider)/\(choice.voice.model)" }
 
     var voiceLine: VoiceLine? {
         guard let voice = studio?.video.series.voice else { return nil }
+        if let problem = studio?.voiceProblem { return .unusable(problem) }
         if voice.isOfThisMac { return .tryOnly("\(voice.short) is a voice of this Mac, for a try only. A post with it is stopped.") }
         guard let choice = voiceChoice else { return voicesFailure.map { .unread($0) } }
         if let missing = choice.missing {
@@ -64,6 +73,20 @@ extension StudioModel {
             // The key stays: a load that runs already answers it with its own job.
             voiceFailure = ClipsService.failure(error, of: ClipsAPI.Jobs.name)
         } catch {}
+    }
+
+    /// A voice is learned and forgotten in the Voices window, which every tool shares. What changed there shows when he comes back.
+    func openVoices() {
+        HubMainBusy.measure("clips.studio.openVoices")
+        opensVoices = true
+        openVoicesWindow { [weak self] error in
+            self?.tell(.init(ClipsFailure(sentence: "The Voices window did not open.", detail: "\(error.localizedDescription)\n\(error)")))
+        }
+    }
+
+    func cameBack() {
+        guard opensVoices, openId != nil else { return }
+        Task { await readVideo() }
     }
 
     func readVoicesAgain() {

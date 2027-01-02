@@ -43,7 +43,7 @@ export function toSpeechModel({
 
             return {
                 audio: new Uint8Array(result.audio),
-                warnings: [],
+                warnings: result.note ? [{ type: "other", message: result.note }] : [],
                 response: { timestamp: new Date(), modelId, headers: undefined },
             };
         },

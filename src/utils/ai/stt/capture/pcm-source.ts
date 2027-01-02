@@ -260,12 +260,26 @@ function spawnSource(options: {
     };
 }
 
+/** The launcher of the installed app, for a recording that a person starts. */
+export function installedMicLauncher(): string {
+    const launcher = installedGenesisAppLauncher();
+
+    if (!launcher) {
+        throw new Error(
+            "GenesisTools.app is not installed, so there is no microphone face. Build it with: bun run app " +
+                "(or capture with 'ffmpeg:<device>' / '--pcm-in -')."
+        );
+    }
+
+    return launcher;
+}
+
 /**
  * The GenesisTools.app `--mic` face: the signed bundle owns the microphone TCC grant, so the
  * prompt names GenesisTools, not the terminal. Streams s16le mono PCM at `--rate` on stdout.
  */
 function micSource(options: { sampleRateHz: number; signal?: AbortSignal; launcher?: string }): PcmSource {
-    const launcher = options.launcher ?? installedGenesisAppLauncher();
+    const launcher = options.launcher ?? installedMicLauncher();
     if (options.launcher !== undefined) {
         if (!isAbsolute(options.launcher)) {
             throw new Error("The microphone launcher must be an absolute executable path");
@@ -281,12 +295,6 @@ function micSource(options: { sampleRateHz: number; signal?: AbortSignal; launch
                 cause: error,
             });
         }
-    }
-    if (!launcher) {
-        throw new Error(
-            "GenesisTools.app is not installed, so there is no microphone face. Build it with: bun run app " +
-                "(or capture with 'ffmpeg:<device>' / '--pcm-in -')."
-        );
     }
 
     return spawnSource({

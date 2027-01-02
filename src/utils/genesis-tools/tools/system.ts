@@ -243,3 +243,16 @@ export function clipsMatteCommand(movie: string): string {
 export function clipsVoiceModelCommand(): string {
     return toolCommand("clips studio voice-model");
 }
+
+/** The voices that were learned from a recording. */
+export function voiceListCommand(): string {
+    return toolCommand("say voice list");
+}
+
+export function voiceForgetCommand(id: string): string {
+    return toolCommand("say", "voice", "forget", id, "--yes");
+}
+
+export function voicePartCommand(action: "load" | "remove", part: string): string {
+    return toolCommand("say", "voice", "models", `--${action}`, part, "--yes");
+}

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SUPERTONIC_MEDIA } from "@genesiscz/utils/ai/catalog/media/supertonic";
 import type { MediaOffer } from "@genesiscz/utils/ai/catalog/media/types";
+import { downloadAnswer } from "@genesiscz/utils/cli/person-yes";
 import { htmlToText } from "@genesiscz/utils/markdown/html-to-text";
 import { createCanvas } from "@napi-rs/canvas";
 import { hasYes, proofOf, videoNeeds } from "./check";
@@ -29,7 +30,7 @@ import { captionWords, unspoken, voiceNeed, wordStarts, wordsKey } from "./spoke
 import { newVideo, readVideo, StaleRevision, studioDir } from "./store";
 import { fakeDoor, PAGE_ONE, PAGE_TWO, sentence, VOICE_ROW, videoWith, yesTo } from "./test-video";
 import type { Fact, See, StudioScene, StudioVideo } from "./types";
-import { downloadAnswer, voiceNameFor } from "./voice-model";
+import { voiceNameFor } from "./voice-model";
 
 let home: string;
 const before = process.env.GENESIS_TOOLS_HOME;

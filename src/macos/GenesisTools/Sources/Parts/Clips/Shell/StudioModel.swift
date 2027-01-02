@@ -26,7 +26,7 @@ final class StudioModel {
     let voices: StudioVoices
     let sound = Waveform(span: "clips.studio.sound")
     private let defaults: UserDefaults
-    @ObservationIgnored var tell: (String, Bool) -> Void = { _, _ in }
+    @ObservationIgnored var tell: (ClipsWindowModel.Notice) -> Void = { _ in }
     /// The made video opens in the clip editor.
     @ObservationIgnored var showClip: (String) -> Void = { _ in }
 
@@ -69,6 +69,9 @@ final class StudioModel {
     var voiceFailure: ClipsFailure?
     /// The list of the voices could not be read.
     var voicesFailure: ClipsFailure?
+    /// The Voices window was opened from here, so its changes are read when this window is in front again.
+    @ObservationIgnored var opensVoices = false
+    @ObservationIgnored var openVoicesWindow: (@escaping @MainActor (Error) -> Void) -> Void = { VoicesLaunch.open(failed: $0) }
 
     // What is made (StudioModel+Make).
     var bill: ClipsAPI.StudioMake.Bill?
@@ -252,7 +255,7 @@ final class StudioModel {
         "de": ["Warum ist die Venus heißer als der Merkur?", "Wie schwer ist eine Wolke?", "Warum schwimmt Eis auf Wasser?"],
     ]
 
-    func say(_ error: Error, of method: String) { tell(ClipsService.failure(error, of: method).sentence, true) }
+    func say(_ error: Error, of method: String) { tell(.init(ClipsService.failure(error, of: method))) }
 
     /// An answer of the service. What it has not heard of yet stays on top of it.
     func take(_ next: ClipsStudio) {
@@ -305,7 +308,7 @@ final class StudioModel {
 
     /// The page shows the change at once. When somebody else saved meanwhile, it is made again on the newer script.
     func change(_ title: String, _ edit: @escaping Edit) {
-        guard can(ClipsAPI.StudioSet.name) else { return tell("Changing a sentence needs the next update of GenesisTools.", true) }
+        guard can(ClipsAPI.StudioSet.name) else { return tell(.init(.newerService("Changing a sentence"))) }
         guard let before = studio?.video.scenes, let after = edit(before), after != before else { return }
         HubMainBusy.measure("clips.studio.change")
         steps.append(Step(title: title, before: before, after: after))
@@ -374,7 +377,7 @@ final class StudioModel {
         takenOut = nil
         guard studio?.video.scenes.map(\.content) == from.map(\.content) else {
             (steps, undone) = ([], [])
-            return tell("Somebody else changed the script since then, so it stays as it is.", false)
+            return tell(.init(text: "Somebody else changed the script since then, so it stays as it is."))
         }
         let back = to.first { scene in !from.contains { $0.id == scene.id } }?.id
         put { _ in to }

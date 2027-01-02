@@ -1,3 +1,4 @@
+import { voiceLabel } from "@genesiscz/utils/ai/voices/own-voice";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { SceneCheck, VideoCheck } from "../lib/studio/check";
 import type { See, StudioVideo } from "../lib/studio/types";
@@ -19,7 +20,7 @@ function seeText(see: See): string {
 
 export function videoLines({ id, revision, question, series, scenes, facts, sources, found }: StudioVideo): string[] {
     return [
-        `${question}  (${id}, revision ${revision}, ${series.id}, ${series.language}, voice ${series.voice.name})`,
+        `${question}  (${id}, revision ${revision}, ${series.id}, ${series.language}, voice ${voiceLabel(series.voice.provider, series.voice.name)})`,
         ...scenes.flatMap(({ id: scene, say, sayAs, shots, claims }) => [
             "",
             `${scene}  ${say}${sayAs ? `  [spoken: ${sayAs}]` : ""}`,

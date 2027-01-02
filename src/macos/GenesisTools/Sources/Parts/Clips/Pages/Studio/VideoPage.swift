@@ -74,7 +74,7 @@ struct VideoPage: View {
                 HStack(alignment: .center, spacing: 14) {
                     Button { model.edit(nil) } label: { KeyLabel(title: "Sentence", symbol: "plus") }.buttonStyle(.clipsKey()).fixedSize().disabled(!model.can(ClipsAPI.StudioSet.name)).instantTooltip("Add a sentence")
                     HStack(spacing: 8) {
-                        VoiceMenu(model: model, voice: studio.video.series.voice)
+                        VoiceMenu(model: model, voice: studio.video.series.voice, goneName: studio.voiceName)
                         Button { model.listen() } label: { Image(systemName: "speaker.wave.2.fill").font(.system(size: 12, weight: .bold)) }
                             .buttonStyle(.clipsKey()).disabled(!model.canListen)
                             .instantTooltip(model.canListen ? "Hear the chosen sentence" : "Hear it after \"Make the video\"").accessibilityLabel("Hear the chosen sentence")
@@ -141,10 +141,12 @@ private struct TakenOut: View {
 private struct VoiceMenu: View {
     let model: StudioModel
     let voice: ClipsStudio.Voice
+    /// The name of a learned voice: its own name in the script is an id.
+    let goneName: String?
 
     var body: some View {
         let _ = RenderProbe.hit("clips.voiceMenu")
-        let name = model.voiceChoice?.title ?? voice.short
+        let name = model.voiceChoice?.title ?? goneName ?? voice.short
         MenuButton(style: .clipsKey(), items: items) {
             HStack(spacing: 8) {
                 Image(systemName: "mic.fill").font(.system(size: 11.5, weight: .bold))
@@ -166,11 +168,12 @@ private struct VoiceMenu: View {
             .reduce(into: [ClipsStudio.Voice]()) { if !$0.contains($1) { $0.append($1) } }
         let own = StudioVoices.installed(for: model.language)
         return chosen("Free, and a post may use them", "post") + chosen("Your own voices", "own")
-            + named.map { one in .action(one.short, checked: one == voice) { model.speak(with: one) } } + (named.isEmpty ? [] : [.divider])
+            + named.map { one in .action(one == voice ? goneName ?? one.short : one.short, checked: one == voice) { model.speak(with: one) } } + (named.isEmpty ? [] : [.divider])
             + [.note(own.isEmpty ? "This Mac has no voice for this language" : "Of this Mac, for a try only")]
             + own.map { one in
                 .action(one.name, checked: voice.isOfThisMac && one.name == voice.name) { model.speak(with: .init(accountId: "this-mac", provider: "macos", model: "system", name: one.name)) }
             }
+            + [.divider, .action("Make a voice from a recording…") { model.openVoices() }]
     }
 }
 
@@ -194,7 +197,7 @@ private struct VoiceLinePart: View {
                 details(failure)
                 Button("Try again") { model.readVoicesAgain() }.buttonStyle(.clipsKey()).fixedSize().instantTooltip("Reads the voices again")
             case .loading: Button("Stop") { model.stopVoice() }.buttonStyle(.clipsKey()).fixedSize().disabled(model.voiceJob == nil).instantTooltip("Stop the load")
-            case .tryOnly, .note: EmptyView()
+            case .tryOnly, .note, .unusable: EmptyView()
             }
         }
         .frame(height: ClipsKeyStyle.Size.small.height + ClipsKeyStyle.Size.small.edge)
@@ -207,7 +210,7 @@ private struct VoiceLinePart: View {
 
     private var words: String {
         switch line {
-        case .tryOnly(let words), .note(let words): words
+        case .tryOnly(let words), .note(let words), .unusable(let words): words
         case .missing(let name, let size, let failure): failure.map { "\($0.sentence) \(name) takes \(size)." } ?? "\(name) is not on this Mac yet. It loads once and takes \(size)."
         case .unread(let failure): "The voices could not be read. \(failure.sentence)"
         case .loading(let name, let share): share.map { "Loading \(name), \(Int($0 * 100)) %." } ?? "Loading \(name)."

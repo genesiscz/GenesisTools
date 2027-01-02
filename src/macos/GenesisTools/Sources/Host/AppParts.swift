@@ -55,6 +55,7 @@ package enum AppParts {
     static func stagingRefusal(face flag: String, facesEnabled: Bool) -> String? {
         guard NativeStaging.refuses([flag], facesEnabled: facesEnabled) else { return nil }
         if NativeStaging.settingsFaces.contains(flag) { return "Settings are in staging" }
+        if flag == NativeStaging.voicesFace { return "Voices is in staging" }
         return flag == NativeStaging.clipsFace ? "Clips is in staging" : "The widget is in staging"
     }
 

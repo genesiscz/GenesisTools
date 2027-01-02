@@ -226,7 +226,10 @@ final class ClipsWindow: NSObject, NSWindowDelegate {
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { undo }
 
-    func windowDidBecomeKey(_ notification: Notification) { model.returned() }
+    func windowDidBecomeKey(_ notification: Notification) {
+        model.returned()
+        shell.studio.cameBack()
+    }
 
     func windowWillClose(_ notification: Notification) {
         model.player.pause()
