@@ -100,9 +100,9 @@ function pauseAfter(words: readonly FactOf<"word">[], afterSec: number, duration
     return at - afterSec <= WAIT_SEC ? Math.min(at + 0.1, durationSec) : undefined;
 }
 
-/** The game stops a little after it: the fall, the hit, the red picture. */
-const BEFORE_STOP_SEC = 0.2;
-const HAPPENS_SEC = 2.2;
+/** The game stops a little after it: the fall, the hit, the red picture. The replay holds all of it and the stop. */
+const AFTER_STOP_SEC = 0.3;
+const HAPPENS_SEC = 2.7;
 /** Long enough to see what he does, and no longer: then the clip goes on. */
 const FACE_SEC = { most: 4, least: 1.2 };
 /** A laugh this strong is his, and nothing may stand in it. */
@@ -119,7 +119,7 @@ function rangeOf(moment: Moment, { facts }: Scene): SpanValue {
     const happening = itHappened.of(moment);
 
     if (happening) {
-        const end = Math.max(HAPPENS_SEC, happening.atSec - BEFORE_STOP_SEC);
+        const end = Math.min(facts.durationSec, Math.max(HAPPENS_SEC, happening.atSec + AFTER_STOP_SEC));
         return { fromSec: sec(end - HAPPENS_SEC), toSec: sec(end) };
     }
 

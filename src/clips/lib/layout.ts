@@ -50,14 +50,18 @@ export type LayoutSpan =
 /** Where the camera stands over time, in the words of the editor. */
 export type CameraKeys = NonNullable<NonNullable<Extract<EditOp, { op: "frame" }>["layout"]>["focusTrack"]>;
 
-/** What a person wants of the camera on the head. Absent: the picture fills the height with the head in the middle. */
+/** "always": the face stays in the middle. "calm": the camera moves only when the head leaves it. */
+export const FOLLOWS = ["always", "calm", "still"] as const;
+export type Follow = (typeof FOLLOWS)[number];
+
+/** What a person wants of the camera on the head. Absent: the picture fills the height with the face in the middle. */
 export interface HeadView {
     /** 1.5 shows two thirds of the height. */
     closer: number;
     /** The head stands this share of the picture to the right of its middle. */
     aside: number;
-    /** The camera does not go with the head. */
-    still: boolean;
+    /** How the camera goes with the head. */
+    follow: Follow;
     /** The height of the heads in the source, 0..1 from its top. A closer view stands around it. */
     y: number;
 }
@@ -220,14 +224,14 @@ export function planLayout({
     };
     const shown = (canvas.width / canvas.height) * (source.height / source.width);
     const hasStack = scenes.some((scene) => scene.layout || (windowOf(scene) && may.stack(scene.fromSec)));
-    const isUsual = !head || (head.closer === 1 && head.aside === 0 && !head.still);
+    const isUsual = !head || (head.closer === 1 && head.aside === 0 && head.follow === "always");
     const persons = factsOf(facts, "head").filter(({ box }) => box.height >= MIN_PERSON_HEAD);
     const view = isUsual
         ? undefined
         : {
               closer: head.closer,
               aside: head.aside,
-              still: head.still,
+              follow: head.follow,
               y: persons.length > 0 ? median(persons.map(({ box }) => middleOf(box).y)) : 0.5,
           };
     const viewed = (span: LayoutSpan): LayoutSpan => (span.kind === "head" && view ? { ...span, view } : span);

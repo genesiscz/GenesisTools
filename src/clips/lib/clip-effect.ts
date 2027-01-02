@@ -101,6 +101,8 @@ export abstract class ClipEffect<P extends readonly EffectParam[] = readonly Eff
     readonly acceptsItself?: true;
     /** Off until a person switches it on: for an effect whose mistakes can harm somebody. */
     readonly offAtFirst?: true;
+    /** Only a suggestion in the list: no draft and no style takes it, unless a person wants it in every clip. */
+    readonly onlyOffered?: true;
     /** It is about one certain thing (a swear word, a number that changes), so nobody can have it in every clip. */
     readonly needsItsMoment?: true;
     /** Its moments have a list of their own (the rude words of a clip), so the director never offers one as an idea. */

@@ -157,9 +157,11 @@ struct ClipsScan {
                 lines.fact("other-face", ["atSec": seconds(sample.atSec), "box": face.box.boxFields])
             }
             for face in shown {
-                lines.fact("head", ["atSec": seconds(sample.atSec), "box": face.box.boxFields,
-                                    "mouthOpen": face.mouthOpen.map { seconds($0) } ?? NSNull(),
-                                    "yaw": face.yaw.map { ($0 * 10).rounded() / 10 } ?? NSNull()])
+                var fields: [String: Any] = ["atSec": seconds(sample.atSec), "box": face.box.boxFields,
+                                             "mouthOpen": face.mouthOpen.map { seconds($0) } ?? NSNull(),
+                                             "yaw": face.yaw.map { ($0 * 10).rounded() / 10 } ?? NSNull()]
+                if let centre = face.centre { fields["centre"] = ["x": seconds(centre.x), "y": seconds(centre.y)] }
+                lines.fact("head", fields)
             }
         }
         return ["frames": samples.count, "framesWithHead": withHead, "framesTracked": samples.filter(\.tracked).count]

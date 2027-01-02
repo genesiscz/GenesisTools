@@ -120,8 +120,19 @@ describe("the room for a head", () => {
         const face = { x: 0.4, y: 0.3, width: 0.12, height: 0.22 };
         const turned = heads(0, 10, () => face).map((fact) => (fact.kind === "head" ? { ...fact, yaw: 40 } : fact));
         const [key, ...more] =
-            planCamera({ facts: factsWith(turned), shown: SHOWN, spans: [{ kind: "head", fromSec: 0, toSec: 30 }] })
-                ?.keys ?? [];
+            planCamera({
+                facts: factsWith(turned),
+                shown: SHOWN,
+                // A camera that follows the face holds the nose, so this is about the calm one.
+                spans: [
+                    {
+                        kind: "head",
+                        fromSec: 0,
+                        toSec: 30,
+                        view: { closer: 1, aside: 0, follow: "calm", y: 0.5 },
+                    },
+                ],
+            })?.keys ?? [];
         expect(more).toEqual([]);
         expect(key.x).toBeCloseTo(0.433, 2);
     });

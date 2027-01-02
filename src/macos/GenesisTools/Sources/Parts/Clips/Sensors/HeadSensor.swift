@@ -13,6 +13,9 @@ final class HeadSensor {
         /// Where the face looks, in degrees: 0 into the camera, above 0 to the right side of the picture. Nil when the
         /// tracker found the face and not the face finder.
         var yaw: Double?
+        /// The point between the eyes and the nose, 0...1 from the top left: what a camera that follows a face holds in
+        /// its middle. Nil when the landmarks were not read.
+        var centre: CGPoint?
     }
 
     struct Sample {
@@ -38,7 +41,8 @@ final class HeadSensor {
         last = (frame, main)
         tracker = nil
         return Sample(atSec: frame.atSec, faces: found.map { Face(box: $0.boundingBox.fromTop, mouthOpen: Self.mouthOpen($0, in: frame.pixels),
-                                                                          yaw: Self.yaw($0, in: turns.results ?? [])) })
+                                                                          yaw: Self.yaw($0, in: turns.results ?? []),
+                                                                          centre: Self.centre($0, in: frame.pixels)) })
     }
 
     private func track(_ frame: SampledFrame) throws -> Sample {
@@ -65,6 +69,20 @@ final class HeadSensor {
         let same = faces.max { $0.boundingBox.overlap(face.boundingBox) < $1.boundingBox.overlap(face.boundingBox) }
         guard let same, same.boundingBox.overlap(face.boundingBox) > 0.3, let yaw = same.yaw else { return nil }
         return yaw.doubleValue * 180 / .pi
+    }
+
+    private static func centre(_ face: VNFaceObservation, in pixels: CVPixelBuffer) -> CGPoint? {
+        guard let marks = face.landmarks, let left = marks.leftEye, let right = marks.rightEye, let nose = marks.nose else { return nil }
+        let size = CGSize(width: CVPixelBufferGetWidth(pixels), height: CVPixelBufferGetHeight(pixels))
+        let mean = { (region: VNFaceLandmarkRegion2D) -> CGPoint in
+            let points = region.pointsInImage(imageSize: size)
+            let count = CGFloat(Swift.max(1, points.count))
+            return CGPoint(x: points.map(\.x).reduce(0, +) / count, y: points.map(\.y).reduce(0, +) / count)
+        }
+        let one = mean(left), two = mean(right), tip = mean(nose)
+        let x = ((one.x + two.x) / 2 + tip.x) / 2, y = ((one.y + two.y) / 2 + tip.y) / 2
+        // Vision counts from the bottom, the facts from the top.
+        return CGPoint(x: x / size.width, y: 1 - y / size.height)
     }
 
     private static func mouthOpen(_ face: VNFaceObservation, in pixels: CVPixelBuffer) -> Double? {

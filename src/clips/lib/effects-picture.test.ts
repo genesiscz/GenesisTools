@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyOp, wholeProject } from "@genesiscz/utils/recording-editor/project";
+import { applyOp, type EditOp, wholeProject } from "@genesiscz/utils/recording-editor/project";
 import { BREATHING, breathingBeats } from "./breathing";
 import { fights } from "./claims";
 import { propose, withinBudget } from "./director";
@@ -17,7 +17,7 @@ import type { Box, Fact, FactOf } from "./facts";
 import { layoutAt, planLayout } from "./layout";
 import { OWNERS_LOOK } from "./look";
 import { overlap, takenBy } from "./place-text";
-import type { Proposal } from "./proposals";
+import type { ClipContext, Proposal } from "./proposals";
 import { LOW_ZONE } from "./safe-zone";
 import { crash } from "./test-cases";
 import { contextWith, factsWith, HEAD, heads, of, SOURCE, speech, WEBCAM } from "./test-facts";
@@ -300,9 +300,11 @@ describe("reaction first", () => {
         const label = teaser.ops.find((op) => op.op === "text");
         expect(label).toMatchObject({ text: "O 18 s dřív", from: 0 });
         expect(teaser.ops[0]).toMatchObject({ op: "speed", factor: 1, replayAt: 0 });
-        const edit = editWith(teaser);
-        // The whole clip plays after the teaser: nothing is hidden.
-        expect(edit.clips.slice(1).reduce((sum, clip) => sum + clip.toUs - clip.fromUs, 0)).toBe(30_000_000);
+        // The scratch needs its length measured, which only a real accept does.
+        const edit = editWith({ ...teaser, ops: teaser.ops.filter((op) => op.op !== "voiceover") });
+        // The whole clip plays after the teaser and the way back: nothing is hidden.
+        const rest = edit.clips.slice(1).filter((clip) => clip.speed === 1);
+        expect(rest.reduce((sum, clip) => sum + clip.toUs - clip.fromUs, 0)).toBe(30_000_000);
         expect(takenBy(teaser.ops).some((text) => overlap(text.box, { ...PERSON, x: 0.3, width: 0.4 }))).toBe(false);
     });
 
@@ -317,9 +319,82 @@ describe("reaction first", () => {
         const moment = { fromSec: 18, toSec: 20, peakSec: 18.2, score: 1, sure: 1, say: "", parts: [] };
         const own = { ...scene.values(reactionFirst.id, reactionFirst.params), when: { fromSec: 6, toSec: 8 } };
         const built = reactionFirst.build(moment, own, { facts, context: scene });
-        expect(built).toMatchObject({ fromSec: 0, toSec: 2 });
+        expect(built).toMatchObject({ fromSec: 0, toSec: 2.8 });
         // The words count back from what was shown, not from a peak that the moved teaser does not hold.
         expect(built).toMatchObject({ values: { text: "O 8 s dřív" } });
+    });
+
+    const camera: Box = { x: 0.3, y: 0.1, width: 0.4, height: 0.6 };
+    const game: Box = { x: 0.1, y: 0, width: 0.5, height: 1 };
+    const stack = { kind: "stack", seam: 0.36, webcam: camera, game } as const;
+    const alone = {
+        kind: "parts",
+        layout: "camera-wide",
+        parts: [
+            {
+                part: "camera",
+                source: camera,
+                canvas: { x: 0, y: 0, width: 1, height: 0.2 },
+                shape: "rect",
+                role: "backdrop",
+            },
+            { part: "camera", source: camera, canvas: { x: 0, y: 0.19, width: 1, height: 0.52 }, shape: "rect" },
+        ],
+    } as const;
+    const teaserOf = (layout: ClipContext["layout"]) =>
+        reactionFirst.propose(factsWith([...face, laugh, loud]), contextWith({ layout }))[0];
+    const layers = (ops: readonly EditOp[]) => ops.flatMap((op) => (op.op === "layerAdd" ? [op] : []));
+
+    test("a teaser from where the camera is alone keeps the layout that the clip opens with", () => {
+        const teaser = teaserOf([
+            { ...stack, fromSec: 0, toSec: 12 },
+            { ...alone, fromSec: 12, toSec: 30, parts: [...alone.parts] },
+        ]);
+        const [close, below] = layers(teaser.ops);
+        expect(close).toMatchObject({ name: "Only the face", y: 0.18 });
+        expect(below).toMatchObject({ name: "The game below it", crop: game });
+        expect(below.y).toBeCloseTo(0.68);
+    });
+
+    test("a game on pause is not borrowed: it would be an empty band under the face", () => {
+        const layout: ClipContext["layout"] = [
+            { ...stack, fromSec: 0, toSec: 12 },
+            { ...alone, fromSec: 12, toSec: 30, parts: [...alone.parts] },
+        ];
+        const facts = factsWith([...face, laugh, loud, ...moving(() => 0)]);
+        const [teaser] = reactionFirst.propose(facts, contextWith({ layout }));
+        const [close, below] = layers(teaser.ops);
+        expect(close).toMatchObject({ y: 0.5, width: 1 });
+        expect(below).toBeUndefined();
+    });
+
+    test("with no game to open with, the close face takes the whole upright picture", () => {
+        const teaser = teaserOf([{ ...alone, fromSec: 0, toSec: 30, parts: [...alone.parts] }]);
+        const [close, below] = layers(teaser.ops);
+        expect(close).toMatchObject({ y: 0.5, width: 1 });
+        expect(below).toBeUndefined();
+        const crop = close.crop ?? { width: 0, height: 0 };
+        expect((crop.width * SOURCE.width) / (crop.height * SOURCE.height)).toBeCloseTo(9 / 16, 2);
+        expect(crop.width).toBeGreaterThan(PERSON.width);
+    });
+
+    test("the picture runs back only through the layout that the clip opens with", () => {
+        const teaser = teaserOf([
+            { ...stack, fromSec: 0, toSec: 12 },
+            { ...alone, fromSec: 12, toSec: 30, parts: [...alone.parts] },
+        ]);
+        const stills = teaser.ops.flatMap((op) => (op.op === "speed" && op.factor < 1 ? [op] : []));
+        expect(stills.length).toBeGreaterThan(3);
+        expect(Math.max(...stills.map((still) => Number(still.to)))).toBeLessThanOrEqual(12);
+    });
+
+    test("the way back starts before the game stopped, not on its pause screen", () => {
+        const layout: ClipContext["layout"] = [{ ...stack, fromSec: 0, toSec: 30 }];
+        const facts = factsWith([...face, laugh, loud, ...moving((sec) => (sec < 10 ? 20 : 0))]);
+        const [teaser] = reactionFirst.propose(facts, contextWith({ layout }));
+        const stills = teaser.ops.flatMap((op) => (op.op === "speed" && op.factor < 1 ? [op] : []));
+        expect(stills.length).toBeGreaterThan(3);
+        expect(Math.max(...stills.map((still) => Number(still.to)))).toBeLessThan(10);
     });
 
     test("a loud voice alone, a reaction at the start and a hidden face give none", () => {
@@ -348,7 +423,7 @@ describe("it happened here", () => {
     test("the fall plays again at once, and then his face stands close", () => {
         const [replay] = came(crash);
         const again = replay.ops.find((op) => op.op === "speed");
-        expect(again).toMatchObject({ from: 12.6, to: 14.8, replayAt: 15.2, factor: 0.5 });
+        expect(again).toMatchObject({ from: 12.6, to: 15.3, replayAt: 15.4, factor: 0.5 });
         const face = replay.ops.find((op) => op.op === "layerAdd");
         // The game waits, so he gets half of the picture and the edge to the game stands there for so long.
         expect(face).toMatchObject({ name: "Only the face", y: 0.25 });
