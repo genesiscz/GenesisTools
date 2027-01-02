@@ -6,7 +6,8 @@ import { ownValue } from "@genesiscz/utils/object";
 import { type AudioFacts, audioLanesOf } from "./audio-lanes";
 import { bubbleRect } from "./camera";
 import { focusAt } from "./focus-track";
-import { layerOrderOf } from "./layers";
+import { missingLayerSentence } from "./layer-files";
+import { layerOrderOf, type MediaLayer } from "./layers";
 import { isPictureFile } from "./overlays";
 import {
     applyOp,
@@ -72,6 +73,8 @@ export interface EditFacts {
     // R4 voiceover clips
     /** The ids of the voiceover clips whose file is gone; absent is none checked. */
     missingVoiceovers?: readonly string[];
+    /** The pictures and films over the movie whose file is gone; absent is none checked. */
+    missingLayers?: readonly MediaLayer[];
     // R7 10 zoom edge text
     /** The screen text read so far (the OCR cache of findText/hideText, or a frames recording's); absent: not read. */
     screenText?: ReadonlyArray<{
@@ -275,6 +278,18 @@ export function checkProject(project: EditProject, facts: EditFacts): EditIssue[
             // The name first, so a long path does not hide what is missing; the whole path after it.
             message: `The music file "${music.file.split(/[/\\]/).pop()}" is gone, so the export plays without music (it was ${music.file})`,
             fix: 'movie.music({ file: "<the file>" }) or movie.music({ enabled: false })',
+        });
+    }
+
+    for (const layer of facts.missingLayers ?? []) {
+        issues.push({
+            severity: "fix",
+            kind: "layer-missing",
+            item: `layer ${layer.id}`,
+            message: missingLayerSentence(layer),
+            fix: `movie.layer("${layer.id}", { file: "<the file>" }) or movie.removeLayer("${layer.id}")`,
+            at: seconds(layer.startUs),
+            action: { label: "Remove", ops: [{ op: "layerRemove", id: layer.id }] },
         });
     }
 

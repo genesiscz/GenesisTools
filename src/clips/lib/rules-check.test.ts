@@ -45,6 +45,15 @@ test("a movie that lost parts is told first and refuses nothing", () => {
     });
 });
 
+test("a picture whose file is gone is told and refuses nothing", () => {
+    const gone = [
+        'The file "logo.png" is not there, so the movie is made without it (it should be /pictures/logo.png)',
+    ];
+    const { verdict, findings } = checkClip({ ...input, gone });
+    expect(verdict).toBe(checkClip(input).verdict);
+    expect(findings[0]).toEqual({ rule: "movie", status: "check", message: gone[0] });
+});
+
 const missing = (patch: Partial<CheckInput>) =>
     checkClip({ ...input, ...patch })
         .findings.filter((f) => f.status === "missing")

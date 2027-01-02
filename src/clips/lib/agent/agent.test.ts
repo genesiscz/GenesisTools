@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { type EditProject, editProjectSchema } from "@genesiscz/utils/recording-editor/project";
+import { missingLayers } from "@genesiscz/utils/recording-editor/layer-files";
+import { applyOp, type EditProject, editProjectSchema } from "@genesiscz/utils/recording-editor/project";
 import { toolGroup } from "../../mcp/genesis-tools";
 import { clipSchema, saveClip } from "../clip";
 import type { Fact } from "../facts";
@@ -117,11 +118,30 @@ function evidence(change: Partial<Evidence> = {}): Evidence {
         loudness: { lufs: -14, peakDb: -2 },
         exportEvens: false,
         lost: null,
+        gone: [],
         ...change,
     };
 }
 
 const rules = (change: Partial<Evidence>) => findingsOf(evidence(change)).map((finding) => finding.rule);
+
+it("a picture whose file was deleted is a finding that one press takes out", () => {
+    const [layer] = missingLayers(
+        applyOp(edit(), {
+            op: "layerAdd",
+            kind: "image",
+            file: "/nowhere/logo.png",
+            startUs: 3_000_000,
+            endUs: 5_000_000,
+        })
+    );
+    expect(findingsOf(evidence({ gone: [layer] })).find(({ rule }) => rule === "file-gone")).toMatchObject({
+        playsSec: 3,
+        sees: 'The file "logo.png" is not there, so the movie is made without it (it should be /nowhere/logo.png)',
+        weight: "fix",
+        repair: { ops: [{ op: "layerRemove", id: layer.id }] },
+    });
+});
 
 it("a movie that lost parts is a finding at the second of the first one", () => {
     const what = "This file has a hole.";

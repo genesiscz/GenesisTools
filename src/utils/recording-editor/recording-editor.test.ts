@@ -60,6 +60,7 @@ import {
     silenceDetectArgs,
 } from "@genesiscz/utils/recording-editor/idle";
 import { laneItems, resolveLanes } from "@genesiscz/utils/recording-editor/lanes";
+import { missingLayers } from "@genesiscz/utils/recording-editor/layer-files";
 import {
     audibleTracks,
     integratedLoudness,
@@ -1670,6 +1671,15 @@ describe("edit project (edit.json)", () => {
         expect(checkProject(unscored, { ...facts, musicFileExists: false })[0]?.message).toBe(
             'The music file "song.m4a" is gone, so the export plays without music (it was /gone/song.m4a)'
         );
+        const logo = { op: "layerAdd", kind: "image", file: "/gone/logo.png", startUs: 0, endUs: 1_000_000 } as const;
+        const pictured = applyOp(project, logo);
+        const [layer] = missingLayers(pictured);
+        const gone = checkProject(pictured, { ...facts, missingLayers: [layer] });
+        expect(gone.find(({ kind }) => kind === "layer-missing")).toMatchObject({
+            severity: "fix",
+            message: 'The file "logo.png" is not there, so the movie is made without it (it should be /gone/logo.png)',
+            action: { ops: [{ op: "layerRemove", id: layer.id }] },
+        });
         const spotId = project.redactions?.[0]?.id;
         expect(issues[2]?.fix).toBe(`movie.retime({ id: "${spotId}", to: 8.5 })`);
         expect(applyOp(project, { op: "retime", id: spotId ?? "", to: 8.5 }).redactions?.[0]?.endUs).toBe(8_500_000);

@@ -988,7 +988,10 @@ describe("recording sound facts", () => {
             project.clips[0].fromUs = 3_000_000;
             writeProject(edit, project);
             const image = { op: "layerAdd", kind: "image", file: "logo.png" } as const;
-            await edits.editProject(edit, [image], { playheadUs: 7_000_000 });
+            const { warnings } = await edits.editProject(edit, [image], { playheadUs: 7_000_000 });
+            expect(warnings).toEqual([
+                'The file "logo.png" is not there, so the movie is made without it (it should be logo.png)',
+            ]);
             await edits.editProject(edit, [image]);
             expect(readProject(edit).layers?.media.map(({ startUs, endUs }) => [startUs, endUs])).toEqual([
                 [7_000_000, 12_000_000],

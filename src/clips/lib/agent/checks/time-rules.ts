@@ -1,3 +1,4 @@
+import { missingLayerSentence } from "@genesiscz/utils/recording-editor/layer-files";
 import type { EditOp } from "@genesiscz/utils/recording-editor/project";
 import { EFFECTS } from "../../director";
 import { APPS_LUFS, MOST_GAIN_DB } from "../../export-loudness";
@@ -151,6 +152,17 @@ export function lostMovie({ lost, project }: Evidence): Finding[] {
     return lost
         ? [{ rule: "movie-lost", playsSec: playsAt(project, lost.atSec) ?? 0, sees: lost.say, weight: "fix" }]
         : [];
+}
+
+/** A picture that somebody put over the clip, and whose file was moved or deleted since. */
+export function goneFiles({ gone, project }: Evidence): Finding[] {
+    return gone.map((layer) => ({
+        rule: "file-gone",
+        playsSec: playsAt(project, layer.startUs / 1e6) ?? 0,
+        sees: missingLayerSentence(layer),
+        weight: "fix",
+        repair: { say: "takes its place out of the clip", ops: [{ op: "layerRemove", id: layer.id }] },
+    }));
 }
 
 /** Seconds in which nothing is heard. One with an effect in it is meant. */
