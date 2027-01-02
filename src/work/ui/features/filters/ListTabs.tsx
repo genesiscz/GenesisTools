@@ -51,6 +51,8 @@ function Tab({
             params={{ project }}
             search={next}
             className="work-tab"
+            // The address of All is a part of every other one, and a link counts a part as the page it is on.
+            activeOptions={{ exact: true }}
             aria-current={current ? "page" : undefined}
             onClick={(event) => {
                 if (!isPlainClick(event)) {

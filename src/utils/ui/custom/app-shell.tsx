@@ -76,8 +76,9 @@ export function AppShell({
                 <SidebarInset className="min-w-0 bg-transparent">
                     <header
                         className={cn(
-                            "sticky top-0 z-10 flex items-center gap-3 border-b border-primary/20 bg-background/70 backdrop-blur-xl px-4",
-                            compact ? "min-h-11 py-1" : "min-h-16 py-2.5"
+                            "sticky top-0 z-10 flex items-center gap-3 border-b border-primary/20 backdrop-blur-xl px-4",
+                            // A dense page scrolls text under the bar, and at 70% it stays readable there.
+                            compact ? "min-h-11 bg-background/95 py-1" : "min-h-16 bg-background/70 py-2.5"
                         )}
                     >
                         <SidebarTrigger className="size-9 p-2 text-muted-foreground hover:text-amber-500 hover:bg-amber-500/10 transition-colors rounded-lg shrink-0" />

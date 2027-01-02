@@ -900,7 +900,7 @@ export function GroupRow({ row, index, titles, measure }: GroupRowProps) {
                 <span className="work-count">{count}</span>
                 {hours > 0 && (
                     <span className="work-count" title="The estimates of the items in this group">
-                        {hours} h
+                        · {hours} h
                     </span>
                 )}
             </span>
