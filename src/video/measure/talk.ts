@@ -3,6 +3,7 @@ import { speakerOf } from "@genesiscz/utils/video/measure/evidence";
 import { type Exchange, exchangesOf } from "@genesiscz/utils/video/measure/exchange";
 import {
     type Check,
+    FAIRNESS,
     fairnessOf,
     fairOf,
     type ReaderFairnessId,
@@ -192,7 +193,8 @@ export interface FairAsk {
     speaker: string;
     question: ReaderFairnessId;
     answer: Verdict["answer"];
-    because: string;
+    /** A person needs no reason; a model does. */
+    because?: string;
     model?: string;
 }
 
@@ -200,7 +202,8 @@ export function answerFair(analysis: Analysis, { speaker, question, answer, beca
     const notes = loadNotes(analysis.id);
     const of = `speaker:${speaker}`;
     const by: Writer = model ? { kind: "model", model } : { kind: "person" };
-    const entry: FairAnswer = { answer, because, by, at: new Date().toISOString(), agreed: false };
+    const why = because ?? (answer === "no" ? FAIRNESS[question].no : "a person answered so");
+    const entry: FairAnswer = { answer, because: why, by, at: new Date().toISOString(), agreed: false };
     saveNotes(analysis.id, {
         ...notes,
         fairness: { ...notes.fairness, [of]: { ...notes.fairness[of], [question]: entry } },

@@ -383,7 +383,7 @@ export const measureFair = defineMethod({
         speaker: z.string().optional().describe("the id of a voice: A"),
         question: z.enum(READER_FAIRNESS_IDS).optional().describe("the question that you answer"),
         answer: verdictSchema.optional(),
-        because: z.string().optional().describe("why you answer so"),
+        because: z.string().optional().describe("why you answer so; a person can leave it out"),
         model: z.string().optional().describe("the model that answers; absent: a person"),
         agree: z.boolean().optional().describe("a person agrees with every answer that a model gave"),
     }),
@@ -807,8 +807,12 @@ export const measureHandlers: RpcHandlers<{ methods: typeof MEASURE_METHODS }, M
         saveAnalysis(analysis);
 
         if (question !== undefined || answer !== undefined) {
-            if (speaker === undefined || question === undefined || answer === undefined || !because) {
-                throw new Error("An answer needs --speaker, --question, --answer and --because");
+            if (speaker === undefined || question === undefined || answer === undefined) {
+                throw new Error("An answer needs --speaker, --question and --answer");
+            }
+
+            if (model && !because) {
+                throw new Error("An answer of a model needs --because");
             }
 
             answerFair(analysis, { speaker, question, answer, because, model });

@@ -455,6 +455,12 @@ describe("talk about a video", () => {
         const [first, second] = fairnessTable(analysis, talk);
         expect(second.fair.answer).toBe("no");
         expect(first.checks.find(({ id }) => id === "same-topic")?.writer).toBeNull();
+
+        // A press on "No" gives no words of its own, and the meter still has to say what is not fair.
+        answerFair(analysis, { speaker: "B", question: "same-topic", answer: "no" });
+        expect(fairnessTable(analysis, talk, "B")[0].fair.because).toEndWith(
+            "it is about a topic that does not compare"
+        );
     });
 
     test.each([
