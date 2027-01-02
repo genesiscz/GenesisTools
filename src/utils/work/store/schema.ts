@@ -470,4 +470,11 @@ export const WORK_MIGRATIONS: Migration[] = [
             db.run("ALTER TABLE intake_state ADD COLUMN judge_calls INTEGER NOT NULL DEFAULT 0");
         },
     },
+    {
+        id: "2027-01-work-intake-bound",
+        description: "intake: which chat each name that the owner gave stands for",
+        apply(db) {
+            db.run("ALTER TABLE intake_state ADD COLUMN bound TEXT");
+        },
+    },
 ];

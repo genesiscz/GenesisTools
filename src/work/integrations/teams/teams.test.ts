@@ -6,6 +6,7 @@ import { makeTempDir } from "@genesiscz/utils/paths";
 import type { JudgeLine, JudgeLines } from "@genesiscz/utils/work/integrations/judge";
 import type { IntegrationConfig } from "@genesiscz/utils/work/integrations/shapes";
 import type { RunTally } from "@genesiscz/utils/work/integrations/types";
+import { namedIds } from "../chats.testing";
 import { teamsIntegration } from "./index";
 import { openTeams } from "./reader";
 
@@ -23,6 +24,8 @@ interface Said {
     from: string;
     text: string;
     time: number;
+    /** A higher one is a later edit. */
+    version?: number;
     mentions?: string[];
     type?: string;
     deleted?: boolean;
@@ -52,25 +55,27 @@ function store(chats: ReturnType<typeof chat>[], said: Said[]): void {
             replychains: [...chains].map(([conversationId, lines]) => ({
                 conversationId,
                 messageMap: Object.fromEntries(
-                    lines.map(({ id, from, text, time, mentions = [], type = "Text", deleted = false }) => [
-                        id,
-                        {
+                    lines.map(
+                        ({ id, from, text, time, version = time, mentions = [], type = "Text", deleted = false }) => [
                             id,
-                            conversationId,
-                            originalArrivalTime: time,
-                            creator: from,
-                            fromUserId: from,
-                            imDisplayName: NAMES[from],
-                            isSentByCurrentUser: from === ME,
-                            messageType: type,
-                            content: text,
-                            version: time,
-                            properties: {
-                                mentions: mentions.map((mri) => ({ mri, displayName: NAMES[mri] })),
-                                ...(deleted ? { deletetime: time + 1 } : {}),
+                            {
+                                id,
+                                conversationId,
+                                originalArrivalTime: time,
+                                creator: from,
+                                fromUserId: from,
+                                imDisplayName: NAMES[from],
+                                isSentByCurrentUser: from === ME,
+                                messageType: type,
+                                content: text,
+                                version,
+                                properties: {
+                                    mentions: mentions.map((mri) => ({ mri, displayName: NAMES[mri] })),
+                                    ...(deleted ? { deletetime: time + 1 } : {}),
+                                },
                             },
-                        },
-                    ])
+                        ]
+                    )
                 ),
             })),
             calls: [],
@@ -102,9 +107,9 @@ const judge: JudgeLines = async (lines) => {
     };
 };
 
-async function page(setup: IntegrationConfig, cursor: unknown = null, limit = 25) {
+async function page(setup: IntegrationConfig, cursor: unknown = null, limit = 25, bound?: ReadonlyMap<string, string>) {
     const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
-    const { reads } = teamsIntegration(() => openTeams(NOW, path));
+    const teams = teamsIntegration(() => openTeams(NOW, path));
     const signal = AbortSignal.timeout(5000);
     const input = {
         config: setup,
@@ -116,8 +121,9 @@ async function page(setup: IntegrationConfig, cursor: unknown = null, limit = 25
         tally,
         judge,
         outcomes: new Map(),
+        bound: bound ?? (await namedIds(teams, setup.scopes)),
     };
-    const got = await reads?.page(input, () => true);
+    const got = await teams.reads?.page(input, () => true);
 
     if (got?.kind !== "page") {
         throw new Error(`blocked: ${got?.reason}`);
@@ -213,11 +219,12 @@ test("the reader is asked for the text of the named chats only, and for no text 
     });
 
     for (const names of [["Petra Malá"], []]) {
+        const setup = config(names);
         const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
         const signal = AbortSignal.timeout(5000);
         await spied.reads?.page(
             {
-                config: config(names),
+                config: setup,
                 cursor: null,
                 since: null,
                 limit: 25,
@@ -226,6 +233,7 @@ test("the reader is asked for the text of the named chats only, and for no text 
                 tally,
                 judge,
                 outcomes: new Map(),
+                bound: await namedIds(spied, setup.scopes),
             },
             () => true
         );
@@ -310,6 +318,67 @@ describe("a named chat", () => {
         expect(before).not.toMatch(/deploy at two|lunch is here/);
     });
 
+    describe("with to-me, an edit that adds a mention of him", () => {
+        const setup = config(["Shop release"], { lines: "to-me" });
+        const edit = (id: string, minute: number, text: string, mentions: string[] = [ME]) => ({
+            id,
+            chat: RELEASE,
+            from: "8:orgid:eva",
+            text,
+            time: day(18, 2),
+            version: day(18, minute),
+            mentions,
+        });
+
+        test("gives the line to the model once, and an edit without a mention gives nothing", async () => {
+            const first = await page(setup);
+            expect(asked).toHaveLength(1);
+            store([], [edit("4", 30, "deploy at three", [])]);
+            const second = await page(setup, first.cursor);
+            expect(asked).toHaveLength(1);
+            store([], [edit("4", 40, "deploy at four, please")]);
+            const third = await page(setup, second.cursor);
+            expect(third.entries.map(({ title }) => title)).toEqual(["deploy at four, please"]);
+            await page(setup, third.cursor);
+            expect(asked).toHaveLength(2);
+        });
+
+        test("small pages lose no edit and no new line, and read none twice", async () => {
+            store(
+                [],
+                [10, 11, 12].map((n) => ({ ...edit(`e${n}`, n, `talk ${n}`, []), time: day(18, n) }))
+            );
+            let cursor: unknown = (await page(setup)).cursor;
+            asked = [];
+            store([], [edit("e10", 41, "one, please"), edit("e11", 42, "no", []), edit("e12", 43, "two, please")]);
+            store([], [{ ...edit("new", 44, "three, please"), time: day(18, 44) }]);
+
+            for (let more = true; more; ) {
+                const got = await page(setup, cursor, 1);
+                cursor = got.cursor;
+                more = got.more;
+            }
+
+            const texts = asked.flat().map(({ text }) => text.split(": ")[1]);
+            expect(texts).toEqual(["one, please", "two, please", "three, please"]);
+        });
+    });
+
+    test("a copy that was made anew is read from the start, also when it has as many rows as before", async () => {
+        const setup = config(["Petra Malá"]);
+        const first = await page(setup);
+        cache.close();
+        path = join(makeTempDir("teams-source"), "cache.db");
+        cache = new TeamsCache(path);
+        const said = (n: number) => ({ id: `n${n}`, chat: PETRA, from: "8:orgid:petra", time: day(18, n) });
+        store(
+            [chat(PETRA, "Chat", "Petra Malá", 2, day(18, 9))],
+            Array.from({ length: 9 }, (_, n) => ({ ...said(n), text: n === 0 ? "pay it, please" : "thanks" }))
+        );
+        const second = await page(setup, first.cursor);
+        expect(second.entries.map(({ title }) => title)).toEqual(["pay it, please"]);
+    });
+
     test("goes on by the order of arrival, so a message with an old time is still read", async () => {
         const setup = config(["Petra Malá"]);
         const first = await page(setup);
@@ -338,6 +407,30 @@ describe("a named chat", () => {
         expect((await page(setup, { row: 9_999 })).entries).toHaveLength(2);
     });
 
+    test("messages of one millisecond stand beside each other", async () => {
+        const said = (id: string) => ({ id, chat: PETRA, from: "8:orgid:petra", text: id, time: day(19) });
+        store([], [said("20"), said("21"), said("22")]);
+        const teams = await openTeams(NOW, path);
+        const chats = teams?.chats() ?? [];
+        const lines = teams?.lines({ chats, row: 0, from: new Date(day(19)), limit: 9 }) ?? [];
+        const anchor = lines.find(({ id }) => id === "21");
+
+        expect(anchor).toBeDefined();
+
+        if (teams && anchor) {
+            expect(teams.beside(anchor, "before", 1).map(({ id }) => id)).toEqual(["20"]);
+            expect(teams.beside(anchor, "after", 1).map(({ id }) => id)).toEqual(["22"]);
+        }
+
+        teams?.close();
+    });
+
+    test("a named chat that is silent for months is not gone", async () => {
+        const { tally } = await page(config(["Old times"]), null, 25, new Map([["Old times", "19:old@thread.v2"]]));
+
+        expect(tally.counts["named-gone"]).toBeUndefined();
+    });
+
     test("a message in a channel has no link, because the copy does not hold the ids for one", async () => {
         store(
             [chat(CHANNEL, "Topic", "General", 9, day(20))],
@@ -346,6 +439,12 @@ describe("a named chat", () => {
         const { entries } = await page(config(["General"]));
         expect(entries.map(({ origin }) => origin.link)).toEqual([null]);
     });
+});
+
+test("the sync of the Teams app of this Mac is refused in a test", async () => {
+    const refresh = teamsIntegration().reads?.refresh?.(AbortSignal.timeout(1000), {});
+
+    await expect(refresh).rejects.toThrow("refused in a test process");
 });
 
 test("no copy on this Mac is said, with the command that makes one", async () => {

@@ -33,6 +33,11 @@ export interface ReadContext<S, C> {
     from: Date;
     /** The scopes that the owner named. A source opens the content of a thing only when its scope is one of them. */
     named: ReadonlySet<string>;
+    /**
+     * For a source whose names are no identities (a chat): the id that each named scope had when the owner named it, by
+     * name (`idsOf`). Empty for a source that names its places by a path.
+     */
+    bound: ReadonlyMap<string, string>;
     /** not-asked: one would read, but this run only looks. A personal source opens the text of a thing for "reads" alone. */
     model: "reads" | "not-asked" | "none";
     /** What became of the items of earlier things, by the thing's own id: the newest `OUTCOMES_KEPT` of them. */
@@ -72,6 +77,8 @@ export interface ReadPage<C, Raw> {
     /** After everything the source looked at, also what it left out. null when there was nothing. */
     end: C | null;
     more: boolean;
+    /** The named scopes whose place is not there any more. */
+    gone?: readonly string[];
 }
 export type ReadResult<C, Raw> = ReadPage<C, Raw> | Blocked;
 
@@ -133,6 +140,8 @@ export interface Maybe<W extends string> extends Fact {
     after?: string;
     /** The title when the reader writes none (Jev). Absent: the words themselves. */
     title?: string;
+    /** No quote of it may stand in the item, so `title` also stands for a title of the reader that repeats its words. */
+    unquoted?: true;
     /** Armed when the model says that it is a task. An answer that is all it needs ends it; else the event only tells. */
     watch?: Watch<W>;
     /** Why it is left out while no model reads. */
@@ -146,6 +155,12 @@ export type Finding<W extends string> =
     /** It is not filed, and why. The thing comes again when it changes. */
     | { kind: "withheld"; id: string; why: WithheldReason };
 
+export interface NamesAsk {
+    names: ReadonlySet<string>;
+    /** As in `ReadContext`. */
+    bound: ReadonlyMap<string, string>;
+}
+
 export interface ReadsSpec<S, C, Raw, W extends string, P extends PrivacyKind> {
     everyMinutes: number;
     /** named: only the scopes that the owner named are read. any: all of it is the owner's work (assigned to him). */
@@ -153,6 +168,12 @@ export interface ReadsSpec<S, C, Raw, W extends string, P extends PrivacyKind> {
     /** The cursor comes back from disk as unknown, and this schema parses it. */
     cursor: z.ZodType<C>;
     read(ctx: ReadContext<S, C>): Promise<ReadResult<C, Raw>>;
+    /**
+     * Only for a source whose names can move to another place (a chat): the ids behind these names now, under the names
+     * that a look shows. It is asked when the owner names a scope, and a name without an id is not read. A name that no
+     * place has is left out. No content is opened.
+     */
+    idsOf?(ask: NamesAsk): Promise<ReadonlyMap<string, string> | Blocked>;
     /** Pure rules over one thing. No model, no store, no clock. */
     find(raw: Raw, settings: S): readonly Finding<W>[];
     /** Brings the copy on this Mac up to date before a real run. A dry run never calls it. */
@@ -245,6 +266,8 @@ export interface PageInput {
     signal: AbortSignal;
     tally: RunTally;
     outcomes: ReadonlyMap<string, Outcome>;
+    /** As `ReadContext` has it; absent for none. */
+    bound?: ReadonlyMap<string, string>;
     /** Absent: no model reads this integration. not-asked: one would, but a look spends nothing, so its lines are counted. */
     judge?: JudgeLines | "not-asked";
     /** These lines got no readable answer in several runs, so this run counts them and goes on. */
@@ -266,6 +289,8 @@ export interface Integration<Id extends string = string> {
         /** Nothing is read until the owner named a scope. */
         needsScope: boolean;
         refresh: ((signal: AbortSignal, settings: unknown) => Promise<void>) | null;
+        /** null: its names are paths, so each one stays with its place. */
+        idsOf: ((ask: NamesAsk) => Promise<ReadonlyMap<string, string> | Blocked>) | null;
         /** null: it has no work for a model. */
         ai: ReaderWork | null;
         page(input: PageInput, isLocal: (project: string) => boolean): Promise<Page | Blocked>;

@@ -1,9 +1,12 @@
 /** The run state of each integration on this Mac: one row of `intake_state`, with a lease, so two runs never read at once. */
 import type { Database } from "bun:sqlite";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { z } from "zod";
 import { ORIGIN_KEY_SQL } from "../store/schema";
 import { type IntakeOutcome, type LastRead, lastReadSchema } from "./shapes";
 import type { Outcome } from "./types";
+
+const boundSchema = z.record(z.string(), z.string());
 
 export const INTAKE_LEASE_MS = 300_000;
 /** So many earlier items tell a source what the owner thinks of its finds, and which of them still stand. */
@@ -21,6 +24,8 @@ export interface IntakeRow {
     problem: string | null;
     failures: number;
     lastRead: LastRead | null;
+    /** The id that each scope had when the owner named it, by name (`ReadContext.bound`). */
+    bound: Record<string, string>;
 }
 
 interface StateRow {
@@ -32,6 +37,7 @@ interface StateRow {
     problem: string | null;
     failures: number;
     last_read: string | null;
+    bound: string | null;
 }
 
 export interface RunEnd {
@@ -53,6 +59,8 @@ export interface IntakeStore {
         lease: { owner: string; now: Date },
         saved: { cursor: unknown; readWith: string; since: string | null }
     ): boolean;
+    /** Keeps the ids of these new names, and forgets the id of each name that is not in `named`. */
+    bind(integration: string, named: readonly string[], learnt?: ReadonlyMap<string, string>): void;
     /** Counts one call of the model on this day; false when the limit is reached. */
     countJudge(integration: string, day: string, limit: number): boolean;
     /** Takes the last one back, because nothing was sent. */
@@ -86,6 +94,7 @@ export function intakeStore(db: Database): IntakeStore {
             problem: row?.problem ?? null,
             failures: row?.failures ?? 0,
             lastRead: read.success ? read.data : null,
+            bound: boundSchema.safeParse(parsed(row?.bound ?? null)).data ?? {},
         };
     };
 
@@ -112,6 +121,17 @@ export function intakeStore(db: Database): IntakeStore {
             );
             return moved.changes > 0;
         },
+
+        bind: db.transaction((integration, named, learnt = new Map()) => {
+            const { bound } = peek(integration);
+            const kept = Object.entries(bound).filter(([name]) => named.includes(name));
+
+            if (learnt.size > 0 || kept.length < Object.keys(bound).length) {
+                const saved = SafeJSON.stringify(Object.fromEntries([...kept, ...learnt]), { strict: true });
+                db.run("INSERT OR IGNORE INTO intake_state (integration) VALUES (?)", [integration]);
+                db.run("UPDATE intake_state SET bound = ? WHERE integration = ?", [saved, integration]);
+            }
+        }),
 
         countJudge(integration, day, limit) {
             const counted = db.run(

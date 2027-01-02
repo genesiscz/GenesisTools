@@ -5,6 +5,7 @@
  * their prefix.
  */
 import { workIntakeRunCommand, workIntegrationUseCommand } from "@genesiscz/utils/genesis-tools/tools/work";
+import { repeatsWords } from "@genesiscz/utils/string";
 import { z } from "zod";
 import { ORIGIN_QUOTE_MAX, originSchema } from "../model/origin";
 import type { IntakeEntry } from "../store/decide";
@@ -92,6 +93,7 @@ export function defineIntegration<
                                     await reads.refresh?.(signal, parsed.data);
                                 }
                             },
+                  idsOf: reads.idsOf?.bind(reads) ?? null,
                   ai: reads.ai ?? null,
                   page: (input, isLocal) => readPage({ spec, reads, input, isLocal }),
               }
@@ -199,6 +201,7 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
         cursor: cursor?.data ?? null,
         from: dayStart(since ?? days.sort()[0] ?? config.from),
         named: new Set(Object.keys(config.scopes)),
+        bound: ask.input.bound ?? new Map(),
         model: judge === undefined ? "none" : judge === "not-asked" ? judge : "reads",
         outcomes: ask.input.outcomes,
         limit,
@@ -220,6 +223,11 @@ async function readPage<S, C, Raw, W extends string, P extends PrivacyKind>(ask:
     for (const id of page.unreadable) {
         look(id);
         count(tally, "not-readable", id);
+    }
+
+    for (const name of page.gone ?? []) {
+        look(`gone ${name}`);
+        count(tally, "named-gone", name);
     }
 
     for (const [reason, more] of Object.entries(page.skipped ?? {})) {
@@ -292,8 +300,13 @@ interface Found<F> {
 type Filed<W extends string> = Sure<W> & { urgent?: boolean };
 
 /** An answer ends an item only when an answer is all that it needs; to "I will pay it" the bill is still open. */
-function byVerdict<W extends string>(maybe: Maybe<W>, { title, due, urgent, reply }: JudgeVerdict): Filed<W> {
+function byVerdict<W extends string>(
+    maybe: Maybe<W>,
+    { title: given, due, urgent, reply }: JudgeVerdict,
+    unquoted: readonly string[]
+): Filed<W> {
     const { id, formerly, said, watch } = maybe;
+    const title = given !== null && unquoted.some((words) => repeatsWords(given, words)) ? null : given;
     return {
         kind: "item",
         id,
@@ -360,6 +373,10 @@ async function judged<W extends string>(
     );
     const unreadable = !answer.ok && answer.stop === "unreadable";
     const givenUp = unreadable && giveUp;
+    // The title of one line can repeat another one that the model saw with it.
+    const unquoted = lines.flatMap(({ finding }) =>
+        finding.kind === "maybe" && finding.unquoted ? [finding.text, finding.before ?? "", finding.after ?? ""] : []
+    );
     let at: number | null = null;
 
     for (const [nth, { finding, ...one }] of lines.entries()) {
@@ -371,7 +388,7 @@ async function judged<W extends string>(
         } else if (!answer.ok && !givenUp) {
             at = Math.min(at ?? one.index, one.index);
         } else if (verdict?.mine) {
-            items.push({ ...one, finding: byVerdict(finding, verdict) });
+            items.push({ ...one, finding: byVerdict(finding, verdict, unquoted) });
         } else {
             count(tally, verdict === undefined || verdict === null ? "not-judged" : "no-task", finding.id);
         }

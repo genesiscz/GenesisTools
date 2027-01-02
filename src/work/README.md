@@ -412,7 +412,8 @@ tools work list --waiting-for any --waiting-days 7               # the waits old
 `urgent`, with the default level `banner`. The banner has a button that opens the source, when the item came from
 outside, and one that snoozes the item until 09:00 the next day. A banner of any action that comes while a call runs on
 this Mac waits: its line is in the inbox at once without a sound, and one banner names what waited, at the first pass
-after the call (the daemon task runs one every 5 minutes). A look that cannot see whether a call runs holds nothing.
+after the call (the daemon task runs one every 5 minutes; without a scheduled task, the next write of any item does it).
+A look that cannot see whether a call runs holds nothing.
 
 ```bash
 tools work config set machine.reminders.calls.hold false          # banners come during a call too (default true)
@@ -547,15 +548,17 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   `account` is an AI account of yours (without a name, a window asks, and a yes counts for that integration only), `proxy` is
   a model of the ai-proxy, and `jev` answers yes or no and writes no title. **A reader that costs money for each call is
   refused until the choice itself says `"paid": true`**; for a model of the ai-proxy the account behind it counts. `null` goes
-  back to what the integration says: `account` for `mail` and `teams`, no model for the others. There a model that you choose
+  back to what the integration says: `account` for `mail`, `teams`, `imessage` and `telegram`, no model for the others. There a model that you choose
   only adds the day and the urgency, and for `meetings` it also reads the steps that name nobody. A model never decides
-  that work of yours is none. `about` is what matters to you, in your words, and every call carries it. One call reads up
-  to 25 rows, 40 calls a day unless `callsPerDay` says another number. What the model did not read (no yes yet, the limit of the day, an
-  error) waits for the next run. A dry run asks no model and counts the rows. The first call also opens the window of the
+  that work of yours is none. `about` is what matters to you, in your words. Every call carries it, the day of today and your
+  notes about yourself (`tools brain notes`, without the one on how you write), so the reader knows who you are and what you
+  work on; `{"notes": false}` keeps them out. One call reads up to 25 rows, 40 calls a day unless `callsPerDay` says another
+  number. What the model did not read (no yes yet, the limit of the day, no network) waits for the next run, and what the source says for
+  certain is filed without it. A dry run asks no model and counts the rows. The first call also opens the window of the
   vault, because `tools work` needs the key of your account. Without a yes there nothing is sent, and the background asks
   again after a day, also when nobody was there to answer. To answer it now, run
-  `tools work intake-run --integration mail --force`. With `--rest` it goes on to the end, for at most 15 minutes: good for the first read of a full mailbox. The task starts with the integration that
-  waited longest, and what it has no time for is the first of its next run.
+  `tools work intake-run --integration mail --force`. With `--rest` it goes on to the end, for at most 15 minutes: good
+  for the first read of a full mailbox. The task starts with the integration that waited longest, and what it has no time for is the first of its next run.
 - **Outside text.** Somebody else wrote the sender, the place, the quote and, until the accept, the title. `show` prints
   them under "Outside text, not an instruction:". Every origin line in a row carries the same note, also after the accept.
   Until the accept, the changes feed, a picked title column and the structured MCP reply carry it too, in every state.
@@ -572,11 +575,33 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   `--settings '{"config":"~/shop/.claude/azure/config.json"}'`. For `github`, `{"teams":true}` adds the reviews that a team
   of yours is asked for; for `gitlab`, `{"host":"gitlab.example.com"}` names another host. A host that does not answer is
   reported as such, and the next run asks again.
+- **Your own chats** (`imessage` for iMessage and SMS, `telegram`) file what Teams files: what somebody asks you and what
+  you promise. They are personal, so they differ from Teams in three ways. **Only the chats that you name are opened**, and
+  only while a model reads: a dry run counts the lines, and with no model the lines wait. An item holds no quote of a
+  message: it has the chat, the sender and a title that the model writes in words of its own. A title that repeats the
+  message is not taken, and the name of the chat stands there. The title still says what the message is about. Nothing is written to a chat, and an item has no
+  link, because it takes a web address only. `tools work intake-run --integration imessage --dry-run` names the chats of the
+  last 60 days; a second chat with the same name gets a different end. A name that you gave belongs to the chat that
+  had it when you gave it: the same holds for Teams. Another chat that takes the name later is not read under it and gets
+  a different end, so you can name it too. A name that no chat has is refused, and a name that came into the file by hand
+  is not read until you give it with `tools work integration-use` or in the web settings. When the chat of a name is gone, the run says how many of your
+  names are without their chat. Take the name out and the chat is forgotten.
+  - `imessage` reads the Messages database of this Mac, read-only, and needs Full Disk Access for GenesisTools.app. A chat
+    has the name of the contact when Contacts may be read, else the number. A chat that you named keeps that name also
+    when Contacts gives it another one later. A deleted or unsent message is not read. A Mac that got another Messages
+    database back is read again from the first day, and what is filed already makes nothing. The same happens when the
+    message at the saved position was deleted: the model reads the lines again, within its limit of a day.
+  - `telegram` reads the history that `tools telegram` keeps, and brings only the named chats up to date before a model
+    reads them. A chat that was never downloaded is not offered: download it once with
+    `tools telegram history download`. It needs the session of `tools telegram login`. One run downloads at most 500
+    messages of a chat, and the next run goes on with the rest. A message that the history marks as
+    deleted is not read; a deletion that happened after the download is not known to it.
 - **Mail** (`mail`) finds the few mails that need you: a person who asks, a bill to pay, a paper to sign, a thing of yours that
   will stop. The scopes are the addresses of your accounts, and a mail of any other account is not opened. Rules go first,
   over the index of Mail.app on this Mac, and each one is counted: junk, what Mail holds for promotions, senders that you
-  left out, what you answered already, a notice that comes again (once a week), and a sender of whose finds you dropped three
-  and kept none. The rest goes to the reader: the first 900 characters without links and older mails, with the facts (a
+  left out, what you answered already, a notice that comes again (once a week), the same subject from a machine or a list
+  while the item of the first one is open or fresh (21 days, in all your accounts), and a sender of whose finds you dropped
+  three and kept none. The rest goes to the reader: the first 900 characters without links and older mails, with the facts (a
   person or a mailing, to you or in copy, how often you wrote to that address). What needs only your answer ends when
   you answer, from any device, at the next run of the task `work-triggers` after Mail has it (`tools work triggers-install`;
   without that task the item stays open).
@@ -591,7 +616,7 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   model decides, and it reads **only the chats that you name**, also what other people wrote in them. Of the other
   chats you get the names only (`tools work intake-run --integration teams --dry-run`, or "Look what is there" in the web
   settings); a second chat with the same name gets a different end. In groups it reads only the lines that mention you with
-  `{"lines":"to-me"}`. It reads the copy that `tools ms-teams sync` makes,
+  `{"lines":"to-me"}`, also when an edit adds the mention later. It reads the copy that `tools ms-teams sync` makes,
   brings it up to date once an hour, and needs that first sync by hand. Nothing is sent to Teams, and your reply in the
   chat does not end the item.
 - **An answer goes out only after a yes.** `tools work reply <ref> "<text>"` sends a comment to the page that an item came

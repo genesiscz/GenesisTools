@@ -615,21 +615,60 @@ export class TeamsCache {
         return rows.map((row) => ({ row: Number(row.copy_row), message: mapMessageRow(row) }));
     }
 
-    /** The messages of people next to a time in a chat, in the order in which they were written. */
-    messagesBeside(ask: {
-        conversationId: string;
-        time: number;
-        side: "before" | "after";
+    /**
+     * The messages up to a row that an edit changed after a version, in the order of the edits. Teams gives an edited
+     * message a higher version, and it keeps its row here.
+     */
+    messagesEditedAfter(ask: {
+        conversationIds: readonly string[];
+        row: number;
+        version: number;
+        from: Date;
         limit: number;
-    }): MessageRow[] {
+    }): { row: number; message: MessageRow }[] {
+        const rows = this.db
+            .query(
+                `SELECT rowid AS copy_row, * FROM messages
+                 WHERE rowid <= ?1 AND version > ?2 AND conversation_id IN (SELECT value FROM json_each(?3))
+                   AND original_arrival_time >= ?4 AND ${WRITTEN_BY_PEOPLE}
+                 ORDER BY version, rowid LIMIT ?5`
+            )
+            .all(
+                ask.row,
+                ask.version,
+                SafeJSON.stringify(ask.conversationIds, { strict: true }),
+                ask.from.getTime(),
+                ask.limit
+            ) as Array<Record<string, unknown>>;
+        return rows.map((row) => ({ row: Number(row.copy_row), message: mapMessageRow(row) }));
+    }
+
+    /** The highest version in the copy; 0 for an empty one. */
+    lastVersion(): number {
+        const row = this.db.query("SELECT max(version) AS version FROM messages").get() as { version: number | null };
+        return row.version ?? 0;
+    }
+
+    /** Which message stands at a row; null for none. A copy that was made anew gives the row to another one. */
+    messageAt(row: number): string | null {
+        const found = this.db
+            .query("SELECT conversation_id || '/' || id AS message FROM messages WHERE rowid = ?")
+            .get(row) as { message: string } | null;
+        return found?.message ?? null;
+    }
+
+    /** The messages of people next to one message of a chat, in the order in which they were written. */
+    messagesBeside(ask: { conversationId: string; id: string; side: "before" | "after"; limit: number }): MessageRow[] {
         const [sign, order] = ask.side === "before" ? ["<", "DESC"] : [">", "ASC"];
         const rows = this.db
             .query(
                 `SELECT * FROM messages
-                 WHERE conversation_id = ? AND original_arrival_time ${sign} ? AND ${WRITTEN_BY_PEOPLE}
-                 ORDER BY original_arrival_time ${order} LIMIT ?`
+                 WHERE conversation_id = ?1 AND (original_arrival_time, rowid) ${sign}
+                       (SELECT original_arrival_time, rowid FROM messages WHERE conversation_id = ?1 AND id = ?2)
+                   AND ${WRITTEN_BY_PEOPLE}
+                 ORDER BY original_arrival_time ${order}, rowid ${order} LIMIT ?3`
             )
-            .all(ask.conversationId, ask.time, ask.limit) as Array<Record<string, unknown>>;
+            .all(ask.conversationId, ask.id, ask.limit) as Array<Record<string, unknown>>;
         const mapped = rows.map(mapMessageRow);
         return ask.side === "before" ? mapped.reverse() : mapped;
     }

@@ -15,10 +15,16 @@ export const BACKFILL_DAYS = 14;
  * next run starts without a cursor, so nothing that an older setting passed over stays out, also after an edit of the
  * file by hand. The origin keys make the second read harmless.
  */
-export function readWith({ scopes, settings, from, ai }: IntegrationConfig, model: boolean): string {
+export function readWith(
+    { scopes, settings, from, ai }: IntegrationConfig,
+    model: boolean,
+    /** The place behind each name. A name that got another one is read from its first day. */
+    bound: ReadonlyMap<string, string> = new Map()
+): string {
     const sorted = (value: object) => Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1));
     // Another account finds nothing new, so only "a model reads" and the owner's words about it count.
-    const read = [sorted(scopes), sorted(settings), from, ...(model ? [ai.about] : [])];
+    const places = bound.size > 0 ? [sorted(Object.fromEntries(bound))] : [];
+    const read = [sorted(scopes), sorted(settings), from, ...(model ? [ai.about] : []), ...places];
     const text = SafeJSON.stringify(read, { strict: true });
     return new Bun.CryptoHasher("sha256").update(text).digest("hex").slice(0, 16);
 }
