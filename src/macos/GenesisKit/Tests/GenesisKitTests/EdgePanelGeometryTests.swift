@@ -940,6 +940,33 @@ final class WidgetVisibilityTests: XCTestCase {
         XCTAssertNil(coordinator.model.alertPopup.item, "the inbox does not list it any more, so the return opens nothing")
         XCTAssertEqual(WidgetAlerts.stillWaiting([result, decision], listed: [result.id, decision.id]), [decision])
         XCTAssertEqual(WidgetAlerts.stillWaiting([decision], listed: []), [], "answered or gone: no popup on the return")
+
+        // One the inbox still lists pops up on the return, without a second chime; also when the widget was off
+        // while the screen came back, so the return happens at the moment the widget is on again.
+        var listing = try XCTUnwrap(coordinator.model.snapshot)
+        listing.state.preferences = coordinator.model.preferences
+        listing.state.revision += 1
+        listing.notifications = WidgetInboxSummary(
+            unread: 0, needsAnswer: 1, complete: true, truncated: false,
+            sessions: [WidgetInboxSession(key: decision.key, unread: 0, needsAnswer: 1, latest: decision,
+                                          unreadItem: nil, pendingItem: decision, items: [decision])])
+        coordinator.model.receive([String(decoding: try JSONEncoder().encode(listing), as: UTF8.self)])
+        for widgetOffMeanwhile in [false, true] {
+            chimes = []
+            coordinator.model.collapse()
+            coordinator.screensUnseen = true
+            coordinator.updateWatchAway()
+            coordinator.alert([decision])
+            XCTAssertNil(coordinator.model.alertPopup.item)
+            if widgetOffMeanwhile { coordinator.model.writePreferences { $0.showWidget = false } }
+            coordinator.screensUnseen = false
+            coordinator.updateWatchAway()
+            if widgetOffMeanwhile { coordinator.model.writePreferences { $0.showWidget = true } }
+            XCTAssertFalse(coordinator.model.watchAway)
+            XCTAssertEqual(coordinator.model.alertPopup.item, decision, "off meanwhile: \(widgetOffMeanwhile)")
+            XCTAssertEqual(chimes, ["Glass"], "the return does not chime again")
+        }
+        coordinator.model.collapse()
         chimes = []
 
         coordinator.alert([result, decision])

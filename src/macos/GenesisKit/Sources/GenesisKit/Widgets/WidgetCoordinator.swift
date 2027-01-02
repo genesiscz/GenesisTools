@@ -748,11 +748,14 @@ public final class WidgetCoordinator: NSObject, NSWindowDelegate {
     private func sync() {
         resolvePendingLaunch()
         applyOpenShortcut()
-        updateWatchAway()
         if lastShown != panelsEnabled {
+            // The panels come first: the return shows the held alerts, and a popup needs a panel. A widget that is
+            // off builds none and does not come back here, so it is marked away after the rebuild too.
             rebuildPanels()
+            updateWatchAway()
             return
         }
+        updateWatchAway()
         guard panelsEnabled else {
             if model.expanded != nil { model.collapse() }
             return
