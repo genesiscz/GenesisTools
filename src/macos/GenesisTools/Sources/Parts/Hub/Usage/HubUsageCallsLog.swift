@@ -7,6 +7,7 @@ struct AiRunsLog: View {
     let openItem: (String) -> Void
 
     @State private var open: Set<String> = []
+    @GenReduceMotion private var reduceMotion
 
     var body: some View {
         let state = usage.runs
@@ -25,10 +26,13 @@ struct AiRunsLog: View {
                             .padding(.top, 10).padding(.bottom, 4)
                         ForEach(day.rows) { row in
                             AiRunLine(row: row, isOpen: open.contains(row.id), openItem: openItem) {
-                                if open.remove(row.id) == nil {
-                                    open.insert(row.id)
+                                GenMotion.perform(expanding: !open.contains(row.id), reduceMotion: reduceMotion) {
+                                    if open.remove(row.id) == nil {
+                                        open.insert(row.id)
+                                    }
                                 }
                             }
+                            .equatable()
                             Divider().opacity(0.4)
                         }
                     }
@@ -62,13 +66,15 @@ struct AiRunsLog: View {
     }
 }
 
-private struct AiRunLine: View {
+private struct AiRunLine: View, Equatable {
     let row: AiRunRow
     let isOpen: Bool
     let openItem: (String) -> Void
     let toggle: () -> Void
 
     private var run: AiRun { row.run }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.row == rhs.row && lhs.isOpen == rhs.isOpen }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -80,10 +86,12 @@ private struct AiRunLine: View {
             }
             if isOpen {
                 details.padding(.leading, 54)
+                    .transition(.genReveal)
             }
         }
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .clipped()
         .liveRow()
     }
 

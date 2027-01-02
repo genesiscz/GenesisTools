@@ -43,6 +43,12 @@ struct AiRunsChartBlock: View {
                 AiRunsChartPlot(bars: usage.runs.bars, dates: usage.runs.bucketDates, chart: chart,
                                 measure: usage.runs.measure, grain: data.window.grain, timeZone: data.window.tz)
                 legend
+                if chart.overlaps {
+                    Text(verbatim: "The parts do not add up to the sum. A run counts once in the sum, when it began, "
+                        + "and once under each \(usage.runs.split.title.lowercased()) that it used.")
+                        .font(.system(size: 11)).foregroundColor(ReviewPalette.dim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -62,7 +68,7 @@ struct AiRunsChartBlock: View {
             ForEach(chart.series, id: \.self) { name in
                 HStack(spacing: 5) {
                     RoundedRectangle(cornerRadius: 2).fill(AiRunsPalette.color(name, in: chart)).frame(width: 9, height: 9)
-                    Text(verbatim: name).font(.system(size: 11)).foregroundColor(Color.white.opacity(0.78)).lineLimit(1)
+                    Text(verbatim: AiUsageChart.title(name)).font(.system(size: 11)).foregroundColor(Color.white.opacity(0.78)).lineLimit(1)
                 }
             }
         }
@@ -160,7 +166,7 @@ private struct AiRunsChartPlot: View {
                 HStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 2).fill(AiRunsPalette.color(part.series, in: chart))
                         .frame(width: 8, height: 8)
-                    Text(verbatim: part.series).lineLimit(1)
+                    Text(verbatim: AiUsageChart.title(part.series)).lineLimit(1)
                     Spacer(minLength: 10)
                     Text(verbatim: measure.format(part.value)).monospacedDigit()
                 }
@@ -217,19 +223,30 @@ private struct AiRunsRankList: View {
     let pick: (String) -> Void
 
     @State private var showsAll = false
+    @GenReduceMotion private var reduceMotion
 
     var body: some View {
         let largest = ranks.map { measure.value($0.totals) }.max() ?? 0
         VStack(alignment: .leading, spacing: 2) {
             UsageSectionTitle(text: title, detail: measure.title.lowercased())
-            ForEach(showsAll ? ranks : Array(ranks.prefix(Self.shortCount))) { rank in
+            ForEach(ranks.prefix(Self.shortCount)) { rank in
                 row(rank, largest: largest)
+            }
+            if showsAll {
+                ForEach(ranks.dropFirst(Self.shortCount)) { rank in
+                    row(rank, largest: largest)
+                        .transition(.genReveal)
+                }
             }
             if ranks.count > Self.shortCount {
                 KitButton(showsAll ? "Show fewer" : "Show \(ranks.count - Self.shortCount) more", kind: .ghost, size: .small,
-                          tooltip: showsAll ? "Show the largest only" : "Show every row") { showsAll.toggle() }
+                          tooltip: showsAll ? "Show the largest only" : "Show every row") {
+                    GenMotion.perform(expanding: !showsAll, reduceMotion: reduceMotion) { showsAll.toggle() }
+                }
             }
         }
+        // While the list closes, it closes over its rows; the slack keeps a focus ring whole.
+        .clipShape(Rectangle().inset(by: -3))
     }
 
     private func row(_ rank: AiUsageRank, largest: Double) -> some View {

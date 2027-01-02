@@ -561,6 +561,8 @@ describe("toolsets", () => {
             // A mention can notify a worker, and a trigger check can deliver a reminder.
             "work.comment": "reversible · user",
             "work.pair": "reversible · user",
+            // A model writes the text, and the question which AI account it may use reaches the user.
+            "work.reminderWrite": "reversible · user · paid",
             "work.reopen": "reversible · user",
             // It opens a workspace, and the session runs on a paid account.
             "work.startAgent": "reversible · user · paid",

@@ -80,6 +80,26 @@ final class UsageRunsTests: XCTestCase {
         XCTAssertEqual(runs(AiUsageFilter()).accounts.map(\.totals.runs), [1])
     }
 
+    func testAChartOfRunsCountsUnderEachModelAndSaysThatThePartsOverlap() throws {
+        let data = try data(cells: [
+            cell("2026-03-01", "mail", "a1", model: "m1", tokens: 100),
+            cell("2026-03-01", "mail", "a1", model: "m2", tokens: 50, all: 0),
+        ])
+        let chart = AiUsageSummary(data: data, filter: AiUsageFilter(), measure: .runs, split: .model).chart
+        XCTAssertEqual(chart.parts.map(\.value), [1, 1])
+        XCTAssertTrue(chart.overlaps)
+        XCTAssertFalse(AiUsageSummary(data: data, filter: AiUsageFilter(), measure: .tokens, split: .model).chart.overlaps)
+    }
+
+    func testAModelNamedOtherStaysApartFromTheRest() throws {
+        let cells = (1...8).map { cell("2026-03-01", "mail", "a1", model: $0 == 8 ? "Other" : "m\($0)", tokens: $0 * 10) }
+        let chart = AiUsageSummary(data: try data(cells: cells), filter: AiUsageFilter(), measure: .tokens, split: .model).chart
+        XCTAssertEqual(chart.series.count, 8)
+        XCTAssertEqual(Set(chart.series).count, 8)
+        XCTAssertEqual(chart.parts.first { $0.series == "Other" }?.value, 80)
+        XCTAssertEqual(chart.parts.first { $0.series == AiUsageChart.other }?.value, 10)
+    }
+
     func testTheChartKeepsSevenNamesAndStacksTheRestAsOther() throws {
         let cells = (1...10).map { cell("2026-03-01", "mail", "a1", model: "m\($0)", tokens: $0 * 10) }
         let summary = AiUsageSummary(data: try data(cells: cells), filter: AiUsageFilter(), measure: .tokens, split: .model)

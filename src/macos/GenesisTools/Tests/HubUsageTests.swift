@@ -81,6 +81,37 @@ final class HubUsageTests: XCTestCase {
         XCTAssertEqual(model.runs.shownRuns, 5)
     }
 
+    func testAnOlderPageIsDroppedWhenAReadOfTheFirstPageMovedTheCursor() throws {
+        var runs = AiRunsState()
+        let filter = AiUsageFilter()
+        _ = runs.apply(try HubAiRunsFixture.decode(HubAiRunsFixture.data()), filter: filter, range: .day)
+        _ = runs.apply(try HubAiRunsFixture.decode(HubAiRunsFixture.data(next: "moved")), filter: filter, range: .day)
+        runs.appendPage(try HubAiRunsFixture.secondPage(), before: "page2", filter: filter, range: .day)
+        XCTAssertEqual(runs.shownRuns, 4)
+        XCTAssertEqual(runs.next, "moved")
+    }
+
+    func testAnEmptyLastPageEndsThePagesAlsoAfterAnotherRead() throws {
+        var runs = AiRunsState()
+        let filter = AiUsageFilter()
+        _ = runs.apply(try HubAiRunsFixture.decode(HubAiRunsFixture.data()), filter: filter, range: .day)
+        var empty = HubAiRunsFixture.data(next: nil)
+        empty["runs"] = [[String: Any]]()
+        runs.appendPage(try HubAiRunsFixture.decode(empty), before: "page2", filter: filter, range: .day)
+        XCTAssertNil(runs.next)
+        _ = runs.apply(try HubAiRunsFixture.decode(HubAiRunsFixture.data()), filter: filter, range: .day)
+        XCTAssertNil(runs.next)
+    }
+
+    func testASourceThatHePicksCancelsTheOneOfALink() throws {
+        var runs = AiRunsState()
+        runs.pendingTool = "clips"
+        runs.setFilter(AiUsageFilter(source: "mail"))
+        let chose = runs.apply(try HubAiRunsFixture.decode(HubAiRunsFixture.data()), filter: runs.filter, range: .day)
+        XCTAssertFalse(chose)
+        XCTAssertEqual(runs.filter.source, "mail")
+    }
+
     @MainActor
     func testReadNowRunsTheReadOfThatIntegrationAndReadsTheSectionAgain() async throws {
         let ran = OSAllocatedUnfairLock(initialState: [String]())

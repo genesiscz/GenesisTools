@@ -3,6 +3,7 @@
  * ends at an API key is refused before anything is sent.
  */
 
+import { failureWords } from "@genesiscz/utils/ai/core/failure-words";
 import { METERED_REFUSED } from "@genesiscz/utils/ai/proxy/access";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { errorMessage } from "@genesiscz/utils/error-message";
@@ -12,7 +13,6 @@ import { z } from "zod";
 import { COSTS_MONEY, READER_APP, type ReaderKind, type ReaderOf, stopped } from "./kind";
 
 const MAX_OUTPUT_TOKENS = 6_000;
-const REASON_MAX = 200;
 /** A paid account with more models than this (openrouter has hundreds) is not listed. A person names one by its id. */
 const PAID_MAX = 30;
 const REPLY_SHAPE = { name: "tasks", schema: z.toJSONSchema(judgeReplySchema) };
@@ -120,7 +120,7 @@ export function proxyReader(deps: Partial<ProxyDeps> = {}): ReaderKind<"proxy"> 
                     return stopped("waits", `The model waits: ${COSTS_MONEY}`);
                 }
 
-                return stopped("failed", `The model did not answer: ${errorMessage(error).slice(0, REASON_MAX)}`);
+                return stopped("failed", `The model did not answer. ${failureWords(error)}`);
             }
         },
 

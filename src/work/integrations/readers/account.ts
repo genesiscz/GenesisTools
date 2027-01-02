@@ -7,6 +7,7 @@ import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import { TEXT_OFFERS } from "@genesiscz/utils/ai/consent/offers";
 import { AiUseStopped, openAiUse } from "@genesiscz/utils/ai/consent/open";
 import { callLLMStructured } from "@genesiscz/utils/ai/core/call";
+import { failureWords } from "@genesiscz/utils/ai/core/failure-words";
 import { isSubscriptionTarget, ModelAccessError, resolveAllowedTarget } from "@genesiscz/utils/ai/core/model-access";
 import type { ResolvedBinding } from "@genesiscz/utils/ai/core/types";
 import type { UsageTag } from "@genesiscz/utils/ai/usage/types";
@@ -25,7 +26,6 @@ import { COSTS_MONEY, READER_APP, type ReaderKind, type ReaderOf, stopped, witho
 
 /** Thinking counts in it too. A page has at most 25 lines, and most of them are no task. */
 const MAX_OUTPUT_TOKENS = 6_000;
-const REASON_MAX = 200;
 
 /** The next request would pass the limit of the day, so it is not sent. */
 class DayIsSpent extends Error {}
@@ -186,7 +186,7 @@ export function accountReader(deps: Partial<AccountDeps> = {}): ReaderKind<"acco
 
                 return NoObjectGeneratedError.isInstance(error)
                     ? stopped("unreadable", "The model did not answer: its answer does not read")
-                    : stopped("failed", `The model did not answer: ${errorMessage(error).slice(0, REASON_MAX)}`);
+                    : stopped("failed", `The model did not answer. ${failureWords(error)}`);
             }
         },
 

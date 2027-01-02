@@ -81,7 +81,7 @@ export async function askModel<T>(ask: ModelAsk<T>): Promise<{ object: T; by: st
 
         try {
             const object = await send({ ...target, binding }, { use: use.use, run: randomUUID(), about });
-            return { object, by: `the model that you set for ${use.tool}` };
+            return { object, by: `${target.account.name}, ${target.model.id}` };
         } finally {
             await binding.dispose?.();
         }

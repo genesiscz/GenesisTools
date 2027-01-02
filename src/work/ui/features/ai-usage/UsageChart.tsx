@@ -90,6 +90,7 @@ function BarTip({
 export function UsageChart({
     series,
     bars,
+    overlaps,
     grain,
     rangeLabel,
     measure,
@@ -101,6 +102,8 @@ export function UsageChart({
 }: {
     series: readonly AiSeries[];
     bars: readonly AiBar[];
+    /** The parts of a bar can add up to more than its sum. */
+    overlaps: boolean;
     grain: AiUsageResult["window"]["grain"];
     rangeLabel: string;
     measure: AiMeasure;
@@ -111,7 +114,7 @@ export function UsageChart({
     onTable: (next: boolean) => void;
 }) {
     const rows: BarRow[] = bars.map((bar) => ({ label: bucketLabel(bar.t, grain), bar }));
-    const empty = bars.every((bar) => !bar.total);
+    const empty = bars.every((bar) => !bar.total && !Object.values(bar.parts).some(Boolean));
 
     return (
         <section className="rounded-md border border-[var(--work-hairline)] p-3" data-ai-chart="">
@@ -145,6 +148,12 @@ export function UsageChart({
                     </li>
                 ))}
             </ul>
+            {overlaps && (
+                <p className="m-0 pb-2 text-xs text-muted-foreground">
+                    The parts do not add up to the sum. A run counts once in the sum, when it began, and once under each{" "}
+                    {SPLIT_WORDS[split].toLowerCase()} that it used.
+                </p>
+            )}
             {table ? (
                 <div className="overflow-auto" style={{ maxHeight: HEIGHT }}>
                     <table className="w-full border-collapse text-xs tabular-nums">

@@ -6,6 +6,7 @@ import {
     formatMeasure,
     measureOf,
     OTHER,
+    pageShows,
     parseAiSearch,
     rankBy,
     seriesSlots,
@@ -89,6 +90,32 @@ describe("a run with two models", () => {
         expect(sumCells(picked, { account: "work", model: "model-b" }).runs).toBe(1);
         expect(rankBy(cells, {}, "model", "runs").map(({ value }) => value)).toEqual([1, 1]);
         expect(rankBy(picked, { model: "model-b" }, "account", "runs")).toEqual([{ id: "work", value: 1 }]);
+    });
+});
+
+describe("a chart of runs", () => {
+    const cells = [cell(), cell({ model: "model-b", runs: { all: 0, account: 0, model: 1, both: 1 } })];
+
+    it("counts a run under each model that it used, as the ranked list does, and says that the parts overlap", () => {
+        const { bars, overlaps } = stackBars({
+            cells,
+            filter: {},
+            buckets: ["2026-12-30"],
+            split: "model",
+            measure: "runs",
+            slots: seriesSlots(cells, "model"),
+            nameOf: (id) => id,
+        });
+
+        expect(bars[0].parts).toEqual({ s1: 1, s2: 1 });
+        expect(bars[0].total).toBe(1);
+        expect(overlaps).toBe(true);
+    });
+
+    it("shows the log of a window that holds only a stop", () => {
+        expect(pageShows({ sources, cells: [] })).toBe("log");
+        expect(pageShows({ sources: [], cells: [] })).toBe("nothing");
+        expect(pageShows({ sources, cells })).toBe("all");
     });
 });
 

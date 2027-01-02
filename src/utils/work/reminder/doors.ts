@@ -141,8 +141,10 @@ export async function writeReply(
         return okReply("reminderWrite", { ...result, text: text.trim(), by });
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        // A refused account says how to repair it; the class is not imported, so this door loads no AI code.
+        const fix = error instanceof Error && "fix" in error && typeof error.fix === "string" ? ` ${error.fix}` : "";
         return failReply("reminderWrite", [
-            errorDiagnostic("WRITE_FAILED", `${message} The fixed text of reminder-draft still works.`),
+            errorDiagnostic("WRITE_FAILED", `${message}${fix} The fixed text of reminder-draft still works.`),
         ]);
     }
 }

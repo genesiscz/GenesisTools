@@ -110,13 +110,13 @@ function itemReader(db: Database): (ids: readonly string[]) => AiItem[] {
 }
 
 /** The items that each integration made, with the time. */
-function filedReader(db: Database, { from }: { from: Date }) {
+function filedReader(db: Database, { from, to }: { from: Date; to: Date }) {
     const rows = db
-        .query<{ actor: string; item: string; ts: string }, [string]>(
+        .query<{ actor: string; item: string; ts: string }, [string, string]>(
             `SELECT json_extract(actor, '$.harness') AS actor, item, ts FROM changes
-             WHERE kind = 'created' AND ts >= ? AND json_extract(actor, '$.harness') LIKE 'intake:%' ORDER BY ts DESC`
+             WHERE kind = 'created' AND ts >= ? AND ts < ? AND json_extract(actor, '$.harness') LIKE 'intake:%' ORDER BY ts DESC`
         )
-        .all(from.toISOString());
+        .all(from.toISOString(), to.toISOString());
     return (integration: string, start: number, until: number) =>
         rows
             .filter(({ actor, ts }) => {
@@ -266,8 +266,11 @@ export async function aiUsage(
             (ask.outcome === undefined || run.outcome === ask.outcome)
     );
     const page = pageOf(matching, { before: ask.before, limit: ask.limit ?? LIMIT });
+    const { kind, source, account, model, outcome } = ask;
+    const only = { kind, source, account, model, outcome };
     return okReply(VERB, {
         window,
+        ...(Object.values(only).some((value) => value !== undefined) ? { only } : {}),
         ...standsNow({ db: ctx.db, now }, ctx.ports.integrations),
         sources: [...sources.values()].sort((a, b) => a.title.localeCompare(b.title)),
         accounts: [...accounts.known.values()].sort((a, b) => a.name.localeCompare(b.name)),

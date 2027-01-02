@@ -221,7 +221,7 @@ final class HubUsageModel: ObservableObject {
         Task {
             do {
                 let page = try await readRuns(range, filter, before)
-                runs.appendPage(page, filter: filter, range: range)
+                runs.appendPage(page, before: before, filter: filter, range: range)
             } catch {
                 runs.moreError = error.localizedDescription
                 HubPerf.log("usage.calls.more failed: \(error)")

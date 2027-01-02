@@ -243,9 +243,19 @@ function acceptedTemperature(target: CallTarget, temperature: number | undefined
     return anthropicRequestRules(target.modelId).sampling ? temperature : undefined;
 }
 
+/** The time of one request, for its row. The profiler's own timer says 0 while profiling is off. */
+function requestTimer(name: string): () => number {
+    const from = performance.now();
+    const stop = prof.start(name);
+    return () => {
+        stop();
+        return performance.now() - from;
+    };
+}
+
 /** The single `streamText`/`generateText` call. Everything else in this file funnels here. */
 export async function coreChat(options: CoreChatOptions): Promise<CoreChatResult> {
-    const stop = prof.start("chat");
+    const stop = requestTimer("chat");
 
     try {
         return await runChat(options, stop);
@@ -618,16 +628,27 @@ async function runStructured<S extends z.ZodType>(
         ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
     };
 
-    let stop = prof.start("object");
+    let stop = requestTimer("object");
     // Every answer the provider gave is booked, also one that did not fit the schema: its tokens were spent too.
     const booked: Array<UsageEvent | undefined> = [];
     const book: BookUsage = async (usage, providerMetadata, failed) => {
         const facts = { ms: stop(), ...(failed === undefined ? {} : { failed }) };
         booked.push(await logUsage({ target, usage, facts, costUsd: upstreamCostUsd(providerMetadata) }));
         // A stream with no object is asked once more, and that request has a time of its own.
-        stop = prof.start("object");
+        stop = requestTimer("object");
     };
-    const streamed = onPartial ? await tryStreamObject({ model: target.model, callArgs, onPartial, book }) : null;
+    let streamed: CallLLMStructuredResult<z.output<S>> | null = null;
+
+    try {
+        streamed = onPartial ? await tryStreamObject({ model: target.model, callArgs, onPartial, book }) : null;
+    } catch (error) {
+        // An answer with no object is booked by the stream itself.
+        if (!NoObjectGeneratedError.isInstance(error)) {
+            await logFailure({ target, ms: stop(), error });
+        }
+
+        throw error;
+    }
 
     if (streamed) {
         return { ...streamed, ...bookedCost(booked) };

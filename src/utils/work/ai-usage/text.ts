@@ -51,12 +51,22 @@ export function aiUsageText({
     matching,
     next,
     notes,
+    only = {},
 }: AiUsageResult): string[] {
     const total = emptySum();
     const bySource = new Map(sources.map(({ id, title }) => [id, { name: title, sum: emptySum() }]));
     const byAccount = new Map(accounts.map(({ id, name }) => [id, { name, sum: emptySum() }]));
 
-    for (const cell of cells) {
+    const kinds = new Map(sources.map(({ id, kind }) => [id, kind]));
+    const counted = cells.filter(
+        (cell) =>
+            (only.kind === undefined || kinds.get(cell.source) === only.kind) &&
+            (only.source === undefined || cell.source === only.source) &&
+            (only.account === undefined || cell.account === only.account) &&
+            (only.model === undefined || cell.model === only.model)
+    );
+
+    for (const cell of counted) {
         for (const sum of [total, bySource.get(cell.source)?.sum, byAccount.get(cell.account)?.sum]) {
             if (sum !== undefined) {
                 addTo(sum, cell);
@@ -88,6 +98,7 @@ export function aiUsageText({
         ...runs.flatMap((run) => runText(run, titles, names)),
         ...(next === null ? [] : [`More: --before '${next}'`]),
         ...notes.map((note) => `Note: ${note}`),
+        ...(only.outcome === undefined ? [] : ["Note: The sums count the runs of every outcome."]),
     ];
 }
 

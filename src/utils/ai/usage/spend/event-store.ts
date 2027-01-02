@@ -584,15 +584,15 @@ export class SpendEventStore {
         });
     }
 
-    /** The events of one transcript since `from`. */
-    events(file: number, from: number): StoredEvent[] {
+    /** The events of one transcript since `from` and before `to`. */
+    events(file: number, from: number, to: number = Number.MAX_SAFE_INTEGER): StoredEvent[] {
         return this.db
-            .query<EventRow, [number, number]>(
+            .query<EventRow, [number, number, number]>(
                 `SELECT CAST(id AS TEXT) AS id, t, m.name AS model, tokens, cost, sidechain,
                         input, output, cache_read AS cacheRead, cache_write AS cacheWrite
-                 FROM events JOIN models m USING (model) WHERE file = ? AND t >= ?`
+                 FROM events JOIN models m USING (model) WHERE file = ? AND t >= ? AND t < ?`
             )
-            .all(file, from)
+            .all(file, from, to)
             .map(({ input, output, cacheRead, cacheWrite, sidechain, ...row }) => ({
                 ...row,
                 split: { input, output, cacheRead, cacheWrite },

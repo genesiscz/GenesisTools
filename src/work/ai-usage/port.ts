@@ -28,11 +28,11 @@ export function aiUsagePort(): AiUsagePort {
             const providers = usagePlugins().map(({ plugin }) => plugin.id);
             const events = await loadAttributedSpend({
                 from,
+                to,
                 now,
                 directory: usageAccountKeys(store.accounts(), providers, { visibleOnly: false }),
                 sessions,
                 withSplit: true,
-                keep: true,
             });
             return events
                 .filter(({ at }) => at >= from.getTime() && at < to.getTime())

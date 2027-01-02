@@ -275,7 +275,7 @@ export function stackBars({
     measure: AiMeasure;
     slots: ReadonlyMap<string, number>;
     nameOf: (id: string) => string;
-}): { series: AiSeries[]; bars: AiBar[] } {
+}): { series: AiSeries[]; bars: AiBar[]; overlaps: boolean } {
     const present = new Set(cells.map((cell) => cell[split]));
     const series: AiSeries[] = [...slots]
         .filter(([id]) => present.has(id))
@@ -316,13 +316,35 @@ export function stackBars({
         const parts: Record<string, number | null> = {};
 
         for (const [key, group] of groups) {
-            parts[key] = measureOf(sumCells(group, filter), measure);
+            // Counted as a pick of that account or model counts them, so a bar and the ranked list agree.
+            const counted = [...groupBy(group, split)].map(([id, own]) => sumCells(own, { ...filter, [split]: id }));
+            parts[key] =
+                measure === "runs"
+                    ? counted.reduce((runs, total) => runs + total.runs, 0)
+                    : measureOf(sumCells(group, filter), measure);
         }
 
         return { t, parts, total: measureOf(sumCells(held, filter), measure) };
     });
 
-    return { series, bars };
+    // A run with two accounts or models stands under each of them and once in the sum.
+    const overlaps =
+        measure === "runs" &&
+        bars.some((bar) => Object.values(bar.parts).reduce<number>((all, part) => all + (part ?? 0), 0) !== bar.total);
+
+    return { series, bars, overlaps };
+}
+
+/**
+ * What the page has to show. A window in which an integration only stood still has no call and so no cell, and its
+ * row in the log still says why.
+ */
+export function pageShows({ sources, cells }: Pick<AiUsageResult, "sources" | "cells">): "nothing" | "log" | "all" {
+    if (cells.length > 0) {
+        return "all";
+    }
+
+    return sources.length > 0 ? "log" : "nothing";
 }
 
 export interface AiRankRow {

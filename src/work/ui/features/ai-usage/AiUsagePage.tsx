@@ -26,6 +26,7 @@ import {
     NO_FILTERS,
     nameOfSplit,
     OUTCOME_WORDS,
+    pageShows,
     parseAiSearch,
     RANGE_WORDS,
     rankBy,
@@ -267,10 +268,12 @@ function Body({
         nameOf: nameOfSplit(data, split),
     });
 
+    const shows = pageShows(data);
+
     return (
         <>
             <Pauses pauses={data.pauses} held={data.held} />
-            {data.cells.length === 0 ? (
+            {shows === "nothing" ? (
                 <div className="work-note px-0">
                     <p className="m-0 font-medium text-foreground">No AI run in the {rangeWords}</p>
                     <p className="m-0">
@@ -280,44 +283,55 @@ function Body({
                 </div>
             ) : (
                 <>
-                    <Figures total={sumCells(cells, search)} />
-                    {search.outcome !== undefined && (
+                    {shows === "log" ? (
                         <p className="m-0 text-xs text-muted-foreground">
-                            The outcome filter changes the log only. The figures and charts count every outcome.
+                            No model was called in the {rangeWords}, so there is nothing to sum or to draw.
                         </p>
-                    )}
-                    <UsageChart
-                        series={chart.series}
-                        bars={chart.bars}
-                        grain={data.window.grain}
-                        rangeLabel={`the ${rangeWords}`}
-                        measure={measure}
-                        split={split}
-                        table={search.view === "table"}
-                        onMeasure={(next) => onSearchChange({ measure: parseAiSearch({ measure: next }).measure })}
-                        onSplit={(next) => onSearchChange({ split: parseAiSearch({ split: next }).split })}
-                        onTable={(next) => onSearchChange({ view: next ? "table" : undefined })}
-                    />
-                    <div className="grid gap-3 md:grid-cols-3">
-                        {AI_SPLITS.map((by) => (
-                            <RankList
-                                key={by}
-                                split={by}
-                                // Its own filter is left out, so the other rows stay there to pick.
-                                rows={rankBy(
-                                    filterCells(data.cells, data.sources, { ...search, [by]: undefined }),
-                                    search,
-                                    by,
-                                    measure
-                                )}
+                    ) : (
+                        <>
+                            <Figures total={sumCells(cells, search)} />
+                            {search.outcome !== undefined && (
+                                <p className="m-0 text-xs text-muted-foreground">
+                                    The outcome filter changes the log only. The figures and charts count every outcome.
+                                </p>
+                            )}
+                            <UsageChart
+                                series={chart.series}
+                                bars={chart.bars}
+                                overlaps={chart.overlaps}
+                                grain={data.window.grain}
+                                rangeLabel={`the ${rangeWords}`}
                                 measure={measure}
-                                picked={search[by]}
-                                slots={slots[by]}
-                                nameOf={nameOfSplit(data, by)}
-                                onPick={(id) => onSearchChange({ [by]: id })}
+                                split={split}
+                                table={search.view === "table"}
+                                onMeasure={(next) =>
+                                    onSearchChange({ measure: parseAiSearch({ measure: next }).measure })
+                                }
+                                onSplit={(next) => onSearchChange({ split: parseAiSearch({ split: next }).split })}
+                                onTable={(next) => onSearchChange({ view: next ? "table" : undefined })}
                             />
-                        ))}
-                    </div>
+                            <div className="grid gap-3 md:grid-cols-3">
+                                {AI_SPLITS.map((by) => (
+                                    <RankList
+                                        key={by}
+                                        split={by}
+                                        // Its own filter is left out, so the other rows stay there to pick.
+                                        rows={rankBy(
+                                            filterCells(data.cells, data.sources, { ...search, [by]: undefined }),
+                                            search,
+                                            by,
+                                            measure
+                                        )}
+                                        measure={measure}
+                                        picked={search[by]}
+                                        slots={slots[by]}
+                                        nameOf={nameOfSplit(data, by)}
+                                        onPick={(id) => onSearchChange({ [by]: id })}
+                                    />
+                                ))}
+                            </div>
+                        </>
+                    )}
                     <section className={stale ? "opacity-60" : undefined} aria-busy={stale}>
                         <div className="flex items-baseline gap-2 pb-1">
                             <h2 className="m-0 text-sm font-medium">Log</h2>

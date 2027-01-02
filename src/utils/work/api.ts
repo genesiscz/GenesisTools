@@ -1399,7 +1399,7 @@ export const workMethods = {
         result: reminderWriteResultSchema,
         resultName: `${reply}, data: { who, tone, language, text, by, refs }`,
         effect: "reversible",
-        reaches: ["paid"],
+        reaches: ["user", "paid"],
         doc: "Let a subscription model write the same reminder, with your writing style and your note about the person when your notes are open to models. It gets only the titles, days and tone, changes nothing and sends nothing. Only the owner asks: an agent passes his words as ownerSaid.",
     }),
     reminded: defineMethod({
