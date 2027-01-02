@@ -8,7 +8,7 @@ import { hillsOf } from "./hills";
 import { clipsDir } from "./paths";
 import { channelsOf, profileNamed } from "./prepare/source";
 import { NO_WORDS, readProfile, type StreamerProfile } from "./profiles";
-import { listPosts } from "./publishers/post-record";
+import { listPosts, type PostRecord } from "./publishers/post-record";
 import { type Recording, recordingRows } from "./recording";
 import { type KnownVod, knownVod } from "./recording-words";
 import { personOf } from "./same-person";
@@ -53,13 +53,15 @@ export async function profileOf(slug: string): Promise<StreamerProfile | null> {
 const MARKS = 6;
 const markOf = (slug: string) => [...slug].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 997, 7) % MARKS;
 
-const IN_WORK: ReadonlySet<string> = new Set(["planned", "scheduled", "uploading", "processing", "published"]);
+/** Neither out nor over: it has a time, it is on its way, or it waits for the person. */
+const isOpen = ({ state, cancelledAt, gaveUp }: PostRecord) =>
+    state !== "published" && state !== "failed" && !cancelledAt && !gaveUp;
 
 /** The side list: whom he watches first, then everybody with a clip or a recording. */
 export async function streamerRows(cards: readonly ClipCard[], now = Date.now()): Promise<StreamerRow[]> {
     const watched = new Map(watchedStreamers().map(({ slug, watch }) => [slug, watch]));
     const recordings = headers();
-    const posts = listPosts().filter(({ state }) => IN_WORK.has(state));
+    const posts = listPosts().filter(isOpen);
     const others = [...cards, ...recordings, ...knownVods()].flatMap(({ streamer }) => streamer ?? []);
     const slugs = [...new Set([...watched.keys(), ...others])];
     const rows = slugs.map(async (slug): Promise<StreamerRow> => {

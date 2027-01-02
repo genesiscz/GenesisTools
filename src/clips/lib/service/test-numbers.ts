@@ -170,12 +170,16 @@ export async function factsOf(ask: Ask, root: string): Promise<Fact[]> {
     for (const slug of streamers) {
         const own = clips.filter(({ clip }) => clip.streamer === slug);
         const row = (await get("streamers.list")).streamers.find((item: Json) => item.slug === slug);
-        const inWork = new Set(["planned", "scheduled", "uploading", "processing", "published"]);
+        const isOver = new Set(["published", "failed"]);
         say(`clips of ${slug}`, row.counts.clips, own.length);
         say(
             `posts of ${slug}`,
             row.counts.posts,
-            own.reduce((sum, { posts }) => sum + count(posts, ({ state }) => inWork.has(state)), 0)
+            own.reduce(
+                (sum, { posts }) =>
+                    sum + count(posts, (post) => !isOver.has(post.state) && !post.cancelledAt && !post.gaveUp),
+                0
+            )
         );
         const page = overview.streamers.find((item: Json) => item.slug === slug);
         say(`clips of ${slug} in the overview`, page.clips, own.length);
