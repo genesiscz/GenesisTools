@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
@@ -137,6 +138,22 @@ export function createModalCompany(run: ModalRun = runModal): GpuCompany {
 
         async missingProgram() {
             return Bun.which("modal") ? null : { name: "modal", install: "uv tool install modal && modal setup" };
+        },
+
+        program(model) {
+            const files = [join(appDir(), `${model}.py`), join(appDir(), "..", "..", "models", model, "serve.py")];
+
+            if (!files.every((file) => existsSync(file))) {
+                return null;
+            }
+
+            const hash = createHash("sha256");
+
+            for (const file of files) {
+                hash.update(readFileSync(file));
+            }
+
+            return hash.digest("hex").slice(0, 12);
         },
 
         async place() {

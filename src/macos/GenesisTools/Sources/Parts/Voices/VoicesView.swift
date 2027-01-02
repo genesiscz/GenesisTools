@@ -46,8 +46,12 @@ private struct VoicesSidebar: View {
                     ForEach(voices) { voice in
                         VStack(alignment: .leading, spacing: 1) {
                             Text(verbatim: voice.name).lineLimit(1)
-                            Text(verbatim: voice.rented.map { "\(voice.language), rented GPU: \($0.shortWords)" } ?? "\(voice.language), \(voice.way)")
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            if let other = voice.rented?.otherAccount {
+                                Text(verbatim: "\(other).").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                Text(verbatim: voice.rented.map { "\(voice.language), rented GPU: \($0.shortWords)" } ?? "\(voice.language), \(voice.way)")
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
                         }
                         .padding(.vertical, 2)
                         .tag(VoicesModel.Place.voice(voice.id))

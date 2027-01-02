@@ -54,6 +54,8 @@ struct VoicesState: Decodable, Equatable {
         var awakeUntil: String?
         /// The voice of this Mac that speaks while the GPU sleeps. Nil: macOS speaks.
         let standIn: String?
+        /// Why the copy cannot speak there: the GPU uses another account now.
+        var otherAccount: String?
 
         /// The state in one or two words, for a list.
         var shortWords: String {
@@ -67,7 +69,7 @@ struct VoicesState: Decodable, Equatable {
         }
 
         /// Only a sleeping GPU under its limit can be woken.
-        var canWake: Bool { state == "asleep" && wake != nil }
+        var canWake: Bool { state == "asleep" && wake != nil && otherAccount == nil }
     }
 
     struct Size: Decodable, Equatable {

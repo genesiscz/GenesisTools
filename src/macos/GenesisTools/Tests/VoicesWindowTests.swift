@@ -206,6 +206,12 @@ final class VoicesWindowTests: XCTestCase {
             XCTAssertEqual(RentedListen.playWords(rented), words)
         }
         XCTAssertEqual(VoicesState.Rented.Wake(sec: 65, usd: 0.19).words, "about 65 s, about $0.19")
+        var moved = held
+        Self.makeRented(&moved)
+        moved.voices[0].rented?.otherAccount = "Copy the voice again"
+        let other = try XCTUnwrap(moved.voices[0].rented)
+        XCTAssertFalse(other.canWake)
+        XCTAssertEqual(RentedListen.playWords(other), "Copy the voice again. Play speaks with Alice (exact) on this Mac.")
     }
 
     /// A microphone that gives a tone as fast as the test asks for it.
@@ -572,16 +578,16 @@ final class VoicesWindowTests: XCTestCase {
     func testTwoVoicesWithOneNameAreTypedByTheirIds() throws {
         var held = try state()
         XCTAssertEqual(held.typedName(of: held.voices[2]), "Bob")
-        held.voices.append(.init(id: "bob-2", name: "bob", way: "quick", learner: "ZONOS3-Mini", provider: "zonos3", model: "zonos3-mini", language: "Czech", languageCode: .cs, learnedAt: "", heldAt: nil, canListen: true, problem: nil))
+        held.voices.append(.init(id: "bob-2", name: "bob", way: "quick", learner: "ZONOS3-Mini", provider: "zonos3", model: "zonos3-mini", language: "Czech", languageCode: .cs, learnedAt: "", heldAt: nil, canListen: true, problem: nil, canCopy: false))
         XCTAssertEqual(held.typedName(of: held.voices[2]), "bob-held-9c0d1e2f")
-        held.voices.append(.init(id: "c-3", name: "bob-2", way: "quick", learner: "ZONOS3-Mini", provider: "zonos3", model: "zonos3-mini", language: "Czech", languageCode: .cs, learnedAt: "", heldAt: nil, canListen: true, problem: nil))
+        held.voices.append(.init(id: "c-3", name: "bob-2", way: "quick", learner: "ZONOS3-Mini", provider: "zonos3", model: "zonos3-mini", language: "Czech", languageCode: .cs, learnedAt: "", heldAt: nil, canListen: true, problem: nil, canCopy: false))
         XCTAssertEqual(held.typedName(of: held.voices[held.voices.count - 1]), "c-3", "its name is the id of another voice")
     }
 
     func testTheCommandOfAVoiceIsSafeInAShell() throws {
         var now = try state()
         now.voices = ["Al $(id) \"x\"", "O'Neil", "-Alice", "=cat"].enumerated().map { at, name in
-            .init(id: "v-\(at)", name: name, way: "quick", learner: "ZONOS3-Mini", provider: "zonos3", model: "zonos3-mini", language: "English", languageCode: .en, learnedAt: "", heldAt: nil, canListen: true, problem: nil)
+            .init(id: "v-\(at)", name: name, way: "quick", learner: "ZONOS3-Mini", provider: "zonos3", model: "zonos3-mini", language: "English", languageCode: .en, learnedAt: "", heldAt: nil, canListen: true, problem: nil, canCopy: false)
         }
         let commands = now.voices.map { now.command(for: $0) }
         XCTAssertTrue(commands[0].hasPrefix("tools say --voice 'Al $(id) \"x\"' "), commands[0])

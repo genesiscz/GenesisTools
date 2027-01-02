@@ -38,6 +38,11 @@ export interface GpuCompany {
     usdPerSec(machine: GpuModel["machine"]): number;
     missingProgram(): Promise<{ name: string; install: string } | null>;
     /**
+     * A short hash of the files of this tool that decide what runs at the company for a model. It is compared with the
+     * hash of the set-up. Null: this copy of the tool has no app for the model.
+     */
+    program(model: GpuModelId): string | null;
+    /**
      * Where the login of this Mac points now, such as a workspace. Every command of the company acts there, whatever
      * the account of the call key is.
      */

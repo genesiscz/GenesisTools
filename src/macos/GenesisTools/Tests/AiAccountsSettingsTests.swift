@@ -275,6 +275,7 @@ private final class FakeGpu: RentedGpuClient {
         calls.append("setUp \(account) \(limitUsd)")
         try refuseIfAsked()
     }
+    func setUpAgain() async throws { calls.append("setUpAgain") }
     func stop() async throws { calls.append("stop") }
     func setLimit(_ usd: Double) async throws {
         calls.append("setLimit \(usd)")
@@ -323,6 +324,16 @@ final class RentedGpuCardTests: XCTestCase {
         XCTAssertTrue(store.canSetUp)
         await store.setUp()
         XCTAssertEqual(client.calls, ["setUp work 30.0"])
+    }
+
+    func testAnOldProgramIsSetUpAgainOnlyWhenAsked() async throws {
+        var old = try setUpCard()
+        old.outdated = "The program at the GPU is older than this tool."
+        let client = FakeGpu(old), store = RentedGpuStore(client: client)
+        await store.read()
+        XCTAssertEqual(client.calls, [], "nothing is deployed by itself")
+        await store.setUpAgain()
+        XCTAssertEqual(client.calls, ["setUpAgain"])
     }
 
     /// Pictures of the card in its states, for VOICES_PICTURES=<folder>. Nothing is on the screen.

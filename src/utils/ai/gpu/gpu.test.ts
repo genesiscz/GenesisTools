@@ -8,6 +8,7 @@ import { type DeploymentFile, isAwake, readDeployment, saveDeployment } from "./
 import { GPU_MODELS } from "./models";
 import { chargeAwake, usualStartSec } from "./money";
 import { type GpuDoor, type GpuNotReady, openGpu } from "./open";
+import { OLD_PROGRAM } from "./program";
 import { gpuState, gpuStateWords } from "./state";
 import type { GpuCompany, GpuState } from "./types";
 
@@ -64,6 +65,7 @@ function company({
         usdPerSec: () => USD_PER_SEC,
         missingProgram: async () => null,
         place: async () => place,
+        program: () => "now",
         deploy: async () => {
             throw new Error("not in this test");
         },
@@ -224,7 +226,7 @@ describe("the state of a model", () => {
         expect(without.state).toEqual({ kind: "asleep" });
         expect(gpuStateWords(without)).toContain("asleep at Modal. It is not set up on this Mac");
 
-        saveDeployment(deployment({ month: { id: "2027-01", usd: 1 } }));
+        saveDeployment(deployment({ month: { id: "2027-01", usd: 1 }, program: "now" }));
         const asleep = await gpuState(MODEL, {
             accountCompany: async () => company({ bill: 3.14 }),
             now: () => new Date(NOW),
@@ -238,6 +240,22 @@ describe("the state of a model", () => {
             now: () => new Date(NOW),
         });
         expect(gpuStateWords(awake)).toContain("It sleeps by itself 60 s after the last sentence.");
+    });
+
+    test("says when the deployed program is not the one of this tool, and stays usable", async () => {
+        const shown = async (more: Partial<DeploymentFile>) => {
+            saveDeployment(deployment(more));
+            const state = await gpuState(MODEL, { accountCompany: async () => company(), now: () => new Date(NOW) });
+            return [state.state?.kind, state.outdated !== null, gpuStateWords(state).includes(OLD_PROGRAM)];
+        };
+
+        expect(await shown({ program: "before" })).toEqual(["asleep", true, true]);
+        expect(await shown({})).toEqual(["asleep", true, true]);
+        expect(await shown({ program: "now" })).toEqual(["asleep", false, false]);
+    });
+
+    test("hashes the program of the app of a model", () => {
+        expect(createModalCompany().program(MODEL)).toMatch(/^[0-9a-f]{12}$/);
     });
 
     test("asks nothing of another workspace than the one of the set-up", async () => {

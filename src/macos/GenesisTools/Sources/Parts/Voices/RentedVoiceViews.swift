@@ -49,6 +49,7 @@ struct RentedListen: View {
     /// What "Play" does now, said before the press.
     static func playWords(_ rented: VoicesState.Rented) -> String {
         let standIn = rented.standIn ?? "macOS"
+        if let other = rented.otherAccount { return "\(other). Play speaks with \(standIn) on this Mac." }
         switch rented.state {
         case "awake": return "Play speaks with the rented GPU."
         case "asleep": return "The GPU sleeps, so Play speaks now with \(standIn) on this Mac."

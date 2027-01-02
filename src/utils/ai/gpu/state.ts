@@ -7,6 +7,7 @@ import { GPU_MODELS, type GpuModelId } from "./models";
 import { usualStartSec, usualWakeUsd, wakeWords } from "./money";
 import { sleepsByItself } from "./open";
 import { assertSamePlace, billAt } from "./place";
+import { oldProgramLine } from "./program";
 import type { GpuCompany, GpuState } from "./types";
 
 export interface GpuModelState {
@@ -19,6 +20,8 @@ export interface GpuModelState {
     /** Of this month: the larger of our count and the bill. */
     usedUsd: number | null;
     wake: { sec: number; usd: number } | null;
+    /** Set when the deployed program is not the one of this tool. */
+    outdated: string | null;
 }
 
 export interface GpuStateDeps {
@@ -78,11 +81,14 @@ export async function gpuState(
             ? { sec: usualStartSec(file, spec), usd: usualWakeUsd(file, spec, company.usdPerSec(spec.machine)) }
             : null;
 
-    return { model, title: spec.title, company, file, state, usedUsd, wake };
+    const outdated = company ? oldProgramLine(company, file) : null;
+
+    return { model, title: spec.title, company, file, state, usedUsd, wake, outdated };
 }
 
 /** The words of a state, for the terminal and later for a window. */
-export function gpuStateWords({ model, title, company, file, state, usedUsd, wake }: GpuModelState): string {
+export function gpuStateWords(shown: GpuModelState): string {
+    const { model, title, company, file, state, usedUsd, wake, outdated } = shown;
     const head = `${model} (${title})`;
 
     if (!state) {
@@ -106,6 +112,10 @@ export function gpuStateWords({ model, title, company, file, state, usedUsd, wak
 
     if (usedUsd !== null) {
         parts.push(`$${usedUsd.toFixed(2)} of $${file.monthLimitUsd.toFixed(2)} used this month.`);
+    }
+
+    if (outdated) {
+        parts.push(`${outdated} The command: ${aiGpuSetupCommand(model)}`);
     }
 
     return parts.join(" ");

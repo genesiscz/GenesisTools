@@ -77,8 +77,12 @@ export function registerGpuCommands(program: Command): void {
         .description("Put a model on a GPU of a company. Needs the account name and a limit for the month")
         .requiredOption("--account <name>", "Modal account; it is made when no account has this name")
         .requiredOption("--month-limit <usd>", "The most dollars this month", parseUsd)
-        .option("--idle <sec>", "Idle time until it sleeps", parsePositiveInt("--idle"), DEFAULT_IDLE_SEC)
-        .action(async (name: string, opts: { account: string; monthLimit: number; idle: number }) => {
+        .option(
+            "--idle <sec>",
+            `Idle time until it sleeps (default: as set up before, else ${DEFAULT_IDLE_SEC})`,
+            parsePositiveInt("--idle")
+        )
+        .action(async (name: string, opts: { account: string; monthLimit: number; idle?: number }) => {
             const model = modelOf(name);
 
             if (!model) {
@@ -97,7 +101,7 @@ export function registerGpuCommands(program: Command): void {
                     })
                 );
                 out.println(
-                    `${GPU_MODELS[model].title} is on ${done.company.title} and asleep. ${sleepsByItself(opts.idle)}`
+                    `${GPU_MODELS[model].title} is on ${done.company.title} and asleep. ${sleepsByItself(done.idleSec)}`
                 );
                 out.println(done.company.budget.words + ` ${done.company.budget.page}`);
             } catch (error) {

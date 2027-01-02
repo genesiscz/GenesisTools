@@ -1,10 +1,12 @@
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
+import { aiGpuSetupCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
 import { logger } from "@genesiscz/utils/logger";
 import { gpuCompanyOf } from "./account";
 import { GPU_COMPANIES, isGpuCompanyId } from "./companies";
 import { readDeployment } from "./deployments";
 import { gpuLocal } from "./local";
 import { GPU_MODELS, type GpuModelId } from "./models";
+import { oldProgramLine } from "./program";
 import { removeGpu, setGpuLimit, setupGpu } from "./setup";
 import type { GpuCompany } from "./types";
 
@@ -40,6 +42,22 @@ async function gpuAccounts(): Promise<string[]> {
         .map((account) => account.name);
 }
 
+async function accountOfDeployment(): Promise<string> {
+    const file = readDeployment(MODEL);
+
+    if (!file) {
+        throw new Error("The rented GPU is not set up on this Mac.");
+    }
+
+    const account = (await AiConfigStore.readOnly()).account(file.accountId);
+
+    if (!account) {
+        throw new Error(`The AI account of the rented GPU is gone. Set it up again: ${aiGpuSetupCommand(MODEL)}`);
+    }
+
+    return account.name;
+}
+
 export async function gpuCard({ company: companyOf = companyInUse, accounts = gpuAccounts }: GpuCardDeps = {}) {
     const company = await companyOf();
     const [missing, names] = await Promise.all([company.missingProgram(), accounts()]);
@@ -68,6 +86,7 @@ export async function gpuCard({ company: companyOf = companyInUse, accounts = gp
         accounts: names,
         missing,
         help,
+        outdated: oldProgramLine(company, readDeployment(MODEL)),
         busy,
     };
 }
@@ -81,7 +100,8 @@ export async function setUpGpuAtDesk({
     setup = setupGpu,
 }: {
     account: string;
-    monthLimitUsd: number;
+    /** Absent: the limit of the set-up before stays. */
+    monthLimitUsd?: number;
     signal?: AbortSignal;
     told?(now: GpuBusy): void;
     setup?: typeof setupGpu;
@@ -111,6 +131,13 @@ export async function setUpGpuAtDesk({
     } finally {
         busy = null;
     }
+}
+
+/** Deploys the program of this tool again, with the account, the limit and the idle time of the set-up before. */
+export async function setUpGpuAgainAtDesk(
+    given: Pick<Parameters<typeof setUpGpuAtDesk>[0], "signal" | "told" | "setup">
+): Promise<void> {
+    await setUpGpuAtDesk({ ...given, account: await accountOfDeployment() });
 }
 
 export function stopGpuSetUp(): void {

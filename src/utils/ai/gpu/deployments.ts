@@ -17,6 +17,8 @@ const deploymentSchema = z.object({
     url: z.string().url(),
     /** `GpuCompany.place()` at set-up. Absent in a file of an earlier set-up, which is then not compared. */
     place: z.string().min(1).optional(),
+    /** `GpuCompany.program()` at set-up. Absent in a file of an earlier set-up, which counts as another program. */
+    program: z.string().min(1).optional(),
     idleSec: z.number().int().positive(),
     /** Set by the person at set-up. There is no default. */
     monthLimitUsd: z.number().positive(),

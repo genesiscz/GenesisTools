@@ -18,7 +18,7 @@ import { voiceLearners } from "./learners";
 import { recordingDir } from "./recordings";
 import { rentedNotice, speakRented } from "./rented";
 import { sayVoiceOf } from "./say-voice";
-import { saveVoice, voiceDir } from "./store";
+import { listLearnedVoices, saveVoice, voiceDir } from "./store";
 import type { LearnedVoice } from "./types";
 import { wakingNow } from "./waking";
 
@@ -115,6 +115,7 @@ const company: GpuCompany = {
     usdPerSec: () => 0.001,
     missingProgram: async () => null,
     place: async () => "work/main",
+    program: () => "abc",
     deploy: async () => {
         throw new Error("no");
     },
@@ -349,6 +350,8 @@ describe("a message in a voice of a rented GPU", () => {
         expect(said.kind === "stand-in" && said.line).toContain("Copy the voice again");
         expect(asked).toEqual([]);
         expect(await rentedNotice(voice, { wake: false })).toContain("Copy the voice again");
+        const rows = await rentedRows({ voices: listLearnedVoices(), starting: null, companyOf: async () => company });
+        expect(rows.get(voice.id)?.otherAccount).toContain("Copy the voice again");
     });
 
     test("wakes for one message only when asked", async () => {

@@ -746,6 +746,7 @@ describe("the Voices window", () => {
             ["gpu.setLimit", { usd: 100 }],
             ["gpu.remove", {}],
             ["gpu.stop", {}],
+            ["gpu.setUpAgain", {}],
         ] satisfies [string, unknown][]) {
             const outcome = await run(true, action, params);
             expect([action, outcome.status, outcome.skipped[0]?.reason]).toEqual([

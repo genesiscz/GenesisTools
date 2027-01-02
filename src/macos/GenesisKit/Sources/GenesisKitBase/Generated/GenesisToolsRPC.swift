@@ -45702,15 +45702,17 @@ public struct VoicesStateResultOption0ValueVoicesItemRented: Codable, Sendable {
     public var `wake`: VoicesStateResultOption0ValueVoicesItemRentedWake?
     public var `awakeUntil`: String?
     public var `standIn`: String?
-    public init(`company`: String, `state`: VoicesStateResultOption0ValueVoicesItemRentedState, `words`: String, `wake`: VoicesStateResultOption0ValueVoicesItemRentedWake? = nil, `awakeUntil`: String? = nil, `standIn`: String? = nil) {
+    public var `otherAccount`: String?
+    public init(`company`: String, `state`: VoicesStateResultOption0ValueVoicesItemRentedState, `words`: String, `wake`: VoicesStateResultOption0ValueVoicesItemRentedWake? = nil, `awakeUntil`: String? = nil, `standIn`: String? = nil, `otherAccount`: String? = nil) {
         self.`company` = `company`
         self.`state` = `state`
         self.`words` = `words`
         self.`wake` = `wake`
         self.`awakeUntil` = `awakeUntil`
         self.`standIn` = `standIn`
+        self.`otherAccount` = `otherAccount`
     }
-    private enum CodingKeys: String, CodingKey { case `company`; case `state`; case `words`; case `wake`; case `awakeUntil`; case `standIn` }
+    private enum CodingKeys: String, CodingKey { case `company`; case `state`; case `words`; case `wake`; case `awakeUntil`; case `standIn`; case `otherAccount` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`company` = try box.decode(String.self, forKey: .`company`)
@@ -45719,6 +45721,7 @@ public struct VoicesStateResultOption0ValueVoicesItemRented: Codable, Sendable {
         self.`wake` = try box.decode(VoicesStateResultOption0ValueVoicesItemRentedWake?.self, forKey: .`wake`)
         self.`awakeUntil` = try box.decode(String?.self, forKey: .`awakeUntil`)
         self.`standIn` = try box.decode(String?.self, forKey: .`standIn`)
+        self.`otherAccount` = try box.decodeIfPresent(String.self, forKey: .`otherAccount`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -45728,6 +45731,7 @@ public struct VoicesStateResultOption0ValueVoicesItemRented: Codable, Sendable {
         try box.encode(`wake`, forKey: .`wake`)
         try box.encode(`awakeUntil`, forKey: .`awakeUntil`)
         try box.encode(`standIn`, forKey: .`standIn`)
+        try box.encodeIfPresent(`otherAccount`, forKey: .`otherAccount`)
     }
 }
 
@@ -50228,8 +50232,9 @@ public struct GpuCardResultOption0Value: Codable, Sendable {
     public var `accounts`: [String]
     public var `missing`: GpuCardResultOption0ValueMissing?
     public var `help`: String?
+    public var `outdated`: String?
     public var `busy`: GpuCardResultOption0ValueBusy?
-    public init(`model`: String, `title`: String, `company`: String, `site`: String, `budget`: String, `state`: String, `words`: String, `usedUsd`: Double? = nil, `limitUsd`: Double? = nil, `accounts`: [String], `missing`: GpuCardResultOption0ValueMissing? = nil, `help`: String? = nil, `busy`: GpuCardResultOption0ValueBusy? = nil) {
+    public init(`model`: String, `title`: String, `company`: String, `site`: String, `budget`: String, `state`: String, `words`: String, `usedUsd`: Double? = nil, `limitUsd`: Double? = nil, `accounts`: [String], `missing`: GpuCardResultOption0ValueMissing? = nil, `help`: String? = nil, `outdated`: String? = nil, `busy`: GpuCardResultOption0ValueBusy? = nil) {
         self.`model` = `model`
         self.`title` = `title`
         self.`company` = `company`
@@ -50242,9 +50247,10 @@ public struct GpuCardResultOption0Value: Codable, Sendable {
         self.`accounts` = `accounts`
         self.`missing` = `missing`
         self.`help` = `help`
+        self.`outdated` = `outdated`
         self.`busy` = `busy`
     }
-    private enum CodingKeys: String, CodingKey { case `model`; case `title`; case `company`; case `site`; case `budget`; case `state`; case `words`; case `usedUsd`; case `limitUsd`; case `accounts`; case `missing`; case `help`; case `busy` }
+    private enum CodingKeys: String, CodingKey { case `model`; case `title`; case `company`; case `site`; case `budget`; case `state`; case `words`; case `usedUsd`; case `limitUsd`; case `accounts`; case `missing`; case `help`; case `outdated`; case `busy` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`model` = try box.decode(String.self, forKey: .`model`)
@@ -50259,6 +50265,7 @@ public struct GpuCardResultOption0Value: Codable, Sendable {
         self.`accounts` = try box.decode([String].self, forKey: .`accounts`)
         self.`missing` = try box.decode(GpuCardResultOption0ValueMissing?.self, forKey: .`missing`)
         self.`help` = try box.decode(String?.self, forKey: .`help`)
+        self.`outdated` = try box.decodeIfPresent(String.self, forKey: .`outdated`)
         self.`busy` = try box.decode(GpuCardResultOption0ValueBusy?.self, forKey: .`busy`)
     }
     public func encode(to encoder: Encoder) throws {
@@ -50275,6 +50282,7 @@ public struct GpuCardResultOption0Value: Codable, Sendable {
         try box.encode(`accounts`, forKey: .`accounts`)
         try box.encode(`missing`, forKey: .`missing`)
         try box.encode(`help`, forKey: .`help`)
+        try box.encodeIfPresent(`outdated`, forKey: .`outdated`)
         try box.encode(`busy`, forKey: .`busy`)
     }
 }
@@ -50646,6 +50654,201 @@ public enum GpuSetUpResult: Codable, Sendable {
         if let value = try? GpuSetUpResultOption0(from: decoder) { self = .option0(value); return }
         if let value = try? GpuSetUpResultOption1(from: decoder) { self = .option1(value); return }
         throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No GpuSetUpResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct GpuSetUpAgainParams: Codable, Sendable {
+
+    public init() {
+
+    }
+}
+
+public enum GpuSetUpAgainResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public struct GpuSetUpAgainResultOption0Value: Codable, Sendable {
+    public var `ok`: Bool
+    public init(`ok`: Bool) {
+        self.`ok` = `ok`
+    }
+    private enum CodingKeys: String, CodingKey { case `ok` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`ok`, forKey: .`ok`)
+    }
+}
+
+public struct GpuSetUpAgainResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct GpuSetUpAgainResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: GpuSetUpAgainResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: GpuSetUpAgainResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(GpuSetUpAgainResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct GpuSetUpAgainResultOption0: Codable, Sendable {
+    public var `status`: GpuSetUpAgainResultOption0Status
+    public var `via`: String
+    public var `value`: GpuSetUpAgainResultOption0Value
+    public var `skipped`: [GpuSetUpAgainResultOption0SkippedItem]
+    public init(`status`: GpuSetUpAgainResultOption0Status, `via`: String, `value`: GpuSetUpAgainResultOption0Value, `skipped`: [GpuSetUpAgainResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(GpuSetUpAgainResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(GpuSetUpAgainResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([GpuSetUpAgainResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum GpuSetUpAgainResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct GpuSetUpAgainResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct GpuSetUpAgainResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: GpuSetUpAgainResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: GpuSetUpAgainResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(GpuSetUpAgainResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct GpuSetUpAgainResultOption1: Codable, Sendable {
+    public var `status`: GpuSetUpAgainResultOption1Status
+    public var `skipped`: [GpuSetUpAgainResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: GpuSetUpAgainResultOption1Status, `skipped`: [GpuSetUpAgainResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(GpuSetUpAgainResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([GpuSetUpAgainResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum GpuSetUpAgainResult: Codable, Sendable {
+    case option0(GpuSetUpAgainResultOption0)
+    case option1(GpuSetUpAgainResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? GpuSetUpAgainResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? GpuSetUpAgainResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No GpuSetUpAgainResult variant matched"))
     }
     public func encode(to encoder: Encoder) throws {
         switch self {
@@ -59838,7 +60041,7 @@ public final class GenesisToolsRPC {
     /// The wait of a call that runs no action: past the service's default call bound.
     public var timeoutSeconds: TimeInterval = 140
     /// The actions whose budget is not the default two minutes.
-    private static let actionBudgetsMs: [String: Int] = ["app.build": 600000, "windows.open": 600000, "voices.collectFromMeetings": 900000, "voices.learn": 21600000, "voices.playRented": 1260000, "voices.loadPart": 21600000, "gpu.setUp": 1860000]
+    private static let actionBudgetsMs: [String: Int] = ["app.build": 600000, "windows.open": 600000, "voices.collectFromMeetings": 900000, "voices.learn": 21600000, "voices.playRented": 1260000, "voices.loadPart": 21600000, "gpu.setUp": 1860000, "gpu.setUpAgain": 1860000]
     /// How long a client waits for an action call: the budget the service runs it with, plus the service's grace to answer
     /// and the same again, so the service's own expiry answer always arrives first (serviceActionClientTimeoutMs).
     static func actionClientTimeout(_ id: String, override: Int? = nil) -> TimeInterval {
@@ -60126,6 +60329,7 @@ public final class GenesisToolsRPC {
         init(owner: GenesisToolsRPC) { self.owner = owner }
         public func card(_ params: GpuCardParams) async throws -> GpuCardResult { try await owner.call("gpu.card", params, timeout: 140) }
         public func setUp(_ params: GpuSetUpParams) async throws -> GpuSetUpResult { try await owner.call("gpu.setUp", params, timeout: 1880) }
+        public func setUpAgain(_ params: GpuSetUpAgainParams) async throws -> GpuSetUpAgainResult { try await owner.call("gpu.setUpAgain", params, timeout: 1880) }
         public func stop(_ params: GpuStopParams) async throws -> GpuStopResult { try await owner.call("gpu.stop", params, timeout: 140) }
         public func setLimit(_ params: GpuSetLimitParams) async throws -> GpuSetLimitResult { try await owner.call("gpu.setLimit", params, timeout: 140) }
         public func remove(_ params: GpuRemoveParams) async throws -> GpuRemoveResult { try await owner.call("gpu.remove", params, timeout: 140) }
@@ -60365,6 +60569,7 @@ public final class GenesisToolsRPC {
         case "voices.setService": _ = try decoder.decode(VoicesSetServiceParams.self, from: params); _ = try decoder.decode(VoicesSetServiceResult.self, from: result)
         case "gpu.card": _ = try decoder.decode(GpuCardParams.self, from: params); _ = try decoder.decode(GpuCardResult.self, from: result)
         case "gpu.setUp": _ = try decoder.decode(GpuSetUpParams.self, from: params); _ = try decoder.decode(GpuSetUpResult.self, from: result)
+        case "gpu.setUpAgain": _ = try decoder.decode(GpuSetUpAgainParams.self, from: params); _ = try decoder.decode(GpuSetUpAgainResult.self, from: result)
         case "gpu.stop": _ = try decoder.decode(GpuStopParams.self, from: params); _ = try decoder.decode(GpuStopResult.self, from: result)
         case "gpu.setLimit": _ = try decoder.decode(GpuSetLimitParams.self, from: params); _ = try decoder.decode(GpuSetLimitResult.self, from: result)
         case "gpu.remove": _ = try decoder.decode(GpuRemoveParams.self, from: params); _ = try decoder.decode(GpuRemoveResult.self, from: result)

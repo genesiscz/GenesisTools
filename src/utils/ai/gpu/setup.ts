@@ -38,17 +38,19 @@ export async function setupGpu({
     model,
     account: name,
     monthLimitUsd,
-    idleSec = DEFAULT_IDLE_SEC,
+    idleSec,
     signal,
     progress,
 }: {
     model: GpuModelId;
     account: string;
-    monthLimitUsd: number;
+    /** Absent: a second set-up keeps the limit of the first, also one that is changed while it runs. */
+    monthLimitUsd?: number;
+    /** Absent: what the set-up before had, else the default. */
     idleSec?: number;
     signal?: AbortSignal;
     progress?(share: number | null, words: string): void;
-}): Promise<{ url: string; company: GpuCompany }> {
+}): Promise<{ url: string; company: GpuCompany; idleSec: number }> {
     const account = await accountNamed(name);
     const company = companyOf(account);
     const missing = await company.missingProgram();
@@ -58,6 +60,12 @@ export async function setupGpu({
     }
 
     const previous = readDeployment(model);
+
+    if (monthLimitUsd === undefined && !previous) {
+        throw new Error("The rented GPU is not set up on this Mac, so it has no limit to keep.");
+    }
+
+    const idle = idleSec ?? previous?.idleSec ?? DEFAULT_IDLE_SEC;
     // A set-up somewhere else would leave the app and the weights of the first one behind, with nothing naming them.
     await assertSamePlace(company, previous?.place);
     const place = await company.place();
@@ -69,7 +77,9 @@ export async function setupGpu({
         logger.debug({ error }, "[gpu] the account has no call key yet");
     }
 
-    const made = await company.deploy({ model: GPU_MODELS[model], idleSec, login, signal, progress });
+    // Read before the deploy, so a file that changes while it runs never counts as deployed.
+    const program = company.program(model) ?? undefined;
+    const made = await company.deploy({ model: GPU_MODELS[model], idleSec: idle, login, signal, progress });
 
     if (!login) {
         await editAccount(account.id, { apiKey: made.login.callKey });
@@ -85,14 +95,16 @@ export async function setupGpu({
         accountId: account.id,
         url: made.url,
         place,
-        idleSec,
-        monthLimitUsd,
+        program,
+        idleSec: idle,
+        // The first set-up refused above when no limit was given.
+        monthLimitUsd: monthLimitUsd ?? (before ?? previous)?.monthLimitUsd ?? 0,
         startsSec: before?.startsSec ?? [],
         awake: null,
         month: { id: monthId(now), usd: Math.max(own, bill ?? 0) },
     });
 
-    return { url: made.url, company };
+    return { url: made.url, company, idleSec: idle };
 }
 
 export async function setGpuLimit(model: GpuModelId, monthLimitUsd: number): Promise<void> {

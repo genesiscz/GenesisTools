@@ -26136,7 +26136,8 @@
                 "usd": 1
               },
               "awakeUntil": "fixture",
-              "standIn": "fixture"
+              "standIn": "fixture",
+              "otherAccount": null
             }
           }
         ],
@@ -26295,7 +26296,8 @@
               "words": "fixture",
               "wake": null,
               "awakeUntil": null,
-              "standIn": null
+              "standIn": null,
+              "otherAccount": "fixture"
             }
           }
         ],
@@ -26445,7 +26447,18 @@
             "canListen": true,
             "problem": "fixture",
             "canCopy": true,
-            "rented": null
+            "rented": {
+              "company": "fixture",
+              "state": "not-set-up",
+              "words": "fixture",
+              "wake": {
+                "sec": 1,
+                "usd": 1
+              },
+              "awakeUntil": "fixture",
+              "standIn": "fixture",
+              "otherAccount": null
+            }
           }
         ],
         "recordings": [],
@@ -26483,6 +26496,69 @@
             ]
           }
         ],
+        "services": [],
+        "profiles": [],
+        "reading": [],
+        "speech": {
+          "atLeast": 1,
+          "enough": 1,
+          "atMost": 1
+        },
+        "learning": {
+          "name": "fixture",
+          "words": "fixture",
+          "share": 1
+        },
+        "loading": {
+          "model": "fixture",
+          "part": "fixture",
+          "title": "fixture",
+          "words": "fixture",
+          "share": 1
+        },
+        "waking": {
+          "name": "fixture",
+          "words": "fixture",
+          "share": 1
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "voices.state",
+    "params": {
+      "meetings": true
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "voices": [
+          {
+            "id": "fixture",
+            "name": "fixture",
+            "way": "fixture",
+            "learner": "fixture",
+            "provider": "zonos3",
+            "model": "fixture",
+            "language": "fixture",
+            "languageCode": "cs",
+            "learnedAt": "fixture",
+            "heldAt": "fixture",
+            "canListen": true,
+            "problem": "fixture",
+            "canCopy": true,
+            "rented": null
+          }
+        ],
+        "recordings": [],
+        "meetings": {
+          "people": [],
+          "problem": "fixture"
+        },
+        "ways": [],
+        "models": [],
         "services": [],
         "profiles": [],
         "reading": [],
@@ -28542,6 +28618,7 @@
           "install": "fixture"
         },
         "help": "fixture",
+        "outdated": null,
         "busy": {
           "words": "fixture",
           "share": 1
@@ -28571,6 +28648,7 @@
         ],
         "missing": null,
         "help": null,
+        "outdated": "fixture",
         "busy": {
           "words": "fixture",
           "share": null
@@ -28611,6 +28689,7 @@
           "install": "fixture"
         },
         "help": "fixture",
+        "outdated": null,
         "busy": null
       },
       "skipped": [
@@ -28769,6 +28848,103 @@
       "account": "fixture",
       "monthLimitUsd": 1
     },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "gpu.setUpAgain",
+    "params": {},
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "gpu.setUpAgain",
+    "params": {},
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "gpu.setUpAgain",
+    "params": {},
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "gpu.setUpAgain",
+    "params": {},
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "gpu.setUpAgain",
+    "params": {},
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "gpu.setUpAgain",
+    "params": {},
     "result": {
       "status": "unreachable",
       "skipped": [

@@ -1,13 +1,13 @@
 /** A message spoken by a copy on a rented GPU, or by the voice of this Mac that stands in for it. */
 import { logger } from "@genesiscz/utils/logger";
 import { withCues } from "../cues/perform";
-import { readDeployment } from "../gpu/deployments";
 import { type GpuModelId, isGpuModelId } from "../gpu/models";
 import { wakeWords } from "../gpu/money";
 import { type GpuDoor, GpuNotReady, gpuWaitsFor, openGpu } from "../gpu/open";
 import { Zonos3SmallSpeech } from "../providers/zonos3-small/engine";
 import { rentedDialect } from "../providers/zonos3-small/rented";
 import { rentedCodes } from "./copy";
+import { otherAccountWords } from "./gpu-rows";
 import { type SayVoice, sayVoiceOf } from "./say-voice";
 import { getLearnedVoice } from "./store";
 
@@ -22,19 +22,9 @@ function standInOf(id: string): SayVoice | null {
     return standIn ? sayVoiceOf(standIn) : null;
 }
 
-/**
- * A copy is bound to the account it was made for. A later set-up with another account gets its codes only through a
- * new copy, which asks the person again.
- */
 function otherAccount(id: string, model: GpuModelId): Error | null {
-    const { name, rented } = getLearnedVoice(id);
-    const now = readDeployment(model)?.accountId;
-
-    return now && rented && rented.accountId !== now
-        ? new Error(
-              `The copy "${name}" was made for another account than the rented GPU uses now, so its codes are not sent. Copy the voice again`
-          )
-        : null;
+    const words = otherAccountWords(getLearnedVoice(id), model);
+    return words ? new Error(words) : null;
 }
 
 const nameOf = (standIn: SayVoice | null): string => standIn?.name ?? "macOS";

@@ -114,6 +114,8 @@ export const rentedRowSchema = z.object({
     awakeUntil: z.string().nullable(),
     /** The name of the voice of this Mac that speaks while the GPU sleeps. Null: macOS speaks. */
     standIn: z.string().nullable(),
+    /** Why the copy cannot speak there: the GPU uses another account now. */
+    otherAccount: z.string().nullable().default(null),
 });
 export type RentedRow = z.infer<typeof rentedRowSchema>;
 

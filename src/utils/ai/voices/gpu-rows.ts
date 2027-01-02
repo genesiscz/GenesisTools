@@ -1,5 +1,6 @@
 import { logger } from "@genesiscz/utils/logger";
 import { gpuCompanyOf } from "../gpu/account";
+import { readDeployment } from "../gpu/deployments";
 import { gpuLocal } from "../gpu/local";
 import { GPU_MODELS, type GpuModelId } from "../gpu/models";
 import type { GpuCompany } from "../gpu/types";
@@ -26,6 +27,21 @@ function standInName(id: string | null): string | null {
     }
 }
 
+/**
+ * A copy is bound to the account it was made for. A later set-up with another account gets its codes only through a
+ * new copy, which asks the person again. Null: the GPU uses the account of the copy, or none is set up.
+ */
+export function otherAccountWords(
+    { name, rented }: Pick<LearnedVoice, "name" | "rented">,
+    model: GpuModelId
+): string | null {
+    const now = readDeployment(model)?.accountId;
+
+    return now && rented && rented.accountId !== now
+        ? `The copy "${name}" was made for another account than the rented GPU uses now, so its codes are not sent. Copy the voice again`
+        : null;
+}
+
 /** The state of each copy that speaks on a rented GPU, by its id. Only files of this Mac are read. */
 export async function rentedRows({
     voices,
@@ -42,7 +58,9 @@ export async function rentedRows({
     const rows = new Map<string, RentedRow>();
     const companies = new Map<string, Promise<GpuCompany | null>>();
 
-    for (const { id, model, rented } of voices) {
+    for (const voice of voices) {
+        const { id, model, rented } = voice;
+
         if (!rented || !isGpuModel(model)) {
             continue;
         }
@@ -66,6 +84,7 @@ export async function rentedRows({
             wake: local.wake,
             awakeUntil: local.awakeUntil,
             standIn: standInName(rented.standIn),
+            otherAccount: otherAccountWords(voice, model),
         });
     }
 

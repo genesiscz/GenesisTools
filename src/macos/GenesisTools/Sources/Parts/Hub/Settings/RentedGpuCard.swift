@@ -29,6 +29,8 @@ struct RentedGpuState: Decodable, Equatable {
     let accounts: [String]
     let missing: Missing?
     let help: String?
+    /// Set when the deployed program is not the one of this tool.
+    var outdated: String?
     var busy: Busy?
 
     var isSetUp: Bool { state != "not-set-up" }
@@ -38,6 +40,8 @@ struct RentedGpuState: Decodable, Equatable {
 protocol RentedGpuClient {
     func card() async throws -> RentedGpuState
     func setUp(account: String, limitUsd: Double) async throws
+    /// With the account and the limit of the set-up before.
+    func setUpAgain() async throws
     func stop() async throws
     func setLimit(_ usd: Double) async throws
     func remove() async throws
@@ -56,6 +60,8 @@ struct LiveRentedGpuClient: RentedGpuClient {
     func setUp(account: String, limitUsd: Double) async throws {
         let _: Nothing = try AreaAnswer.value(await rpc.gpu.setUp(GpuSetUpParams(account: account, monthLimitUsd: limitUsd)))
     }
+
+    func setUpAgain() async throws { let _: Nothing = try AreaAnswer.value(await rpc.gpu.setUpAgain(GpuSetUpAgainParams())) }
 
     func stop() async throws { let _: Nothing = try AreaAnswer.value(await rpc.gpu.stop(GpuStopParams())) }
 
@@ -153,6 +159,13 @@ final class RentedGpuStore: ObservableObject {
         await act { try await self.client.setUp(account: self.account.trimmingCharacters(in: .whitespaces), limitUsd: limit) }
     }
 
+    func setUpAgain() async {
+        guard card?.isSetUp == true, !isSettingUp else { return }
+        isSettingUp = true
+        defer { isSettingUp = false }
+        await act { try await self.client.setUpAgain() }
+    }
+
     func stop() async {
         do { try await client.stop() } catch { actionError = error.localizedDescription }
     }
@@ -238,6 +251,13 @@ struct RentedGpuCard: View {
             }
         } else {
             limitRow(card)
+            if card.isSetUp, let outdated = card.outdated {
+                Label(outdated, systemImage: "arrow.triangle.2.circlepath")
+                    .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                Button("Set up again") { Task { await store.setUpAgain() } }
+                    .buttonStyle(.bordered).nativeSettingsPointer().disabled(store.isBusy || card.missing != nil)
+                    .accessibilityIdentifier("rentedGpu.setUpAgain")
+            }
             if card.isSetUp {
                 Button("Remove everything at \(card.company)…") { asksToRemove = true }
                     .buttonStyle(.bordered).nativeSettingsPointer().disabled(store.isBusy)

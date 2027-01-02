@@ -31,6 +31,8 @@ const cardSchema = z.object({
     missing: z.object({ name: z.string(), install: z.string() }).nullable(),
     /** What to do when something is missing. */
     help: z.string().nullable(),
+    /** Set when the deployed program is not the one of this tool. */
+    outdated: z.string().nullable().default(null),
     /** The set-up that runs now. */
     busy: busySchema.nullable(),
 });
@@ -63,6 +65,28 @@ export const gpu = defineArea({
                 try {
                     await (await desk()).setUpGpuAtDesk({
                         ...ctx.args,
+                        signal: ctx.signal,
+                        told: (now) => ctx.emit("progress", now),
+                    });
+                } finally {
+                    ctx.emit("changed", {});
+                }
+
+                return { ok: true };
+            },
+        }),
+        setUpAgain: defineAction({
+            summary: "Deploy the program of this tool again, with the same account and limit (a person only)",
+            args: z.object({}),
+            result: okSchema,
+            timeoutMs: SETUP_TIMEOUT_MS,
+            native: async (ctx) => {
+                if (isAgent(ctx)) {
+                    return ctx.pass(PERSON_ONLY);
+                }
+
+                try {
+                    await (await desk()).setUpGpuAgainAtDesk({
                         signal: ctx.signal,
                         told: (now) => ctx.emit("progress", now),
                     });
