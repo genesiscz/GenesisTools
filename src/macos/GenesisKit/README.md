@@ -12,7 +12,7 @@ logging, the title bar zone and the small controls. One copy, two consumers:
 
 ## Layout
 
-Six libraries, folders by job. A file goes where its job is, not where its first caller was. An app compiles only
+Ten libraries, folders by job. A file goes where its job is, not where its first caller was. An app compiles only
 the libraries it imports, so an optional part costs an app nothing until it uses it (Martin, 2026-10-14 and 15).
 
 - `GenesisKitBase` (`Sources/GenesisKitBase/`): what GenesisTools.app's permissions host needs and nothing more:
@@ -38,6 +38,14 @@ the libraries it imports, so an optional part costs an app nothing until it uses
 - `GenesisKitPosture` (`Sources/GenesisKitPosture/`): PostureWatcher's `Pose/` and `Posture/`, on the camera library,
   which it re-exports (`CameraExport.swift`), so `import GenesisKitPosture` still sees the camera. Genesis's.
 - `GenesisKitDisk` (`Sources/GenesisKitDisk/`): the Disk Manager's `Disk/`. Genesis's.
+- `GenesisKitAIBorder`, `GenesisKitAIEngine`, `GenesisKitAIAssistantComponents` and `GenesisKitAIAssistant`: an assistant
+  that any app can use. The border (Swift 6, Foundation only) holds the one door for private text: it covers keys, asks the
+  owners of the sources and the rules of the app, and writes the log line before anything goes outside this Mac. What it
+  gives out is bound to one receiver, only the door makes such text, and a provider only changes its form. The engine (Swift 6) asks a model and runs
+  commands. The components are the building blocks of the screens, and the assistant puts them together. The screens do not
+  depend on the engine: the app brings one. They stand on the border and `GenesisKitBase` and never on `GenesisKit`. `GENESIS_KIT_AI_ONLY=1` declares only these, the base and their tests, so
+  `GENESIS_KIT_AI_ONLY=1 bun scripts/native/swift-package.ts test --package-path src/macos/GenesisKit --scratch-path <folder>`
+  tests them without the rest of the kit. `GenesisKitAITestSupport` is for these tests only.
 
 A part goes into the core only when GenesisTools.app uses it; otherwise into a library of its own. The libraries reach
 core helpers through `package` access, not `public`. `KitModuleBoundaryTests` in GenesisTools fails when the app names
