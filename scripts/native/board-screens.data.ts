@@ -1,0 +1,355 @@
+/**
+ * The invented data of the board's pictures: answers for the pages of the Clips window, variants of its fixtures, the
+ * states of the Voices window and an invented home for the settings pages. No name of a real person belongs here.
+ */
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { drawing, drawn, methodsOf, writePages } from "./clips-screens.pages";
+
+const SRC = resolve(import.meta.dir, "..", "..", "src");
+const WINDOW = join(SRC, "clips/lib/service/__fixtures__/window.json");
+const STUDIO = join(SRC, "clips/lib/service/__fixtures__/studio.json");
+const VOICES = join(SRC, "utils/ai/voices/__fixtures__/window.json");
+const RECORDING = "twitch-9000000001";
+
+type Bag = Record<string, unknown>;
+
+function read(file: string): Bag {
+    const data: Bag = SafeJSON.parse(readFileSync(file, "utf8"), { strict: true });
+    return data;
+}
+
+function bag(value: unknown): Bag {
+    return typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value)) : {};
+}
+
+function rows(value: unknown): Bag[] {
+    return Array.isArray(value) ? value.map(bag) : [];
+}
+
+function put(file: string, data: unknown): void {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, SafeJSON.stringify(data));
+}
+
+function answers(...areas: string[]): Bag {
+    return Object.assign({}, ...areas.map(methodsOf));
+}
+
+/** The dates of the invented plan, moved to the week of today so that the calendar shows them. */
+function thisWeek(data: Bag): Bag {
+    const text = SafeJSON.stringify(data).replace(/2026-01-0/g, "2027-01-0");
+    return bag(SafeJSON.parse(text, { strict: true }));
+}
+
+function dangerous(atSec: number, masked: string, where: "speech" | "song" | "screen") {
+    const say = `A word that can get the channel punished: ${masked}.`;
+    return { level: "red", say, marks: [{ atSec, masked, where }] };
+}
+
+/** The stills of the Studio are files in the home of the user. The invented home gets drawings in their places. */
+function drawnStudio(studio: Bag, art: (index: number) => string): Bag {
+    const names: string[] = [];
+    const text = SafeJSON.stringify(studio).replace(/~\/studio\/([a-z]+)\.webp/g, (_, name: string) => {
+        if (!names.includes(name)) {
+            names.push(name);
+        }
+
+        return art(names.indexOf(name) + 1);
+    });
+
+    return bag(SafeJSON.parse(text, { strict: true }));
+}
+
+/** Two takes of the picture of the third sentence, so that the sheet of takes has something to choose. */
+function withTakes(got: Bag, art: (index: number) => string): Bag {
+    const needs = rows(got.needs);
+    const first = needs.findIndex((need) => need.scene === "s3");
+    const takes = [1, 2].map((take) => ({ orderId: `take-${take}`, take, path: art(take + 8) }));
+
+    return { ...got, needs: needs.map((need, index) => (index === first ? { ...need, takes } : need)) };
+}
+
+function pageSets(art: (index: number) => string): Record<string, Bag> {
+    const recording = answers("recording", "moments", "watch", "job");
+    const compilation = answers("compilation", "video-post", "audience");
+    const video = bag(compilation["compilation.get"]);
+    const plan = bag(video.compilation);
+    const music = ["plays", "plays", "stays", "none", "plays", "unknown"];
+    const withMusic = {
+        ...video,
+        compilation: { ...plan, clipMusic: "keep" },
+        entries: rows(video.entries).map((entry, index) => ({
+            ...entry,
+            shows: { ...bag(entry.shows), music: music[index % music.length] },
+        })),
+    };
+    const words = { from: null, say: "This stream has no captions.", workSec: 1729, share: 0 };
+    const studio = read(STUDIO);
+
+    const cards = answers("clips");
+    const listed = bag(cards["clip.list"]);
+    const search = bag(studio["studio.search"]);
+    const posting = thisWeek(answers("post-plan", "job", "watch"));
+    const plan7 = bag(posting["post.plan"]);
+    // One post of today is out already, with its link and the views that were counted.
+    const days = rows(plan7.days).map((day, dayIndex) => ({
+        ...day,
+        cards: rows(day.cards).map((card, cardIndex) =>
+            dayIndex === 0 && cardIndex === 0
+                ? {
+                      ...card,
+                      rows: rows(card.rows).map((row) => ({
+                          ...row,
+                          state: "published",
+                          title: "It is out.",
+                          url: "https://example.com/post/1",
+                          views: 1240,
+                          acts: [],
+                      })),
+                  }
+                : card
+        ),
+    }));
+
+    const sets: Record<string, Bag> = {
+        recording,
+        "cards-danger": {
+            ...cards,
+            "clip.list": {
+                ...listed,
+                clips: rows(listed.clips).map((clip, index) =>
+                    index === 0 ? { ...clip, danger: dangerous(15.2, "d•••", "speech") } : clip
+                ),
+            },
+        },
+        "read-offer": { ...recording, "recording.read": { words, plan: null, job: null } },
+        streamer: answers("watch", "moments", "job"),
+        // The planned card draws the cover of its clip, so the clip of that card is in the list.
+        posting: {
+            ...posting,
+            "post.plan": { ...plan7, days },
+            "clip.list": { ...listed, clips: [{ ...rows(listed.clips)[0], clipId: "streamer-a-moment-1" }] },
+        },
+        studio: {
+            ...drawnStudio(studio, art),
+            "who.get": answers("settings")["who.get"],
+            "studio.get": withTakes(bag(bag(drawnStudio(studio, art))["studio.get"]), art),
+            "studio.search": {
+                ...search,
+                pictures: rows(search.pictures).map((picture, index) => ({ ...picture, thumbnail: art(index + 1) })),
+            },
+        },
+        music: { ...compilation, "compilation.get": withMusic },
+        words: answers("words", "audience"),
+        settings: answers("settings", "job", "watch"),
+        "disk-on": {
+            ...answers("settings", "job", "watch"),
+            "disk.get": {
+                ...bag(methodsOf("settings")["disk.get"]),
+                oldMovies: { on: true, count: 12, bytes: 1_840_000_000, dropDays: 7, outDays: 14 },
+            },
+        },
+    };
+
+    return Object.fromEntries(Object.entries(sets).map(([name, set]) => [name, drawn(set, art)]));
+}
+
+/** The window's fixture with a dangerous word on a clip and on a moment, and captions that lost letters. */
+function windowVariants(): Record<string, Bag> {
+    const data = read(WINDOW);
+    const clips = bag(data.clips);
+    const bridge = bag(clips["the-bridge"]);
+    const candidates = bag(data.candidates);
+    const found = bag(candidates[RECORDING]);
+    const moments = rows(found.candidates);
+    const overview = bag(data.overview);
+    const drafts = rows(overview.drafts).map((draft) =>
+        draft.clipId === "the-bridge" ? { ...draft, danger: dangerous(15.2, "d•••", "speech") } : draft
+    );
+
+    return {
+        window: data,
+        danger: {
+            ...data,
+            overview: { ...overview, drafts },
+            clips: { ...clips, "the-bridge": { ...bridge, danger: dangerous(15.2, "d•••", "speech") } },
+            candidates: {
+                ...candidates,
+                [RECORDING]: {
+                    ...found,
+                    candidates: moments.map((moment, index) =>
+                        index < 3
+                            ? { ...moment, danger: dangerous(15, "d•••", index === 1 ? "screen" : "speech") }
+                            : moment
+                    ),
+                },
+            },
+        },
+        broken: {
+            ...data,
+            clips: {
+                ...clips,
+                "the-bridge": {
+                    ...bridge,
+                    words: {
+                        broken: 7,
+                        of: 63,
+                        say: "7 of 63 caption words lost letters on the site. They are held back.",
+                        hearAgain: { sec: 40 },
+                    },
+                },
+            },
+        },
+    };
+}
+
+function voiceStates(): Record<string, Bag> {
+    const data = read(VOICES);
+    const voices = rows(data.voices);
+    const rented = (state: string, words: string) => ({
+        ...data,
+        voices: [
+            {
+                ...voices[0],
+                id: "alice-gpu-77aa88bb",
+                name: "Alice (rented GPU)",
+                way: "rented GPU",
+                learner: "ZONOS3-Small",
+                model: "zonos3-small",
+                canCopy: false,
+                rented: {
+                    company: "Modal",
+                    state,
+                    words,
+                    wake: { sec: 65, usd: 0.18 },
+                    awakeUntil: null,
+                    standIn: "Alice (exact)",
+                },
+            },
+            ...voices.map((voice, index) => (index === 0 ? { ...voice, canCopy: true } : voice)),
+        ],
+    });
+
+    return {
+        voices: data,
+        "voices-empty": { ...data, voices: [], recordings: [] },
+        "gpu-asleep": rented("asleep", "Asleep. Wakes in about 65 s. $4.10 of $30.00 used this month."),
+        "gpu-awake": rented("awake", "Awake until 18:20. $4.28 of $30.00 used this month."),
+        "gpu-limit": rented("limit", "At its limit. $29.90 of $30.00 used this month."),
+    };
+}
+
+/** Writes the answers and the fixtures into `folder` and returns the file of each by its name. */
+export function writeBoardData(folder: string): Map<string, string> {
+    const pages = join(folder, "pages");
+    writePages(pages);
+    const art = (index: number) => {
+        const file = join(pages, "art", `${index % 24}.svg`);
+        writeFileSync(file, drawing(index % 24));
+        return file;
+    };
+    const files = new Map<string, string>(
+        ["videos", "videos-square", "videos-finished", "browse-start", "browse-found", "browse-channel"]
+            .concat(["browse-take", "browse-paste", "accounts", "words"])
+            .map((name) => [name, join(pages, `${name}.json`)])
+    );
+
+    for (const [name, set] of Object.entries(pageSets(art))) {
+        const file = join(pages, `board-${name}.json`);
+        put(file, { methods: Object.fromEntries(Object.entries(set).map(([method, result]) => [method, { result }])) });
+        files.set(name, file);
+    }
+
+    // The window reads the pauses and moods of a voice from a file beside its fixture.
+    put(join(folder, "fixtures", "cues.json"), read(join(dirname(VOICES), "cues.json")));
+
+    for (const [name, data] of Object.entries({ ...windowVariants(), ...voiceStates() })) {
+        const file = join(folder, "fixtures", `${name}.json`);
+        put(file, data);
+        files.set(name, file);
+    }
+
+    return files;
+}
+
+const account = (id: string, name: string, provider: string, mode: "subscription" | "metered") => ({
+    id,
+    name,
+    provider,
+    enabled: true,
+    billing: { mode },
+    credentials: {},
+});
+
+const yes = (id: string, howLong: string, until: string | null, span?: string) => ({
+    id: `yes-${id}`,
+    accounts: ["acc_work"],
+    howLong,
+    ...(span ? { span } : {}),
+    givenAt: "2027-01-01T18:00:00.000Z",
+    until,
+    capUsd: null,
+    via: "dialog",
+    takenBy: null,
+});
+
+const use = (title: string, answer: Bag) => ({ title, yes: null, no: null, open: null, ...answer });
+
+/** A home with invented AI accounts and answers, and a rented GPU in the asked state. */
+export function writeHome(home: string, gpu: "none" | "asleep" | "limit"): string {
+    const ai = join(home, ".genesis-tools", "ai");
+    const accounts = [
+        account("acc_work", "work", "anthropic-sub", "subscription"),
+        account("acc_personal", "personal", "anthropic-sub", "subscription"),
+        ...(gpu === "none" ? [] : [account("acc_gpu", "modal-alice", "modal", "metered")]),
+    ];
+    put(join(ai, "config.json"), { version: 4, _schemaVersion: 3, accounts, defaults: {} });
+    put(join(ai, "consent.json"), {
+        version: 1,
+        notice: { after: "background" },
+        tools: {
+            clips: {
+                title: "Clips",
+                providers: ["anthropic-sub", "anthropic"],
+                pool: ["acc_work", "acc_personal"],
+                uses: {
+                    script: use("Write and check a script", { yes: yes("a", "always", null) }),
+                    titles: use("Titles and hooks", { yes: yes("b", "today", "2027-01-08T18:00:00.000Z", "7d") }),
+                    stories: use("Find the stories of a stream", {
+                        open: { request: "req-1", at: "2027-01-02T03:10:00.000Z" },
+                    }),
+                    look: use("Look at the camera", { no: { at: "2027-01-01T10:00:00.000Z", until: null } }),
+                },
+            },
+            brain: {
+                title: "Brain",
+                providers: ["anthropic-sub"],
+                pool: ["acc_personal"],
+                uses: {
+                    ask: use("Answers to your questions", {
+                        yes: yes("c", "today", "2027-01-30T18:00:00.000Z", "30d"),
+                    }),
+                },
+            },
+        },
+    });
+
+    if (gpu !== "none") {
+        const now = new Date();
+        put(join(ai, "gpu", "zonos3-small.json"), {
+            version: 1,
+            model: "zonos3-small",
+            accountId: "acc_gpu",
+            url: "https://example.com/invented",
+            idleSec: 120,
+            monthLimitUsd: 30,
+            startsSec: [65, 61, 70],
+            awake: null,
+            month: { id: now.toISOString().slice(0, 7), usd: gpu === "limit" ? 29.9 : 4.1 },
+        });
+    }
+
+    return home;
+}

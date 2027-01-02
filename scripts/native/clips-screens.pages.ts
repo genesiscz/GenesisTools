@@ -12,7 +12,7 @@ const SERVICE = resolve(import.meta.dir, "..", "..", "src/clips/lib/service");
 type Answers = Record<string, unknown>;
 
 /** The answers of a fixture of the service, by method. */
-function methodsOf(area: string): Answers {
+export function methodsOf(area: string): Answers {
     const file = join(SERVICE, "areas", area, "fixture.json");
     const data: { methods: Record<string, { result: unknown }> } = SafeJSON.parse(readFileSync(file, "utf8"), {
         strict: true,
@@ -21,7 +21,7 @@ function methodsOf(area: string): Answers {
 }
 
 /** A drawn scene with a drawn head: the picture of a clip that nobody has to hide. */
-function drawing(index: number, width = 640, height = 360): string {
+export function drawing(index: number, width = 640, height = 360): string {
     const grounds = ["#2b2340", "#17414a", "#4a2338", "#2f3b1c", "#1f2a52", "#4a3420", "#203a2c", "#3a1f4a"];
     const hats = ["#e2554f", "#f2b632", "#3fa7d6", "#59cd90", "#9b5de5", "#f15bb5"];
     const x = width * (0.28 + 0.09 * (index % 5));
@@ -182,7 +182,7 @@ function browsePages(art: (index: number) => string): Record<string, Answers> {
 }
 
 /** Every invented poster of a fixture ("/invented/…jpg") becomes a drawing. */
-function drawn(answers: Answers, art: (index: number) => string): Answers {
+export function drawn(answers: Answers, art: (index: number) => string): Answers {
     const seen = new Map<string, string>();
     const text = SafeJSON.stringify(answers).replace(/\/invented\/[^"\\]+\.(jpg|png)/g, (path) => {
         const known = seen.get(path) ?? art(seen.size);
