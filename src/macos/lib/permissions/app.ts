@@ -832,10 +832,6 @@ export async function buildApp(options?: BuildAppOptions): Promise<BuildResult> 
 const PARTS_ADDED = "parts-added";
 
 /**
- * Whether the swap would take a part off the installed app that was not there when this build chose its parts: another
- * checkout installed it meanwhile. A caller who named the exact set of parts means it.
- */
-/**
  * Why this build must not replace the installed app, or null. No identity usually means the keychain was out of reach
  * (a sandboxed shell), not that the certificate is gone. An ad-hoc build over a Developer ID one is a new app to macOS:
  * every grant would stop matching.
@@ -860,6 +856,10 @@ export function adhocRefusal({
     );
 }
 
+/**
+ * Whether the swap would take a part off the installed app that was not there when this build chose its parts: another
+ * checkout installed it meanwhile. A caller who named the exact set of parts means it.
+ */
 export function swapWouldDropParts({
     building,
     installed,
