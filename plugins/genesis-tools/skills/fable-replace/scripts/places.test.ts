@@ -503,6 +503,16 @@ describe("text that is no code", () => {
     });
 });
 
+describe("a language without a scanner", () => {
+    test("a delimiter in a comment or in a short string opens no long string", () => {
+        const kotlin = '// """\nval t = """first\n  keep\n"""';
+        expect(reindent(kotlin, "", "    ", "/repo/a.kt")).toBe('    // """\n    val t = """first\n  keep\n"""');
+        const go = 's := "`" // `\n/* ` */\nr := `a\nb`\nrun()';
+        expect(reindent(go, "", "  ", "/repo/a.go")).toBe('  s := "`" // `\n  /* ` */\n  r := `a\nb`\n  run()');
+        expect(reindent("# a `\nx=1", "", "  ", "/repo/a.sh")).toBe("  # a `\n  x=1");
+    });
+});
+
 describe("a Setext heading", () => {
     const edit = (op: Omit<PlaceOp, "kind">, content: string) => put(content, op, "/repo/a.md");
 

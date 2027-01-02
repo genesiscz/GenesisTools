@@ -4,7 +4,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { literalSpans } from "./lexical";
+import { type LiteralSpan, literalSpans } from "./lexical";
 
 export const indentOf = (line: string): string => /^[ \t]*/.exec(line)?.[0] ?? "";
 
@@ -33,27 +33,28 @@ const withoutCommentTail = (lines: string[]): string[] => {
     });
 };
 
+/**
+ * A string that may span lines, and in front of it in the pattern what may hold its delimiter without opening one: a
+ * comment, a string of one line, a character.
+ */
+const LONG_STRING =
+    /("""|`)(?:\\[\s\S]|(?!\1)[^\\])*(?:\1|$)|\/\/.*|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])'|(?<!\S)(?:#(?!\[)|--[ \t]).*/g;
+
+/** The long strings of a text in a language without a scanner. */
+const longStrings = (text: string): LiteralSpan[] =>
+    [...text.matchAll(LONG_STRING)].flatMap((match) =>
+        match[1] === undefined ? [] : [{ start: match.index, end: match.index + match[0].length, kind: "string" }]
+    );
+
 /** Whether each line starts inside a string that spans lines: its spaces are content, and no shift may touch them. */
 const insideString = (lines: string[], file: string | undefined): boolean[] => {
     const text = withoutCommentTail(lines).join("\n");
-    const spans = file === undefined ? null : literalSpans(text, file);
-    if (spans !== null) {
-        let offset = 0;
-        return lines.map((line) => {
-            const newline = offset - 1;
-            offset += line.length + 1;
-            return spans.some((one) => one.kind === "string" && one.start <= newline && newline < one.end);
-        });
-    }
-
-    // No scanner for this language: a count of the delimiters that may span lines.
-    let ticks = 0;
-    let triples = 0;
+    const spans = (file === undefined ? null : literalSpans(text, file)) ?? longStrings(text);
+    let offset = 0;
     return lines.map((line) => {
-        const inside = ticks % 2 === 1 || triples % 2 === 1;
-        ticks += line.match(/(?<!\\)`/g)?.length ?? 0;
-        triples += line.match(/"""/g)?.length ?? 0;
-        return inside;
+        const newline = offset - 1;
+        offset += line.length + 1;
+        return spans.some((one) => one.kind === "string" && one.start <= newline && newline < one.end);
     });
 };
 
