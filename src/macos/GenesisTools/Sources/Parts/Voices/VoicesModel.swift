@@ -5,17 +5,20 @@ import Foundation
 @Observable
 @MainActor
 final class VoicesModel {
-    enum Place: Hashable { case new, settings, voice(String) }
+    enum Place: Hashable { case new, recordings, settings, voice(String) }
 
     /// What a new voice is made from.
     enum Take: Equatable {
         case recorded(wav: Data, seconds: Double)
         case file(URL, seconds: Double?)
+        /// One that the library keeps already.
+        case library(VoicesState.Recording)
 
         var seconds: Double? {
             switch self {
             case .recorded(_, let seconds): seconds
             case .file(_, let seconds): seconds
+            case .library(let recording): recording.seconds
             }
         }
     }
@@ -48,6 +51,13 @@ final class VoicesModel {
     private(set) var isMaking = false
     private(set) var isStopping = false
     var newNote: Note?
+    /// He read the sentences above when he recorded, so they are the text of the recording.
+    var readAloud = false
+
+    // The voice from meetings.
+    private(set) var showsMeetings = false
+    private(set) var isCollecting = false
+    private(set) var meetings: VoicesState.MeetingPeople?
 
     // A part of a model.
     private(set) var loading: VoicesState.Loading?
@@ -116,9 +126,10 @@ final class VoicesModel {
         let turn = reading, span = HubPerf.begin("voices.read", awaits: true)
         defer { span.end() }
         do {
-            let answer = try await client.state()
+            let answer = try await client.state(meetings: showsMeetings && meetings == nil)
             // A later question has a newer answer.
             guard turn == reading else { return }
+            if let read = answer.meetings { meetings = read }
             take(state: answer)
         } catch {
             guard turn == reading, state == nil else { return }
@@ -209,7 +220,7 @@ final class VoicesModel {
         do {
             try recorder.start(atMost: speech.atMost) { [weak self] in Task { await self?.endRecording() } }
             taking += 1
-            take = nil
+            (take, readAloud) = (nil, false)
         } catch {
             newNote = failed(error, "The microphone did not start", "Record a voice")
         }
@@ -256,8 +267,67 @@ final class VoicesModel {
         case .recorded(let wav, _):
             do { try player.play(wav, as: Self.takeName) } catch { newNote = failed(error, "The recording cannot be played", "Play the recording") }
         case .file(let file, _): player.play(file, as: Self.takeName)
+        case .library(let recording): player.play(URL(fileURLWithPath: recording.path), as: Self.takeName)
         case nil: break
         }
+    }
+
+    // MARK: - The library of recordings
+
+    /// A press on "From your meetings": who has a voice sample there.
+    func showMeetings() async {
+        showsMeetings = true
+        await read()
+    }
+
+    /// Takes his own voice out of the meetings into the library, and makes it the recording of the new voice.
+    func collectFromMeetings() async {
+        guard !isCollecting, !isMaking, !recorder.isRecording else { return }
+        player.stop()
+        (isCollecting, newNote) = (true, nil)
+        defer { isCollecting = false }
+        let span = HubPerf.begin("voices.collect", awaits: true)
+        defer { span.end() }
+        do {
+            let collected = try await client.collectFromMeetings(language: language)
+            await read()
+            guard let recording = state?.recordings.first(where: { $0.id == collected.id }) else { return }
+            choose(recording)
+        } catch {
+            newNote = failed(error, "Your voice was not taken out of the meetings", "Take your voice from meetings")
+        }
+    }
+
+    /// The recording becomes the one of the new voice. Whose voice it is, is asked for this voice again.
+    func choose(_ recording: VoicesState.Recording) {
+        guard !isMaking else { return }
+        taking += 1
+        recorder.cancel()
+        player.stop()
+        (take, newNote, consent, language, readAloud) = (.library(recording), nil, nil, recording.languageCode, false)
+        if name.trimmingCharacters(in: .whitespaces).isEmpty { name = recording.person }
+    }
+
+    func learn(from recording: VoicesState.Recording) {
+        choose(recording)
+        go(.new)
+    }
+
+    func play(_ recording: VoicesState.Recording) {
+        guard player.playing != recording.id else { return player.stop() }
+        player.play(URL(fileURLWithPath: recording.path), as: recording.id)
+    }
+
+    func remove(_ recording: VoicesState.Recording) async {
+        player.stop()
+        if case .library(let taken) = take, taken.id == recording.id { dropTake() }
+        await act("The recording was not removed", "Remove a recording") { try await self.client.removeRecording(recording.id) }
+    }
+
+    /// Lines of a work meeting go to no service.
+    var takeStaysHome: Bool {
+        if case .library(let recording) = take { return recording.staysOnThisMac }
+        return false
     }
 
     // MARK: - Making the voice
@@ -267,7 +337,9 @@ final class VoicesModel {
         if on { ways.insert(way) } else { ways.remove(way) }
     }
 
-    var chosen: [VoicesState.WayRow] { (state?.ways ?? []).filter { ways.contains($0.id) && $0.why == nil } }
+    var chosen: [VoicesState.WayRow] {
+        (state?.ways ?? []).filter { ways.contains($0.id) && $0.why == nil && !(takeStaysHome && $0.sendsTo != nil) }
+    }
 
     /// The key says what it does: what it loads, and where the recording goes.
     var makeTitle: String {
@@ -306,9 +378,15 @@ final class VoicesModel {
         defer { span.end() }
         do {
             let path: String
+            var from: String?
+            var isFromMicrophone = false
             switch take {
+            case .library(let recording):
+                path = recording.path
+                from = recording.id
             case .file(let file, _): path = file.path
             case .recorded(let wav, _):
+                isFromMicrophone = true
                 let file = FileManager.default.temporaryDirectory.appendingPathComponent("voice-\(UUID().uuidString).wav")
                 written = file
                 guard FileManager.default.createFile(atPath: file.path, contents: wav, attributes: [.posixPermissions: 0o600]) else {
@@ -316,7 +394,9 @@ final class VoicesModel {
                 }
                 path = file.path
             }
-            let made = try await client.learn(.init(recording: path, name: title, language: language, ways: chosen, consent: consent))
+            let made = try await client.learn(.init(
+                recording: path, name: title, language: language, ways: chosen, consent: consent, from: from,
+                isFromMicrophone: isFromMicrophone, readAloud: isFromMicrophone && readAloud))
             await read()
             let failed = made.failed.map(\.why).joined(separator: " ")
             guard let first = made.voices.first else {

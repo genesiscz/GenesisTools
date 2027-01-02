@@ -1,3 +1,4 @@
+import { offerMeetingVoices } from "@app/meetings/lib/offer-voice-source";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { ensureGenesisToolsService, genesisToolsSourceRoot } from "@genesiscz/utils/genesis-tools/service/clients";
 import { startGenesisToolsService } from "@genesiscz/utils/genesis-tools/service/host";
@@ -30,6 +31,7 @@ export function registerServeCommand(program: Command): void {
                     async (signal) => {
                         registerCliAppBuilder();
                         registerCliWorkDoor();
+                        offerMeetingVoices();
                         const start = await startGenesisToolsService({ sourceRoot: genesisToolsSourceRoot() });
                         if (start.status === "running") {
                             out.printlnErr("A GenesisTools service is already running.");

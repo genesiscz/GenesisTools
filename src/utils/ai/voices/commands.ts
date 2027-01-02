@@ -1,15 +1,31 @@
+import { readFileSync } from "node:fs";
+import { extname } from "node:path";
+import { playBuffer } from "@genesiscz/utils/audio/playback";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { refuseWithoutPerson } from "@genesiscz/utils/cli/person";
 import { saidYes } from "@genesiscz/utils/cli/person-yes";
+import { formatTimecode } from "@genesiscz/utils/format";
 import { gt } from "@genesiscz/utils/genesis-tools";
 import { voiceForgetCommand, voicePartCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import { out } from "@genesiscz/utils/logger";
+import * as p from "@genesiscz/utils/prompts/p";
 import { createBoxTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
+import { personConsent } from "./consent";
+import { meetingPeople, meetingSampleReader, ownerPieces, piecesSeconds, recordingFromPieces } from "./from-meetings";
 import { voiceLearner } from "./learners";
 import { chooseModelPart, loadModelPart, type ModelPart, removeModelPart, voiceModels } from "./models";
+import {
+    adoptRecording,
+    getRecording,
+    listRecordings,
+    MEETINGS_STAY_HOME,
+    recordingSound,
+    removeRecording,
+    voicesOfRecording,
+} from "./recordings";
 import { endVoice, sayProfiles, sayVoiceOf, speakForSay } from "./say-voice";
-import { OWN_VOICE_LANGUAGES, OWN_VOICE_WAYS, type VoiceModelState } from "./schemas";
+import { OWN_VOICE_LANGUAGES, OWN_VOICE_WAYS, type OwnVoiceLanguage, type VoiceModelState } from "./schemas";
 import { turnVoiceService, voiceServices } from "./services";
 import { getLearnedVoice, listLearnedVoices, spokenName } from "./store";
 import { type LearnFlags, learnWithQuestions, newLines } from "./terminal";
@@ -109,6 +125,189 @@ interface ModelFlags {
     json?: boolean;
 }
 
+const SOURCE_WORDS = { microphone: "microphone", file: "a file", meetings: "your meetings" } as const;
+const PLAYED_AS: Record<string, string> = { ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".ogg": "audio/ogg" };
+
+const minutes = (seconds: number) => formatTimecode(seconds, { hours: "auto" });
+
+function languageFlag(value: string): OwnVoiceLanguage {
+    const found = OWN_VOICE_LANGUAGES.find((code) => code === value);
+
+    if (!found) {
+        throw new Error(`--language is ${OWN_VOICE_LANGUAGES.join(", ")}`);
+    }
+
+    return found;
+}
+
+interface AddFlags {
+    person: string;
+    language: string;
+    text?: string;
+    voice?: string[];
+    writtenConsent?: boolean;
+}
+
+interface FromMeetingsFlags {
+    dry?: boolean;
+    language?: string;
+    person?: string;
+}
+
+async function takeFromMeetings({ dry, language, person }: FromMeetingsFlags): Promise<void> {
+    if (!dry && refuseWithoutPerson("Taking your voice out of meetings")) {
+        return;
+    }
+
+    const spoken = dry ? undefined : languageFlag(language ?? "");
+    const people = meetingPeople();
+
+    for (const { name, samples, seconds, closed } of people) {
+        const state = closed ?? "you";
+        out.println(`${name}: ${samples} samples, ${minutes(seconds)}. ${state}`);
+    }
+
+    if (!people.some(({ owner }) => owner)) {
+        out.println("Meetings has no confirmed voice sample of yours yet.");
+        return;
+    }
+
+    const pieces = await ownerPieces({ reader: await meetingSampleReader() });
+    const meetings = new Set(pieces.map(({ meeting }) => meeting)).size;
+    out.println(`${pieces.length} clean pieces from ${meetings} meetings, ${minutes(piecesSeconds(pieces))} together.`);
+
+    if (!spoken) {
+        return;
+    }
+
+    const name = person?.trim() || (people.find(({ owner }) => owner)?.name ?? "Me");
+    const consent = personConsent({ kind: "own-voice" });
+    const { recording, isNew } = await recordingFromPieces({ pieces, person: name, language: spoken, consent });
+    out.println(`${isNew ? "Saved as" : "This recording is there already:"} ${recording.id}`);
+}
+
+function registerRecordingCommands(voice: Command): void {
+    const recordings = voice
+        .command("recordings")
+        .description("the library of spoken recordings, which a voice can be learned from again");
+
+    recordings
+        .command("list", { isDefault: true })
+        .description("the recordings of the library")
+        .option("--json", "print as JSON")
+        .action((flags: { json?: boolean }) => {
+            const all = listRecordings();
+
+            if (flags.json) {
+                out.result(all);
+                return;
+            }
+
+            const table = createBoxTable(["ID", "NAME", "LANGUAGE", "LENGTH", "FROM", "TEXT", "SAVED"], {
+                rowRules: false,
+            });
+
+            for (const { id, person, language, seconds, source, text, savedAt } of all) {
+                const from = SOURCE_WORDS[source.kind];
+                const day = savedAt.slice(0, 10);
+                table.push([id, person, language, minutes(seconds), from, text.from, day]);
+            }
+
+            out.println(all.length > 0 ? table.toString() : "No recording yet.");
+        });
+
+    recordings
+        .command("show <id>")
+        .description("one recording with its text and the voices that were learned from it")
+        .option("--json", "print as JSON")
+        .action((id: string, flags: { json?: boolean }) => {
+            const record = getRecording(id);
+            const voices = voicesOfRecording(record);
+
+            if (flags.json) {
+                out.result({ ...record, path: recordingSound(record), voices: voices.map((row) => row.id) });
+                return;
+            }
+
+            out.println(`${record.person}, ${record.language}, ${minutes(record.seconds)}, ${record.recordedAt}`);
+            out.println(`From: ${SOURCE_WORDS[record.source.kind]}. Sound: ${recordingSound(record)}`);
+
+            if (record.source.kind === "meetings") {
+                out.println(MEETINGS_STAY_HOME);
+            }
+
+            const learned = voices.map((row) => `${row.name} (${row.id})`).join(", ");
+            out.println(`Voices: ${learned || "none"}`);
+            out.println(record.text.full || "Nobody knows what is said in it.");
+        });
+
+    recordings
+        .command("play <id>")
+        .description("play a recording")
+        .action(async (id: string) => {
+            const sound = recordingSound(getRecording(id));
+            const type = PLAYED_AS[extname(sound)] ?? "audio/wav";
+            await playBuffer(readFileSync(sound), type, { wait: true });
+        });
+
+    recordings
+        .command("add <file>")
+        .description(
+            "keep a file in the library; with --voice it is linked to voices learned from these very bytes, without it for a person only"
+        )
+        .requiredOption("--person <name>", "who speaks in it")
+        .requiredOption("--language <code>", `what is spoken: ${OWN_VOICE_LANGUAGES.join(", ")}`)
+        .option("--text <text>", "what is said in it")
+        .option("--voice <id...>", "the learned voices that were learned from this file")
+        .option("--written-consent", "somebody else speaks, and you have the written consent")
+        .action(async (path: string, flags: AddFlags) => {
+            if (!flags.voice && refuseWithoutPerson("Adding a recording")) {
+                return;
+            }
+
+            const { recording, isNew, voices } = await adoptRecording({
+                file: path,
+                person: flags.person,
+                language: languageFlag(flags.language),
+                text: flags.text,
+                voiceIds: flags.voice,
+                writtenConsent: flags.writtenConsent,
+            });
+            out.println(`${isNew ? "Saved as" : "This recording is there already:"} ${recording.id}`);
+
+            if (voices.length > 0) {
+                out.println(`Linked to: ${voices.map(({ name }) => name).join(", ")}`);
+            }
+        });
+
+    recordings
+        .command("from-meetings")
+        .description("your own voice out of the confirmed voice samples of meetings; saving it is for a person only")
+        .option("--dry", "say what would be taken, and save nothing")
+        .option("--language <code>", `what is spoken: ${OWN_VOICE_LANGUAGES.join(", ")}`)
+        .option("--person <name>", "what the recording is called")
+        .action(takeFromMeetings);
+
+    recordings
+        .command("remove <id>")
+        .description("take a recording out of the library, into the trash; for a person only")
+        .action(async (id: string) => {
+            if (refuseWithoutPerson("Removing a recording")) {
+                return;
+            }
+
+            const { person } = getRecording(id);
+            const question = `Remove the recording of "${person}"? It goes to the trash. The learned voices stay.`;
+
+            if ((await p.confirm({ message: question, initialValue: false, cancel: "back" })) !== true) {
+                return;
+            }
+
+            removeRecording(id);
+            out.println("The recording is gone from the library.");
+        });
+}
+
 /** The learned voices at the terminal: `tools say voice`. Another tool that uses them can register the same commands. */
 export function registerVoiceCommands(parent: Command): void {
     const voice = parent.command("voice").description("voices learned from a recording");
@@ -182,13 +381,16 @@ export function registerVoiceCommands(parent: Command): void {
             `${OWN_VOICE_WAYS.join(", ")}, or several with a comma; elevenlabs and zyphra only after "voice service"`
         )
         .option("--written-consent", "somebody else speaks, and you have the written consent")
-        .action(async (recording: string | undefined, flags: LearnFlags) => {
+        .option("--from <recording>", "learn from a recording of the library, by its id: see voice recordings")
+        .action(async (recording: string | undefined, flags: LearnFlags & { from?: string }) => {
             if (refuseWithoutPerson("Learning a voice")) {
                 return;
             }
 
+            const { from } = flags;
+
             for (const { name, id } of await withInterrupt((signal) =>
-                learnWithQuestions({ recording, flags, signal })
+                learnWithQuestions({ recording, from, flags, signal })
             )) {
                 out.println(`The voice "${name}" is learned. Its id is ${id}.`);
             }
@@ -216,8 +418,10 @@ export function registerVoiceCommands(parent: Command): void {
             }
 
             await endVoice({ id });
-            out.println(`The voice "${name}" is forgotten.`);
+            out.println(`The voice "${name}" is forgotten. Its recording stays in the library: voice recordings list`);
         });
+
+    registerRecordingCommands(voice);
 
     voice
         .command("models")

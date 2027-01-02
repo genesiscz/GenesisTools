@@ -26059,12 +26059,19 @@
   },
   {
     "method": "voices.state",
-    "params": {},
+    "params": {
+      "meetings": true
+    },
     "result": {
       "status": "ran",
       "via": "fixture",
       "value": {
         "voices": [],
+        "recordings": [],
+        "meetings": {
+          "people": [],
+          "problem": "fixture"
+        },
         "ways": [],
         "models": [],
         "services": [],
@@ -26093,7 +26100,9 @@
   },
   {
     "method": "voices.state",
-    "params": {},
+    "params": {
+      "meetings": true
+    },
     "result": {
       "status": "ran",
       "via": "fixture",
@@ -26114,6 +26123,35 @@
             "problem": "fixture"
           }
         ],
+        "recordings": [
+          {
+            "id": "fixture",
+            "person": "fixture",
+            "owner": true,
+            "language": "fixture",
+            "languageCode": "cs",
+            "recordedAt": "fixture",
+            "savedAt": "fixture",
+            "seconds": 1,
+            "from": "fixture",
+            "staysOnThisMac": true,
+            "text": "fixture",
+            "path": "fixture",
+            "voices": []
+          }
+        ],
+        "meetings": {
+          "people": [
+            {
+              "name": "fixture",
+              "samples": 1,
+              "seconds": 1,
+              "owner": true,
+              "closed": "fixture"
+            }
+          ],
+          "problem": null
+        },
         "ways": [
           {
             "id": "fingerprint",
@@ -26207,7 +26245,9 @@
   },
   {
     "method": "voices.state",
-    "params": {},
+    "params": {
+      "meetings": true
+    },
     "result": {
       "status": "ran",
       "via": "fixture",
@@ -26228,6 +26268,37 @@
             "problem": null
           }
         ],
+        "recordings": [
+          {
+            "id": "fixture",
+            "person": "fixture",
+            "owner": true,
+            "language": "fixture",
+            "languageCode": "cs",
+            "recordedAt": "fixture",
+            "savedAt": "fixture",
+            "seconds": 1,
+            "from": "fixture",
+            "staysOnThisMac": true,
+            "text": "fixture",
+            "path": "fixture",
+            "voices": [
+              "fixture"
+            ]
+          }
+        ],
+        "meetings": {
+          "people": [
+            {
+              "name": "fixture",
+              "samples": 1,
+              "seconds": 1,
+              "owner": true,
+              "closed": null
+            }
+          ],
+          "problem": "fixture"
+        },
         "ways": [
           {
             "id": "fingerprint",
@@ -26320,12 +26391,16 @@
   },
   {
     "method": "voices.state",
-    "params": {},
+    "params": {
+      "meetings": true
+    },
     "result": {
       "status": "ran",
       "via": "fixture",
       "value": {
         "voices": [],
+        "recordings": [],
+        "meetings": null,
         "ways": [],
         "models": [
           {
@@ -26385,7 +26460,9 @@
   },
   {
     "method": "voices.state",
-    "params": {},
+    "params": {
+      "meetings": true
+    },
     "result": {
       "status": "unreachable",
       "skipped": [],
@@ -26394,7 +26471,9 @@
   },
   {
     "method": "voices.state",
-    "params": {},
+    "params": {
+      "meetings": true
+    },
     "result": {
       "status": "unreachable",
       "skipped": [
@@ -26413,7 +26492,239 @@
   },
   {
     "method": "voices.state",
-    "params": {},
+    "params": {
+      "meetings": true
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "voices.collectFromMeetings",
+    "params": {
+      "language": "cs",
+      "person": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "id": "fixture",
+        "pieces": 1,
+        "seconds": 1
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "voices.collectFromMeetings",
+    "params": {
+      "language": "cs",
+      "person": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "id": "fixture",
+        "pieces": 1,
+        "seconds": 1
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "voices.collectFromMeetings",
+    "params": {
+      "language": "cs",
+      "person": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "id": "fixture",
+        "pieces": 1,
+        "seconds": 1
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "voices.collectFromMeetings",
+    "params": {
+      "language": "cs",
+      "person": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "voices.collectFromMeetings",
+    "params": {
+      "language": "cs",
+      "person": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "voices.collectFromMeetings",
+    "params": {
+      "language": "cs",
+      "person": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "voices.removeRecording",
+    "params": {
+      "id": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "voices.removeRecording",
+    "params": {
+      "id": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "voices.removeRecording",
+    "params": {
+      "id": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "voices.removeRecording",
+    "params": {
+      "id": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "voices.removeRecording",
+    "params": {
+      "id": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "voices.removeRecording",
+    "params": {
+      "id": "fixture"
+    },
     "result": {
       "status": "unreachable",
       "skipped": [
@@ -26440,7 +26751,10 @@
           "sendsTo": "fixture"
         }
       ],
-      "consent": "own-voice"
+      "consent": "own-voice",
+      "from": "fixture",
+      "source": "microphone",
+      "readAloud": true
     },
     "result": {
       "status": "ran",
@@ -26465,7 +26779,10 @@
           "sendsTo": "fixture"
         }
       ],
-      "consent": "own-voice"
+      "consent": "own-voice",
+      "from": "fixture",
+      "source": "microphone",
+      "readAloud": true
     },
     "result": {
       "status": "ran",
@@ -26510,7 +26827,10 @@
           "sendsTo": null
         }
       ],
-      "consent": "own-voice"
+      "consent": "own-voice",
+      "from": "fixture",
+      "source": "microphone",
+      "readAloud": true
     },
     "result": {
       "status": "ran",
@@ -26542,7 +26862,10 @@
           "sendsTo": "fixture"
         }
       ],
-      "consent": "own-voice"
+      "consent": "own-voice",
+      "from": "fixture",
+      "source": "microphone",
+      "readAloud": true
     },
     "result": {
       "status": "unreachable",
@@ -26563,7 +26886,10 @@
           "sendsTo": "fixture"
         }
       ],
-      "consent": "own-voice"
+      "consent": "own-voice",
+      "from": "fixture",
+      "source": "microphone",
+      "readAloud": true
     },
     "result": {
       "status": "unreachable",
@@ -26594,7 +26920,10 @@
           "sendsTo": "fixture"
         }
       ],
-      "consent": "own-voice"
+      "consent": "own-voice",
+      "from": "fixture",
+      "source": "microphone",
+      "readAloud": true
     },
     "result": {
       "status": "unreachable",

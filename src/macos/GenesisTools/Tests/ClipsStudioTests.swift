@@ -1100,7 +1100,9 @@ final class ClipsStudioTests: ClipsWindowCase {
             }
             let pages = URL(fileURLWithPath: folder).appendingPathComponent("\(name).json")
             try JSONSerialization.data(withJSONObject: all).write(to: pages)
-            for size in [NSSize(width: 1440, height: 900), NSSize(width: 1100, height: 720)] {
+            let sizes = [(NSSize(width: 1440, height: 900), NSAppearance.Name.darkAqua), (NSSize(width: 1100, height: 720), .darkAqua),
+                         (NSSize(width: 1440, height: 900), .aqua), (NSSize(width: 1100, height: 720), .aqua)]
+            for (size, appearance) in sizes {
                 let backend = try fixture()
                 backend.pages = try PagesFixture(file: pages)
                 let shell = ShellModel(work: ClipsWindowModel(backend: backend, player: ClipsPlayer(defaults: defaults, silent: true), defaults: defaults))
@@ -1119,12 +1121,13 @@ final class ClipsStudioTests: ClipsWindowCase {
                 }
                 let window = QuietWindow(AnyView(ShellView(shell: shell)), size: size)
                 defer { window.close() }
-                window.window.appearance = NSAppearance(named: .darkAqua)
+                window.window.appearance = NSAppearance(named: appearance)
                 await window.settle(3)
                 let view = try XCTUnwrap(window.window.contentView)
                 let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
                 view.cacheDisplay(in: view.bounds, to: bitmap)
-                try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name)-\(Int(size.width)).png"))
+                let file = "\(name)-\(Int(size.width))\(appearance == .aqua ? "-light" : "").png"
+                try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: folder).appendingPathComponent(file))
             }
         }
     }

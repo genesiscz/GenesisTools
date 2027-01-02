@@ -344,7 +344,9 @@ describe("what a learned voice needs and how it is named", () => {
             [null, null],
             [null, null],
         ]);
-        expect(free.ways[0]?.hint).toBe("20 to 30 seconds in a quiet room, without music. The recording is not kept.");
+        expect(free.ways[0]?.hint).toBe(
+            "20 to 30 seconds in a quiet room, without music. The recording is kept in your library of recordings, where you can remove it."
+        );
 
         state.blocked = true;
         const blocked = await ownVoiceState(learnerOf);

@@ -28,14 +28,17 @@ struct KindSheet: View {
                 }
                 GridRow {
                     Text("Voice")
-                    if draft.speaksOnThisMac {
-                        Picker("Voice", selection: $draft.voice) {
-                            Text(draft.language == draft.base.language ? "\(draft.base.voice.name), as now" : "The first one of this Mac").tag(String?.none)
-                            ForEach(draft.voices, id: \.self) { Text($0).tag(Optional($0)) }
+                    HStack(spacing: 12) {
+                        if draft.speaksOnThisMac {
+                            Picker("Voice", selection: $draft.voice) {
+                                Text(draft.language == draft.base.language ? "\(draft.base.voice.name), as now" : "The first one of this Mac").tag(String?.none)
+                                ForEach(draft.voices, id: \.self) { Text($0).tag(Optional($0)) }
+                            }
+                            .labelsHidden().fixedSize()
+                        } else {
+                            Text(verbatim: "\(draft.base.voice.name). Each video can take another one.").foregroundStyle(skin(.second))
                         }
-                        .labelsHidden().fixedSize()
-                    } else {
-                        Text(verbatim: "\(draft.base.voice.name). Each video can take another one.").foregroundStyle(skin(.second))
+                        VoicesKey(model: model)
                     }
                 }
             }

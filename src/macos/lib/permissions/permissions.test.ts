@@ -72,8 +72,11 @@ import {
     ALL_PART_IDS,
     APP_FACES,
     APP_PARTS,
+    type AppFace,
     bundleStepsFor,
     installedParts,
+    MENU_PAGES,
+    menuRows,
     parsePartsFlag,
     partForFace,
     partsEnvValue,
@@ -1458,5 +1461,56 @@ describe("the face declarations", () => {
         ).toContain(
             'AppFace(flag: "--x", aliases: [], part: nil, window: false, quit: .init(name: "A \\"q\\" \\\\ b", order: 1)),'
         );
+    });
+});
+
+describe("the menu bar menu", () => {
+    it("does not compile for a window face that does not say how it stands in it", () => {
+        // @ts-expect-error a face with a window needs `menu`: a title and an order, or the reason why it is hidden
+        const silent: AppFace = { flag: "--x", window: true };
+        const hidden: AppFace = { flag: "--x", window: true, menu: { hidden: "it shows itself" } };
+        const noWindow: AppFace = { flag: "--x", window: false };
+
+        expect([silent, hidden, noWindow]).toHaveLength(3);
+    });
+
+    it("has a row for every window face that is not hidden, in the order of the menu", () => {
+        const rows = menuRows();
+
+        for (const face of APP_FACES) {
+            if (!face.window || !face.menu || "hidden" in face.menu) {
+                continue;
+            }
+
+            const title = face.menu.title;
+            expect(rows.find((row) => row.title === title)).toMatchObject({ part: face.part });
+        }
+
+        expect(rows.map((row) => row.title)).toEqual([
+            "Open Hub",
+            "Settings…",
+            "Permissions…",
+            "Meetings",
+            "Clips",
+            "Voices",
+            "Work",
+            "Ask",
+            "AI runs",
+            "Recorder",
+            "Clicky",
+            "Markdown",
+            "Features",
+        ]);
+    });
+
+    it("gives each row its own place, a known part, and each hidden face a reason", () => {
+        const orders = menuRows().map((row) => row.order);
+        const parts = menuRows().flatMap((row) => (row.part === undefined ? [] : [row.part]));
+        const reasons = APP_FACES.flatMap((face) => (face.menu && "hidden" in face.menu ? [face.menu.hidden] : []));
+
+        expect(new Set(orders).size).toBe(orders.length);
+        expect(parts.filter((part) => !ALL_PART_IDS.includes(part))).toEqual([]);
+        expect(reasons.filter((reason) => !reason.trim())).toEqual([]);
+        expect(MENU_PAGES.every((page) => ALL_PART_IDS.includes(page.part))).toBe(true);
     });
 });

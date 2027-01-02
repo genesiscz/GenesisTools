@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import SwiftUI
 import XCTest
 @testable import GenesisToolsHost
 @testable import GenesisToolsRecorder
@@ -63,11 +64,10 @@ final class AppMenuBarTests: XCTestCase {
         _ = NSApplication.shared
         let recorder = RecorderMenu()
         var routed: [[String]] = []
-        let menu = AppMenuBar.makeMenu(
-            installed: ["hub", "features", "widget", "recorder", "meetings", "markdown", "clicky"],
-            recorderMenu: makeRecorderAppSubmenu, launch: { routed.append($0) })
+        let menu = AppMenuBar.makeMenu(installed: Self.everyPart, recorderMenu: makeRecorderAppSubmenu, launch: { routed.append($0) })
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
-                       ["Open Hub", "Settings…", "Permissions…", "Meetings", "Work", "Recorder", "Clicky", "Markdown", "Features"])
+                       ["Open Hub", "Settings…", "Permissions…", "Meetings", "Clips", "Voices", "Work", "Ask", "AI runs",
+                        "Recorder", "Clicky", "Markdown", "Features"])
         let submenu = try XCTUnwrap(menu.item(withTitle: "Recorder")?.submenu)
         XCTAssertEqual(submenu.items.map(\.title), recorder.makeMenu().items.map(\.title))
         XCTAssertNotNil(submenu.item(withTitle: "Capture Picker…"))
@@ -76,6 +76,63 @@ final class AppMenuBarTests: XCTestCase {
         XCTAssertNotNil(submenu.item(withTitle: "Draw the Cursor in the Editor"))
         menu.performActionForItem(at: menu.indexOfItem(withTitle: "Work"))
         XCTAssertEqual(routed, [["--hub", "--mode", "work"]])
+    }
+
+    private static let everyPart: Set<String> =
+        ["hub", "features", "widget", "recorder", "meetings", "markdown", "clicky", "clips", "voices"]
+
+    /// The table is generated from parts.ts: every row of a linked part is in the menu and starts what it names.
+    @MainActor
+    func testEveryRowStartsItsArguments() throws {
+        _ = NSApplication.shared
+        var routed: [[String]] = []
+        let menu = AppMenuBar.makeMenu(installed: Self.everyPart, recorderMenu: { NSMenu() }, launch: { routed.append($0) })
+        var expected: [[String]] = []
+        for row in AppMenuRow.declared {
+            let index = menu.indexOfItem(withTitle: row.title)
+            XCTAssertGreaterThanOrEqual(index, 0, row.title)
+            if case .launch(let arguments) = row.opens {
+                expected.append(arguments)
+                menu.performActionForItem(at: index)
+            }
+        }
+        XCTAssertEqual(routed, expected)
+        XCTAssertTrue(expected.contains(["--clips"]))
+        XCTAssertTrue(expected.contains(["--voices"]))
+        XCTAssertTrue(expected.contains(["--hub", "--usage-section", "calls"]))
+    }
+
+    /// A picture of the rows, drawn by a view of the test: the real menu is never opened. For APP_MENU_PICTURES=<folder>.
+    @MainActor
+    func testPicturesOfTheMenu() throws {
+        guard let folder = ProcessInfo.processInfo.environment["APP_MENU_PICTURES"] else { throw XCTSkip("pictures, for APP_MENU_PICTURES=<folder>") }
+        _ = NSApplication.shared
+        let menu = AppMenuBar.makeMenu(installed: Self.everyPart, recorderMenu: { NSMenu() }, launch: { _ in })
+        let rows = menu.items.filter { !$0.isSeparatorItem }.map { (title: $0.title, opens: $0.submenu != nil) }
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            let view = NSHostingView(rootView: VStack(alignment: .leading, spacing: 0) {
+                ForEach(rows, id: \.title) { row in
+                    HStack {
+                        Text(verbatim: row.title)
+                        Spacer(minLength: 24)
+                        if row.opens { Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)) }
+                    }
+                    .font(.system(size: 13))
+                    .frame(height: 22)
+                    .padding(.horizontal, 14)
+                }
+            }
+            .padding(.vertical, 5)
+            .frame(width: 170)
+            .background(Color(nsColor: .windowBackgroundColor)))
+            view.appearance = NSAppearance(named: appearance)
+            view.frame = NSRect(origin: .zero, size: view.fittingSize)
+            view.layoutSubtreeIfNeeded()
+            let picture = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: picture)
+            let png = try XCTUnwrap(picture.representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("menu-\(name).png"))
+        }
     }
 
     @MainActor

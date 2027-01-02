@@ -12,7 +12,7 @@ export const LEARNED_VOICE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const CONSENT_KINDS = ["own-voice", "written-consent"] as const;
 export type ConsentKind = (typeof CONSENT_KINDS)[number];
 
-/** The file `<ai data>/voices/<id>/voice.json`. The recording itself is not kept. */
+/** The file `<ai data>/voices/<id>/voice.json`. The recording itself is in the library, `recordings.ts`. */
 export const learnedVoiceSchema = z.object({
     version: z.literal(1),
     id: z.string().regex(LEARNED_VOICE_ID),
@@ -23,7 +23,8 @@ export const learnedVoiceSchema = z.object({
     way: z.string(),
     language: z.string(),
     learnedAt: z.string(),
-    recording: z.object({ sha256: z.string(), seconds: z.number() }),
+    /** `id`: the recording in the library. A voice that was learned before the library has none. */
+    recording: z.object({ sha256: z.string(), seconds: z.number(), id: z.string().optional() }),
     consent: z.object({
         by: z.literal("person"),
         kind: z.enum(CONSENT_KINDS),

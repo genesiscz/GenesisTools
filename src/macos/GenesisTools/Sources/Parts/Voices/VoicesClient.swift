@@ -7,6 +7,12 @@ struct LearnRequest: Equatable {
     /// As the person saw them: the service refuses more than that.
     var ways: [VoicesState.WayRow]
     var consent: VoiceConsent
+    /// The library id, when the recording is one of the library.
+    var from: String? = nil
+    /// This window recorded it.
+    var isFromMicrophone = false
+    /// He read the sentences that the window shows.
+    var readAloud = false
 }
 
 enum VoiceConsent: String, CaseIterable, Identifiable {
@@ -24,7 +30,10 @@ enum VoiceConsent: String, CaseIterable, Identifiable {
 /// The window's way to the `voices` area; a test and a picture pass a fake.
 @MainActor
 protocol VoicesClient {
-    func state() async throws -> VoicesState
+    /// `meetings`: also the people of meetings, which takes time.
+    func state(meetings: Bool) async throws -> VoicesState
+    func collectFromMeetings(language: VoicesState.Language) async throws -> CollectedRecording
+    func removeRecording(_ id: String) async throws
     func learn(_ request: LearnRequest) async throws -> LearnedVoices
     /// Ends the voice that is being made, or the part that is being loaded.
     func stop() async throws
@@ -66,7 +75,17 @@ struct LiveVoicesClient: VoicesClient {
         return known
     }
 
-    func state() async throws -> VoicesState { try AreaAnswer.value(await rpc.voices.state(VoicesStateParams())) }
+    func state(meetings: Bool) async throws -> VoicesState {
+        try AreaAnswer.value(await rpc.voices.state(VoicesStateParams(meetings: meetings)))
+    }
+
+    func collectFromMeetings(language: VoicesState.Language) async throws -> CollectedRecording {
+        try AreaAnswer.value(await rpc.voices.collectFromMeetings(VoicesCollectFromMeetingsParams(language: try wire(language.rawValue))))
+    }
+
+    func removeRecording(_ id: String) async throws {
+        let _: Nothing = try AreaAnswer.value(await rpc.voices.removeRecording(VoicesRemoveRecordingParams(id: id)))
+    }
 
     func learn(_ request: LearnRequest) async throws -> LearnedVoices {
         let ways = try request.ways.map { way in
@@ -74,7 +93,8 @@ struct LiveVoicesClient: VoicesClient {
         }
         return try AreaAnswer.value(await rpc.voices.learn(VoicesLearnParams(
             recording: request.recording, name: request.name, language: try wire(request.language.rawValue), ways: ways,
-            consent: try wire(request.consent.rawValue))))
+            consent: try wire(request.consent.rawValue), from: request.from,
+            source: request.isFromMicrophone ? try wire("microphone") : nil, readAloud: request.readAloud ? true : nil)))
     }
 
     func stop() async throws { let _: Nothing = try AreaAnswer.value(await rpc.voices.stop(VoicesStopParams())) }

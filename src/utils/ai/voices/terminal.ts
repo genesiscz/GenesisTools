@@ -26,6 +26,7 @@ import {
 } from "./own-voice";
 import { AT_MOST_SEC, LANGUAGE_NAMES, LONG_ENOUGH_SEC, READ_THIS } from "./reading";
 import { prepareRecording, RECORDING_RATE } from "./recording";
+import { getRecording, type RecordingSource, type RecordingText, recordingSound } from "./recordings";
 import { OWN_VOICE_LANGUAGES, OWN_VOICE_WAYS, type OwnVoiceLanguage, type OwnVoiceWay } from "./schemas";
 import type { LearnedVoice, VoiceLearner } from "./types";
 
@@ -253,6 +254,10 @@ export interface LearnWays {
     learnerOf?: LearnerOf;
     signal?: AbortSignal;
     say?(line: string): void;
+    /** The library id, when the recording is one. */
+    from?: string;
+    source?: RecordingSource;
+    text?: RecordingText;
 }
 
 /**
@@ -271,6 +276,9 @@ export async function learnInTerminal({
     learnerOf = voiceLearner,
     signal,
     say = (line: string) => out.log.info(line),
+    from,
+    source,
+    text,
 }: LearnWays): Promise<LearnedWays> {
     const kind = writtenConsent ? "written-consent" : "own-voice";
     const [voices, failed]: [LearnedWays["voices"], LearnedWays["failed"]] = [[], []];
@@ -302,6 +310,9 @@ export async function learnInTerminal({
             consent,
             signal,
             progress: newLines(say),
+            from,
+            source,
+            text,
         });
         voices.push(...learned.voices);
         failed.push(...learned.failed);
@@ -314,9 +325,12 @@ export async function learnInTerminal({
 async function askMissing({
     flags,
     learnerOf,
+    staysHome,
 }: {
     flags: { name: string; language: OwnVoiceLanguage | null; ways: OwnVoiceWay[] | null };
     learnerOf: LearnerOf;
+    /** The recording goes to no service, so none is offered. */
+    staysHome: boolean;
 }): Promise<{ name: string; language: OwnVoiceLanguage; ways: OwnVoiceWay[] } | null> {
     const name =
         flags.name ||
@@ -346,7 +360,9 @@ async function askMissing({
         return { name: name.trim(), language, ways: flags.ways };
     }
 
-    const offered = (await ownVoiceState(learnerOf)).ways.filter(({ why }) => why === null);
+    const offered = (await ownVoiceState(learnerOf)).ways.filter(
+        ({ why, sendsTo }) => why === null && !(staysHome && sendsTo)
+    );
     const here = offered.filter(({ missing, sendsTo }) => !missing && !sendsTo).map(({ id }) => id);
     const ways = await p.multiselect({
         message: "How is it learned? Each way makes a voice of its own.",
@@ -367,6 +383,7 @@ async function askMissing({
 /** The whole command. The recording that is made here is in a private folder that goes with the end of it. */
 export async function learnWithQuestions({
     recording,
+    from,
     flags,
     signal,
     agent = agentHere(),
@@ -375,6 +392,8 @@ export async function learnWithQuestions({
     say,
 }: {
     recording?: string;
+    /** A recording of the library, by its id: nothing is recorded, and no file is asked. */
+    from?: string;
     flags: LearnFlags;
     signal?: AbortSignal;
     agent?: string | null;
@@ -382,14 +401,21 @@ export async function learnWithQuestions({
     terminal?: VoiceTerminal;
     say?(line: string): void;
 }): Promise<LearnedVoice[]> {
-    const languages = given("--language", flags.language, OWN_VOICE_LANGUAGES);
+    if (from && recording) {
+        throw new Error("Give a file or --from, not both");
+    }
+
+    const kept = from ? getRecording(from) : null;
+    const languages =
+        given("--language", flags.language, OWN_VOICE_LANGUAGES) ??
+        OWN_VOICE_LANGUAGES.filter((code) => code === kept?.language);
     const ways = given("--way", flags.way, OWN_VOICE_WAYS);
 
     if (flags.name !== undefined && !flags.name.trim()) {
         throw new Error("--name is empty. Give the voice a name.");
     }
 
-    if (languages && languages.length > 1) {
+    if (languages.length > 1) {
         throw new Error("--language takes one language: the one that is spoken in the recording");
     }
 
@@ -409,12 +435,18 @@ export async function learnWithQuestions({
 
     try {
         const hint = state.ways[0]?.hint ?? "";
-        const language = languages?.[0] ?? null;
+        const language = languages[0] ?? null;
         const file =
-            recording ?? (await recordAtTerminal({ folder, language: language ?? "cs", hint, signal, terminal }));
+            (kept ? recordingSound(kept) : recording) ??
+            (await recordAtTerminal({ folder, language: language ?? "cs", hint, signal, terminal }));
         const asked = file
-            ? await askMissing({ flags: { name: flags.name?.trim() ?? "", language, ways }, learnerOf })
+            ? await askMissing({
+                  flags: { name: flags.name?.trim() ?? "", language, ways },
+                  learnerOf,
+                  staysHome: kept?.source.kind === "meetings",
+              })
             : null;
+        const source: RecordingSource | undefined = kept || recording ? undefined : { kind: "microphone" };
 
         if (!file || !asked) {
             p.log.info("Nothing was learned.");
@@ -437,6 +469,8 @@ export async function learnWithQuestions({
                 learnerOf,
                 signal,
                 say,
+                from,
+                source,
             });
             voices.push(...made);
 

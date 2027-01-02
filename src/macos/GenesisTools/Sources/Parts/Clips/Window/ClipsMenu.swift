@@ -8,6 +8,7 @@ final class ClipsMenuTarget: NSObject, NSMenuItemValidation {
     weak var shell: ShellModel?
 
     @objc func find(_ sender: Any?) { model?.asksForAddress = true }
+    @objc func voices(_ sender: Any?) { shell?.studio.openVoices() }
     @objc func export(_ sender: Any?) { model?.export() }
     @objc func editor(_ sender: Any?) { model?.openInEditor() }
     @objc func cut(_ sender: Any?) { shell?.recording?.cut() }
@@ -127,6 +128,7 @@ enum ClipsMenu {
         app.addItem(withTitle: "About \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         app.addItem(.separator())
         add(app, "Settings…", #selector(ClipsMenuTarget.settings(_:)), ",")
+        add(app, VoicesKey.title, #selector(ClipsMenuTarget.voices(_:)))
         app.addItem(.separator())
         app.addItem(withTitle: "Hide \(appName)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         add(app, "Quit Clips", #selector(ClipsMenuTarget.quit(_:)), "q")

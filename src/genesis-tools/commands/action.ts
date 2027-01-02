@@ -1,3 +1,4 @@
+import { offerMeetingVoices } from "@app/meetings/lib/offer-voice-source";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { liveEngineDeps } from "@genesiscz/utils/genesis-tools/actions/registry";
 import { actionBudgetMs, explainAction, findAction, runAreaAction } from "@genesiscz/utils/genesis-tools/actions/run";
@@ -123,6 +124,7 @@ export function registerActionCommand(program: Command): void {
                 if (!remote.called) {
                     registerCliAppBuilder();
                     registerCliWorkDoor();
+                    offerMeetingVoices();
                 }
 
                 const outcome = remote.called

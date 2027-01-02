@@ -55,7 +55,7 @@ manager (the same as `tools say config`). Outside a terminal it exits 1 with `[s
 | `--output <path>` | Write the audio to a file, do not play it. Blocks. Ignores mute |
 | `--wait` | Block until playback ends, in this process |
 | `--stream`, `--no-stream` | Force the streaming path, or the REST path. `--output` always buffers |
-| `--no-fallback` | Fail instead of falling back to macOS when a cloud provider fails |
+| `--no-fallback` | Fail instead of falling back to macOS when a cloud provider fails. A file (`--output`) never gets another voice: the command fails |
 | `--logs`, `--stats` | The same as `tools say logs` (last 100 calls) and `tools say stats` |
 | `-v, --verbose` | Verbose logging |
 | `--readme` | Print this README |
@@ -196,7 +196,8 @@ Some fields matter only to some providers. Storing them on a profile that does n
 ### A voice of your own
 
 `tools say` can speak with a voice that was learned from 20 to 30 seconds of speech. The Voices window records you, or
-takes a file, and has the voices, the ways to learn and the profiles that speak with them. The terminal does the same:
+takes a file or your own voice out of your meetings, and has the voices, the recordings, the ways to learn and the
+profiles that speak with them. The terminal does the same:
 
 ```bash
 tools say voice open                                 # the Voices window
@@ -206,7 +207,15 @@ tools say voice learn <recording> --name Alice --written-consent --way fingerpri
 tools say voice list                                 # the voices, with their ids
 tools say voice use Alice --app claude               # the profile speaks with it; --back gives its earlier voice again
 tools say "Hello" --voice Alice                      # one time
-tools say voice forget <id>                          # to the trash, so it can be undone for a while
+tools say voice forget <id>                          # to the trash; its recording stays in the library
+tools say voice recordings                           # the library of recordings; --json
+tools say voice recordings show <id>                 # its text, its sound and the voices learned from it
+tools say voice recordings play <id>
+tools say voice recordings add <file> --person Alice --language en [--text "..."]
+tools say voice recordings add <file> --person Alice --language en --voice <id> # link voices learned from these bytes
+tools say voice recordings from-meetings --dry       # what would be taken; saving it needs --language
+tools say voice recordings remove <id>               # to the trash; for a person only
+tools say voice learn --from <recording id>          # learn again, with any model, without the file
 tools say voice models                               # the model: what it is, how large, and what of it is on this Mac
 tools say voice models --load full-sound             # a part of it; it says how large it is and asks first
 tools say voice models --remove codes                # to the trash; your voices stay and speak
@@ -215,9 +224,15 @@ tools say voice service zyphra --on                  # the same for ZONOS3-Small
 ```
 
 - **Only a person can learn a voice**, and only their own or one with a written consent. An agent is refused.
-- **It happens on this Mac**, with ZONOS3-Mini. The recording is not kept and not copied, and its path stands in no log.
+- **It happens on this Mac**, with ZONOS3-Mini. The recording is kept in the library, and its path stands in no log.
   `fingerprint` (45 MB) takes the sound of the voice. `codes` (5.6 GB, which can go again afterwards) takes it as it
   speaks in the recording. Both at once make two voices, so you can compare them.
+- **The library keeps each recording** that a voice was learned from, also when the learning fails, with its original
+  bytes in `~/.genesis-tools/ai/recordings/<id>/`. The same bytes are kept once. Only a person removes one, and it goes
+  to the trash. Forgetting a voice leaves its recording.
+- **Your meetings can be a source.** Only your own voice is taken: confirmed samples, one speaker, 2 to 12 s, not
+  clipped, from several meetings, at most 3 minutes together. Nobody else is open, because nobody asked them. Such a
+  recording is learned on this Mac only: lines of a work meeting never go to a service.
 - **The model has parts, and each one is loaded by itself.** The page "Models and services" of the window shows them with
   their size, what they do and whether they are on this Mac, and opens their folder in Finder. `speak` (1.1 GB) is what
   every voice speaks with. `full-sound` (2.2 GB) is a choice: a five times larger file turns the voice into sound. It

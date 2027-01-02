@@ -20,25 +20,38 @@ import { logger } from "@genesiscz/utils/logger";
 export type AppBundleStep = "diff-viewer" | "markdown-webview" | "clicky-library" | "text-fonts";
 
 /**
- * One face of the app: a first argument that starts a long-lived process of the bundle (`GenesisTools --meetings`).
- * This declaration is the only list of faces. The host reads it from `Sources/Host/AppFaces+Declared.swift`, which
- * `renderSwiftFaceTable` (face-table.ts) writes from it, and the rebuild's relaunch reads it here (relaunch.ts).
+ * How a face with a window stands in the app's menu bar menu (Parts/Widget/AppMenuBar.swift): a row that starts it,
+ * the lowest `order` first (with `arguments`, else with its flag), or no row and the reason why.
  */
-export interface AppFace {
+export type FaceMenu = { title: string; order: number; arguments?: readonly string[] } | { hidden: string };
+
+interface AppFaceBase {
     /** The first argument that starts it. */
     flag: string;
     /** Older names that start the same face; every table answers for them as for `flag`. */
     aliases?: readonly string[];
-    /**
-     * A window the person sees: it writes its exact argv at launch (Host/App/FaceRecord.swift), starts a link relay in
-     * front of itself (Host/LinkRelay.swift) and logs its lifecycle. False for a face with no window of its own.
-     */
-    window: boolean;
     /** A rebuild reopens it, under this name in the build output (relaunch.ts). Absent: it stays closed after a rebuild. */
     reopen?: string;
     /** The ⌘Q question names it while its process runs (Host/PartQuit), the lowest `order` first. Absent: never named. */
     quit?: { name: string; order: number };
 }
+
+/**
+ * One face of the app: a first argument that starts a long-lived process of the bundle (`GenesisTools --meetings`).
+ * This declaration is the only list of faces. The host reads it from `Sources/Host/AppFaces+Declared.swift`, which
+ * `renderSwiftFaceTable` (face-table.ts) writes from it, and the rebuild's relaunch reads it here (relaunch.ts).
+ *
+ * `window`: a window the person sees: it writes its exact argv at launch (Host/App/FaceRecord.swift), starts a link relay
+ * in front of itself (Host/LinkRelay.swift) and logs its lifecycle. Such a face must say how it stands in the menu.
+ * False for a face with no window of its own.
+ */
+export type AppFace = AppFaceBase & ({ window: true; menu: FaceMenu } | { window: false; menu?: never });
+
+/** A menu row that is no face of its own: a page of another window, or the recorder's own submenu. */
+export type MenuPage = { title: string; order: number; part: string } & (
+    | { arguments: readonly string[] }
+    | { submenu: "recorder" }
+);
 
 export interface AppPart {
     id: string;
@@ -68,6 +81,7 @@ const PARTS = [
                 window: true,
                 reopen: "features",
                 quit: { name: "Settings", order: 20 },
+                menu: { title: "Features", order: 130 },
             },
         ],
         bundleSteps: [],
@@ -77,8 +91,20 @@ const PARTS = [
     {
         id: "hub",
         faces: [
-            { flag: "--hub", window: true, reopen: "hub", quit: { name: "Hub", order: 30 } },
-            { flag: "--review", window: true, reopen: "review", quit: { name: "Review", order: 40 } },
+            {
+                flag: "--hub",
+                window: true,
+                reopen: "hub",
+                quit: { name: "Hub", order: 30 },
+                menu: { title: "Open Hub", order: 10 },
+            },
+            {
+                flag: "--review",
+                window: true,
+                reopen: "review",
+                quit: { name: "Review", order: 40 },
+                menu: { hidden: "it opens on a diff that an agent or the hub sends" },
+            },
         ],
         bundleSteps: ["diff-viewer", "markdown-webview"],
         requires: ["features"],
@@ -86,7 +112,15 @@ const PARTS = [
     },
     {
         id: "widget",
-        faces: [{ flag: "--widget", window: true, reopen: "widget", quit: { name: "Widget", order: 10 } }],
+        faces: [
+            {
+                flag: "--widget",
+                window: true,
+                reopen: "widget",
+                quit: { name: "Widget", order: 10 },
+                menu: { hidden: "the widget shows itself, and this menu belongs to it" },
+            },
+        ],
         bundleSteps: [],
         requires: ["features"],
         staging: true,
@@ -104,7 +138,14 @@ const PARTS = [
     {
         id: "markdown",
         // A rebuild leaves the viewer closed: it does not come back on the file it showed.
-        faces: [{ flag: "--markdown", window: true, quit: { name: "Markdown viewer", order: 50 } }],
+        faces: [
+            {
+                flag: "--markdown",
+                window: true,
+                quit: { name: "Markdown viewer", order: 50 },
+                menu: { title: "Markdown", order: 120 },
+            },
+        ],
         bundleSteps: ["markdown-webview"],
         summary: "the markdown viewer",
     },
@@ -120,7 +161,15 @@ const PARTS = [
     },
     {
         id: "meetings",
-        faces: [{ flag: "--meetings", window: true, reopen: "meetings", quit: { name: "Meetings", order: 60 } }],
+        faces: [
+            {
+                flag: "--meetings",
+                window: true,
+                reopen: "meetings",
+                quit: { name: "Meetings", order: 60 },
+                menu: { title: "Meetings", order: 40 },
+            },
+        ],
         bundleSteps: [],
         requires: ["features"],
         summary: "the Meetings window and the Meetings settings pages",
@@ -129,7 +178,13 @@ const PARTS = [
         id: "clips",
         // The scan reads one movie, prints its findings and ends, so nothing reopens or names it.
         faces: [
-            { flag: "--clips", window: true, reopen: "clips", quit: { name: "Clips", order: 70 } },
+            {
+                flag: "--clips",
+                window: true,
+                reopen: "clips",
+                quit: { name: "Clips", order: 70 },
+                menu: { title: "Clips", order: 50 },
+            },
             { flag: "--clips-scan", window: false },
         ],
         // Its list of fonts shows each name in its own letters.
@@ -142,7 +197,13 @@ const PARTS = [
         id: "voices",
         // `--speak-file` writes one sentence of a macOS voice with the times of its words, and ends.
         faces: [
-            { flag: "--voices", window: true, reopen: "voices", quit: { name: "Voices", order: 75 } },
+            {
+                flag: "--voices",
+                window: true,
+                reopen: "voices",
+                quit: { name: "Voices", order: 75 },
+                menu: { title: "Voices", order: 60 },
+            },
             { flag: "--speak-file", window: false },
         ],
         bundleSteps: [],
@@ -157,10 +218,32 @@ const PARTS = [
  * `-psn_…` argument start it too.
  */
 export const HOST_FACES = [
-    { flag: "--window", window: true, reopen: "settings", quit: { name: "Permissions", order: 100 } },
-    { flag: "--requests", window: true, reopen: "requests", quit: { name: "Requests", order: 101 } },
+    {
+        flag: "--window",
+        window: true,
+        reopen: "settings",
+        quit: { name: "Permissions", order: 100 },
+        menu: { title: "Permissions…", order: 30 },
+    },
+    {
+        flag: "--requests",
+        window: true,
+        reopen: "requests",
+        quit: { name: "Requests", order: 101 },
+        menu: { hidden: "it shows itself when a program asks for something" },
+    },
 ] as const satisfies readonly AppFace[];
 export const HOST_WINDOW_FACE = HOST_FACES[0];
+
+/** The menu rows that are pages of another window. One more row is one line here; `order` places it among the faces. */
+export const MENU_PAGES: readonly MenuPage[] = [
+    { title: "Settings…", order: 20, part: "features", arguments: ["--features", "--page", "general"] },
+    { title: "Work", order: 70, part: "hub", arguments: ["--hub", "--mode", "work"] },
+    { title: "Ask", order: 80, part: "hub", arguments: ["--hub", "--mode", "ask"] },
+    { title: "AI runs", order: 90, part: "hub", arguments: ["--hub", "--usage-section", "calls"] },
+    { title: "Recorder", order: 100, part: "recorder", submenu: "recorder" },
+    { title: "Clicky", order: 110, part: "clicky", arguments: ["--features", "--page", "clicky.sound"] },
+];
 
 export const APP_PARTS: readonly AppPart[] = PARTS;
 
@@ -171,11 +254,13 @@ type ReopenOf<Face> = Face extends { reopen: infer Kind } ? Kind : never;
 /** The names a rebuild reopens a face under: every `reopen` of the declarations. */
 export type WindowFaceKind = ReopenOf<(typeof PARTS)[number]["faces"][number]> | ReopenOf<(typeof HOST_FACES)[number]>;
 
+type WithoutReopen<Face> = Face extends unknown ? Omit<Face, "reopen"> : never;
+
 /** A face with the part that serves it; `part` is undefined for the host's own window. */
-export interface DeclaredFace extends Omit<AppFace, "reopen"> {
+export type DeclaredFace = WithoutReopen<AppFace> & {
     reopen?: WindowFaceKind;
     part: string | undefined;
-}
+};
 
 function declareFaces(): DeclaredFace[] {
     const faces: DeclaredFace[] = [];
@@ -194,6 +279,35 @@ function declareFaces(): DeclaredFace[] {
 
 /** Every face: each part's faces in the order of `APP_PARTS`, then the host's own window. */
 export const APP_FACES: readonly DeclaredFace[] = declareFaces();
+
+/** One row of the menu, in the order of the menu. It stands only when its part is linked; no part is the host. */
+export interface MenuRow {
+    title: string;
+    order: number;
+    part: string | undefined;
+    opens: { arguments: readonly string[] } | { submenu: "recorder" };
+}
+
+export function menuRows(
+    faces: readonly DeclaredFace[] = APP_FACES,
+    pages: readonly MenuPage[] = MENU_PAGES
+): MenuRow[] {
+    const rows: MenuRow[] = pages.map((page) => ({
+        title: page.title,
+        order: page.order,
+        part: page.part,
+        opens: "submenu" in page ? { submenu: page.submenu } : { arguments: page.arguments },
+    }));
+
+    for (const face of faces) {
+        if (face.menu && !("hidden" in face.menu)) {
+            const { title, order } = face.menu;
+            rows.push({ title, order, part: face.part, opens: { arguments: face.menu.arguments ?? [face.flag] } });
+        }
+    }
+
+    return rows.sort((a, b) => a.order - b.order);
+}
 
 /** The face a flag or an alias starts. */
 export function appFace(flag: string): DeclaredFace | undefined {

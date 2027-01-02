@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { offerMeetingVoices } from "@app/meetings/lib/offer-voice-source";
 import { usdText } from "@genesiscz/utils/ai/media/order";
 import { registerVoiceCommands } from "@genesiscz/utils/ai/voices/commands";
 import { isInteractive, suggestEnumFlag } from "@genesiscz/utils/cli";
@@ -511,5 +512,6 @@ export function registerStudioCommand(program: Command): void {
     registerWriter(studio);
     registerMaking(studio);
     registerVoiceModel(studio);
+    offerMeetingVoices();
     registerVoiceCommands(studio);
 }
