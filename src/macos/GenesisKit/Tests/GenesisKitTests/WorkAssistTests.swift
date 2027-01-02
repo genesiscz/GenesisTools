@@ -209,7 +209,7 @@ final class WorkAssistTests: XCTestCase {
             .padding(8).modifier(NativeGlassSurface(radius: 14)).environment(\.nativeSettingsTheme, .ember)
         let drawn = try WidgetInboxRender.draw(list, size: CGSize(width: 360, height: 120), name: "p18-ended")
             .joined(separator: "\n")
-        for words in ["DONE BY AN EVENT", "Ship the crate", "Pier crew", "Undo"] {
+        for words in ["Done by an event", "Ship the crate", "Pier crew", "Undo"] {
             XCTAssertTrue(drawn.contains(words), "\(words) is not in the list:\n\(drawn)")
         }
     }
