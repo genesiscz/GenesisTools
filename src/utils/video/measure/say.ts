@@ -55,7 +55,9 @@ function sayError(quantity: QuantityId, error: ErrorBar): string {
     const minus = size(error.minus);
     const [first, ...rest] = error.parts;
     const range = plus === minus ? `plus or minus ${plus}` : `plus ${plus}, minus ${minus}`;
-    return `${range}, ${rest.length > 0 ? "mostly " : ""}from the ${first.from}`;
+    // "the frame", but "a sound that dies slowly" and "where the eyes are placed" as they are.
+    const cause = /^(the|an?|where) /.test(first.from) ? first.from : `the ${first.from}`;
+    return `${range}, ${rest.length > 0 ? "mostly " : ""}from ${cause}`;
 }
 
 function sayAgainst({ quantity, against, of }: Reading, baselines: readonly Baseline[]): string | null {

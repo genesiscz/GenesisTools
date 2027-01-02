@@ -483,7 +483,9 @@ describe("tilt", () => {
     });
 
     test("has an error that many pictures do not make smaller: the eyes stand wrong in all of them", () => {
-        const [{ outcome }] = tilts(head((sec) => (sec >= 36 && sec < 37 ? 24.7 : null))).readings;
+        const { readings, baselines } = tilts(head((sec) => (sec >= 36 && sec < 37 ? 24.7 : null)));
+        const [{ outcome }] = readings;
+        expect(rowOf(readings[0], baselines).error).toMatch(/, mostly from where the eyes are placed$/);
         expect(outcome).toMatchObject({
             state: "measured",
             error: { parts: [{ from: "where the eyes are placed" }, {}] },
