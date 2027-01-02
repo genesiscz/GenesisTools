@@ -82,6 +82,11 @@ export function aiConfigDefaultSetCommand(task: TaskName, target = "<@account/..
     return `${toolCommand("ai config default set")} ${task} ${target}`;
 }
 
+/** Sets a model up on a rented GPU. Every set-up needs the two values, also a second one. */
+export function aiGpuSetupCommand(model: string): string {
+    return `${toolCommand("ai gpu setup", model)} --account <name> --month-limit <usd>`;
+}
+
 /** Exports the secret vault to a file. */
 export function aiConfigSecretExportCommand(): string {
     return `${toolCommand("ai config secret export")} --out <file>`;

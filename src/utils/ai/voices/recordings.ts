@@ -18,13 +18,14 @@ import { basename, extname, join } from "node:path";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { z } from "zod";
 import { aiDataDir } from "../config/paths";
 import { personConsent } from "./consent";
 import { prepareRecording } from "./recording";
 import { getLearnedVoice, listLearnedVoices, newVoiceId, noteRecordingOf } from "./store";
 import { trashVoiceFiles } from "./trash";
-import { CONSENT_KINDS, LEARNED_VOICE_ID, type LearnedVoice, type VoiceLearner } from "./types";
+import { CONSENT_KINDS, LEARNED_VOICE_ID, type LearnedVoice, type Send, sendSchema } from "./types";
 
 /**
  * The library of spoken recordings, `<ai data>/recordings/<id>/`: the sound with its original bytes and
@@ -78,6 +79,8 @@ export const voiceRecordingSchema = z.object({
     sound: z.string().regex(/^sound(\.[a-z0-9]{1,8})?$/),
     consent: z.object({ kind: z.enum(CONSENT_KINDS), at: z.string() }),
     source: recordingSourceSchema,
+    /** Where a person said it may go. Only a recording that needs its own yes has any: see `sends.ts`. */
+    sends: z.array(sendSchema).optional(),
 });
 export type VoiceRecording = z.infer<typeof voiceRecordingSchema>;
 
@@ -141,17 +144,10 @@ export const findRecordingBySha = (sha256: string): VoiceRecording | undefined =
 export const voicesOfRecording = (record: VoiceRecording, voices = listLearnedVoices()): LearnedVoice[] =>
     voices.filter(({ recording }) => recording.id === record.id || recording.sha256 === record.sha256);
 
-export const MEETINGS_STAY_HOME =
-    "This recording holds lines of work meetings, and they never leave this Mac. Choose a model of this Mac.";
-
-/** Lines of a work meeting go to no service, whatever the person said yes to. */
-export function assertMayUseRecording(
-    record: Pick<VoiceRecording, "source"> | undefined,
-    { sendsTo }: Pick<VoiceLearner, "sendsTo">
-): void {
-    if (sendsTo && record?.source.kind === "meetings") {
-        throw new Error(MEETINGS_STAY_HOME);
-    }
+/** Writes where this recording may go. Only `sends.ts` changes that. */
+export function noteSendsOfRecording(id: string, sends: Send[]): void {
+    const record = voiceRecordingSchema.parse({ ...getRecording(id), sends });
+    atomicWriteFileSync(join(recordingDir(id), RECORD), SafeJSON.stringify(record, null, 2), { mode: 0o600 });
 }
 
 export interface NewRecording {

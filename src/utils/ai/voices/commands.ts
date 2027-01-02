@@ -1,17 +1,19 @@
 import { readFileSync } from "node:fs";
 import { extname } from "node:path";
 import { playBuffer } from "@genesiscz/utils/audio/playback";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { refuseWithoutPerson } from "@genesiscz/utils/cli/person";
 import { saidYes } from "@genesiscz/utils/cli/person-yes";
 import { formatTimecode } from "@genesiscz/utils/format";
 import { gt } from "@genesiscz/utils/genesis-tools";
-import { voiceForgetCommand, voicePartCommand } from "@genesiscz/utils/genesis-tools/tools/system";
+import { sayVoiceCommand, voiceForgetCommand, voicePartCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import { createBoxTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
-import { personConsent } from "./consent";
+import { type PersonConsent, personConsent } from "./consent";
+import { copyToGpu, gpuCopyQuestion, planGpuCopy } from "./copy";
 import { meetingPeople, meetingSampleReader, ownerPieces, piecesSeconds, recordingFromPieces } from "./from-meetings";
 import { voiceLearner } from "./learners";
 import { chooseModelPart, loadModelPart, type ModelPart, removeModelPart, voiceModels } from "./models";
@@ -19,13 +21,14 @@ import {
     adoptRecording,
     getRecording,
     listRecordings,
-    MEETINGS_STAY_HOME,
     recordingSound,
     removeRecording,
     voicesOfRecording,
 } from "./recordings";
 import { endVoice, sayProfiles, sayVoiceOf, speakForSay } from "./say-voice";
 import { OWN_VOICE_LANGUAGES, OWN_VOICE_WAYS, type OwnVoiceLanguage, type VoiceModelState } from "./schemas";
+import { askToSend } from "./send-ask";
+import { accountNameOf, takeBackSend } from "./sends";
 import { turnVoiceService, voiceServices } from "./services";
 import { getLearnedVoice, listLearnedVoices, spokenName } from "./store";
 import { type LearnFlags, learnWithQuestions, newLines } from "./terminal";
@@ -220,7 +223,7 @@ function registerRecordingCommands(voice: Command): void {
         .command("show <id>")
         .description("one recording with its text and the voices that were learned from it")
         .option("--json", "print as JSON")
-        .action((id: string, flags: { json?: boolean }) => {
+        .action(async (id: string, flags: { json?: boolean }) => {
             const record = getRecording(id);
             const voices = voicesOfRecording(record);
 
@@ -233,7 +236,12 @@ function registerRecordingCommands(voice: Command): void {
             out.println(`From: ${SOURCE_WORDS[record.source.kind]}. Sound: ${recordingSound(record)}`);
 
             if (record.source.kind === "meetings") {
-                out.println(MEETINGS_STAY_HOME);
+                out.println("It holds lines of meetings, so each service and account needs your yes.");
+            }
+
+            for (const { site, accountId, at } of record.sends ?? []) {
+                const account = await accountNameOf(accountId);
+                out.println(`May go to ${site} with your account "${account}", since ${at.slice(0, 10)}.`);
             }
 
             const learned = voices.map((row) => `${row.name} (${row.id})`).join(", ");
@@ -289,6 +297,18 @@ function registerRecordingCommands(voice: Command): void {
         .action(takeFromMeetings);
 
     recordings
+        .command("take-back <id>")
+        .description("take back where a recording, or a voice older than the library, may be sent")
+        .option("--to <site>", "only this site")
+        .action((id: string, { to }: { to?: string }) => {
+            const kind = listRecordings().some((record) => record.id === id) ? "recording" : "voice";
+            const taken = takeBackSend({ kind, id }, { site: to });
+            out.println(
+                taken > 0 ? "Taken back. The next time you are asked again." : "There was no yes to take back."
+            );
+        });
+
+    recordings
         .command("remove <id>")
         .description("take a recording out of the library, into the trash; for a person only")
         .action(async (id: string) => {
@@ -305,6 +325,78 @@ function registerRecordingCommands(voice: Command): void {
 
             removeRecording(id);
             out.println("The recording is gone from the library.");
+        });
+}
+
+const COPY_PLACES = ["gpu"] as const;
+
+/** `voice copy` under `tools say`, and `voices copy` under `tools ai`. A person only, as learning. */
+export function registerVoiceCopy(parent: Command): void {
+    parent
+        .command("copy <voice>")
+        .description("a copy of an exact voice that speaks on a rented GPU; for a person only")
+        .requiredOption("--to [place]", 'where it speaks: "gpu"')
+        .requiredOption("--name <name>", "what the copy is called")
+        .action(async (wanted: string, { to, name }: { to: string | true; name: string }, command: Command) => {
+            const names: string[] = [];
+
+            for (let one: Command | null = command; one; one = one.parent) {
+                names.unshift(one.name());
+            }
+
+            const place = await pickEnumFlag({
+                flag: "--to",
+                given: to,
+                values: COPY_PLACES,
+                tool: `tools ${names[0]}`,
+                subcommand: names.slice(1),
+            });
+
+            if (!place) {
+                return;
+            }
+
+            const found = sayVoiceOf(wanted);
+
+            if (!found) {
+                throw new Error(`There is no learned voice "${wanted}". The voices: voice list`);
+            }
+
+            const plan = await planGpuCopy({ id: found.id, model: "zonos3-small" });
+            let consent: PersonConsent;
+
+            if (plan.send) {
+                // One question for the copy and for where its codes go. An agent gets the window for a person.
+                const answer = await askToSend(plan.send, {
+                    kind: plan.voice.consent.kind,
+                    say: (line) => out.println(line),
+                });
+
+                if (!answer.ok) {
+                    process.exitCode = 1;
+                    out.println(answer.why);
+                    return;
+                }
+
+                consent = answer.consent;
+            } else {
+                if (refuseWithoutPerson("Copying a voice to a rented GPU")) {
+                    return;
+                }
+
+                const message = gpuCopyQuestion(plan);
+
+                if ((await p.confirm({ message, initialValue: false, cancel: "back" })) !== true) {
+                    return;
+                }
+
+                consent = personConsent({ kind: plan.voice.consent.kind, sendsTo: plan.site });
+            }
+
+            const copy = copyToGpu({ plan, name, consent });
+            out.println(
+                `The copy "${copy.name}" is made. "${sayVoiceCommand(copy.name)}" speaks with "${plan.voice.name}" while the GPU sleeps, and --wake starts it.`
+            );
         });
 }
 
@@ -361,8 +453,8 @@ export function registerVoiceCommands(parent: Command): void {
             const table = createBoxTable(columns, { rowRules: false });
 
             for (const voice of voices) {
-                const { id, name, language, way, held, provider, consent, learnedAt } = voice;
-                const place = held ? voiceLearner(provider).title : "this Mac";
+                const { id, name, language, way, held, rented, provider, consent, learnedAt } = voice;
+                const place = held || rented ? voiceLearner(provider).title : "this Mac";
                 table.push([id, name, language, way, place, spokenName(voice), consent.kind, learnedAt.slice(0, 10)]);
             }
 
@@ -396,15 +488,19 @@ export function registerVoiceCommands(parent: Command): void {
             }
         });
 
+    registerVoiceCopy(voice);
+
     voice
         .command("forget <id>")
         .description("end a learned voice; one of this Mac goes to the trash, one at a service is deleted there")
         .option("--yes", "without the question; an agent gives this only after the person said yes")
         .action(async (id: string, flags: { yes?: boolean }) => {
-            const { name, held, provider } = getLearnedVoice(id);
+            const { name, held, rented, provider } = getLearnedVoice(id);
             const how = held
                 ? `It is deleted at ${voiceLearner(provider).title}, and that cannot be undone.`
-                : "It goes to the trash, so it can be undone for a while.";
+                : rented
+                  ? "Only the copy on this Mac goes, to the trash. Nothing of it is kept at the company."
+                  : "It goes to the trash, so it can be undone for a while.";
             const isSure = await saidYes({
                 yes: Boolean(flags.yes),
                 what: `Forgetting the voice "${name}"`,

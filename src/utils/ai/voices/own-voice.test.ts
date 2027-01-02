@@ -601,9 +601,10 @@ describe("the Voices window", () => {
             return model?.parts.find((part) => part.id === id);
         };
         const [model] = await voiceModels(learnerOf);
-        expect([model?.title, model?.here?.size, model?.folder, model?.why]).toEqual([
+        expect([model?.title, model?.here?.size, model?.folder, model?.why, model?.build]).toEqual([
             "ZONOS3-Mini",
             "1.1 GB",
+            null,
             null,
             null,
         ]);
@@ -637,7 +638,9 @@ describe("the Voices window", () => {
         expect((await row("speak"))?.missing?.size).toBe("1.1 GB");
 
         state.blocked = true;
-        expect((await voiceModels(learnerOf))[0]?.why).toContain("not on this Mac yet");
+        const [without] = await voiceModels(learnerOf);
+        expect(without?.why).toContain("not on this Mac yet");
+        expect(without?.build?.command).toMatch(/^sh .*test-voice\.ts'?$/);
         await expect(loadPartAtDesk({ args: { ...speak, loadsBytes: 2e9 }, learnerOf })).rejects.toThrow(
             "not on this Mac"
         );
@@ -727,6 +730,9 @@ describe("the Voices window", () => {
             ["voices.loadPart", { model: "zonos3-mini", part: "full-sound", loadsBytes: 1 }],
             ["voices.removePart", { model: "zonos3-mini", part: "codes" }],
             ["voices.setService", { provider: "elevenlabs", on: true }],
+            ["voices.copyToGpu", { id, name: "modal-alice", sendsTo: "modal.com" }],
+            ["voices.allowSend", { subject: "voice", id, site: "modal.com", accountId: "acc_gpu" }],
+            ["voices.playRented", { id, wake: true }],
         ];
 
         for (const [action, params] of personOnly) {
@@ -735,6 +741,22 @@ describe("the Voices window", () => {
                 action,
                 "unreachable",
                 "Only a person does this, in the Voices window or in a terminal of their own.",
+            ]);
+        }
+
+        // The card of the settings spends and removes, so it is for a person too.
+        for (const [action, params] of [
+            ["gpu.setUp", { account: "work", monthLimitUsd: 30 }],
+            ["gpu.setLimit", { usd: 100 }],
+            ["gpu.remove", {}],
+            ["gpu.stop", {}],
+            ["gpu.setUpAgain", {}],
+        ] satisfies [string, unknown][]) {
+            const outcome = await run(true, action, params);
+            expect([action, outcome.status, outcome.skipped[0]?.reason]).toEqual([
+                action,
+                "unreachable",
+                "Only a person does this, in the settings window or in a terminal of their own.",
             ]);
         }
 

@@ -46,7 +46,12 @@ private struct VoicesSidebar: View {
                     ForEach(voices) { voice in
                         VStack(alignment: .leading, spacing: 1) {
                             Text(verbatim: voice.name).lineLimit(1)
-                            Text(verbatim: "\(voice.language), \(voice.way)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            if let other = voice.rented?.otherAccount {
+                                Text(verbatim: "\(other).").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                Text(verbatim: voice.rented.map { "\(voice.language), rented GPU: \($0.shortWords)" } ?? "\(voice.language), \(voice.way)")
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
                         }
                         .padding(.vertical, 2)
                         .tag(VoicesModel.Place.voice(voice.id))
@@ -71,6 +76,33 @@ private struct VoicesSidebar: View {
             }
         }
         .listStyle(.sidebar)
+    }
+}
+
+extension View {
+    /// Words under a section. A grouped form puts a second line at the right edge unless it is told not to.
+    func footerWords() -> some View { multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
+}
+
+/// The question before something goes to a service: what goes, to whom, and two keys.
+struct SendCard: View {
+    let model: VoicesModel
+    let question: SendQuestion
+
+    var body: some View {
+        let _ = RenderProbe.hit("voices.send")
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: question.title).font(.headline)
+            Text(verbatim: question.text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            HStack {
+                Spacer()
+                Button(question.decline) { model.keepItHere() }.buttonStyle(.kit(.soft)).fixedSize()
+                    .accessibilityIdentifier("voices.send.keep")
+                Button(question.confirm) { Task { await model.sendIt() } }.buttonStyle(.kit(.primary, hue: .play)).fixedSize()
+                    .accessibilityIdentifier("voices.send.confirm")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -105,24 +137,45 @@ private struct VoicePage: View {
     var body: some View {
         let _ = RenderProbe.hit("voices.voice")
         Form {
-            Section { listen } header: { Text("Listen") }
+            Section {
+                if let rented = voice.rented { RentedListen(model: model, state: state, voice: voice, rented: rented) } else { listen }
+            } header: { Text("Listen") }
+            if let ask = model.sendAsk, case .play(voice.id, _) = ask.after, let question = ask.questions.first {
+                Section { SendCard(model: model, question: question) }
+            }
+            if voice.canCopy {
+                Section {
+                    HStack {
+                        Button("Make a copy for a rented GPU…") { Task { await model.askCopy(voice) } }
+                            .disabled(model.asksCopy != nil)
+                            .accessibilityIdentifier("voices.copyToGpu")
+                        Spacer()
+                        if model.asksCopy == voice.id { Text("Looking at the voice…").font(.callout).foregroundStyle(.secondary) }
+                    }
+                    if let note = model.copyNote { VoiceNoteLine(note: note) }
+                } footer: {
+                    Text("The copy speaks on a fast graphics card that a company rents by the second. You see what leaves this Mac before it is made.")
+                        .footerWords()
+                }
+            }
             Section {
                 ForEach(state.profiles) { profile in ProfileRow(model: model, voice: voice, profile: profile) }
             } header: {
                 Text("Speaks for")
             } footer: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("These are the profiles of tools say. To use it once in a terminal:")
+                    Text(voice.rented == nil ? "These are the profiles of tools say. To use it once in a terminal:" : "These are the profiles of tools say. A message never starts the GPU by itself. To use it once in a terminal, with --wake to start the GPU:")
                     HStack(spacing: 4) {
                         Text(verbatim: command).monospaced().lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                         IconButton(systemName: "doc.on.doc", tooltip: "Copy the command") { Clipboard.copy(command, what: "command") }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .footerWords()
             }
             Section {
                 HStack {
-                    Text(verbatim: "Learned by \(voice.learner). \(voice.heldAt.map { "It is held at \($0)." } ?? "It is only on this Mac.")").foregroundStyle(.secondary)
+                    Text(verbatim: voice.rented.map { "A copy for the rented GPU at \($0.company). Its codes stay on this Mac and go there with each sentence." }
+                        ?? "Learned by \(voice.learner). \(voice.heldAt.map { "It is held at \($0)." } ?? "It is only on this Mac.")").foregroundStyle(.secondary)
                     Spacer()
                     Button("Forget this voice…") { asksToForget = true }.buttonStyle(.kit(.tinted, hue: .danger)).disabled(model.isBusy)
                 }
@@ -131,10 +184,11 @@ private struct VoicePage: View {
         .formStyle(.grouped)
         .navigationTitle(voice.name)
         .navigationSubtitle("\(voice.language), \(voice.way)")
+        .sheet(item: $model.copySheet) { sheet in GpuCopySheet(model: model, sheet: sheet) }
         .confirmationDialog("Forget \(voice.name)?", isPresented: $asksToForget) {
             Button("Forget it", role: .destructive) { Task { await model.forget(voice) } }
         } message: {
-            Text(verbatim: "\(voice.heldAt.map { "It is deleted at \($0) too, and that cannot be undone." } ?? "It goes to the trash, so it can be undone for a while.") Each profile that speaks with it gets its earlier voice back. Sounds that were made with it stay. Its recording stays under Recordings, where you can remove it.")
+            Text(verbatim: "\(voice.rented != nil ? "Only the copy on this Mac goes, to the trash. Nothing of it is kept at the company." : voice.heldAt.map { "It is deleted at \($0) too, and that cannot be undone." } ?? "It goes to the trash, so it can be undone for a while.") Each profile that speaks with it gets its earlier voice back. Sounds that were made with it stay. Its recording stays under Recordings, where you can remove it.")
         }
     }
 
@@ -157,7 +211,7 @@ private struct VoicePage: View {
                 Spacer()
                 if model.isSpeaking { Text("It speaks the sentence…").font(.callout).foregroundStyle(.secondary) }
                 Button { Task { await model.listen() } } label: {
-                    Label(isPlaying ? "Stop" : "Listen", systemImage: isPlaying ? "stop.fill" : "play.fill").frame(minWidth: 64)
+                    Label(isPlaying ? "Stop" : "Play", systemImage: isPlaying ? "stop.fill" : "play.fill").frame(minWidth: 64)
                 }
                 .buttonStyle(.kit(.primary, hue: .play)).disabled(model.isSpeaking)
             }

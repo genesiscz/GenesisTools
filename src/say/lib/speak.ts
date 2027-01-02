@@ -1,6 +1,8 @@
 import { ai } from "@genesiscz/utils/ai/tasks/facade";
 import { bookSpeech } from "@genesiscz/utils/ai/tasks/speech-booking";
+import { speakRented } from "@genesiscz/utils/ai/voices/rented";
 import { type SayVoice, saySpeaker } from "@genesiscz/utils/ai/voices/say-voice";
+import { playBuffer } from "@genesiscz/utils/audio/playback";
 import { logger } from "@genesiscz/utils/logger";
 import { SayConfigManager } from "@genesiscz/utils/macos/SayConfigManager";
 import { normalizeVolume } from "@genesiscz/utils/macos/tts";
@@ -41,6 +43,47 @@ async function speakLearned(text: string, learned: SayVoice, how: How, onAudio: 
     }
 }
 
+/** False when the voice made no sound, so the message still needs a speaker. */
+async function triedLearned(text: string, learned: SayVoice, how: How, app: string | undefined): Promise<boolean> {
+    let isHeard = false;
+
+    try {
+        await speakLearned(text, learned, how, () => {
+            isHeard = true;
+        });
+        return true;
+    } catch (error) {
+        // Its beginning was heard, and nobody wants to hear that twice.
+        if (isHeard) {
+            throw error;
+        }
+
+        // As in `tools say`: the message is heard anyway, with the voice of this Mac.
+        logger.warn({ error, app, provider: learned.provider }, "[say] the learned voice did not speak");
+        process.stderr.write(`[say] ${learned.name} did not speak, falling back to macos\n`);
+        return false;
+    }
+}
+
+/** A copy on a rented GPU never wakes it here: asleep, the voice of this Mac that it came from speaks. */
+async function speakCopy(text: string, copy: SayVoice, how: How, app: string | undefined): Promise<void> {
+    const rented = await speakRented({ voice: copy, text, wake: false, mayStandIn: true, app: how.app });
+
+    if (rented.kind === "spoken") {
+        await playBuffer(rented.audio, rented.contentType, { volume: how.volume, wait: how.wait });
+        return;
+    }
+
+    process.stderr.write(`${rented.line}\n`);
+    const standIn = rented.kind === "stand-in" ? rented.standIn : null;
+
+    if (standIn && (await triedLearned(text, standIn, how, app))) {
+        return;
+    }
+
+    await ai.speak(text, { ...how, provider: "local" });
+}
+
 /**
  * Resolve the per-app `say` profile (mute, voice, rate, volume), then speak with its learned voice, or via the
  * macOS TTS provider. Used by callers that want the same profile-aware behaviour as
@@ -63,23 +106,12 @@ export async function speakWithProfile(options: SpeakWithProfileOptions): Promis
     const volume = profile.volume != null ? normalizeVolume(profile.volume) : undefined;
     const how: How = { app: "say", rate: profile.rate ?? undefined, volume, wait };
 
-    if (learned) {
-        let isHeard = false;
+    if (learned?.provider === "gpu") {
+        return speakCopy(text, learned, how, app);
+    }
 
-        try {
-            return await speakLearned(text, learned, how, () => {
-                isHeard = true;
-            });
-        } catch (error) {
-            // Its beginning was heard, and nobody wants to hear that twice.
-            if (isHeard) {
-                throw error;
-            }
-
-            // As in `tools say`: the message is heard anyway, with the voice of this Mac.
-            logger.warn({ error, app, provider: learned.provider }, "[say] the learned voice did not speak");
-            process.stderr.write(`[say] ${learned.name} did not speak, falling back to macos\n`);
-        }
+    if (learned && (await triedLearned(text, learned, how, app))) {
+        return;
     }
 
     // `provider` stays "local", NOT "macos": it is a KIND, meaning "the first

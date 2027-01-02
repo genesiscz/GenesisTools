@@ -10,6 +10,7 @@ import { grokSubPlugin } from "./plugins/grok-sub";
 import { higgsfieldPlugin } from "./plugins/higgsfield";
 import { higgsfieldCliPlugin } from "./plugins/higgsfield-cli";
 import { huggingFacePlugin } from "./plugins/huggingface";
+import { modalPlugin } from "./plugins/modal";
 import { openAiSubPlugin } from "./plugins/openai-sub";
 import { openRouterPlugin } from "./plugins/openrouter";
 import { zyphraPlugin } from "./plugins/zyphra";
@@ -38,6 +39,7 @@ export function registerBuiltInPlugins(): void {
     registerPlugin(huggingFacePlugin);
     registerPlugin(elevenLabsPlugin);
     registerPlugin(zyphraPlugin);
+    registerPlugin(modalPlugin);
     registerPlugin(higgsfieldPlugin);
     registerPlugin(higgsfieldCliPlugin);
     registerPlugin(byteplusPlugin);

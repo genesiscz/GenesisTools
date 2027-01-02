@@ -49,6 +49,19 @@ protocol VoicesClient {
     /// Speaks with a part that is a choice, or without it.
     func choose(_ part: VoicesState.Model.Part, of model: VoicesState.Model, on: Bool) async throws
     func set(_ service: VoicesState.Service, on: Bool) async throws
+    /// What has to be asked before these ways get the recording. Nothing is sent.
+    func sendQuestions(for request: LearnRequest) async throws -> [SendQuestion]
+    /// The same for a copy on a rented GPU.
+    func sendQuestions(voice id: String) async throws -> [SendQuestion]
+    /// The press of a person: the service refuses an agent.
+    func allowSend(_ question: SendQuestion) async throws
+    func takeBack(_ send: VoicesState.Send, subject: String, id: String) async throws
+    func gpuCopyPlan(_ id: String) async throws -> GpuCopyPlan
+    /// A person pressed it after he read where the voice goes.
+    func copyToGpu(_ id: String, name: String, sendsTo: String) async throws -> LearnedVoices.Made
+    /// Without `wake` a sleeping GPU is not asked anything.
+    func playRented(_ id: String, wake: Bool, text: String?, language: VoicesState.Language) async throws -> RentedPlay
+    func stopRented() async throws
     /// Runs until the connection ends.
     func listen(_ hears: VoicesNews) async
 }
@@ -62,6 +75,8 @@ struct VoicesNews {
     var learning: (VoicesState.Learning) -> Void
     /// How far the part is that is loaded now.
     var loading: (VoicesState.Loading) -> Void
+    /// How far the rented GPU is that starts now.
+    var waking: (VoicesState.Learning) -> Void
 }
 
 @MainActor
@@ -130,11 +145,58 @@ struct LiveVoicesClient: VoicesClient {
         let _: Nothing = try AreaAnswer.value(await rpc.voices.setService(VoicesSetServiceParams(provider: try wire(service.provider), on: on)))
     }
 
+    private struct Questions: Decodable { let questions: [SendQuestion] }
+
+    func sendQuestions(for request: LearnRequest) async throws -> [SendQuestion] {
+        let ways: [VoicesSendQuestionsParamsWaysItem] = try request.ways.map { try wire($0.id.rawValue) }
+        let answer: Questions = try AreaAnswer.value(await rpc.voices.sendQuestions(VoicesSendQuestionsParams(
+            recording: request.recording, from: request.from, ways: ways)))
+        return answer.questions
+    }
+
+    func sendQuestions(voice id: String) async throws -> [SendQuestion] {
+        let answer: Questions = try AreaAnswer.value(await rpc.voices.sendQuestions(VoicesSendQuestionsParams(voice: id)))
+        return answer.questions
+    }
+
+    func allowSend(_ question: SendQuestion) async throws {
+        let _: Nothing = try AreaAnswer.value(await rpc.voices.allowSend(VoicesAllowSendParams(
+            subject: try wire(question.subject), id: question.id, site: question.site, accountId: question.accountId)))
+    }
+
+    func takeBack(_ send: VoicesState.Send, subject: String, id: String) async throws {
+        let _: Nothing = try AreaAnswer.value(await rpc.voices.takeBackSend(VoicesTakeBackSendParams(
+            subject: try wire(subject), id: id, site: send.site, accountId: send.accountId)))
+    }
+
+    func gpuCopyPlan(_ id: String) async throws -> GpuCopyPlan {
+        try AreaAnswer.value(await rpc.voices.gpuCopyPlan(VoicesGpuCopyPlanParams(id: id)))
+    }
+
+    func copyToGpu(_ id: String, name: String, sendsTo: String) async throws -> LearnedVoices.Made {
+        try AreaAnswer.value(await rpc.voices.copyToGpu(VoicesCopyToGpuParams(id: id, name: name, sendsTo: sendsTo)))
+    }
+
+    func playRented(_ id: String, wake: Bool, text: String?, language: VoicesState.Language) async throws -> RentedPlay {
+        try AreaAnswer.value(await rpc.voices.playRented(VoicesPlayRentedParams(id: id, wake: wake, text: text, language: try wire(language.rawValue))))
+    }
+
+    func stopRented() async throws { let _: Nothing = try AreaAnswer.value(await rpc.voices.stopRented(VoicesStopRentedParams())) }
+
     func listen(_ hears: VoicesNews) async {
         async let changes: Void = hearChanges(hears.changed)
         async let steps: Void = hearProgress(hears.learning)
         async let loads: Void = hearLoading(hears.loading)
-        _ = await (changes, steps, loads)
+        async let wakes: Void = hearWaking(hears.waking)
+        _ = await (changes, steps, loads, wakes)
+    }
+
+    private func hearWaking(_ waking: @MainActor (VoicesState.Learning) -> Void) async {
+        do {
+            for try await event in rpc.events.voicesWaking {
+                waking(.init(name: event.payload.name, words: event.payload.words, share: event.payload.share))
+            }
+        } catch { HubPerf.log("voices.waking ended: \(error.localizedDescription)") }
     }
 
     private func hearLoading(_ loading: @MainActor (VoicesState.Loading) -> Void) async {

@@ -1,18 +1,14 @@
-import type { MarkedCues } from "@genesiscz/utils/ai/cues/types";
-import type { AITask, AITextToSpeechProvider, TTSOptions, TTSResult, TTSVoice } from "@genesiscz/utils/ai/types";
-import { rateLimitAwareDelay, retry } from "@genesiscz/utils/async";
-import type { AIProviderType } from "@genesiscz/utils/config/ai.types";
+import type { TTSVoice } from "@genesiscz/utils/ai/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { APICallError } from "ai";
 import { z } from "zod";
-import { type SpeechAsk, toldRequest } from "../speech-request";
-import { shouldRetrySynthesize, speechRefused } from "../synthesize-retry";
+import { shouldRetrySynthesize } from "../synthesize-retry";
 import { logRefusal } from "../voice-service";
+import { type Zonos3SmallDialect, Zonos3SmallSpeech } from "../zonos3-small/engine";
 import { ZYPHRA_CUES } from "./cues";
 import { ZONOS3_SMALL_MODEL, ZYPHRA_PROVIDER_ID, ZyphraClient } from "./ZyphraClient";
 
 const SITE = "zyphra.com";
-const SYNTHESIZE_RETRY_DELAY = rateLimitAwareDelay();
 /** One request speaks a whole text, so it gets minutes. */
 const SPEECH_TIMEOUT_MS = 300_000;
 const LIST_TIMEOUT_MS = 30_000;
@@ -74,31 +70,33 @@ function shouldRetry(error: unknown): boolean {
     return !(error instanceof Error && error.name === "TimeoutError") && shouldRetrySynthesize(error);
 }
 
-/** Speaks with ZONOS3-Small at Zyphra. It answers WAV, whatever format was asked. */
-export class AIZyphraTextToSpeechProvider implements AITextToSpeechProvider {
-    readonly type: AIProviderType = "zyphra";
-    readonly cues: MarkedCues = ZYPHRA_CUES;
-    private readonly site: Pick<ZyphraClient, "fetch" | "isConfigured" | "requireKey">;
-    private readonly modelId: string;
+/** What Zyphra spells differently: a voice by its id, a locale for numbers, and its own words of refusal. */
+const zyphraDialect: Zonos3SmallDialect = {
+    type: "zyphra",
+    providerId: ZYPHRA_PROVIDER_ID,
+    path: "/audio/speech",
+    cues: ZYPHRA_CUES,
+    timeoutMs: SPEECH_TIMEOUT_MS,
+    body: ({ text, model, options }) => ({
+        model,
+        input: text,
+        // Without a voice the model speaks with its own.
+        ...(options?.voice ? { voice: options.voice } : {}),
+        response_format: "wav",
+        text_norm: options?.textNormalization === false ? null : textNormOf(options?.language),
+    }),
+    refusal: refusalSentence,
+    shouldRetry,
+};
 
+/** Speaks with ZONOS3-Small at Zyphra. */
+export class AIZyphraTextToSpeechProvider extends Zonos3SmallSpeech {
     constructor({ apiKey, modelId, site }: AIZyphraTextToSpeechProviderOptions = {}) {
-        this.site = site ?? new ZyphraClient(apiKey);
-        this.modelId = modelId ?? ZONOS3_SMALL_MODEL;
-    }
-
-    async isAvailable(): Promise<boolean> {
-        return this.site.isConfigured();
-    }
-
-    supports(task: AITask): boolean {
-        return task === "tts";
-    }
-
-    async synthesize(text: string, options?: TTSOptions): Promise<TTSResult> {
-        return retry(() => toldRequest(this.askOf(text, options), () => this.synthesizeOnce(text, options)), {
-            maxAttempts: options?.tries ?? 3,
-            getDelay: SYNTHESIZE_RETRY_DELAY,
-            shouldRetry,
+        const client = site ?? new ZyphraClient(apiKey);
+        super(client, zyphraDialect, {
+            modelId: modelId ?? ZONOS3_SMALL_MODEL,
+            before: () => client.requireKey(),
+            isAvailable: () => client.isConfigured(),
         });
     }
 
@@ -127,40 +125,5 @@ export class AIZyphraTextToSpeechProvider implements AITextToSpeechProvider {
         }
 
         return SafeJSON.parse(await response.text(), { strict: true });
-    }
-
-    private askOf(text: string, options?: TTSOptions): SpeechAsk {
-        return {
-            model: this.modelId,
-            characters: text.length,
-            onRequest: options?.onRequest,
-            before: () => this.site.requireKey(),
-        };
-    }
-
-    private async synthesizeOnce(text: string, options?: TTSOptions): Promise<TTSResult> {
-        const signal = AbortSignal.timeout(SPEECH_TIMEOUT_MS);
-        const response = await this.site.fetch("/audio/speech", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal,
-            body: SafeJSON.stringify({
-                model: this.modelId,
-                input: text,
-                // Without a voice the model speaks with its own.
-                ...(options?.voice ? { voice: options.voice } : {}),
-                response_format: "wav",
-                text_norm: options?.textNormalization === false ? null : textNormOf(options?.language),
-            }),
-        });
-
-        if (!response.ok) {
-            const said = await logRefusal(response, ZYPHRA_PROVIDER_ID, "no sound was made");
-            // The time can also run out while the refusal is read, and then the request counts as one whose time ran out.
-            signal.throwIfAborted();
-            throw speechRefused(refusalSentence(response.status, said), response);
-        }
-
-        return { audio: Buffer.from(await response.arrayBuffer()), contentType: "audio/wav" };
     }
 }

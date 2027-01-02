@@ -257,3 +257,122 @@ final class AiAccountsSettingsTests: XCTestCase {
         }
     }
 }
+
+@MainActor
+private final class FakeGpu: RentedGpuClient {
+    var current: RentedGpuState
+    var refuses = false
+    private(set) var calls: [String] = []
+
+    init(_ current: RentedGpuState) { self.current = current }
+
+    private func refuseIfAsked() throws {
+        if refuses { throw AiAccountsFailure(message: "Only a person does this.") }
+    }
+
+    func card() async throws -> RentedGpuState { current }
+    func setUp(account: String, limitUsd: Double) async throws {
+        calls.append("setUp \(account) \(limitUsd)")
+        try refuseIfAsked()
+    }
+    func setUpAgain() async throws { calls.append("setUpAgain") }
+    func stop() async throws { calls.append("stop") }
+    func setLimit(_ usd: Double) async throws {
+        calls.append("setLimit \(usd)")
+        try refuseIfAsked()
+        current.limitUsd = usd
+    }
+    func remove() async throws { calls.append("remove") }
+    func listen(changed: @escaping @MainActor () async -> Void, progress: @escaping @MainActor (RentedGpuState.Busy) -> Void) async {}
+}
+
+@MainActor
+final class RentedGpuCardTests: XCTestCase {
+    private func card(state: String, words: String, used: String = "3.14", limit: String = "30",
+                      missing: String = "null", help: String = "null") throws -> RentedGpuState {
+        let json = """
+        {"title":"ZONOS3-Small","company":"Modal","site":"modal.com","budget":"Modal gives 30 dollars of use each month.",
+         "state":"\(state)","words":"\(words)","usedUsd":\(used),"limitUsd":\(limit),"accounts":["work"],
+         "missing":\(missing),"help":\(help),"busy":null}
+        """
+        return try JSONDecoder().decode(RentedGpuState.self, from: Data(json.utf8))
+    }
+
+    private func setUpCard() throws -> RentedGpuState { try card(state: "asleep", words: "Asleep. Wakes in about 65 s, about $0.19. $3.14 of $30.00 used this month.") }
+
+    func testAPickedLimitIsSavedAtOnce() async throws {
+        let client = FakeGpu(try setUpCard()), store = RentedGpuStore(client: client)
+        await store.read()
+        XCTAssertEqual(store.shownLimitCents, 3_000)
+        XCTAssertEqual(client.calls, [], "reading the card changes nothing")
+        await store.pickLimit(1_250)
+        XCTAssertEqual(client.calls, ["setLimit 12.5"])
+        XCTAssertEqual(store.card?.limitUsd, 12.5)
+        client.refuses = true
+        await store.pickLimit(2_000)
+        XCTAssertEqual(store.actionError, "Only a person does this.")
+        XCTAssertEqual(store.shownLimitCents, 1_250, "a refused limit is not shown as saved")
+    }
+
+    func testSetUpNeedsAnAccountAndALimit() async throws {
+        let off = try card(state: "not-set-up", words: "Not set up.", used: "null", limit: "null")
+        let client = FakeGpu(off), store = RentedGpuStore(client: client)
+        await store.read()
+        XCTAssertFalse(store.canSetUp, "there is no hidden limit")
+        await store.pickLimit(3_000)
+        XCTAssertTrue(store.canSetUp)
+        await store.setUp()
+        XCTAssertEqual(client.calls, ["setUp work 30.0"])
+    }
+
+    func testAnOldProgramIsSetUpAgainOnlyWhenAsked() async throws {
+        var old = try setUpCard()
+        old.outdated = "The program at the GPU is older than this tool."
+        let client = FakeGpu(old), store = RentedGpuStore(client: client)
+        await store.read()
+        XCTAssertEqual(client.calls, [], "nothing is deployed by itself")
+        await store.setUpAgain()
+        XCTAssertEqual(client.calls, ["setUpAgain"])
+    }
+
+    /// Pictures of the card in its states, for VOICES_PICTURES=<folder>. Nothing is on the screen.
+    func testCardPictures() async throws {
+        guard let folder = ProcessInfo.processInfo.environment["VOICES_PICTURES"] else { throw XCTSkip("pictures, for VOICES_PICTURES=<folder>") }
+        let all: [(String, RentedGpuState)] = [
+            ("set-up", try setUpCard()),
+            ("limit", try card(state: "limit", words: "At its limit. $29.90 of $30.00 used this month.", used: "29.9")),
+            ("not-set-up", try card(state: "not-set-up", words: "Not set up.", used: "null", limit: "null",
+                                    help: "\"Set-up builds the model at Modal. It does not wake the GPU.\"")),
+            ("no-program", try card(state: "not-set-up", words: "Not set up.", used: "null", limit: "null",
+                                    missing: "{\"name\":\"modal\",\"install\":\"uv tool install modal\"}",
+                                    help: "\"Modal needs the program modal. Install it with: uv tool install modal\"")),
+        ]
+        for (name, state) in all {
+            let store = RentedGpuStore(client: FakeGpu(state))
+            await store.read()
+            for (look, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+                let host = NSHostingView(rootView: RentedGpuCard(store: store)
+                    .frame(width: 640).padding(20)
+                    .background(scheme == .dark ? Color.black : Color.white)
+                    .environment(\.nativeSettingsReduceTransparency, true)
+                    .environment(\.colorScheme, scheme))
+                host.frame = CGRect(origin: .zero, size: host.fittingSize)
+                let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -10_000, y: -10_000), size: host.fittingSize),
+                                      styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                window.alphaValue = 0
+                window.ignoresMouseEvents = true
+                window.contentView = host
+                window.order(.below, relativeTo: 0)
+                defer { window.close() }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+                host.layoutSubtreeIfNeeded()
+                let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: rep)
+                try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                    .write(to: URL(fileURLWithPath: folder).appendingPathComponent("rented-gpu-card-\(name)-\(look).png"))
+            }
+        }
+    }
+}

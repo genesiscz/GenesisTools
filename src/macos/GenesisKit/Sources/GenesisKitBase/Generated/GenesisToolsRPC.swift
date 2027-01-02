@@ -45658,12 +45658,81 @@ public enum VoicesStateResultOption0ValueVoicesItemProvider: String, Codable, Se
     case value0 = "zonos3"
     case value1 = "elevenlabs"
     case value2 = "zyphra"
+    case value3 = "gpu"
 }
 
 public enum VoicesStateResultOption0ValueVoicesItemLanguageCode: String, Codable, Sendable {
     case value0 = "cs"
     case value1 = "sk"
     case value2 = "en"
+}
+
+public enum VoicesStateResultOption0ValueVoicesItemRentedState: String, Codable, Sendable {
+    case value0 = "not-set-up"
+    case value1 = "asleep"
+    case value2 = "starts"
+    case value3 = "awake"
+    case value4 = "limit"
+}
+
+public struct VoicesStateResultOption0ValueVoicesItemRentedWake: Codable, Sendable {
+    public var `sec`: Double
+    public var `usd`: Double
+    public init(`sec`: Double, `usd`: Double) {
+        self.`sec` = `sec`
+        self.`usd` = `usd`
+    }
+    private enum CodingKeys: String, CodingKey { case `sec`; case `usd` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`sec` = try box.decode(Double.self, forKey: .`sec`)
+        self.`usd` = try box.decode(Double.self, forKey: .`usd`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`sec`, forKey: .`sec`)
+        try box.encode(`usd`, forKey: .`usd`)
+    }
+}
+
+public struct VoicesStateResultOption0ValueVoicesItemRented: Codable, Sendable {
+    public var `company`: String
+    public var `state`: VoicesStateResultOption0ValueVoicesItemRentedState
+    public var `words`: String
+    public var `wake`: VoicesStateResultOption0ValueVoicesItemRentedWake?
+    public var `awakeUntil`: String?
+    public var `standIn`: String?
+    public var `otherAccount`: String?
+    public init(`company`: String, `state`: VoicesStateResultOption0ValueVoicesItemRentedState, `words`: String, `wake`: VoicesStateResultOption0ValueVoicesItemRentedWake? = nil, `awakeUntil`: String? = nil, `standIn`: String? = nil, `otherAccount`: String? = nil) {
+        self.`company` = `company`
+        self.`state` = `state`
+        self.`words` = `words`
+        self.`wake` = `wake`
+        self.`awakeUntil` = `awakeUntil`
+        self.`standIn` = `standIn`
+        self.`otherAccount` = `otherAccount`
+    }
+    private enum CodingKeys: String, CodingKey { case `company`; case `state`; case `words`; case `wake`; case `awakeUntil`; case `standIn`; case `otherAccount` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`company` = try box.decode(String.self, forKey: .`company`)
+        self.`state` = try box.decode(VoicesStateResultOption0ValueVoicesItemRentedState.self, forKey: .`state`)
+        self.`words` = try box.decode(String.self, forKey: .`words`)
+        self.`wake` = try box.decode(VoicesStateResultOption0ValueVoicesItemRentedWake?.self, forKey: .`wake`)
+        self.`awakeUntil` = try box.decode(String?.self, forKey: .`awakeUntil`)
+        self.`standIn` = try box.decode(String?.self, forKey: .`standIn`)
+        self.`otherAccount` = try box.decodeIfPresent(String.self, forKey: .`otherAccount`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`company`, forKey: .`company`)
+        try box.encode(`state`, forKey: .`state`)
+        try box.encode(`words`, forKey: .`words`)
+        try box.encode(`wake`, forKey: .`wake`)
+        try box.encode(`awakeUntil`, forKey: .`awakeUntil`)
+        try box.encode(`standIn`, forKey: .`standIn`)
+        try box.encodeIfPresent(`otherAccount`, forKey: .`otherAccount`)
+    }
 }
 
 public struct VoicesStateResultOption0ValueVoicesItem: Codable, Sendable {
@@ -45679,7 +45748,9 @@ public struct VoicesStateResultOption0ValueVoicesItem: Codable, Sendable {
     public var `heldAt`: String?
     public var `canListen`: Bool
     public var `problem`: String?
-    public init(`id`: String, `name`: String, `way`: String, `learner`: String, `provider`: VoicesStateResultOption0ValueVoicesItemProvider, `model`: String, `language`: String, `languageCode`: VoicesStateResultOption0ValueVoicesItemLanguageCode, `learnedAt`: String, `heldAt`: String? = nil, `canListen`: Bool, `problem`: String? = nil) {
+    public var `canCopy`: Bool
+    public var `rented`: VoicesStateResultOption0ValueVoicesItemRented?
+    public init(`id`: String, `name`: String, `way`: String, `learner`: String, `provider`: VoicesStateResultOption0ValueVoicesItemProvider, `model`: String, `language`: String, `languageCode`: VoicesStateResultOption0ValueVoicesItemLanguageCode, `learnedAt`: String, `heldAt`: String? = nil, `canListen`: Bool, `problem`: String? = nil, `canCopy`: Bool, `rented`: VoicesStateResultOption0ValueVoicesItemRented? = nil) {
         self.`id` = `id`
         self.`name` = `name`
         self.`way` = `way`
@@ -45692,8 +45763,10 @@ public struct VoicesStateResultOption0ValueVoicesItem: Codable, Sendable {
         self.`heldAt` = `heldAt`
         self.`canListen` = `canListen`
         self.`problem` = `problem`
+        self.`canCopy` = `canCopy`
+        self.`rented` = `rented`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `name`; case `way`; case `learner`; case `provider`; case `model`; case `language`; case `languageCode`; case `learnedAt`; case `heldAt`; case `canListen`; case `problem` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `name`; case `way`; case `learner`; case `provider`; case `model`; case `language`; case `languageCode`; case `learnedAt`; case `heldAt`; case `canListen`; case `problem`; case `canCopy`; case `rented` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -45708,6 +45781,8 @@ public struct VoicesStateResultOption0ValueVoicesItem: Codable, Sendable {
         self.`heldAt` = try box.decode(String?.self, forKey: .`heldAt`)
         self.`canListen` = try box.decode(Bool.self, forKey: .`canListen`)
         self.`problem` = try box.decode(String?.self, forKey: .`problem`)
+        self.`canCopy` = try box.decode(Bool.self, forKey: .`canCopy`)
+        self.`rented` = try box.decode(VoicesStateResultOption0ValueVoicesItemRented?.self, forKey: .`rented`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -45723,6 +45798,8 @@ public struct VoicesStateResultOption0ValueVoicesItem: Codable, Sendable {
         try box.encode(`heldAt`, forKey: .`heldAt`)
         try box.encode(`canListen`, forKey: .`canListen`)
         try box.encode(`problem`, forKey: .`problem`)
+        try box.encode(`canCopy`, forKey: .`canCopy`)
+        try box.encode(`rented`, forKey: .`rented`)
     }
 }
 
@@ -45730,6 +45807,34 @@ public enum VoicesStateResultOption0ValueRecordingsItemLanguageCode: String, Cod
     case value0 = "cs"
     case value1 = "sk"
     case value2 = "en"
+}
+
+public struct VoicesStateResultOption0ValueRecordingsItemSendsItem: Codable, Sendable {
+    public var `site`: String
+    public var `accountId`: String
+    public var `account`: String
+    public var `at`: String
+    public init(`site`: String, `accountId`: String, `account`: String, `at`: String) {
+        self.`site` = `site`
+        self.`accountId` = `accountId`
+        self.`account` = `account`
+        self.`at` = `at`
+    }
+    private enum CodingKeys: String, CodingKey { case `site`; case `accountId`; case `account`; case `at` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`site` = try box.decode(String.self, forKey: .`site`)
+        self.`accountId` = try box.decode(String.self, forKey: .`accountId`)
+        self.`account` = try box.decode(String.self, forKey: .`account`)
+        self.`at` = try box.decode(String.self, forKey: .`at`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`site`, forKey: .`site`)
+        try box.encode(`accountId`, forKey: .`accountId`)
+        try box.encode(`account`, forKey: .`account`)
+        try box.encode(`at`, forKey: .`at`)
+    }
 }
 
 public struct VoicesStateResultOption0ValueRecordingsItem: Codable, Sendable {
@@ -45742,11 +45847,12 @@ public struct VoicesStateResultOption0ValueRecordingsItem: Codable, Sendable {
     public var `savedAt`: String
     public var `seconds`: Double
     public var `from`: String
-    public var `staysOnThisMac`: Bool
+    public var `fromMeetings`: Bool
+    public var `sends`: [VoicesStateResultOption0ValueRecordingsItemSendsItem]
     public var `text`: String
     public var `path`: String
     public var `voices`: [String]
-    public init(`id`: String, `person`: String, `owner`: Bool, `language`: String, `languageCode`: VoicesStateResultOption0ValueRecordingsItemLanguageCode, `recordedAt`: String, `savedAt`: String, `seconds`: Double, `from`: String, `staysOnThisMac`: Bool, `text`: String, `path`: String, `voices`: [String]) {
+    public init(`id`: String, `person`: String, `owner`: Bool, `language`: String, `languageCode`: VoicesStateResultOption0ValueRecordingsItemLanguageCode, `recordedAt`: String, `savedAt`: String, `seconds`: Double, `from`: String, `fromMeetings`: Bool, `sends`: [VoicesStateResultOption0ValueRecordingsItemSendsItem], `text`: String, `path`: String, `voices`: [String]) {
         self.`id` = `id`
         self.`person` = `person`
         self.`owner` = `owner`
@@ -45756,12 +45862,13 @@ public struct VoicesStateResultOption0ValueRecordingsItem: Codable, Sendable {
         self.`savedAt` = `savedAt`
         self.`seconds` = `seconds`
         self.`from` = `from`
-        self.`staysOnThisMac` = `staysOnThisMac`
+        self.`fromMeetings` = `fromMeetings`
+        self.`sends` = `sends`
         self.`text` = `text`
         self.`path` = `path`
         self.`voices` = `voices`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `person`; case `owner`; case `language`; case `languageCode`; case `recordedAt`; case `savedAt`; case `seconds`; case `from`; case `staysOnThisMac`; case `text`; case `path`; case `voices` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `person`; case `owner`; case `language`; case `languageCode`; case `recordedAt`; case `savedAt`; case `seconds`; case `from`; case `fromMeetings`; case `sends`; case `text`; case `path`; case `voices` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -45773,7 +45880,8 @@ public struct VoicesStateResultOption0ValueRecordingsItem: Codable, Sendable {
         self.`savedAt` = try box.decode(String.self, forKey: .`savedAt`)
         self.`seconds` = try box.decode(Double.self, forKey: .`seconds`)
         self.`from` = try box.decode(String.self, forKey: .`from`)
-        self.`staysOnThisMac` = try box.decode(Bool.self, forKey: .`staysOnThisMac`)
+        self.`fromMeetings` = try box.decode(Bool.self, forKey: .`fromMeetings`)
+        self.`sends` = try box.decode([VoicesStateResultOption0ValueRecordingsItemSendsItem].self, forKey: .`sends`)
         self.`text` = try box.decode(String.self, forKey: .`text`)
         self.`path` = try box.decode(String.self, forKey: .`path`)
         self.`voices` = try box.decode([String].self, forKey: .`voices`)
@@ -45789,10 +45897,63 @@ public struct VoicesStateResultOption0ValueRecordingsItem: Codable, Sendable {
         try box.encode(`savedAt`, forKey: .`savedAt`)
         try box.encode(`seconds`, forKey: .`seconds`)
         try box.encode(`from`, forKey: .`from`)
-        try box.encode(`staysOnThisMac`, forKey: .`staysOnThisMac`)
+        try box.encode(`fromMeetings`, forKey: .`fromMeetings`)
+        try box.encode(`sends`, forKey: .`sends`)
         try box.encode(`text`, forKey: .`text`)
         try box.encode(`path`, forKey: .`path`)
         try box.encode(`voices`, forKey: .`voices`)
+    }
+}
+
+public struct VoicesStateResultOption0ValueVoiceSendsItemSendsItem: Codable, Sendable {
+    public var `site`: String
+    public var `accountId`: String
+    public var `account`: String
+    public var `at`: String
+    public init(`site`: String, `accountId`: String, `account`: String, `at`: String) {
+        self.`site` = `site`
+        self.`accountId` = `accountId`
+        self.`account` = `account`
+        self.`at` = `at`
+    }
+    private enum CodingKeys: String, CodingKey { case `site`; case `accountId`; case `account`; case `at` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`site` = try box.decode(String.self, forKey: .`site`)
+        self.`accountId` = try box.decode(String.self, forKey: .`accountId`)
+        self.`account` = try box.decode(String.self, forKey: .`account`)
+        self.`at` = try box.decode(String.self, forKey: .`at`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`site`, forKey: .`site`)
+        try box.encode(`accountId`, forKey: .`accountId`)
+        try box.encode(`account`, forKey: .`account`)
+        try box.encode(`at`, forKey: .`at`)
+    }
+}
+
+public struct VoicesStateResultOption0ValueVoiceSendsItem: Codable, Sendable {
+    public var `voiceId`: String
+    public var `name`: String
+    public var `sends`: [VoicesStateResultOption0ValueVoiceSendsItemSendsItem]
+    public init(`voiceId`: String, `name`: String, `sends`: [VoicesStateResultOption0ValueVoiceSendsItemSendsItem]) {
+        self.`voiceId` = `voiceId`
+        self.`name` = `name`
+        self.`sends` = `sends`
+    }
+    private enum CodingKeys: String, CodingKey { case `voiceId`; case `name`; case `sends` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`voiceId` = try box.decode(String.self, forKey: .`voiceId`)
+        self.`name` = try box.decode(String.self, forKey: .`name`)
+        self.`sends` = try box.decode([VoicesStateResultOption0ValueVoiceSendsItemSendsItem].self, forKey: .`sends`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`voiceId`, forKey: .`voiceId`)
+        try box.encode(`name`, forKey: .`name`)
+        try box.encode(`sends`, forKey: .`sends`)
     }
 }
 
@@ -45939,6 +46100,26 @@ public struct VoicesStateResultOption0ValueModelsItemHere: Codable, Sendable {
     }
 }
 
+public struct VoicesStateResultOption0ValueModelsItemBuild: Codable, Sendable {
+    public var `command`: String
+    public var `about`: String
+    public init(`command`: String, `about`: String) {
+        self.`command` = `command`
+        self.`about` = `about`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `about` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`about` = try box.decode(String.self, forKey: .`about`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`about`, forKey: .`about`)
+    }
+}
+
 public struct VoicesStateResultOption0ValueModelsItemPartsItemSize: Codable, Sendable {
     public var `bytes`: Double
     public var `size`: String
@@ -46031,8 +46212,9 @@ public struct VoicesStateResultOption0ValueModelsItem: Codable, Sendable {
     public var `folder`: String?
     public var `here`: VoicesStateResultOption0ValueModelsItemHere?
     public var `why`: String?
+    public var `build`: VoicesStateResultOption0ValueModelsItemBuild?
     public var `parts`: [VoicesStateResultOption0ValueModelsItemPartsItem]
-    public init(`id`: String, `title`: String, `maker`: String, `licence`: String, `parameters`: String, `languages`: String, `about`: String, `page`: String, `folder`: String? = nil, `here`: VoicesStateResultOption0ValueModelsItemHere? = nil, `why`: String? = nil, `parts`: [VoicesStateResultOption0ValueModelsItemPartsItem]) {
+    public init(`id`: String, `title`: String, `maker`: String, `licence`: String, `parameters`: String, `languages`: String, `about`: String, `page`: String, `folder`: String? = nil, `here`: VoicesStateResultOption0ValueModelsItemHere? = nil, `why`: String? = nil, `build`: VoicesStateResultOption0ValueModelsItemBuild? = nil, `parts`: [VoicesStateResultOption0ValueModelsItemPartsItem]) {
         self.`id` = `id`
         self.`title` = `title`
         self.`maker` = `maker`
@@ -46044,9 +46226,10 @@ public struct VoicesStateResultOption0ValueModelsItem: Codable, Sendable {
         self.`folder` = `folder`
         self.`here` = `here`
         self.`why` = `why`
+        self.`build` = `build`
         self.`parts` = `parts`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `maker`; case `licence`; case `parameters`; case `languages`; case `about`; case `page`; case `folder`; case `here`; case `why`; case `parts` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `maker`; case `licence`; case `parameters`; case `languages`; case `about`; case `page`; case `folder`; case `here`; case `why`; case `build`; case `parts` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -46060,6 +46243,7 @@ public struct VoicesStateResultOption0ValueModelsItem: Codable, Sendable {
         self.`folder` = try box.decode(String?.self, forKey: .`folder`)
         self.`here` = try box.decode(VoicesStateResultOption0ValueModelsItemHere?.self, forKey: .`here`)
         self.`why` = try box.decode(String?.self, forKey: .`why`)
+        self.`build` = try box.decode(VoicesStateResultOption0ValueModelsItemBuild?.self, forKey: .`build`)
         self.`parts` = try box.decode([VoicesStateResultOption0ValueModelsItemPartsItem].self, forKey: .`parts`)
     }
     public func encode(to encoder: Encoder) throws {
@@ -46075,6 +46259,7 @@ public struct VoicesStateResultOption0ValueModelsItem: Codable, Sendable {
         try box.encode(`folder`, forKey: .`folder`)
         try box.encode(`here`, forKey: .`here`)
         try box.encode(`why`, forKey: .`why`)
+        try box.encode(`build`, forKey: .`build`)
         try box.encode(`parts`, forKey: .`parts`)
     }
 }
@@ -46083,6 +46268,7 @@ public enum VoicesStateResultOption0ValueServicesItemProvider: String, Codable, 
     case value0 = "zonos3"
     case value1 = "elevenlabs"
     case value2 = "zyphra"
+    case value3 = "gpu"
 }
 
 public enum VoicesStateResultOption0ValueServicesItemUnread: Codable, Sendable {
@@ -46273,9 +46459,34 @@ public struct VoicesStateResultOption0ValueLoading: Codable, Sendable {
     }
 }
 
+public struct VoicesStateResultOption0ValueWaking: Codable, Sendable {
+    public var `name`: String
+    public var `words`: String
+    public var `share`: Double?
+    public init(`name`: String, `words`: String, `share`: Double? = nil) {
+        self.`name` = `name`
+        self.`words` = `words`
+        self.`share` = `share`
+    }
+    private enum CodingKeys: String, CodingKey { case `name`; case `words`; case `share` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`name` = try box.decode(String.self, forKey: .`name`)
+        self.`words` = try box.decode(String.self, forKey: .`words`)
+        self.`share` = try box.decode(Double?.self, forKey: .`share`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`name`, forKey: .`name`)
+        try box.encode(`words`, forKey: .`words`)
+        try box.encode(`share`, forKey: .`share`)
+    }
+}
+
 public struct VoicesStateResultOption0Value: Codable, Sendable {
     public var `voices`: [VoicesStateResultOption0ValueVoicesItem]
     public var `recordings`: [VoicesStateResultOption0ValueRecordingsItem]
+    public var `voiceSends`: [VoicesStateResultOption0ValueVoiceSendsItem]
     public var `meetings`: VoicesStateResultOption0ValueMeetings?
     public var `ways`: [VoicesStateResultOption0ValueWaysItem]
     public var `models`: [VoicesStateResultOption0ValueModelsItem]
@@ -46285,9 +46496,11 @@ public struct VoicesStateResultOption0Value: Codable, Sendable {
     public var `speech`: VoicesStateResultOption0ValueSpeech
     public var `learning`: VoicesStateResultOption0ValueLearning?
     public var `loading`: VoicesStateResultOption0ValueLoading?
-    public init(`voices`: [VoicesStateResultOption0ValueVoicesItem], `recordings`: [VoicesStateResultOption0ValueRecordingsItem], `meetings`: VoicesStateResultOption0ValueMeetings? = nil, `ways`: [VoicesStateResultOption0ValueWaysItem], `models`: [VoicesStateResultOption0ValueModelsItem], `services`: [VoicesStateResultOption0ValueServicesItem], `profiles`: [VoicesStateResultOption0ValueProfilesItem], `reading`: [VoicesStateResultOption0ValueReadingItem], `speech`: VoicesStateResultOption0ValueSpeech, `learning`: VoicesStateResultOption0ValueLearning? = nil, `loading`: VoicesStateResultOption0ValueLoading? = nil) {
+    public var `waking`: VoicesStateResultOption0ValueWaking?
+    public init(`voices`: [VoicesStateResultOption0ValueVoicesItem], `recordings`: [VoicesStateResultOption0ValueRecordingsItem], `voiceSends`: [VoicesStateResultOption0ValueVoiceSendsItem], `meetings`: VoicesStateResultOption0ValueMeetings? = nil, `ways`: [VoicesStateResultOption0ValueWaysItem], `models`: [VoicesStateResultOption0ValueModelsItem], `services`: [VoicesStateResultOption0ValueServicesItem], `profiles`: [VoicesStateResultOption0ValueProfilesItem], `reading`: [VoicesStateResultOption0ValueReadingItem], `speech`: VoicesStateResultOption0ValueSpeech, `learning`: VoicesStateResultOption0ValueLearning? = nil, `loading`: VoicesStateResultOption0ValueLoading? = nil, `waking`: VoicesStateResultOption0ValueWaking? = nil) {
         self.`voices` = `voices`
         self.`recordings` = `recordings`
+        self.`voiceSends` = `voiceSends`
         self.`meetings` = `meetings`
         self.`ways` = `ways`
         self.`models` = `models`
@@ -46297,12 +46510,14 @@ public struct VoicesStateResultOption0Value: Codable, Sendable {
         self.`speech` = `speech`
         self.`learning` = `learning`
         self.`loading` = `loading`
+        self.`waking` = `waking`
     }
-    private enum CodingKeys: String, CodingKey { case `voices`; case `recordings`; case `meetings`; case `ways`; case `models`; case `services`; case `profiles`; case `reading`; case `speech`; case `learning`; case `loading` }
+    private enum CodingKeys: String, CodingKey { case `voices`; case `recordings`; case `voiceSends`; case `meetings`; case `ways`; case `models`; case `services`; case `profiles`; case `reading`; case `speech`; case `learning`; case `loading`; case `waking` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`voices` = try box.decode([VoicesStateResultOption0ValueVoicesItem].self, forKey: .`voices`)
         self.`recordings` = try box.decode([VoicesStateResultOption0ValueRecordingsItem].self, forKey: .`recordings`)
+        self.`voiceSends` = try box.decode([VoicesStateResultOption0ValueVoiceSendsItem].self, forKey: .`voiceSends`)
         self.`meetings` = try box.decode(VoicesStateResultOption0ValueMeetings?.self, forKey: .`meetings`)
         self.`ways` = try box.decode([VoicesStateResultOption0ValueWaysItem].self, forKey: .`ways`)
         self.`models` = try box.decode([VoicesStateResultOption0ValueModelsItem].self, forKey: .`models`)
@@ -46312,11 +46527,13 @@ public struct VoicesStateResultOption0Value: Codable, Sendable {
         self.`speech` = try box.decode(VoicesStateResultOption0ValueSpeech.self, forKey: .`speech`)
         self.`learning` = try box.decode(VoicesStateResultOption0ValueLearning?.self, forKey: .`learning`)
         self.`loading` = try box.decode(VoicesStateResultOption0ValueLoading?.self, forKey: .`loading`)
+        self.`waking` = try box.decode(VoicesStateResultOption0ValueWaking?.self, forKey: .`waking`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
         try box.encode(`voices`, forKey: .`voices`)
         try box.encode(`recordings`, forKey: .`recordings`)
+        try box.encode(`voiceSends`, forKey: .`voiceSends`)
         try box.encode(`meetings`, forKey: .`meetings`)
         try box.encode(`ways`, forKey: .`ways`)
         try box.encode(`models`, forKey: .`models`)
@@ -46326,6 +46543,7 @@ public struct VoicesStateResultOption0Value: Codable, Sendable {
         try box.encode(`speech`, forKey: .`speech`)
         try box.encode(`learning`, forKey: .`learning`)
         try box.encode(`loading`, forKey: .`loading`)
+        try box.encode(`waking`, forKey: .`waking`)
     }
 }
 
@@ -48326,6 +48544,1662 @@ public enum VoicesForgetResult: Codable, Sendable {
     }
 }
 
+public enum VoicesSendQuestionsParamsWaysItem: String, Codable, Sendable {
+    case value0 = "fingerprint"
+    case value1 = "codes"
+    case value2 = "elevenlabs"
+    case value3 = "zyphra"
+}
+
+public struct VoicesSendQuestionsParams: Codable, Sendable {
+    public var `recording`: String?
+    public var `from`: String?
+    public var `ways`: [VoicesSendQuestionsParamsWaysItem]?
+    public var `voice`: String?
+    public init(`recording`: String? = nil, `from`: String? = nil, `ways`: [VoicesSendQuestionsParamsWaysItem]? = nil, `voice`: String? = nil) {
+        self.`recording` = `recording`
+        self.`from` = `from`
+        self.`ways` = `ways`
+        self.`voice` = `voice`
+    }
+    private enum CodingKeys: String, CodingKey { case `recording`; case `from`; case `ways`; case `voice` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`recording` = try box.decodeIfPresent(String.self, forKey: .`recording`)
+        self.`from` = try box.decodeIfPresent(String.self, forKey: .`from`)
+        self.`ways` = try box.decodeIfPresent([VoicesSendQuestionsParamsWaysItem].self, forKey: .`ways`)
+        self.`voice` = try box.decodeIfPresent(String.self, forKey: .`voice`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`recording`, forKey: .`recording`)
+        try box.encodeIfPresent(`from`, forKey: .`from`)
+        try box.encodeIfPresent(`ways`, forKey: .`ways`)
+        try box.encodeIfPresent(`voice`, forKey: .`voice`)
+    }
+}
+
+public enum VoicesSendQuestionsResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public enum VoicesSendQuestionsResultOption0ValueQuestionsItemSubject: String, Codable, Sendable {
+    case value0 = "recording"
+    case value1 = "voice"
+}
+
+public struct VoicesSendQuestionsResultOption0ValueQuestionsItem: Codable, Sendable {
+    public var `subject`: VoicesSendQuestionsResultOption0ValueQuestionsItemSubject
+    public var `id`: String
+    public var `site`: String
+    public var `accountId`: String
+    public var `title`: String
+    public var `text`: String
+    public var `confirm`: String
+    public var `decline`: String
+    public init(`subject`: VoicesSendQuestionsResultOption0ValueQuestionsItemSubject, `id`: String, `site`: String, `accountId`: String, `title`: String, `text`: String, `confirm`: String, `decline`: String) {
+        self.`subject` = `subject`
+        self.`id` = `id`
+        self.`site` = `site`
+        self.`accountId` = `accountId`
+        self.`title` = `title`
+        self.`text` = `text`
+        self.`confirm` = `confirm`
+        self.`decline` = `decline`
+    }
+    private enum CodingKeys: String, CodingKey { case `subject`; case `id`; case `site`; case `accountId`; case `title`; case `text`; case `confirm`; case `decline` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`subject` = try box.decode(VoicesSendQuestionsResultOption0ValueQuestionsItemSubject.self, forKey: .`subject`)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+        self.`site` = try box.decode(String.self, forKey: .`site`)
+        self.`accountId` = try box.decode(String.self, forKey: .`accountId`)
+        self.`title` = try box.decode(String.self, forKey: .`title`)
+        self.`text` = try box.decode(String.self, forKey: .`text`)
+        self.`confirm` = try box.decode(String.self, forKey: .`confirm`)
+        self.`decline` = try box.decode(String.self, forKey: .`decline`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`subject`, forKey: .`subject`)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`site`, forKey: .`site`)
+        try box.encode(`accountId`, forKey: .`accountId`)
+        try box.encode(`title`, forKey: .`title`)
+        try box.encode(`text`, forKey: .`text`)
+        try box.encode(`confirm`, forKey: .`confirm`)
+        try box.encode(`decline`, forKey: .`decline`)
+    }
+}
+
+public struct VoicesSendQuestionsResultOption0Value: Codable, Sendable {
+    public var `questions`: [VoicesSendQuestionsResultOption0ValueQuestionsItem]
+    public init(`questions`: [VoicesSendQuestionsResultOption0ValueQuestionsItem]) {
+        self.`questions` = `questions`
+    }
+    private enum CodingKeys: String, CodingKey { case `questions` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`questions` = try box.decode([VoicesSendQuestionsResultOption0ValueQuestionsItem].self, forKey: .`questions`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`questions`, forKey: .`questions`)
+    }
+}
+
+public struct VoicesSendQuestionsResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct VoicesSendQuestionsResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: VoicesSendQuestionsResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: VoicesSendQuestionsResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(VoicesSendQuestionsResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct VoicesSendQuestionsResultOption0: Codable, Sendable {
+    public var `status`: VoicesSendQuestionsResultOption0Status
+    public var `via`: String
+    public var `value`: VoicesSendQuestionsResultOption0Value
+    public var `skipped`: [VoicesSendQuestionsResultOption0SkippedItem]
+    public init(`status`: VoicesSendQuestionsResultOption0Status, `via`: String, `value`: VoicesSendQuestionsResultOption0Value, `skipped`: [VoicesSendQuestionsResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(VoicesSendQuestionsResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(VoicesSendQuestionsResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([VoicesSendQuestionsResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum VoicesSendQuestionsResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct VoicesSendQuestionsResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct VoicesSendQuestionsResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: VoicesSendQuestionsResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: VoicesSendQuestionsResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(VoicesSendQuestionsResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct VoicesSendQuestionsResultOption1: Codable, Sendable {
+    public var `status`: VoicesSendQuestionsResultOption1Status
+    public var `skipped`: [VoicesSendQuestionsResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: VoicesSendQuestionsResultOption1Status, `skipped`: [VoicesSendQuestionsResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(VoicesSendQuestionsResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([VoicesSendQuestionsResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum VoicesSendQuestionsResult: Codable, Sendable {
+    case option0(VoicesSendQuestionsResultOption0)
+    case option1(VoicesSendQuestionsResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? VoicesSendQuestionsResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? VoicesSendQuestionsResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No VoicesSendQuestionsResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public enum VoicesAllowSendParamsSubject: String, Codable, Sendable {
+    case value0 = "recording"
+    case value1 = "voice"
+}
+
+public struct VoicesAllowSendParams: Codable, Sendable {
+    public var `subject`: VoicesAllowSendParamsSubject
+    public var `id`: String
+    public var `site`: String
+    public var `accountId`: String
+    public init(`subject`: VoicesAllowSendParamsSubject, `id`: String, `site`: String, `accountId`: String) {
+        self.`subject` = `subject`
+        self.`id` = `id`
+        self.`site` = `site`
+        self.`accountId` = `accountId`
+    }
+    private enum CodingKeys: String, CodingKey { case `subject`; case `id`; case `site`; case `accountId` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`subject` = try box.decode(VoicesAllowSendParamsSubject.self, forKey: .`subject`)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+        self.`site` = try box.decode(String.self, forKey: .`site`)
+        self.`accountId` = try box.decode(String.self, forKey: .`accountId`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`subject`, forKey: .`subject`)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`site`, forKey: .`site`)
+        try box.encode(`accountId`, forKey: .`accountId`)
+    }
+}
+
+public enum VoicesAllowSendResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public struct VoicesAllowSendResultOption0Value: Codable, Sendable {
+    public var `ok`: Bool
+    public init(`ok`: Bool) {
+        self.`ok` = `ok`
+    }
+    private enum CodingKeys: String, CodingKey { case `ok` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`ok`, forKey: .`ok`)
+    }
+}
+
+public struct VoicesAllowSendResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct VoicesAllowSendResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: VoicesAllowSendResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: VoicesAllowSendResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(VoicesAllowSendResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct VoicesAllowSendResultOption0: Codable, Sendable {
+    public var `status`: VoicesAllowSendResultOption0Status
+    public var `via`: String
+    public var `value`: VoicesAllowSendResultOption0Value
+    public var `skipped`: [VoicesAllowSendResultOption0SkippedItem]
+    public init(`status`: VoicesAllowSendResultOption0Status, `via`: String, `value`: VoicesAllowSendResultOption0Value, `skipped`: [VoicesAllowSendResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(VoicesAllowSendResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(VoicesAllowSendResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([VoicesAllowSendResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum VoicesAllowSendResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct VoicesAllowSendResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct VoicesAllowSendResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: VoicesAllowSendResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: VoicesAllowSendResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(VoicesAllowSendResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct VoicesAllowSendResultOption1: Codable, Sendable {
+    public var `status`: VoicesAllowSendResultOption1Status
+    public var `skipped`: [VoicesAllowSendResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: VoicesAllowSendResultOption1Status, `skipped`: [VoicesAllowSendResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(VoicesAllowSendResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([VoicesAllowSendResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum VoicesAllowSendResult: Codable, Sendable {
+    case option0(VoicesAllowSendResultOption0)
+    case option1(VoicesAllowSendResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? VoicesAllowSendResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? VoicesAllowSendResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No VoicesAllowSendResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public enum VoicesTakeBackSendParamsSubject: String, Codable, Sendable {
+    case value0 = "recording"
+    case value1 = "voice"
+}
+
+public struct VoicesTakeBackSendParams: Codable, Sendable {
+    public var `subject`: VoicesTakeBackSendParamsSubject
+    public var `id`: String
+    public var `site`: String
+    public var `accountId`: String
+    public init(`subject`: VoicesTakeBackSendParamsSubject, `id`: String, `site`: String, `accountId`: String) {
+        self.`subject` = `subject`
+        self.`id` = `id`
+        self.`site` = `site`
+        self.`accountId` = `accountId`
+    }
+    private enum CodingKeys: String, CodingKey { case `subject`; case `id`; case `site`; case `accountId` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`subject` = try box.decode(VoicesTakeBackSendParamsSubject.self, forKey: .`subject`)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+        self.`site` = try box.decode(String.self, forKey: .`site`)
+        self.`accountId` = try box.decode(String.self, forKey: .`accountId`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`subject`, forKey: .`subject`)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`site`, forKey: .`site`)
+        try box.encode(`accountId`, forKey: .`accountId`)
+    }
+}
+
+public enum VoicesTakeBackSendResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public struct VoicesTakeBackSendResultOption0Value: Codable, Sendable {
+    public var `ok`: Bool
+    public init(`ok`: Bool) {
+        self.`ok` = `ok`
+    }
+    private enum CodingKeys: String, CodingKey { case `ok` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`ok`, forKey: .`ok`)
+    }
+}
+
+public struct VoicesTakeBackSendResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct VoicesTakeBackSendResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: VoicesTakeBackSendResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: VoicesTakeBackSendResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(VoicesTakeBackSendResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct VoicesTakeBackSendResultOption0: Codable, Sendable {
+    public var `status`: VoicesTakeBackSendResultOption0Status
+    public var `via`: String
+    public var `value`: VoicesTakeBackSendResultOption0Value
+    public var `skipped`: [VoicesTakeBackSendResultOption0SkippedItem]
+    public init(`status`: VoicesTakeBackSendResultOption0Status, `via`: String, `value`: VoicesTakeBackSendResultOption0Value, `skipped`: [VoicesTakeBackSendResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(VoicesTakeBackSendResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(VoicesTakeBackSendResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([VoicesTakeBackSendResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum VoicesTakeBackSendResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct VoicesTakeBackSendResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct VoicesTakeBackSendResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: VoicesTakeBackSendResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: VoicesTakeBackSendResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(VoicesTakeBackSendResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct VoicesTakeBackSendResultOption1: Codable, Sendable {
+    public var `status`: VoicesTakeBackSendResultOption1Status
+    public var `skipped`: [VoicesTakeBackSendResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: VoicesTakeBackSendResultOption1Status, `skipped`: [VoicesTakeBackSendResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(VoicesTakeBackSendResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([VoicesTakeBackSendResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum VoicesTakeBackSendResult: Codable, Sendable {
+    case option0(VoicesTakeBackSendResultOption0)
+    case option1(VoicesTakeBackSendResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? VoicesTakeBackSendResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? VoicesTakeBackSendResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No VoicesTakeBackSendResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct VoicesGpuCopyPlanParams: Codable, Sendable {
+    public var `id`: String
+    public init(`id`: String) {
+        self.`id` = `id`
+    }
+    private enum CodingKeys: String, CodingKey { case `id` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`id`, forKey: .`id`)
+    }
+}
+
+public enum VoicesGpuCopyPlanResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public enum VoicesGpuCopyPlanResultOption0ValueSendSubject: String, Codable, Sendable {
+    case value0 = "recording"
+    case value1 = "voice"
+}
+
+public struct VoicesGpuCopyPlanResultOption0ValueSend: Codable, Sendable {
+    public var `subject`: VoicesGpuCopyPlanResultOption0ValueSendSubject
+    public var `id`: String
+    public var `site`: String
+    public var `accountId`: String
+    public var `title`: String
+    public var `text`: String
+    public var `confirm`: String
+    public var `decline`: String
+    public init(`subject`: VoicesGpuCopyPlanResultOption0ValueSendSubject, `id`: String, `site`: String, `accountId`: String, `title`: String, `text`: String, `confirm`: String, `decline`: String) {
+        self.`subject` = `subject`
+        self.`id` = `id`
+        self.`site` = `site`
+        self.`accountId` = `accountId`
+        self.`title` = `title`
+        self.`text` = `text`
+        self.`confirm` = `confirm`
+        self.`decline` = `decline`
+    }
+    private enum CodingKeys: String, CodingKey { case `subject`; case `id`; case `site`; case `accountId`; case `title`; case `text`; case `confirm`; case `decline` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`subject` = try box.decode(VoicesGpuCopyPlanResultOption0ValueSendSubject.self, forKey: .`subject`)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+        self.`site` = try box.decode(String.self, forKey: .`site`)
+        self.`accountId` = try box.decode(String.self, forKey: .`accountId`)
+        self.`title` = try box.decode(String.self, forKey: .`title`)
+        self.`text` = try box.decode(String.self, forKey: .`text`)
+        self.`confirm` = try box.decode(String.self, forKey: .`confirm`)
+        self.`decline` = try box.decode(String.self, forKey: .`decline`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`subject`, forKey: .`subject`)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`site`, forKey: .`site`)
+        try box.encode(`accountId`, forKey: .`accountId`)
+        try box.encode(`title`, forKey: .`title`)
+        try box.encode(`text`, forKey: .`text`)
+        try box.encode(`confirm`, forKey: .`confirm`)
+        try box.encode(`decline`, forKey: .`decline`)
+    }
+}
+
+public struct VoicesGpuCopyPlanResultOption0ValueWake: Codable, Sendable {
+    public var `sec`: Double
+    public var `usd`: Double
+    public init(`sec`: Double, `usd`: Double) {
+        self.`sec` = `sec`
+        self.`usd` = `usd`
+    }
+    private enum CodingKeys: String, CodingKey { case `sec`; case `usd` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`sec` = try box.decode(Double.self, forKey: .`sec`)
+        self.`usd` = try box.decode(Double.self, forKey: .`usd`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`sec`, forKey: .`sec`)
+        try box.encode(`usd`, forKey: .`usd`)
+    }
+}
+
+public struct VoicesGpuCopyPlanResultOption0Value: Codable, Sendable {
+    public var `question`: String
+    public var `site`: String
+    public var `company`: String
+    public var `name`: String
+    public var `send`: VoicesGpuCopyPlanResultOption0ValueSend?
+    public var `wake`: VoicesGpuCopyPlanResultOption0ValueWake?
+    public var `usedUsd`: Double?
+    public var `limitUsd`: Double?
+    public init(`question`: String, `site`: String, `company`: String, `name`: String, `send`: VoicesGpuCopyPlanResultOption0ValueSend? = nil, `wake`: VoicesGpuCopyPlanResultOption0ValueWake? = nil, `usedUsd`: Double? = nil, `limitUsd`: Double? = nil) {
+        self.`question` = `question`
+        self.`site` = `site`
+        self.`company` = `company`
+        self.`name` = `name`
+        self.`send` = `send`
+        self.`wake` = `wake`
+        self.`usedUsd` = `usedUsd`
+        self.`limitUsd` = `limitUsd`
+    }
+    private enum CodingKeys: String, CodingKey { case `question`; case `site`; case `company`; case `name`; case `send`; case `wake`; case `usedUsd`; case `limitUsd` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`question` = try box.decode(String.self, forKey: .`question`)
+        self.`site` = try box.decode(String.self, forKey: .`site`)
+        self.`company` = try box.decode(String.self, forKey: .`company`)
+        self.`name` = try box.decode(String.self, forKey: .`name`)
+        self.`send` = try box.decode(VoicesGpuCopyPlanResultOption0ValueSend?.self, forKey: .`send`)
+        self.`wake` = try box.decode(VoicesGpuCopyPlanResultOption0ValueWake?.self, forKey: .`wake`)
+        self.`usedUsd` = try box.decode(Double?.self, forKey: .`usedUsd`)
+        self.`limitUsd` = try box.decode(Double?.self, forKey: .`limitUsd`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`question`, forKey: .`question`)
+        try box.encode(`site`, forKey: .`site`)
+        try box.encode(`company`, forKey: .`company`)
+        try box.encode(`name`, forKey: .`name`)
+        try box.encode(`send`, forKey: .`send`)
+        try box.encode(`wake`, forKey: .`wake`)
+        try box.encode(`usedUsd`, forKey: .`usedUsd`)
+        try box.encode(`limitUsd`, forKey: .`limitUsd`)
+    }
+}
+
+public struct VoicesGpuCopyPlanResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct VoicesGpuCopyPlanResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: VoicesGpuCopyPlanResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: VoicesGpuCopyPlanResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(VoicesGpuCopyPlanResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct VoicesGpuCopyPlanResultOption0: Codable, Sendable {
+    public var `status`: VoicesGpuCopyPlanResultOption0Status
+    public var `via`: String
+    public var `value`: VoicesGpuCopyPlanResultOption0Value
+    public var `skipped`: [VoicesGpuCopyPlanResultOption0SkippedItem]
+    public init(`status`: VoicesGpuCopyPlanResultOption0Status, `via`: String, `value`: VoicesGpuCopyPlanResultOption0Value, `skipped`: [VoicesGpuCopyPlanResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(VoicesGpuCopyPlanResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(VoicesGpuCopyPlanResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([VoicesGpuCopyPlanResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum VoicesGpuCopyPlanResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct VoicesGpuCopyPlanResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct VoicesGpuCopyPlanResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: VoicesGpuCopyPlanResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: VoicesGpuCopyPlanResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(VoicesGpuCopyPlanResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct VoicesGpuCopyPlanResultOption1: Codable, Sendable {
+    public var `status`: VoicesGpuCopyPlanResultOption1Status
+    public var `skipped`: [VoicesGpuCopyPlanResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: VoicesGpuCopyPlanResultOption1Status, `skipped`: [VoicesGpuCopyPlanResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(VoicesGpuCopyPlanResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([VoicesGpuCopyPlanResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum VoicesGpuCopyPlanResult: Codable, Sendable {
+    case option0(VoicesGpuCopyPlanResultOption0)
+    case option1(VoicesGpuCopyPlanResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? VoicesGpuCopyPlanResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? VoicesGpuCopyPlanResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No VoicesGpuCopyPlanResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct VoicesCopyToGpuParams: Codable, Sendable {
+    public var `id`: String
+    public var `name`: String
+    public var `sendsTo`: String
+    public init(`id`: String, `name`: String, `sendsTo`: String) {
+        self.`id` = `id`
+        self.`name` = `name`
+        self.`sendsTo` = `sendsTo`
+    }
+    private enum CodingKeys: String, CodingKey { case `id`; case `name`; case `sendsTo` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+        self.`name` = try box.decode(String.self, forKey: .`name`)
+        self.`sendsTo` = try box.decode(String.self, forKey: .`sendsTo`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`name`, forKey: .`name`)
+        try box.encode(`sendsTo`, forKey: .`sendsTo`)
+    }
+}
+
+public enum VoicesCopyToGpuResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public struct VoicesCopyToGpuResultOption0Value: Codable, Sendable {
+    public var `id`: String
+    public var `name`: String
+    public init(`id`: String, `name`: String) {
+        self.`id` = `id`
+        self.`name` = `name`
+    }
+    private enum CodingKeys: String, CodingKey { case `id`; case `name` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+        self.`name` = try box.decode(String.self, forKey: .`name`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`name`, forKey: .`name`)
+    }
+}
+
+public struct VoicesCopyToGpuResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct VoicesCopyToGpuResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: VoicesCopyToGpuResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: VoicesCopyToGpuResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(VoicesCopyToGpuResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct VoicesCopyToGpuResultOption0: Codable, Sendable {
+    public var `status`: VoicesCopyToGpuResultOption0Status
+    public var `via`: String
+    public var `value`: VoicesCopyToGpuResultOption0Value
+    public var `skipped`: [VoicesCopyToGpuResultOption0SkippedItem]
+    public init(`status`: VoicesCopyToGpuResultOption0Status, `via`: String, `value`: VoicesCopyToGpuResultOption0Value, `skipped`: [VoicesCopyToGpuResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(VoicesCopyToGpuResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(VoicesCopyToGpuResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([VoicesCopyToGpuResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum VoicesCopyToGpuResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct VoicesCopyToGpuResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct VoicesCopyToGpuResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: VoicesCopyToGpuResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: VoicesCopyToGpuResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(VoicesCopyToGpuResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct VoicesCopyToGpuResultOption1: Codable, Sendable {
+    public var `status`: VoicesCopyToGpuResultOption1Status
+    public var `skipped`: [VoicesCopyToGpuResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: VoicesCopyToGpuResultOption1Status, `skipped`: [VoicesCopyToGpuResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(VoicesCopyToGpuResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([VoicesCopyToGpuResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum VoicesCopyToGpuResult: Codable, Sendable {
+    case option0(VoicesCopyToGpuResultOption0)
+    case option1(VoicesCopyToGpuResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? VoicesCopyToGpuResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? VoicesCopyToGpuResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No VoicesCopyToGpuResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public enum VoicesPlayRentedParamsLanguage: String, Codable, Sendable {
+    case value0 = "cs"
+    case value1 = "sk"
+    case value2 = "en"
+}
+
+public struct VoicesPlayRentedParams: Codable, Sendable {
+    public var `id`: String
+    public var `wake`: Bool
+    public var `text`: String?
+    public var `language`: VoicesPlayRentedParamsLanguage?
+    public init(`id`: String, `wake`: Bool, `text`: String? = nil, `language`: VoicesPlayRentedParamsLanguage? = nil) {
+        self.`id` = `id`
+        self.`wake` = `wake`
+        self.`text` = `text`
+        self.`language` = `language`
+    }
+    private enum CodingKeys: String, CodingKey { case `id`; case `wake`; case `text`; case `language` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try box.decode(String.self, forKey: .`id`)
+        self.`wake` = try box.decode(Bool.self, forKey: .`wake`)
+        self.`text` = try box.decodeIfPresent(String.self, forKey: .`text`)
+        self.`language` = try box.decodeIfPresent(VoicesPlayRentedParamsLanguage.self, forKey: .`language`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`wake`, forKey: .`wake`)
+        try box.encodeIfPresent(`text`, forKey: .`text`)
+        try box.encodeIfPresent(`language`, forKey: .`language`)
+    }
+}
+
+public enum VoicesPlayRentedResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public struct VoicesPlayRentedResultOption0Value: Codable, Sendable {
+    public var `path`: String
+    public var `note`: String?
+    public var `line`: String?
+    public init(`path`: String, `note`: String? = nil, `line`: String? = nil) {
+        self.`path` = `path`
+        self.`note` = `note`
+        self.`line` = `line`
+    }
+    private enum CodingKeys: String, CodingKey { case `path`; case `note`; case `line` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`path` = try box.decode(String.self, forKey: .`path`)
+        self.`note` = try box.decode(String?.self, forKey: .`note`)
+        self.`line` = try box.decode(String?.self, forKey: .`line`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`path`, forKey: .`path`)
+        try box.encode(`note`, forKey: .`note`)
+        try box.encode(`line`, forKey: .`line`)
+    }
+}
+
+public struct VoicesPlayRentedResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct VoicesPlayRentedResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: VoicesPlayRentedResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: VoicesPlayRentedResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(VoicesPlayRentedResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct VoicesPlayRentedResultOption0: Codable, Sendable {
+    public var `status`: VoicesPlayRentedResultOption0Status
+    public var `via`: String
+    public var `value`: VoicesPlayRentedResultOption0Value
+    public var `skipped`: [VoicesPlayRentedResultOption0SkippedItem]
+    public init(`status`: VoicesPlayRentedResultOption0Status, `via`: String, `value`: VoicesPlayRentedResultOption0Value, `skipped`: [VoicesPlayRentedResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(VoicesPlayRentedResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(VoicesPlayRentedResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([VoicesPlayRentedResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum VoicesPlayRentedResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct VoicesPlayRentedResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct VoicesPlayRentedResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: VoicesPlayRentedResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: VoicesPlayRentedResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(VoicesPlayRentedResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct VoicesPlayRentedResultOption1: Codable, Sendable {
+    public var `status`: VoicesPlayRentedResultOption1Status
+    public var `skipped`: [VoicesPlayRentedResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: VoicesPlayRentedResultOption1Status, `skipped`: [VoicesPlayRentedResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(VoicesPlayRentedResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([VoicesPlayRentedResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum VoicesPlayRentedResult: Codable, Sendable {
+    case option0(VoicesPlayRentedResultOption0)
+    case option1(VoicesPlayRentedResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? VoicesPlayRentedResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? VoicesPlayRentedResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No VoicesPlayRentedResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct VoicesStopRentedParams: Codable, Sendable {
+
+    public init() {
+
+    }
+}
+
+public enum VoicesStopRentedResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public struct VoicesStopRentedResultOption0Value: Codable, Sendable {
+    public var `ok`: Bool
+    public init(`ok`: Bool) {
+        self.`ok` = `ok`
+    }
+    private enum CodingKeys: String, CodingKey { case `ok` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`ok`, forKey: .`ok`)
+    }
+}
+
+public struct VoicesStopRentedResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct VoicesStopRentedResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: VoicesStopRentedResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: VoicesStopRentedResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(VoicesStopRentedResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct VoicesStopRentedResultOption0: Codable, Sendable {
+    public var `status`: VoicesStopRentedResultOption0Status
+    public var `via`: String
+    public var `value`: VoicesStopRentedResultOption0Value
+    public var `skipped`: [VoicesStopRentedResultOption0SkippedItem]
+    public init(`status`: VoicesStopRentedResultOption0Status, `via`: String, `value`: VoicesStopRentedResultOption0Value, `skipped`: [VoicesStopRentedResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(VoicesStopRentedResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(VoicesStopRentedResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([VoicesStopRentedResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum VoicesStopRentedResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct VoicesStopRentedResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct VoicesStopRentedResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: VoicesStopRentedResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: VoicesStopRentedResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(VoicesStopRentedResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct VoicesStopRentedResultOption1: Codable, Sendable {
+    public var `status`: VoicesStopRentedResultOption1Status
+    public var `skipped`: [VoicesStopRentedResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: VoicesStopRentedResultOption1Status, `skipped`: [VoicesStopRentedResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(VoicesStopRentedResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([VoicesStopRentedResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum VoicesStopRentedResult: Codable, Sendable {
+    case option0(VoicesStopRentedResultOption0)
+    case option1(VoicesStopRentedResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? VoicesStopRentedResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? VoicesStopRentedResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No VoicesStopRentedResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
 public struct VoicesLoadPartParams: Codable, Sendable {
     public var `model`: String
     public var `part`: String
@@ -48962,6 +50836,7 @@ public enum VoicesSetServiceParamsProvider: String, Codable, Sendable {
     case value0 = "zonos3"
     case value1 = "elevenlabs"
     case value2 = "zyphra"
+    case value3 = "gpu"
 }
 
 public struct VoicesSetServiceParams: Codable, Sendable {
@@ -49163,6 +51038,1290 @@ public enum VoicesSetServiceResult: Codable, Sendable {
         if let value = try? VoicesSetServiceResultOption0(from: decoder) { self = .option0(value); return }
         if let value = try? VoicesSetServiceResultOption1(from: decoder) { self = .option1(value); return }
         throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No VoicesSetServiceResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct GpuCardParams: Codable, Sendable {
+
+    public init() {
+
+    }
+}
+
+public enum GpuCardResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public struct GpuCardResultOption0ValueMissing: Codable, Sendable {
+    public var `name`: String
+    public var `install`: String
+    public init(`name`: String, `install`: String) {
+        self.`name` = `name`
+        self.`install` = `install`
+    }
+    private enum CodingKeys: String, CodingKey { case `name`; case `install` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`name` = try box.decode(String.self, forKey: .`name`)
+        self.`install` = try box.decode(String.self, forKey: .`install`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`name`, forKey: .`name`)
+        try box.encode(`install`, forKey: .`install`)
+    }
+}
+
+public struct GpuCardResultOption0ValueBusy: Codable, Sendable {
+    public var `words`: String
+    public var `share`: Double?
+    public init(`words`: String, `share`: Double? = nil) {
+        self.`words` = `words`
+        self.`share` = `share`
+    }
+    private enum CodingKeys: String, CodingKey { case `words`; case `share` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`words` = try box.decode(String.self, forKey: .`words`)
+        self.`share` = try box.decode(Double?.self, forKey: .`share`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`words`, forKey: .`words`)
+        try box.encode(`share`, forKey: .`share`)
+    }
+}
+
+public struct GpuCardResultOption0Value: Codable, Sendable {
+    public var `model`: String
+    public var `title`: String
+    public var `company`: String
+    public var `site`: String
+    public var `budget`: String
+    public var `state`: String
+    public var `words`: String
+    public var `usedUsd`: Double?
+    public var `limitUsd`: Double?
+    public var `accounts`: [String]
+    public var `missing`: GpuCardResultOption0ValueMissing?
+    public var `help`: String?
+    public var `outdated`: String?
+    public var `busy`: GpuCardResultOption0ValueBusy?
+    public init(`model`: String, `title`: String, `company`: String, `site`: String, `budget`: String, `state`: String, `words`: String, `usedUsd`: Double? = nil, `limitUsd`: Double? = nil, `accounts`: [String], `missing`: GpuCardResultOption0ValueMissing? = nil, `help`: String? = nil, `outdated`: String? = nil, `busy`: GpuCardResultOption0ValueBusy? = nil) {
+        self.`model` = `model`
+        self.`title` = `title`
+        self.`company` = `company`
+        self.`site` = `site`
+        self.`budget` = `budget`
+        self.`state` = `state`
+        self.`words` = `words`
+        self.`usedUsd` = `usedUsd`
+        self.`limitUsd` = `limitUsd`
+        self.`accounts` = `accounts`
+        self.`missing` = `missing`
+        self.`help` = `help`
+        self.`outdated` = `outdated`
+        self.`busy` = `busy`
+    }
+    private enum CodingKeys: String, CodingKey { case `model`; case `title`; case `company`; case `site`; case `budget`; case `state`; case `words`; case `usedUsd`; case `limitUsd`; case `accounts`; case `missing`; case `help`; case `outdated`; case `busy` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`model` = try box.decode(String.self, forKey: .`model`)
+        self.`title` = try box.decode(String.self, forKey: .`title`)
+        self.`company` = try box.decode(String.self, forKey: .`company`)
+        self.`site` = try box.decode(String.self, forKey: .`site`)
+        self.`budget` = try box.decode(String.self, forKey: .`budget`)
+        self.`state` = try box.decode(String.self, forKey: .`state`)
+        self.`words` = try box.decode(String.self, forKey: .`words`)
+        self.`usedUsd` = try box.decode(Double?.self, forKey: .`usedUsd`)
+        self.`limitUsd` = try box.decode(Double?.self, forKey: .`limitUsd`)
+        self.`accounts` = try box.decode([String].self, forKey: .`accounts`)
+        self.`missing` = try box.decode(GpuCardResultOption0ValueMissing?.self, forKey: .`missing`)
+        self.`help` = try box.decode(String?.self, forKey: .`help`)
+        self.`outdated` = try box.decodeIfPresent(String.self, forKey: .`outdated`)
+        self.`busy` = try box.decode(GpuCardResultOption0ValueBusy?.self, forKey: .`busy`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`model`, forKey: .`model`)
+        try box.encode(`title`, forKey: .`title`)
+        try box.encode(`company`, forKey: .`company`)
+        try box.encode(`site`, forKey: .`site`)
+        try box.encode(`budget`, forKey: .`budget`)
+        try box.encode(`state`, forKey: .`state`)
+        try box.encode(`words`, forKey: .`words`)
+        try box.encode(`usedUsd`, forKey: .`usedUsd`)
+        try box.encode(`limitUsd`, forKey: .`limitUsd`)
+        try box.encode(`accounts`, forKey: .`accounts`)
+        try box.encode(`missing`, forKey: .`missing`)
+        try box.encode(`help`, forKey: .`help`)
+        try box.encodeIfPresent(`outdated`, forKey: .`outdated`)
+        try box.encode(`busy`, forKey: .`busy`)
+    }
+}
+
+public struct GpuCardResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct GpuCardResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: GpuCardResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: GpuCardResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(GpuCardResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct GpuCardResultOption0: Codable, Sendable {
+    public var `status`: GpuCardResultOption0Status
+    public var `via`: String
+    public var `value`: GpuCardResultOption0Value
+    public var `skipped`: [GpuCardResultOption0SkippedItem]
+    public init(`status`: GpuCardResultOption0Status, `via`: String, `value`: GpuCardResultOption0Value, `skipped`: [GpuCardResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(GpuCardResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(GpuCardResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([GpuCardResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum GpuCardResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct GpuCardResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct GpuCardResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: GpuCardResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: GpuCardResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(GpuCardResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct GpuCardResultOption1: Codable, Sendable {
+    public var `status`: GpuCardResultOption1Status
+    public var `skipped`: [GpuCardResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: GpuCardResultOption1Status, `skipped`: [GpuCardResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(GpuCardResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([GpuCardResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum GpuCardResult: Codable, Sendable {
+    case option0(GpuCardResultOption0)
+    case option1(GpuCardResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? GpuCardResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? GpuCardResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No GpuCardResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct GpuSetUpParams: Codable, Sendable {
+    public var `account`: String
+    public var `monthLimitUsd`: Double
+    public init(`account`: String, `monthLimitUsd`: Double) {
+        self.`account` = `account`
+        self.`monthLimitUsd` = `monthLimitUsd`
+    }
+    private enum CodingKeys: String, CodingKey { case `account`; case `monthLimitUsd` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`account` = try box.decode(String.self, forKey: .`account`)
+        self.`monthLimitUsd` = try box.decode(Double.self, forKey: .`monthLimitUsd`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`account`, forKey: .`account`)
+        try box.encode(`monthLimitUsd`, forKey: .`monthLimitUsd`)
+    }
+}
+
+public enum GpuSetUpResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public struct GpuSetUpResultOption0Value: Codable, Sendable {
+    public var `ok`: Bool
+    public init(`ok`: Bool) {
+        self.`ok` = `ok`
+    }
+    private enum CodingKeys: String, CodingKey { case `ok` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`ok`, forKey: .`ok`)
+    }
+}
+
+public struct GpuSetUpResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct GpuSetUpResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: GpuSetUpResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: GpuSetUpResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(GpuSetUpResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct GpuSetUpResultOption0: Codable, Sendable {
+    public var `status`: GpuSetUpResultOption0Status
+    public var `via`: String
+    public var `value`: GpuSetUpResultOption0Value
+    public var `skipped`: [GpuSetUpResultOption0SkippedItem]
+    public init(`status`: GpuSetUpResultOption0Status, `via`: String, `value`: GpuSetUpResultOption0Value, `skipped`: [GpuSetUpResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(GpuSetUpResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(GpuSetUpResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([GpuSetUpResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum GpuSetUpResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct GpuSetUpResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct GpuSetUpResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: GpuSetUpResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: GpuSetUpResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(GpuSetUpResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct GpuSetUpResultOption1: Codable, Sendable {
+    public var `status`: GpuSetUpResultOption1Status
+    public var `skipped`: [GpuSetUpResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: GpuSetUpResultOption1Status, `skipped`: [GpuSetUpResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(GpuSetUpResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([GpuSetUpResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum GpuSetUpResult: Codable, Sendable {
+    case option0(GpuSetUpResultOption0)
+    case option1(GpuSetUpResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? GpuSetUpResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? GpuSetUpResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No GpuSetUpResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct GpuSetUpAgainParams: Codable, Sendable {
+
+    public init() {
+
+    }
+}
+
+public enum GpuSetUpAgainResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public struct GpuSetUpAgainResultOption0Value: Codable, Sendable {
+    public var `ok`: Bool
+    public init(`ok`: Bool) {
+        self.`ok` = `ok`
+    }
+    private enum CodingKeys: String, CodingKey { case `ok` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`ok`, forKey: .`ok`)
+    }
+}
+
+public struct GpuSetUpAgainResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct GpuSetUpAgainResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: GpuSetUpAgainResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: GpuSetUpAgainResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(GpuSetUpAgainResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct GpuSetUpAgainResultOption0: Codable, Sendable {
+    public var `status`: GpuSetUpAgainResultOption0Status
+    public var `via`: String
+    public var `value`: GpuSetUpAgainResultOption0Value
+    public var `skipped`: [GpuSetUpAgainResultOption0SkippedItem]
+    public init(`status`: GpuSetUpAgainResultOption0Status, `via`: String, `value`: GpuSetUpAgainResultOption0Value, `skipped`: [GpuSetUpAgainResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(GpuSetUpAgainResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(GpuSetUpAgainResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([GpuSetUpAgainResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum GpuSetUpAgainResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct GpuSetUpAgainResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct GpuSetUpAgainResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: GpuSetUpAgainResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: GpuSetUpAgainResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(GpuSetUpAgainResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct GpuSetUpAgainResultOption1: Codable, Sendable {
+    public var `status`: GpuSetUpAgainResultOption1Status
+    public var `skipped`: [GpuSetUpAgainResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: GpuSetUpAgainResultOption1Status, `skipped`: [GpuSetUpAgainResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(GpuSetUpAgainResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([GpuSetUpAgainResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum GpuSetUpAgainResult: Codable, Sendable {
+    case option0(GpuSetUpAgainResultOption0)
+    case option1(GpuSetUpAgainResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? GpuSetUpAgainResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? GpuSetUpAgainResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No GpuSetUpAgainResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct GpuStopParams: Codable, Sendable {
+
+    public init() {
+
+    }
+}
+
+public enum GpuStopResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public struct GpuStopResultOption0Value: Codable, Sendable {
+    public var `ok`: Bool
+    public init(`ok`: Bool) {
+        self.`ok` = `ok`
+    }
+    private enum CodingKeys: String, CodingKey { case `ok` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`ok`, forKey: .`ok`)
+    }
+}
+
+public struct GpuStopResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct GpuStopResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: GpuStopResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: GpuStopResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(GpuStopResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct GpuStopResultOption0: Codable, Sendable {
+    public var `status`: GpuStopResultOption0Status
+    public var `via`: String
+    public var `value`: GpuStopResultOption0Value
+    public var `skipped`: [GpuStopResultOption0SkippedItem]
+    public init(`status`: GpuStopResultOption0Status, `via`: String, `value`: GpuStopResultOption0Value, `skipped`: [GpuStopResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(GpuStopResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(GpuStopResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([GpuStopResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum GpuStopResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct GpuStopResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct GpuStopResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: GpuStopResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: GpuStopResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(GpuStopResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct GpuStopResultOption1: Codable, Sendable {
+    public var `status`: GpuStopResultOption1Status
+    public var `skipped`: [GpuStopResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: GpuStopResultOption1Status, `skipped`: [GpuStopResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(GpuStopResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([GpuStopResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum GpuStopResult: Codable, Sendable {
+    case option0(GpuStopResultOption0)
+    case option1(GpuStopResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? GpuStopResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? GpuStopResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No GpuStopResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct GpuSetLimitParams: Codable, Sendable {
+    public var `usd`: Double
+    public init(`usd`: Double) {
+        self.`usd` = `usd`
+    }
+    private enum CodingKeys: String, CodingKey { case `usd` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`usd` = try box.decode(Double.self, forKey: .`usd`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`usd`, forKey: .`usd`)
+    }
+}
+
+public enum GpuSetLimitResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public struct GpuSetLimitResultOption0Value: Codable, Sendable {
+    public var `ok`: Bool
+    public init(`ok`: Bool) {
+        self.`ok` = `ok`
+    }
+    private enum CodingKeys: String, CodingKey { case `ok` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`ok`, forKey: .`ok`)
+    }
+}
+
+public struct GpuSetLimitResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct GpuSetLimitResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: GpuSetLimitResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: GpuSetLimitResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(GpuSetLimitResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct GpuSetLimitResultOption0: Codable, Sendable {
+    public var `status`: GpuSetLimitResultOption0Status
+    public var `via`: String
+    public var `value`: GpuSetLimitResultOption0Value
+    public var `skipped`: [GpuSetLimitResultOption0SkippedItem]
+    public init(`status`: GpuSetLimitResultOption0Status, `via`: String, `value`: GpuSetLimitResultOption0Value, `skipped`: [GpuSetLimitResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(GpuSetLimitResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(GpuSetLimitResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([GpuSetLimitResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum GpuSetLimitResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct GpuSetLimitResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct GpuSetLimitResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: GpuSetLimitResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: GpuSetLimitResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(GpuSetLimitResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct GpuSetLimitResultOption1: Codable, Sendable {
+    public var `status`: GpuSetLimitResultOption1Status
+    public var `skipped`: [GpuSetLimitResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: GpuSetLimitResultOption1Status, `skipped`: [GpuSetLimitResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(GpuSetLimitResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([GpuSetLimitResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum GpuSetLimitResult: Codable, Sendable {
+    case option0(GpuSetLimitResultOption0)
+    case option1(GpuSetLimitResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? GpuSetLimitResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? GpuSetLimitResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No GpuSetLimitResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct GpuRemoveParams: Codable, Sendable {
+
+    public init() {
+
+    }
+}
+
+public enum GpuRemoveResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public struct GpuRemoveResultOption0Value: Codable, Sendable {
+    public var `ok`: Bool
+    public init(`ok`: Bool) {
+        self.`ok` = `ok`
+    }
+    private enum CodingKeys: String, CodingKey { case `ok` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`ok`, forKey: .`ok`)
+    }
+}
+
+public struct GpuRemoveResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct GpuRemoveResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: GpuRemoveResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: GpuRemoveResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(GpuRemoveResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct GpuRemoveResultOption0: Codable, Sendable {
+    public var `status`: GpuRemoveResultOption0Status
+    public var `via`: String
+    public var `value`: GpuRemoveResultOption0Value
+    public var `skipped`: [GpuRemoveResultOption0SkippedItem]
+    public init(`status`: GpuRemoveResultOption0Status, `via`: String, `value`: GpuRemoveResultOption0Value, `skipped`: [GpuRemoveResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(GpuRemoveResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(GpuRemoveResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([GpuRemoveResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum GpuRemoveResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct GpuRemoveResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct GpuRemoveResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: GpuRemoveResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: GpuRemoveResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(GpuRemoveResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct GpuRemoveResultOption1: Codable, Sendable {
+    public var `status`: GpuRemoveResultOption1Status
+    public var `skipped`: [GpuRemoveResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: GpuRemoveResultOption1Status, `skipped`: [GpuRemoveResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(GpuRemoveResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([GpuRemoveResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum GpuRemoveResult: Codable, Sendable {
+    case option0(GpuRemoveResultOption0)
+    case option1(GpuRemoveResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? GpuRemoveResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? GpuRemoveResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No GpuRemoveResult variant matched"))
     }
     public func encode(to encoder: Encoder) throws {
         switch self {
@@ -55871,6 +59030,117 @@ public struct VoicesLoadingEvent: Codable, Sendable {
     }
 }
 
+public struct VoicesWakingEventPayload: Codable, Sendable {
+    public var `name`: String
+    public var `words`: String
+    public var `share`: Double?
+    public init(`name`: String, `words`: String, `share`: Double? = nil) {
+        self.`name` = `name`
+        self.`words` = `words`
+        self.`share` = `share`
+    }
+    private enum CodingKeys: String, CodingKey { case `name`; case `words`; case `share` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`name` = try box.decode(String.self, forKey: .`name`)
+        self.`words` = try box.decode(String.self, forKey: .`words`)
+        self.`share` = try box.decode(Double?.self, forKey: .`share`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`name`, forKey: .`name`)
+        try box.encode(`words`, forKey: .`words`)
+        try box.encode(`share`, forKey: .`share`)
+    }
+}
+
+public struct VoicesWakingEvent: Codable, Sendable {
+    public var `payload`: VoicesWakingEventPayload
+    public var `at`: String
+    public init(`payload`: VoicesWakingEventPayload, `at`: String) {
+        self.`payload` = `payload`
+        self.`at` = `at`
+    }
+    private enum CodingKeys: String, CodingKey { case `payload`; case `at` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`payload` = try box.decode(VoicesWakingEventPayload.self, forKey: .`payload`)
+        self.`at` = try box.decode(String.self, forKey: .`at`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`payload`, forKey: .`payload`)
+        try box.encode(`at`, forKey: .`at`)
+    }
+}
+
+public struct GpuChangedEventPayload: Codable, Sendable {
+
+    public init() {
+
+    }
+}
+
+public struct GpuChangedEvent: Codable, Sendable {
+    public var `payload`: GpuChangedEventPayload
+    public var `at`: String
+    public init(`payload`: GpuChangedEventPayload, `at`: String) {
+        self.`payload` = `payload`
+        self.`at` = `at`
+    }
+    private enum CodingKeys: String, CodingKey { case `payload`; case `at` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`payload` = try box.decode(GpuChangedEventPayload.self, forKey: .`payload`)
+        self.`at` = try box.decode(String.self, forKey: .`at`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`payload`, forKey: .`payload`)
+        try box.encode(`at`, forKey: .`at`)
+    }
+}
+
+public struct GpuProgressEventPayload: Codable, Sendable {
+    public var `words`: String
+    public var `share`: Double?
+    public init(`words`: String, `share`: Double? = nil) {
+        self.`words` = `words`
+        self.`share` = `share`
+    }
+    private enum CodingKeys: String, CodingKey { case `words`; case `share` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`words` = try box.decode(String.self, forKey: .`words`)
+        self.`share` = try box.decode(Double?.self, forKey: .`share`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`words`, forKey: .`words`)
+        try box.encode(`share`, forKey: .`share`)
+    }
+}
+
+public struct GpuProgressEvent: Codable, Sendable {
+    public var `payload`: GpuProgressEventPayload
+    public var `at`: String
+    public init(`payload`: GpuProgressEventPayload, `at`: String) {
+        self.`payload` = `payload`
+        self.`at` = `at`
+    }
+    private enum CodingKeys: String, CodingKey { case `payload`; case `at` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`payload` = try box.decode(GpuProgressEventPayload.self, forKey: .`payload`)
+        self.`at` = try box.decode(String.self, forKey: .`at`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`payload`, forKey: .`payload`)
+        try box.encode(`at`, forKey: .`at`)
+    }
+}
+
 public enum RequestChangedEventRequestKind: String, Codable, Sendable {
     case value0 = "notice"
 }
@@ -57650,7 +60920,7 @@ public final class GenesisToolsRPC {
     /// The wait of a call that runs no action: past the service's default call bound.
     public var timeoutSeconds: TimeInterval = 140
     /// The actions whose budget is not the default two minutes.
-    private static let actionBudgetsMs: [String: Int] = ["app.build": 600000, "windows.open": 600000, "voices.collectFromMeetings": 900000, "voices.learn": 21600000, "voices.loadPart": 21600000]
+    private static let actionBudgetsMs: [String: Int] = ["app.build": 600000, "windows.open": 600000, "voices.collectFromMeetings": 900000, "voices.learn": 21600000, "voices.playRented": 1260000, "voices.loadPart": 21600000, "gpu.setUp": 1860000, "gpu.setUpAgain": 1860000]
     /// How long a client waits for an action call: the budget the service runs it with, plus the service's grace to answer
     /// and the same again, so the service's own expiry answer always arrives first (serviceActionClientTimeoutMs).
     static func actionClientTimeout(_ id: String, override: Int? = nil) -> TimeInterval {
@@ -57923,10 +61193,28 @@ public final class GenesisToolsRPC {
         public func cues(_ params: VoicesCuesParams) async throws -> VoicesCuesResult { try await owner.call("voices.cues", params, timeout: 140) }
         public func useFor(_ params: VoicesUseForParams) async throws -> VoicesUseForResult { try await owner.call("voices.useFor", params, timeout: 140) }
         public func forget(_ params: VoicesForgetParams) async throws -> VoicesForgetResult { try await owner.call("voices.forget", params, timeout: 140) }
+        public func sendQuestions(_ params: VoicesSendQuestionsParams) async throws -> VoicesSendQuestionsResult { try await owner.call("voices.sendQuestions", params, timeout: 140) }
+        public func allowSend(_ params: VoicesAllowSendParams) async throws -> VoicesAllowSendResult { try await owner.call("voices.allowSend", params, timeout: 140) }
+        public func takeBackSend(_ params: VoicesTakeBackSendParams) async throws -> VoicesTakeBackSendResult { try await owner.call("voices.takeBackSend", params, timeout: 140) }
+        public func gpuCopyPlan(_ params: VoicesGpuCopyPlanParams) async throws -> VoicesGpuCopyPlanResult { try await owner.call("voices.gpuCopyPlan", params, timeout: 140) }
+        public func copyToGpu(_ params: VoicesCopyToGpuParams) async throws -> VoicesCopyToGpuResult { try await owner.call("voices.copyToGpu", params, timeout: 140) }
+        public func playRented(_ params: VoicesPlayRentedParams) async throws -> VoicesPlayRentedResult { try await owner.call("voices.playRented", params, timeout: 1280) }
+        public func stopRented(_ params: VoicesStopRentedParams) async throws -> VoicesStopRentedResult { try await owner.call("voices.stopRented", params, timeout: 140) }
         public func loadPart(_ params: VoicesLoadPartParams) async throws -> VoicesLoadPartResult { try await owner.call("voices.loadPart", params, timeout: 21620) }
         public func removePart(_ params: VoicesRemovePartParams) async throws -> VoicesRemovePartResult { try await owner.call("voices.removePart", params, timeout: 140) }
         public func usePart(_ params: VoicesUsePartParams) async throws -> VoicesUsePartResult { try await owner.call("voices.usePart", params, timeout: 140) }
         public func setService(_ params: VoicesSetServiceParams) async throws -> VoicesSetServiceResult { try await owner.call("voices.setService", params, timeout: 140) }
+    }
+    public lazy var gpu = Gpu(owner: self)
+    @MainActor public final class Gpu {
+        unowned let owner: GenesisToolsRPC
+        init(owner: GenesisToolsRPC) { self.owner = owner }
+        public func card(_ params: GpuCardParams) async throws -> GpuCardResult { try await owner.call("gpu.card", params, timeout: 140) }
+        public func setUp(_ params: GpuSetUpParams) async throws -> GpuSetUpResult { try await owner.call("gpu.setUp", params, timeout: 1880) }
+        public func setUpAgain(_ params: GpuSetUpAgainParams) async throws -> GpuSetUpAgainResult { try await owner.call("gpu.setUpAgain", params, timeout: 1880) }
+        public func stop(_ params: GpuStopParams) async throws -> GpuStopResult { try await owner.call("gpu.stop", params, timeout: 140) }
+        public func setLimit(_ params: GpuSetLimitParams) async throws -> GpuSetLimitResult { try await owner.call("gpu.setLimit", params, timeout: 140) }
+        public func remove(_ params: GpuRemoveParams) async throws -> GpuRemoveResult { try await owner.call("gpu.remove", params, timeout: 140) }
     }
     public func hello(_ params: HelloParams) async throws -> HelloResult { try await call("hello", params) }
     public func actionsRun(_ params: ActionsRunParams) async throws -> ActionsRunResult { try await call("actions.run", params, timeout: GenesisToolsRPC.actionClientTimeout(params.id, override: params.timeoutMs)) }
@@ -57951,6 +61239,9 @@ public final class GenesisToolsRPC {
         public var voicesChanged: AsyncThrowingStream<VoicesChangedEvent, Error> { owner.stream("voices.changed") }
         public var voicesProgress: AsyncThrowingStream<VoicesProgressEvent, Error> { owner.stream("voices.progress") }
         public var voicesLoading: AsyncThrowingStream<VoicesLoadingEvent, Error> { owner.stream("voices.loading") }
+        public var voicesWaking: AsyncThrowingStream<VoicesWakingEvent, Error> { owner.stream("voices.waking") }
+        public var gpuChanged: AsyncThrowingStream<GpuChangedEvent, Error> { owner.stream("gpu.changed") }
+        public var gpuProgress: AsyncThrowingStream<GpuProgressEvent, Error> { owner.stream("gpu.progress") }
         public var requestChanged: AsyncThrowingStream<RequestChangedEvent, Error> { owner.stream("request.changed") }
         public var configChanged: AsyncThrowingStream<ConfigChangedEvent, Error> { owner.stream("config.changed") }
         public var stateChanged: AsyncThrowingStream<StateChangedEvent, Error> { owner.stream("state.changed") }
@@ -58002,6 +61293,11 @@ public final class GenesisToolsRPC {
         }
         public var voices: VoicesConfig { VoicesConfig(owner: owner) }
         public struct VoicesConfig {
+            let owner: GenesisToolsRPC
+
+        }
+        public var gpu: GpuConfig { GpuConfig(owner: owner) }
+        public struct GpuConfig {
             let owner: GenesisToolsRPC
 
         }
@@ -58145,10 +61441,23 @@ public final class GenesisToolsRPC {
         case "voices.cues": _ = try decoder.decode(VoicesCuesParams.self, from: params); _ = try decoder.decode(VoicesCuesResult.self, from: result)
         case "voices.useFor": _ = try decoder.decode(VoicesUseForParams.self, from: params); _ = try decoder.decode(VoicesUseForResult.self, from: result)
         case "voices.forget": _ = try decoder.decode(VoicesForgetParams.self, from: params); _ = try decoder.decode(VoicesForgetResult.self, from: result)
+        case "voices.sendQuestions": _ = try decoder.decode(VoicesSendQuestionsParams.self, from: params); _ = try decoder.decode(VoicesSendQuestionsResult.self, from: result)
+        case "voices.allowSend": _ = try decoder.decode(VoicesAllowSendParams.self, from: params); _ = try decoder.decode(VoicesAllowSendResult.self, from: result)
+        case "voices.takeBackSend": _ = try decoder.decode(VoicesTakeBackSendParams.self, from: params); _ = try decoder.decode(VoicesTakeBackSendResult.self, from: result)
+        case "voices.gpuCopyPlan": _ = try decoder.decode(VoicesGpuCopyPlanParams.self, from: params); _ = try decoder.decode(VoicesGpuCopyPlanResult.self, from: result)
+        case "voices.copyToGpu": _ = try decoder.decode(VoicesCopyToGpuParams.self, from: params); _ = try decoder.decode(VoicesCopyToGpuResult.self, from: result)
+        case "voices.playRented": _ = try decoder.decode(VoicesPlayRentedParams.self, from: params); _ = try decoder.decode(VoicesPlayRentedResult.self, from: result)
+        case "voices.stopRented": _ = try decoder.decode(VoicesStopRentedParams.self, from: params); _ = try decoder.decode(VoicesStopRentedResult.self, from: result)
         case "voices.loadPart": _ = try decoder.decode(VoicesLoadPartParams.self, from: params); _ = try decoder.decode(VoicesLoadPartResult.self, from: result)
         case "voices.removePart": _ = try decoder.decode(VoicesRemovePartParams.self, from: params); _ = try decoder.decode(VoicesRemovePartResult.self, from: result)
         case "voices.usePart": _ = try decoder.decode(VoicesUsePartParams.self, from: params); _ = try decoder.decode(VoicesUsePartResult.self, from: result)
         case "voices.setService": _ = try decoder.decode(VoicesSetServiceParams.self, from: params); _ = try decoder.decode(VoicesSetServiceResult.self, from: result)
+        case "gpu.card": _ = try decoder.decode(GpuCardParams.self, from: params); _ = try decoder.decode(GpuCardResult.self, from: result)
+        case "gpu.setUp": _ = try decoder.decode(GpuSetUpParams.self, from: params); _ = try decoder.decode(GpuSetUpResult.self, from: result)
+        case "gpu.setUpAgain": _ = try decoder.decode(GpuSetUpAgainParams.self, from: params); _ = try decoder.decode(GpuSetUpAgainResult.self, from: result)
+        case "gpu.stop": _ = try decoder.decode(GpuStopParams.self, from: params); _ = try decoder.decode(GpuStopResult.self, from: result)
+        case "gpu.setLimit": _ = try decoder.decode(GpuSetLimitParams.self, from: params); _ = try decoder.decode(GpuSetLimitResult.self, from: result)
+        case "gpu.remove": _ = try decoder.decode(GpuRemoveParams.self, from: params); _ = try decoder.decode(GpuRemoveResult.self, from: result)
         case "hello": _ = try decoder.decode(HelloParams.self, from: params); _ = try decoder.decode(HelloResult.self, from: result)
         case "actions.run": _ = try decoder.decode(ActionsRunParams.self, from: params); _ = try decoder.decode(ActionsRunResult.self, from: result)
         case "actions.explain": _ = try decoder.decode(ActionsExplainParams.self, from: params); _ = try decoder.decode(ActionsExplainResult.self, from: result)

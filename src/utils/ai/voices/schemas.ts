@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { CONSENT_KINDS, LEARNED_VOICE_PROVIDERS } from "./types";
+import { GPU_LOCAL_STATES } from "../gpu/local-states";
+import { CONSENT_KINDS, LEARNED_VOICE_PROVIDERS, sendSubjectSchema } from "./types";
 
 /** The shapes of the learned voices that a window reads. This file loads no driver, because each tool reads it at its start. */
 
@@ -48,6 +49,8 @@ export const voiceModelSchema = z.object({
     here: sizeSchema.nullable(),
     /** One sentence for a person when it cannot work here, whatever is loaded. */
     why: z.string().nullable(),
+    /** The line for a terminal that builds its missing program, and what that needs. Null: nothing has to be built. */
+    build: z.object({ command: z.string(), about: z.string() }).nullable(),
     parts: z.array(
         z.object({
             id: z.string(),
@@ -103,6 +106,56 @@ export const sayProfileSchema = z.object({
 });
 export type SayProfile = z.infer<typeof sayProfileSchema>;
 
+/** A copy that speaks on a rented GPU, as this Mac knows it. */
+export const rentedRowSchema = z.object({
+    company: z.string(),
+    state: z.enum(GPU_LOCAL_STATES),
+    words: z.string(),
+    /** What a start takes and costs. Null: not set up. */
+    wake: z.object({ sec: z.number(), usd: z.number() }).nullable(),
+    awakeUntil: z.string().nullable(),
+    /** The name of the voice of this Mac that speaks while the GPU sleeps. Null: macOS speaks. */
+    standIn: z.string().nullable(),
+    /** Why the copy cannot speak there: the GPU uses another account now. */
+    otherAccount: z.string().nullable().default(null),
+});
+export type RentedRow = z.infer<typeof rentedRowSchema>;
+
+/** What the person is asked before a sound that needs its own yes goes: see `sends.ts`. */
+export const sendQuestionSchema = z.object({
+    subject: sendSubjectSchema.shape.kind,
+    id: z.string(),
+    site: z.string(),
+    accountId: z.string(),
+    title: z.string(),
+    text: z.string(),
+    confirm: z.string(),
+    decline: z.string(),
+});
+
+export const gpuCopyPlanSchema = z.object({
+    /** What the person is asked, in these words. */
+    question: z.string(),
+    /** Where the codes go, which the yes has to name. */
+    site: z.string(),
+    company: z.string(),
+    name: z.string(),
+    /** Asked in place of `question` when the codes need their own yes. */
+    send: sendQuestionSchema.nullable(),
+    wake: z.object({ sec: z.number(), usd: z.number() }).nullable(),
+    usedUsd: z.number().nullable(),
+    limitUsd: z.number().nullable(),
+});
+export type GpuCopyPlanShown = z.infer<typeof gpuCopyPlanSchema>;
+
+export const rentedPlaySchema = z.object({
+    path: z.string(),
+    note: z.string().nullable(),
+    /** One sentence when another voice spoke. */
+    line: z.string().nullable(),
+});
+export type RentedPlay = z.infer<typeof rentedPlaySchema>;
+
 export const learnedVoiceRowSchema = z.object({
     id: z.string(),
     name: z.string(),
@@ -122,6 +175,10 @@ export const learnedVoiceRowSchema = z.object({
     canListen: z.boolean(),
     /** One sentence when it cannot speak here. */
     problem: z.string().nullable(),
+    /** Whether a copy of it can be made for a rented GPU. */
+    canCopy: z.boolean(),
+    /** Set when it is such a copy. */
+    rented: rentedRowSchema.nullable(),
 });
 export type LearnedVoiceRow = z.infer<typeof learnedVoiceRowSchema>;
 
@@ -147,6 +204,29 @@ export const learningNowSchema = z.object({
 });
 export type LearningNow = z.infer<typeof learningNowSchema>;
 
+export const sendRowSchema = z.object({
+    site: z.string(),
+    accountId: z.string(),
+    /** The name of the account. */
+    account: z.string(),
+    at: z.string(),
+});
+export type SendRow = z.infer<typeof sendRowSchema>;
+
+export const sendQuestionsArgs = z.object({
+    /** A recording to learn from, with the ways that the person chose. */
+    recording: z.string().optional(),
+    from: z.string().optional(),
+    ways: z.array(z.enum(OWN_VOICE_WAYS)).optional(),
+    /** Or a copy on a rented GPU that he wants to hear. */
+    voice: z.string().optional(),
+});
+export type SendQuestionsArgs = z.infer<typeof sendQuestionsArgs>;
+export const sendQuestionsSchema = z.object({ questions: z.array(sendQuestionSchema) });
+
+export const sendYesArgs = sendQuestionSchema.pick({ subject: true, id: true, site: true, accountId: true });
+export type SendYesArgs = z.infer<typeof sendYesArgs>;
+
 export const recordingRowSchema = z.object({
     id: z.string(),
     person: z.string(),
@@ -159,8 +239,10 @@ export const recordingRowSchema = z.object({
     seconds: z.number(),
     /** In words: "Microphone", "Your meetings". */
     from: z.string(),
-    /** It holds lines of work meetings, so no service can learn from it. */
-    staysOnThisMac: z.boolean(),
+    /** It holds lines of work meetings, so each service and account needs its own yes. */
+    fromMeetings: z.boolean(),
+    /** Where a person said it may go. */
+    sends: z.array(sendRowSchema),
     /** What is said in it. Empty: nobody knows. */
     text: z.string(),
     path: z.string(),
@@ -196,6 +278,8 @@ export const voicesStateSchema = z.object({
     voices: z.array(learnedVoiceRowSchema),
     /** The library of spoken recordings, the newest first. */
     recordings: z.array(recordingRowSchema),
+    /** The yeses that stand with a voice, because its recording is older than the library. */
+    voiceSends: z.array(z.object({ voiceId: z.string(), name: z.string(), sends: z.array(sendRowSchema) })),
     /** The people of meetings. Null: nobody asked for them, because reading them takes time. */
     meetings: meetingPeopleSchema.nullable(),
     ways: ownVoiceStateSchema.shape.ways,
@@ -216,6 +300,8 @@ export const voicesStateSchema = z.object({
     speech: z.object({ atLeast: z.number(), enough: z.number(), atMost: z.number() }),
     learning: learningNowSchema.nullable(),
     loading: loadingNowSchema.nullable(),
+    /** The rented GPU that starts now, for the copy `name` is its id. */
+    waking: learningNowSchema.nullable(),
 });
 export type VoicesState = z.infer<typeof voicesStateSchema>;
 

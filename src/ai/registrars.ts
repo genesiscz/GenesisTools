@@ -25,6 +25,7 @@ export const AI_REGISTRARS: LazyRegistrar[] = [
     { names: ["config"], load: async () => (await import("./commands/config")).registerConfigCommands },
     { names: ["consent"], load: async () => (await import("./commands/consent")).registerConsentCommands },
     { names: ["gate"], load: async () => (await import("./commands/gate")).registerGateCommands },
+    { names: ["gpu"], load: async () => (await import("./commands/gpu")).registerGpuCommands },
     { names: ["media"], load: async () => (await import("./commands/media")).registerMediaCommands },
     {
         names: ["session-host"],
@@ -33,6 +34,7 @@ export const AI_REGISTRARS: LazyRegistrar[] = [
     { names: ["sessions"], load: async () => (await import("./commands/sessions")).registerSessionsCommands },
     { names: ["statusline"], load: async () => (await import("./commands/statusline")).registerStatuslineCommands },
     { names: ["tokens"], load: async () => (await import("./commands/tokens")).registerTokensCommands },
+    { names: ["voices"], load: async () => (await import("./commands/voices")).registerAiVoicesCommands },
     {
         // `tools ai usage` opens the dashboard across every provider that reports quota; its
         // `daemon` subcommands own the one `ai-usage-poll` task (spec sections 6.5 and 7.5).

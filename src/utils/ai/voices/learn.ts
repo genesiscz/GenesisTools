@@ -5,7 +5,8 @@ import { logger } from "@genesiscz/utils/logger";
 import { assertPersonConsent, type PersonConsent } from "./consent";
 import { voiceLearner } from "./learners";
 import { prepareRecording } from "./recording";
-import { assertMayUseRecording, findRecordingBySha, getRecording } from "./recordings";
+import { findRecordingBySha, getRecording } from "./recordings";
+import { assertMaySendRecording } from "./sends";
 import { getLearnedVoice, markEnded, newVoiceId, saveVoice, voiceDir } from "./store";
 import { trashVoiceFiles } from "./trash";
 import type { LearnedVoice, LearnedVoiceProvider, VoiceLearner } from "./types";
@@ -48,8 +49,16 @@ export async function learnVoice({
         progress?.(null, "Reading the recording");
         const prepared = await prepareRecording({ path: recording, into: work, limits: learner.limits, signal });
         const kept = recordingId ? getRecording(recordingId) : findRecordingBySha(prepared.sha256);
-        assertMayUseRecording(kept, learner);
-        const parts = await learner.learn({ recording: prepared.path, name, language, way, signal, progress });
+        const accountId = await assertMaySendRecording(kept, learner);
+        const parts = await learner.learn({
+            recording: prepared.path,
+            name,
+            language,
+            way,
+            accountId,
+            signal,
+            progress,
+        });
         const voice: LearnedVoice = {
             version: 1,
             id: newVoiceId(name),

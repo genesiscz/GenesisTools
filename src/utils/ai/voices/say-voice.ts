@@ -80,7 +80,9 @@ const NAMES_A_SPEAKER = ["voice", "provider", "account"] as const satisfies read
  * voices, so a profile that names it had one, also when the voice is gone by now.
  */
 const isLearnedSpeaker = (profile: SayAppConfig): boolean =>
-    profile.provider === "zonos3" || (Boolean(profile.provider) && learnedFor(profile, SAVED) !== null);
+    profile.provider === "zonos3" ||
+    profile.provider === "gpu" ||
+    (Boolean(profile.provider) && learnedFor(profile, SAVED) !== null);
 
 /** The profile as it was before it got a learned voice, whose provider and account fit no other voice. */
 function withoutLearned(profile: SayAppConfig): SayAppConfig {
@@ -166,11 +168,12 @@ const PROVIDER_NAMES: Readonly<Record<SayProvider, string>> = {
     elevenlabs: "ElevenLabs",
     zyphra: "ZONOS3-Small",
     zonos3: "a voice that is not on this Mac any more",
+    gpu: "a copy that is not on this Mac any more",
 };
 
 function wordsOf({ voice, provider }: Speaks): string {
     const where = PROVIDER_NAMES[provider ?? "macos"];
-    return provider === "zonos3" ? where : voice ? `${voice}, ${where}` : `the voice of ${where}`;
+    return provider === "zonos3" || provider === "gpu" ? where : voice ? `${voice}, ${where}` : `the voice of ${where}`;
 }
 
 export async function sayProfiles(manager = new SayConfigManager()): Promise<SayProfile[]> {

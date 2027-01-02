@@ -5,13 +5,14 @@ import SwiftUI
 //   The Voices window: learn a voice from a recording of a person, hear it, and choose which profiles of `tools say`
 //   speak with it. Clips and every other tool take the voices from the same place. One per login session: a later launch
 //   hands its request to the running one and exits.
-// GenesisTools --voices … --snapshot <png> [--fixture <json>] [--show recording|taken|making|failed|loading] [--light]
+// GenesisTools --voices … --snapshot <png> [--fixture <json>] [--show recording|taken|making|failed|loading|sending|copying] [--light]
 //                       [--width <pt>] [--height <pt>]
 //   Draws the window off screen into a PNG, then exits. With `--fixture` (an answer of `voices.state`) no service is
-//   asked. No microphone opens and nothing sounds.
+//   asked. No microphone opens and nothing sounds. `sending` and `copying` open the two questions before something leaves
+//   this Mac, with the words of the `asks.json` beside the fixture.
 
 struct VoicesRequest: Equatable {
-    enum Show: String { case recording, taken, making, failed, loading }
+    enum Show: String { case recording, taken, making, failed, loading, sending, copying }
 
     var place: VoicesModel.Place?
     var activates = true
@@ -213,7 +214,7 @@ final class VoicesWindow: NSObject, NSWindowDelegate, NSApplicationDelegate {
 
 // MARK: - Pictures
 
-/// Answers from a file, and from the `cues.json` beside it. Nothing is learned, spoken or changed.
+/// Answers from a file, and from the `cues.json` and `asks.json` beside it. Nothing is learned, spoken or changed.
 @MainActor
 struct FixtureVoicesClient: VoicesClient {
     let held: VoicesState
@@ -225,6 +226,12 @@ struct FixtureVoicesClient: VoicesClient {
     }
 
     private var refusal: AreaAnswer.Refusal { .init(message: "This is a picture of the window.") }
+
+    private struct Asks: Decodable { let send: [SendQuestion]; let copy: GpuCopyPlan }
+
+    private func asks() throws -> Asks {
+        try JSONDecoder().decode(Asks.self, from: Data(contentsOf: file.deletingLastPathComponent().appendingPathComponent("asks.json")))
+    }
 
     func state(meetings: Bool) async throws -> VoicesState { held }
     func collectFromMeetings(language: VoicesState.Language) async throws -> CollectedRecording { throw refusal }
@@ -241,7 +248,30 @@ struct FixtureVoicesClient: VoicesClient {
     func remove(_ part: VoicesState.Model.Part, of model: VoicesState.Model) async throws { throw refusal }
     func choose(_ part: VoicesState.Model.Part, of model: VoicesState.Model, on: Bool) async throws { throw refusal }
     func set(_ service: VoicesState.Service, on: Bool) async throws { throw refusal }
+    func sendQuestions(for request: LearnRequest) async throws -> [SendQuestion] { try asks().send }
+    func sendQuestions(voice id: String) async throws -> [SendQuestion] { throw refusal }
+    func allowSend(_ question: SendQuestion) async throws { throw refusal }
+    func takeBack(_ send: VoicesState.Send, subject: String, id: String) async throws { throw refusal }
+    func gpuCopyPlan(_ id: String) async throws -> GpuCopyPlan { try asks().copy }
+    func copyToGpu(_ id: String, name: String, sendsTo: String) async throws -> LearnedVoices.Made { throw refusal }
+    func playRented(_ id: String, wake: Bool, text: String?, language: VoicesState.Language) async throws -> RentedPlay { throw refusal }
+    func stopRented() async throws { throw refusal }
     func listen(_ hears: VoicesNews) async {}
+}
+
+/// A sheet in a window of its own: a window that is not on the screen never ends the animation of its sheet.
+@MainActor
+private func aloneWindow(_ sheet: some View, like window: NSWindow) -> NSWindow {
+    let hosting = NSHostingView(rootView: sheet)
+    // Without this the title bar that nobody sees leaves an empty strip over the sheet.
+    hosting.safeAreaRegions = []
+    let alone = NSWindow(contentRect: NSRect(origin: .zero, size: hosting.fittingSize), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+    alone.titleVisibility = .hidden
+    alone.titlebarAppearsTransparent = true
+    alone.appearance = window.appearance
+    alone.contentView = hosting
+    alone.orderInForSnapshot()
+    return alone
 }
 
 private func runVoicesSnapshot(_ request: VoicesRequest, to path: String) -> Never {
@@ -264,8 +294,11 @@ private func runVoicesSnapshot(_ request: VoicesRequest, to path: String) -> Nev
             await model.read()
             if let place = request.place { model.go(place) }
             model.pretend(request.show)
+            await model.openQuestion(request.show)
             try? await Task.sleep(for: .milliseconds(1200))
-            guard let capture = await WindowSnapshot.capture(window), let png = capture.image.representation(using: .png, properties: [:]) else { stop("the window could not be drawn") }
+            let shown = model.copySheet.map { aloneWindow(GpuCopySheet(model: model, sheet: $0), like: window) } ?? window
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let capture = await WindowSnapshot.capture(shown), let png = capture.image.representation(using: .png, properties: [:]) else { stop("the window could not be drawn") }
             do { try png.write(to: URL(fileURLWithPath: path)) } catch { stop(error.localizedDescription) }
             FileHandle.standardError.write(Data("voices snapshot: \(path) by \(capture.method)\n".utf8))
             exit(0)
@@ -293,7 +326,21 @@ extension VoicesModel {
         case .loading:
             guard let owner = state?.models.first, let part = owner.parts.first(where: { $0.missing != nil }) else { return }
             pretend(loading: .init(model: owner.id, part: part.id, title: part.title, words: "Loading \(part.size.size)", share: 0.38))
-        case nil: break
+        case .sending, .copying, nil: break
+        }
+    }
+
+    /// The questions that a press opens before something leaves this Mac. They go the way of the real press.
+    func openQuestion(_ show: VoicesRequest.Show?) async {
+        switch show {
+        case .sending:
+            guard let state, let recording = state.recordings.first(where: \.fromMeetings) else { return }
+            (name, consent) = ("Alice", .own)
+            pretend(take: .library(recording))
+            for way in state.ways { choose(way.id, on: way.sendsTo != nil) }
+            await make()
+        case .copying: if let voice { await askCopy(voice) }
+        case .recording, .taken, .making, .failed, .loading, nil: break
         }
     }
 }

@@ -464,6 +464,40 @@ describe("speakWithProfile with a learned voice", () => {
         }
     });
 
+    test("a copy for a rented GPU is heard also when the voice that stands in for it fails", async () => {
+        learned({ id: "alice-mac", provider: "zonos3", model: "zonos3-mini" });
+        saveVoice(
+            {
+                version: 1,
+                id: "alice-rented",
+                name: "Alice rented",
+                provider: "gpu",
+                model: "zonos3-small",
+                way: "codes",
+                language: "cs",
+                learnedAt: "2026-12-30T12:00:00.000Z",
+                recording: { sha256: "0".repeat(64), seconds: 20 },
+                consent: { by: "person", kind: "own-voice", at: "2026-12-30T12:00:00.000Z" },
+                rented: { accountId: "acc_gpu", standIn: "alice-mac" },
+            },
+            []
+        );
+        await speakForSay({ app: "work", id: "alice-rented" });
+        const speak = spyOn(ai, "speak")
+            .mockResolvedValue(undefined)
+            .mockRejectedValueOnce(new Error("The program is not here"));
+
+        try {
+            await speakWithProfile({ text: "Ahoj", app: "work" });
+            expect(speak.mock.calls.map(([, how]) => [how?.provider, how?.voice])).toEqual([
+                ["zonos3", "alice-mac"],
+                ["local", undefined],
+            ]);
+        } finally {
+            speak.mockRestore();
+        }
+    });
+
     test("a voice that an account holds speaks with the key of that account, which books it", async () => {
         const key = "elevenlabs-fixture-from-vault";
         await addAccounts([await vaultAccount({ id: "acc_voice", name: "voice", provider: "elevenlabs", key })]);

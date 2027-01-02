@@ -33,7 +33,7 @@ struct NewVoicePage: View {
                 Text("Read this aloud")
             } footer: {
                 Text(verbatim: "\(Int(state.speech.enough)) to \(Int(state.speech.atMost)) seconds in a quiet room, without music. You can drop a recording on this window too. The recording is kept under Recordings, where you can remove it.")
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .footerWords()
             }
             if model.showsMeetings { MeetingsSection(model: model) }
             // What has no answer yet stands before the ways, which have one: so it is seen without a scroll.
@@ -56,7 +56,14 @@ struct NewVoicePage: View {
         }
         .formStyle(.grouped)
         .disabled(isWorking)
-        .safeAreaInset(edge: .bottom, spacing: 0) { MakeBar(model: model) }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let ask = model.sendAsk, ask.after == .make, let question = ask.questions.first {
+                SendCard(model: model, question: question).padding(.horizontal, 20).padding(.vertical, 12).background(.bar)
+                    .overlay(alignment: .top) { Divider() }
+            } else {
+                MakeBar(model: model)
+            }
+        }
         .overlay { if isOver { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 2).padding(6).allowsHitTesting(false) } }
         .dropDestination(for: URL.self) { urls, _ in
             guard let file = urls.first(where: \.isFileURL), !isWorking else { return false }
@@ -99,7 +106,7 @@ private struct RecordingRow: View {
                     .buttonStyle(.kit(.primary, hue: .danger))
                 MicrophoneMenu(model: model)
                 Spacer(minLength: 0)
-                Button("Choose a recording…") { choosesFile = true }.buttonStyle(.kit(.soft)).fixedSize()
+                Button("Choose a file…") { choosesFile = true }.buttonStyle(.kit(.soft)).fixedSize()
                 Button("From your meetings…") { Task { await model.showMeetings() } }.buttonStyle(.kit(.soft)).fixedSize()
             }
         }
@@ -150,8 +157,8 @@ private struct MeetingsSection: View {
         } header: {
             Text("From your meetings")
         } footer: {
-            Text("Only your own confirmed voice is taken, up to 3 minutes, and kept under Recordings. Play it above. It is learned on this Mac only.")
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("Only your own confirmed voice is taken, up to 3 minutes, and kept under Recordings. Play it above. It goes to a service only after your yes.")
+                .footerWords()
         }
     }
 }
@@ -243,13 +250,10 @@ private struct WayRowView: View {
             if let words { Text(verbatim: words) }
         }
         .toggleStyle(.checkbox)
-        .disabled(way.why != nil || isKeptHome)
+        .disabled(way.why != nil)
     }
 
-    private var isKeptHome: Bool { model.takeStaysHome && way.sendsTo != nil }
-
     private var words: String? {
-        if isKeptHome { return "Lines of your meetings never leave this Mac." }
         if let why = way.why { return why }
         let parts = [way.sendsTo.map { "The recording is sent to \($0)." }, way.missing.map { "Loads \($0.size) first." }, way.note]
         let said = parts.compactMap(\.self).joined(separator: " ")

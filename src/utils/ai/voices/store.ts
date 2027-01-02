@@ -5,7 +5,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { aiDataDir } from "../config/paths";
-import { LEARNED_VOICE_ID, type LearnedVoice, learnedVoiceSchema } from "./types";
+import { LEARNED_VOICE_ID, type LearnedVoice, learnedVoiceSchema, type Send } from "./types";
 
 const RECORD = "voice.json";
 
@@ -66,6 +66,12 @@ export function saveVoice(voice: LearnedVoice, files: readonly { name: string; b
 export function noteRecordingOf(id: string, recordingId: string): void {
     const voice = getLearnedVoice(id);
     const record = learnedVoiceSchema.parse({ ...voice, recording: { ...voice.recording, id: recordingId } });
+    atomicWriteFileSync(join(voiceDir(id), RECORD), SafeJSON.stringify(record, null, 2), { mode: 0o600 });
+}
+
+/** Writes where the codes of this voice may go. Only `sends.ts` changes that. */
+export function noteSendsOfVoice(id: string, sends: Send[]): void {
+    const record = learnedVoiceSchema.parse({ ...getLearnedVoice(id), sends });
     atomicWriteFileSync(join(voiceDir(id), RECORD), SafeJSON.stringify(record, null, 2), { mode: 0o600 });
 }
 
