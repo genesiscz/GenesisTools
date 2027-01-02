@@ -21,7 +21,7 @@ export const EXEC_DEADLINE_RATCHET: ReadonlyMap<string, number> = new Map<string
     ["src/git/lib/monster/analyze.ts", 1],
     ["src/git/lib/rebranch/apply.ts", 5],
     ["src/git/lib/rebranch/history.ts", 1],
-    ["src/github/lib/stack-restack.ts", 7],
+    ["src/github/lib/stack-restack.ts", 4],
     ["src/macos/commands/clones/daemon.ts", 1],
     ["src/shops/commands/daemon.ts", 1],
     ["src/utils/git/base-detect.ts", 3],
