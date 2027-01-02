@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
@@ -76,6 +76,11 @@ function spoolEvents(metric: string): Array<{ metric: string; value: number; dim
         .filter((line) => line.includes(`"metric":"${metric}"`))
         .map((line) => SafeJSON.parse(line, { strict: true }));
 }
+
+beforeEach(() => {
+    // Inside a job of the pool every check would say `turn`.
+    env.testing.unset("GT_POOL_JOB");
+});
 
 afterEach(() => {
     env.testing.unset("GT_POWER");
