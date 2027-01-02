@@ -22,6 +22,8 @@ export interface DriverUsageEvent {
      * prompt length is known and no long-context band can be applied to it.
      */
     aggregate?: boolean;
+    /** The line names no model and none could be found: `model` is "unknown", and a later read can name it. */
+    modelPending?: boolean;
     /** Subset of outputTokens. Codex/Grok report it; never added on top of output. */
     reasoningOutputTokens?: number;
     /**

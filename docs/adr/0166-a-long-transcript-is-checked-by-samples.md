@@ -22,9 +22,14 @@ process (the hub server after each code change, a command without a server) read
 
 ## What it gives up
 
-Bytes past 16 MB that change in place, at the same length, between two samples are not seen, if the file then also grows. A change of the length
-moves all later bytes, so it is seen. The harnesses only append, and our own tools write a new file and rename it, which is another inode. Until
-this record the check saw every changed byte.
+Bytes past 16 MB that change in place, at the same length, between two samples are not seen, whether the file then grows or only gets a new
+time. A change of the length moves all later bytes, so it is seen. The harnesses only append, and our own tools write a new file and rename it,
+which is another inode. Until this record the check saw every changed byte.
+
+The turn index uses the same check, so its totals have the same limit. A stricter rule there would build the index of every large open session
+again at each new time, which is once an hour.
+
+The cursor of `appendedCalls` uses it too. It reads no byte of a file whose size, inode and change times did not move.
 
 ## Considered
 

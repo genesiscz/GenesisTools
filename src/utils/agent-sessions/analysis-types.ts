@@ -137,8 +137,13 @@ export interface SessionQuotaReading {
 /** Where a reader stopped in a transcript. JSON-safe, so a caller can store it; only the reader looks inside. */
 export interface CallCursor {
     offset: number;
-    /** Digest of the bytes right before `offset`: a file that was written anew does not match it. */
+    /**
+     * The prefix mark of the bytes before `offset` (`readPrefixMark`): a file that was written anew does not match it.
+     * A cursor with another form of mark reads its file whole once.
+     */
     mark: string;
+    /** The file at the last read (`fileStamp`): equal means that there is nothing to read. Absent: read and check. */
+    generation?: string;
     /** What the harness's line parser carries from one line to the next. */
     state?: unknown;
 }
@@ -152,6 +157,11 @@ export type AppendedCalls =
            */
           calls: SessionCall[];
           cursor: CallCursor;
+          /**
+           * The id of the first call whose model the harness has not written yet. The cursor stays before it, so later
+           * answers repeat the calls from there until the model can be named.
+           */
+          unnamedFrom?: string;
           /** False: the calls follow the ones the given cursor stood for. True: they are all calls of the file. */
           restarted: boolean;
       }

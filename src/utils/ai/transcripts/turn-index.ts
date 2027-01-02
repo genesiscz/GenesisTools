@@ -31,7 +31,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { claudeMessagesToTurns } from "./claude";
-import { prefixMarkOf } from "./file-scan";
+import { type PrefixMark, prefixMarkOf, readPrefixMark } from "./file-scan";
 import type { ResolvedTranscript } from "./resolve";
 import {
     DEFAULT_TURN_LIMIT,
@@ -241,8 +241,14 @@ function extend(input: {
     budget: IndexBuildBudget;
     pageBytes: number;
     save: () => void;
+    /** Takes the bytes that a page added to the index, so the saved mark names the bytes that were parsed. */
+    prefix: PrefixMark;
 }): boolean {
-    const { index, path, size, budget, pageBytes, save } = input;
+    const { index, path, size, budget, pageBytes, save, prefix } = input;
+    const indexLines = (buffer: Buffer, base: number): void => {
+        indexPage({ index, buffer, base });
+        prefix.update(buffer.subarray(0, index.indexedBytes - base));
+    };
     const started = Date.now();
     let spent = 0;
     while (index.indexedBytes < size) {
@@ -265,7 +271,7 @@ function extend(input: {
             // Its end is found, or the file ends: read the line whole once and index it as any other line.
             const lineEnd = newline === -1 ? size : scanned + newline + 1;
             spent += lineEnd - from;
-            indexPage({ index, buffer: readRange(path, from, lineEnd), base: from });
+            indexLines(readRange(path, from, lineEnd), from);
             if (index.indexedBytes === from) {
                 // A writer is mid-line at the end of the file: the next call scans on from there.
                 index.lineScanned = size;
@@ -276,7 +282,7 @@ function extend(input: {
         } else {
             const end = Math.min(size, from + pageBytes);
             spent += end - from;
-            indexPage({ index, buffer: readRange(path, from, end), base: from });
+            indexLines(readRange(path, from, end), from);
             if (index.indexedBytes === from) {
                 // No whole line in the page: at the end of the file a writer is mid-line; before it, the line is longer.
                 if (end === size) {
@@ -427,14 +433,17 @@ function rebuildReason(input: {
         return "new bytes where the index ended";
     }
 
-    // The two hashes miss a rewrite between them; only the mtime tells it when the size stayed. A session that is only
-    // open gets a new mtime every hour, so the bytes decide.
+    // The two hashes miss a rewrite between them. A file with another size or mtime is checked by its prefix mark: a
+    // session that is only open gets a new mtime every hour, so the bytes decide. An index without a mark is kept only
+    // when the file grew.
+    const touched = stamp.size !== was.size || stamp.mtimeMs !== was.mtimeMs;
     if (
-        stamp.size === was.size &&
-        stamp.mtimeMs !== was.mtimeMs &&
-        (index.prefixMark === undefined || index.prefixMark !== prefixMarkOf(path, index.indexedBytes))
+        touched &&
+        (index.prefixMark === undefined
+            ? stamp.size === was.size
+            : index.prefixMark !== prefixMarkOf(path, index.indexedBytes))
     ) {
-        return "same size, new mtime";
+        return "the indexed bytes changed";
     }
 
     return null;
@@ -491,28 +500,36 @@ export function turnIndexFor(path: string, options: TurnIndexOptions = {}): Turn
     }
 
     const built = index;
-    const save = (building: boolean): void => {
-        built.stamp = stamp;
-        built.tailHash = tailHashOf(path, built.indexedBytes);
-        built.prefixMark = prefixMarkOf(path, built.indexedBytes);
-        if (building) {
-            built.building = true;
-        } else {
-            delete built.building;
-        }
-
-        writeIndex(dir, file, built);
-    };
     const from = built.indexedBytes;
-    const done = extend({
-        index: built,
-        path,
-        size,
-        budget: options.budget ?? DEFAULT_BUILD_BUDGET,
-        pageBytes: options.pageBytes ?? BUILD_PAGE_BYTES,
-        save: () => save(true),
-    });
-    save(!done);
+    const fd = openSync(path, "r");
+    let done: boolean;
+    try {
+        const prefix = readPrefixMark(fd, from);
+        const save = (building: boolean): void => {
+            built.stamp = stamp;
+            built.tailHash = tailHashOf(path, built.indexedBytes);
+            built.prefixMark = prefix.finish().digest;
+            if (building) {
+                built.building = true;
+            } else {
+                delete built.building;
+            }
+
+            writeIndex(dir, file, built);
+        };
+        done = extend({
+            index: built,
+            path,
+            size,
+            budget: options.budget ?? DEFAULT_BUILD_BUDGET,
+            pageBytes: options.pageBytes ?? BUILD_PAGE_BYTES,
+            save: () => save(true),
+            prefix,
+        });
+        save(!done);
+    } finally {
+        closeSync(fd);
+    }
 
     if (!done) {
         logger.info(

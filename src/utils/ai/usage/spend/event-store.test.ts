@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { appendFileSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { Storage } from "@genesiscz/utils/storage/storage";
 import { claudeDriver } from "./drivers/claude";
+import { grokDriver } from "./drivers/grok";
 import { SpendEventStore, type StoredTranscript, TranscriptTakenError } from "./event-store";
 import { readTail } from "./monitor";
 import { DEFAULT_PRICING } from "./pricing";
@@ -106,6 +108,16 @@ describe("the spend event store", () => {
         const done = read("long", { windowBytes: 1000, tailReader: cut });
         expect(offsets[0]).toBe(kept?.offset ?? -1);
         expect(tokens(done)).toEqual([[done.file, 40_000_000]]);
+
+        // The same for a file that has grown since a read to its end.
+        appendFileSync(pathOf("long"), all.replaceAll('"t', '"later-t'));
+        windows = 2;
+        expect(() => read("long", { windowBytes: 1000, tailReader: cut })).toThrow("killed");
+        const grown = store.transcript(pathOf("long"))?.offset ?? 0;
+        expect(grown).toBeGreaterThan(done.offset);
+        offsets.length = 0;
+        read("long", { windowBytes: 1000, tailReader: cut });
+        expect(offsets[0]).toBe(grown);
     });
 
     test("a reader whose transcript another one began again stops, and the events of the other one stay", () => {
@@ -132,5 +144,129 @@ describe("the spend event store", () => {
 
         writeFileSync(pathOf("s"), (turn("a") + turn("b")).replaceAll("1000000", "3000000"));
         expect(tokens(read("s"))).toEqual([[before.file, 6_000_000]]);
+    });
+
+    const costs = (file: number) => store.events(file, 0).map((event) => event.cost);
+
+    test("an append after another process priced the store with its table keeps one table for all costs", () => {
+        const dear = {
+            ...DEFAULT_PRICING,
+            "claude-3-5-haiku": { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.2 },
+        };
+        writeFileSync(pathOf("s"), turn("a"));
+        const first = read("s");
+        store.commit();
+
+        const other = SpendEventStore.open(new Storage("ai-spend"));
+        other.setPrices(dear);
+        other.close();
+
+        appendFileSync(pathOf("s"), turn("b"));
+        read("s");
+        store.commit();
+        const mine = costs(first.file);
+        expect(mine[0]).toBe(mine[1]);
+
+        const later = SpendEventStore.open(new Storage("ai-spend"));
+        later.setPrices(dear);
+        later.close();
+        expect(costs(first.file)).toEqual([2, 2]);
+    });
+
+    test("a copy that another process adds while the totals are read is not counted twice", () => {
+        writeFileSync(pathOf("parent"), turn("read-while-added"));
+        writeFileSync(pathOf("fork"), "");
+        const parent = read("parent");
+        const fork = read("fork");
+        store.commit();
+
+        const other = SpendEventStore.open(new Storage("ai-spend"));
+        other.setPrices(DEFAULT_PRICING);
+        const original = Database.prototype.query;
+        let added = false;
+        const query = spyOn(Database.prototype, "query").mockImplementation(function (this: Database, sql: string) {
+            if (!added && sql.includes("copied = 1 AND")) {
+                added = true;
+                writeFileSync(pathOf("fork"), turn("read-while-added"));
+                readIntoStore({
+                    store: other,
+                    driver: claudeDriver,
+                    file: pathOf("fork"),
+                    stat: statSync(pathOf("fork")),
+                    known: other.transcript(pathOf("fork")),
+                    tailReader: readTail,
+                });
+                other.commit();
+            }
+
+            return original.call(this, sql);
+        } as typeof original);
+        try {
+            expect(tokens(parent, fork)).toEqual([[parent.file, 1_000_000]]);
+            expect(added).toBe(true);
+        } finally {
+            query.mockRestore();
+            other.close();
+        }
+    });
+
+    test("a grown file whose read part was written anew is read from its start", () => {
+        writeFileSync(pathOf("s"), turn("a"));
+        const before = read("s");
+        writeFileSync(pathOf("s"), turn("b").replaceAll("1000000", "3000000") + turn("c"));
+        appendFileSync(pathOf("s"), turn("d"));
+        expect(tokens(read("s"))).toEqual([[before.file, 5_000_000]]);
+    });
+
+    test("a rewrite while a transcript is read is seen by the next run", () => {
+        writeFileSync(pathOf("s"), turn("a"));
+        const rewriting: typeof readTail = (path, offset, size) => {
+            const text = readTail(path, offset, size);
+            writeFileSync(path, turn("a").replaceAll("1000000", "3000000"));
+            utimesSync(path, 1_700_000_000, 1_700_000_000);
+            return text;
+        };
+        const first = read("s", { tailReader: rewriting });
+        expect(tokens(first)).toEqual([[first.file, 1_000_000]]);
+        expect(tokens(read("s"))).toEqual([[first.file, 3_000_000]]);
+    });
+
+    test("a Grok turn without a model is read again until the summary names it, and counts once", () => {
+        const file = join(folder, "updates.jsonl");
+        const turnCompleted = (eventId: string) =>
+            `${SafeJSON.stringify({
+                timestamp: T / 1000,
+                params: {
+                    sessionId: "g1",
+                    update: { sessionUpdate: "turn_completed", usage: { inputTokens: 10, outputTokens: 1 } },
+                    _meta: { eventId, agentTimestampMs: T },
+                },
+            })}\n`;
+        const readGrok = () =>
+            readIntoStore({
+                store,
+                driver: grokDriver,
+                file,
+                stat: statSync(file),
+                known: store.transcript(file),
+                tailReader: readTail,
+            }).transcript;
+        const seen = (number: number) => store.events(number, 0).map((event) => [event.model, event.tokens]);
+
+        writeFileSync(file, turnCompleted("e1"));
+        expect(seen(readGrok().file)).toEqual([["unknown", 11]]);
+        appendFileSync(file, turnCompleted("e2"));
+        expect(seen(readGrok().file)).toEqual([
+            ["unknown", 11],
+            ["unknown", 11],
+        ]);
+
+        writeFileSync(join(folder, "summary.json"), SafeJSON.stringify({ current_model_id: "grok-b" }));
+        const named = readGrok();
+        expect(seen(named.file)).toEqual([
+            ["grok-b", 11],
+            ["grok-b", 11],
+        ]);
+        expect(named.offset).toBe(statSync(file).size);
     });
 });

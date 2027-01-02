@@ -1072,3 +1072,77 @@ describe("searchTranscript without a buildable index", () => {
         }
     });
 });
+
+describe("the prefix mark of a turn index", () => {
+    const usageRow = (id: string, output: number) =>
+        line({
+            type: "assistant",
+            uuid: id,
+            timestamp: "2026-11-01T10:00:00Z",
+            message: { id, role: "assistant", content: [{ type: "text", text: id }], usage: { output_tokens: output } },
+        });
+    const outputOf = (file: string, dir: string) => turnIndexFor(file, { minBytes: 0, dir })?.totals.outputTokens;
+    /** Writes one digit over the `output_tokens` of the row that starts at `at`, and gives the file a new mtime. */
+    const rewriteOutput = (file: string, at: number, output: number) => {
+        const bytes = readFileSync(file);
+        const digit = bytes.indexOf('"output_tokens":', at) + '"output_tokens":'.length;
+        bytes.write(String(output), digit);
+        writeFileSync(file, bytes);
+        utimesSync(file, PINNED_MTIME + output, PINNED_MTIME + output);
+    };
+
+    test("a rewrite between the read of a page and the save of the index is seen by the next call", () => {
+        const padding = line({ type: "queue-operation", pad: "p".repeat(8000) });
+        const { file, dir } = setup(padding + usageRow("m1", 1) + padding);
+        utimesSync(file, PINNED_MTIME, PINNED_MTIME);
+        const parse = SafeJSON.parse;
+        let rewritten = false;
+        const spy = spyOn(SafeJSON, "parse").mockImplementation(((...args: Parameters<typeof parse>) => {
+            if (!rewritten) {
+                rewritten = true;
+                rewriteOutput(file, padding.length, 9);
+            }
+
+            return parse(...args);
+        }) as typeof parse);
+        try {
+            expect(outputOf(file, dir)).toBe(1);
+        } finally {
+            spy.mockRestore();
+        }
+
+        expect(outputOf(file, dir)).toBe(9);
+    });
+
+    test("above 16 MB a change between two samples keeps the totals, and one in a checked byte rebuilds them", () => {
+        const MB = 1024 * 1024;
+        /** A row that is no turn and ends at byte `end`. */
+        const fill = (from: number, end: number) => {
+            const empty = line({ type: "queue-operation", pad: "" });
+            return line({ type: "queue-operation", pad: "p".repeat(end - from - empty.length) });
+        };
+        // One row in the part that is hashed whole, one in the sampled block at 18 MB, one between two samples.
+        const starts = [MB, 18 * MB, 19 * MB + 512 * 1024];
+        let text = "";
+        for (const [i, start] of starts.entries()) {
+            text += fill(text.length, start) + usageRow(`m${i}`, 1);
+        }
+
+        text += fill(text.length, 21 * MB);
+        const { file, dir } = setup(text);
+        utimesSync(file, PINNED_MTIME, PINNED_MTIME);
+        expect(outputOf(file, dir)).toBe(3);
+
+        rewriteOutput(file, starts[2], 9);
+        expect(outputOf(file, dir)).toBe(3);
+        appendFileSync(file, usageRow("m3", 1));
+        expect(outputOf(file, dir)).toBe(4);
+
+        rewriteOutput(file, starts[1], 5);
+        expect(outputOf(file, dir)).toBe(16);
+        // Growth does not hide a change in a checked byte either.
+        rewriteOutput(file, starts[0], 7);
+        appendFileSync(file, usageRow("m4", 1));
+        expect(outputOf(file, dir)).toBe(23);
+    });
+});

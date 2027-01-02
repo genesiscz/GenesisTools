@@ -96,7 +96,7 @@ function pricedCall(call: SessionCall, agent: AgentSessionRow["provider"]): Pric
     };
 }
 
-function addCalls(cost: TranscriptCost, calls: readonly PricedCall[], now: number): void {
+function addCalls(cost: TranscriptCost, calls: readonly PricedCall[], now: number, unnamedFrom?: string): void {
     const at = new Map(cost.recent.map((call, index) => [call.id, index]));
 
     for (const call of calls) {
@@ -111,9 +111,15 @@ function addCalls(cost: TranscriptCost, calls: readonly PricedCall[], now: numbe
     }
 
     const lastHour = cost.recent.findIndex((call) => Date.parse(call.t) >= now - HOUR_MS);
+    // The calls from it on come again: a settled one would count twice.
+    const repeated = cost.recent.findIndex((call) => call.id === unnamedFrom);
     const keepFrom = Math.max(
         0,
-        Math.min(lastHour === -1 ? cost.recent.length : lastHour, cost.recent.length - RECENT_CALLS)
+        Math.min(
+            lastHour === -1 ? cost.recent.length : lastHour,
+            cost.recent.length - RECENT_CALLS,
+            repeated === -1 ? cost.recent.length : repeated
+        )
     );
 
     for (const { usd } of cost.recent.splice(0, keepFrom)) {
@@ -195,9 +201,14 @@ export async function withSessionCost(
             addCalls(
                 cost,
                 answer.calls.map((call) => pricedCall(call, row.provider)),
-                now
+                now,
+                answer.unnamedFrom
             );
-            changed ||= cost !== known || cost.cursor.offset !== answer.cursor.offset || now - cost.askedAt > HOUR_MS;
+            changed ||=
+                cost !== known ||
+                cost.cursor.offset !== answer.cursor.offset ||
+                cost.cursor.generation !== answer.cursor.generation ||
+                now - cost.askedAt > HOUR_MS;
             cost.cursor = answer.cursor;
             cost.askedAt = now;
             store.transcripts[row.filePath] = cost;

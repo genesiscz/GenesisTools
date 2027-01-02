@@ -1,4 +1,4 @@
-import { prefixMarkOf } from "@genesiscz/utils/ai/transcripts/file-scan";
+import { continuedMarkOf, prefixMarkOf } from "@genesiscz/utils/ai/transcripts/file-scan";
 import { isZstdPath } from "@genesiscz/utils/compress/zstd";
 import { readCompleteLines, type readTail } from "@genesiscz/utils/fs/complete-lines";
 import type { MonitorDriver } from "./drivers";
@@ -40,16 +40,10 @@ export function hasOnlyGrown(file: string, known: ReadSpan, stat: FileStat): boo
     return stat.size > known.size && known.offset > 0 && !isZstdPath(file);
 }
 
-/** Records in `span` that `file` was read as `stat` describes it. */
-export function stampRead(file: string, span: ReadSpan, stat: FileStat): void {
-    span.size = stat.size;
-    span.mtimeMs = stat.mtimeMs;
-    span.mark = prefixMarkOf(file, stat.size);
-}
-
 /**
  * Brings the store up to date with one transcript and returns what it knows of it then. An unchanged file is not opened, a
- * grown one is read from where the last read stopped, and any other one from its start.
+ * grown one is read from where the last read stopped, and any other one from its start. A line whose model is not known
+ * yet is read again, with all that follows it, until it can be named.
  */
 export function readIntoStore(input: {
     store: SpendEventStore;
@@ -71,11 +65,15 @@ export function readIntoStore(input: {
         return { transcript: known, parsed: false };
     }
 
-    const transcript = known && hasOnlyGrown(file, known, stat) ? known : store.begin(file, driver.id);
+    const grown = known && hasOnlyGrown(file, known, stat) ? known : undefined;
+    // Before the read, and in one pass with the check of what was read before (`continuedMarkOf`).
+    const marked = continuedMarkOf(file, grown, stat.size);
+    const transcript = grown && marked?.continues !== false ? grown : store.begin(file, driver.id);
     let { state } = transcript;
+    let held: number | undefined;
     // A live agent appends to these files, so a stat can land mid-line. Only complete lines are read, and the offset stays
     // before the unfinished one: advancing to the size would split it across two runs, and neither half would parse.
-    transcript.offset = readCompleteLines({
+    const end = readCompleteLines({
         file,
         offset: transcript.offset,
         size: stat.size,
@@ -84,10 +82,18 @@ export function readIntoStore(input: {
         onLines: (chunk, readTo) => {
             const read = parseNativeChunk({ driver, source: driver.id, file, chunk, state });
             state = read.state;
-            store.append(transcript, read.events, { readTo, state });
+            if (read.pendingAt !== undefined) {
+                held ??= readTo - Buffer.byteLength(chunk, "utf8") + read.pendingAt;
+            }
+
+            store.append(transcript, read.events, { readTo: held ?? readTo, state });
         },
     });
-    stampRead(file, transcript, stat);
+    transcript.offset = held ?? end;
+    // A held read is not all of the file: with its size at the offset, the next run reads on from there.
+    transcript.size = held ?? stat.size;
+    transcript.mtimeMs = stat.mtimeMs;
+    transcript.mark = held === undefined ? marked?.mark : undefined;
     store.finish(transcript);
     return { transcript, parsed: true };
 }

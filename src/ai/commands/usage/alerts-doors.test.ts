@@ -649,12 +649,96 @@ describe("tools ai usage sessions --cost", () => {
         expect(await Bun.file(path).exists()).toBe(false);
         await ask(true);
 
-        // The first line no longer holds a call: only a full read would notice, and lose its dollars.
-        await Bun.write(file, `${" ".repeat(first.length - 1)}\n${padding}${line("m2", "2026-11-03T09:30:00Z")}`);
+        const second = line("m2", "2026-11-03T09:30:00Z");
+        await Bun.write(file, first + padding + second);
         const two = await ask(true);
         expect(two?.spentUsd).toBeCloseTo(one * 2, 6);
         expect(two?.usdPerHour).toBeCloseTo(one, 6);
+
+        // The first line no longer holds a call, and the bytes before the cursor stay: the file was written anew.
+        await Bun.write(file, `${" ".repeat(first.length - 1)}\n${padding}${second}`);
+        expect((await ask(true))?.spentUsd).toBeCloseTo(one, 6);
         removeDbFile(file);
         removeDbFile(path);
+    });
+
+    test("calls that are read again behind a Grok call without a model are counted once", async () => {
+        const folder = join(tmpdir(), `gt-session-cost-held-${process.pid}`);
+        const updates = join(folder, "updates.jsonl");
+        const path = join(folder, "store.json");
+        const usage = { inputTokens: 1000, outputTokens: 1000 };
+        const turn = (event: string, modelUsage?: Record<string, unknown>) =>
+            `${SafeJSON.stringify({
+                params: {
+                    sessionId: "g1",
+                    update: {
+                        sessionUpdate: "turn_completed",
+                        usage: { ...usage, ...(modelUsage ? { modelUsage } : {}) },
+                    },
+                    _meta: { eventId: event, agentTimestampMs: NOW.getTime() - 5 * 3_600_000 },
+                },
+            })}\n`;
+        // More priced calls than stay replaceable, all older than an hour.
+        const priced = Array.from({ length: 60 }, (_, i) => turn(`e${i}`, { "grok-4.6": usage }));
+        await Bun.write(updates, turn("pending") + priced.join(""));
+        const row: AgentSessionRow = {
+            provider: "grok",
+            sessionId: "g1",
+            title: null,
+            cwd: "/repo",
+            cwdShort: "~/repo",
+            project: null,
+            mtime: NOW.getTime(),
+            model: null,
+            account: null,
+            filePath: join(folder, "chat_history.jsonl"),
+        };
+        const ask = async () => (await withSessionCost([row], { now: NOW.getTime(), path }))[0]?.spentUsd;
+
+        const first = await ask();
+        expect(first).toBeGreaterThan(0);
+        expect(await ask()).toBe(first ?? null);
+        removeDbFile(path);
+        removeDbFile(updates);
+    });
+
+    test("calls that never get a model do not pile up in the store", async () => {
+        const folder = join(tmpdir(), `gt-session-cost-unnamed-${process.pid}`);
+        const filePath = join(folder, "rollout-2026-11-03T04-00-00-thread.jsonl");
+        const path = join(folder, "store.json");
+        const calls = Array.from({ length: 60 }, (_, i) =>
+            SafeJSON.stringify({
+                timestamp: new Date(NOW.getTime() - 5 * 3_600_000 + i * 1000).toISOString(),
+                type: "event_msg",
+                payload: {
+                    type: "token_count",
+                    info: {
+                        total_token_usage: { input_tokens: (i + 1) * 100, output_tokens: i + 1 },
+                        last_token_usage: { input_tokens: 100, output_tokens: 1 },
+                    },
+                },
+            })
+        );
+        await Bun.write(filePath, `${calls.join("\n")}\n`);
+        const row: AgentSessionRow = {
+            provider: "codex",
+            sessionId: "c1",
+            title: null,
+            cwd: "/repo",
+            cwdShort: "~/repo",
+            project: null,
+            mtime: NOW.getTime(),
+            model: null,
+            account: null,
+            filePath,
+        };
+        await withSessionCost([row], { now: NOW.getTime(), path });
+        const stored: { transcripts: Record<string, { recent: Array<{ model: string }> }> } =
+            await Bun.file(path).json();
+        const kept = stored.transcripts[filePath].recent;
+        expect(kept.length).toBe(50);
+        expect(kept[0].model).toBe("unknown");
+        removeDbFile(path);
+        removeDbFile(filePath);
     });
 });

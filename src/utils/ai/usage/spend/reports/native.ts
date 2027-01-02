@@ -145,6 +145,8 @@ export interface NativeChunkResult {
     events: SpendEvent[];
     /** Feed back as `state` for the next chunk of the same file. */
     state: unknown;
+    /** Byte offset in the chunk of the first line with an event whose model is not known yet (`modelPending`). */
+    pendingAt?: number;
 }
 
 /**
@@ -176,8 +178,15 @@ function parseDriverChunk(options: NativeChunkOptions, layout: PathLayout): Nati
     const sessionId = layout.session(file);
     const project = layout.project(file);
 
-    for (const line of chunk.split("\n")) {
+    const lines = chunk.split("\n");
+    let pendingLine: number | undefined;
+
+    for (const [index, line] of lines.entries()) {
         parser.parseLine(line, (event: DriverUsageEvent) => {
+            if (event.modelPending) {
+                pendingLine ??= index;
+            }
+
             events.push({
                 source,
                 id: event.id,
@@ -199,7 +208,21 @@ function parseDriverChunk(options: NativeChunkOptions, layout: PathLayout): Nati
         });
     }
 
-    return { events, state: parser.snapshot() };
+    return {
+        events,
+        state: parser.snapshot(),
+        ...(pendingLine === undefined
+            ? {}
+            : {
+                  pendingAt: Buffer.byteLength(
+                      lines
+                          .slice(0, pendingLine)
+                          .map((line) => `${line}\n`)
+                          .join(""),
+                      "utf8"
+                  ),
+              }),
+    };
 }
 
 /**

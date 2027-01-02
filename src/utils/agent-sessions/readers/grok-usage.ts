@@ -92,6 +92,8 @@ export function createGrokUsageParser(options: CreateGrokParserOptions): DriverL
             const usage = update.usage;
             const perModel = usage.modelUsage;
             let rows: [string, GrokModelUsage][];
+            // A turn without `modelUsage` is one row, whose model comes from beside the transcript.
+            const sole = !perModel || Object.keys(perModel).length === 0;
             if (perModel && Object.keys(perModel).length > 0) {
                 rows = Object.entries(perModel).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
             } else {
@@ -128,9 +130,13 @@ export function createGrokUsageParser(options: CreateGrokParserOptions): DriverL
                 const ticks = num(modelUsage.costUsdTicks) || soleRowTicks;
                 const eventId = meta?.eventId;
                 const event: DriverUsageEvent = {
+                    // A sole row is named without its model, so that a later read that can name it replaces it.
                     id: eventId
-                        ? `${eventId}|${model}`
-                        : `${sessionId}|${ms}|${model}|${inputTokens}|${outputTokens}|${cacheReadTokens}|${cacheCreationTokens}|${reasoningTokens}`,
+                        ? sole
+                            ? eventId
+                            : `${eventId}|${model}`
+                        : `${sessionId}|${ms}|${sole ? "" : model}|${inputTokens}|${outputTokens}|${cacheReadTokens}|${cacheCreationTokens}|${reasoningTokens}`,
+                    ...(sole && !sessionModel ? { modelPending: true } : {}),
                     model,
                     timestamp,
                     inputTokens,

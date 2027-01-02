@@ -126,6 +126,12 @@ function prefixIdentity(fd: number): { key: string; generation: string } {
     };
 }
 
+/** Which file stands at `fd`, with its size and change times: equal means that no byte of it was written. */
+export function fileStamp(fd: number): string {
+    const { key, generation } = prefixIdentity(fd);
+    return `${key}:${generation}`;
+}
+
 export interface PrefixCheckpoint {
     digest: string;
     /** False when the file changed while it was read. */
@@ -420,6 +426,50 @@ export function prefixMarkOf(path: string, offset: number): string | undefined {
         return markBefore(fd, offset);
     } catch (error) {
         logger.debug({ error, path, offset }, "[transcripts] no mark of a file's start");
+        return undefined;
+    } finally {
+        if (fd !== null) {
+            closeSync(fd);
+        }
+    }
+}
+
+/**
+ * The mark of a file's first `size` bytes, and whether its first `known.size` bytes are still the ones `known.mark`
+ * names, in one pass over them. Take it before the new bytes are parsed: a rewrite during that read then leaves a mark
+ * that the file no longer has. Undefined when the file cannot be read.
+ */
+export function continuedMarkOf(
+    path: string,
+    known: { size: number; mark?: string } | undefined,
+    size: number
+): { mark: string; continues: boolean } | undefined {
+    let fd: number | null = null;
+    try {
+        fd = openSync(path, "r");
+        if (known?.mark === undefined || known.size > size) {
+            return { mark: markBefore(fd, size), continues: known?.mark === undefined };
+        }
+
+        const prefix = readPrefixMark(fd, known.size);
+        if (prefix.digest() !== known.mark) {
+            return { mark: markBefore(fd, size), continues: false };
+        }
+
+        const chunk = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, size - known.size));
+        for (let at = known.size; at < size; ) {
+            const count = readSync(fd, chunk, 0, Math.min(chunk.length, size - at), at);
+            if (count === 0) {
+                throw new Error("Transcript shortened while checking its consumed prefix");
+            }
+
+            prefix.update(chunk.subarray(0, count));
+            at += count;
+        }
+
+        return { mark: prefix.finish().digest, continues: true };
+    } catch (error) {
+        logger.debug({ error, path, size }, "[transcripts] no mark of a grown file");
         return undefined;
     } finally {
         if (fd !== null) {

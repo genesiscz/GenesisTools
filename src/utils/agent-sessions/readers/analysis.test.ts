@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -366,7 +366,14 @@ describe("the analysis members of the three readers", () => {
             timestamp: 1_787_418_712 + output,
             params: {
                 sessionId: "g1",
-                update: { sessionUpdate: "turn_completed", usage: { inputTokens: 10, outputTokens: output } },
+                update: {
+                    sessionUpdate: "turn_completed",
+                    usage: {
+                        inputTokens: 10,
+                        outputTokens: output,
+                        modelUsage: { "grok-a": { inputTokens: 10, outputTokens: output } },
+                    },
+                },
                 _meta: { eventId: event, agentTimestampMs: (1_787_418_712 + output) * 1000 },
             },
         });
@@ -473,5 +480,67 @@ describe("the analysis members of the three readers", () => {
         expect(calls.supported && calls.items.map((call) => [call.model, call.output])).toEqual([["m-grok", 1]]);
         expect((await grokHistoryReader.analysis.compactions(chat)).supported).toBe(false);
         expect((await grokHistoryReader.analysis.quotaReadings(chat)).supported).toBe(false);
+    });
+});
+
+describe("the cursor of the appended calls", () => {
+    const usage = { input_tokens: 10, output_tokens: 5 };
+    const claude = (id: string) => ({
+        type: "assistant",
+        timestamp: "2026-11-01T10:00:05Z",
+        message: { id, model: "m-a", usage },
+    });
+
+    test("an untouched file is not read again, and a cursor with the former mark reads it whole once", async () => {
+        const path = transcript("cursor.jsonl", [claude("m1")]);
+        const first = await claudeHistoryReader.analysis.appendedCalls(path);
+        if (!first.supported) {
+            throw new Error(first.reason);
+        }
+
+        // A wrong mark goes unnoticed only when no byte is looked at.
+        const untouched = await claudeHistoryReader.analysis.appendedCalls(path, { ...first.cursor, mark: "x" });
+        expect(untouched).toMatchObject({ calls: [], restarted: false });
+
+        const former = { offset: first.cursor.offset, mark: "0123456789abcdef" };
+        const again = await claudeHistoryReader.analysis.appendedCalls(path, former);
+        expect(again).toMatchObject({ restarted: true, calls: [{ id: "m1" }] });
+    });
+
+    test("a Grok call without a model is read again until the session's summary names it, under one id", async () => {
+        const turn = (event: string, modelUsage?: Record<string, unknown>) => ({
+            timestamp: 1_787_418_712,
+            params: {
+                sessionId: "g1",
+                update: {
+                    sessionUpdate: "turn_completed",
+                    usage: { inputTokens: 10, outputTokens: 1, ...(modelUsage ? { modelUsage } : {}) },
+                },
+                _meta: { eventId: event, agentTimestampMs: 1_787_418_712_000 },
+            },
+        });
+        const named = turn("e1", { "grok-a": { inputTokens: 10, outputTokens: 1 } });
+        const updates = transcript("updates.jsonl", [named, turn("e2")]);
+        const asked = join(updates, "..", "chat_history.jsonl");
+        const ask = async (cursor?: CallCursor) => {
+            const read = await grokHistoryReader.analysis.appendedCalls(asked, cursor);
+            if (!read.supported) {
+                throw new Error(read.reason);
+            }
+
+            return read;
+        };
+        const held = Buffer.byteLength(`${SafeJSON.stringify(named)}\n`);
+
+        const first = await ask();
+        const second = await ask(first.cursor);
+        expect([first.cursor.offset, second.cursor.offset]).toEqual([held, held]);
+        expect(second.restarted).toBe(false);
+        expect(second.calls.map((call) => [call.id, call.model])).toEqual([["e2", "unknown"]]);
+
+        appendFileSync(join(updates, "..", "summary.json"), SafeJSON.stringify({ current_model_id: "grok-b" }));
+        const third = await ask(second.cursor);
+        expect(third.calls.map((call) => [call.id, call.model])).toEqual([["e2", "grok-b"]]);
+        expect(third.cursor.offset).toBe(statSync(updates).size);
     });
 });

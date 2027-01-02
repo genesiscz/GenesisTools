@@ -233,6 +233,8 @@ export function withSpendStore<T>(
 
 export class SpendEventStore {
     private prices: PricingTable = {};
+    /** Names `prices`; null until a run gave its table. */
+    private pricesDigest: string | null = null;
     private readonly models = new Map<string, number>();
     /** Since when a group of writes is open. */
     private openSince: number | null = null;
@@ -394,10 +396,16 @@ export class SpendEventStore {
     /** Takes the price table of this run. Costs that were counted with another one are counted again. */
     setPrices(prices: PricingTable): void {
         this.prices = prices;
-        const digest = createHash("sha256")
+        this.pricesDigest = createHash("sha256")
             .update(`${PRICE_RULES_VERSION}\n${SafeJSON.stringify(prices, { strict: true })}`)
             .digest("hex");
-        if (this.fact("prices") === digest) {
+        this.reprice();
+    }
+
+    /** Makes the stored costs those of this run's table, and records which table that is. */
+    private reprice(): void {
+        const digest = this.pricesDigest;
+        if (digest === null || this.fact("prices") === digest) {
             return;
         }
 
@@ -501,7 +509,9 @@ export class SpendEventStore {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
              ON CONFLICT (file, id) DO UPDATE SET t = ?3, model = ?4, input = ?5, output = ?6, cache_write = ?7,
                cache_write_1h = ?8, cache_read = ?9, tier = ?10, sums_requests = ?11, recorded = ?12, sidechain = 0,
-               tokens = ?14, cost = ?15 WHERE sidechain = 1 AND ?13 = 0`
+               tokens = ?14, cost = ?15
+             WHERE (sidechain = 1 AND ?13 = 0)
+               OR (model <> ?4 AND model = (SELECT model FROM models WHERE name = 'unknown'))`
         );
         // Two are enough: when an event stands in two other transcripts, both are marked already. The index alone answers.
         const elsewhere = this.db.query<{ file: number }, [bigint, number]>(
@@ -509,10 +519,13 @@ export class SpendEventStore {
         );
         const mark = this.db.query("UPDATE events SET copied = 1 WHERE file = ? AND id = ?");
         this.write(() => {
+            // Another process can have priced the store with its table since `setPrices`. Under the write lock, so no
+            // cost is ever stored beside a digest of another table.
+            this.reprice();
             // Not the final size and time: until `finish`, the transcript reads as one that has grown since.
             const { changes } = this.db
                 .query(
-                    "UPDATE transcripts SET size = ?1, read_to = ?1, state = ?2, mtime_ms = MAX(mtime_ms, ?3) WHERE file = ?4 AND reader = ?5"
+                    "UPDATE transcripts SET size = ?1, read_to = ?1, mark = NULL, state = ?2, mtime_ms = MAX(mtime_ms, ?3) WHERE file = ?4 AND reader = ?5"
                 )
                 .run(end.readTo, stateText(end.state), Date.now(), into.file, into.reader);
             if (changes === 0) {
@@ -606,12 +619,21 @@ export class SpendEventStore {
             const inside = `t >= ?${i * 2 + 3} AND t < ?${i * 2 + 4}`;
             return [`TOTAL(CASE WHEN ${inside} THEN cost END)`, `TOTAL(CASE WHEN ${inside} THEN tokens END)`];
         });
-        const rows = this.db
-            .query<Record<string, number>, number[]>(
-                `SELECT file, ${columns.map((column, i) => `${column} AS s${i}`).join(", ")}
-                 FROM events INDEXED BY events_in_window WHERE copied = 0 AND t >= ?1 AND t < ?2 GROUP BY file`
-            )
-            .all(from, to, ...windows.flatMap((window) => [window.from, window.to]));
+        // One snapshot for both: a copy that another process adds in between would count its event twice.
+        const { rows, copies } = this.db.transaction(() => ({
+            rows: this.db
+                .query<Record<string, number>, number[]>(
+                    `SELECT file, ${columns.map((column, i) => `${column} AS s${i}`).join(", ")}
+                     FROM events INDEXED BY events_in_window WHERE copied = 0 AND t >= ?1 AND t < ?2 GROUP BY file`
+                )
+                .all(from, to, ...windows.flatMap((window) => [window.from, window.to])),
+            copies: this.db
+                .query<CopyRow, [number, number]>(
+                    `SELECT CAST(id AS TEXT) AS id, file, t, tokens, cost, sidechain
+                     FROM events INDEXED BY events_in_window WHERE copied = 1 AND t >= ? AND t < ?`
+                )
+                .all(from, to),
+        }))();
         for (const row of rows) {
             if (files.has(row.file)) {
                 sums.set(
@@ -622,12 +644,6 @@ export class SpendEventStore {
         }
 
         const winners = new Map<string, CopyRow>();
-        const copies = this.db
-            .query<CopyRow, [number, number]>(
-                `SELECT CAST(id AS TEXT) AS id, file, t, tokens, cost, sidechain
-                 FROM events INDEXED BY events_in_window WHERE copied = 1 AND t >= ? AND t < ?`
-            )
-            .all(from, to);
         for (const copy of copies) {
             const best = winners.get(copy.id);
             const wins =

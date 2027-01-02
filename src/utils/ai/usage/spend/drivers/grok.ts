@@ -38,7 +38,8 @@ import type { DriverRoot, MonitorDriver } from "./types";
  *     (`recordedCost: "metering"` below, applied by `priceUsage` in `priced-usage.ts`).
  *   - a row sums the turn's `modelCalls`, so it is `aggregate` and prices at the
  *     base band: no single request's prompt length survives.
- *   - dedup is `eventId|model`, falling back to the token fingerprint.
+ *   - dedup is `eventId|model` (`eventId` alone for a turn without `modelUsage`), falling
+ *     back to the token fingerprint.
  */
 
 /** `summary.json` next to `updates.jsonl` names the session's model. */
