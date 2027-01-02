@@ -3530,6 +3530,13 @@
               },
               "clip": {
                 "type": "string"
+              },
+              "sound": {
+                "type": "string",
+                "enum": [
+                  "fade",
+                  "cut"
+                ]
               }
             },
             "required": [
@@ -5456,6 +5463,10 @@
             "type": "number",
             "minimum": 0.02,
             "maximum": 16
+          },
+          "joinSound": {
+            "type": "string",
+            "const": "cut"
           }
         },
         "required": [
@@ -9149,6 +9160,10 @@
             "type": "number",
             "minimum": 0.02,
             "maximum": 16
+          },
+          "joinSound": {
+            "type": "string",
+            "const": "cut"
           }
         },
         "required": [
@@ -9579,6 +9594,13 @@
             "type": "integer",
             "minimum": 50,
             "maximum": 2000
+          },
+          "sound": {
+            "type": "string",
+            "enum": [
+              "fade",
+              "cut"
+            ]
           }
         },
         "required": [

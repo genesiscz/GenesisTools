@@ -19,7 +19,7 @@ export function register(program: Command): void {
     program
         .command("apply")
         .description(
-            `Change a recording's edit with JSON ops, in order, saved once (the open editor window reloads it), e.g. {"op":"cut","from":4,"to":"0:09"}. Ops: ${EDIT_OP_NAMES.join(", ")}; for a frames recording of several displays also ${DISPLAY_OP_NAMES.join(", ")} (they remake its movie first, as one undo step; ${toolCommand("recorder displays")} lists its segments); a wrong or missing field names the right ones, and the REPL's help("movies") documents each. Times are source seconds or "mm:ss"`
+            `Change a recording's edit with JSON ops, in order, saved once (the open editor window reloads it), e.g. {"op":"cut","from":4,"to":"0:09"}. Ops: ${EDIT_OP_NAMES.join(", ")}; for a frames recording of several displays also ${DISPLAY_OP_NAMES.join(", ")} (they remake its movie first, as one undo step; ${toolCommand("recorder displays")} lists its segments); the transition op takes sound "fade" (the default) or "cut", and after cutWords or cutFillers that join cuts unless it says "fade"; a wrong or missing field names the right ones, and the REPL's help("movies") documents each. Times are source seconds or "mm:ss"`
         )
         .argument("<recording>", "a library id, `last`, a recording folder, a movie or an edit.json")
         .argument("<ops>", "one op or an array of ops as JSON, or - to read them from stdin")

@@ -559,11 +559,17 @@ enum EditOpDiff {
     /// look whose numbers a hand changed as those numbers: the service names that copy.
     private static func transitionOp(_ join: EditProject.Transition, clip: String?, before: EditProject.Transitions, after: EditProject.Transitions) -> EditOp.Transition {
         let id = join.lookID
+        // The service keeps a join's sound when an op names none, so a way back to `fade` is said.
+        let was = clip.flatMap { before.joins?[$0] } ?? before.default
+        // One join's `fade` is a word of its own; the default never holds it, so there it only undoes a `cut`.
+        let sound: EditProject.TransitionSound? = clip == nil
+            ? (join.sound == .cut ? .cut : was.sound == .cut ? .fade : nil)
+            : (join.sound == was.sound ? nil : join.sound ?? .fade)
         if let shape = after.looks?[id], shape != before.looks?[id], shape != EditProject.TransitionShape.legacy[id] {
-            return EditOp.Transition(look: .own(shape), ms: join.ms, clip: clip)
+            return EditOp.Transition(look: .own(shape), ms: join.ms, clip: clip, sound: sound)
         }
-        if let kind = join.kindShown { return EditOp.Transition(kind: choice(kind), ms: join.ms, clip: clip) }
-        return EditOp.Transition(look: .id(id), ms: join.ms, clip: clip)
+        if let kind = join.kindShown { return EditOp.Transition(kind: choice(kind), ms: join.ms, clip: clip, sound: sound) }
+        return EditOp.Transition(look: .id(id), ms: join.ms, clip: clip, sound: sound)
     }
 
     private static func choice(_ kind: EditProject.TransitionKind) -> EditOp.TransitionChoice {

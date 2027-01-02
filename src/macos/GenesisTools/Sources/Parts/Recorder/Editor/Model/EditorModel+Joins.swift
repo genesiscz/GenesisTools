@@ -56,8 +56,13 @@ extension EditorModel {
     // MARK: A look
 
     /// Gives joins a look of the library or of the edit, with its own length.
-    func setTransition(_ look: EditOp.TransitionLookChoice, ms: Int? = nil, for scope: JoinScope) {
-        edit(Self.transitionOps(look, ms: ms, for: scope, joins: joins).map(EditOp.transition))
+    func setTransition(_ look: EditOp.TransitionLookChoice, ms: Int? = nil, sound: EditProject.TransitionSound? = nil, for scope: JoinScope) {
+        let ops = Self.transitionOps(look, ms: ms, for: scope, joins: joins).map { op in
+            var op = op
+            if op.kind != .default { op.sound = sound }
+            return EditOp.transition(op)
+        }
+        edit(ops)
     }
 
     nonisolated static func transitionOps(_ look: EditOp.TransitionLookChoice, ms: Int?, for scope: JoinScope, joins: [EditJoin]) -> [EditOp.Transition] {
@@ -74,7 +79,10 @@ extension EditorModel {
 
     /// The transition of one join everywhere, with every number that was changed.
     func useAtAllJoins(_ join: EditJoin) {
-        setTransition(.id(join.transition.lookID), ms: join.transition.ms, for: .all)
+        // The join's sound goes with it; `fade` is said, because the service keeps what a place had otherwise.
+        // Only what the transition says: a piece that starts at once for its cut words does not make every join cut.
+        let sound = join.transition.sound ?? project.transitions?.default.sound ?? .fade
+        setTransition(.id(join.transition.lookID), ms: join.transition.ms, sound: sound, for: .all)
         show("All \(Plural.count(seenJoins.count, "join")) play this now.", error: false)
     }
 

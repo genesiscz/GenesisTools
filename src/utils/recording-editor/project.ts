@@ -172,6 +172,11 @@ const clipSchema = z.object({
     fromUs: wholeUs(z.number().int().nonnegative()),
     toUs: wholeUs(z.number().int().nonnegative()),
     speed: z.number().min(CLIP_SPEED.min).max(CLIP_SPEED.max).default(1),
+    /**
+     * Words were cut out before this piece (cutWords, cutFillers), so its sound starts at once: a crossfade would play
+     * a rest of them again. The sound a join's own transition says wins.
+     */
+    joinSound: z.literal("cut").optional(),
 });
 
 const ZOOM_TRACK_MAX = 200;
@@ -1273,13 +1278,19 @@ function checkRange(project: EditProject, fromUs: number, toUs: number): void {
     }
 }
 
+/** For the second part of a piece: what was said about the piece's start stays with the first part. */
+function withoutJoinSound<T extends { joinSound?: "cut" }>(clip: T): T {
+    const { joinSound: _start, ...rest } = clip;
+    return rest as T;
+}
+
 /** Splits every clip that holds `sourceUs` strictly inside it; a point near a clip edge changes nothing. */
 export function splitAt(project: EditProject, sourceUs: number): EditProject {
     const clips = project.clips.flatMap((clip) =>
         sourceUs - clip.fromUs >= MINIMUM_CLIP_US && clip.toUs - sourceUs >= MINIMUM_CLIP_US
             ? [
                   { ...clip, toUs: sourceUs },
-                  { ...clip, id: newId("c"), fromUs: sourceUs },
+                  { ...withoutJoinSound(clip), id: newId("c"), fromUs: sourceUs },
               ]
             : [clip]
     );
@@ -1290,19 +1301,41 @@ export function splitAt(project: EditProject, sourceUs: number): EditProject {
  * Removes a source range from the movie: each clip it touches keeps its part before `fromUs` and its part after `toUs`,
  * with no minimum on the cut itself. A kept part shorter than one frame is dropped. The first kept part keeps the
  * clip's id, so a join keyed by that clip (its own transition) stays on it when the cut takes the clip's head.
+ * With `words`, the cut takes spoken words out, and the piece that starts right after it gets `joinSound: "cut"`.
  */
-export function cutRange(project: EditProject, fromUs: number, toUs: number): EditProject {
+export function cutRange(
+    project: EditProject,
+    fromUs: number,
+    toUs: number,
+    { words = false }: { words?: boolean } = {}
+): EditProject {
     checkRange(project, fromUs, toUs);
+    const startsAtOnce = (clip: EditClip): EditClip => (words ? { ...clip, joinSound: "cut" } : clip);
+    // The cut took the end of what played before, so the next piece starts right after it.
+    let tookTheEnd = false;
     const clips = project.clips.flatMap((clip) => {
         if (clip.toUs <= fromUs || clip.fromUs >= toUs) {
-            return [clip];
+            const next = tookTheEnd ? startsAtOnce(clip) : clip;
+            tookTheEnd = false;
+            return [next];
         }
 
-        const pieces = [
-            { ...clip, toUs: Math.min(clip.toUs, fromUs) },
-            { ...clip, fromUs: Math.max(clip.fromUs, toUs) },
-        ].filter((piece) => piece.toUs - piece.fromUs >= MINIMUM_CLIP_US);
-        return pieces.map((piece, index) => (index === 0 ? piece : { ...piece, id: newId("c") }));
+        const before = { ...clip, toUs: Math.min(clip.toUs, fromUs) };
+        const after = { ...clip, fromUs: Math.max(clip.fromUs, toUs) };
+        const keepsBefore = before.toUs - before.fromUs >= MINIMUM_CLIP_US;
+        const keepsAfter = after.toUs - after.fromUs >= MINIMUM_CLIP_US;
+        const pieces: EditClip[] = [];
+
+        if (keepsBefore) {
+            pieces.push(tookTheEnd ? startsAtOnce(before) : before);
+        }
+
+        if (keepsAfter) {
+            pieces.push(startsAtOnce(keepsBefore ? { ...withoutJoinSound(after), id: newId("c") } : after));
+        }
+
+        tookTheEnd = !keepsAfter;
+        return pieces;
     });
 
     if (clips.length === 0) {
@@ -1826,7 +1859,7 @@ export function speedRange(project: EditProject, fromUs: number, toUs: number, s
  * alone is played again: a second replay of the same moment does not repeat the first replay too.
  */
 /** A part of the movie as a clip of its own, inside the movie. */
-function playedPart(project: EditProject, { fromUs, toUs, speed = 1 }: Omit<EditClip, "id">): EditClip {
+function playedPart(project: EditProject, { fromUs, toUs, speed = 1, joinSound }: Omit<EditClip, "id">): EditClip {
     assertClipSpeed(speed);
     const end = Math.min(toUs, project.source.durationUs);
 
@@ -1834,7 +1867,7 @@ function playedPart(project: EditProject, { fromUs, toUs, speed = 1 }: Omit<Edit
         throw new RangeError(`a part of the movie from ${fromUs} to ${toUs} is too short to play`);
     }
 
-    return { id: newId("c"), fromUs, toUs: end, speed };
+    return { id: newId("c"), fromUs, toUs: end, speed, ...(joinSound ? { joinSound } : {}) };
 }
 
 /**
@@ -1873,7 +1906,9 @@ function onceEach(parts: readonly EditClip[]): EditClip[] {
         }
 
         taken.push(
-            ...free.filter((span) => span.toUs - span.fromUs >= MINIMUM_CLIP_US).map((span) => ({ ...part, ...span }))
+            ...free
+                .filter((span) => span.toUs - span.fromUs >= MINIMUM_CLIP_US)
+                .map((span, index) => ({ ...(index === 0 ? part : withoutJoinSound(part)), ...span }))
         );
     }
 
@@ -4349,7 +4384,10 @@ function applyOpItself(project: EditProject, op: EditOp, facts: OpFacts): EditPr
                           }),
                           ...(op.padMs !== undefined ? { padMs: op.padMs } : {}),
                       });
-            return cutRanges(cuts).reduce((next, cut) => cutRange(next, cut.fromUs, cut.toUs), project);
+            return cutRanges(cuts).reduce(
+                (next, cut) => cutRange(next, cut.fromUs, cut.toUs, { words: true }),
+                project
+            );
         }
         case "denoise": {
             if (op.enabled === false) {

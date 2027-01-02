@@ -385,6 +385,11 @@ export const env = {
         // RUN_INTEGRATION=1 turn on every such test, and "0" or "false" turns them off.
         shouldRunE2E: () => isOptIn("RUN_E2E"),
         shouldRunIntegration: () => isOptIn("RUN_INTEGRATION"),
+        /**
+         * `RUN_RENDER=1`: render a whole movie with the installed app. A switch of its own, because it loads the Mac's
+         * video encoder, and `RUN_INTEGRATION` also turns on tests that have nothing to do with that.
+         */
+        shouldRunRender: () => isOptIn("RUN_RENDER"),
         shouldSkipNetworkTests: () => isNonEmpty("SKIP_NETWORK_TESTS"),
         shouldRunLiveSmoke: () => isFlag("SHOPS_LIVE_SMOKE") || isFlag("RUN_LIVE_SMOKE"),
         shouldRunShopsLiveItesco: () => isFlag("SHOPS_LIVE_ITESCO"),

@@ -25,6 +25,9 @@ export function kindOfLook(look: string): TransitionKind {
     return TRANSITION_KINDS.find((kind) => kind === look) ?? "crossfade";
 }
 
+/** What the sound does at a join with a transition: `fade` crosses the two pieces over, `cut` changes it at once. */
+export const TRANSITION_SOUNDS = ["fade", "cut"] as const;
+
 export const transitionSchema = z.object({
     kind: z.enum(TRANSITION_KINDS).optional(),
     look: lookIdSchema.optional(),
@@ -33,6 +36,8 @@ export const transitionSchema = z.object({
      * of its neighbouring clip, so a short clip next to the join shortens it (`transitionJoins`' `halfUs`).
      */
     ms: z.number().int().min(50).max(2000).default(300),
+    /** Absent is `fade`, and only `cut` is written. */
+    sound: z.enum(TRANSITION_SOUNDS).optional(),
 });
 export type JoinTransition = z.infer<typeof transitionSchema>;
 

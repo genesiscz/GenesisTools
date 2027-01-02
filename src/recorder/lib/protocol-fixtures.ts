@@ -399,7 +399,7 @@ const EXAMPLE_OPS: readonly unknown[] = [
     { op: "endCard", enabled: false },
     // Round 4 fx-render: transitions, lens, tilt.
     { op: "transition", kind: "crossfade", ms: 400 },
-    { op: "transition", clip: "c2", kind: "blur" },
+    { op: "transition", clip: "c2", kind: "blur", sound: "cut" },
     { op: "transition", clip: "c2", kind: "default" },
     {
         op: "lens",
@@ -792,7 +792,7 @@ function goldenProjects(): Array<{ name: string; project: EditProject }> {
                 clips: [
                     { id: "c1", fromUs: 0, toUs: 5_000_000, speed: 1 },
                     { id: "c2", fromUs: 5_000_000, toUs: 5_016_668, speed: 0.02 },
-                    { id: "c3", fromUs: 5_016_668, toUs: 10_000_000, speed: 1 },
+                    { id: "c3", fromUs: 5_016_668, toUs: 10_000_000, speed: 1, joinSound: "cut" },
                 ],
                 matte: "clip.mp4.matte.json",
                 texts: [

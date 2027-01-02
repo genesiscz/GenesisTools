@@ -170,6 +170,8 @@ struct EditProject: Codable, Equatable {
         var toUs: Int64
         /// 0.02 to 16; 2 plays the clip in half its time.
         var speed: Double = 1
+        /// Only `cut`: words were cut out before this piece, so its sound starts at once. A join's own sound wins.
+        var joinSound: TransitionSound?
 
         var sourceDurationUs: Int64 { max(0, toUs - fromUs) }
         /// A speed the decoder would refuse (0, negative, or not finite) plays at 1 rather than trapping on Int64(inf).
@@ -709,12 +711,19 @@ struct EditProject: Codable, Equatable {
         case none, crossfade, zoom, blur
     }
 
+    /// The sound at a join with a transition: `fade` crosses the two pieces over, `cut` changes it at once.
+    enum TransitionSound: String, Codable {
+        case fade, cut
+    }
+
     /// One join's transition: `look` names a look of `Transitions.looks`, `ms` is its whole length, centred on the join.
     /// `kind` is the older name of the first four looks; `look` wins over it.
     struct Transition: Codable, Equatable {
         var kind: TransitionKind?
         var look: String?
         var ms = 300
+        /// What the sound does at the join; absent is `fade`.
+        var sound: TransitionSound?
 
         static let cut = "cut"
         static func lookID(of kind: TransitionKind) -> String { kind == .none ? cut : kind.rawValue }
