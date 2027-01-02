@@ -636,6 +636,21 @@ describe("a person changes a clip", () => {
         expect(await hook()).toBe("Mistr proti aligátorovi");
     });
 
+    test("the switch of the captions is off while they wait as an idea, and one press brings them in", async () => {
+        const shown = async () => {
+            const state = await openClip(movie);
+            return [state.look.captions, shownLook(state.look, state).captions.value];
+        };
+        expect((await only("acting-captions")).state).toBe("proposed");
+        expect(edit().texts ?? []).toEqual([]);
+        expect(await shown()).toEqual([true, false]);
+        await setCaptions(movie, {});
+        expect((edit().texts ?? []).length).toBeGreaterThan(0);
+        expect(await shown()).toEqual([true, true]);
+        await setCaptions(movie, { off: true });
+        expect(await shown()).toEqual([false, false]);
+    });
+
     test("a layout that is chosen for the clip wins over one that was chosen for its scenes before", async () => {
         const camera = { x: 0.7, y: 0, width: 0.3, height: 0.3 };
         const choices = [{ fromSec: 0, toSec: 30, layout: "game-full" as const, boxes: { camera } }];
