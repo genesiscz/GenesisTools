@@ -211,7 +211,7 @@ private struct VoicePage: View {
                 Spacer()
                 if model.isSpeaking { Text("It speaks the sentence…").font(.callout).foregroundStyle(.secondary) }
                 Button { Task { await model.listen() } } label: {
-                    Label(isPlaying ? "Stop" : "Listen", systemImage: isPlaying ? "stop.fill" : "play.fill").frame(minWidth: 64)
+                    Label(isPlaying ? "Stop" : "Play", systemImage: isPlaying ? "stop.fill" : "play.fill").frame(minWidth: 64)
                 }
                 .buttonStyle(.kit(.primary, hue: .play)).disabled(model.isSpeaking)
             }

@@ -144,11 +144,6 @@ final class RentedGpuStore: ObservableObject {
 
     static func dollars(_ usd: Double) -> String { String(format: "%.2f", usd) }
 
-    static func moneyWords(_ card: RentedGpuState) -> String? {
-        guard let used = card.usedUsd, let limit = card.limitUsd else { return nil }
-        return "$\(dollars(used)) of $\(dollars(limit)) used this month, as this Mac counts it."
-    }
-
     var canSetUp: Bool { !account.trimmingCharacters(in: .whitespaces).isEmpty && limitCents > 0 && !isSettingUp && card?.missing == nil }
 
     func setUp() async {
@@ -228,11 +223,8 @@ struct RentedGpuCard: View {
         NativeSettingsRow("Company", detail: "\(card.title) at \(card.company) (\(card.site))") {
             Text(verbatim: card.isSetUp ? "Set up" : "Not set up").font(.system(size: 12)).foregroundStyle(.secondary)
         }
-        Text(verbatim: RentedGpuStore.moneyWords(card) ?? card.budget)
-            .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        if card.isSetUp {
-            Text(verbatim: card.words).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-        }
+        Text(verbatim: card.isSetUp ? card.words : card.budget)
+            .font(.system(size: 12)).foregroundStyle(card.isSetUp ? .primary : .secondary).fixedSize(horizontal: false, vertical: true)
         if let help = card.help {
             Label {
                 Text(verbatim: help).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
@@ -269,7 +261,7 @@ struct RentedGpuCard: View {
     }
 
     private func limitRow(_ card: RentedGpuState) -> some View {
-        NativeSettingsRow("Limit of the month", detail: "In dollars. The GPU never starts when a start could pass it.") {
+        NativeSettingsRow("Limit of the month", detail: "In dollars, as this Mac counts them. The GPU never starts when a start could pass it.") {
             KitNumberField("Limit of the month in dollars",
                            value: Binding(get: { store.shownLimitCents }, set: { cents in Task { await store.pickLimit(cents) } }),
                            // Zero is "not picked yet", which only a GPU that is not set up can have.

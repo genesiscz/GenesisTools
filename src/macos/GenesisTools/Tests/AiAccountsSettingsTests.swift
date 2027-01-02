@@ -298,13 +298,12 @@ final class RentedGpuCardTests: XCTestCase {
         return try JSONDecoder().decode(RentedGpuState.self, from: Data(json.utf8))
     }
 
-    private func setUpCard() throws -> RentedGpuState { try card(state: "asleep", words: "Asleep. Wakes in about 65 s, about $0.19.") }
+    private func setUpCard() throws -> RentedGpuState { try card(state: "asleep", words: "Asleep. Wakes in about 65 s, about $0.19. $3.14 of $30.00 used this month.") }
 
     func testAPickedLimitIsSavedAtOnce() async throws {
         let client = FakeGpu(try setUpCard()), store = RentedGpuStore(client: client)
         await store.read()
         XCTAssertEqual(store.shownLimitCents, 3_000)
-        XCTAssertEqual(store.card.flatMap { RentedGpuStore.moneyWords($0) }, "$3.14 of $30.00 used this month, as this Mac counts it.")
         XCTAssertEqual(client.calls, [], "reading the card changes nothing")
         await store.pickLimit(1_250)
         XCTAssertEqual(client.calls, ["setLimit 12.5"])

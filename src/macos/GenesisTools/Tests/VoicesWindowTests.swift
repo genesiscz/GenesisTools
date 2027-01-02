@@ -205,14 +205,15 @@ final class VoicesWindowTests: XCTestCase {
             ("asleep", "asleep", true, "The GPU sleeps, so Play speaks now with Alice (exact) on this Mac."),
             ("starts", "starts", false, "Play speaks with Alice (exact) on this Mac until the GPU is awake."),
             ("awake", "awake", false, "Play speaks with the rented GPU."),
-            ("limit", "at its limit", false, "Play speaks with Alice (exact) on this Mac. Change the limit in Settings, AI accounts."),
-            ("not-set-up", "not set up", false, "Play speaks with Alice (exact) on this Mac. Set up the rented GPU in Settings, AI accounts."),
+            ("limit", "at its limit", false, "Play speaks with Alice (exact) on this Mac."),
+            ("not-set-up", "not set up", false, "Play speaks with Alice (exact) on this Mac."),
         ] {
             Self.makeRented(&held, now)
             let rented = try XCTUnwrap(held.voices[0].rented)
             XCTAssertEqual(rented.shortWords, short)
             XCTAssertEqual(rented.canWake, canWake, now)
             XCTAssertEqual(RentedListen.playWords(rented), words)
+            XCTAssertEqual(RentedListen.settingsStep(rented) != nil, ["limit", "not-set-up"].contains(now), "only the settings change this")
         }
         XCTAssertEqual(VoicesState.Rented.Wake(sec: 65, usd: 0.19).words, "about 65 s, about $0.19")
         var moved = held

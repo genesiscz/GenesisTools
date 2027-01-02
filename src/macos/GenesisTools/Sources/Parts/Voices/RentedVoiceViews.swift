@@ -16,7 +16,15 @@ struct RentedListen: View {
         let _ = RenderProbe.hit("voices.rented")
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: starting?.words ?? rented.words).accessibilityIdentifier("voices.rented.state")
-            if starting == nil { Text(verbatim: Self.playWords(rented)).font(.callout).foregroundStyle(.secondary) }
+            if starting == nil {
+                Text(verbatim: Self.playWords(rented)).font(.callout).foregroundStyle(.secondary)
+                if let step = Self.settingsStep(rented) {
+                    Button(step) { FeatureSettingsLaunch.open(pageID: UsageSettingsPages.accountsPageID) }
+                        .controlSize(.small).padding(.top, 4)
+                        .instantTooltip("Opens Settings, AI accounts")
+                        .accessibilityIdentifier("voices.rented.settings")
+                }
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
         if let starting {
@@ -53,9 +61,18 @@ struct RentedListen: View {
         switch rented.state {
         case "awake": return "Play speaks with the rented GPU."
         case "asleep": return "The GPU sleeps, so Play speaks now with \(standIn) on this Mac."
-        case "limit": return "Play speaks with \(standIn) on this Mac. Change the limit in Settings, AI accounts."
         case "starts": return "Play speaks with \(standIn) on this Mac until the GPU is awake."
-        default: return "Play speaks with \(standIn) on this Mac. Set up the rented GPU in Settings, AI accounts."
+        default: return "Play speaks with \(standIn) on this Mac."
+        }
+    }
+
+    /// What only the settings can change, as the words of the button that goes there.
+    static func settingsStep(_ rented: VoicesState.Rented) -> String? {
+        guard rented.otherAccount == nil else { return nil }
+        switch rented.state {
+        case "limit": return "Change the limit…"
+        case "not-set-up": return "Set up the rented GPU…"
+        default: return nil
         }
     }
 }
