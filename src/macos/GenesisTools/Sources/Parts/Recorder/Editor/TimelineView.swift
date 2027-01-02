@@ -48,7 +48,7 @@ struct TimelineView: View {
     }
 
     static func fit(_ model: EditorModel, width: CGFloat) -> Double {
-        Double(max(200, width - inset - trailing)) / max(0.5, Double(model.durationUs) / 1_000_000)
+        model.heldPointsPerSecond ?? Double(max(200, width - inset - trailing)) / max(0.5, Double(model.durationUs) / 1_000_000)
     }
 
     static func scale(_ model: EditorModel, width: CGFloat) -> TimelineScale {

@@ -231,7 +231,8 @@ struct LayoutHands: View {
     }
 
     private func moveLine() -> some Gesture {
-        DragGesture(minimumDistance: 1)
+        // In the window's points: the line goes with the hand.
+        DragGesture(minimumDistance: 1, coordinateSpace: .global)
             .onChanged { hand in
                 guard let start = begin(nil) else { return }
                 StepPace.step("clips.layout.drag")

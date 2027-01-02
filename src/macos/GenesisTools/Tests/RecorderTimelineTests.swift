@@ -321,6 +321,27 @@ final class RecorderTimelineTests: XCTestCase {
         XCTAssertEqual(model.selection, .zoom("z1"), "what is selected stays when another thing goes")
     }
 
+    /// A block that moves under the hand once measured the hand in its own points, and came only half of the way.
+    func testABlockAndItsEndGoAsFarAsTheHand() throws {
+        let model = model(zooms: [EditProject.Zoom(id: "z1", startUs: 2_000_000, endUs: 4_000_000)])
+        let width: CGFloat = 1000, window = host(model, width: width), scale = scale(model, width: width)
+        drag(window, fromX: scale.x(3_000_000), toX: scale.x(6_000_000), y: zoomLaneY)
+        XCTAssertEqual(Double(try XCTUnwrap(model.project.zooms.first).startUs), 5_000_000, accuracy: 150_000)
+        XCTAssertEqual(Double(try XCTUnwrap(model.project.zooms.first).endUs), 7_000_000, accuracy: 150_000)
+        drag(window, fromX: scale.x(7_000_000) - 3, toX: scale.x(9_000_000) - 3, y: zoomLaneY)
+        XCTAssertEqual(Double(try XCTUnwrap(model.project.zooms.first).startUs), 5_000_000, accuracy: 150_000, "the other end stays")
+        XCTAssertEqual(Double(try XCTUnwrap(model.project.zooms.first).endUs), 9_000_000, accuracy: 150_000)
+    }
+
+    func testTheEndOfAPieceGoesAsFarAsTheHand() throws {
+        let model = model(clips: [EditProject.Clip(id: "a", fromUs: 0, toUs: 9_000_000)])
+        let width: CGFloat = 1000, window = host(model, width: width), scale = scale(model, width: width)
+        drag(window, fromX: scale.x(9_000_000) - 6, toX: scale.x(6_000_000) - 6, y: clipLaneY(model))
+        XCTAssertEqual(Double(try XCTUnwrap(model.project.clips.first).toUs), 6_000_000, accuracy: 150_000)
+        XCTAssertNil(model.heldPointsPerSecond, "the timeline fits itself again after the release")
+        XCTAssertGreaterThan(self.scale(model, width: width).pointsPerSecond, scale.pointsPerSecond)
+    }
+
     func testAClickBesideAZoomAddsOneThereInsteadOfSelectingIt() {
         let zoom = EditProject.Zoom(id: "z1", startUs: 6_000_000, endUs: 8_000_000, scale: 1.5)
         let model = model(zooms: [zoom])
@@ -1131,9 +1152,7 @@ final class RecorderTimelineTests: XCTestCase {
         let op = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(moved.last).utf8)) as? [String: Any])
         XCTAssertEqual(op["op"] as? String, "moveDisplaySwitch")
         XCTAssertEqual(op["at"] as? Double, 10)
-        // Synthetic drag events reach SwiftUI's DragGesture only in part, so the exact release time is not asserted.
-        let to = try XCTUnwrap(op["to"] as? Double)
-        XCTAssertTrue(to > 10 && to <= 12.05, "the switch moves toward the release point and never past it, got \(to)")
+        XCTAssertEqual(try XCTUnwrap(op["to"] as? Double), 12, accuracy: 0.05, "the switch goes as far as the hand")
     }
 }
 

@@ -129,8 +129,13 @@ private struct ClipView: View {
             .frame(width: selected ? 8 : 9)
             .contentShape(Rectangle())
             .editorResizeCursor()
-            .gesture(DragGesture(minimumDistance: 1).onChanged { value in
-                if trimFrom == nil { trimFrom = (placed.clip.fromUs, placed.clip.toUs); model.selection = .clip(placed.clip.id) }
+            // In the window's points: the grip at the end goes with the hand.
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global).onChanged { value in
+                if trimFrom == nil {
+                    trimFrom = (placed.clip.fromUs, placed.clip.toUs)
+                    model.heldPointsPerSecond = scale.pointsPerSecond
+                    model.selection = .clip(placed.clip.id)
+                }
                 guard let (from, to) = trimFrom else { return }
                 let delta = Int64(Double(value.translation.width) / scale.pointsPerSecond * 1_000_000 * placed.clip.speed)
                 if leading {
@@ -141,8 +146,10 @@ private struct ClipView: View {
             }.onEnded { _ in
                 HubMainBusy.measure("recorder.clip.trimDrop")
                 trimFrom = nil
+                model.heldPointsPerSecond = nil
                 model.endSnap()
             })
+            .onDisappear { if trimFrom != nil { model.heldPointsPerSecond = nil } }
     }
 }
 
