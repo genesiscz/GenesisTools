@@ -17,6 +17,7 @@ public struct ChatDraftFields: View {
     public let draft: Draft
     public let edit: (Draft) -> Void
     public var focus: FocusState<ChatDraftField?>.Binding
+    @State private var picksStart = false
 
     /// The warnings and the problem come from the draft itself, so no card can leave them out.
     public init(draft: Draft, edit: @escaping (Draft) -> Void, focus: FocusState<ChatDraftField?>.Binding) {
@@ -109,11 +110,36 @@ public struct ChatDraftFields: View {
         })
     }
 
+    /// One date as the rest of the chat writes it. The date field of AppKit pads the day and the month to two places,
+    /// which leaves holes in the line.
+    nonisolated static func dateWords(_ date: Date, locale: Locale = .current) -> String {
+        date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale))
+    }
+
     private var picker: some View {
-        DatePicker(String(localized: "Starts"), selection: startBinding, displayedComponents: [.date, .hourAndMinute])
-            .datePickerStyle(.field)
-            .labelsHidden()
-            .fixedSize()
+        let words = Self.dateWords(startBinding.wrappedValue)
+        return Button { picksStart.toggle() } label: {
+            HStack(spacing: look.sizes.xs) {
+                Text(verbatim: words)
+                Image(systemName: "calendar").accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(ChatOrderButtonStyle())
+        // An edge, as the other fields of the card have, so that it reads as one to change.
+        .overlay(RoundedRectangle(cornerRadius: look.corners.sm).stroke(look.colors.glassBorder))
+        .accessibilityLabel(String(localized: "Starts"))
+        .accessibilityValue(words)
+        .popover(isPresented: $picksStart, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: look.sizes.sm) {
+                DatePicker(String(localized: "Starts"), selection: startBinding, displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .labelsHidden()
+                DatePicker(String(localized: "Time"), selection: startBinding, displayedComponents: .hourAndMinute)
+                    .datePickerStyle(.stepperField)
+                    .fixedSize()
+            }
+            .padding(look.sizes.md)
+        }
     }
 
     private var time: some View {

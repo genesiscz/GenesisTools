@@ -47,7 +47,8 @@ public actor ChatMemory: ChatStoring {
         let wanted = words.split(whereSeparator: \.isWhitespace)
         let found = stored.filter { _, chat in
             if let updatedBefore, chat.updated >= updatedBefore { return false }
-            let texts = [chat.title] + chat.messages.map(\.text)
+            // Why an answer failed is no answer, so it is not searched.
+            let texts = [chat.title] + chat.messages.filter { $0.failureReason == nil }.map(\.text)
             return wanted.allSatisfy { word in
                 texts.contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
             }

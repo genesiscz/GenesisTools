@@ -114,7 +114,8 @@ nonisolated public enum ChatOrderWords {
                       own: Own? = nil) -> String {
         let about = catalog.command(order.command)?.about
         guard let first = order.targets.first else { return about?.title ?? "" }
-        if let own = order.title { return own }
+        if let ended = endedHandover(order) { return ended }
+        if let own = order.title ?? (order.isChoice ? about?.choiceHead : nil) ?? about?.head { return own }
         let done = order.targets.count { if case .done = $0.state { true } else { false } }
         if case .openPage = first.action, order.targets.count > 1, done > 0 {
             return String(localized: "Opened \(done) of \(order.targets.count) pages")
@@ -128,6 +129,22 @@ nonisolated public enum ChatOrderWords {
             }
         }
         return title(of: first.action, command: about?.title, own: own)
+    }
+
+    /// A hand-over that is over asks nothing any more. Nil: it waits or runs, or it is another command.
+    private static func endedHandover(_ order: ChatOrder) -> String? {
+        guard order.command == HandoverCard.command, let app = order.app else { return nil }
+        var sent = false
+        for target in order.targets {
+            switch target.state {
+            case .offered, .running: return nil
+            // What was taken back had gone, and its row says so.
+            case .done, .undone: sent = true
+            default: break
+            }
+        }
+        if order.continues != nil { return sent ? String(localized: "Continued with \(app)") : String(localized: "Not continued with \(app)") }
+        return sent ? String(localized: "Sent to \(app)") : String(localized: "Not sent to \(app)")
     }
 
     /// A browser is named only when all of the pages open in it.
@@ -166,7 +183,7 @@ nonisolated public enum ChatOrderWords {
 
     public static func grant(_ grant: CommandGrant) -> String {
         switch grant {
-        case .once: String(localized: "Allowed once")
+        case .once: String(localized: "You allowed it once")
         case .chat: String(localized: "Allowed in this chat")
         case .always: String(localized: "Allowed always")
         }

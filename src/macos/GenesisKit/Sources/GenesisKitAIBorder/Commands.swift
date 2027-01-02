@@ -233,12 +233,18 @@ public struct ChatOrder: Identifiable, Sendable, Equatable {
     public var answer: UUID?
     /// The head of the card, in words of the command that made the order. Nil: the card says what its action does.
     public var title: String?
+    /// The symbol of its command and whether its detail is code, as `CommandAbout` says, also for a screen that has no
+    /// catalog. Nil: the card reads them from the catalog, else from what its rows do.
+    public var symbol: String?
+    public var detailIsCode: Bool?
     /// The card holds several kinds of things, so each row shows the symbol of its own.
     public var mixesKinds = false
     /// The rows are files to save, and each one shows its name and its first lines.
     public var showsFiles = false
     /// Lines under the head of the card, such as who asks. Each one stands on a line of its own.
     public var notes: [String] = []
+    /// As `CodedCard.note`. A screen shows it only while a row of the order waits.
+    public var note: String?
     /// What the model wrote when it asked, such as the words that it searches for. Text of a source can have told it what to
     /// write, so the card draws it alone on one line, and no note holds it.
     public var said: String?

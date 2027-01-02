@@ -71,6 +71,75 @@ final class ChatCardsTests: XCTestCase {
 
     // MARK: - The keys
 
+    /// The start of the row under the field, as it is drawn.
+    private func start(of view: some View, width: CGFloat, reaches: CGFloat) throws -> [Int] {
+        let host = NSHostingView(rootView: view.frame(width: width).environment(\.colorScheme, .dark))
+        host.frame.size = host.fittingSize
+        let picture = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: picture)
+        let scale = CGFloat(picture.pixelsWide) / host.bounds.width
+        var bright: [Int] = []
+        for x in Int(20 * scale)..<Int(reaches * scale) {
+            var sum: CGFloat = 0
+            for y in (picture.pixelsHigh - Int(36 * scale))..<(picture.pixelsHigh - Int(8 * scale)) {
+                sum += picture.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB)?.brightnessComponent ?? 0
+            }
+            bright.append(Int(sum * 10))
+        }
+        return bright
+    }
+
+    /// The name of a program comes from outside and can be long. It gives way, and the name of the model keeps its width.
+    func testALongNameOfAProgramLeavesTheNameOfTheModelItsRoom() throws {
+        var values = ChatComposer.Values()
+        values.destination = ChatDestination(place: .program("lantern-server, by The Invented Orchard Company"), model: "Lantern Large")
+        func row(_ width: CGFloat) throws -> [Int] {
+            try start(of: ChatComposer(draft: .constant(""), values: values), width: width, reaches: 150)
+        }
+        let wide = try row(760)
+        XCTAssertGreaterThan(Set(wide).count, 5, "the name is drawn")
+        for width: CGFloat in [560, 500, 420] {
+            let other = zip(try row(width), wide).filter { abs($0 - $1) > 3 }
+            XCTAssertEqual(other.map(\.0), [], "\(width): \(other)")
+        }
+        XCTAssertEqual(ChatComposer.placeWords(.program("lantern"), isNarrow: false),
+                       ["To a program on this Mac: lantern", "To a program on this Mac", nil])
+        XCTAssertEqual(ChatComposer.placeWords(.internet("Lantern"), isNarrow: false), ["Over the internet", "Internet"],
+                       "the sign that text leaves this Mac never goes")
+        XCTAssertEqual(ChatComposer.placeWords(.internet("Lantern"), isNarrow: true), ["Internet"])
+        XCTAssertEqual(ChatComposer.placeWords(.thisMac, isNarrow: true), [nil])
+    }
+
+    /// A title of several lines keeps the space under it that one line has, so the chip below touches no letter.
+    func testATitleOfSeveralLinesHasTheSpaceOfOneLineUnderIt() {
+        func height(_ title: String) -> CGFloat {
+            var step = ChatStep(id: "0", kind: .lookup("search"), title: title, state: .done, began: Date())
+            step.arguments = [("app", "Lamp")].map { ChatStep.Argument($0.0, $0.1) }
+            let folds = ChatFolds()
+            let answer = UUID()
+            folds.set("\(answer)/0", true)
+            return NSHostingView(rootView: ChatStepsView(answer: answer, steps: [step], folds: folds).frame(width: 340)).fittingSize.height
+        }
+        let more = height("Opened the page about the lanterns of the old harbour and their keeper") - height("Opened the page")
+        XCTAssertGreaterThan(more, 0)
+        XCTAssertEqual(more.truncatingRemainder(dividingBy: 16), 0, "\(more): whole lines of 16")
+    }
+
+    func testAHandoverThatIsOverAsksNothing() {
+        var order = ChatOrder(command: HandoverCard.command, app: "Lantern", targets: [target(), target()], title: "Send to Lantern?")
+        XCTAssertEqual(ChatOrderWords.title(of: order), "Send to Lantern?")
+        order.targets[0].state = .done(Date(), .once, undo: nil)
+        XCTAssertEqual(ChatOrderWords.title(of: order), "Send to Lantern?", "a row still waits")
+        order.targets[1].state = .refused
+        XCTAssertEqual(ChatOrderWords.title(of: order), "Sent to Lantern")
+        order.targets[0].state = .undone
+        XCTAssertEqual(ChatOrderWords.title(of: order), "Sent to Lantern", "what was taken back had gone")
+        order.targets[0].state = .refused
+        XCTAssertEqual(ChatOrderWords.title(of: order), "Not sent to Lantern")
+        order.continues = ChatID()
+        XCTAssertEqual(ChatOrderWords.title(of: order), "Not continued with Lantern")
+    }
+
     func testAKeyRunsNothingOfAnOrderThatTheAppDidNotAllow() {
         let order = ChatOrder(command: "page.open", targets: [target()])
         XCTAssertEqual(ChatTicks().ticked(order), [0], "one card that stands alone")
@@ -230,6 +299,312 @@ final class ChatCardsTests: XCTestCase {
         XCTAssertEqual(shown(.failed("x")).state, .failed)
     }
 
+    /// While a card stands there, it says what happens, so the step of its command is one line.
+    func testTheStepOfACardIsOneLine() {
+        var one = shown(.offered)
+        XCTAssertTrue(one.startsClosed)
+        XCTAssertFalse(ChatDetail.everything.isOpen(one, chosen: nil))
+        one = shown(.failed("x"))
+        XCTAssertTrue(ChatDetail.everything.isOpen(one, chosen: nil), "a failed step opens anyway")
+    }
+
+    func testAnAnswerByCodeSaysWhoItWasAndThatNoModelWrote() {
+        XCTAssertEqual(ChatWords.codeLine("Meetings"), "Meetings · no model")
+        XCTAssertEqual(ChatMessage(role: .model, text: "", created: Date(),
+                                   modelName: ChatMessage.byCode("Meetings")).writtenByCode, "Meetings")
+        XCTAssertNil(ChatMessage(role: .model, text: "", created: Date(), modelName: "opus").writtenByCode)
+    }
+
+    func testACommandOfAnAppGivesItsOwnHeadSymbolAndLettersOfItsDetail() {
+        var order = ChatOrder(command: "pull.pick", targets: [target(), target()], isChoice: true)
+        XCTAssertEqual(ChatOrderWords.title(of: order), "Which one?")
+        XCTAssertEqual(ChatOrderCard.symbol(of: order, about: nil), "bolt")
+        let about = CommandAbout(id: "pull.pick", preset: "pulls", title: "Open a pull request", words: "Opens it.",
+                                 model: "Opens it.", symbol: "arrow.triangle.pull", head: "Which pull request?")
+        struct Pick: ChatCommand {
+            let about: CommandAbout
+            func targets(for subject: CommandSubject, app: String?) async -> [CommandTarget] { [] }
+            func sentence(for target: CommandTarget, isDone: Bool) -> String? { nil }
+            func stepTitle(app: String?, isDone: Bool) -> String? { nil }
+            func switchedOffWords() -> String? { nil }
+            func repeats(_ value: String) -> Bool { true }
+        }
+        let catalog = CommandCatalog([(PluginID("pulls"), Pick(about: about))])
+        XCTAssertEqual(ChatOrderWords.title(of: order, catalog: catalog), "Which pull request?")
+        XCTAssertEqual(ChatOrderCard.symbol(of: order, about: about), "arrow.triangle.pull")
+        order.symbol = "envelope"
+        XCTAssertEqual(ChatOrderCard.symbol(of: order, about: nil), "envelope", "also for a screen without the catalog")
+        order.title = "Continue?"
+        XCTAssertEqual(ChatOrderWords.title(of: order, catalog: catalog), "Continue?")
+    }
+
+    // MARK: - What is said once, and where
+
+    func testTheSmallLineOfAModelSaysWhatItsNumbersCountAndKeepsLeavingApart() {
+        let outside = ChatModelWords.tags(contextTokens: 1_000_000, thinks: true, place: .internet("Anthropic"))
+        XCTAssertEqual(outside.plain, "1M tokens · thinks before it answers")
+        XCTAssertEqual(outside.leaves, " · leaves this Mac")
+        XCTAssertEqual(ChatModelWords.tags(contextTokens: nil, thinks: false, place: .internet("x")).leaves, "leaves this Mac")
+        let here = ChatModelWords.tags(contextTokens: 4_000, thinks: false, place: .thisMac)
+        XCTAssertEqual(here.plain, "4K tokens · stays on this Mac")
+        XCTAssertNil(here.leaves)
+    }
+
+    func testTheDateOfADraftHasNoHoles() {
+        let words = ChatDraftFields.dateWords(Date(timeIntervalSince1970: 1_798_884_000), locale: Locale(identifier: "cs_CZ"))
+        XCTAssertFalse(words.contains("\u{2007}"), words)
+        XCTAssertFalse(words.contains("  "), words)
+        XCTAssertTrue(words.contains("2027"), words)
+    }
+
+    func testASwitchedOffButtonLosesTheAccentAndStaysReadable() throws {
+        let look = AssistantLook()
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let off = ChatOrderButtonStyle.tones(isMain: true, isEnabled: false, isLit: false, look: look)
+            let neutral = ChatOrderButtonStyle.tones(isMain: false, isEnabled: false, isLit: false, look: look)
+            XCTAssertEqual(off.ground, neutral.ground, "no accent on a switched off button")
+            var ratio = 0.0
+            try XCTUnwrap(NSAppearance(named: name)).performAsCurrentDrawingAppearance {
+                ratio = contrast(off.words, on: off.ground, over: look.colors.surface)
+            }
+            XCTAssertGreaterThanOrEqual(ratio, 4.5, "\(name.rawValue)")
+        }
+    }
+
+    /// Both colours are laid over what is under them, because each can let it through.
+    private func contrast(_ words: Color, on ground: Color, over surface: Color) -> Double {
+        func parts(_ color: Color) -> [Double] {
+            let one = NSColor(color).usingColorSpace(.sRGB) ?? .magenta
+            return [one.redComponent, one.greenComponent, one.blueComponent, one.alphaComponent].map(Double.init)
+        }
+        func laid(_ top: [Double], on bottom: [Double]) -> [Double] {
+            (0..<3).map { top[$0] * top[3] + bottom[$0] * (1 - top[3]) } + [1]
+        }
+        func light(_ color: [Double]) -> Double {
+            let linear = color.prefix(3).map { $0 <= 0.04045 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        }
+        let under = laid(parts(ground), on: parts(surface))
+        let (one, other) = (light(laid(parts(words), on: under)), light(under))
+        return (max(one, other) + 0.05) / (min(one, other) + 0.05)
+    }
+
+    func testOnlyTheFirstWaitingRowOfACardHasTheAccent() {
+        let order = ChatOrder(command: "answer.save", targets: [target(state: .refused), target(), target()])
+        XCTAssertEqual(order.targets.indices.filter { ChatOrderCard.isMain(order, row: $0) }, [1])
+        let files = ChatOrder(command: "answer.save", targets: [target(), target()], isChoice: true, showsFiles: true)
+        XCTAssertEqual(files.targets.indices.filter { ChatOrderCard.isMain(files, row: $0) }, [0])
+    }
+
+    /// Two times of a reminder: an accent on one of them would read as advice.
+    func testTheRowsOfAChoiceBetweenEqualsAllLookTheSame() {
+        let times = ChatOrder(command: "reminder.add", targets: [target(), target(), target()], isChoice: true)
+        XCTAssertEqual(times.targets.indices.filter { ChatOrderCard.isMain(times, row: $0) }, [0, 1, 2])
+    }
+
+    /// The count is of sources and of what went with the question. A typed question alone counts no byte.
+    func testAQuestionThatWentAloneIsNotSaidAsZeroBytes() {
+        let here = ChatDestination(place: .thisMac, model: "Apple Intelligence")
+        let alone = ChatSent(sources: 0, bytes: 0, to: "Claude")
+        XCTAssertEqual(ChatWords.footerLine(model: nil, seconds: nil, usage: nil, sent: alone, destination: here, isDone: true),
+                       "Only your question went to Claude")
+        XCTAssertEqual(ChatWords.codeLine("Meetings", sent: alone, isDone: true),
+                       "Meetings · no model · Only your question went to Claude")
+        XCTAssertEqual(ChatWords.footerLine(model: nil, seconds: nil, usage: nil, sent: nil, destination: here, isDone: true),
+                       "Nothing left this Mac")
+    }
+
+    func testTheNoteOfACardStandsOnlyWhileARowWaits() {
+        func height(_ note: String?, _ state: CommandTarget.State) -> CGFloat {
+            var order = ChatOrder(command: "page.open", targets: [target(state: state)])
+            order.note = note
+            return NSHostingView(rootView: ChatOrderCard(order: order, about: nil).frame(width: 400)).fittingSize.height
+        }
+        let note = "Nothing is sent yet."
+        XCTAssertGreaterThan(height(note, .offered), height(nil, .offered) + 10)
+        for state in [CommandTarget.State.refused, .done(Date(), .once, undo: nil), .failed("The page is gone.")] {
+            XCTAssertEqual(height(note, state), height(nil, state), accuracy: 0.5, "\(state)")
+        }
+    }
+
+    /// An export takes the text of each entry. The reason of a failed answer is beside it, as its note.
+    func testAnExportDoesNotHoldWhyAnAnswerFailedAsAnAnswer() {
+        var entry = ChatEntry(message: ChatMessage(role: .model, text: "", created: Date(), state: .failed))
+        entry.note = "Nothing was sent: no lantern answers."
+        XCTAssertFalse(ChatWords.export(title: "Lanterns", entries: [entry]).contains("no lantern"))
+    }
+
+    func testThePlaceSaysWhichProgramAndStaysAWordWhenTextLeaves() {
+        XCTAssertEqual(ChatComposer.placeLabel(.program("Lantern server")), "To a program on this Mac: Lantern server")
+        XCTAssertEqual(ChatComposer.placeLabel(.program("")), "To a program on this Mac")
+        XCTAssertEqual(ChatComposer.placeWords(.internet("Anthropic"), isNarrow: true).first, "Internet")
+        XCTAssertEqual(ChatComposer.placeWords(.internet("Anthropic"), isNarrow: false).first, "Over the internet")
+    }
+
+    func testTheEmptyFieldSaysNothingWhileItListens() {
+        XCTAssertNil(ChatComposer.hint(isBusy: false, isListening: true, idle: "Ask anything"))
+        XCTAssertEqual(ChatComposer.hint(isBusy: false, isListening: false, idle: "Ask anything"), "Ask anything")
+        XCTAssertEqual(ChatComposer.hint(isBusy: true, isListening: false, idle: "Ask anything"), "Press Return to ask next")
+    }
+
+    func testACommandSaysItsPresetOnlyWhenTheHeadingDoesNot() {
+        func about(_ preset: String) -> CommandAbout {
+            CommandAbout(id: "page.open", preset: preset, title: "Open", words: "Opens.", model: "Opens.", symbol: "globe")
+        }
+        let browser = CommandPreset(id: "browser", title: "Browser", words: "Pages.", symbol: "globe")
+        struct Open: ChatCommand {
+            let about: CommandAbout
+            func targets(for subject: CommandSubject, app: String?) async -> [CommandTarget] { [] }
+            func sentence(for target: CommandTarget, isDone: Bool) -> String? { nil }
+            func stepTitle(app: String?, isDone: Bool) -> String? { nil }
+            func switchedOffWords() -> String? { nil }
+            func repeats(_ value: String) -> Bool { true }
+        }
+        let catalog = CommandCatalog([(PluginID("browser"), Open(about: about("browser")))], presets: [browser])
+        let rules = CommandRules(entries: ["page.open": .init(level: .always, preset: "browser", since: Date())])
+        XCTAssertNil(CommandShown.origin(of: about("browser"), in: rules, catalog: catalog))
+        XCTAssertEqual(CommandShown.origin(of: about("pages"), in: rules, catalog: catalog), "Allowed by Browser")
+    }
+
+    func testADoneThingIsSaidOnceUnderItsCardAndSaysWhoAllowedIt() {
+        var order = ChatOrder(id: orderID, command: "app.open",
+                              targets: [target(.openApp("Mail"), state: .done(Date(), .once, undo: nil))])
+        order.symbol = "macwindow"
+        let shown = ChatCommandSteps.shown([step(place: 0)], orders: [order], underCard: true, own: { _ in nil })[0]
+        XCTAssertEqual(shown.command?.result, "")
+        XCTAssertEqual(shown.command?.symbol, "macwindow")
+        XCTAssertEqual(ChatWords.symbol(shown.kind, carried: shown.command?.symbol), "macwindow")
+        XCTAssertEqual(ChatOrderWords.grant(.once), "You allowed it once")
+    }
+
+    func testACardThatAsksForSeveralHasAHeadOfItsOwn() {
+        let about = CommandAbout(id: "app.open", preset: "apps", title: "Remind", words: "w", model: "m", symbol: "bell",
+                                 head: "A reminder", choiceHead: "When shall I remind you?")
+        struct Remind: ChatCommand {
+            let about: CommandAbout
+            func targets(for subject: CommandSubject, app: String?) async -> [CommandTarget] { [] }
+            func sentence(for target: CommandTarget, isDone: Bool) -> String? { nil }
+            func stepTitle(app: String?, isDone: Bool) -> String? { nil }
+            func switchedOffWords() -> String? { nil }
+            func repeats(_ value: String) -> Bool { true }
+        }
+        let catalog = CommandCatalog([(PluginID("apps"), Remind(about: about))])
+        let one = ChatOrder(command: "app.open", targets: [target()])
+        let several = ChatOrder(command: "app.open", targets: [target(), target()], isChoice: true)
+        XCTAssertEqual(ChatOrderWords.title(of: one, catalog: catalog), "A reminder")
+        XCTAssertEqual(ChatOrderWords.title(of: several, catalog: catalog), "When shall I remind you?")
+    }
+
+    func testACardCanHaveAButtonThatNoKeyPresses() {
+        let order = ChatOrder(command: "page.open", targets: [target()])
+        let ticks = ChatTicks(takesSeveral: { _ in false }, keyRuns: { _ in true }, returnRuns: { _ in false })
+        XCTAssertEqual(ticks.ticked(order), [0])
+        XCTAssertFalse(ticks.takesReturn(order))
+        XCTAssertTrue(ChatTicks(takesSeveral: { _ in false }, keyRuns: { _ in true }).takesReturn(order))
+    }
+
+    func testAnAnswerByCodeSaysNothingLeftOnlyWhenNothingCouldHave() {
+        func line(_ orders: [ChatOrder] = [], sent: ChatSent? = nil, isDone: Bool = true) -> String {
+            ChatWords.codeLine("Meetings", sent: sent, orders: orders, isDone: isDone)
+        }
+        let done = CommandTarget.State.done(Date(), .once, undo: nil)
+        let page = ChatOrder(command: "page.open", targets: [target(state: done)])
+        XCTAssertEqual(line(), "Meetings · no model · Nothing left this Mac")
+        XCTAssertEqual(line([page]), "Meetings · no model · Nothing left this Mac")
+        XCTAssertEqual(line(isDone: false), "Meetings · no model")
+        let hand = ChatOrder(command: HandoverCard.command, targets: [target(HandoverCard.turn, state: done)])
+        XCTAssertEqual(line([hand]), "Meetings · no model")
+        let own = ChatOrder(command: "shortcut.run", targets: [target(.own("Lamp"), state: done)])
+        XCTAssertEqual(line([own]), "Meetings · no model", "nothing says that it sends nothing")
+        let waits = ChatOrder(command: "shortcut.run", targets: [target(.own("Lamp"))])
+        XCTAssertEqual(line([waits]), "Meetings · no model · Nothing left this Mac")
+        let sent = line(sent: ChatSent(sources: 0, bytes: 36, to: "Lantern server"))
+        XCTAssertTrue(sent.hasSuffix("sent to Lantern server"), sent)
+    }
+
+    func testTypewriterLettersAreOnlyForAPathACommandOrAnAddress() {
+        func isCode(_ action: CommandAction, _ detail: String) -> Bool {
+            ChatOrderCard.isCode(CommandTarget(title: "Lantern", detail: detail, action: action))
+        }
+        XCTAssertTrue(isCode(.openPage(page, browser: nil), "https://example.com/lantern"))
+        XCTAssertTrue(isCode(.own("row"), "~/Lanterns/list.md"))
+        XCTAssertTrue(isCode(.copy("feat/lantern"), "feat/lantern"))
+        XCTAssertTrue(isCode(.showFolder(page), "Lanterns"))
+        XCTAssertFalse(isCode(.own("row"), "Pull request of Priya, waits for a review"))
+        XCTAssertFalse(isCode(.own("row"), "Water the lamps\nTomorrow 10:00"))
+        XCTAssertFalse(isCode(.copy("two words"), "two words"))
+        XCTAssertFalse(isCode(.draft(Draft(kind: .mail, to: "alice@example.com", subject: "Lanterns")), "Lanterns"))
+        XCTAssertTrue(ChatOrderCard.isCode(CommandTarget(title: "Run", detail: "lantern list all", action: .own("line")),
+                                           said: true), "the command says that it is code")
+    }
+
+    /// A plug-in puts an action into the menu "More", which then stands also where nothing else is in it.
+    func testAPluginPutsAnActionIntoMore() {
+        struct Lamp: PluginScreen {
+            let plugin = PluginID("lantern")
+            func moreActions(of answer: UUID, sources: [ChatSource]) -> [ScreenAction] {
+                [ScreenAction(id: "lamp", title: "Light the Lamp", symbol: "lamp.desk") {}]
+            }
+        }
+        let screens = PluginScreens([Lamp()])
+        XCTAssertEqual(screens.moreActions(of: UUID(), sources: []).map(\.title), ["Light the Lamp"])
+        XCTAssertEqual(PluginScreens().moreActions(of: UUID(), sources: []).count, 0)
+        let answer = UUID()
+        func drawn(_ screens: PluginScreens) -> Data? {
+            draw(ChatAnswerView(id: answer, text: "Done.", screens: screens))
+        }
+        XCTAssertNotEqual(drawn(screens), drawn(PluginScreens()), "the button More is there")
+    }
+
+    /// `KIT_PICTURES` names a folder for the pictures.
+    func testPicturesOfAHandOverAChoiceACopyAndAnAnswerByCode() throws {
+        var hand = ChatOrder(command: HandoverCard.command, app: "Opus", targets: (1...3).map {
+            CommandTarget(title: "Lantern question \($0)", detail: "Lantern question \($0)\nAn invented answer of two short lines.",
+                          action: HandoverCard.turn)
+        }, title: "Continue with Opus?")
+        hand.continues = ChatID()
+        hand.notes = ["You asked.", "Account: work"]
+        var pulls = ChatOrder(command: "pull.pick", targets: ["Harbour lamps", "Orchard gate"].map { name in
+            CommandTarget(title: name, detail: "Pull request of Priya, waits for a review", action: .own(name))
+        }, isChoice: true, title: "Which pull request?")
+        pulls.symbol = "arrow.triangle.pull"
+        var copy = ChatOrder(command: "text.copy", targets: [CommandTarget(title: "The harbour note",
+            detail: "Water the lamps of the quay before the tide turns.", action: .copy("Water the lamps."))],
+                             title: "Copy the reminder")
+        copy.symbol = "checklist"
+        var work = ChatWork(began: Date())
+        work.byPlugin = "Meetings"
+        let byCode = ChatAnswerView(id: UUID(), text: "Two meetings tomorrow.", work: work,
+                                    destination: ChatDestination(place: .thisMac, model: "Apple Intelligence"))
+        for width: CGFloat in [320, 760] {
+            for dark in [false, true] {
+                let name = "\(Int(width))-\(dark ? "dark" : "light")"
+                try picture(ChatOrderCard(order: hand, about: nil), width, "handover-\(name)", dark)
+                try picture(ChatOrderCard(order: pulls, about: nil), width, "choice-\(name)", dark)
+                try picture(ChatOrderCard(order: copy, about: nil), width, "copy-\(name)", dark)
+                try picture(byCode, width, "bycode-\(name)", dark)
+            }
+        }
+    }
+
+    private func picture(_ view: some View, _ width: CGFloat, _ name: String, _ dark: Bool) throws {
+        let page = view.padding(12).frame(width: width).background(dark ? Color.black : Color.white)
+            .environment(\.colorScheme, dark ? .dark : .light)
+        let host = NSHostingView(rootView: page)
+        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        host.frame = NSRect(x: 0, y: 0, width: width, height: 10)
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        host.frame.size = host.fittingSize
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertGreaterThan(host.fittingSize.height, 30, name)
+        guard let folder = ProcessInfo.processInfo.environment["KIT_PICTURES"],
+              let image = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        host.cacheDisplay(in: host.bounds, to: image)
+        try image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(folder)/\(name).png"))
+    }
+
     func testCopiedStepsLeaveOutWhatAnOwnActionWrote() {
         var one = target(.own("lantern list"), state: .done(Date(), .once, undo: nil))
         one.said = CommandSaid(text: "water the Lanterna lamps")
@@ -272,7 +647,7 @@ final class ChatCardsTests: XCTestCase {
         func height(_ said: String?, setting: SourceKind? = nil, opens: Bool = false) -> CGFloat {
             var order = ChatOrder(command: HandoverCard.command, app: "Claude",
                                   targets: [CommandTarget(title: "Lanterna review", detail: "Tomorrow", action: .own("row"))], title: "Send to Claude?")
-            order.notes = ["The model asks for this.", "Meetings asks each time."]
+            order.notes = ["The model asks for this.", "Meetings: asks each time."]
             order.said = said
             order.setting = setting
             var actions = ChatOrderActions()

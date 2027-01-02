@@ -118,12 +118,15 @@ public struct ChatTurnFooter: View {
     public var askWith: ChatAskWith?
     /// "Hand to Another Model…" in the menu "More", with the models that the chat does not have.
     public var handOver: ChatAskWith?
+    /// The rows of the plug-ins in the menu "More".
+    public var extras: [ScreenAction] = []
     @State private var isHandingOver = false
 
     public init(line: String? = nil, text: String, withSteps: (() -> String)? = nil, askAgain: (() -> Void)? = nil,
                 leftOut: [String] = [], openKeptHere: @escaping () -> Void = {}, skill: String? = nil, save: (() -> Void)? = nil,
                 isSaved: Bool = false, runEvery: (() -> Void)? = nil, remember: (() -> Void)? = nil, undo: (() -> Void)? = nil,
-                reading: ChatReading? = nil, branch: (() -> Void)? = nil, askWith: ChatAskWith? = nil, handOver: ChatAskWith? = nil) {
+                reading: ChatReading? = nil, branch: (() -> Void)? = nil, askWith: ChatAskWith? = nil, handOver: ChatAskWith? = nil, extras: [ScreenAction] = []) {
+        self.extras = extras
         self.handOver = handOver
         self.line = line
         self.text = text
@@ -184,7 +187,7 @@ public struct ChatTurnFooter: View {
                     .buttonStyle(.plain)
                     if let askWith { ChatAskWithButton(askWith: askWith) }
                 }
-                if withSteps != nil || remember != nil || runEvery != nil || branch != nil || handOver != nil {
+                if withSteps != nil || remember != nil || runEvery != nil || branch != nil || handOver != nil || !extras.isEmpty {
                     more
                         .popover(isPresented: $isHandingOver, arrowEdge: .top) {
                             if let handOver { ChatHandOverList(askWith: handOver) { isHandingOver = false } }
@@ -205,10 +208,13 @@ public struct ChatTurnFooter: View {
                 }
             }
             if let remember { Button(String(localized: "Remember…"), systemImage: "brain", action: remember) }
-            if let runEvery { Button(String(localized: "Run This Every…"), systemImage: "repeat", action: runEvery) }
+            if let runEvery { Button(String(localized: "Make It a Routine…"), systemImage: "repeat", action: runEvery) }
             if let branch { Button(String(localized: "Branch from Here"), systemImage: "arrow.triangle.branch", action: branch) }
             if handOver != nil {
                 Button(String(localized: "Hand to Another Model…"), systemImage: "arrowshape.turn.up.right") { isHandingOver = true }
+            }
+            ForEach(Array(extras.enumerated()), id: \.offset) { _, one in
+                Button(one.title, systemImage: one.symbol, action: one.run)
             }
         } label: {
             ChatActionLabel(title: String(localized: "More"), symbol: "ellipsis")

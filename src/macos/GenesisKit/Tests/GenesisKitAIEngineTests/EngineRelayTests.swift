@@ -251,6 +251,17 @@ final class EngineHandOverTests: XCTestCase {
         XCTAssertNotNil(card.continues)
     }
 
+    /// Nothing leaves for the model of this Mac, so no row warns about what it was made from.
+    func testAHandOverToTheModelOfThisMacWarnsOfNothing() async throws {
+        let engine = engine()
+        try await talk(engine)
+        let outside = try await offer(engine)
+        XCTAssertNotNil(outside.targets.last?.warning, "a row for a model outside says that it was made from things that ask")
+        await engine.choose(opus, for: chat)
+        let here = try await offer(engine, to: ChatChoice.ID(provider: "scripted"))
+        XCTAssertEqual(here.targets.map(\.warning), [nil, nil, nil])
+    }
+
     func testTheChatsOwnModelAndAnAppWithoutItAreNotOffered() async throws {
         let engine = engine()
         try await talk(engine)

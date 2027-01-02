@@ -103,6 +103,24 @@ final class ChatSessionTests: XCTestCase {
         XCTAssertEqual(ChatMessages<EmptyView, EmptyView>.latestTitle(waits: false), "Latest")
     }
 
+    /// A card that the app draws by itself takes no key, and its button waits all the same.
+    func testACardThatNoKeyRunsIsOfferedAndAChoiceIsNot() {
+        let chat = desk().open!
+        func card(_ state: CommandTarget.State, isChoice: Bool = false) -> ChatEntry {
+            var target = CommandTarget(title: "Lanterns", detail: "Two are lit.", action: .own("Lanterns"))
+            target.state = state
+            var entry = ChatEntry(message: ChatMessage(role: .model, text: "A task for you.", created: Date()))
+            entry.orders = [ChatOrder(command: "invented.task", targets: [target, target], isChoice: isChoice)]
+            return entry
+        }
+        chat.show([card(.offered)])
+        XCTAssertTrue(chat.offersPress)
+        chat.show([card(.offered, isChoice: true)])
+        XCTAssertFalse(chat.offersPress, "the text above a choice is the answer")
+        chat.show([card(.done(Date(), .once, undo: nil))])
+        XCTAssertFalse(chat.offersPress)
+    }
+
     func testASecondQuestionWaitsUntilTheFirstIsStored() async throws {
         let shelf = ChatShelf(kept: ChatMemory(), doNotSave: { false }, mask: { $0 }, keys: AssistantKeys(prefix: "invented."))
         let talker = GatedTalker(ScriptedChat(store: shelf, step: .zero) { [] })

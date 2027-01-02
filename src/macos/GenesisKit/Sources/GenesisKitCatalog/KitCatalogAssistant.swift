@@ -392,7 +392,7 @@ extension KitCatalog {
         func row(_ title: String, _ text: String, _ place: String,
                  _ state: CommandTarget.State = .offered) -> CommandTarget {
             var target = CommandTarget(place: place, title: title, detail: text, action: .own(title),
-                                       warning: "Harbour meetings asks each time.", state: state)
+                                       warning: "Harbour meetings: asks each time.", state: state)
             target.seen = morning
             return target
         }
@@ -427,7 +427,7 @@ extension KitCatalog {
                     drawn(card([berth], to: claude, notes: ["You asked."]))
                 },
                 CatalogVariant("Three pieces from two places", props: "three targets, notes") {
-                    drawn(card([berth, tide, letter], to: claude, notes: ["The model asks for this.", "Harbour meetings asks each time.", "2 results that need no question go along too, from Notes."]))
+                    drawn(card([berth, tide, letter], to: claude, notes: ["The model asks for this.", "Harbour meetings: asks each time.", "2 results that need no question go along too, from Notes."]))
                 },
                 CatalogVariant("A long text", props: "nothing is folded") { drawn(card([long], to: claude, notes: ["You asked."])) },
                 CatalogVariant("A part of a chat to an agent", props: "HandoverCard.turn, order.ticked") {

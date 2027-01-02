@@ -113,11 +113,11 @@ public struct ChatWaitingList: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: look.sizes.sm) {
                     ChatLinkButton(title: String(localized: "Send Now")) { sendNow(item.id) }.fixedSize()
-                    ChatLinkButton(title: String(localized: "Back to the Field")) { takeBack(item.id) }.fixedSize()
+                    ChatLinkButton(title: String(localized: "Edit")) { takeBack(item.id) }.fixedSize()
                 }
                 HStack(spacing: look.sizes.xs) {
                     ChatIcon("arrow.up.circle", String(localized: "Send Now")) { sendNow(item.id) }
-                    ChatIcon("arrow.uturn.down", String(localized: "Back to the Field")) { takeBack(item.id) }
+                    ChatIcon("arrow.uturn.down", String(localized: "Edit")) { takeBack(item.id) }
                 }
             }
         }

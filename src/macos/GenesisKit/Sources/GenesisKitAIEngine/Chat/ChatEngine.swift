@@ -205,7 +205,8 @@ public actor ChatEngine {
         return try await chats.messages(of: chat).map { message in
             let used = Self.own(message.used, &earlier, read: Set((self.made[message.id]?.sources ?? [:]).keys))
             return ChatOutline(id: message.id, question: message.role == .person ? message.text : nil,
-                               characters: message.text.count, sources: used.count, cited: used.count { $0.isCited })
+                               characters: message.failureReason == nil ? message.text.count : 0,
+                               sources: used.count, cited: used.count { $0.isCited })
         }
     }
 
@@ -366,6 +367,8 @@ public actor ChatEngine {
                 entries.append(ChatEntry(message: message))
                 continue
             }
+            let why = message.failureReason
+            if why != nil { message.text = "" }
             if message.state == .removed {
                 message.text = sentences.answerRemoved
                 message.used = []
@@ -385,6 +388,7 @@ public actor ChatEngine {
             let isChecked = message.state == .removed || message.text.isEmpty || marked != nil
             var entry = ChatEntry(message: message, sources: sources, unverified: message.state == .removed ? [] : marked ?? [],
                                   work: made?.work, isChecked: isChecked)
+            entry.note = why
             if message.state != .removed {
                 entry.orders = kept[chat]?[message.id] ?? []
                 entry.leftOut = made?.leftOut ?? []
@@ -424,7 +428,8 @@ public actor ChatEngine {
         guard let messages = try? await chats.messages(of: chat) else { return }
         let calendar = setup.calendar
         for (index, message) in messages.enumerated().reversed() {
-            guard message.role == .model, message.state != .removed, !message.text.isEmpty, marks[message.id] == nil,
+            guard message.role == .model, message.state != .removed, !message.text.isEmpty, message.failureReason == nil,
+                  marks[message.id] == nil,
                   message.marked == nil else { continue }
             let question = messages[..<index].last { $0.role == .person }?.text ?? ""
             var found: [Int: SourceItem] = [:]
@@ -1233,6 +1238,7 @@ public actor ChatEngine {
                         result.isUnchecked = true
                         result.turn = turn
                         turn.board.change { $0.text = self.switchedOff(found, desk.rules()) }
+                        byCode(plugin, turn.board, &result)
                         return true
                     }
                     about = found
@@ -1248,9 +1254,10 @@ public actor ChatEngine {
                 turn.numbers(of: reply.items)
                 result.isUnchecked = true
                 result.turn = turn
+                byCode(plugin, turn.board, &result)
                 if let about, let card = reply.card {
                     let doing = try await doing(turn.asking, in: turn)
-                    _ = await offer(about, app: nil, targets: card.targets, isChoice: card.isChoice, byPerson: true, doing)
+                    _ = await offer(about, app: nil, targets: card.targets, isChoice: card.isChoice, byPerson: true, note: card.note, doing)
                     await settle(turn, doing.read)
                 }
                 turn.board.change {
@@ -1262,6 +1269,15 @@ public actor ChatEngine {
             }
         }
         return false
+    }
+
+    /// No model wrote it, so the answer names the plug-in, also in the stored message.
+    private func byCode(_ plugin: AssistantPlugin, _ board: Board, _ result: inout Result) {
+        result.model = ChatMessage.byCode(plugin.name)
+        board.change {
+            $0.work.model = nil
+            $0.work.byPlugin = plugin.name
+        }
     }
 
     /// An answer that code wrote holds only what its items say. When each of them that stays can be asked for, a later card
@@ -1448,7 +1464,12 @@ public actor ChatEngine {
         let closed = stayingKinds, askable = askable
         // These stay here now, and no card can show them. An answer that used one stays with it.
         let kept = Set(told.values.filter { $0.staysHere && !askable.allows($0) }.map(\.ref))
-        if asking.before.contains(where: { $0.role == .model && $0.used.contains { kept.contains($0.source) } }) {
+        // So does one that stays for another reason, such as an answer by code that no card may show. The next question can mean
+        // it ("Translate that"), so it is not left out in silence.
+        if asking.before.contains(where: { message in
+            guard message.role == .model, !message.text.isEmpty, message.failureReason == nil else { return false }
+            return message.used.contains { kept.contains($0.source) } || (self.staysHere(message) && !asks.contains(message.id))
+        }) {
             leftOut(String(localized: "Earlier answers"))
         }
         // An answer that asks is marked for the door too, so that it does not hang on this one place.
@@ -1577,6 +1598,7 @@ public actor ChatEngine {
             // A result that came after a stop or an erase is thrown away: no model and no card gets it.
             try gate.pass()
             try await self.stillThere(turn, behind, or: gate)
+            if recipient != .thisMac { try await self.stillOpen(turn, model, or: gate) }
             // Before the model hears it, so that a stop or an error keeps the mark.
             var said = answered
             if said.staysHere { if said.staysFor == nil { board.stayHere() } else { board.stayAsking() } }
@@ -1635,6 +1657,27 @@ public actor ChatEngine {
     static func mayHaveGone(_ error: any Error) -> Bool {
         if refusal(of: error) != nil || error is ServerRefusal { return false }
         return (error as? ProviderProblem)?.neverSent != true
+    }
+
+    /// Each request of an answer carries the words of the ones before it. A source that was closed meanwhile, or that asks
+    /// now and has no press, ends the answer, so that its words do not go again.
+    private func stillOpen(_ turn: EngineTurn, _ model: Model, or gate: ToolGate) async throws {
+        await readRules()
+        let sent = turn.board.sentSources, closed = stayingKinds, askable = askable
+        let presses = (handovers[turn.chat] ?? []).filter { $0.holds(for: model.recipient, model: model.id, in: turn.chat) }
+        let asks = sent.filter { ref in
+            askable.kinds[ref.kind]?.always == true && !presses.contains { $0.refs.contains(ref) }
+        }
+        let refusal: ReleaseRefusal
+        if let ref = sent.first(where: { closed.contains($0.kind) }) {
+            refusal = .staysHere(plugins.first { $0.sources.contains { $0.kinds.contains(ref.kind) } }?.id)
+        } else if !asks.isEmpty {
+            refusal = .asks(asks)
+        } else {
+            return
+        }
+        gate.shut(because: refusal)
+        throw refusal
     }
 
     private func stillThere(_ turn: EngineTurn, _ behind: Set<SourceRef>, or gate: ToolGate) async throws {
@@ -1911,7 +1954,10 @@ public actor ChatEngine {
         }
         let choice = await choice(for: asking.chat, asking.all, once: asking.model)
         // A note that is the whole answer is kept as its text.
-        let text = reply.text.isEmpty && result.state == .complete ? reply.note ?? "" : reply.text
+        var text = reply.text
+        if text.isEmpty, result.state == .complete { text = reply.note ?? "" }
+        // Without it a restart says only that the answer failed, also where the reason was that nothing was sent.
+        if text.isEmpty, result.state == .failed, let why = reply.note { text = ChatMessage.failure(why) }
         let message = ChatMessage(id: reply.id, role: .model, text: text, created: setup.now(), state: result.state,
                                   providerID: made[reply.id]?.staysHere == true ? ChatMessage.here(choice.id.provider) : choice.id.provider,
                                   modelName: result.model ?? choice.id.model,

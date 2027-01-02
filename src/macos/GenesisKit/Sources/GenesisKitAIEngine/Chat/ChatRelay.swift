@@ -86,7 +86,8 @@ extension ChatEngine {
         guard !shown.isEmpty else { return nil }
         let targets = shown.map { _, turn in
             CommandTarget(title: turn.question, detail: turn.question + "\n" + turn.answer, action: HandoverCard.turn,
-                          warning: turn.staysHere ? String(localized: "It was made from things that ask.") : nil)
+                          // Nothing leaves for the model of this Mac, so there is nothing to warn of.
+                          warning: outside && turn.staysHere ? String(localized: "It was made from things that ask.") : nil)
         }
         var order = ChatOrder(command: HandoverCard.command, app: receiver.name, targets: targets,
                               title: model == nil ? String(localized: "Send to \(receiver.name)?")

@@ -92,10 +92,15 @@ public struct ChatSlashList: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: row.skill.name)
                     .font(look.font(.body, size: 13))
-                    .foregroundColor(row.problem == nil ? look.colors.textPrimary : look.colors.textTertiary)
-                Text(verbatim: words)
-                    .font(look.font(.caption, size: 11, weight: .regular))
-                    .foregroundColor(row.problem == nil ? look.colors.textSecondary : look.colors.warning)
+                    .foregroundColor(row.problem == nil ? look.colors.textPrimary : look.colors.textSecondary)
+                HStack(spacing: look.sizes.xs) {
+                    if row.problem != nil {
+                        Image(systemName: "exclamationmark.circle").foregroundColor(look.colors.warning).accessibilityHidden(true)
+                    }
+                    Text(verbatim: words)
+                        .foregroundColor(row.problem == nil ? look.colors.textSecondary : look.colors.textPrimary)
+                }
+                .font(look.font(.caption, size: 11, weight: .regular))
             }
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -105,12 +110,17 @@ public struct ChatSlashList: View {
                         in: RoundedRectangle(cornerRadius: look.corners.sm))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        // A plain button dims what is switched off, and then the reason cannot be read.
+        .buttonStyle(AsDrawn())
         .help(words)
         .accessibilityLabel(String(localized: "Skill \(row.skill.name)"))
         .accessibilityValue(words)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .disabled(row.problem != nil)
+    }
+
+    private struct AsDrawn: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View { configuration.label }
     }
 
     private func questionRow(_ item: ChatSlashItem, isSelected: Bool) -> some View {
@@ -133,7 +143,7 @@ public struct ChatSlashList: View {
                         .foregroundColor(look.colors.textSecondary)
                         .frame(width: 100, alignment: .leading)
                         .accessibilityHidden(true)
-                    Text("Edit Shortcuts…")
+                    Text("Edit Questions…")
                         .font(look.font(.body, size: 13))
                         .foregroundColor(look.colors.textPrimary)
                 case .mention(let mention):

@@ -20,14 +20,25 @@ public final class ChatTicks {
     @ObservationIgnored private let takesSeveral: (ChatOrder) -> Bool
     /// The main button and a key may run this order. An order with a card of its own says no: it has more to read.
     @ObservationIgnored private let keyRuns: (ChatOrder) -> Bool
+    /// Command-Return presses the main button of this order. Nil: wherever `keyRuns` says yes.
+    @ObservationIgnored private let returnRuns: ((ChatOrder) -> Bool)?
 
     /// For one card that stands alone, where only its own button runs it. An app names the orders that a key may run, so this
     /// one is not for it.
     convenience init() { self.init(takesSeveral: { _ in false }, keyRuns: { _ in true }) }
 
-    public init(takesSeveral: @escaping (ChatOrder) -> Bool, keyRuns: @escaping (ChatOrder) -> Bool) {
+    /// `returnRuns` is for an order whose button works and which no key may press.
+    public init(takesSeveral: @escaping (ChatOrder) -> Bool, keyRuns: @escaping (ChatOrder) -> Bool,
+                returnRuns: ((ChatOrder) -> Bool)? = nil) {
         self.takesSeveral = takesSeveral
         self.keyRuns = keyRuns
+        self.returnRuns = returnRuns
+    }
+
+    /// Command-Return would run this order now.
+    public func takesReturn(_ order: ChatOrder) -> Bool {
+        // No key presses the card of a handover.
+        order.command != HandoverCard.command && !ticked(order).isEmpty && (returnRuns?(order) ?? true)
     }
 
     /// The draft of a card with the changes of the person. Nil for every other card.

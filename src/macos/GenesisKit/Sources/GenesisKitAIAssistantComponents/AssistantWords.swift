@@ -22,6 +22,8 @@ nonisolated public struct AssistantWords: Sendable {
     public var emptyWords: String
     /// What a press on a source without a title does.
     public var openSource = String(localized: "Show this source")
+    /// What typing does in the list of Command-K. An app with other kinds says them.
+    public var paletteHint = String(localized: "Search actions, times, chats, projects and calls")
     /// The link under a step that shows the sources that the step does not show yet.
     public var moreSources: @Sendable (Int) -> String = { String(localized: "Show \($0) more sources") }
     /// The message of the question whether a chat is deleted.
@@ -39,7 +41,7 @@ nonisolated public struct AssistantWords: Sendable {
     /// Under a pointer on a sentence that its sources do not carry.
     public var notFound = String(localized: "Not found in the sources. Check it.")
     /// Under an answer that has such sentences.
-    public var dottedNotFound = String(localized: "Dotted: not found in the sources. Check it.")
+    public var dottedNotFound = String(localized: "Underlined: not found in the sources. Check it.")
     /// Before the first words of an answer, while nothing else says what happens.
     public var lookingThrough = String(localized: "Looking through your things")
     /// Under the list of the commands.
@@ -88,7 +90,13 @@ nonisolated public struct AssistantWords: Sendable {
         sourcesCount: { $0 == 1 ? String(localized: "1 source") : String(localized: "\($0) sources") },
         sourceChip: { [$1, $0 == .distantPast ? nil : $0.formatted(date: .abbreviated, time: .shortened)].compactMap(\.self).joined(separator: ", ") },
         sentLine: { sent, destination in
-            sent.map { String(localized: "\($0.bytes.formatted(.byteCount(style: .file))) sent to \(destination.model)") }
+            sent.map { sent in
+                // The count is of sources and of what went with the question. With none of both, the question alone went,
+                // and "Zero kB" would say that nothing did.
+                sent.bytes == 0 && sent.sources == 0
+                    ? String(localized: "Only your question went to \(destination.model)")
+                    : String(localized: "\(sent.bytes.formatted(.byteCount(style: .file))) sent to \(destination.model)")
+            }
         },
         emptyTitle: String(localized: "Ask about your things"),
         emptyWords: String(localized: "Every answer shows what it was made from."))

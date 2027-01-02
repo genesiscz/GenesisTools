@@ -135,7 +135,7 @@ public struct ChatEffortPicker: View {
                     .foregroundColor(look.colors.textPrimary)
                 Spacer(minLength: look.sizes.sm)
                 if level == standard {
-                    Text("Standard")
+                    Text("Default")
                         .font(look.font(.caption, size: 11, weight: .regular))
                         .foregroundColor(look.colors.textTertiary)
                 }

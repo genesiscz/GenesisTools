@@ -55,13 +55,13 @@ public nonisolated enum ChatWords {
 
     // MARK: - Steps
 
-    static func symbol(_ kind: ChatStep.Kind, catalog: CommandCatalog = CommandCatalog([])) -> String {
+    static func symbol(_ kind: ChatStep.Kind, catalog: CommandCatalog = CommandCatalog([]), carried: String? = nil) -> String {
         switch kind {
         case .plan: "scope"
         case .thinking: "brain"
         case .check: "checkmark.shield"
         case .notes: "brain"
-        case .command(let id): catalog.command(id)?.about.symbol ?? "bolt"
+        case .command(let id): carried ?? catalog.command(id)?.about.symbol ?? "bolt"
         case .lookup(let tool):
             switch tool {
             case "search": "magnifyingglass"
@@ -119,6 +119,40 @@ public nonisolated enum ChatWords {
             parts.append(String(localized: "about \(dollars)"))
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    static var noModel: String { String(localized: "no model") }
+
+    /// The line under an answer that code wrote. It says "Nothing left this Mac" only when nothing was counted as sent
+    /// and no command of the answer can have sent something.
+    static func codeLine(_ plugin: String, sent: ChatSent? = nil, orders: [ChatOrder] = [],
+                         catalog: CommandCatalog = CommandCatalog([]), isDone: Bool = false,
+                         words: AssistantWords = .standard) -> String {
+        var parts = [plugin, noModel]
+        if let sent {
+            if let to = sent.to, let line = words.sentLine(sent, ChatDestination(place: .program(to), model: to)) {
+                parts.append(line)
+            }
+        } else if isDone, !orders.contains(where: { canHaveSent($0, catalog: catalog) }) {
+            parts.append(String(localized: "Nothing left this Mac"))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// A command that ran, also one that failed half way, and that may have taken words with it: a hand-over, a target
+    /// that was handed on, a helper that is not of this Mac, and an action of the app's own whose command may send.
+    /// Such a command never has "Always".
+    private static func canHaveSent(_ order: ChatOrder, catalog: CommandCatalog) -> Bool {
+        order.targets.contains { target in
+            switch target.state {
+            case .offered, .refused: return false
+            case .running, .done, .undone, .failed: break
+            }
+            if order.command == HandoverCard.command || target.handing != nil { return true }
+            if HelperAsk(action: target.action) != nil { return target.warning != nil }
+            guard case .own = target.action else { return false }
+            return catalog.command(order.command)?.about.ceiling != .always
+        }
     }
 
     /// The one quiet line under an answer. "Nothing left this Mac" is said only when the place is known to be this Mac.

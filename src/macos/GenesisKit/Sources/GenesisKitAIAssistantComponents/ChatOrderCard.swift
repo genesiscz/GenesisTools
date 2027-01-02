@@ -79,6 +79,14 @@ public struct ChatOrderCard: View {
     private var plain: some View {
         VStack(alignment: .leading, spacing: 0) {
             head
+            if let note = order.note, isWaiting {
+                Text(verbatim: note)
+                    .font(look.font(.caption, size: 12, weight: .regular))
+                    .foregroundColor(look.colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, look.sizes.md)
+                    .padding(.bottom, 8)
+            }
             if !order.notes.isEmpty, !isRefused {
                 notes
                     .font(look.font(.caption, size: 12, weight: .regular))
@@ -91,8 +99,9 @@ public struct ChatOrderCard: View {
                     line
                     ChatOrderRow(target: target, screens: screens, symbol: symbol, isChoice: isChoice,
                                  isNarrow: isNarrow, mixes: mixes, isSheet: isSheet,
-                                 isTicked: hasBoxes ? chosen.contains(index) : nil, isWhole: isHandover,
-                                 continues: order.continues != nil,
+                                 isTicked: hasBoxes ? chosen.contains(index) : nil, isMain: Self.isMain(order, row: index),
+                                 isWhole: isHandover,
+                                 continues: order.continues != nil, isCode: order.detailIsCode ?? about?.detailIsCode,
                                  tick: { toggle(index) },
                                  draft: draft, edit: edit, field: $field,
                                  run: { actions.perform(orderID, [index], .once) },
@@ -208,7 +217,8 @@ public struct ChatOrderCard: View {
                     .accessibilityLabel(primaryWords)
                     .disabled(chosen.isEmpty)
                 }
-                if !permissions.isEmpty { permissionMenu }
+                // The two halves are one control, so they are switched off together.
+                if !permissions.isEmpty { permissionMenu.disabled((!isChoice || hasBoxes) && chosen.isEmpty) }
             }
         }
         return ViewThatFits(in: .horizontal) {
@@ -224,6 +234,30 @@ public struct ChatOrderCard: View {
         }
         .padding(.horizontal, look.sizes.md)
         .padding(.vertical, 10)
+    }
+
+    /// A command of an app gives its own symbol. Without one it says what the card does.
+    nonisolated static func symbol(of order: ChatOrder, about: CommandAbout?) -> String {
+        order.symbol ?? about?.symbol
+            ?? (order.mixesKinds ? "arrow.uturn.forward" : order.showsFiles ? "tablecells" : "bolt")
+    }
+
+    /// Typewriter letters are for what is read letter by letter: a path, a command, an address. Else it reads as text.
+    nonisolated static func isCode(_ target: CommandTarget, said: Bool? = nil) -> Bool {
+        if let said { return said }
+        let text = drawnDetail(of: target)
+        switch target.action {
+        case .save, .draft: return false
+        case .showFolder, .openTerminal, .openInEditor, .openFile: return true
+        default: break
+        }
+        guard !text.contains(where: \.isNewline) else { return false }
+        if text.hasPrefix("/") || text.hasPrefix("~/") { return true }
+        let isOneWord = !text.contains(" ")
+        if isOneWord, text.contains("://") || text.hasPrefix("mailto:") { return true }
+        // A copied name, such as a branch.
+        if case .copy = target.action { return isOneWord || text.hasPrefix("http") }
+        return false
     }
 
     /// The text under the title of a row. A row of an earlier question has the question as its title, so its text
@@ -400,10 +434,16 @@ extension ChatOrderCard {
     private var isSheet: Bool { order.showsFiles }
     private var offered: [Int] { targets.indices.filter { targets[$0].state == .offered } }
     private var isWaiting: Bool { !offered.isEmpty }
+    /// A row of a choice between equals, such as two times of a reminder, has the accent as every other one: an accent
+    /// on one of them reads as advice. Else one row of the card has it: the first that waits.
+    static func isMain(_ order: ChatOrder, row: Int) -> Bool {
+        order.isChoice && !order.showsFiles || row == mainRow(of: order)
+    }
+    static func mainRow(of order: ChatOrder) -> Int? { order.targets.firstIndex { $0.state == .offered } }
     /// Nothing of it was wanted.
     private var isRefused: Bool { targets.allSatisfy { $0.state == .refused } }
     private var isFlagged: Bool { offered.contains { targets[$0].warning != nil } }
-    private var symbol: String { about?.symbol ?? (mixes ? "arrow.uturn.forward" : isSheet ? "tablecells" : "bolt") }
+    private var symbol: String { Self.symbol(of: order, about: about) }
     private var title: String {
         ChatOrderWords.title(of: order, takesSeveral: hasBoxes, catalog: catalog,
                              own: order.targets.first.flatMap { screens.words(for: $0.action) })
@@ -442,10 +482,14 @@ private struct ChatOrderRow: View {
     let isSheet: Bool
     /// Nil when the card has no boxes.
     let isTicked: Bool?
+    /// One button of a card has the accent.
+    var isMain = false
     /// The whole text stands open, such as on the card of a handover: the person presses what is shown.
     var isWhole = false
     /// The card hands to another model: its press sends nothing, so no row says "Sent".
     var continues = false
+    /// What the command says of the detail. Nil: read from the action and the text.
+    var isCode: Bool?
     let tick: () -> Void
     let draft: Draft?
     let edit: (Draft) -> Void
@@ -546,7 +590,7 @@ private struct ChatOrderRow: View {
         if target.state == .offered {
             let verb = ChatOrderWords.verb(target.action, own: own)
             Button(verb, action: run)
-                .buttonStyle(ChatOrderButtonStyle(isMain: isTicked == nil))
+                .buttonStyle(ChatOrderButtonStyle(isMain: isMain && isTicked == nil))
                 .accessibilityLabel(String(localized: "\(verb) \(ChatOrderWords.oneLine(target.title))"))
         }
     }
@@ -615,14 +659,7 @@ private struct ChatOrderRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Text to copy or to save reads as text. An address and a path read letter by letter.
-    private var isProse: Bool {
-        switch target.action {
-        case .copy(let words): !words.hasPrefix("http") && target.detail.contains(" ")
-        case .save, .draft: true
-        default: false
-        }
-    }
+    private var isProse: Bool { !ChatOrderCard.isCode(target, said: isCode) }
 
     /// An address or a path is never cut. Only a long text to copy is folded, and opens in full.
     @ViewBuilder
@@ -762,6 +799,13 @@ public struct ChatOrderButtonStyle: ButtonStyle {
         self.fills = fills
     }
 
+    /// The words and the ground of a button. A switched off one loses the accent, and its words stay readable.
+    static func tones(isMain: Bool, isEnabled: Bool, isLit: Bool, look: AssistantLook) -> (words: Color, ground: Color) {
+        guard isEnabled else { return (look.colors.textPrimary.opacity(0.65), look.colors.glassFill) }
+        if isMain { return (look.colors.background, isLit ? look.colors.accentGlow : look.colors.accent) }
+        return (look.colors.textPrimary, isLit ? look.colors.glassHighlight : look.colors.glassFill)
+    }
+
     public func makeBody(configuration: Configuration) -> some View {
         Face(configuration: configuration, isMain: isMain, joins: joins, fills: fills)
     }
@@ -781,18 +825,17 @@ public struct ChatOrderButtonStyle: ButtonStyle {
             let shape = UnevenRoundedRectangle(
                 topLeadingRadius: joins == .leading ? 0 : round, bottomLeadingRadius: joins == .leading ? 0 : round,
                 bottomTrailingRadius: joins == .trailing ? 0 : round, topTrailingRadius: joins == .trailing ? 0 : round)
-            configuration.label
+            let tones = ChatOrderButtonStyle.tones(isMain: isMain, isEnabled: isEnabled, isLit: lit, look: look)
+            return configuration.label
                 .font(look.font(.caption, size: 12))
-                .foregroundStyle(isMain ? look.colors.background : look.colors.textPrimary)
+                .foregroundStyle(tones.words)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .fixedSize(horizontal: !fills, vertical: true)
                 .padding(.horizontal, isMain ? look.sizes.md : 10)
                 .frame(minWidth: 26, maxWidth: fills ? .infinity : nil, minHeight: 26, maxHeight: 26)
-                .background(isMain ? (lit ? look.colors.accentGlow : look.colors.accent)
-                                   : (lit ? look.colors.glassHighlight : look.colors.glassFill), in: shape)
+                .background(tones.ground, in: shape)
                 .contentShape(Rectangle())
-                .opacity(isEnabled ? 1 : 0.5)
                 .onHover { hovered = $0 }
         }
     }

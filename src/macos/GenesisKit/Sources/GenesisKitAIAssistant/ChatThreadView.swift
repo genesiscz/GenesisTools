@@ -26,7 +26,7 @@ struct ChatThreadView: View {
 
     var body: some View {
         ChatMessages(entries: session.entries, outline: session.outline, chat: session.id, isBusy: session.isBusy,
-                     waits: session.isWaitingForPress, hit: find.current, share: find.share(of:)) { entry, question, textTop in
+                     waits: session.isWaitingForPress, offers: session.offersPress, hit: find.current, share: find.share(of:)) { entry, question, textTop in
             ChatEntryView(session: session, entry: entry, question: question, detail: detail, folds: session.folds, find: find,
                           openSource: openSource, openAnswers: openAnswers, textTop: textTop)
         } live: { questionTop, textTop in
@@ -104,7 +104,7 @@ struct ChatEntryView: View {
             question: question, work: entry.work ?? reply?.work, detail: detail,
             destination: reply?.destination, providerID: entry.message.chosenProvider,
             modelName: entry.message.modelName, usage: reply?.usage ?? entry.message.usage, sent: reply?.sent,
-            state: Self.state(entry.message.state), note: reply?.note,
+            state: Self.state(entry.message.state), note: reply?.note ?? entry.note,
             isChecking: session.isChecking && !entry.isChecked,
             isStoring: question.map(session.isToRemember) ?? false,
             isSaved: session.savedAnswers.contains(entry.id),

@@ -89,6 +89,16 @@ nonisolated public enum ChatModelWords {
         return words.dropFirst().joined(separator: " ")
     }
 
+    /// The small line under a model: how much it reads, that it thinks, and where the text goes. The words that say it
+    /// leaves this Mac are apart, because they stand in the accent, and they bring their own separator.
+    static func tags(contextTokens: Int?, thinks: Bool, place: ChatDestination.Place) -> (plain: String, leaves: String?) {
+        let leaves = if case .internet = place { true } else { false }
+        let size = window(contextTokens).map { String(localized: "\($0) tokens") }
+        let thinking = thinks ? String(localized: "thinks before it answers") : nil
+        let plain = [size, thinking, leaves ? nil : reach(place)].compactMap { $0 }.joined(separator: " · ")
+        return (plain, leaves ? (plain.isEmpty ? "" : " · ") + reach(place) : nil)
+    }
+
     /// Such as "1M" or "128K".
     public static func window(_ tokens: Int?) -> String? {
         guard let tokens, tokens >= 1_000 else { return nil }
@@ -114,7 +124,7 @@ public struct ChatModelPicker: View {
     @State private var listHeight: CGFloat = 0
     @FocusState private var searching: Bool
 
-    public static let width: CGFloat = 340
+    public static let width: CGFloat = 380
     private static let height: CGFloat = 460
     private static let searchHeight: CGFloat = 52
 
@@ -234,11 +244,8 @@ public struct ChatModelPicker: View {
 
     private func row(_ choice: ChatChoice) -> some View {
         let name = choice.model ?? choice.provider
-        let leaves = if case .internet = choice.destination.place { true } else { false }
-        let window = ChatModelWords.window(choice.contextTokens)
-        let thinks = choice.efforts.isEmpty ? nil : String(localized: "thinks")
-        let reach = ChatModelWords.reach(choice.destination.place)
-        let tags = [window, thinks, leaves ? nil : reach].compactMap { $0 }.joined(separator: " · ")
+        let tags = ChatModelWords.tags(contextTokens: choice.contextTokens, thinks: !choice.efforts.isEmpty,
+                                       place: choice.destination.place)
         return Button { choose(choice.id) } label: {
             HStack(spacing: look.sizes.sm) {
                 Image(systemName: "checkmark")
@@ -251,18 +258,16 @@ public struct ChatModelPicker: View {
                         .font(look.font(.body, size: 13))
                         .foregroundColor(look.colors.textPrimary)
                         .lineLimit(1)
-                    HStack(spacing: look.sizes.xs) {
-                        if !tags.isEmpty { Text(verbatim: tags).foregroundColor(look.colors.textTertiary) }
-                        if leaves {
-                            Text(verbatim: reach).foregroundColor(look.colors.accent)
-                        }
-                    }
-                    .font(look.font(.caption, size: 11, weight: .regular))
+                    // One text, so that a long line wraps as a sentence does.
+                    Text("\(Text(verbatim: tags.plain).foregroundStyle(look.colors.textTertiary))\(Text(verbatim: tags.leaves ?? "").foregroundStyle(look.colors.accent))")
+                        .font(look.font(.caption, size: 11, weight: .regular))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, look.sizes.sm)
-            .frame(height: 40)
+            .padding(.vertical, 2)
+            .frame(minHeight: 40)
             .background(marked == choice.id ? look.colors.accentSubtle : Color.clear,
                         in: RoundedRectangle(cornerRadius: look.corners.sm))
             .contentShape(Rectangle())
@@ -271,8 +276,8 @@ public struct ChatModelPicker: View {
         .disabled(choice.destination.problem != nil)
         .id(choice.id)
         .onHover { if $0, choice.destination.problem == nil { marked = choice.id } }
-        .accessibilityLabel([name, window, thinks, reach]
-            .compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([name, tags.plain, tags.leaves == nil ? "" : ChatModelWords.reach(choice.destination.place)]
+            .filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(choice.id == chosen ? .isSelected : [])
     }
 }

@@ -49,6 +49,8 @@ public protocol PluginScreen {
     func picture(of target: CommandTarget) -> AnyView?
     /// Something under a finished answer.
     func footer(of answer: UUID, sources: [ChatSource]) -> AnyView?
+    /// Rows that stand in the menu "More" under a finished answer.
+    func moreActions(of answer: UUID, sources: [ChatSource]) -> [ScreenAction]
     /// Presses in the row of an answer that failed, such as the one that asks another account. They stand before "Try
     /// Again", because they are the ones that can work.
     func failedActions(of answer: UUID) -> [ScreenAction]
@@ -63,6 +65,7 @@ public extension PluginScreen {
     func menu(of source: ChatSource, loaded: (any Sendable)?) -> AnyView? { nil }
     func open(_ source: ChatSource) { openPage(source.item.address) }
     func footer(of answer: UUID, sources: [ChatSource]) -> AnyView? { nil }
+    func moreActions(of answer: UUID, sources: [ChatSource]) -> [ScreenAction] { [] }
     func failedActions(of answer: UUID) -> [ScreenAction] { [] }
     func words(for action: CommandAction) -> ChatOrderWords.Own? { nil }
     func card(for order: ChatOrder, ticks: ChatTicks, actions: ChatOrderActions) -> AnyView? { nil }
@@ -92,6 +95,9 @@ public struct PluginScreens {
     }
     public func picture(of target: CommandTarget) -> AnyView? { all.lazy.compactMap { $0.picture(of: target) }.first }
     public func footers(of answer: UUID, sources: [ChatSource]) -> [AnyView] { all.compactMap { $0.footer(of: answer, sources: sources) } }
+    public func moreActions(of answer: UUID, sources: [ChatSource]) -> [ScreenAction] {
+        all.flatMap { $0.moreActions(of: answer, sources: sources) }
+    }
     public func failedActions(of answer: UUID) -> [ScreenAction] { all.flatMap { $0.failedActions(of: answer) } }
 }
 

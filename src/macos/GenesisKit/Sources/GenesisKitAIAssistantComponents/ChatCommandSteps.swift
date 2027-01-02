@@ -12,7 +12,9 @@ import GenesisKitAIBorder
 nonisolated enum ChatCommandSteps {
     /// With `copying` the steps go to the pasteboard, which other devices can read, so what a line wrote stays out:
     /// only an action whose plug-in says so takes its output along. `own` gives the words of the plug-ins.
-    static func shown(_ steps: [ChatStep], orders: [ChatOrder], copying: Bool = false,
+    /// With `underCard` the card of the step is on the screen below it, so the step does not say once more what the
+    /// card says about a thing that was done.
+    static func shown(_ steps: [ChatStep], orders: [ChatOrder], copying: Bool = false, underCard: Bool = false,
                       own words: (CommandAction) -> ChatOrderWords.Own?) -> [ChatStep] {
         steps.map { step in
             guard var command = step.command, let order = orders.first(where: { $0.id == command.order }) else { return step }
@@ -21,8 +23,11 @@ nonisolated enum ChatCommandSteps {
             guard let target = its.first(where: { if case .done = $0.state { true } else { false } })
                     ?? its.first(where: { $0.state != .offered }) ?? its.first else { return step }
             var step = step
+            // The card says what happens, so the step is its title until the person opens it.
+            step.startsClosed = true
             let own = words(target.action)
-            command.result = word(target, own: own)
+            if case .done = target.state, underCard { command.result = "" } else { command.result = word(target, own: own) }
+            command.symbol = order.symbol
             step.state = switch target.state {
             case .running: .working
             case .failed: .failed

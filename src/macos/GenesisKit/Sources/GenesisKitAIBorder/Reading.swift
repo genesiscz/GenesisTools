@@ -106,8 +106,12 @@ public struct CodedCard: Sendable, Equatable {
     public var targets: [CommandTarget]
     /// One of them is meant and the person picks it.
     public var isChoice: Bool
+    /// One sentence that is true only while the card waits, such as that nothing is sent yet. The card shows it under its
+    /// head, and no longer once no row waits. It is no part of the answer, so nothing keeps it.
+    public var note: String?
 
-    public init(targets: [CommandTarget], isChoice: Bool = false) {
+    public init(targets: [CommandTarget], isChoice: Bool = false, note: String? = nil) {
+        self.note = note
         self.targets = targets
         self.isChoice = isChoice
     }

@@ -316,6 +316,26 @@ final class EngineProtectionTests: XCTestCase {
         XCTAssertNil(pressed)
     }
 
+    /// The reason can hold words of what was read: the error of a program that answers names it.
+    func testWhyAnAnswerFailedGoesWithTheSourceThatItRead() async throws {
+        script.usesTools = false
+        let item = grove.add("The fence costs 4200 EUR.", title: "Fence offer")
+        script.plan([.fail(ProviderProblem(words: "Too long: Fence offer."))])
+        let engine = engine(notes)
+        let reply = try await ask("What does the fence cost?", engine)
+        XCTAssertEqual(reply.state, .failed)
+        let kept = try await lastStored()
+        XCTAssertEqual(kept.failureReason, "Too long: Fence offer.")
+        XCTAssertEqual(kept.used.map(\.source), [item.ref])
+        await chats.sourcesErased([item.ref])
+        let after = try await lastStored()
+        XCTAssertEqual(after.state, .removed)
+        XCTAssertFalse(after.text.contains("Fence"), after.text)
+        let entry = try await engine.entries(of: chat).last
+        XCTAssertNil(entry?.note)
+        XCTAssertEqual(entry?.message.text.contains("Fence"), false)
+    }
+
     func testAnOldNumberThatIsSaidAgainIsASourceOfTheNewAnswer() async throws {
         script.usesTools = false
         let item = grove.add("The fence costs 4200 EUR.", title: "Fence offer")
@@ -406,6 +426,21 @@ final class EngineProtectionTests: XCTestCase {
         _ = try await ask("Who comes?", engine(orchard))
         let stored = try await lastStored()
         XCTAssertTrue(stored.staysHere)
+    }
+    /// No model wrote an answer by code, so it names the plug-in that did, also in the stored message.
+    func testAnAnswerByCodeNamesItsPluginAndNoModel() async throws {
+        var orchard = plugin(mayLeave)
+        orchard.answers = [PartAnswer { _ in CodedReply(text: "Priya on Friday.", items: []) }]
+        let reply = try await ask("Who comes?", engine(orchard))
+        XCTAssertEqual(reply.work.byPlugin, orchard.name)
+        XCTAssertNil(reply.work.model)
+        let stored = try await lastStored()
+        XCTAssertEqual(stored.writtenByCode, orchard.name)
+        script.plan([.say("Fine.")])
+        let written = try await ask("And you?", engine(plugin(mayLeave)))
+        XCTAssertNil(written.work.byPlugin)
+        let ofAModel = try await lastStored()
+        XCTAssertNil(ofAModel.writtenByCode)
     }
     func testAnAnswerThatNamesASourceThatStaysHereIsMarked() async throws {
         var item = grove.add("review")

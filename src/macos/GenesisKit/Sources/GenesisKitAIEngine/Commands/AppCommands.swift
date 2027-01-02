@@ -19,7 +19,7 @@ struct OpenApp: PlainCommand, WordedCommand {
         id: "app.open", preset: "apps", title: String(localized: "Open an application"),
         words: String(localized: "One that the app knows."),
         model: "Open an application that the app knows, by its name.",
-        symbol: "app",
+        symbol: "macwindow",
         takes: .app)
 
     func target(for subject: CommandSubject, app: String?) -> CommandTarget? {

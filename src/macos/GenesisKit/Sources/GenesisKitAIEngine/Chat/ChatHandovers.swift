@@ -155,6 +155,11 @@ extension ChatEngine {
         return line.isEmpty ? nil : String(line.prefix(300))
     }
 
+    /// The reason of an app can begin with the same words, and then it says them alone.
+    static func nothingWent(_ why: String) -> String {
+        why.hasPrefix(String(localized: "Nothing went")) ? why : String(localized: "Nothing went. \(why)")
+    }
+
     static var leftOutWords: String { "Something was left out by the owner." }
 
     static func modelID(_ id: ChatChoice.ID, _ named: String?) -> String { "\(id.provider)/\(id.model ?? named ?? "")" }
@@ -170,8 +175,8 @@ extension ChatEngine {
         let isSetting = askable.kinds[item.ref.kind]?.always == true
         return AskedRow(piece: Handover.piece(of: shown), title: shown.title ?? name,
                         place: from.joined(separator: " · "), text: shown.text,
-                        why: isSetting ? String(localized: "\(name) asks each time.") : String(localized: "It is marked to ask before it goes."),
-                        whyAll: isSetting ? String(localized: "\(name) asks each time.")
+                        why: isSetting ? String(localized: "\(name): asks each time.") : String(localized: "It is marked to ask before it goes."),
+                        whyAll: isSetting ? String(localized: "\(name): asks each time.")
                             : String(localized: "All of these are marked to ask before they go."),
                         setting: isSetting ? item.ref.kind : nil,
                         time: shown.time == .distantPast ? nil : shown.time)
@@ -327,7 +332,7 @@ extension ChatEngine {
 
     /// The answer ended and no request took these rows.
     func notCarried(in chat: ChatID, board: Board, why: String) {
-        finishRows(unsent[chat] ?? [], in: chat, board: board, state: .failed(String(localized: "Nothing went. \(why)")))
+        finishRows(unsent[chat] ?? [], in: chat, board: board, state: .failed(Self.nothingWent(why)))
     }
 
     private func finishRows(_ rows: [Unsent], in chat: ChatID, board: Board, state: CommandTarget.State) {

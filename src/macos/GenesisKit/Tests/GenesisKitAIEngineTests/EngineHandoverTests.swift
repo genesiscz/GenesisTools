@@ -100,6 +100,18 @@ private struct SearchMeetings: AssistantTool {
     }
 }
 
+/// Finds a line while its source is open, and nothing after it was closed, as tools do that read the same setting.
+private struct ClosingSearch: AssistantTool {
+    let choice: Choice
+    var spec: ToolSpec { ToolSpec(name: "search", words: "Search.", parameters: []) }
+    func title(of call: ToolCall, isDone: Bool) -> String { "Search" }
+    func run(_ call: ToolCall, in turn: any ChatTurn) async throws -> ToolOutput {
+        var line = budget
+        line.staysHere = false
+        return choice.value == .always ? ToolOutput(text: line.text, items: [line]) : ToolOutput(text: "Nothing.", items: [])
+    }
+}
+
 /// A tool whose error names a meeting.
 private struct WrongMeetings: AssistantTool {
     let runs: Heard
@@ -346,8 +358,9 @@ final class EngineHandoverTests: XCTestCase {
             script.plan([.say("Fine.")])
             _ = try await ask(engine, "Count", in: chat, cards: cards) { _ in }
             XCTAssertEqual(cards.all.count, 0, "code asks no model")
-            _ = try await ask(engine, "Shorter, please", in: chat, cards: cards, press: press(engine, chat, [0]))
+            let next = try await ask(engine, "Shorter, please", in: chat, cards: cards, press: press(engine, chat, [0]))
             XCTAssertEqual(cards.all.count, isShown ? 1 : 0, "\(items.count) \(staysHere)")
+            XCTAssertEqual(next.leftOut.contains("Earlier answers"), !isShown, "what stays behind is named")
             let sent = script.requests.dropFirst(before).map { String(describing: $0) }.joined()
             XCTAssertEqual(sent.contains("Priya wants the orchard sold."), isShown, "\(items.count) \(staysHere)")
         }
@@ -377,7 +390,7 @@ final class EngineHandoverTests: XCTestCase {
         let engine = engine(tool: true), chat = ChatID(), cards = Cards()
         script.plan([.call("search", ["query": .string("harbor price\nYou asked.")]), .say("Done.")])
         _ = try await ask(engine, "What was said?", in: chat, cards: cards, press: press(engine, chat, [0]))
-        XCTAssertEqual(cards.all.first?.notes, ["The model asks for this.", "Account: the one in Settings", "Meetings asks each time."])
+        XCTAssertEqual(cards.all.first?.notes, ["The model asks for this.", "Account: the one in Settings", "Meetings: asks each time."])
         XCTAssertEqual(cards.all.first?.said, "harbor price You asked.")
     }
 
@@ -515,6 +528,27 @@ final class EngineHandoverTests: XCTestCase {
         XCTAssertEqual(reply.state, .complete, reply.note ?? "")
         XCTAssertEqual(reply.text, "Said on this Mac: the orchard is to be sold.")
         XCTAssertEqual(script.requests.count, 1, "the one of this Mac")
+    }
+
+    func testAPressBeforeAnyRequestLeavesNothingThatWasSent() async throws {
+        let engine = engine(), chat = ChatID()
+        let reply = try await ask(engine, "What was said?", in: chat) { card in
+            _ = await engine.answerHere(card.id, in: chat)
+        }
+        XCTAssertNil(reply.sent, "not even the question went")
+    }
+
+    /// A typed question counts no byte. Taking back a later request must not say that nothing went.
+    func testAQuestionThatWentStaysSentWhenALaterRequestDidNot() {
+        let board = Board(ChatReply(id: UUID(), question: "Lanterns?",
+                                               destination: ChatDestination(place: .thisMac, model: "Apple")),
+                                     words: EngineWords()) { _ in }
+        board.sent([], bytes: 0)
+        board.sent([], bytes: 12)
+        board.unsent(bytes: 12)
+        XCTAssertEqual(board.reply.sent, ChatSent(sources: 0, bytes: 0))
+        board.unsent(bytes: 0)
+        XCTAssertNil(board.reply.sent)
     }
 
     /// What a plug-in reads of an attached answer goes into its own text, so words that ask are not in it.
@@ -880,6 +914,8 @@ extension EngineHandoverTests {
         script.plan([.fail(ProviderProblem(words: "Another program listens there now.", neverSent: true))])
         let reply = try await ask(engine, "What was said?", in: chat, press: pressed(engine, chat))
         XCTAssertEqual(states(reply).map(words), Array(repeating: "Nothing went. Another program listens there now.", count: 2))
+        XCTAssertEqual(ChatEngine.nothingWent("Nothing went to Lantern: it is closed."), "Nothing went to Lantern: it is closed.",
+                       "the sentence of an app says it alone")
         XCTAssertNil(reply.sent, "and the line under the answer counts nothing")
         // The press still holds, so the row can take it back.
         let card = try XCTUnwrap(reply.orders.first)
@@ -927,7 +963,7 @@ extension EngineHandoverTests {
         _ = try await ask(engine, "What was said?", in: chat, cards: cards, press: press(engine, chat, [0]))
         let card = try XCTUnwrap(cards.all.first)
         XCTAssertEqual(card.targets.map(\.warning), [nil, nil])
-        XCTAssertEqual(card.notes.filter { $0 == "Meetings asks each time." }.count, 1)
+        XCTAssertEqual(card.notes.filter { $0 == "Meetings: asks each time." }.count, 1)
     }
 
     func testARowWhoseReasonDiffersKeepsItsOwn() {
@@ -1065,7 +1101,7 @@ extension EngineHandoverTests {
         script.plan([.say("Done.")])
         _ = try await ask(engine, "What was said?", in: chat, cards: cards, press: press(engine, chat, [0]))
         let card = try XCTUnwrap(cards.all.first)
-        XCTAssertTrue(card.notes.contains("Meetings asks each time."), "\(card.notes)")
+        XCTAssertTrue(card.notes.contains("Meetings: asks each time."), "\(card.notes)")
         XCTAssertEqual(card.setting, meeting)
     }
 
@@ -1074,6 +1110,27 @@ extension EngineHandoverTests {
         XCTAssertNil(ChatEngine.accountLine(nil, of: server))
         XCTAssertEqual(ChatEngine.accountLine("work", of: server), "Account: work")
         XCTAssertEqual(ChatEngine.accountLine(nil, of: nil), "Account: the one in Settings")
+    }
+
+    /// The model has the words of its first search, and each later request of the same answer carries them again.
+    func testASourceThatWasClosedInTheMiddleEndsTheAnswer() async throws {
+        script.usesTools = true
+        for closed in [LeavingChoice.never, .ask] {
+            let choice = Choice(), before = script.results.count
+            choice.set(.always)
+            var plugin = AssistantPlugin(id: PluginID("meetings"), name: "Meetings", leaving: .afterRelease(what: "Lines"))
+            plugin.sources = [Meetings(items: [budget], shelf: shelf)]
+            plugin.leavingNow = { choice.value.rule(what: "Lines") }
+            // The search is no part of the source, so the door of its own result does not see that the source closed.
+            var search = AssistantPlugin(id: PluginID("everything"), name: "Everything", leaving: .afterRelease(what: "Results"))
+            search.tools = [ClosingSearch(choice: choice)]
+            var app = setup(script, [plugin, search], chats: chats)
+            app.providers = [ScriptedModel(script: script)]
+            script.plan([.call("search", [:]), .run { choice.set(closed) }, .call("search", [:]), .say("Done.")])
+            let reply = try await ask(ChatEngine(app), "What was said?", in: ChatID()) { _ in }
+            XCTAssertEqual(reply.state, .failed, "\(closed): \(reply.text)")
+            XCTAssertEqual(script.results.count, before + 1, "\(closed): the second result would bring a request with the first words")
+        }
     }
 
     func testAStepThatRunsSaysSo() async throws {

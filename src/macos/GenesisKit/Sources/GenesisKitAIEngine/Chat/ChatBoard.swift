@@ -75,6 +75,8 @@ public final class Board: @unchecked Sendable {
     private var otherwise = false
     private var sources: Set<SourceRef> = []
     private var bytes = 0
+    /// The requests that were counted and not taken back.
+    private var requests = 0
     private var shown: ContinuousClock.Instant?
     private var isFlushing = false
     private let yield: @Sendable (ChatReply) -> Void
@@ -236,15 +238,21 @@ public final class Board: @unchecked Sendable {
         lock.withLock {
             self.sources.formUnion(sources)
             self.bytes += bytes
+            requests += 1
             held.sent = ChatSent(sources: self.sources.count, bytes: self.bytes, to: held.sent?.to)
         }
     }
+
+    /// The sources whose text left the app in this answer.
+    var sentSources: Set<SourceRef> { lock.withLock { sources } }
 
     /// A request that was counted never left.
     func unsent(bytes: Int) {
         lock.withLock {
             self.bytes = max(0, self.bytes - bytes)
-            if self.bytes == 0 {
+            requests = max(0, requests - 1)
+            // A question that was typed counts no byte, so the bytes alone do not say that nothing went.
+            if requests == 0 {
                 self.sources = []
                 held.sent = nil
             } else {
