@@ -1,3 +1,4 @@
+import { withOwnTimes } from "@genesiscz/utils/ai/media/word-times";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { libraryLook } from "@genesiscz/utils/recording-editor/looks";
 import { gapsBetween, splitAtGaps } from "@genesiscz/utils/recording-editor/split-text";
@@ -160,16 +161,17 @@ export function captionsTaken(facts: FactsFile, context: ClipContext): Taken[] {
 /** What is said in the clip, with how loud each word is. */
 function heardIn(facts: FactsFile): SpokenWord[] {
     const zOf = loudnessOf(facts);
-    return factsOf(facts, "word")
-        .filter((word) => word.text.trim() && word.toSec > word.fromSec)
-        .sort((a, b) => a.fromSec - b.fromSec)
-        .map(({ fromSec, toSec, text, estimated }) => ({
-            fromSec,
-            toSec,
-            text: text.trim(),
-            estimated,
-            z: zOf(fromSec, toSec),
-        }));
+    const said = factsOf(facts, "word")
+        .filter((word) => word.text.trim())
+        .sort((a, b) => a.fromSec - b.fromSec);
+    const timed = withOwnTimes(
+        said.map(({ text, fromSec, toSec }) => ({ word: text.trim(), start: fromSec, end: toSec }))
+    );
+    return timed.flatMap(({ word, start, end }, at) =>
+        end > start
+            ? [{ fromSec: start, toSec: end, text: word, estimated: said[at].estimated, z: zOf(start, end) }]
+            : []
+    );
 }
 
 /** The words of the clip, when somebody speaks and the source has no captions of its own. */
