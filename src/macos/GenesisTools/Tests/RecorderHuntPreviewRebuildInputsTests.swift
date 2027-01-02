@@ -83,6 +83,25 @@ final class RecorderHuntPreviewRebuildInputsTests: XCTestCase {
         XCTAssertEqual(Double(model.clock.outUs), 500_000, accuracy: 500)
     }
 
+    // Regression test: a drawn frame (a text, a zoom, a join) had no word about its colours, so the window showed it in stronger
+    // colours than the frames beside it.
+    func testEveryFrameOfThePreviewSaysItsColours() async throws {
+        var project = try await screenProject()
+        project.texts = [EditProject.TextNote(id: "t1", startUs: 500_000, endUs: 1_500_000, text: "Hello")]
+        let model = try await openModel(project)
+        let item = try XCTUnwrap(model.player.currentItem), reader = try AVAssetReader(asset: item.asset)
+        let output = AVAssetReaderVideoCompositionOutput(videoTracks: try await item.asset.loadTracks(withMediaType: .video),
+                                                         videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        output.videoComposition = item.videoComposition
+        reader.add(output)
+        XCTAssertTrue(reader.startReading())
+        var words: [String: Int] = [:]
+        while let frame = output.copyNextSampleBuffer().flatMap(CMSampleBufferGetImageBuffer) {
+            words[CVBufferCopyAttachment(frame, kCVImageBufferColorPrimariesKey, nil) as? String ?? "nothing", default: 0] += 1
+        }
+        XCTAssertEqual(Array(words.keys), [AVVideoColorPrimaries_ITU_R_709_2], "\(words)")
+    }
+
     func testACursorOffRecordingStartsHiddenAndKeepsItsClickTrack() async throws {
         let project = try await screenProject()
         try Data(#"{"settings":{"cursor":"none"}}"#.utf8).write(to: folder.appendingPathComponent("recording.json"))
