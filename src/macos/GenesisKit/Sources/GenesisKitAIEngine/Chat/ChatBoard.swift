@@ -72,6 +72,7 @@ public final class Board: @unchecked Sendable {
     private let lock = NSLock()
     private var held: ChatReply
     private var stays = false
+    private var otherwise = false
     private var sources: Set<SourceRef> = []
     private var bytes = 0
     private var shown: ContinuousClock.Instant?
@@ -90,7 +91,13 @@ public final class Board: @unchecked Sendable {
     /// The turn read words that no other model may get, and no source of the answer tells it.
     var staysHere: Bool { lock.withLock { stays } }
 
-    func stayHere() { lock.withLock { stays = true } }
+    func stayHere() { lock.withLock { (stays, otherwise) = (true, true) } }
+
+    /// It stays only because of things that a press can hand over.
+    func stayAsking() { lock.withLock { stays = true } }
+
+    /// Something else than that holds it here, so no card can show it as a whole.
+    var staysOtherwise: Bool { lock.withLock { otherwise } }
 
     /// An application whose text stayed on this Mac, so this turn read without it.
     func leftOut(_ app: String) {
@@ -153,6 +160,10 @@ public final class Board: @unchecked Sendable {
         if !reply.work.steps.contains(where: { $0.id == step.id }) { endThinking() }
         change { reply in
             var step = step
+            // Nothing asked for, nothing found and nothing read: it only says something.
+            if case .lookup = step.kind, step.state == .done, step.found.isEmpty, step.result.isEmpty, step.arguments.isEmpty {
+                step.looked = false
+            }
             reply.activity = step.state == .working ? step.activity ?? step.title : nil
             step.activity = nil
             guard let index = reply.work.steps.firstIndex(where: { $0.id == step.id }) else {
@@ -225,7 +236,25 @@ public final class Board: @unchecked Sendable {
         lock.withLock {
             self.sources.formUnion(sources)
             self.bytes += bytes
-            held.sent = ChatSent(sources: self.sources.count, bytes: self.bytes)
+            held.sent = ChatSent(sources: self.sources.count, bytes: self.bytes, to: held.sent?.to)
         }
+    }
+
+    /// A request that was counted never left.
+    func unsent(bytes: Int) {
+        lock.withLock {
+            self.bytes = max(0, self.bytes - bytes)
+            if self.bytes == 0 {
+                self.sources = []
+                held.sent = nil
+            } else {
+                held.sent?.bytes = self.bytes
+            }
+        }
+    }
+
+    /// Another model answers from now on, so what was sent keeps the name of who got it.
+    func sentElsewhere(_ name: String) {
+        lock.withLock { held.sent?.to = name }
     }
 }

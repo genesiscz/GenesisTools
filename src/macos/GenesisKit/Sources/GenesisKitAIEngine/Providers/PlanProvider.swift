@@ -94,14 +94,14 @@ public struct PlanProvider<Row: SubscriptionPlan>: ChatProvider {
     }
 
     private static var notRunning: ProviderProblem {
-        ProviderProblem(words: String(localized: "ai-proxy of GenesisTools does not run. Start it with tools ai-proxy up, then ask again."))
+        ProviderProblem.unsent(String(localized: "ai-proxy of GenesisTools does not run. Start it with tools ai-proxy up, then ask again."))
     }
 
     /// The program that a released text goes to. An access for one plan is never one for another.
     private func target(of recipient: Reached?) throws(ProviderProblem) -> ModelServer {
         guard case .service(let service)? = recipient, service.provider == Self.plan.id,
               let target = service.through else {
-            throw ProviderProblem(words: String(localized: "This text may not go to a server."))
+            throw ProviderProblem.unsent(String(localized: "This text may not go to a server."))
         }
         return target
     }
@@ -242,8 +242,10 @@ public struct PlanProvider<Row: SubscriptionPlan>: ChatProvider {
         }
     }
 
-    private static func problem(for error: any Error) -> any Error {
-        if error is CancellationError || error is ProviderProblem || error is ChatContextExceeded { return error }
+    static func problem(for error: any Error) -> any Error {
+        if error is CancellationError || error is AnswerOnThisMac || error is ProviderProblem || error is ChatContextExceeded || error is any ReleaseRefusing {
+            return error
+        }
         if error as? ServerError == .tooLong { return ChatContextExceeded() }
         let company = plan.company
         let words = switch error as? ServerError {
@@ -258,6 +260,6 @@ public struct PlanProvider<Row: SubscriptionPlan>: ChatProvider {
         case .unreachable: String(localized: "ai-proxy of GenesisTools did not answer. Start it with tools ai-proxy up.")
         default: String(localized: "The answer of ai-proxy could not be read.")
         }
-        return ProviderProblem(words: words)
+        return ProviderProblem(words: words, neverSent: error as? ServerError == .notAllowed)
     }
 }

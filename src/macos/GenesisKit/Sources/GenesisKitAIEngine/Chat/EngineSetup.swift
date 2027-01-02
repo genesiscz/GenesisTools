@@ -71,6 +71,9 @@ public struct EngineSetup: Sendable {
     public var commandOrigin: PluginID?
     /// The longest note that a model may offer to keep.
     public var longestNote: Int
+    /// Sends a part of a chat that the person released on a card to another model or an agent. Nil: this app relays
+    /// nothing. It gets only what the door gave out.
+    public var relay: (@Sendable (Released<RelayedChat>, RelayReceiver) async -> CommandOutcome)?
 
     public init(plugins: @escaping @Sendable (_ cards: EngineCards) -> [AssistantPlugin],
                 door: @escaping @Sendable (_ owners: [any ReleaseOwner]) -> ReleaseDoor, store: any ChatStoring,

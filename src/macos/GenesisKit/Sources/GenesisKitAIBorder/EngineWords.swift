@@ -94,7 +94,7 @@ public struct EngineWords: Sendable {
     /// A language that the model does not know, so the answer is only what was found.
     public var unknownLanguage: @Sendable (_ model: String, _ language: String) -> String = { "\($0) does not know \($1), so this is only what was found." }
     public var otherModelsKnow: @Sendable (_ model: String, _ language: String, _ others: String) -> String = {
-        "\($0) does not know \($1), so this is only what was found; \($2) can answer in it."
+        "\($0) does not know \($1), so this is only what was found. \($2) can answer in it."
     }
     public var waiting: @Sendable (_ receiver: String) -> String = { "Allow \($0) in the window that asks, then ask again." }
     public var otherProgram: @Sendable (_ program: String, _ allowed: String) -> String = {

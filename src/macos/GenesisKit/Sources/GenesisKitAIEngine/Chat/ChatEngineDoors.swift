@@ -9,9 +9,11 @@ extension ChatEngine: ChatTalking, ChatKeeping, ModelPicking, SkillOffering {
 
     public nonisolated func send(_ ask: ChatAsk, in chat: ChatID) -> AsyncStream<ChatReply> {
         if ask.replaces != nil {
-            return askAgain(in: chat, with: ask.model, attachments: ask.attachments, skill: ask.skill, writes: ask.writes)
+            return askAgain(in: chat, with: ask.model, attachments: ask.attachments, skill: ask.skill, writes: ask.writes,
+                            byItself: ask.byItself)
         }
-        return send(ask.text, in: chat, with: ask.attachments, skill: ask.skill, model: ask.model, writes: ask.writes)
+        return send(ask.text, in: chat, with: ask.attachments, skill: ask.skill, model: ask.model, writes: ask.writes,
+                    byItself: ask.byItself)
     }
 
     // MARK: - Stored chats
@@ -25,7 +27,10 @@ extension ChatEngine: ChatTalking, ChatKeeping, ModelPicking, SkillOffering {
     public func rename(_ chat: ChatID, to title: String) async throws { try await chats.rename(chat, to: title) }
 
     public func delete(_ gone: Set<ChatID>) async throws {
-        for chat in gone { try await chats.delete(chat) }
+        for chat in gone {
+            forgetHandovers(of: chat)
+            try await chats.delete(chat)
+        }
     }
 
     public func archive(_ chats: Set<ChatID>, _ isArchived: Bool) async throws { throw NotOffered() }

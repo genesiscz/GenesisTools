@@ -137,10 +137,15 @@ extension ChatRequest {
     var newest: String { found.isEmpty ? question : "\(question)\n\n\(found)" }
 }
 
+extension ProviderProblem {
+    /// Said before the request leaves, so a card may say that nothing went.
+    static func unsent(_ words: String) -> ProviderProblem { ProviderProblem(words: words, neverSent: true) }
+}
+
 /// A provider asks this before it sends to a service: was the text released for it?
 func require(_ receiver: Receiver, isFor provider: String) throws(ProviderProblem) {
     guard receiver.address(for: provider) != nil else {
-        throw ProviderProblem(words: String(localized: "This text may not go to a server."))
+        throw ProviderProblem.unsent(String(localized: "This text may not go to a server."))
     }
 }
 
@@ -334,7 +339,9 @@ public enum UsageWords {
 /// The sentences for what went wrong with a service, the same for each company.
 enum ServiceProblem {
     static func of(_ error: any Error, company: String, server: ServerClient) -> any Error {
-        if error is CancellationError || error is ProviderProblem || error is ChatContextExceeded { return error }
+        if error is CancellationError || error is AnswerOnThisMac || error is ProviderProblem || error is ChatContextExceeded || error is any ReleaseRefusing {
+            return error
+        }
         if error as? ServerError == .tooLong { return ChatContextExceeded() }
         let words = switch error as? ServerError {
         case .status(401): String(localized: "\(company) did not accept the API key. Enter it again under \(server.words.settings).")
@@ -350,7 +357,7 @@ enum ServiceProblem {
         case .unreachable: String(localized: "\(company) could not be reached. Check the connection of this Mac.")
         default: String(localized: "The answer of \(company) could not be read.")
         }
-        return ProviderProblem(words: words)
+        return ProviderProblem(words: words, neverSent: error as? ServerError == .notAllowed)
     }
 
     static func declined(_ company: String) -> ProviderProblem {
@@ -362,7 +369,7 @@ enum ServiceProblem {
     }
 
     static func noKey(_ company: String, _ words: ProviderWords) -> ProviderProblem {
-        ProviderProblem(words: String(localized: "Add your \(company) API key under \(words.settings)."))
+        ProviderProblem.unsent(String(localized: "Add your \(company) API key under \(words.settings)."))
     }
 
     /// Said at the end of an answer that reached the limit of its length.

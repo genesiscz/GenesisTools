@@ -12,7 +12,7 @@ public struct ProxyFile: Sendable {
     var exists: Bool { FileManager.default.fileExists(atPath: url.path) }
 
     static func unreadable(for appName: String) -> ProviderProblem {
-        ProviderProblem(words: String(localized: "\(appName) cannot read the settings of ai-proxy, so it sends it nothing."))
+        ProviderProblem.unsent(String(localized: "\(appName) cannot read the settings of ai-proxy, so it sends it nothing."))
     }
 
     private struct Form: Decodable {
@@ -39,7 +39,7 @@ public struct ProxyFile: Sendable {
         let written = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
         guard let address = URL(string: "http://\(written):\(form.listen?.port ?? 8317)"),
               ServerAddress.isThisMac(address) else {
-            throw ProviderProblem(words: String(localized: "ai-proxy is set to an address that is not only this Mac, so \(appName) sends it nothing."))
+            throw ProviderProblem.unsent(String(localized: "ai-proxy is set to an address that is not only this Mac, so \(appName) sends it nothing."))
         }
         // A request of a plan names the account in the id of its model: "account/slug/model".
         let accounts = (form.accounts ?? []).filter { $0.enabled != false }

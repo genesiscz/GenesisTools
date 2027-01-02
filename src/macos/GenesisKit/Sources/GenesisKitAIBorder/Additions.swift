@@ -199,6 +199,8 @@ public struct NamedThing: Identifiable, Sendable, Equatable {
     public var chip: ChatChip?
     /// In the list of everything: what the screens of the plug-in open. Nil: not offered there.
     public var opens: PluginValue?
+    /// A search found it for the typed words, so the list under "@" does not filter it again.
+    public var isFound = false
 
     public init(id: String, symbol: String, title: String, detail: String = "", chip: ChatChip? = nil, opens: PluginValue? = nil) {
         self.id = id

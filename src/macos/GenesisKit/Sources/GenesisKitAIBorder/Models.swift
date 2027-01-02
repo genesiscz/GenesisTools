@@ -298,6 +298,13 @@ public struct EarlierTurn: Sendable, Equatable {
     }
 }
 
+extension EarlierTurn {
+    /// The part that an earlier question with its answer is: both as they go.
+    package func piece(_ id: UUID) -> ReleasePiece {
+        ReleasePiece(id: .turn(id), refs: used.map(\.source), text: question + "\n" + answer)
+    }
+}
+
 /// Everything that a model gets for one turn, in the order in which a provider sends it. What an old answer used, and
 /// whether it stays here, is read from `history` itself.
 public struct ChatRequest: RecordedContent, Equatable {
@@ -321,6 +328,13 @@ public struct ChatRequest: RecordedContent, Equatable {
     public var items: [SourceItem]
     /// What was found may not leave this Mac. It can say so without a source.
     public var foundStaysHere: Bool
+    /// The chat that sends it.
+    public package(set) var chat: ChatID?
+    public package(set) var model: String?
+    /// The things that ask and that a card let go. The kit wrote their words into `found`.
+    package var handed: [SourceItem] = []
+    /// The earlier answers of `history` that ask, by their place, each with the id of its part.
+    package var asking: [Int: UUID] = [:]
 
     public init(instructions: String, notes: String = "", history: [EarlierTurn], question: String, isTyped: Bool = true,
                 found: String, lines: SmallReading.Lines? = nil, tools: [ToolSpec] = [], origins: Set<PluginID>, items: [SourceItem],
@@ -346,6 +360,25 @@ public struct ChatRequest: RecordedContent, Equatable {
     public var staysHere: Bool {
         foundStaysHere || items.contains(where: \.staysHere) || history.contains(where: \.staysHere)
     }
+    /// A thing counts only when its words truly stand in the request, as the card showed them.
+    public var pieces: [ReleasePiece] {
+        handed.map(Handover.piece).filter { found.contains($0.text) }
+            + asking.sorted { $0.key < $1.key }.compactMap { place, id in
+                history.indices.contains(place) ? history[place].piece(id) : nil
+            }
+    }
+    /// Nil, so that no press opens it, when something that no part names may hold it here.
+    public var staysFor: Set<SourceRef>? {
+        guard staysHere else { return [] }
+        let named = Set(pieces.flatMap(\.refs))
+        let stays = Set(items.filter(\.staysHere).map(\.ref))
+        let turns = history.enumerated().filter { $0.element.staysHere }
+        // Words that stay and that no source names are opened by no press.
+        if foundStaysHere || !stays.isSubset(of: named) || turns.contains(where: { asking[$0.offset] == nil || $0.element.used.isEmpty }) {
+            return nil
+        }
+        return stays.union(turns.flatMap { $0.element.used.map(\.source) })
+    }
     public var bytes: Int {
         history.reduce(notes.utf8.count + found.utf8.count + (isTyped ? 0 : question.utf8.count)
                        + tools.reduce(0) { $0 + $1.bytes }) {
@@ -357,6 +390,7 @@ public struct ChatRequest: RecordedContent, Equatable {
     public func covered(by cover: (String) -> String) -> ChatRequest {
         var request = self
         (request.instructions, request.notes, request.found) = (cover(instructions), cover(notes), cover(found))
+        request.handed = handed.map { $0.covered(by: cover) }
         if !isTyped { request.question = cover(question) }
         request.tools = tools.map { $0.covered(by: cover) }
         request.history = history.map {
@@ -512,8 +546,14 @@ public struct ModelLine: Sendable, Equatable {
 /// Why a provider cannot answer, as a sentence for the person.
 public struct ProviderProblem: Error, Sendable, Equatable {
     public let words: String
+    /// The provider knows that no byte of the request left: nothing listens there, a key or an access is missing. A card
+    /// says "Nothing went" only then. A connection that broke is no such case, so who does not know leaves it false.
+    public var neverSent = false
 
-    public init(words: String) { self.words = words }
+    public init(words: String, neverSent: Bool = false) {
+        self.words = words
+        self.neverSent = neverSent
+    }
 }
 
 /// One way to write an answer: a value in the list of the app.
@@ -543,7 +583,7 @@ extension AnswerProvider {
 /// check of the sentences and the numbers of the sources are in the engine, so that no provider can leave them out.
 public protocol ChatProvider: AnswerProvider {
     /// One turn. The provider owns how its service asks for tools: it calls `run` for each call and goes on with the
-    /// result. The stream ends when the answer is complete. Ending the stream early must end the work of the service.
+    /// result. A provider calls `run` between two requests, because `run` can wait for a person. The stream ends when the answer is complete. Ending the stream early must end the work of the service.
     func chat(_ request: Released<ChatRequest>,
               run: @escaping @Sendable (ToolCall) async throws -> Released<ToolResult>)
         -> AsyncThrowingStream<ChatEvent, any Error>

@@ -8,6 +8,9 @@ public struct AssistantPlugin: Sendable {
     public let name: String
     /// What of it may leave this Mac. There is no default.
     public let leaving: LeavingRule
+    /// The rule of this question, for an app whose settings can change it. The engine reads it once for each question,
+    /// and again before something leaves, where the stricter of the two counts. Without one it is `leaving`.
+    public var leavingNow: @Sendable () async -> LeavingRule
 
     /// What a model has to know about the things of this plug-in, in one or two sentences.
     public var guide = ""
@@ -33,6 +36,7 @@ public struct AssistantPlugin: Sendable {
         self.id = id
         self.name = name
         self.leaving = leaving
+        leavingNow = { leaving }
     }
 }
 
@@ -62,12 +66,21 @@ extension AssistantPlugin: ReleaseOwner {
     public var kinds: Set<SourceKind> { sources.reduce(into: []) { $0.formUnion($1.kinds) } }
 
     public func existing(_ refs: Set<SourceRef>) async throws -> Set<SourceRef> {
+        try await existing(refs) { try await $0.existing($1) }
+    }
+
+    public func existing(_ refs: Set<SourceRef>, for receiver: Receiver) async throws -> Set<SourceRef> {
+        try await existing(refs) { try await $0.existing($1, for: receiver) }
+    }
+
+    private func existing(_ refs: Set<SourceRef>, by ask: (any SourceGiving, Set<SourceRef>) async throws -> Set<SourceRef>)
+        async throws -> Set<SourceRef> {
         var left: Set<SourceRef> = []
         for (kind, some) in Dictionary(grouping: refs, by: \.kind) {
             let givers = sources.filter { $0.kinds.contains(kind) }
             // A set of kinds hides a kind that stands twice in one plug-in, so it is found here.
             guard givers.count < 2 else { throw ReleaseRefusal.ownedTwice(kind.rawValue) }
-            left.formUnion(try await givers.first?.existing(Set(some)) ?? [])
+            if let giver = givers.first { left.formUnion(try await ask(giver, Set(some))) }
         }
         return left
     }

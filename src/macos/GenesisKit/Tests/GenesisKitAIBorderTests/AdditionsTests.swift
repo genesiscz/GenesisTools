@@ -57,6 +57,35 @@ final class AdditionsTests: XCTestCase {
         XCTAssertTrue(today.keeps(item(2, nil)))
     }
 
+    func testAPlugInTellsItsGiverWhoWouldGetTheWords() async throws {
+        actor Heard {
+            var receivers: [Receiver] = []
+            func add(_ receiver: Receiver) { receivers.append(receiver) }
+        }
+        struct Giver: SourceGiving {
+            let heard: Heard
+            let kinds: Set<SourceKind> = [SourceKind("note")]
+            func find(_ question: String, in turn: any ChatTurn) async throws -> Findings? { nil }
+            func candidates(_ words: String, narrow: ChatNarrow, in turn: any ChatTurn) async throws -> [SourceItem] { [] }
+            func items(_ refs: Set<SourceRef>, whole: Bool, for receiver: Receiver,
+                       leftOut: @escaping @Sendable (String) -> Void) async throws -> [SourceRef: SourceItem] { [:] }
+            func existing(_ refs: Set<SourceRef>) async throws -> Set<SourceRef> { refs }
+            func existing(_ refs: Set<SourceRef>, for receiver: Receiver) async throws -> Set<SourceRef> {
+                await heard.add(receiver)
+                return refs
+            }
+        }
+        let heard = Heard()
+        var plugin = AssistantPlugin(id: PluginID("notes"), name: "Notes", leaving: .staysHere)
+        plugin.sources = [Giver(heard: heard)]
+        let owner: any ReleaseOwner = plugin
+        let receiver = Receiver.app(key: "pipe", name: "Pipe")
+        let left = try await owner.existing([first], for: receiver)
+        XCTAssertEqual(left, [first])
+        let receivers = await heard.receivers
+        XCTAssertEqual(receivers, [receiver])
+    }
+
     func testAPlugInWithOneKindTwiceSaysSo() async {
         struct Giver: SourceGiving {
             let kinds: Set<SourceKind> = [SourceKind("note")]

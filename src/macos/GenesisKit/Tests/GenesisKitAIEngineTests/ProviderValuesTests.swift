@@ -1,6 +1,6 @@
 import Foundation
 import GenesisKitAIBorder
-import GenesisKitAIEngine
+@testable import GenesisKitAIEngine
 import XCTest
 
 /// What an app gives the providers: its words, the path of the proxy file and the plan rows.
@@ -43,6 +43,13 @@ final class ProviderValuesTests: XCTestCase {
         XCTAssertTrue(PlanProvider<ClaudePlan>(server: withPath).isOffered())
         XCTAssertEqual(Set([PlanProvider<ClaudePlan>.about.id, PlanProvider<ChatGPTPlan>.about.id,
                             PlanProvider<GrokPlan>.about.id]).count, 3)
+    }
+
+    /// The door can refuse inside a tool call. The engine has the sentence of the app for it, so it comes through.
+    func testARefusalOfTheDoorComesThroughEveryProvider() {
+        let refusal = ReleaseRefusal.other("The vault of Lanterna is closed.")
+        XCTAssertEqual(PlanProvider<ClaudePlan>.problem(for: refusal) as? ReleaseRefusal, refusal)
+        XCTAssertEqual(ServiceProblem.of(refusal, company: "Orchard", server: client()) as? ReleaseRefusal, refusal)
     }
 
     private func client(_ words: ProviderWords = ProviderWords(), proxy: ProxyFile? = nil) -> ServerClient {

@@ -7,9 +7,9 @@ struct NoModel: AnswerProvider {
     var about: ProviderAbout { ProviderAbout(id: "none", name: "No model", place: .thisMac) }
     func filled(with values: [String: String]) -> Self { self }
     func recipient() throws(ProviderProblem) -> Receiver { .thisMac }
-    func traits() async throws(ProviderProblem) -> ModelTraits { throw ProviderProblem(words: words) }
+    func traits() async throws(ProviderProblem) -> ModelTraits { throw ProviderProblem.unsent(words) }
     func write(_ prompt: Released<ModelPrompt>) -> AsyncThrowingStream<ModelReply, any Error> {
-        AsyncThrowingStream { $0.finish(throwing: ProviderProblem(words: words)) }
+        AsyncThrowingStream { $0.finish(throwing: ProviderProblem.unsent(words)) }
     }
     func isOffered() -> Bool { false }
 }

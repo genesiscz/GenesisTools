@@ -17,7 +17,7 @@ public struct LocalServerProvider: ChatProvider {
     private static let withoutTools = OSAllocatedUnfairLock(initialState: Set<String>())
 
     public static let about = ProviderAbout(
-        id: "local-server", name: String(localized: "A model server on this Mac"),
+        id: "local-server", name: String(localized: "Model server on this Mac"),
         summary: String(localized: "Ollama, LM Studio or another program that you installed, with a model of your choice. It has to run when you ask, and how good its answers are depends on the model."),
         place: .programOnThisMac,
         fields: [ProviderField(id: "address", label: String(localized: "Address"),
@@ -97,7 +97,7 @@ public struct LocalServerProvider: ChatProvider {
             let target = try target(of: Reached(request.receiver))
             // Asked again, so that nothing goes to a model that moved away in between.
             let listed = try await list(of: target)
-            if let words = problem(with: listed) { throw ProviderProblem(words: words) }
+            if let words = problem(with: listed) { throw ProviderProblem.unsent(words) }
             guard let model = chosen(among: listed.models) else { throw Self.unusable }
             let effort = await levels(of: model.id, listed, at: target).chosen(values)
             do {
@@ -125,7 +125,7 @@ public struct LocalServerProvider: ChatProvider {
     // MARK: - The server
 
     private static var unusable: ProviderProblem {
-        ProviderProblem(words: String(localized: "The model server cannot be used."))
+        ProviderProblem.unsent(String(localized: "The model server cannot be used."))
     }
 
     /// The address as typed, without a `/v1` that the program's own page shows.
@@ -135,7 +135,7 @@ public struct LocalServerProvider: ChatProvider {
         while text.hasSuffix("/") { text.removeLast() }
         if text.hasSuffix("/v1") { text.removeLast(3) }
         guard let url = URL(string: text) else {
-            throw ProviderProblem(words: String(localized: "The address of the model server cannot be read."))
+            throw ProviderProblem.unsent(String(localized: "The address of the model server cannot be read."))
         }
         return url
     }
@@ -165,7 +165,7 @@ public struct LocalServerProvider: ChatProvider {
             String(localized: "The model \(name) runs on another computer. Choose it under Ollama (ollama.com).")
         case (_, .elsewhere): String(localized: "The model \(name) runs on another computer, so it cannot be used.")
         case (.ollama, .here):
-            String(localized: "The model \(name) runs on this Mac. Choose it under A model server on this Mac.")
+            String(localized: "The model \(name) runs on this Mac. Choose it under Model server on this Mac.")
         default: String(localized: "The model server has no model \(name).")
         }
     }
@@ -330,7 +330,7 @@ public struct LocalServerProvider: ChatProvider {
         case .unreachable: String(localized: "The server at \(place) did not answer.")
         default: String(localized: "The server at \(place) did not answer in a form \(app) knows.")
         }
-        return ProviderProblem(words: words)
+        return ProviderProblem(words: words, neverSent: error as? ServerError == .notAllowed)
     }
 
     private func answer(_ prompt: Released<ModelPrompt>) async throws -> ModelReply {

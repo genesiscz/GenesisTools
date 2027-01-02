@@ -37,6 +37,8 @@ final class EngineTurn: ChatTurn, @unchecked Sendable {
         var isSmall = false
         var isPrivate = false
         var budget = ChatBudget.of(contextTokens: 8_192)
+        /// The engine marks the answer for these by itself, after a card.
+        var askable = Askable()
     }
 
     let id = UUID()
@@ -115,7 +117,7 @@ final class EngineTurn: ChatTurn, @unchecked Sendable {
     func numbers(of items: [SourceItem]) -> [Int] {
         let numbers = book.give(items.map(\.ref))
         lock.withLock { for (number, item) in zip(numbers, items) { held[number] = item } }
-        if items.contains(where: \.staysHere) { board.stayHere() }
+        if items.contains(where: { $0.staysHere && !kind.askable.allows($0) }) { board.stayHere() }
         return numbers
     }
 
@@ -126,6 +128,14 @@ final class EngineTurn: ChatTurn, @unchecked Sendable {
         let rest = items.filter { !known.contains($0.ref) }
         if !rest.isEmpty { numbers(of: rest) }
     }
+
+    /// What the person left out leaves the turn too, though it was numbered before the card.
+    func forget(_ refs: Set<SourceRef>) {
+        guard !refs.isEmpty else { return }
+        lock.withLock { held = held.filter { !refs.contains($0.value.ref) } }
+    }
+
+    var askable: Askable { kind.askable }
 
     func numbers(ahead refs: [SourceRef]) -> [NumberAhead] { book.ahead(refs) }
 

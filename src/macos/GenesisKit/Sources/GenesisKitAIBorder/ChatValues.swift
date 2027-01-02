@@ -51,6 +51,10 @@ public struct ChatStep: Identifiable, Sendable, Equatable {
     public var activity: String?
     /// Set for the step of a command, so that the step says what became of it when the person presses.
     public var command: Command?
+    /// Only its title shows until the person opens it, also where every step stands open. A failed step opens anyway.
+    public var startsClosed = false
+    /// False: a lookup step that only says something, such as which place was not read. It does not say "none found".
+    public var looked = true
 
     /// The thing on a card that a step stands for.
     public struct Command: Sendable, Equatable {
@@ -139,10 +143,14 @@ public struct ChatDestination: Sendable, Equatable {
 public struct ChatSent: Sendable, Equatable {
     public var sources: Int
     public var bytes: Int
+    /// Who got it, when that is not the one that wrote the answer: the person chose the model of this Mac after a
+    /// first request. Nil: the destination of the answer.
+    public var to: String?
 
-    public init(sources: Int, bytes: Int) {
+    public init(sources: Int, bytes: Int, to: String? = nil) {
         self.sources = sources
         self.bytes = bytes
+        self.to = to
     }
 }
 

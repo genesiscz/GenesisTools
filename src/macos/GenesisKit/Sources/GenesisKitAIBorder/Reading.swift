@@ -54,6 +54,14 @@ public protocol SourceGiving: Sendable {
         async throws -> [SourceRef: SourceItem]
     /// As in `ReleaseOwner`: it throws when it cannot look, and it never gives an empty set for "I do not know".
     func existing(_ refs: Set<SourceRef>) async throws -> Set<SourceRef>
+    /// As in `ReleaseOwner`: the same question before something leaves, with who would get the words.
+    func existing(_ refs: Set<SourceRef>, for receiver: Receiver) async throws -> Set<SourceRef>
+}
+
+extension SourceGiving {
+    public func existing(_ refs: Set<SourceRef>, for receiver: Receiver) async throws -> Set<SourceRef> {
+        try await existing(refs)
+    }
 }
 
 /// When an answer by code is asked for. There are two moments, because one of them must not wait for a model.
@@ -76,6 +84,8 @@ public struct CodedReply: Sendable, Equatable {
     public var remembered: MemoryNote.ID?
     /// A card of the command that a `CommandAnswer` named, under the text. Nil: the answer is words alone.
     public var card: CodedCard?
+    /// The list of sources under the answer starts closed, such as when the text lists the same things already.
+    public var sourcesStartClosed = false
 
     public init(text: String, items: [SourceItem], staysHere: Bool = false, remembered: MemoryNote.ID? = nil) {
         self.text = text

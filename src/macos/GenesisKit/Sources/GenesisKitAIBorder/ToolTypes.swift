@@ -111,6 +111,19 @@ public struct ToolResult: RecordedContent, Equatable {
     public var origins: Set<PluginID>
     public var sources: Set<SourceRef>
     public var staysHere: Bool
+    public package(set) var chat: ChatID?
+    public package(set) var model: String?
+    /// As in `ChatRequest`.
+    package var handed: [SourceItem] = []
+    /// Words that stay and that no source names are in the result.
+    package var staysOtherwise = false
+
+    public var pieces: [ReleasePiece] { handed.map(Handover.piece).filter { text.contains($0.text) } }
+    public var staysFor: Set<SourceRef>? {
+        guard staysHere else { return [] }
+        let stays = Set(handed.filter(\.staysHere).map(\.ref))
+        return staysOtherwise || stays.isEmpty ? nil : stays
+    }
 
     public init(call: ToolCall, output: ToolOutput, of plugin: PluginID?, isError: Bool = false) {
         self.call = call
@@ -127,6 +140,7 @@ public struct ToolResult: RecordedContent, Equatable {
     public func covered(by cover: (String) -> String) -> ToolResult {
         var result = self
         result.text = cover(text)
+        result.handed = handed.map { $0.covered(by: cover) }
         return result
     }
 }

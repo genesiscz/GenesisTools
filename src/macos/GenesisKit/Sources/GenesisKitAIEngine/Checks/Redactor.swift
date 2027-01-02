@@ -47,6 +47,30 @@ public enum Redactor {
     private static let labelNeeds = ["pass", "pwd", "heslo", "secret", "api", "access", "token", "client", "session", "private"]
 
     private static let rules: [Rule] = [
+        // Keys that their own start or length gives away, without a word such as "token:" before them.
+        // Linear
+        Rule(#"\blin_(?:api|oauth)_[A-Za-z0-9]{32,}"#, needs: ["lin_"]),
+        // Vercel, the keys with a prefix. An older one is 24 plain characters, which nothing tells from a word.
+        Rule(#"\b(?:vc[apcikr]_[A-Za-z0-9_\-]{24,}|vercel_blob_rw_[A-Za-z0-9_]{20,})"#,
+             needs: ["vca_", "vcp_", "vcc_", "vci_", "vck_", "vcr_", "vercel_blob_rw_"]),
+        // Notion
+        Rule(#"\b(?:secret|ntn)_[A-Za-z0-9]{40,}"#, needs: ["secret_", "ntn_"]),
+        // Tailscale
+        Rule(#"\btskey-[A-Za-z0-9\-]{16,}"#, needs: ["tskey-"]),
+        // Jina
+        Rule(#"\bjina_[A-Za-z0-9_\-]{32,}"#, needs: ["jina_"]),
+        // ElevenLabs
+        Rule(#"\bsk_[a-f0-9]{48}\b"#, needs: ["sk_"]),
+        // age
+        Rule(#"\bAGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{50,}"#, needs: ["age-secret-key-1"]),
+        // Sentry: a token, and the key in the address of a project.
+        Rule(#"\bsntry[suao]_[A-Za-z0-9_\-=+/.]{32,}"#, needs: ["sntry"]),
+        Rule(#"(://)[a-f0-9]{32}(?=@[\w.\-]*sentry\.io)"#, "$1" + mark, needs: ["sentry.io"]),
+        // Brave Search
+        Rule(#"\bBSA[A-Za-z0-9_\-]{24,}"#, needs: ["bsa"]),
+        // Azure DevOps: the new form carries "AZDO", the old one is 52 characters of base32.
+        Rule(#"\b[A-Za-z0-9]{76}AZDO[A-Za-z0-9]{4}\b"#, needs: ["azdo"]),
+        Rule(#"\b(?=[a-z2-7]*[2-7])(?=[a-z2-7]*[g-z])[a-z2-7]{52}\b"#),
         Rule(#"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)"#, needs: ["-----BEGIN"]),
         Rule(#"\b(?:sk-[A-Za-z0-9_\-]{16,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}|gh[pousr]_[A-Za-z0-9]{20,}"#
              + #"|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_\-]{16,}|xox[abposr]-[A-Za-z0-9\-]{10,}"#
@@ -132,6 +156,12 @@ public enum Redactor {
         // Looked at once, in small letters. A search that ignores the case itself costs more than the rules do.
         // What a rule takes out puts no new word in, so the first look holds for every rule.
         let small = ContiguousArray(text.lowercased().utf8)
+        // Before the card rule, which would eat the digits of an account number and leave its start.
+        for range in accountRanges(in: result).reversed() {
+            removed += 1
+            if collecting { values.append(String(result[range])) }
+            result.replaceSubrange(range, with: mark)
+        }
         for rule in rules {
             if !rule.needs.isEmpty, !rule.needs.contains(where: { holds(small, $0) }) { continue }
             let range = NSRange(result.startIndex..., in: result)
@@ -161,6 +191,61 @@ public enum Redactor {
             }
         }
         return (result, removed, values)
+    }
+
+    // MARK: - Account numbers (IBAN)
+
+    /// The length of an account number with its country code.
+    private static let lengths: [String: Int] = [
+        "AD": 24, "AE": 23, "AL": 28, "AT": 20, "AZ": 28, "BA": 20, "BE": 16, "BG": 22, "BH": 22, "BR": 29, "BY": 28,
+        "CH": 21, "CR": 22, "CY": 28, "CZ": 24, "DE": 22, "DK": 18, "DO": 28, "EE": 20, "EG": 29, "ES": 24, "FI": 18,
+        "FO": 18, "FR": 27, "GB": 22, "GE": 22, "GI": 23, "GL": 18, "GR": 27, "GT": 28, "HR": 21, "HU": 28, "IE": 22,
+        "IL": 23, "IQ": 23, "IS": 26, "IT": 27, "JO": 30, "KW": 30, "KZ": 20, "LB": 28, "LC": 32, "LI": 21, "LT": 20,
+        "LU": 20, "LV": 21, "MC": 27, "MD": 24, "ME": 22, "MK": 19, "MR": 27, "MT": 31, "MU": 30, "NL": 18, "NO": 15,
+        "PK": 24, "PL": 28, "PS": 29, "PT": 25, "QA": 29, "RO": 24, "RS": 22, "SA": 24, "SE": 24, "SI": 19, "SK": 24,
+        "SM": 27, "TN": 24, "TR": 26, "UA": 29, "VA": 22, "VG": 24, "XK": 20,
+    ]
+
+    private static let accountStart = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9])[A-Z]{2}[0-9]{2}"#)
+
+    /// Only a number with the length of its country and a right checksum, written in one piece or in groups.
+    private static func accountRanges(in text: String) -> [Range<String.Index>] {
+        accountStart.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            guard let start = Range(match.range, in: text), let length = lengths[String(text[start].prefix(2))],
+                  let end = accountEnd(in: text, from: start.lowerBound, length: length) else { return nil }
+            return start.lowerBound..<end
+        }
+    }
+
+    private static func accountEnd(in text: String, from start: String.Index, length: Int) -> String.Index? {
+        var number = ""
+        var index = start
+        while number.count < length, index < text.endIndex {
+            let character = text[index]
+            if character.isASCII, character.isLetter && character.isUppercase || character.isNumber {
+                number.append(character)
+            } else if character == " " || character == "\u{a0}" {
+                // One space between two groups, never two.
+                let next = text.index(after: index)
+                guard next < text.endIndex, text[next] != " ", text[next] != "\u{a0}" else { return nil }
+            } else {
+                return nil
+            }
+            index = text.index(after: index)
+        }
+        guard number.count == length, index == text.endIndex || !(text[index].isLetter || text[index].isNumber),
+              hasRightChecksum(number) else { return nil }
+        return index
+    }
+
+    /// ISO 13616: the first four characters go to the end, letters count from 10, and the rest by 97 is 1.
+    private static func hasRightChecksum(_ number: String) -> Bool {
+        var remainder = 0
+        for character in number.dropFirst(4) + number.prefix(4) {
+            guard let value = Int(String(character), radix: 36) else { return false }
+            remainder = (remainder * (value > 9 ? 100 : 10) + value) % 97
+        }
+        return remainder == 1
     }
 
     /// `word` is in small letters.

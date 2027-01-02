@@ -16,9 +16,14 @@ public struct ChatAsk: Sendable, Equatable {
     /// has no answer yet. The question is then not stored a second time, and the engine takes it as it is stored. The
     /// old answer goes when the new one has words. Attachments and a skill named here go before the ones of the question.
     public var replaces: UUID?
+    /// True: no person asked now, such as a routine. Nobody is at a card, so none is made and nothing waits: what asks is
+    /// left out and named, and no earlier press of the chat counts. A source that may always leave goes along: a routine that
+    /// must not send it sets the rule of that source for its own engine.
+    public var byItself: Bool
 
     public init(_ text: String, attachments: [ChatAttachment] = [], skill: ChatSkill.ID? = nil,
-                model: ChatChoice.ID? = nil, writes: Bool = true, replaces: UUID? = nil) {
+                model: ChatChoice.ID? = nil, writes: Bool = true, replaces: UUID? = nil, byItself: Bool = false) {
+        self.byItself = byItself
         self.text = text
         self.attachments = attachments
         self.skill = skill
@@ -60,6 +65,8 @@ public struct ChatReply: Identifiable, Sendable, Equatable {
     public var leftOut: [String] = []
     /// The name of the skill that the answer was written with.
     public var skill: String?
+    /// As `CodedReply.sourcesStartClosed`.
+    public var sourcesStartClosed = false
     /// The fact that this turn stored, so that it can be undone.
     public var remembered: MemoryNote.ID?
     /// A note that the model offered, of words that the person typed. Nothing is stored of it here.
@@ -98,6 +105,8 @@ public struct ChatEntry: Identifiable, Sendable, Equatable {
     public var leftOut: [String] = []
     /// As `ChatReply.skill`. Nil for an answer of an earlier run.
     public var skill: String?
+    /// As `ChatReply.sourcesStartClosed`. False for an answer of an earlier run.
+    public var sourcesStartClosed = false
     /// Whether `unverified` is known. An answer whose check was not stored is checked after it is shown.
     public var isChecked: Bool
 

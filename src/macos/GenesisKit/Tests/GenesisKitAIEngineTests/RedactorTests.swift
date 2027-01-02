@@ -6,6 +6,36 @@ import XCTest
 final class RedactorTests: XCTestCase {
     private static let key = "sk-abcdefghijklmnopqrstuvwxyz012345"
 
+    /// One invented key for each form that no word announces. Each is put together here, so that no scanner takes the file.
+    func testEveryFormOfAKeyIsMasked() {
+        let mixed = String(repeating: "a1B2c3D4", count: 12), hex = String(repeating: "0af3bd99", count: 6)
+        let secrets: [(String, String)] = [
+            ("Linear", "lin_" + "api_" + mixed.prefix(40)), ("Vercel", "vcp" + "_" + mixed.prefix(32)),
+            ("Vercel blob", "vercel_blob_" + "rw_" + mixed.prefix(24)), ("Notion", "ntn" + "_" + mixed.prefix(44)),
+            ("Notion, old", "secret" + "_" + mixed.prefix(43)), ("Tailscale", "tskey" + "-auth-" + mixed.prefix(20)),
+            ("Jina", "jina" + "_" + mixed.prefix(40)), ("ElevenLabs", "sk" + "_" + hex),
+            ("age", "AGE-SECRET-" + "KEY-1" + String(repeating: "QPZRY9X8", count: 7)),
+            ("Sentry", "sntrys" + "_" + mixed.prefix(40)), ("Brave Search", "BSA" + mixed.prefix(28)),
+            ("Azure DevOps", String(mixed.prefix(76)) + "AZ" + "DO" + "a1B2"),
+            ("Azure DevOps, old", String(String(repeating: "ghij2345", count: 7).prefix(52))),
+        ]
+        for (name, secret) in secrets {
+            let out = Redactor.redacting("before \(secret) after")
+            XCTAssertEqual(out.text, "before [removed] after", name)
+            XCTAssertEqual(out.removed, [secret], name)
+        }
+        let key = String(hex.prefix(32))
+        XCTAssertEqual(Redactor.redact("https://\(key)@o1.ingest.sentry.io/2").text, "https://[removed]@o1.ingest.sentry.io/2")
+    }
+
+    func testAnAccountNumberWithARightChecksumIsMasked() {
+        for number in ["CZ6508000000192000145399", "CZ65 0800 0000 1920 0014 5399", "GB82 WEST 1234 5698 7654 32"] {
+            XCTAssertEqual(Redactor.redacting("to \(number), thanks").text, "to [removed], thanks", number)
+        }
+        let wrong = "to CZ6608000000192000145399, thanks"
+        XCTAssertEqual(Redactor.redact(wrong).text, wrong)
+    }
+
     func testRedactorMasksWhatHasAShape() {
         let secrets = [
             Self.key, "ghp_abcdefghijklmnopqrstuvwxyz0123", "AKIAIOSFODNN7EXAMPLE",
