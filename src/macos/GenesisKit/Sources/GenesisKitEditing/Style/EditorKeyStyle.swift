@@ -61,6 +61,7 @@ public struct EditorSlider: View {
     @Environment(\.sliderNumber) private var number
     @State private var isHeld = false
     @FocusState private var isFocused: Bool
+    @Environment(\.controlActiveState) private var windowState
 
     public init(value: Binding<Double>, in range: ClosedRange<Double>, step: Double? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
         _value = value
@@ -98,7 +99,7 @@ public struct EditorSlider: View {
                 Capsule().fill(skin.colors.text.opacity(0.16)).frame(height: 5)
                 Capsule().fill(skin.colors.accent).frame(width: x + knob / 2, height: 5)
                 Circle().fill(.white).frame(width: knob, height: knob).shadow(color: .black.opacity(0.45), radius: 1.5, y: 1)
-                    .overlay { if isFocused { Circle().strokeBorder(skin.colors.accent, lineWidth: 2).padding(-4) } }
+                    .overlay { if isFocused, windowState == .key { Circle().strokeBorder(skin.colors.accent, lineWidth: 2).padding(-4) } }
                     .offset(x: x)
             }
             .frame(height: 24)

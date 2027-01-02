@@ -149,6 +149,7 @@ function pageSets(art: Art, upright: string): Record<string, Bag> {
     const search = bag(studio["studio.search"]);
     const posting = thisWeek(answers("post-plan", "job", "watch"));
     const plan7 = bag(posting["post.plan"]);
+    const streamers = rows(bag(posting["streamers.list"]).streamers);
     const days = outAndWaiting(rows(plan7.days));
 
     const sets: Record<string, Bag> = {
@@ -168,6 +169,13 @@ function pageSets(art: Art, upright: string): Record<string, Bag> {
         posting: {
             ...posting,
             "post.plan": { ...plan7, days },
+            // The number beside Posting is what the page shows: one waits, and the other is out.
+            "streamers.list": {
+                streamers: streamers.map((row, index) => ({
+                    ...row,
+                    counts: { ...bag(row.counts), posts: index === 0 ? 1 : 0 },
+                })),
+            },
             "clip.list": {
                 ...listed,
                 clips: ["streamer-a-moment-1", WAITING_CLIP].map((clipId, index) => ({
