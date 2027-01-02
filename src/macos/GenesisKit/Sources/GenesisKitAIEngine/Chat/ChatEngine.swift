@@ -11,7 +11,10 @@ public actor ChatEngine {
     let turns = Turns()
     nonisolated var chats: any ChatStoring { setup.store }
     nonisolated var settings: @Sendable () async -> AnswerSettings { setup.settings }
-    nonisolated var providers: [any AnswerProvider] { setup.providers }
+    /// An app without any model still answers by code, so a stand-in says that no model can be asked.
+    nonisolated var providers: [any AnswerProvider] {
+        setup.providers.isEmpty ? [NoModel(words: setup.words.noModelToAsk)] : setup.providers
+    }
     nonisolated var sentences: EngineWords { setup.words }
     /// Nil: this chat only reads.
     public nonisolated var commands: CommandDesk? { setup.commands }
@@ -933,7 +936,9 @@ public actor ChatEngine {
         // needs an access of its own, asked for here.
         let recipient = writer == nil ? .thisMac : model?.recipient ?? .thisMac
         if recipient != .thisMac {
+            if await !setup.hasAccess(recipient) { board.change { $0.activity = self.sentences.waitingForAccess } }
             try await setup.access(recipient)
+            board.change { $0.activity = nil }
             for name in passedOver { board.leftOut(name) }
         }
 

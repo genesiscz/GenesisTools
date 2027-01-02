@@ -51,6 +51,8 @@ public struct EngineWords: Sendable {
     public var thought = "Thought"
     public var askedOnceMore = "Asked once more"
     public var thinking = "Thinking"
+    /// The app asks the person for an access in a window of its own, and the question waits for it.
+    public var waitingForAccess = String(localized: "Waiting for your answer in the window that asks")
     public var readingQuestion = "Reading the question"
     public var cannotWrite: @Sendable (_ model: String, _ language: String) -> String = { "\($0) cannot write \($1). Pick another model." }
     /// A press on a card whose source is gone.
