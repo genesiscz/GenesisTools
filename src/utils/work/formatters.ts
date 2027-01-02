@@ -14,6 +14,7 @@ import {
 } from "@genesiscz/utils/output/formatter";
 import type { Reply } from "@genesiscz/utils/output/reply";
 import { clipOneLine, escapeTerminalControls } from "@genesiscz/utils/string";
+import type { AgentStart, AgentsResult, StartAgentResult } from "./agents/shapes";
 import { type ChangesResult, changeSummary } from "./changes";
 import type { AssignData } from "./comment";
 import type { SyncReport } from "./connectors/sync";
@@ -25,6 +26,9 @@ import type {
     IntegrationsResult,
     IntegrationUseResult,
     LastRead,
+    OutboxResult,
+    OutboxRow,
+    ReplyResult,
 } from "./integrations/shapes";
 import type { CloseCheck, OutsideBlocker, WaitingFor, WaitingRow } from "./model/item";
 import { OUTSIDE_HEAD, OUTSIDE_TEXT, originText, outsideText, type RowOrigin } from "./model/origin";
@@ -189,12 +193,21 @@ function integrationText(row: IntegrationRow): string[] {
     return [
         `${row.id}  ${row.enabled ? "on" : "off"}  ${row.project === null ? "not set up" : `items go to ${row.project}`}`,
         ...(scopes.length > 0 ? [`  may read: ${scopes.map(escapeTerminalControls).join(", ")}`] : []),
+        ...(row.actions.length > 0
+            ? [`  may send: ${row.actions.map(({ id, level }) => `${id} (${level})`).join(", ")}`]
+            : []),
         ...(row.lastRun === null ? [] : [`  last run ${minuteOf(row.lastRun)}  ${row.outcome ?? ""}`]),
         ...(row.problem === null ? [] : [`  problem: ${escapeTerminalControls(row.problem)}`]),
         ...(row.since === null ? [] : [`  still reads what is there since ${row.since}`]),
         ...(row.lastRead === null ? [] : readText(row.lastRead)),
     ];
 }
+
+const startLine = ({ agent, account, name, error, ts }: AgentStart) =>
+    `${minuteOf(ts)}  ${agent} (${account}) ${error === null ? `started${name === null ? "" : ` as ${name}`}` : `did not start: ${error}`}`;
+
+const outLine = ({ item, place, state, note, ts }: OutboxRow) =>
+    `${minuteOf(ts)}  ${state}  ${item} → ${escapeTerminalControls(place)}${note === null ? "" : `  ${escapeTerminalControls(note)}`}`;
 
 function intakeText({ reports, dryRun }: IntakeRunResult): string[] {
     return reports.flatMap((report) => [
@@ -259,10 +272,10 @@ function triggersText(data: TriggersResult): string[] {
                       ? "(the daemon config could not be read: nothing may run these triggers)"
                       : "(no daemon task runs these triggers; install it with triggers-install)",
               ];
-    const { due, wait } = data.reminders;
+    const { due, wait, calls } = data.reminders;
     return [
         ...(rows.length > 0 ? rows : ["(no triggers)"]),
-        `reminders: due days ${due.enabled ? `on, from ${String(due.hour).padStart(2, "0")}:00` : "off"}; waits ${wait.enabled ? `after ${wait.afterDays} days` : "off"}`,
+        `reminders: due days ${due.enabled ? `on, from ${String(due.hour).padStart(2, "0")}:00` : "off"}; waits ${wait.enabled ? `after ${wait.afterDays} days` : "off"}; a banner ${calls.hold ? "waits for the end of a call" : "comes during a call too"}`,
         ...scheduled,
     ];
 }
@@ -1042,6 +1055,40 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
         }),
         integrationUse: defineFormatter<IntegrationUseResult>({
             text: ({ integration, file }) => [...integrationText(integration), `  saved in ${file}`],
+        }),
+        reply: defineFormatter<ReplyResult>({
+            text: ({ text, place, out, dryRun }) =>
+                dryRun || out === null
+                    ? [
+                          `would go out to ${escapeTerminalControls(place)}:`,
+                          ...text.split("\n").map((line) => `> ${escapeTerminalControls(line)}`),
+                      ]
+                    : [outLine(out)],
+        }),
+        outbox: defineFormatter<OutboxResult>({
+            text: ({ rows }) => (rows.length === 0 ? ["nothing went out, and nothing waits"] : rows.map(outLine)),
+        }),
+        agents: defineFormatter<AgentsResult>({
+            text: ({ item, folder, agents, starts }) => [
+                `${item} would start in ${folder ?? "no known checkout (name one with --folder)"}`,
+                ...agents.flatMap(({ id, accounts }) => [
+                    `${id}${accounts.length === 0 ? "  no account" : ""}`,
+                    ...accounts.map(({ name, ready, why }) => `  ${ready ? "ready" : "not now"}  ${name}  ${why}`),
+                ]),
+                ...starts.map(startLine),
+            ],
+        }),
+        startAgent: defineFormatter<StartAgentResult>({
+            text: ({ dryRun, brief, start }) =>
+                dryRun
+                    ? [
+                          `would start ${start.agent} (${start.account}) in ${start.folder} with:`,
+                          ...brief.split("\n").map((line) => `> ${escapeTerminalControls(line)}`),
+                      ]
+                    : [startLine(start)],
+        }),
+        outboxRun: defineFormatter<OutboxResult>({
+            text: ({ rows }) => (rows.length === 0 ? ["nothing to send"] : rows.map(outLine)),
         }),
         intakeRun: defineFormatter<IntakeRunResult>({ text: intakeText }),
         intakeInstall: defineFormatter<TriggersTaskView>({

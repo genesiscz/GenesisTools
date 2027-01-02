@@ -20,6 +20,8 @@ import {
     warningDiagnostic,
 } from "@genesiscz/utils/output/reply";
 import { t3ThreadTitles } from "@genesiscz/utils/t3code/session-thread";
+import { agents, startAgent } from "./agents/doors";
+import type { AgentsResult, StartAgentResult } from "./agents/shapes";
 import { type WorkMethodName, type WorkParams, workMethods } from "./api";
 import { dropAttachment, isStoredAttachment } from "./attachments";
 import { type ChangesResult, changesFeed } from "./changes";
@@ -51,8 +53,17 @@ import {
     integrationOff,
     integrations,
     integrationUse,
+    outbox,
+    outboxRun,
+    replyOutside,
 } from "./integrations/doors";
-import type { IntakeRunResult, IntegrationsResult, IntegrationUseResult } from "./integrations/shapes";
+import type {
+    IntakeRunResult,
+    IntegrationsResult,
+    IntegrationUseResult,
+    OutboxResult,
+    ReplyResult,
+} from "./integrations/shapes";
 import { legacySessionTodoItem, SESSION_TODO_POINTER, type SessionTodoRow } from "./legacy/session-todos";
 import { identityOf } from "./model/identity";
 import { type Actor, type Item, type ItemPlan, waitingRowOf } from "./model/item";
@@ -322,6 +333,11 @@ export interface WorkResults {
     triggersUninstall: TriggerTaskRemoval & { installed: boolean };
     integrations: IntegrationsResult;
     integrationUse: IntegrationUseResult;
+    reply: ReplyResult;
+    outbox: OutboxResult;
+    outboxRun: OutboxResult;
+    agents: AgentsResult;
+    startAgent: StartAgentResult;
     intakeRun: IntakeRunResult;
     intakeInstall: TriggerTask & { installed: boolean };
     intakeUninstall: TriggerTaskRemoval & { installed: boolean };
@@ -2470,6 +2486,11 @@ export const workHandlers: WorkHandlers = {
 
     integrations: (_p, session) => integrations(intakeAsk(session)),
     integrationUse: (p, session) => onceByRequest(session, () => integrationUse(p, intakeAsk(session))),
+    reply: (p, session) => replyOutside(p, intakeAsk(session)),
+    outbox: (p, session) => outbox(p, intakeAsk(session)),
+    outboxRun: (_p, session) => outboxRun(intakeAsk(session)),
+    agents: (p, session) => agents(p, intakeAsk(session)),
+    startAgent: (p, session) => onceByRequest(session, () => startAgent(p, intakeAsk(session))),
     intakeRun: (p, session) => onceByRequest(session, () => intakeRun(p, intakeAsk(session))),
     intakeInstall: (_p, session) => onceByRequest(session, () => intakeInstall(intakeAsk(session))),
     intakeUninstall: (_p, session) => onceByRequest(session, () => intakeUninstall(intakeAsk(session))),
@@ -2900,6 +2921,14 @@ export const workHandlers: WorkHandlers = {
 
     async batch(p, session) {
         const replies: Reply<unknown>[] = [];
+        const forGood = p.calls.find(
+            ({ method }) => isMethod(method) && workMethods[method].effect === "destructive"
+        )?.method;
+
+        if (forGood !== undefined) {
+            const message = `${forGood} cannot be undone, so it is a call of its own; nothing of this batch ran.`;
+            return failReply("batch", [errorDiagnostic("NOT_IN_A_BATCH", message, "calls")]);
+        }
 
         for (const [index, call] of p.calls.entries()) {
             const resolved = resolveBatchRefs(call.params, replies);

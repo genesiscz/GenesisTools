@@ -5,8 +5,16 @@
 import { defineApi, defineMethod } from "@genesiscz/utils/api-descriptor";
 import { workTemplatesCommand } from "@genesiscz/utils/genesis-tools/tools/work";
 import { z } from "zod";
+import { agentsResultSchema, startAgentResultSchema } from "./agents/shapes";
 import { PAIRING_STATES, SYNCED_FACTS } from "./connectors/types";
-import { intakeRunResultSchema, integrationsResultSchema, integrationUseResultSchema } from "./integrations/shapes";
+import {
+    APPROVAL_LEVELS,
+    intakeRunResultSchema,
+    integrationsResultSchema,
+    integrationUseResultSchema,
+    outboxResultSchema,
+    replyResultSchema,
+} from "./integrations/shapes";
 import { ITEM_STATES, ITEM_TYPES, LINK_KINDS, LOG_RESULTS, SEVERITIES, WAIT_KINDS } from "./model/vocab";
 import { ACCESS_LEVELS } from "./people/types";
 import {
@@ -1088,11 +1096,71 @@ export const workMethods = {
                 .record(z.string(), z.unknown())
                 .optional()
                 .describe("its own settings, as JSON, laid over the ones that are there"),
+            approvals: z
+                .record(z.string(), z.enum(APPROVAL_LEVELS))
+                .optional()
+                .describe('what it may send outside, as JSON: {"comment": "ask"}. allow: at once, off: never'),
         }),
         result: integrationUseResultSchema,
         resultName: `${reply}, data: { integration, file }`,
         effect: "reversible",
         doc: "Set one integration up: turn it on or off, name the project of its items, name what it may read, or change its settings. It writes one section of integrations.json. A new scope is read from 14 days back, and an integration that is turned on again starts at most 14 days back. Ask the owner which places may be read before you name one.",
+    }),
+    reply: defineMethod({
+        name: "reply",
+        params: z.object({
+            ref,
+            text: z.string().min(1).describe("what the comment says, word for word"),
+        }),
+        result: replyResultSchema,
+        resultName: `${reply}, data: { dryRun, text, out: { id, integration, action, item, place, state, note, ts } | null }`,
+        effect: "destructive",
+        reaches: ["user"],
+        doc: "Send a comment to the outside page that an item came from (GitHub, GitLab, Azure DevOps). Other people read it, and it cannot be taken back here. For an agent a window asks the owner first and shows the exact text; it goes out after his yes. The same text for the same item goes out once.",
+    }),
+    outbox: defineMethod({
+        name: "outbox",
+        params: z.object({ ref: ref.optional() }),
+        result: outboxResultSchema,
+        resultName: `${reply}, data: { rows: { id, integration, action, item, place, state, note, ts }[] }`,
+        effect: "read",
+        doc: "What went out or waits for the owner's yes, the newest first, without the texts. A row in sending with no address: nobody knows whether it arrived.",
+    }),
+    agents: defineMethod({
+        name: "agents",
+        params: z.object({ ref }),
+        result: agentsResultSchema,
+        resultName: `${reply}, data: { item, folder, agents: { id, accounts: { name, ready, why }[] }[], brief, starts }`,
+        effect: "read",
+        doc: "Who can start on an item now: Claude, Codex and Grok with their accounts, the one with the most budget first, the checkout it would work in, the first prompt, and what was started on it before.",
+    }),
+    startAgent: defineMethod({
+        name: "startAgent",
+        params: z.object({
+            ref,
+            agent: z.string().optional().describe("claude, codex or grok; default: the first one that has budget"),
+            account: z.string().optional().describe("the account's name; default: the one with the most budget"),
+            model: z.string().optional().describe("the model id or alias; default: the agent's own"),
+            note: z.string().optional().describe("what the owner adds to the first prompt"),
+            folder: z
+                .string()
+                .optional()
+                .describe("a project's name or a path; default: the checkout of the item's project"),
+            again: z.boolean().optional().describe("start one more on an item that somebody works on"),
+        }),
+        result: startAgentResultSchema,
+        resultName: `${reply}, data: { dryRun, brief, start: { item, agent, account, folder, name, error, ts } }`,
+        effect: "reversible",
+        reaches: ["user", "paid"],
+        doc: "Start Claude, Codex or Grok on an item, in a workspace of its own in the background, with a first prompt that names the item and what to do with it. Only the owner starts one: an agent passes his words as ownerSaid. --dry-run shows the prompt, the folder and the account, and starts nothing.",
+    }),
+    outboxRun: defineMethod({
+        name: "outboxRun",
+        params: z.object({}),
+        result: outboxResultSchema,
+        resultName: `${reply}, data: { rows: { id, integration, action, item, place, state, note, ts }[] }`,
+        effect: "destructive",
+        doc: "Send now what the owner said yes to, and close what he refused or left for a week. The window of his answer starts it, and each intakeRun does it too. --dry-run shows what waits.",
     }),
     intakeRun: defineMethod({
         name: "intakeRun",
@@ -1197,7 +1265,7 @@ export const workMethods = {
         result: machineSetResultSchema,
         resultName: `${reply}, data: { path, from, to, file }`,
         effect: "reversible",
-        doc: "Set one setting of this Mac in the machine file (~/.genesis-tools/work/config.json): triggers.everyMinutes and triggers.batteryEveryMinutes (5 to 1440 minutes), triggers.onBattery (normal, slow or skip), reminders.due.enabled, reminders.due.hour (0 to 23), reminders.wait.enabled, reminders.wait.afterDays (1 to 365). The same writer and bounds as the CLI's config set of machine.<path>; a value out of bounds is refused with CONFIG_REFUSED and nothing is written. machineSet with the reply's from undoes it.",
+        doc: "Set one setting of this Mac in the machine file (~/.genesis-tools/work/config.json): triggers.everyMinutes and triggers.batteryEveryMinutes (5 to 1440 minutes), triggers.onBattery (normal, slow or skip), reminders.due.enabled, reminders.due.hour (0 to 23), reminders.wait.enabled, reminders.wait.afterDays (1 to 365), reminders.calls.hold (a banner waits for the end of a call). The same writer and bounds as the CLI's config set of machine.<path>; a value out of bounds is refused with CONFIG_REFUSED and nothing is written. machineSet with the reply's from undoes it.",
     }),
     // Snooze (w_5ijkz4x5): a wait on "me" until a day, and a date trigger that clears it then.
     snooze: defineMethod({
@@ -1495,6 +1563,10 @@ export const WORK_CLI_POSITIONAL: Partial<Record<WorkMethodName, readonly string
     unpair: ["ref", "connector"],
     pull: ["connector", "keys"],
     integrationUse: ["integration"],
+    reply: ["ref", "text"],
+    agents: ["ref"],
+    startAgent: ["ref"],
+    outbox: ["ref"],
     routineSet: ["routine"],
     tagSet: ["name"],
     uiGet: ["keys"],

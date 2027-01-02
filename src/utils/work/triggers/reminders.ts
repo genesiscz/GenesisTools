@@ -111,7 +111,7 @@ function intIn(value: number | undefined, limits: { min: number; max: number }, 
 
 /** The machine's reminder settings (`machine.reminders`), each key falling back to DEFAULT_REMINDER_SETTINGS. */
 export function resolveReminderSettings(
-    raw: { due?: Partial<ReminderSettings["due"]>; wait?: Partial<ReminderSettings["wait"]> } | undefined
+    raw: { [K in keyof ReminderSettings]?: Partial<ReminderSettings[K]> } | undefined
 ): ReminderSettings {
     const fallback = DEFAULT_REMINDER_SETTINGS;
     return {
@@ -123,6 +123,7 @@ export function resolveReminderSettings(
             enabled: raw?.wait?.enabled ?? fallback.wait.enabled,
             afterDays: intIn(raw?.wait?.afterDays, REMINDER_LIMITS.afterDays, fallback.wait.afterDays),
         },
+        calls: { hold: raw?.calls?.hold ?? fallback.calls.hold },
     };
 }
 

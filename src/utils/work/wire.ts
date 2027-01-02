@@ -310,6 +310,7 @@ export const triggersResultSchema = z.object({
     reminders: z.object({
         due: z.object({ enabled: z.boolean(), hour: z.number().int() }),
         wait: z.object({ enabled: z.boolean(), afterDays: z.number().int() }),
+        calls: z.object({ hold: z.boolean() }),
     }),
 });
 

@@ -74,6 +74,8 @@ export interface IntegrationChange {
     scopes?: Readonly<Record<string, string>>;
     /** Laid over the settings that are there. */
     settings?: Readonly<Record<string, unknown>>;
+    /** The level of each outside action, laid over the ones that are there. */
+    approvals?: IntegrationConfig["approvals"];
 }
 
 /** The first day of what is new: `BACKFILL_DAYS` back, as a local day. */
@@ -117,7 +119,7 @@ export function withChange(
             ])
         ),
         settings: { ...current?.settings, ...change.settings },
-        approvals: current?.approvals ?? {},
+        approvals: { ...current?.approvals, ...change.approvals },
         ...(ownerSaid !== null
             ? { ownerSaid: { words: ownerSaid, at: now.toISOString() } }
             : current?.ownerSaid !== undefined

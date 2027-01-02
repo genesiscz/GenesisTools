@@ -3,7 +3,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { env } from "@genesiscz/utils/env";
 import type { AreaClients } from "@genesiscz/utils/genesis-tools";
 import type { RequestJournal } from "@genesiscz/utils/genesis-tools/areas/person/journal";
-import type { NoticeInput, RequestOutcome } from "@genesiscz/utils/genesis-tools/areas/person/request";
+import { answeredInWindow, type NoticeInput } from "@genesiscz/utils/genesis-tools/areas/person/request";
 import { sha256Json } from "@genesiscz/utils/hash";
 import { logger } from "@genesiscz/utils/logger";
 import type { DecisionActor, MeetingRecord } from "@genesiscz/utils/meetings/record";
@@ -99,17 +99,6 @@ export function voiceSampleRequestId(ask: Omit<VoiceSampleAsk, "rerun" | "track"
     return `voice-sample:${sha256Json([ask.record.id, ask.fromSec, ask.toSec, ask.person.trim(), ask.channel ?? null])}`;
 }
 
-/** Opening a notice or marking it handled does not show the sample or ask about the speaker. */
-function acceptsSample(outcome: RequestOutcome): boolean {
-    return (
-        outcome.status === "done" &&
-        (outcome.via === "app-window" ||
-            outcome.via === "system-dialog" ||
-            outcome.via === "terminal" ||
-            outcome.via === "native")
-    );
-}
-
 /**
  * Whether the user confirmed this sample in the window an agent's run opened (D443), read from the person area's
  * request journal and never from the caller's word. The service checks it before it saves an agent's enrolment, so a
@@ -124,7 +113,7 @@ export function userConfirmedVoiceSample(
     const clip = view?.request.actions?.[0];
     const confirmed = Boolean(
         view &&
-            acceptsSample(view.outcome) &&
+            answeredInWindow(view.outcome) &&
             view.request.buttons?.confirm === CONFIRM_SAMPLE &&
             view.request.fields?.some(
                 (field) => field.label === "Person" && field.value.trim() === ask.person.trim()
@@ -265,7 +254,7 @@ export async function confirmVoiceSample(options: {
         "voice sample: the user's answer"
     );
 
-    if (answer.status === "done" && !acceptsSample(answer)) {
+    if (answer.status === "done" && !answeredInWindow(answer)) {
         return stopped("error", [
             "The sample needs a direct confirmation. Marking a notification handled does not confirm the speaker. Nothing was saved.",
             outside,

@@ -2,7 +2,7 @@
  * The `work_*` MCP tools use one method table. Reads have their own tool each; every other write
  * goes through `work_write { method, params }`, so the tool list stays short.
  */
-import { jsonSchemaOf } from "@genesiscz/utils/api-descriptor";
+import { jsonSchemaOf, type MethodEffect } from "@genesiscz/utils/api-descriptor";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { ToolEntry } from "@genesiscz/utils/mcp/tool-entry";
 import type { LoadedToolGroup } from "@genesiscz/utils/mcp/tool-group";
@@ -15,8 +15,9 @@ import type { CallOptions } from "@genesiscz/utils/work/handlers";
 import { OUTSIDE_TEXT } from "@genesiscz/utils/work/model/origin";
 import { callWorkDoor } from "../doors";
 
+/** A method that cannot be undone is a tool of its own, so a client that asks before such a tool does not ask for each write. */
 const OWN_TOOLS = (Object.keys(workMethods) as WorkMethodName[]).filter(
-    (name) => workMethods[name].effect === "read" || name === "spot" || name === "reopen"
+    (name) => workMethods[name].effect !== "reversible" || name === "spot" || name === "reopen"
 );
 const WRITE_METHODS = (Object.keys(workMethods) as WorkMethodName[]).filter(
     (name) => workMethods[name].effect !== "read" && !(OWN_TOOLS as readonly string[]).includes(name)
@@ -66,12 +67,19 @@ const WRITE_ANNOTATIONS: ToolEntry["annotations"] = {
     openWorldHint: false,
 };
 
+const ANNOTATIONS: Record<MethodEffect, ToolEntry["annotations"]> = {
+    read: READ_ANNOTATIONS,
+    reversible: WRITE_ANNOTATIONS,
+    destructive: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+};
+
 function ownTool(method: (typeof OWN_TOOLS)[number]): ToolEntry {
-    const read = workMethods[method].effect === "read";
+    const { effect } = workMethods[method];
+    const read = effect === "read";
     return {
         description: workMethods[method].doc,
         inputSchema: schemaWith(method, !read),
-        annotations: read ? READ_ANNOTATIONS : WRITE_ANNOTATIONS,
+        annotations: ANNOTATIONS[effect],
         handler: async (args) =>
             answer(method, withoutCallOptions(args), callOptionsOf(args), {
                 ...(typeof args.section === "string" ? { section: args.section } : {}),

@@ -6,6 +6,7 @@ export {
     type DraftStorage,
     draftKey,
     readDraft,
+    stillSent,
     useDraft,
     useKeptText,
     writeDraft,

@@ -120,7 +120,7 @@ export async function launchOptions(deps: LaunchDeps = {}): Promise<LaunchOption
     return { generatedAt: now.toISOString(), agents, repos: (deps.repos ?? liveRepos)() };
 }
 
-/** An inline prompt is typed into the terminal; a longer one goes through a file (`--prompt-file`). */
+/** An inline prompt is typed into the terminal; a longer one, or one of several lines, goes through a file (`--prompt-file`). */
 const INLINE_PROMPT_MAX = 2_000;
 
 export interface StartAgentDeps {
@@ -161,7 +161,7 @@ export async function startAgent(input: AgentNewInput, deps: StartAgentDeps = {}
     const args = ["cmux", "agents", "new", agent, "--repo", input.repo, "--account", input.account, "--json"];
     const prompt = input.prompt?.trim();
 
-    if (prompt && prompt.length > INLINE_PROMPT_MAX) {
+    if (prompt && (prompt.length > INLINE_PROMPT_MAX || prompt.includes("\n"))) {
         const dir = deps.promptDir?.() ?? toolDataDir("dev-dashboard", "launch-prompts");
         mkdirSync(dir, { recursive: true });
         const file = join(dir, `${createHash("sha256").update(prompt).digest("hex").slice(0, 16)}.md`);

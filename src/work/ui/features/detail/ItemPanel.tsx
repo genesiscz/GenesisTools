@@ -50,11 +50,13 @@ import {
     useSyncExternalStore,
 } from "react";
 import { Activity } from "./Activity";
+import { AgentStart } from "./AgentStart";
 import { ChildActions, Children, hangsBelow, useChildOutline } from "./Children";
 import { revConflictOf } from "./conflict";
 import { useDraft } from "./drafts";
 import { EditPlacesProvider } from "./edit-place";
 import { drawerBounds, drawerWidth, maxSeq, type RemoteNotice, remoteNotice } from "./model";
+import { OriginReply } from "./OriginReply";
 import { outsidePointers, Pairings, Pointers, ProofBlock } from "./Outside";
 import { Properties } from "./Properties";
 import { InlineText } from "./parts";
@@ -771,6 +773,8 @@ function ItemDetail({
                     {item.fields.origin.quote}
                 </blockquote>
             )}
+            <OriginReply key={`${item.id}:origin`} item={item} />
+            <AgentStart key={`${item.id}:agent`} item={item} />
             {!page && stateControl}
             {notice !== null && <NoticeBar notice={notice} onDismiss={dismiss} />}
             {!page && <ProofBlock data={data} />}

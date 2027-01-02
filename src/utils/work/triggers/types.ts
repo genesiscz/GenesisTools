@@ -163,11 +163,14 @@ export interface ReminderSettings {
     due: { enabled: boolean; hour: number };
     /** A wait told once to the inbox when it has been open `afterDays` days (1 to 365). */
     wait: { enabled: boolean; afterDays: number };
+    /** hold: a banner that comes while a call runs on this Mac waits for the end of it. */
+    calls: { hold: boolean };
 }
 
 export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
     due: { enabled: true, hour: 9 },
     wait: { enabled: true, afterDays: 7 },
+    calls: { hold: true },
 };
 
 export const REMINDER_LIMITS = { hour: { min: 0, max: 23 }, afterDays: { min: 1, max: 365 } } as const;
@@ -181,6 +184,7 @@ export const MACHINE_SETTING_PATHS = [
     "reminders.due.hour",
     "reminders.wait.enabled",
     "reminders.wait.afterDays",
+    "reminders.calls.hold",
     "links.paths.note",
     "links.paths.code",
     "links.paths.folder",

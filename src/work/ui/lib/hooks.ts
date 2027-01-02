@@ -602,7 +602,12 @@ function placeInCache(
 const UNDO_WHY = "Undone in the dashboard.";
 
 /** The notify actions of the settings page in the words of an undo line. */
-const NOTICE_ACTION_WORDS: Record<string, string> = { due: "due-day", "wait-nudge": "old-wait", triggered: "trigger" };
+const NOTICE_ACTION_WORDS: Record<string, string> = {
+    due: "due-day",
+    "wait-nudge": "old-wait",
+    triggered: "trigger",
+    urgent: "new-critical-item",
+};
 
 /** The machine settings in the words of an undo line. */
 const MACHINE_SETTING_WORDS: Record<string, string> = {
@@ -613,6 +618,7 @@ const MACHINE_SETTING_WORDS: Record<string, string> = {
     "reminders.due.hour": "the hour of the due-day reminder",
     "reminders.wait.enabled": "the old-wait nudge",
     "reminders.wait.afterDays": "the days before a wait nudge",
+    "reminders.calls.hold": "whether a banner waits for the end of a call",
     "links.paths.note": "this Mac's opener of notes",
     "links.paths.code": "this Mac's opener of source files",
     "links.paths.folder": "this Mac's opener of folders",

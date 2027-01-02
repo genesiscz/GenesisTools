@@ -1,7 +1,7 @@
 import { logger } from "@genesiscz/utils/logger";
 import type { QuestionConfig } from "../config";
 import type { QaEntry } from "../types";
-import { type Sink, SinkError, type SinkResult } from "./types";
+import { type EmitOptions, type Sink, SinkError, type SinkResult } from "./types";
 
 const log = logger.child({ component: "question:fanout" });
 const REGISTRY: Sink[] = [];
@@ -20,7 +20,7 @@ function timeout(ms: number): { promise: Promise<never>; clear: () => void } {
     return { promise, clear: () => clearTimeout(id) };
 }
 
-export interface FanOutOptions {
+export interface FanOutOptions extends EmitOptions {
     sinks?: readonly Sink[];
     timeoutMs?: number;
     /** False skips every sink that interrupts the user (the notification banner, the sound). Default true. */
@@ -30,7 +30,7 @@ export interface FanOutOptions {
 export async function runFanOut(
     entry: QaEntry,
     config: QuestionConfig,
-    { sinks = REGISTRY, timeoutMs = 2000, interrupt = true }: FanOutOptions = {}
+    { sinks = REGISTRY, timeoutMs = 2000, interrupt = true, actions }: FanOutOptions = {}
 ): Promise<SinkResult[]> {
     const enabled = sinks.filter((s) => {
         if (!interrupt && s.interrupts) {
@@ -50,7 +50,7 @@ export async function runFanOut(
         enabled.map(async (s): Promise<SinkResult> => {
             const t = timeout(s.timeoutMs ?? timeoutMs);
             try {
-                await Promise.race([Promise.resolve(s.emit(entry, config)), t.promise]);
+                await Promise.race([Promise.resolve(s.emit(entry, config, { actions })), t.promise]);
                 return { name: s.name, ok: true };
             } catch (err) {
                 const remedy = err instanceof SinkError ? err.remedy : undefined;

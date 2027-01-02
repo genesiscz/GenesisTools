@@ -2,6 +2,7 @@ import type { CallerRecord } from "@genesiscz/utils/agent/identity/caller-record
 import type { SourceMessage, TranscriptAnchor } from "@genesiscz/utils/agent/source-anchor";
 import type { HarnessId } from "@genesiscz/utils/harness/types";
 import type { ImageAttachment, ImageAttachmentInput } from "@genesiscz/utils/image/attachments";
+import type { NotificationAction } from "@genesiscz/utils/macos/notifications";
 
 /** `message`: an agent-to-user message with no question (`inbox_send`, `tools question message`). */
 export type QaTag = "question" | "action" | "directive" | "message";
@@ -61,6 +62,8 @@ export interface RecordInput {
      * delivery that must stay quiet, such as a non-interrupting usage alert in quiet hours. Default true.
      */
     interrupt?: boolean;
+    /** Buttons on the notification banner. The entry does not keep them. */
+    actions?: NotificationAction[];
 }
 
 export interface SinkResult {

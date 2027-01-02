@@ -1,5 +1,8 @@
-/** The saved section, the last read and the results of the five methods. Only zod: the web bundle loads the method table. */
+/** The saved section, the last read, the outbox and the results of the methods. Only zod: the web bundle loads the method table. */
 import { z } from "zod";
+
+/** allow: it goes out at once. ask: the owner answers for each text. */
+export const APPROVAL_LEVELS = ["allow", "ask", "off"] as const;
 
 /** One section. Off until a person turns it on and names a project. */
 export const integrationConfigSchema = z.strictObject({
@@ -12,11 +15,47 @@ export const integrationConfigSchema = z.strictObject({
     scopes: z.record(z.string(), z.strictObject({ project: z.string().min(1), from: z.iso.date() })).default({}),
     settings: z.record(z.string(), z.unknown()).default({}),
     /** One level for each outside action. An action with no key asks. */
-    approvals: z.record(z.string(), z.enum(["allow", "ask", "off"])).default({}),
+    approvals: z.record(z.string(), z.enum(APPROVAL_LEVELS)).default({}),
     /** The owner's words that an agent acted on when it last changed this section. */
     ownerSaid: z.strictObject({ words: z.string(), at: z.iso.datetime() }).optional(),
 });
 export type IntegrationConfig = z.output<typeof integrationConfigSchema>;
+
+/**
+ * asked: it waits for the owner's answer. sending: on its way, or nobody knows whether it arrived. lapsed: the question
+ * got no answer that counts. A failed or lapsed text can be sent again; no other one.
+ */
+export const OUTBOX_STATES = ["asked", "sending", "sent", "failed", "declined", "lapsed"] as const;
+export type OutboxState = (typeof OUTBOX_STATES)[number];
+
+/** One text that goes out for an item. The text itself is not in it, and it leaves the store with the send. */
+export const outboxRowSchema = z.object({
+    id: z.string(),
+    integration: z.string(),
+    action: z.string(),
+    item: z.string(),
+    /** Where it goes: "acme/web#12". */
+    place: z.string(),
+    state: z.enum(OUTBOX_STATES),
+    /** The address of what was sent, or why it was not. */
+    note: z.string().nullable(),
+    /** The last change of the state. */
+    ts: z.string(),
+});
+export type OutboxRow = z.output<typeof outboxRowSchema>;
+
+export const replyResultSchema = z.object({
+    dryRun: z.boolean(),
+    /** What goes out, word for word. */
+    text: z.string(),
+    /** Where it goes. */
+    place: z.string(),
+    /** null: a dry run. */
+    out: outboxRowSchema.nullable(),
+});
+export type ReplyResult = z.output<typeof replyResultSchema>;
+export const outboxResultSchema = z.object({ rows: z.array(outboxRowSchema) });
+export type OutboxResult = z.output<typeof outboxResultSchema>;
 
 export const INTAKE_OUTCOMES = ["ran", "off", "not-due", "busy", "blocked", "failed", "reads-nothing"] as const;
 export type IntakeOutcome = (typeof INTAKE_OUTCOMES)[number];
@@ -45,6 +84,8 @@ export const integrationRowSchema = z.object({
     /** What it files can end by itself: it arms a trigger, which the daemon task of the triggers looks at. */
     watches: z.boolean(),
     settings: z.record(z.string(), z.unknown()),
+    /** What it can send outside, each with its level. */
+    actions: z.array(z.object({ id: z.string(), title: z.string(), level: z.enum(APPROVAL_LEVELS) })),
     /** The start of the last run, and how it ended. */
     lastRun: z.string().nullable(),
     outcome: z.string().nullable(),

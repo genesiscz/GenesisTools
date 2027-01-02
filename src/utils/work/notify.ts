@@ -22,6 +22,7 @@ import type {
 } from "./model/payloads";
 import { type ItemType, SEVERITIES, type Severity } from "./model/vocab";
 import { NOTICES_KEY, type NoticeSwitches, type OwnerNotice, parseNotices } from "./notices";
+import { holdBanner, sourceOf, tellHeld } from "./notify-hold";
 import type { NotifyAction, NotifyLevel, NotifyRule, NotifySurface, ProjectRules } from "./rules/config";
 import { type LoadProjectRules, loadRulesForItems } from "./rules/load";
 import type { NotifyLayer, NotifyLayerInput } from "./rules/resolve";
@@ -63,6 +64,10 @@ export function defaultNotify(q: NotifyQuestion): NotifyLevel {
 
     if (q.action === "reopen-undelivered" && rank(q.severity) <= rank("high")) {
         return "inbox";
+    }
+
+    if (q.action === "urgent") {
+        return "banner";
     }
 
     if (q.action === "spotted" && q.type === "bug" && q.production === true) {
@@ -119,8 +124,15 @@ export function resolveNotify(
 /** The notify action a journal change stands for; null for a change nobody is told about. */
 export function notifyActionOf(change: Change): NotifyAction | null {
     switch (change.kind) {
-        case "created":
-            return (change.payload as { state?: string }).state === "spotted" ? "spotted" : null;
+        case "created": {
+            const made = change.payload as { state?: string; severity?: Severity };
+
+            if (made.state !== "spotted") {
+                return null;
+            }
+
+            return made.severity === "critical" && !identityOf(change.actor).ownerKind ? "urgent" : "spotted";
+        }
         case "moved": {
             const moved = change.payload as MovedPayload;
 
@@ -171,10 +183,12 @@ export interface NotifyLine {
     project: string;
     type: ItemType;
     /** A rule's action, or the owner's own notice (a watched item changed, a comment named the owner). */
-    action: NotifyAction | OwnerNotice;
+    action: NotifyAction | OwnerNotice | "held" | "held-many";
     level: NotifyLevel;
     title: string;
     text: string;
+    /** Where the item came from, when it came from outside: a banner gets a button that opens it. */
+    source?: { label: string; link: string };
     /** The session that made the change, so the inbox groups the line under it. */
     sessionId: string | null;
 }
@@ -183,6 +197,8 @@ export interface NotifyDeps {
     db: Database;
     loadRules: LoadProjectRules;
     inbox(line: NotifyLine): Promise<void>;
+    /** A call runs on this Mac now, and the owner lets banners wait for its end. Absent: nothing holds one. */
+    inCall?(): Promise<boolean>;
 }
 
 export interface NotifyReport {
@@ -211,6 +227,7 @@ const ACTION_WORDS: Record<NotifyAction, string> = {
     triggered: "had a trigger fire",
     due: "is due",
     "wait-nudge": "still waits",
+    urgent: "is new and critical",
 };
 
 const NOTICE_WORDS: Record<OwnerNotice, string> = {
@@ -254,6 +271,7 @@ export function ownerNoticeOf(db: Database, change: Change, switches: NoticeSwit
  */
 export async function runNotifyOnce(deps: NotifyDeps): Promise<NotifyReport> {
     const { db } = deps;
+    await tellHeld(deps);
     // A new cursor starts at the journal's head: the first pass never tells about the store's whole history.
     db.run("INSERT OR IGNORE INTO cursors (consumer, seq) SELECT ?, COALESCE(MAX(seq), 0) FROM changes", [CURSOR]);
     const cursorQuery = db.query<{ seq: number }, [string]>("SELECT seq FROM cursors WHERE consumer = ?");
@@ -320,12 +338,14 @@ export async function runNotifyOnce(deps: NotifyDeps): Promise<NotifyReport> {
                 });
 
                 if (resolved.level === "inbox" || resolved.level === "banner") {
+                    const waits = resolved.level === "banner" && (await deps.inCall?.()) === true;
+
                     await deps.inbox({
                         item: item.id,
                         project: item.project,
                         type: item.type,
                         action,
-                        level: resolved.level,
+                        level: waits ? "inbox" : resolved.level,
                         title: `${item.type} ${item.id} ${ACTION_WORDS[action]}`,
                         // A firing or a reminder says what happened: "Banner text: MR !17 was approved; the wait … is
                         // cleared", "Banner text: due today, 2026-12-15".
@@ -333,8 +353,14 @@ export async function runNotifyOnce(deps: NotifyDeps): Promise<NotifyReport> {
                             change.kind === "triggered" || change.kind === "reminded"
                                 ? `${item.title}: ${(change.payload as TriggeredPayload | RemindedPayload).text}`
                                 : `${item.title}\n\n${item.project} · decided by ${resolved.from}`,
+                        ...sourceOf(item),
                         sessionId: change.actor.sessionId,
                     });
+
+                    if (waits) {
+                        holdBanner(db, item);
+                    }
+
                     sent++;
                     told = true;
                 }

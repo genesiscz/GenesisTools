@@ -3,7 +3,7 @@ import SwiftUI
 
 enum WorkNotifyWords {
     static let actions = ["spotted", "accepted", "claimed", "finished", "fixed", "reopened", "reopen-undelivered",
-                          "dropped", "commented", "sync-held", "sync-failed", "triggered", "due", "wait-nudge"]
+                          "dropped", "commented", "sync-held", "sync-failed", "triggered", "due", "wait-nudge", "urgent"]
     private struct Level {
         let token: String
         let name: String
@@ -36,6 +36,7 @@ enum WorkNotifyWords {
         case "triggered": return "Trigger fired"
         case "due": return "Due"
         case "wait-nudge": return "Old wait"
+        case "urgent": return "New critical"
         default: return "Change"
         }
     }

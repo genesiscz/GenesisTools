@@ -278,7 +278,7 @@ header `x-work-caller` in [ADR 0070](../../docs/adr/0070-work-hosted-door.md).
 `batch` runs several writes in order and stops at the first one that fails, so ten edits are one call instead of ten.
 Its option `--calls` is a JSON array of `{"method": "<verb>", "params": {…}}`. `params` holds the arguments and flags
 of the verb as camelCase keys: `ref`, `refs` as an array, `parent`, `userSees` for `--user-sees`. A verb with a dash is
-one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `proofEdit`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `triggersInstall`, `triggersUninstall`, `integrationUse`, `intakeRun`, `intakeInstall`, `intakeUninstall`, `routineSet`, `routinesRun`, `routinesInstall`, `routinesUninstall`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`, `machineSet`, `peopleAdd`, `peopleSet`, `connectorUse`, `mySet`.
+one word (`addMember`). A call may name any verb that writes: `configSet`, `spot`, `add`, `edit`, `move`, `link`, `unlink`, `accept`, `unaccept`, `claim`, `release`, `finish`, `confirm`, `drop`, `comment`, `log`, `reopen`, `pair`, `unpair`, `pull`, `sync`, `addMember`, `handoff`, `tagSet`, `tagRename`, `tagDelete`, `uiSet`, `commentEdit`, `commentDelete`, `proofEdit`, `watch`, `point`, `unpoint`, `trigger`, `untrigger`, `triggersRun`, `triggersInstall`, `triggersUninstall`, `integrationUse`, `startAgent`, `intakeRun`, `intakeInstall`, `intakeUninstall`, `routineSet`, `routinesRun`, `routinesInstall`, `routinesUninstall`, `snooze`, `unsnooze`, `block`, `unblock`, `sprintSet`, `sprintDelete`, `machineSet`, `peopleAdd`, `peopleSet`, `connectorUse`, `mySet`.
 
 ```bash
 tools work batch --calls '[{"method":"edit","params":{"ref":"w_a","parent":"w_epic"}}]' --dry-run
@@ -388,8 +388,8 @@ tools work config set machine.triggers.batteryEveryMinutes 30    # the slow cade
 The dashboard's settings and every door write these machine settings with the method `machineSet {path, value}`
 (`tools work machine-set reminders.due.hour 8`): `path` is one of `triggers.everyMinutes`, `triggers.onBattery`,
 `triggers.batteryEveryMinutes`, `reminders.due.enabled`, `reminders.due.hour`, `reminders.wait.enabled`,
-`reminders.wait.afterDays`, and `null` removes the key so the default applies. `config set machine.<path>` goes
-through the same writer, so the bounds are the same (`CONFIG_REFUSED` and nothing written). The reply's `from` is the
+`reminders.wait.afterDays`, `reminders.calls.hold`, and `null` removes the key so the default applies. `config set
+machine.<path>` goes through the same writer, so the bounds are the same (`CONFIG_REFUSED` and nothing written). The reply's `from` is the
 value before (`null`: the default applied), and `machineSet` with it undoes the write.
 
 **Reminders.** The same pass tells the inbox about due days: on an open item's due day and again on the day after,
@@ -406,6 +406,17 @@ tools work config set machine.reminders.due.hour 8               # the first hou
 tools work config set machine.reminders.wait.afterDays 14        # nudge a wait after 14 days (default 7, 1 to 365)
 tools work config set machine.reminders.wait.enabled false       # no wait nudges on this Mac (default true)
 tools work list --waiting-for any --waiting-days 7               # the waits older than a week
+```
+
+**A new critical item.** An item that an agent or an integration spots with the severity `critical` is the notify action
+`urgent`, with the default level `banner`. The banner has a button that opens the source, when the item came from
+outside, and one that snoozes the item until 09:00 the next day. A banner of any action that comes while a call runs on
+this Mac waits: its line is in the inbox at once without a sound, and one banner names what waited, at the first pass
+after the call (the daemon task runs one every 5 minutes). A look that cannot see whether a call runs holds nothing.
+
+```bash
+tools work config set machine.reminders.calls.hold false          # banners come during a call too (default true)
+tools work config set global.rules.notify.*.urgent '"inbox"'      # a new critical item is a quiet line (default banner)
 ```
 
 On battery only a forge check slows down or stops; a day is checked as on power. `tools work triggers` prints each armed trigger with its last
@@ -460,6 +471,20 @@ tools work sprint-set [<new name>] --id <s_…> [--start <day>] [--end <day>]   
   (`SPRINT_OVERLAP`), so `sprints --current` gives at most one sprint per project: the band the UI draws. A name is
   unique within its project (`SPRINT_NAME_TAKEN`). `sprintDelete` (`sprint-delete`) removes one. Items are not
   changed; a sprint only names days.
+
+## Do it with an agent
+
+```bash
+tools work agents w_ab12cd34                      # who has budget, the folder, the first prompt, what was started before
+tools work start-agent w_ab12cd34                 # the first agent with budget, in the checkout of the item's project
+tools work start-agent w_ab12cd34 --agent codex --account work --note "only the client" --dry-run
+```
+
+The same is the button "Do it with an agent" on an accepted item in the page. The agent runs in a workspace of its own in
+the background (`tools cmux agents new`). Its first prompt names the item, says how to take it and how to finish it with a
+proof, and holds no words from outside. Only the owner starts one: an agent passes his words with `--owner-said`. A second
+start within ten minutes, or on an item that somebody works on, needs `--again` (ADR 0174). A start that ended with an
+error counts too, because its session may run.
 
 ## One method table, four doors
 
@@ -518,8 +543,7 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   review that waits for you, and an issue, merge request or work item that is assigned to you. Your own pull requests are
   left out. You name the repositories or projects, and a dry run lists the ones that have something. A named place that
   is gone or renamed stops the run with its name. GitHub uses the login of `gh`, also when the environment holds a token.
-  They read with the
-  sign-in of `gh`, `glab` and `az`, and they only read: an accept changes nothing outside. What did not change since the
+  They read with the sign-in of `gh`, `glab` and `az`, and an accept changes nothing outside. What did not change since the
   first day (14 days back) is not filed; `--since` goes back further. A review that is asked for again on the same
   request makes no second item. Azure DevOps needs the path of its config file:
   `--settings '{"config":"~/shop/.claude/azure/config.json"}'`. For `github`, `{"teams":true}` adds the reviews that a team
@@ -534,6 +558,14 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   mail, but the subject and the sender stand in the item, so an agent that reads your list reads them.
   `--settings '{"subjects":false}'` leaves the subject out, `{"days":3}` waits longer, and `{"me":["alias@example.com"]}` names
   an address that no account has. It needs Full Disk Access for GenesisTools.app.
+- **An answer goes out only after a yes.** `tools work reply <ref> "<text>"` sends a comment to the page that an item came
+  from, in GitHub, GitLab or Azure DevOps. What you type yourself goes at once. For an agent a window shows you the exact
+  text and the place, and the text goes out after your "Send it"; a yes counts for that text only. The same text for the
+  same item goes out once. A question with no answer for 7 days is taken back. `tools work outbox` lists what waits and
+  what went out. The state `sending` with a reason means that nobody knows whether it arrived: look at the page, because
+  nothing sends it a second time. The text leaves the store when it is sent.
+  `tools work integration-use github --approvals '{"comment":"allow"}'` lets an agent send without the window, `"off"`
+  sends nothing for anybody, and without a level it is `"ask"`. A sandbox home sends nothing.
 - **Done by itself.** An item from GitHub, GitLab or Azure DevOps ends when the event happens outside: you gave the review (or nobody waits for
   it any more), the request was merged or closed, the issue or work item was closed. The proof says
   "auto: acme/web#12 was merged" with its link, and the button Undo beside it opens the item again; the event does not end
@@ -542,7 +574,7 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   when that log does not take it, the trigger stays. The task `work-triggers` must run
   (`tools work triggers-install`). A person arms the same with `tools work trigger <ref> <target> --effect finish`.
 - **Files.** The setup is one section for each integration in `~/.genesis-tools/work/integrations.json`. The saved
-  position and the counts of the last read are in the table `intake_state`.
+  position and the counts of the last read are in the table `intake_state`, and what goes out is in the table `outbox`.
 - **A new integration** is a folder in `src/work/integrations/` with one `defineIntegration({ … })` and one row in its
   `index.ts`. The types say what it must answer (`src/utils/work/integrations/types.ts`).
 - **What nobody judged for a week** stands in triage in a group of its own, "Found, not touched for a week", so one

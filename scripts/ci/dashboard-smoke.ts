@@ -76,6 +76,7 @@ export const SMOKE_DASHBOARDS: SmokeDashboard[] = [
         folder: "src/work/",
         uses: [
             "src/azure-devops/",
+            "src/cmux/lib/",
             "src/github/lib/",
             "src/gitlab/lib/",
             "src/handoff/",

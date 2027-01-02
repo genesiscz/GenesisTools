@@ -10,6 +10,7 @@ import { ORIGIN_QUOTE_MAX, originSchema } from "../model/origin";
 import type { IntakeEntry } from "../store/decide";
 import type { TriggerKind } from "../triggers/types";
 import type {
+    AnyOutsideAction,
     Blocked,
     Integration,
     IntegrationSpec,
@@ -57,7 +58,22 @@ export function defineIntegration<
         },
         evidence: spec.evidence ?? {},
         connector: spec.connector ?? null,
-        actions: spec.actions ?? {},
+        actions: Object.fromEntries(
+            Object.entries(spec.actions ?? {}).map(([id, action]) => [
+                id,
+                {
+                    ...action,
+                    async run(approved, { settings, signal }) {
+                        const parsed = spec.settings.safeParse(settings);
+
+                        // Nothing has left this Mac yet, so this is a known "not sent" and the text can be sent again.
+                        return parsed.success
+                            ? action.run(approved, { settings: parsed.data, signal })
+                            : { ok: false, error: `The settings do not parse: ${z.prettifyError(parsed.error)}` };
+                    },
+                } satisfies AnyOutsideAction,
+            ])
+        ),
         reads: reads
             ? {
                   everyMinutes: reads.everyMinutes,

@@ -1601,7 +1601,7 @@ function ReminderSettings() {
         return <ReadError what="This machine's settings" read={read} className="px-[var(--work-pad-x)] py-2.5" />;
     }
 
-    const { due, wait } = read.data.reminders;
+    const { due, wait, calls } = read.data.reminders;
 
     return (
         <>
@@ -1645,6 +1645,17 @@ function ReminderSettings() {
             </Setting>
             <Setting
                 name="reminders"
+                label="During a call"
+                detail={
+                    calls.hold
+                        ? "A banner that comes while you are in a call waits for the end of it; its line is in the inbox at once."
+                        : "Off. A banner comes during a call too."
+                }
+            >
+                <MachineSwitch path="reminders.calls.hold" stored={calls.hold} label="Hold banners during a call" />
+            </Setting>
+            <Setting
+                name="reminders"
                 label="Where the reminders go"
                 detail="Where each reminder's notice goes, for every item type or per type. It is a global rule; a project's own rule still wins in that project."
                 wide
@@ -1656,6 +1667,7 @@ function ReminderSettings() {
                         {config.isError && <ReadError read={config} className="px-0" />}
                         <NoticePicker action="due" label="Due day" config={config.data} />
                         <NoticePicker action="wait-nudge" label="Old wait" config={config.data} />
+                        <NoticePicker action="urgent" label="New critical" config={config.data} />
                     </div>
                 )}
             </Setting>

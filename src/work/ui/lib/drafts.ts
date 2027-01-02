@@ -27,6 +27,8 @@ export type DraftField =
     | "child-title"
     | "blocker"
     | "blocker-note"
+    | "origin-reply"
+    | "agent-note"
     | "attach"
     | "attach-note"
     | `verb:${string}`
@@ -127,6 +129,12 @@ export function clearDraft(ref: string, field: DraftField, store = sessionStore(
     if (had !== null && had !== undefined) {
         tell();
     }
+}
+
+/** True when a write of `sent` may drop the draft: nothing newer was typed while it was on its way. */
+export function stillSent(ref: string, field: DraftField, sent: string, store = sessionStore()): boolean {
+    const kept = readDraft(ref, field, store);
+    return kept === undefined || kept.text.trim() === sent.trim();
 }
 
 /** True when typed words differ from where the field started; only then are they a draft (V-13). */

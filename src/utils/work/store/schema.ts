@@ -401,4 +401,65 @@ export const WORK_MIGRATIONS: Migration[] = [
             db.run("CREATE INDEX routine_runs_last ON routine_runs (routine, ts)");
         },
     },
+    {
+        id: "2027-01-work-outbox",
+        description: "outbox: one row for each text that goes outside, so one yes is one send",
+        apply(db) {
+            // Run state of this Mac, like intake_state: not journaled. The text leaves the row when it is sent.
+            db.run(`CREATE TABLE outbox (
+                id TEXT PRIMARY KEY,
+                integration TEXT NOT NULL,
+                action TEXT NOT NULL,
+                item TEXT NOT NULL,
+                place TEXT NOT NULL,
+                payload TEXT,
+                state TEXT NOT NULL,
+                asks INTEGER NOT NULL,
+                note TEXT,
+                ts TEXT NOT NULL
+            )`);
+            db.run("CREATE INDEX outbox_item ON outbox (item, ts)");
+            db.run("CREATE INDEX outbox_asked ON outbox (ts) WHERE state = 'asked'");
+        },
+    },
+    {
+        id: "2027-01-work-held-banners",
+        description: "notify: the banners that wait for the end of a call",
+        apply(db) {
+            // Run state of this Mac, like intake_state: not journaled.
+            db.run("CREATE TABLE held_banners (item TEXT PRIMARY KEY, looked_ts TEXT NOT NULL)");
+        },
+    },
+    {
+        id: "2027-01-work-agent-starts",
+        description: "agents: which agent the owner started on which item",
+        apply(db) {
+            // Run state of this Mac, like intake_state: not journaled, so an account name never leaves with a sync.
+            db.run(`CREATE TABLE agent_starts (
+                id INTEGER PRIMARY KEY,
+                item TEXT NOT NULL,
+                agent TEXT NOT NULL,
+                account TEXT NOT NULL,
+                folder TEXT NOT NULL,
+                name TEXT,
+                error TEXT,
+                ts TEXT NOT NULL
+            )`);
+            db.run("CREATE INDEX agent_starts_item ON agent_starts (item, id)");
+        },
+    },
+    {
+        id: "2027-01-work-held-banners-claim",
+        description: "notify: a held banner is claimed while it is told, and leaves only once the inbox has it",
+        apply(db) {
+            db.run("ALTER TABLE held_banners ADD COLUMN claimed_ts TEXT");
+        },
+    },
+    {
+        id: "2027-01-work-agent-starts-launched",
+        description: "agents: a start whose launcher never ran is told from one that may have made a session",
+        apply(db) {
+            db.run("ALTER TABLE agent_starts ADD COLUMN launched INTEGER NOT NULL DEFAULT 1");
+        },
+    },
 ];

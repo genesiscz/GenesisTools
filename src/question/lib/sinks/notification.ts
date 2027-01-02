@@ -24,13 +24,19 @@ export const notificationSink: Sink = {
     // send completes (system banner is fast, telegram isn't). Give it room.
     timeoutMs: 9000,
     isEnabled: (c) => c.sinks.notify,
-    emit: async (entry) => {
+    emit: async (entry, _config, options) => {
         const { title, message, open } = await formatNotification(entry);
         // dispatchNotification self-gates per channel via notificationsConfig.getChannels("question")
         // and isolates per-channel failures internally — it does NOT throw. Channel selection
         // (macOS banner / Telegram / webhook / TTS) is the user's `tools notify` config, not ours.
         // This deletes the entire bespoke Telegram sink: one delegate, all channels, zero dup config.
-        await dispatchNotification({ app: "question", title, message, open });
+        await dispatchNotification({
+            app: "question",
+            title,
+            message,
+            open,
+            ...(options?.actions !== undefined ? { actions: options.actions } : {}),
+        });
     },
 };
 

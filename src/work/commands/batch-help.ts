@@ -8,10 +8,10 @@ export const BATCH_CALLS = SafeJSON.stringify([{ method: "edit", params: { ref: 
 
 export const BATCH_EXAMPLE = `tools work batch --calls '${BATCH_CALLS}' --dry-run`; // check-tool-commands-ignore: toCliCommands makes batch from workApi; a test prints its help
 
-/** Every verb a call may name: each method of `workApi` that writes, by the name the MCP and node REPL doors use. */
+/** Every verb a call may name: each method of `workApi` whose write another call can undo, by its name in the MCP and node REPL doors. */
 export function batchVerbs(): string[] {
     return Object.values(workMethods)
-        .filter((method) => method.effect !== "read" && method.name !== "batch")
+        .filter((method) => method.effect === "reversible" && method.name !== "batch")
         .map((method) => method.name);
 }
 

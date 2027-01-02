@@ -55,6 +55,7 @@ export interface WorkCallRecord {
  */
 export const WORK_READ_METHODS: ReadonlySet<string> = new Set<WorkMethodName>([
     "about",
+    "agents",
     "changes",
     "config",
     "connectorCheck",
@@ -66,6 +67,7 @@ export const WORK_READ_METHODS: ReadonlySet<string> = new Set<WorkMethodName>([
     "list",
     "myGet",
     "openers",
+    "outbox",
     "outline",
     "outside",
     "people",

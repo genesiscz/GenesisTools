@@ -350,7 +350,7 @@ extension WorkWaitsTests {
 
     func testTheNotifyGridHasTheDueAndOldWaitColumnsAfterTheTriggerColumn() {
         let actions = WorkNotifyWords.actions
-        XCTAssertEqual(Array(actions.suffix(3)), ["triggered", "due", "wait-nudge"])
+        XCTAssertEqual(Array(actions.suffix(4)), ["triggered", "due", "wait-nudge", "urgent"])
         XCTAssertEqual(WorkNotifyWords.action("due"), "Due")
         XCTAssertEqual(WorkNotifyWords.action("wait-nudge"), "Old wait")
     }
