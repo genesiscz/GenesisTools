@@ -10,6 +10,13 @@ describe("metrics histogram", () => {
         expect(["0", bucketKey(0), bucketKey(1), bucketKey(0.5), bucketKey(-1)]).toEqual(["0", "0", "+0", "+-8", "-0"]);
     });
 
+    test("the largest finite values give a number, not NaN", () => {
+        const both: Histogram = { [bucketKey(-Number.MAX_VALUE)]: 1, [bucketKey(Number.MAX_VALUE)]: 1 };
+
+        expect(bucketMiddle(bucketKey(Number.MAX_VALUE))).toBe(Number.MAX_VALUE);
+        expect(histogramPercentile(both, 50)).toBe(0);
+    });
+
     test("every value is within 4.5% of the middle of its bucket", () => {
         for (const value of values.filter((each) => each !== 0)) {
             const middle = bucketMiddle(bucketKey(value));

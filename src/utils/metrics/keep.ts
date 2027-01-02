@@ -205,7 +205,8 @@ function addTotal(into: DayTotal, from: DayTotal, context: MetricKeep["context"]
     addHistogram(into.histogram, from.histogram);
 
     for (const [name, value] of Object.entries(from.context)) {
-        const held = into.context[name];
+        // A context may be named `toString`: only a number the total holds itself counts.
+        const held = Object.hasOwn(into.context, name) ? into.context[name] : undefined;
 
         if (held === undefined) {
             into.context[name] = value;
@@ -364,6 +365,20 @@ export function applyKeepDay(db: Database, options: KeepDayOptions): number {
     const from = dayStart(day);
 
     return db.transaction((): number => {
+        // The owner may have set a longer rule since the pass planned this day; single events do not come back.
+        if (action !== "total") {
+            const row = db
+                .query<{ keep_json: string | null; keep_user: string | null }, [number]>(
+                    "SELECT keep_json, keep_user FROM metrics WHERE id = ?"
+                )
+                .get(metricId);
+            const current = row ? keepInForce(row.keep_json, row.keep_user) : undefined;
+
+            if (!current || current.days > keep.days) {
+                return 0;
+            }
+        }
+
         const events = eventsOfDay(db, metricId, from / DAY_MS, keep);
 
         if (events.count === 0) {

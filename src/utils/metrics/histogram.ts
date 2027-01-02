@@ -24,7 +24,8 @@ export function bucketMiddle(key: string): number {
         return 0;
     }
 
-    const size = 2 ** ((Number(key.slice(1)) + 0.5) / BUCKETS_PER_OCTAVE);
+    // The middle of the last bucket is past the largest double: two of those with opposite signs would add to NaN.
+    const size = Math.min(Number.MAX_VALUE, 2 ** ((Number(key.slice(1)) + 0.5) / BUCKETS_PER_OCTAVE));
     return key.startsWith("-") ? -size : size;
 }
 

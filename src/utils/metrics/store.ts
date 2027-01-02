@@ -46,6 +46,7 @@ import {
     type MetricEventRow,
     type MetricEventsQuery,
     type MetricEventsResult,
+    type MetricKeep,
     type MetricKeepChoice,
     type MetricKeepEntry,
     type MetricKeepInForce,
@@ -462,6 +463,11 @@ export class MetricsStore {
         }
 
         const id = this.ensureMetricId(project, metric);
+
+        if (checked?.ok) {
+            this.assertContextJoins(id, checked.keep);
+        }
+
         const row = this.db
             .query<{ dims_json: string }, [number]>("SELECT dims_json FROM metrics WHERE id = ?")
             .get(id);
@@ -570,8 +576,20 @@ export class MetricsStore {
             const dimsById = new Map<number, string[]>();
 
             for (const definition of chunk.definitions) {
-                const { id, dims } = this.writeDefinition(definition);
-                dimsById.set(id, dims);
+                try {
+                    const { id, dims } = this.writeDefinition(definition);
+                    dimsById.set(id, dims);
+                } catch (error) {
+                    if (!(error instanceof MetricsInputError)) {
+                        throw error;
+                    }
+
+                    // A refused definition must not hold back the events of its file for ever.
+                    log.warn(
+                        { error, project: definition.project, metric: definition.metric },
+                        "metrics definition refused"
+                    );
+                }
             }
 
             for (const checkpoint of chunk.checkpoints) {
@@ -643,7 +661,7 @@ export class MetricsStore {
             };
         }
 
-        const removed = removedDaysIn(this.db, id, query);
+        const removed = this.removedDays(id, query);
         let rows: MetricQueryRow[];
         let notes: string[] | undefined;
 
@@ -696,7 +714,7 @@ export class MetricsStore {
         names: readonly string[]
     ): { kept: string[]; fields: ContextField[] } {
         const row =
-            id === undefined || names.length === 0
+            id === undefined || names.length === 0 || !this.hasKeep
                 ? null
                 : this.db
                       .query<{ keep_json: string | null }, [number]>("SELECT keep_json FROM metrics WHERE id = ?")
@@ -704,8 +722,44 @@ export class MetricsStore {
         const rule = producerKeepOf(row?.keep_json ?? null)?.context ?? {};
         return {
             kept: Object.keys(rule),
-            fields: names.map((name) => ({ name, how: rule[name] ?? "sum" })),
+            fields: names.map((name) => ({ name, how: (Object.hasOwn(rule, name) ? rule[name] : undefined) ?? "sum" })),
         };
+    }
+
+    /** A file from before the keep rules has no `daily_state` table. */
+    private removedDays(id: number, range: { since?: number; until?: number }): string[] {
+        return this.hasKeep ? removedDaysIn(this.db, id, range) : [];
+    }
+
+    /**
+     * A daily total holds each context number as the rule of its time joined it (`sum` or `max`). A removed day has no
+     * events to total it again, so another way for a name such a total holds is refused.
+     */
+    private assertContextJoins(id: number, keep: MetricKeep): void {
+        const row = this.db
+            .query<{ keep_json: string | null }, [number]>("SELECT keep_json FROM metrics WHERE id = ?")
+            .get(id);
+        const before = producerKeepOf(row?.keep_json ?? null)?.context ?? {};
+
+        for (const [name, how] of Object.entries(keep.context ?? {})) {
+            if (Object.hasOwn(before, name) && before[name] === how) {
+                continue;
+            }
+
+            const held = this.db
+                .query<{ day: string }, [number, string]>(
+                    `SELECT t.day AS day FROM daily_totals t
+                     JOIN daily_state s ON s.metric_id = t.metric_id AND s.day = t.day
+                     WHERE t.metric_id = ? AND s.removed_at IS NOT NULL AND json_type(t.context, ?) IS NOT NULL LIMIT 1`
+                )
+                .get(id, `$."${name}"`);
+
+            if (held) {
+                throw new MetricsInputError(
+                    `context ${name} cannot change to ${how}: the totals of removed days such as ${held.day} were made another way. Use a new context name.`
+                );
+            }
+        }
     }
 
     /**
@@ -804,7 +858,7 @@ export class MetricsStore {
                     ...(query.withCheckpoint ? { checkpoint: checkpointAt(marks, row.at) } : {}),
                 })
             );
-        const removed = removedDaysIn(this.db, id, query);
+        const removed = this.removedDays(id, query);
         const notes = removed.length
             ? [
                   `${removed.length} day(s) of this range (${daysText(removed)}) are removed: only their daily totals stay, so no single events are listed for them`,

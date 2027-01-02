@@ -335,6 +335,88 @@ describe("metrics keep pass", () => {
         expect(run(store).rows[0]?.values.count).toBe(all);
     });
 
+    test("an owner's forever set during a pass keeps the single events of every later day", async () => {
+        const store = seeded();
+        const all = count(store);
+        const result = await store.prune({
+            now: NOW,
+            beforeCheck: () => store.setKeep("shop", "burst.ms", "forever"),
+        });
+        const days = result.metrics[0]?.days ?? [];
+        const first = days.find((day) => day.action !== "total");
+
+        expect(days.length).toBeGreaterThan(2);
+        expect(result.moved).toBe(first?.events ?? -1);
+        expect(count(store)).toBe(all - result.moved);
+    });
+
+    test("a context cannot change how it joins while removed days hold it", async () => {
+        const store = seeded();
+        const keep = { days: 2, dims: ["kind"], context: { count: "max" as const } };
+        await store.prune({ now: NOW });
+
+        expect(() => store.define({ project: "shop", metric: "burst.ms", keep })).toThrow("cannot change to max");
+        // The same rule again is fine, and the refused one from the spool costs no event.
+        store.define({ project: "shop", metric: "burst.ms", keep: { ...KEEP, dims: [...KEEP.dims] } });
+        const dir = mkdtempSync(join(tmpdir(), "mx-keep-how-"));
+        const define = { v: 1, define: { project: "shop", metric: "burst.ms", keep } };
+        const event = { v: 1, project: "shop", metric: "burst.ms", at: TODAY, value: 1 };
+        writeFileSync(
+            join(dir, "unit-2026-12-20.jsonl"),
+            `${SafeJSON.stringify(define)}\n${SafeJSON.stringify(event)}\n`
+        );
+        const before = count(store);
+        drainSpool(store, { dir, now: NOW });
+        expect(count(store)).toBe(before + 1);
+        expect(store.keepRules()[0]?.producer?.context).toEqual(KEEP.context);
+    });
+
+    test("removed days of a range are those it overlaps", async () => {
+        const store = seeded();
+        await store.prune({ now: NOW });
+        const noteFor = (range: { since?: number; until?: number }) =>
+            run(store, range).notes?.find((note) => note.includes("answer from daily totals")) ?? "";
+        const name = (daysBack: number) => new Date(TODAY - daysBack * DAY).toISOString().slice(0, 10);
+
+        expect(noteFor({ since: TODAY - 3 * DAY, until: TODAY - 2 * DAY })).toStartWith(
+            `1 removed day(s) (${name(3)})`
+        );
+        expect(noteFor({ since: TODAY - 3 * DAY - 1, until: TODAY - 3 * DAY + 1 })).toStartWith(
+            `2 removed day(s) (${name(4)} to ${name(3)})`
+        );
+    });
+
+    test("a context or dim named like something of an object or an aggregate stays a plain name", async () => {
+        const store = MetricsStore.open({ path: ":memory:" });
+        stores.push(store);
+        const keep = { days: 2, dims: ["sum"], context: { toString: "sum" as const } };
+        store.define({ project: "shop", metric: "odd.ms", keep });
+        const at = TODAY - 5 * DAY;
+        const event = (sum: string, value: number, context?: Record<string, number>) => ({
+            project: "shop",
+            metric: "odd.ms",
+            at,
+            value,
+            dims: { sum },
+            ...(context ? { context } : {}),
+        });
+        store.insert([event("a", 100), event("z", 1)]);
+        await store.prune({ now: NOW });
+        store.insert([event("a", 5, { toString: 7 })]);
+        const late = await store.prune({ now: NOW });
+
+        expect(late.failed).toEqual([]);
+        const result = store.query({
+            project: "shop",
+            metric: "odd.ms",
+            aggregates: ["sum"],
+            groupBy: ["sum"],
+            context: ["toString"],
+            limit: 1,
+        });
+        expect(result.rows).toEqual([{ group: { sum: "a" }, values: { sum: 105 }, context: { toString: 7 } }]);
+    });
+
     test("the owner's rule survives a repeated define, and days need a producer rule", () => {
         const store = seeded();
         store.setKeep("shop", "burst.ms", 30);
@@ -391,6 +473,9 @@ describe("metrics keep pass", () => {
         const store = MetricsStore.openReadOnly(path);
         expect(store?.catalog().map((entry) => entry.metric)).toEqual(["burst.ms"]);
         expect(store?.keepRules()).toEqual([]);
+        const asked = { project: "shop", metric: "burst.ms" };
+        expect(store?.events(asked).rows).toEqual([]);
+        expect(store?.query({ ...asked, aggregates: ["count"], context: ["count"] }).rows[0]?.values.count).toBe(0);
         store?.close();
     });
 });

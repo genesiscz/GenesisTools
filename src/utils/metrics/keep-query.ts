@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { type CheckpointMark, checkpointAt } from "./checkpoints";
 import { addHistogram, type Histogram, histogramPercentile } from "./histogram";
-import { DAY_MS, dayStart } from "./keep";
+import { DAY_MS, dayName, dayStart } from "./keep";
 import {
     type BuiltSql,
     buildContextDaysSql,
@@ -27,19 +27,21 @@ import { CHECKPOINT_GROUP, type DimValue, type MetricAggregate, type MetricQuery
 
 /** The removed days of a metric that touch `[since, until)`, oldest first. */
 export function removedDaysIn(db: Database, metricId: number, range: { since?: number; until?: number }): string[] {
+    // A day touches the range when it ends after `since` and starts before `until`. Day names sort as time does.
+    const first = range.since === undefined ? undefined : dayOf(range.since);
+    const last = range.until === undefined ? undefined : dayOf(Math.ceil(range.until) - 1);
+    const bounds = [first === undefined ? "" : " AND day >= ?", last === undefined ? "" : " AND day <= ?"].join("");
     return db
-        .query<{ day: string }, [number]>(
-            "SELECT day FROM daily_state WHERE metric_id = ? AND removed_at IS NOT NULL ORDER BY day"
+        .query<{ day: string }, (number | string)[]>(
+            `SELECT day FROM daily_state WHERE metric_id = ? AND removed_at IS NOT NULL${bounds} ORDER BY day`
         )
-        .all(metricId)
-        .map((row) => row.day)
-        .filter((day) => {
-            const from = dayStart(day);
-            return (
-                (range.since === undefined || from + DAY_MS > range.since) &&
-                (range.until === undefined || from < range.until)
-            );
-        });
+        .all(metricId, ...[first, last].filter((day) => day !== undefined))
+        .map((row) => row.day);
+}
+
+/** The UTC day of an epoch ms, held inside the years a day name can spell. */
+function dayOf(ms: number): string {
+    return dayName(Math.floor(Math.min(Math.max(ms, 0), Date.UTC(9999, 11, 31)) / DAY_MS));
 }
 
 /** The days a note names: the first and the last of them. */
@@ -210,7 +212,9 @@ export function queryWithTotals(
     }
 
     if (percentiles.length > 0) {
-        notes.push("percentiles are approximate here (log buckets, at most 4.5% off)");
+        notes.push(
+            "percentiles are approximate here (log buckets, at most 4.5% off; across zero, at most 4.5% of the larger neighbour)"
+        );
     }
 
     // A plain query without groups answers one row also for no events.
@@ -324,7 +328,12 @@ export function sortRows(
     const { groups, aggregates } = shape;
     const by = query.sort?.by ?? (aggregates.includes("sum") ? "sum" : (aggregates[0] ?? "count"));
     const descending = query.sort?.descending ?? true;
+    // As the SQL of a plain query: an aggregate's name wins over a dim of the same name.
     const sortValue = (row: MetricQueryRow): DimValue | undefined => {
+        if (aggregates.some((aggregate) => aggregate === by)) {
+            return row.values[by as MetricAggregate];
+        }
+
         if (groups.includes(by)) {
             return row.group[by];
         }

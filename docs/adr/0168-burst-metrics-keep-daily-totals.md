@@ -15,7 +15,7 @@ Their single events matter for days, their totals for years. Every other metric 
    touches that.
 2. **A day is removed only after its totals are written and agree** with its events in count and sum, in one transaction per UTC day. A crash
    leaves the events or the checked totals, never neither. Events written late into a removed day are added to its totals.
-3. **A total carries a log-scale histogram** (a bucket per factor of 2^(1/8)), so percentiles stay, at most 4.5% off.
+3. **A total carries a log-scale histogram** (a bucket per factor of 2^(1/8)), so percentiles stay, at most 4.5% off (across zero, at most 4.5% of the larger of the two values around it).
 4. **A query over removed days reads both** and merges by group. What a total cannot tell (a dim it did not keep, an hour, a checkpoint inside
    the day) reads `(not kept)`, and a note says what is approximate or left out. A range without removed days takes the old path.
 5. **The daily pass applies the rules.** It never rebuilds the file; `tools metrics prune --compact` does that on request.

@@ -76,7 +76,7 @@ the dims you name. Everything else about the metric stays, and a metric without 
   the file.
 - A query over removed days reads totals and single events together. A dim the totals do not keep, `time:hour` and a
   `checkpoint` inside the day read `(not kept)`; a `where` on such a dim leaves those days out; a removed day that lies
-  only partly in `--since`/`--until` is left out; percentiles are at most 4.5% off. A note under the table says which of
+  only partly in `--since`/`--until` is left out; percentiles are at most 4.5% off (across zero, at most 4.5% of the larger of the two values around it). A note under the table says which of
   these applies. `events` lists single events only.
 - A day's events go only after its totals are written and agree with them in count and sum. An event written late into
   a removed day joins its totals at the next pass.
