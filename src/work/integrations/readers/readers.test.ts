@@ -147,8 +147,8 @@ describe("an account of the owner", () => {
         expect(await reader().ask({ by: "account" }, ask)).toEqual({ ok: true, reply });
         await reader().ask({ by: "account" }, { ...ask, integration: "mail", label: "Mail" });
         expect(uses[0]).toMatchObject({
-            asker: "background",
-            about: "It finds your tasks, and files them in triage. This read has 2 rows.",
+            wait: false,
+            purpose: "It finds your tasks, and files them in triage. This read has 2 rows.",
         });
         expect(uses.map(({ use }) => use.use)).toEqual(["read-teams", "read-mail"]);
         // Only subscriptions are offered.

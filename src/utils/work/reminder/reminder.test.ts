@@ -518,7 +518,15 @@ describe("the note on a person", () => {
 
 describe("the model call", () => {
     const schema = z.object({ text: z.string() });
-    const use: AiUse = { tool: "work", toolTitle: "Work", use: "reminder", title: "Write a reminder", offers: [] };
+    const use: AiUse = {
+        tool: "work",
+        toolTitle: "Work",
+        use: "reminder",
+        title: "Write a reminder",
+        covers: "reminders",
+        notCovered: [],
+        offers: [],
+    };
     const asked = { use, about: "It writes a reminder.", asker: "person", system: "s", prompt: "p", schema } as const;
     const ask = (store: AiConfigStore, calls: string[]) =>
         askModel({
@@ -637,7 +645,7 @@ describe("the model call", () => {
             });
 
             expect(reply).toEqual({ object: { text: "made up" }, by: "personal, claude-sonnet-5-6" });
-            expect(questions).toMatchObject([{ use, about: "It writes a reminder.", asker: "person" }]);
+            expect(questions).toMatchObject([{ use, purpose: "It writes a reminder.", sends: { text: "s\n\np" } }]);
             expect(tags).toEqual([{ ...tag, items: ["w_1"] }]);
             expect(close).toHaveBeenCalledTimes(1);
 

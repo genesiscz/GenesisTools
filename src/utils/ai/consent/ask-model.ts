@@ -13,6 +13,7 @@ import { resolveModelTarget } from "../core/resolve";
 import type { ResolvedBinding } from "../core/types";
 import type { UsageTag } from "../usage/types";
 import { AiUseStopped, openAiUse } from "./open";
+import { startedHere } from "./started-here";
 import type { AiUse, Asker } from "./types";
 
 /** No account may answer now, and how the owner repairs it. */
@@ -89,7 +90,16 @@ export async function askModel<T>(ask: ModelAsk<T>): Promise<{ object: T; by: st
 
     try {
         const counted = Math.ceil((ask.system.length + ask.prompt.length) / 4) + ANSWER_TOKENS;
-        const session = await (ask.openUse ?? openAiUse)({ use, about, counted, asker: ask.asker }, { signal });
+        const session = await (ask.openUse ?? openAiUse)(
+            {
+                use,
+                purpose: about,
+                startedBy: startedHere(),
+                sends: { sources: [], text: `${ask.system}\n\n${ask.prompt}` },
+                counted,
+            },
+            { signal }
+        );
         const answer = await session.call(async (model, tag) => ({
             object: await send(model, tag),
             by: `${model.account.name}, ${model.model.id}`,

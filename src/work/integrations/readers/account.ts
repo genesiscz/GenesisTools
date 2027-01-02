@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import { TEXT_OFFERS } from "@genesiscz/utils/ai/consent/offers";
 import { AiUseStopped, openAiUse } from "@genesiscz/utils/ai/consent/open";
+import { startedHere } from "@genesiscz/utils/ai/consent/started-here";
 import { callLLMStructured } from "@genesiscz/utils/ai/core/call";
 import { failureWords } from "@genesiscz/utils/ai/core/failure-words";
 import { isSubscriptionTarget, ModelAccessError, resolveAllowedTarget } from "@genesiscz/utils/ai/core/model-access";
@@ -112,11 +113,16 @@ export function accountReader(deps: Partial<AccountDeps> = {}): ReaderKind<"acco
                     toolTitle: "Work",
                     use: readUse(integration),
                     title: `Read ${label} and find your tasks`,
+                    covers: `reading ${label} to find your tasks`,
+                    notCovered: ["reading another source", "reminders", "answers to your questions"],
                     offers: TEXT_OFFERS,
                 },
-                about: aboutOf(ask),
+                purpose: aboutOf(ask),
+                startedBy: startedHere(),
+                sends: { sources: [], text: `${system}\n\n${prompt}` },
                 counted: Math.ceil((system.length + prompt.length) / 4) + MAX_OUTPUT_TOKENS / 4,
-                asker: "background",
+                // One read has a limit of its own, which is shorter than the question stays open.
+                wait: false,
             },
             { signal }
         );

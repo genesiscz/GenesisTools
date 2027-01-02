@@ -14,6 +14,8 @@ const REMINDER: AiUse = {
     toolTitle: "Work",
     use: "reminder",
     title: "Write a reminder to a person",
+    covers: "reminders to people who owe you something",
+    notCovered: ["reading mail for tasks", "answers to your questions"],
     offers: TEXT_OFFERS,
 };
 

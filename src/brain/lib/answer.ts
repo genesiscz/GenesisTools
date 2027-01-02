@@ -121,6 +121,8 @@ const ANSWER: AiUse = {
     toolTitle: "Brain",
     use: "answer",
     title: "Answer a question from your notes, mail and meetings",
+    covers: "answers to your questions",
+    notCovered: ["reading mail for tasks", "reminders", "the check of replies"],
     offers: TEXT_OFFERS,
 };
 
