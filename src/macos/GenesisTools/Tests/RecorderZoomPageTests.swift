@@ -6,6 +6,16 @@ import XCTest
 /// The Zoom tool: ready zooms, the frame that aims one, and the keys of its curve.
 @MainActor
 final class RecorderZoomPageTests: XCTestCase {
+    /// The end of the clip was pulled in over a zoom, and its aim showed the wide stream squeezed into the upright frame.
+    func testTheAimTakesAMomentOfTheZoomThatStillPlays() {
+        let zoom = EditProject.Zoom(id: "z", startUs: 32_600_000, endUs: 34_600_000, scale: 1.8, focusX: 0.5, focusY: 0.5)
+        func clip(_ from: Int64, _ to: Int64) -> EditProject.Clip { .init(id: "\(from)", fromUs: from, toUs: to) }
+        XCTAssertEqual(zoom.playedMiddle(in: [clip(0, 40_000_000)]), 33_600_000)
+        XCTAssertEqual(zoom.playedMiddle(in: [clip(27_000_000, 32_800_000)]), 32_700_000)
+        XCTAssertEqual(zoom.playedMiddle(in: [clip(0, 32_700_000), clip(34_000_000, 40_000_000)]), 34_250_000)
+        XCTAssertEqual(zoom.playedMiddle(in: [clip(0, 10_000_000)]), 33_600_000)
+    }
+
     private let zoom = EditProject.Zoom(id: "z", startUs: 2_000_000, endUs: 4_000_000, scale: 2, focusX: 0.5, focusY: 0.5, easeInMs: 400, easeOutMs: 200)
 
     private func link(_ zooms: [EditProject.Zoom]? = nil, rules: @escaping FakeServiceLink.Rules = { project, _ in project }) -> (EditorModel, FakeServiceLink) {
