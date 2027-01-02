@@ -1,5 +1,5 @@
 import { mkdirSync, realpathSync } from "node:fs";
-import { relative, sep } from "node:path";
+import { extname, relative, sep } from "node:path";
 import { toRpcTable } from "@genesiscz/utils/api-descriptor";
 import { createWatcher, type WatcherOptions, type WatcherSubscription } from "@genesiscz/utils/fs/watcher";
 import { logger } from "@genesiscz/utils/logger";
@@ -162,7 +162,9 @@ async function watchAnalyses(
     const root = realpathSync(measureRoot());
     const analysisOf = (path: string): string | null => {
         const [id, file, ...rest] = relative(root, path).split(sep);
-        return file?.endsWith(".json") && rest.length === 0 ? id : null;
+        // A removal moves the whole folder away, so the system names the folder and no file in it.
+        const isFolder = file === undefined && extname(id) === "";
+        return isFolder || (file?.endsWith(".json") && rest.length === 0) ? id : null;
     };
 
     try {

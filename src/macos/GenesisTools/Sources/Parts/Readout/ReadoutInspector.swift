@@ -183,6 +183,7 @@ private struct MomentPane: View {
             IconButton(systemName: "play.fill", tooltip: "Play this moment") {
                 model.play(moment: moment.id)
             }
+            .disabled(model.player.file == nil)
             .accessibilityIdentifier("readout.playMoment")
             IconButton(systemName: "chevron.left", tooltip: "The moment before (⌘[)") { model.step(-1) }.disabled(!model.canStep(-1))
             IconButton(systemName: "chevron.right", tooltip: "The next moment (⌘])") { model.step(1) }.disabled(!model.canStep(1))

@@ -191,7 +191,9 @@ final class ReadoutWindow: NSObject, NSWindowDelegate, NSApplicationDelegate, NS
         case #selector(momentBefore(_:)): return model.canStep(-1)
         case #selector(momentAfter(_:)): return model.canStep(1)
         case #selector(remove(_:)): return model.chosen != nil && !model.isRunning
-        case #selector(measure(_:)): return model.data.map { $0.movie.state != .gone } == true && !model.isRunning
+        case #selector(measure(_:)):
+            item.title = isMeasured ? "Measure Again" : "Measure"
+            return model.data.map { $0.movie.state != .gone } == true && !model.isRunning
         case #selector(stop(_:)): return model.isRunning
         case #selector(askModel(_:)): return isMeasured && !model.isRunning
         case #selector(makeReport(_:)): return isMeasured && !model.isWriting
