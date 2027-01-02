@@ -36,27 +36,29 @@ describe("the cards", () => {
 });
 
 describe("the page's server", () => {
-    let movie: Uint8Array<ArrayBuffer>;
     const before = env.testing.snapshot();
+    beforeAll(() => env.testing.set("GENESIS_TOOLS_HOME", makeTempDir("answers-")));
+    afterAll(() => env.testing.restore(before));
 
-    beforeAll(async () => {
-        env.testing.set("GENESIS_TOOLS_HOME", makeTempDir("answers-"));
+    /** Only a page that is done has its film packed, so what it sends before that can be any bytes. */
+    const someBytes = new Uint8Array(1000).fill(7);
+
+    async function madeMovie(): Promise<Uint8Array<ArrayBuffer>> {
         const path = join(makeTempDir("answers-film-"), "made.mp4");
         const picture = ["-f", "lavfi", "-i", "color=gray:s=64x64:r=10:d=1"];
         const sound = ["-f", "lavfi", "-i", "sine=f=200:d=1"];
         await runVideoCommand({
             command: ffmpegCommand(["-y", ...picture, ...sound, "-pix_fmt", "yuv420p", path]),
         });
-        movie = await Bun.file(path).bytes();
-    });
-    afterAll(() => env.testing.restore(before));
+        return Bun.file(path).bytes();
+    }
 
     const post = (url: string, body: BodyInit = "{}", type = "application/json") =>
         fetch(url, { method: "POST", body, headers: { "content-type": type } });
     const start = () => startFilming({ language: "en", goneAfterMs: 20 });
 
     /** Sends the film in two parts, as the page does. */
-    async function sendFilm(url: string): Promise<void> {
+    async function sendFilm(url: string, movie: Uint8Array<ArrayBuffer> = someBytes): Promise<void> {
         const half = Math.floor(movie.length / 2);
 
         for (const [part, bytes] of [movie.slice(0, half), movie.slice(half)].entries()) {
@@ -64,10 +66,11 @@ describe("the page's server", () => {
         }
     }
 
-    test("keeps the film with the answers, and deletes both", async () => {
+    test.skipIf(!Bun.which("ffmpeg"))("keeps the film with the answers, and deletes both", async () => {
+        const movie = await madeMovie();
         const filming = start();
         const script: Script = await (await fetch(`${filming.url}/script`)).json();
-        await sendFilm(filming.url);
+        await sendFilm(filming.url, movie);
         expect((await post(`${filming.url}/film?part=7`, movie, "video/mp4")).status).toBe(409);
         const answers = script.cards.map((card, i) => ({ ...card, fromSec: i, toSec: i + 1, isAsCard: i > 0 }));
         const done = SafeJSON.stringify({ startedAt: "2027-01-01T10:00:00.000Z", answers });

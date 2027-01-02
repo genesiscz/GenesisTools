@@ -29,6 +29,15 @@ function printFilms(): void {
 }
 
 async function record({ language, open }: Options): Promise<void> {
+    // The film is packed after the last card, and ten minutes of answers would be lost then.
+    if (!Bun.which("ffmpeg")) {
+        out.log.error(
+            "The program ffmpeg packs the film, and it is missing on this Mac. Install it: brew install ffmpeg"
+        );
+        process.exitCode = 1;
+        return;
+    }
+
     const { startFilming } = await import("../answers/server");
     const filming = startFilming({ language });
 
