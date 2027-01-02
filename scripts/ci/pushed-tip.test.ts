@@ -176,6 +176,7 @@ describe("pre-push hook reads the pushed commit", () => {
 
         for (const stub of [
             "scripts/ci/placeholder-check.sh",
+            "scripts/ci/assistant-private-check.sh",
             "scripts/ci/ai-credentials-guard.sh",
             "scripts/ci/pid-safety-guard.sh",
         ]) {

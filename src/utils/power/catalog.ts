@@ -50,6 +50,7 @@ export const GATE_FAMILIES = {
         open: false,
         ungated: {
             "placeholder-check": "the personal-data probe runs only here; CI cannot repeat it",
+            "assistant-private-check": "a private word in a pushed commit cannot be taken back; CI cannot repeat it",
             "stack-children": "it moves the stacked PRs of this exact push",
         },
         members: {

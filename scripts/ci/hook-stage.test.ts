@@ -130,7 +130,11 @@ describe("the hooks and the gate catalog", () => {
     test("a guard stage maps to the guard member", () => {
         expect(stageGate("pre-push", "guard:entrypoint-imports")).toBe("pre-push.guard.entrypoint-imports");
         expect(stageGate("pre-commit", "biome-dashboard")).toBe("pre-commit.biome-dashboard");
-        expect(Object.keys(GATE_FAMILIES["pre-push"].ungated).sort()).toEqual(["placeholder-check", "stack-children"]);
+        expect(Object.keys(GATE_FAMILIES["pre-push"].ungated).sort()).toEqual([
+            "assistant-private-check",
+            "placeholder-check",
+            "stack-children",
+        ]);
     });
 });
 

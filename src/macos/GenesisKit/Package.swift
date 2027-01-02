@@ -1,4 +1,4 @@
-// swift-tools-version: 5.9
+// swift-tools-version: 6.2
 import Foundation
 import PackageDescription
 
@@ -101,5 +101,8 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [baseProduct] + (baseOnly ? [] : kitProducts),
     dependencies: baseOnly ? [] : kitDependencies,
-    targets: [baseTarget] + (baseOnly ? [] : kitTargets)
+    targets: [baseTarget] + (baseOnly ? [] : kitTargets),
+    // Every target stays in Swift 5 mode, also a new one. A target that is ready for Swift 6 says
+    // `swiftSettings: [.swiftLanguageMode(.v6)]` itself.
+    swiftLanguageModes: [.v5]
 )
