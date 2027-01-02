@@ -120,6 +120,7 @@ private struct ChatSourceCard: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
+            // lint-rules-ignore: short list (the sources of one answer, drawn lazily)
             Button { screens.open(source) } label: { card }
                 .buttonStyle(.plain)
                 .help(source.item.title ?? words.openSource)

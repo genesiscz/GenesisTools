@@ -269,7 +269,7 @@ final class DiskTests: XCTestCase {
         defer { gate.signal() }
         let clock = ContinuousClock()
         var isDone = true
-        let took = clock.measure { isDone = DiskReader.inTime(until: clock.now + .milliseconds(100)) { gate.wait() } }
+        let took = clock.measure { isDone = DiskReader.inTime(until: clock.now + .milliseconds(100)) { _ = gate.wait(timeout: .now() + 20) } }
         XCTAssertFalse(isDone)
         XCTAssertLessThan(took, .seconds(5))
         XCTAssertTrue(DiskReader.inTime(until: clock.now + .seconds(5)) {})

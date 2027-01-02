@@ -114,6 +114,7 @@ private struct ChatStepRow: View {
     }
 
     private var head: some View {
+        // lint-rules-ignore: short list (the steps of one answer)
         Button {
             folds.set(key, !isOpen)
         } label: {
@@ -278,6 +279,7 @@ private struct ChatFoundRow: View {
     @State private var isHovered = false
 
     var body: some View {
+        // lint-rules-ignore: short list (what one step found, 4 until the person opens it)
         Button(action: open) {
             HStack(alignment: .top, spacing: look.sizes.sm) {
                 screens.picture(of: source)

@@ -121,10 +121,14 @@ public struct ChatAnswerView: View, Equatable {
     private let givenTicks: ChatTicks?
     @State private var ownFolds = ChatFolds()
     private var folds: ChatFolds { givenFolds ?? ownFolds }
+    // lint-rules-ignore: the plug-ins of the app, which are made once when it starts
     var screens: PluginScreens
-    /// The commands of the app, for the names on the cards and the steps. It does not change while the app runs.
+    /// The commands of the app, for the names on the cards and the steps.
+    // lint-rules-ignore: made once when the app starts
     var catalog: CommandCatalog
+    // lint-rules-ignore: closures only, and the orders that they act on are compared
     var orderActions: ChatOrderActions
+    // lint-rules-ignore: closures only, and `present` compares which of them there are
     var actions: Actions
 
     public init(id: UUID, text: String, sources: [ChatSource] = [], unverified: [Range<Int>] = [], question: String? = nil,
@@ -185,7 +189,8 @@ public struct ChatAnswerView: View, Equatable {
     /// Which controls there are.
     private var present: [Bool] {
         [actions.askAgain != nil, actions.askAgainWith != nil, actions.save != nil, actions.runEvery != nil,
-         actions.remember != nil, actions.undoRemember != nil, actions.branch != nil, actions.readAloud != nil]
+         actions.remember != nil, actions.undoRemember != nil, actions.branch != nil, actions.readAloud != nil,
+         actions.openAnswers != nil, actions.menuOpened != nil]
     }
 
     private var openSource: (ChatSource) -> Void { actions.openSource ?? { [screens] in screens.open($0) } }
