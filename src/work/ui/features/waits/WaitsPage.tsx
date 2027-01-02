@@ -177,7 +177,7 @@ function PersonRow({
                         <span className="shrink-0 text-[0.75rem] text-muted-foreground">
                             {item.what}, since {formatDate(item.since, "day")}
                             {item.days > 0 && `, ${item.days === 1 ? "1 day" : `${item.days} days`}`}
-                            {item.unaccepted && ", outside text"}
+                            {item.unaccepted && ", not accepted yet"}
                         </span>
                     </li>
                 ))}

@@ -23,12 +23,16 @@ export function guessProject(name: string, projects: readonly string[]): string 
     return projects.find((project) => project.toLowerCase() === last) ?? null;
 }
 
-export function integrationWords(row: IntegrationRow): string {
+export function integrationWords(row: Pick<IntegrationRow, "problem" | "scopes" | "enabled" | "lastRead">): string {
     if (row.problem !== null) {
         return `It reads nothing now: ${row.problem}`;
     }
 
     const places = Object.keys(row.scopes).length;
+
+    if (places === 0 && row.enabled) {
+        return "It is on and reads nothing: no name has a project.";
+    }
 
     if (places === 0) {
         return "Not set up. It reads only the names that you give a project, and it files what it finds in triage.";

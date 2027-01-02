@@ -2,9 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { pathSteps } from "@app/work/ui/components/item-path";
 import {
     daysFor,
+    dayTitle,
     dayToShow,
     LEFT_OUT,
     placedRow,
+    reasonWords,
     roomOf,
     shiftWeek,
     showDay,
@@ -1055,6 +1057,14 @@ describe("a settings patch that takes an override back", () => {
 });
 
 describe("the moves of the week page", () => {
+    test("a column and the reason of a row name a day with the same words", () => {
+        const year = new Date().getFullYear();
+        expect(dayTitle(`${year}-01-11`)).toMatch(/^[A-Z][a-z]{2}, Jan 11$/);
+        expect(reasonWords(`Due ${year}-01-11, severity high; its due day stays.`)).toBe(
+            "Due Jan 11, severity high; its due day stays."
+        );
+    });
+
     const day = (date: string, past = false) => ({
         day: date,
         past,

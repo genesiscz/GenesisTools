@@ -51,7 +51,7 @@ export const TRIAGE_GROUP_FACE: Record<TriageGroup, TriageGroupFace> = {
     },
     "found-untouched": {
         label: "Found, not touched for a week",
-        hint: "An integration found it, and nobody judged it for 7 days. Select the group to drop it in one step. Nothing is dropped by itself.",
+        hint: "Found by an integration, not judged for 7 days. Nothing is dropped by itself.",
         tone: "muted",
     },
 };

@@ -1203,11 +1203,17 @@ private struct WorkInspectorEvent: View, Equatable {
                 WorkHistoryClock(date: event.ts, setting: setting)
             }
             if let summary = event.summary, !summary.isEmpty {
-                Text(verbatim: summary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                words(summary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
         }
         .accessibilityElement(children: .combine)
         .liveRow(selected: false)
+    }
+
+    private func words(_ summary: String) -> Text {
+        event.summaryIsProof
+            ? Text(MarkdownContentView.inline(summary, codeBackground: Color.primary.opacity(0.08)))
+            : Text(verbatim: summary)
     }
 
     private var name: some View {

@@ -302,9 +302,22 @@ export function createUndoStack(notify: UndoNotifier, limit = UNDO_LIMIT): UndoS
 
 const NOTE_ID = "work-undo";
 
-/** A note's words, with what the run left alone because it changed after the write. */
-export function undoWords(words: string, kept: readonly string[] | undefined): string {
-    return kept === undefined || kept.length === 0 ? words : `${words}. Kept, changed since: ${kept.join(", ")}`;
+/** A note's words. "Undone" only when all of it went back: with a later change the run may have put back nothing. */
+export function undoWords(what: "Undo" | "Redo", label: string, kept: readonly string[] | undefined): string {
+    return kept === undefined || kept.length === 0
+        ? `${what === "Undo" ? "Undone" : "Redone"}: ${label}`
+        : `${what}: ${label}. This stays, it changed since: ${kept.join(", ")}`;
+}
+
+/**
+ * A press closes its note, and the note that answers has the same id, so it would close with it. Kept open, the note
+ * becomes the answer: what went back, and what stayed because it changed since.
+ */
+function keepsNote(run: () => void): (event: { preventDefault(): void }) => void {
+    return (event) => {
+        event.preventDefault();
+        run();
+    };
 }
 
 /**
@@ -316,23 +329,23 @@ export const toastNotifier: UndoNotifier = {
         toast(entry.label, {
             id: NOTE_ID,
             duration: UNDO_NOTE_MS,
-            action: { label: "Undo", onClick: undo },
+            action: { label: "Undo", onClick: keepsNote(undo) },
             cancel: undefined,
         });
     },
     undone(entry, redo, kept) {
-        toast(undoWords(`Undone: ${entry.label}`, kept), {
+        toast(undoWords("Undo", entry.label, kept), {
             id: NOTE_ID,
             duration: UNDO_NOTE_MS,
-            action: redo === undefined ? undefined : { label: "Redo", onClick: redo },
+            action: redo === undefined ? undefined : { label: "Redo", onClick: keepsNote(redo) },
             cancel: undefined,
         });
     },
     redone(entry, undo, kept) {
-        toast(undoWords(`Redone: ${entry.label}`, kept), {
+        toast(undoWords("Redo", entry.label, kept), {
             id: NOTE_ID,
             duration: UNDO_NOTE_MS,
-            action: { label: "Undo", onClick: undo },
+            action: { label: "Undo", onClick: keepsNote(undo) },
             cancel: undefined,
         });
     },

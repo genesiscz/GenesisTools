@@ -284,7 +284,7 @@ public struct BrainSidebarView: View {
                     .toggleStyle(.checkbox).controlSize(.small).font(.system(size: 11)).disabled(pending)
                     .accessibilityIdentifier("brain.source.\(row.id).models")
             }
-            WorkHint(row.reads)
+            WorkHint("It reads \(row.reads).")
         }
     }
 }
