@@ -1583,6 +1583,19 @@ describe("aside", () => {
         saveRmRequest({ ...request, status: "denied" }, requestsDir);
         expect(pendingAsideDirs(requestsDir)).toEqual([]);
     });
+
+    test("an aside folder that was moved away still compares by its canonical path", () => {
+        const requestsDir = dir("aside-gone-requests");
+        const real = dir("aside-gone-real");
+        const alias = join(dir("aside-gone-alias"), "link");
+        symlinkSync(real, alias);
+        const asideDir = join(alias, "session", "rm-aside", "b1");
+        createRmRequest({ kind: "delete", caller: AGENT, cwd: base, reason: null, targets: [], asideDir }, requestsDir);
+
+        expect(pendingAsideDirs(requestsDir).map((entry) => entry.dir)).toEqual([
+            join(realpathSync(real), "session", "rm-aside", "b1"),
+        ]);
+    });
 });
 
 describe("macOS tmp_cleaner: what waits in /tmp keeps fresh times", () => {

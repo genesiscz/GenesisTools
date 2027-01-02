@@ -2398,6 +2398,41 @@ describe("round 7 review regressions", () => {
         expect(result.stdout.toString()).toContain('"live-quarantine":1');
     });
 
+    test("a request recorded for an entry a killed apply had moved gets it back before the quarantine is deleted", () => {
+        const s = reclaimFixture();
+        const session = join(s.root, "cc", "fixture-project", "96969696-9999-4999-8999-999999999996");
+        const asideDir = join(session, "rm-aside", "20261101-000000-3-abcd");
+        fs.mkdirSync(asideDir, { recursive: true });
+        fs.writeFileSync(join(asideDir, "0-z-copy.txt"), "z");
+        const planOf = (result: ReturnType<typeof s.execute>) => /plan: (.+)/.exec(result.stdout.toString())?.[1] ?? "";
+
+        const first = planOf(s.execute(["--min-age-hours", "0"]));
+        const killed = s.execute(["--apply", "--plan", first], undefined, { TMP_RECLAIM_FIXTURE_KILL_APPLY: "1" });
+        expect({ code: killed.exitCode, moved: fs.existsSync(session) }).toEqual({ code: 9, moved: false });
+
+        const request: RmRequest = {
+            id: "z9gbg5",
+            createdAt: "2026-11-01T17:00:00.000Z",
+            cwd: s.root,
+            caller: { sessionId: "96969696-9999-4999-8999-999999999996", agent: "claude", project: "fixture-project" },
+            kind: "delete",
+            status: "pending",
+            asideDir,
+            targets: [],
+        };
+        saveRmRequest(request);
+
+        try {
+            const second = planOf(s.execute(["--min-age-hours", "0"]));
+            const applied = s.execute(["--apply", "--plan", second]);
+            expect({ code: applied.exitCode, err: applied.stderr.toString() }).toEqual({ code: 0, err: "" });
+            expect(fs.readFileSync(join(asideDir, "0-z-copy.txt"), "utf8")).toBe("z");
+            expect(fs.readdirSync(s.root).filter((name) => name.startsWith(".tmp-reclaim-"))).toEqual([]);
+        } finally {
+            saveRmRequest({ ...request, status: "denied" });
+        }
+    });
+
     test("reclaim lists an orphaned quarantine at the default age, since moving old entries into it made it new", () => {
         const s = reclaimFixture();
         const orphan = join(s.root, ".tmp-reclaim-999999999-Mn78Op");

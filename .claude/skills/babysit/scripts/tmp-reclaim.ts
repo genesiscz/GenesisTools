@@ -52,6 +52,7 @@
  * private `.tmp-reclaim-*` folder directly in the session folder, whole, once the pid in its name is gone.
  */
 import {
+    appendFileSync,
     existsSync,
     lstatSync,
     mkdirSync,
@@ -142,6 +143,8 @@ const QUARANTINE_NAME = /^\.tmp-reclaim-(?:\d+-)?[A-Za-z0-9]{6}$/;
  * Every other moved entry is named `<n>-<name>`, so this name is never a moved entry.
  */
 const QUARANTINE_SESSIONS = "cc";
+/** Each rename into a quarantine, written before it: a killed apply leaves only this to name an entry's old path. */
+const QUARANTINE_MOVES = ".moves.jsonl";
 
 /** True while the apply that made this quarantine still runs; an orphan, an old unnamed one or another name is false. */
 export function isLiveQuarantine(name: string, alive: (pid: number) => boolean = isProcessAlive): boolean {
@@ -401,6 +404,55 @@ export function recentOpenFiles(
 
         return last;
     };
+}
+
+/**
+ * Puts back what a killed apply moved into `quarantine` that a `tools rm` request now waits for: a request recorded
+ * between the apply's read and its move still names the old path, so nothing else connects it to the quarantine. True
+ * when the quarantine holds such an entry still (its old path is taken, or the rename failed): it must not be deleted.
+ */
+export function restorePendingMoves(quarantine: string, pending: readonly PendingAside[]): boolean {
+    const log = join(quarantine, QUARANTINE_MOVES);
+
+    if (!existsSync(log)) {
+        return false;
+    }
+
+    let held = false;
+
+    for (const line of readFileSync(log, "utf8").split("\n")) {
+        if (!line) {
+            continue;
+        }
+
+        let move: { from: string; to: string };
+
+        try {
+            move = SafeJSON.parse(line, { strict: true }) as { from: string; to: string };
+        } catch (error) {
+            // A half-written last line: the rename it announces comes after the write, so it never ran.
+            console.error(`${log}: skipped an unreadable line: ${String(error)}`);
+            continue;
+        }
+
+        if (!lstatSync(move.to, { throwIfNoEntry: false }) || !pendingAsideFor(move.from, pending)) {
+            continue;
+        }
+
+        try {
+            if (lstatSync(move.from, { throwIfNoEntry: false })) {
+                throw new Error("something new sits at its old path");
+            }
+
+            mkdirSync(dirname(move.from), { recursive: true });
+            renameSync(move.to, move.from);
+        } catch (error) {
+            held = true;
+            console.error(`could not put ${move.from} back from ${move.to}: ${String(error)}`);
+        }
+    }
+
+    return held;
 }
 
 /** How long one reading of the pending `tools rm` requests serves the moves; the check after the last move reads anew. */
@@ -1257,6 +1309,11 @@ async function main(): Promise<void> {
                 continue;
             }
 
+            if (QUARANTINE_NAME.test(basename(planned.path)) && restorePendingMoves(planned.path, pendingAsideDirs())) {
+                refused["aside-pending"] = (refused["aside-pending"] ?? 0) + 1;
+                continue;
+            }
+
             if (leftBehind) {
                 try {
                     removeTree(planned.path);
@@ -1282,6 +1339,10 @@ async function main(): Promise<void> {
                         ? join(trash, relative(root, planned.path))
                         : join(trash, `${removed}-${basename(planned.path)}`);
                 mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+                appendFileSync(
+                    join(trash, QUARANTINE_MOVES),
+                    `${SafeJSON.stringify({ from: planned.path, to: target })}\n`
+                );
                 renameSync(planned.path, target);
                 moved.push({ from: planned.path, to: target, bytes: now.bytes, trash });
                 removed++;
