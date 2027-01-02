@@ -728,6 +728,7 @@ describe("the Voices window", () => {
             ["voices.removePart", { model: "zonos3-mini", part: "codes" }],
             ["voices.setService", { provider: "elevenlabs", on: true }],
             ["voices.copyToGpu", { id, name: "modal-alice", sendsTo: "modal.com" }],
+            ["voices.allowSend", { subject: "voice", id, site: "modal.com", accountId: "acc_gpu" }],
             ["voices.playRented", { id, wake: true }],
         ];
 

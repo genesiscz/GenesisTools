@@ -31,6 +31,7 @@ import {
 import { allowSend, recordingSend, SendNotAllowed, type SendQuestion, takeBackSend } from "./sends";
 import { turnVoiceService } from "./services";
 import { getLearnedVoice, voiceDir } from "./store";
+import { learnInTerminal } from "./terminal";
 import { fakeLearner, playedElevenLabs, recordingFile } from "./test-voice";
 import type { VoiceLearner } from "./types";
 
@@ -347,6 +348,38 @@ describe("the voice samples of meetings", () => {
         expect(takeBackSend({ kind: "recording", id: kept.id }, { site: "elevenlabs.io" })).toBe(1);
         await expect(send(copy)).rejects.toThrow(SendNotAllowed);
         expect(asked).toEqual([]);
+    });
+
+    test("the terminal asks for it after the consent, and only a yes to both sends it", async () => {
+        const { recording: kept } = await fromMeetings();
+        const { learner, asked } = playedElevenLabs();
+        turnVoiceService("elevenlabs", true);
+        const at = (...yes: boolean[]) => {
+            const questions: string[] = [];
+            const learned = learnInTerminal({
+                recording: recordingSound(kept),
+                from: kept.id,
+                name: "Alice",
+                language: "en",
+                ways: ["elevenlabs"],
+                agent: null,
+                learnerOf: () => learner,
+                say: () => {},
+                ask: async (question) => yes[questions.push(question) - 1] ?? false,
+            });
+            return learned.then(({ voices }) => ({ voices: voices.length, questions }));
+        };
+
+        const refused = await at(true, false);
+        expect(refused.voices).toBe(0);
+        expect(refused.questions[1]).toContain('from 6 meetings. To: elevenlabs.io, with your account "voice".');
+        expect([asked, getRecording(kept.id).sends ?? []]).toEqual([[], []]);
+
+        expect(await at(true, true)).toMatchObject({ voices: 1 });
+        expect(asked).toContain("POST /v1/voices/add");
+        expect(getRecording(kept.id).sends).toMatchObject([{ site: "elevenlabs.io", accountId: "acc_voice" }]);
+        // The yes is kept, so the next voice from it asks only for the consent.
+        expect((await at(true)).questions).toHaveLength(1);
     });
 
     test("a file of a person can still go to a service", async () => {

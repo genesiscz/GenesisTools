@@ -28,7 +28,7 @@ import {
 import { endVoice, sayProfiles, sayVoiceOf, speakForSay } from "./say-voice";
 import { OWN_VOICE_LANGUAGES, OWN_VOICE_WAYS, type OwnVoiceLanguage, type VoiceModelState } from "./schemas";
 import { askToSend } from "./send-ask";
-import { takeBackSend } from "./sends";
+import { accountNameOf, takeBackSend } from "./sends";
 import { turnVoiceService, voiceServices } from "./services";
 import { getLearnedVoice, listLearnedVoices, spokenName } from "./store";
 import { type LearnFlags, learnWithQuestions, newLines } from "./terminal";
@@ -223,7 +223,7 @@ function registerRecordingCommands(voice: Command): void {
         .command("show <id>")
         .description("one recording with its text and the voices that were learned from it")
         .option("--json", "print as JSON")
-        .action((id: string, flags: { json?: boolean }) => {
+        .action(async (id: string, flags: { json?: boolean }) => {
             const record = getRecording(id);
             const voices = voicesOfRecording(record);
 
@@ -240,7 +240,8 @@ function registerRecordingCommands(voice: Command): void {
             }
 
             for (const { site, accountId, at } of record.sends ?? []) {
-                out.println(`May go to ${site} with the account ${accountId}, since ${at.slice(0, 10)}.`);
+                const account = await accountNameOf(accountId);
+                out.println(`May go to ${site} with your account "${account}", since ${at.slice(0, 10)}.`);
             }
 
             const learned = voices.map((row) => `${row.name} (${row.id})`).join(", ");
