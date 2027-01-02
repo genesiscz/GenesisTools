@@ -53,6 +53,7 @@ final class ClipsVideosTests: ClipsWindowCase {
         }
         let first = try XCTUnwrap(rows[0]["id"] as? String), second = try XCTUnwrap(rows[1]["id"] as? String)
         backend.video["made"] = finished
+        backend.others[first] = backend.video
         await model.look(at: second)
         rows[1]["made"] = ["kind": "changed", "changed": 1]
         list["compilations"] = rows

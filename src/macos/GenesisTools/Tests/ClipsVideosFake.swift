@@ -13,6 +13,8 @@ final class VideosFake: ClipsBackend {
     /// What happens before an answer arrives.
     var beforeAnswer: [String: () async -> Void] = [:]
     var video: [String: Any]
+    /// The answer for one video, where a test has more than the one above.
+    var others: [String: [String: Any]] = [:]
 
     /// `name`: one video of a file that holds several, as the pictures of the window have them.
     init(file: URL, name: String? = nil) throws {
@@ -48,7 +50,8 @@ final class VideosFake: ClipsBackend {
         case "compilation.set":
             change(asked["change"] as? [String: Any] ?? [:])
             answer = video
-        case "compilation.get", "compilation.undo", "compilation.redo": answer = video
+        case "compilation.get": answer = (asked["id"] as? String).flatMap { others[$0] } ?? video
+        case "compilation.undo", "compilation.redo": answer = video
         default: answer = answers[M.name]
         }
         guard let answer else { throw ClipsFailure(sentence: "The fake has no answer to \(M.name).", code: -32601) }
