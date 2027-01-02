@@ -1,4 +1,5 @@
 import { canvasShape, type EditOp } from "@genesiscz/utils/recording-editor/project";
+import { isCovered } from "../../covered";
 import { type Box, factsOf } from "../../facts";
 import { coveredSec, type PlayedRange, playingsOf, playsAt } from "../clock";
 import { shownIn, viewsAt } from "../views";
@@ -53,7 +54,7 @@ function cutLines({ facts, project }: Evidence): CutLine[] {
         const stretches: PlayedRange[] = [];
         const seen = Array.from({ length: halves }, (_, step) => line.atSec + step / 2).flatMap((sec) => {
             const plays = playsAt(project, sec);
-            const isGone = plays === null || isHidden(project, sec, line.box);
+            const isGone = plays === null || isCovered(project, sec, line.box);
             const shown = isGone ? [] : shownIn(viewsAt(project, sec), line.box);
             const cut = shown.find(({ across }) => across >= CUT_SHARE.least && across <= CUT_SHARE.most);
             // The same line can stand whole in another part of the picture, as a banner does.
@@ -89,19 +90,6 @@ function cutLines({ facts, project }: Evidence): CutLine[] {
         ];
     });
 }
-
-/** A blur or a black box that somebody laid over the line, so that nobody sees its cut end. */
-const isHidden = ({ redactions = [] }: Evidence["project"], sec: number, box: Box) =>
-    redactions.some(
-        (part) =>
-            part.style !== "spotlight" &&
-            part.startUs / 1e6 <= sec &&
-            part.endUs / 1e6 > sec &&
-            part.x <= box.x + 0.01 &&
-            part.y <= box.y + 0.01 &&
-            part.x + part.width >= box.x + box.width - 0.01 &&
-            part.y + part.height >= box.y + box.height - 0.01
-    );
 
 const isSpoken = ({ source, fromSec, toSec }: CutLine) => source.y > SUBTITLE_FROM && toSec - fromSec < SPOKEN_MOST_SEC;
 

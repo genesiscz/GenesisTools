@@ -206,6 +206,8 @@ final class ClipsPlayer {
         watch()
         if let item = av.currentItem {
             follow(item)
+            // A sentence about a file that is gone has to look for this one.
+            address = (item.asset as? AVURLAsset)?.url ?? address
             // The watch says nothing of a failure that happened while the movie was hidden.
             if item.status == .failed {
                 itemChanged(item, .failed, item.error?.localizedDescription)

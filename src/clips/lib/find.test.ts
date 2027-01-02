@@ -873,6 +873,25 @@ describe("danger", () => {
 
         expect(dangerOfClip({ movie, streamer: null })).toBeNull();
     });
+
+    test("a word on screen that the edit covers is not read any more", () => {
+        const movie = join(mkdtempSync(join(tmpdir(), "clips-danger-")), "clip.mp4");
+        writeFileSync(movie, "");
+        const source = { width: 1920, height: 1080, canvas: { width: 1080, height: 1920 } };
+        const project = wholeProject({ video: movie, durationUs: 10_000_000, ...source });
+        writeProject(projectPathFor(movie), project);
+        const box = { x: 0.2, y: 0.2, width: 0.2, height: 0.05 };
+        const line = { kind: "screen-text" as const, atSec: 4, box, text: "nigga" };
+        saveFacts({ version: 1, movie, durationSec: 10, sensors: [], facts: [line] });
+        const cover = { id: "r", startUs: 3_000_000, endUs: 6_000_000, x: 0.1, y: 0.1, width: 0.4, height: 0.2 };
+        const danger = (style: "blur" | "spotlight") => {
+            writeProject(projectPathFor(movie), { ...project, redactions: [{ ...cover, style }] });
+            return dangerOfClip({ movie, streamer: null });
+        };
+
+        expect(danger("spotlight")).toMatchObject({ level: "red", marks: [{ where: "screen" }] });
+        expect(danger("blur")).toBeNull();
+    });
 });
 
 describe("the end of a long moment", () => {

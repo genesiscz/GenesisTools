@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { formatTimecode } from "@genesiscz/utils/format";
 import { projectPathFor, readProject } from "@genesiscz/utils/recording-editor/project";
 import { z } from "zod";
-import { factsOf, readFacts } from "./facts";
+import { isCovered } from "./covered";
+import { type FactOf, factsOf, readFacts } from "./facts";
 import { fileMemory } from "./file-memory";
 import { factsPathFor, streamerPath, transcriptPathFor } from "./paths";
 import { spansOf } from "./preview";
@@ -113,19 +114,22 @@ const neverFor = (streamer: string | null): readonly string[] =>
 
 const known = fileMemory<Danger | null>(MOST_CLIPS);
 
-/** What the edit of the clip leaves to be heard and seen: a muted word is not said, and what is cut away is gone. */
+/** What the edit of the clip leaves to be heard and seen: a muted word is not said, a covered one is not read. */
 function asEdited(movie: string) {
     const path = projectPathFor(movie);
     const project = existsSync(path) ? readProject(path) : null;
     const spans = project ? spansOf(project) : null;
-    const muted = (project?.audio.lanes ?? [])
-        .filter((lane) => lane.source === "movie")
-        .flatMap((lane) => lane.mutedRanges ?? []);
+    const lanes = (project?.audio.lanes ?? []).filter((lane) => lane.source === "movie");
+    const isSilent = lanes.length > 0 && lanes.every((lane) => lane.muted);
+    const muted = lanes.flatMap((lane) => lane.mutedRanges ?? []);
     const isPlayed = (atSec: number) => !spans || secondIn(spans, atSec) !== null;
     return {
-        isSeen: isPlayed,
+        isSeen: ({ atSec, box }: FactOf<"screen-text">) =>
+            isPlayed(atSec) && !(project && isCovered(project, atSec, box)),
         isHeard: (atSec: number) =>
-            isPlayed(atSec) && !muted.some(({ startUs, endUs }) => atSec * 1e6 >= startUs && atSec * 1e6 < endUs),
+            !isSilent &&
+            isPlayed(atSec) &&
+            !muted.some(({ startUs, endUs }) => atSec * 1e6 >= startUs && atSec * 1e6 < endUs),
     };
 }
 
@@ -149,7 +153,7 @@ export function dangerOfClip({ movie, streamer }: { movie: string; streamer: str
                         .filter((word) => isHeard((word.fromSec + word.toSec) / 2))
                         .map((word) => ({ atSec: word.fromSec, text: word.text })),
                     screen: factsOf(facts, "screen-text")
-                        .filter((line) => isSeen(line.atSec))
+                        .filter(isSeen)
                         .map((line) => ({ atSec: line.atSec, text: line.text })),
                     music: musicSpans(facts),
                     never: neverFor(streamer),
