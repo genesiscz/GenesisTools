@@ -22,7 +22,7 @@ import {
     type OpenQuestion,
     saveNotes,
 } from "./store";
-import { type Talk, talkOf } from "./talk";
+import { measuredTalk, type Talk, talkOf } from "./talk";
 
 export interface Metered {
     moment: Moment;
@@ -69,14 +69,13 @@ export function metersOf({ file, talk, notes, tested }: Judged): Metered[] {
 
 const NOT_TESTED: Tested = { moments: 0, people: 0, hitRate: null };
 
-async function metersWith(analysis: Analysis, tested: Tested): Promise<Metered[]> {
+function metersWith(analysis: Analysis, talk: Talk, tested: Tested): Metered[] {
     const file = loadReadings(analysis.id);
 
     if (!file) {
         throw new Error(`Nothing is measured yet: ${readoutCommand("run")} ${analysis.id}`);
     }
 
-    const talk = await talkOf(analysis, { savedOnly: true });
     return metersOf({ file, talk, notes: loadNotes(analysis.id), tested });
 }
 
@@ -94,7 +93,7 @@ export async function testedMeter(analyses: readonly Analysis[] = listAnalyses()
             continue;
         }
 
-        const metered = await metersWith(analysis, NOT_TESTED);
+        const metered = metersWith(analysis, await measuredTalk(analysis), NOT_TESTED);
 
         for (const { moment: id, truth } of truths) {
             const one = metered.find(({ moment }) => moment.id === id);
@@ -114,8 +113,9 @@ export async function testedMeter(analyses: readonly Analysis[] = listAnalyses()
     return testOf(known);
 }
 
-export const metersOfAnalysis = async (analysis: Analysis): Promise<Metered[]> =>
-    metersWith(analysis, await testedMeter());
+/** With a talk that is read already, its passes are not read a second time. */
+export const metersOfAnalysis = async (analysis: Analysis, talk?: Talk): Promise<Metered[]> =>
+    metersWith(analysis, talk ?? (await measuredTalk(analysis)), await testedMeter());
 
 export interface TruthAsk {
     moment: string;

@@ -22,6 +22,7 @@ import type { Sensed, Sensor, SensorAsk } from "./sensors/types";
 import { wordsSensor } from "./sensors/words";
 import { type Analysis, listAnalyses, loadNotes, loadPass, loadSaved, openAnalysis, passKey, savePass } from "./store";
 import { addMark, answerFair, fairnessTable, talkOf } from "./talk";
+import { viewOf } from "./view";
 
 const dir = makeTempDir("measure-");
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -322,7 +323,7 @@ const INTERVIEW = [
     "B: I was at home with my brother.",
 ];
 
-function interviewSensors(): Record<SensorId, Sensor> {
+function interviewSensors(channels: Partial<Record<SensorId, Channel[]>> = {}): Record<SensorId, Sensor> {
     const words: SaidWord[] = [];
     const turns: Turn[] = [];
 
@@ -351,7 +352,13 @@ function interviewSensors(): Record<SensorId, Sensor> {
         ready: async () => ({ ready: true }),
         run: async () => ({ clock: null, channels: [], ...sensed }),
     });
-    return { ...fakeSensors([]), words: given("words", { words }), turns: given("turns", { turns }) };
+    const read = (Object.keys(channels) as SensorId[]).map((id) => [id, given(id, { channels: channels[id] })]);
+    return {
+        ...fakeSensors([]),
+        words: given("words", { words }),
+        turns: given("turns", { turns }),
+        ...Object.fromEntries(read),
+    };
 }
 
 function madeDoor(...answers: unknown[]): { door: OpenDoor; asked: ModelAsk[] } {
@@ -400,6 +407,48 @@ describe("talk about a video", () => {
         const [first, second] = fairnessTable(analysis, talk);
         expect(second.fair.answer).toBe("no");
         expect(first.checks.find(({ id }) => id === "same-topic")?.writer).toBeNull();
+    });
+
+    test.each([
+        ["without laughter", 0],
+        ["with laughter in every other second", 1],
+    ])("the curves and the meter get what the run read, %s", async (_, laugh) => {
+        const clock = { kind: "steps", fromSec: 0, stepSec: 0.02, count: 3000, windowSec: 0.04 } as const;
+        const heard = (name: Channel["name"], at: (sec: number) => number): Channel => ({
+            name,
+            of: "sound",
+            clock,
+            values: Float64Array.from({ length: clock.count }, (_, i) => at(i * clock.stepSec)),
+            noise: 1,
+        });
+        const analysis = await opened(movie(`measured-${laugh}.mp4`), { speakers: 2 });
+        const sensors = interviewSensors({
+            voice: [heard("voice.pitch", () => 120), heard("sound.level", () => -20)],
+            heard: [heard("sound.laugh", (sec) => (Math.floor(sec) % 2 === 0 ? laugh : 0))],
+        });
+        const readsBoth = detector({
+            id: "test-reads-both",
+            title: "Reads both",
+            version: 1,
+            science: "pause",
+            group: "voice",
+            about: "speaker",
+            needs: {
+                pitch: { read: "channel", name: "voice.pitch" },
+                laughs: { read: "channel", name: "sound.laugh" },
+            },
+            params: {},
+            say: () => "counts the values",
+            read: ({ pitch }) => ({ found: [], windows: pitch.values.length }),
+        });
+        await analyse(analysis, { sensors, detectors: [readsBoth], look });
+        const { lanes, moments } = await viewOf(analysis, { sensors });
+        const said = SafeJSON.stringify(moments);
+
+        expect(lanes.map(({ title }) => title)).toEqual(["Level of the sound", "Pitch, speaker A", "Pitch, speaker B"]);
+        expect(moments).toHaveLength(2);
+        expect(said).not.toContain("the pitch was not read");
+        expect(said.includes("laughter is heard in")).toBe(laugh === 1);
     });
 
     test("a model picks from our lists only, and what nobody said is dropped and counted", async () => {

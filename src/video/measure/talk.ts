@@ -16,15 +16,13 @@ import {
     type Writer,
 } from "@genesiscz/utils/video/measure/marks";
 import { readoutCommand } from "./name";
-import { evidenceOf, type Pass, type RunOptions, sense } from "./run";
+import { evidenceOf, type Pass, type RunOptions, sense, senseSaved } from "./run";
 import { type Analysis, type FairAnswer, loadNotes, saveNotes } from "./store";
 
 const noWordsOf = (passes: readonly Pass[]): Pick<Pass, "because" | "command"> =>
     passes.find((pass) => pass.sensor === "words") ?? { because: "there is no transcript" };
 
-/** The words of a movie with their speakers, from a saved pass or a new one. */
-export async function talkOf(analysis: Analysis, options: RunOptions = {}) {
-    const { passes, sensed } = await sense(analysis, ["words", "turns"], options);
+function talkFrom(analysis: Analysis, { passes, sensed }: Awaited<ReturnType<typeof sense>>) {
     const { words, turns, evidence } = evidenceOf(analysis, sensed);
 
     return {
@@ -37,7 +35,15 @@ export async function talkOf(analysis: Analysis, options: RunOptions = {}) {
     };
 }
 
-export type Talk = Awaited<ReturnType<typeof talkOf>>;
+export type Talk = ReturnType<typeof talkFrom>;
+
+/** The words of a movie with their speakers, from a saved pass or a new one. No voice and no face is in its evidence. */
+export const talkOf = async (analysis: Analysis, options: RunOptions = {}): Promise<Talk> =>
+    talkFrom(analysis, await sense(analysis, ["words", "turns"], options));
+
+/** The talk with all that was measured of the voice, the sounds and the faces. It starts no pass. */
+export const measuredTalk = async (analysis: Analysis, options: RunOptions = {}): Promise<Talk> =>
+    talkFrom(analysis, await senseSaved(analysis, options));
 
 export function wordsOrWhy(talk: Talk) {
     if (talk.words) {

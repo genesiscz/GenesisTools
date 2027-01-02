@@ -39,7 +39,17 @@ import {
     saveNotes,
     watchSchema,
 } from "./store";
-import { addMark, agreeFair, answerFair, fairnessTable, marksOfExchange, type Talk, talkOf, wordsOrWhy } from "./talk";
+import {
+    addMark,
+    agreeFair,
+    answerFair,
+    fairnessTable,
+    marksOfExchange,
+    measuredTalk,
+    type Talk,
+    talkOf,
+    wordsOrWhy,
+} from "./talk";
 
 const SENSOR_IDS = ["voice", "face", "points", "words", "turns", "heard"] as const;
 
@@ -787,7 +797,11 @@ export const measureHandlers: RpcHandlers<{ methods: typeof MEASURE_METHODS }, M
             throw new Error(`Nobody said how many people speak: ${readoutCommand("who")} <id> --speakers <n>`);
         }
 
-        return { ...said(analysis), speakers: fairnessTable(analysis, talk, speaker) };
+        // What the run heard can answer a question too, such as laughter under the speech.
+        return {
+            ...said(analysis),
+            speakers: fairnessTable(analysis, await measuredTalk(analysis, { signal }), speaker),
+        };
     },
 
     readout_look: async ({ target: of, ...opening }, { signal, progress, door }) => {

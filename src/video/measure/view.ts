@@ -20,8 +20,9 @@ import { type Blank, blankSchema, emptyBlank } from "./judge/blank";
 import { withBlanks } from "./judge/fill";
 import { nameOf, placeIn, sheetOf } from "./judge/sheet";
 import { type Metered, metersOfAnalysis } from "./meter";
+import type { RunOptions } from "./run";
 import { type Analysis, loadNotes, loadReadings, type Notes, openQuestionSchema } from "./store";
-import { talkOf } from "./talk";
+import { measuredTalk } from "./talk";
 
 /**
  * All that a window draws of one analysis, in one answer: texts are ready, times are seconds of the movie, and a curve
@@ -355,7 +356,7 @@ export function viewFrom({
     };
 }
 
-export async function viewOf(analysis: Analysis): Promise<View> {
+export async function viewOf(analysis: Analysis, options: Pick<RunOptions, "sensors"> = {}): Promise<View> {
     const { path, mark } = analysis.movie;
     const file = loadReadings(analysis.id);
     const now = movieMark(path);
@@ -370,8 +371,8 @@ export async function viewOf(analysis: Analysis): Promise<View> {
         return viewFrom({ ...input, metered: [], evidence: null });
     }
 
-    const { evidence } = await talkOf(analysis, { savedOnly: true });
-    return viewFrom({ ...input, metered: await metersOfAnalysis(analysis), evidence });
+    const talk = await measuredTalk(analysis, options);
+    return viewFrom({ ...input, metered: await metersOfAnalysis(analysis, talk), evidence: talk.evidence });
 }
 
 /** The curves of a part, so that a zoom shows more and not the same values further apart. */
@@ -385,7 +386,7 @@ export async function lanesOf(analysis: Analysis, part: Span): Promise<{ lanes: 
         return { fromSec, toSec, lanes: [] };
     }
 
-    const { evidence } = await talkOf(analysis, { savedOnly: true });
+    const { evidence } = await measuredTalk(analysis);
     return {
         fromSec,
         toSec,

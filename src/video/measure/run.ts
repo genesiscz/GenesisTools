@@ -229,6 +229,14 @@ function heightsOf(analysis: Analysis, channels: readonly Channel[], length: Len
     return { heights, absent };
 }
 
+/** What earlier runs saved of every pass. It starts nothing. */
+export const senseSaved = (analysis: Analysis, { signal, sensors = SENSORS }: RunOptions = {}) =>
+    sense(
+        analysis,
+        Object.values(sensors).map(({ id }) => id),
+        { signal, sensors, savedOnly: true }
+    );
+
 /** The cuts of the picture, when a pass read all of its pictures. */
 function cutsOf(sensed: readonly Sensed[]): number[] | null {
     const clock = sensed.map((entry) => entry.clock).find((entry) => entry?.kind === "frames");
@@ -258,7 +266,7 @@ export function evidenceOf(analysis: Analysis, sensed: readonly Sensed[]) {
 
 /** Makes the film of what was measured before. It starts no pass. */
 export async function makeFilm(analysis: Analysis, choices: FilmChoices, options: RunOptions = {}) {
-    const { signal, look = readMovie, sensors = SENSORS } = options;
+    const { signal, look = readMovie } = options;
     const readings = loadReadings(analysis.id);
 
     if (!readings || readings.readings.length === 0) {
@@ -272,15 +280,7 @@ export async function makeFilm(analysis: Analysis, choices: FilmChoices, options
     }
 
     const movie = await look(analysis.movie.path, signal);
-    const { sensed } = await sense(
-        analysis,
-        Object.values(sensors).map(({ id }) => id),
-        {
-            signal,
-            sensors,
-            savedOnly: true,
-        }
-    );
+    const { sensed } = await senseSaved(analysis, options);
     const { evidence } = evidenceOf(analysis, sensed);
     return saveFilm(analysisDir(analysis.id), filmOf({ movie, range: analysis.range, evidence, readings, choices }));
 }
