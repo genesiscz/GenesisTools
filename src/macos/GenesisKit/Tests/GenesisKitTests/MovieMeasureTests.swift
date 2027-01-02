@@ -1,9 +1,9 @@
 import CoreGraphics
 import XCTest
-@testable import GenesisToolsClips
+@testable import GenesisKitVideo
 
 /// The numbers that a pass over a recording reads, on made-up sound. The models themselves are Apple's.
-final class ClipsMeasureTests: XCTestCase {
+final class MovieMeasureTests: XCTestCase {
     private let rate = SoundFrames.rate
 
     /// Six notes of a brass horn, each a fifth of a second: a sound that a game always plays the same way.
@@ -21,10 +21,10 @@ final class ClipsMeasureTests: XCTestCase {
         return Float(0.12 * tone * (0.6 + 0.4 * sin(2 * .pi * 3 * at)))
     }
 
-    private func frames(sec: Double, _ sound: (Double) -> Float) throws -> [SoundFrame] {
+    private func frames(sec: Double, pitch rule: PitchRule = .sound, _ sound: (Double) -> Float) throws -> [SoundFrame] {
         let samples = (0..<Int(sec * rate)).map { sound(Double($0) / rate) }
         var found: [SoundFrame] = []
-        let cutter = try SoundFrames()
+        let cutter = try SoundFrames(pitch: rule)
         // In uneven blocks, as a decoder hands them over.
         for from in stride(from: 0, to: samples.count, by: 1111) {
             Array(samples[from..<min(samples.count, from + 1111)]).withUnsafeBufferPointer { block in cutter.add(block) { found.append($0) } }
@@ -70,6 +70,32 @@ final class ClipsMeasureTests: XCTestCase {
         let silent = pitch.row()
         XCTAssertNil(silent[0], "silence has no pitch, which is not a pitch of zero")
         XCTAssertEqual(silent[2], 0)
+    }
+
+    /// A telephone passes 300 to 3400 Hz, so the lowest line of a voice is missing, and one formant is louder than the rest.
+    private func telephone(_ hz: Double) -> (Double) -> Float {
+        { at in
+            let lines = (Int((300 / hz).rounded(.up))...Int(3400 / hz)).map { line -> Double in
+                let far = (Double(line) * hz - 4 * hz) / 90
+                return (0.05 + exp(-far * far)) * sin(2 * .pi * hz * Double(line) * at + Double(line * line))
+            }
+            return Float(0.1 * lines.reduce(0, +))
+        }
+    }
+
+    func testAVoiceOnATelephoneKeepsItsPitch() throws {
+        func middle(_ rule: PitchRule) throws -> Double {
+            let heard = try frames(sec: 1, pitch: rule, telephone(120)).compactMap(\.pitch).sorted()
+            return try XCTUnwrap(heard.dropFirst(heard.count / 2).first)
+        }
+        XCTAssertEqual(try middle(.speech), 120, accuracy: 2)
+        XCTAssertGreaterThan(try middle(.sound), 150, "the rule for any sound follows the formant, so this voice tests the other one")
+    }
+
+    func testSpeechIsHeardDownToSixtyHertz() throws {
+        let deep: (Double) -> Float = { at in Float((1...20).reduce(0.0) { $0 + 0.05 * sin(2 * .pi * 64 * Double($1) * at) / Double($1).squareRoot() }) }
+        let heard = try frames(sec: 1, pitch: .speech, deep).compactMap(\.pitch)
+        XCTAssertEqual(try XCTUnwrap(heard.sorted().dropFirst(heard.count / 2).first), 64, accuracy: 1)
     }
 
     func testATrackSaysWhereNothingWasRead() throws {

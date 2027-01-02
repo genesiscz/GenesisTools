@@ -1,7 +1,7 @@
 import AudioToolbox
 import AVFoundation
 import Foundation
-import GenesisToolsHost
+import GenesisKitBase
 
 /// The voice of a clip without its music, as a sound file beside it, made by Apple's sound isolation unit. The movie
 /// keeps its own sound; the edit chooses which one plays. It also measures what is left, because nobody hears a number
@@ -17,9 +17,9 @@ struct VoiceSensor {
     let lines: ScanLines
     let pace: Pace
 
-    func run(asset: AVAsset, sound: SoundSensor) async throws {
+    func run(asset: AVAsset) async throws {
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw ScanError("the movie has no sound") }
-        let heard = try sound.classify(asset: asset, track: track)
+        let heard = try SoundSensor.classify(asset: asset, track: track, pace: pace)
         let before = try Self.decode(asset: asset, track: track)
         let after = try pace.work("voice") { try Self.isolate(before) }
         let part = target.deletingPathExtension().appendingPathExtension("part.m4a")
@@ -34,7 +34,7 @@ struct VoiceSensor {
 
         let made = AVURLAsset(url: target)
         guard let voice = try await made.loadTracks(withMediaType: .audio).first else { throw ScanError("the voice file has no sound") }
-        let left = try sound.classify(asset: made, track: voice)
+        let left = try SoundSensor.classify(asset: made, track: voice, pace: pace)
         let spoken = heard.filter { $0.scores["speech"] ?? 0 >= Self.sureSpeech }
         let rests = heard.filter { $0.scores["speech"] ?? 0 <= Self.sureRest }
         let highest = { (windows: [SoundSensor.Window], label: String) in windows.compactMap { $0.scores[label] }.max() ?? 0 }
@@ -159,7 +159,7 @@ struct VoiceSensor {
             written += count
         }
         output.frameLength = input.frameLength
-        HubPerf.log("clips.voice: \(written) frames, \(late) of them late")
+        PerfSpans.log("clips.voice: \(written) frames, \(late) of them late")
         return output
     }
 

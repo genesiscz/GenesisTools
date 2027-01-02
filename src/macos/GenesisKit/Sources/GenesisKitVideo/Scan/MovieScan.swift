@@ -1,14 +1,16 @@
 import AVFoundation
 import Foundation
-import GenesisToolsHost
+import GenesisKit
 
 /// One pass over the picture and one over the sound. The webcam box needs all sampled frames, so the pass keeps a small
 /// grey copy of each and the facts about faces are printed after it.
-struct ClipsScan {
+public struct MovieScan {
     let request: ScanRequest
     let lines: ScanLines
 
-    func run() async throws {
+    public init(request: ScanRequest, lines: ScanLines) { (self.request, self.lines) = (request, lines) }
+
+    public func run() async throws {
         let started = ContinuousClock.now
         guard FileManager.default.fileExists(atPath: request.movie.path) else {
             throw ScanError("there is no movie at \(request.movie.path)")
@@ -32,8 +34,7 @@ struct ClipsScan {
             try await SoundSensor(request: request, lines: lines, pace: pace, isMusic: !hasPicture).run(asset: heard)
         }
         if request.sensors.contains(.voice), let target = request.voice {
-            try await VoiceSensor(target: target, lines: lines, pace: pace)
-                .run(asset: heard, sound: SoundSensor(request: request, lines: lines, pace: pace))
+            try await VoiceSensor(target: target, lines: lines, pace: pace).run(asset: heard)
         }
         if request.sensors.contains(.track), let seed = request.seed {
             let keys = try await ObjectSensor(seed: seed).run(asset: asset, pace: pace)

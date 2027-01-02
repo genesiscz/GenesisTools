@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CUTOUT_METHODS } from "./cutout";
 
-/** The JSON lines of the native sensor "cutout" (Sources/Parts/Clips/Sensors/CutoutSensor.swift). */
+/** The JSON lines of the native sensor "cutout" (GenesisKitVideo/CutoutSensor.swift). */
 export const readingSchema = z.object({
     atSec: z.number(),
     box: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }),

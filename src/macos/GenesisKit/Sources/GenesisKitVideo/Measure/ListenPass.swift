@@ -128,24 +128,98 @@ struct ListenPass {
     }
 }
 
-/// The sound of a movie as 16 kHz mono buffers, in the order they play.
+/// The sound of a movie as mono buffers of one rate, in the order they play.
+///
+/// Apple's reader can change the rate by itself, but it starts anew at blocks whose size differs from run to run, so one file
+/// gave other numbers each time. It now only decodes, and the rate changes here in blocks that are always the same.
 enum SoundBlocks {
+    private static let blockFrames = 8192
+
     static func read(asset: AVAsset, track: AVAssetTrack, format: AVAudioFormat, _ body: (AVAudioPCMBuffer) throws -> Void) throws {
+        try read(asset: asset, track: track, format: format, range: nil) { buffer, _ in try body(buffer) }
+    }
+
+    /// Only a part of the sound. Each buffer comes with the time in the movie at which the sound of this part starts, which is
+    /// often a little after the picture.
+    static func read(asset: AVAsset, track: AVAssetTrack, format: AVAudioFormat, range: CMTimeRange?,
+                     _ body: (AVAudioPCMBuffer, _ startSec: Double) throws -> Void) throws {
         let reader = try AVAssetReader(asset: asset)
+        if let range { reader.timeRange = range }
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
-            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: format.sampleRate, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 32,
+            AVFormatIDKey: kAudioFormatLinearPCM, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 32,
             AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false,
         ])
         reader.add(output)
         guard reader.startReading() else { throw ScanError("cannot read the sound: \(reader.error?.localizedDescription ?? "unknown format")") }
+        var rate: RateChange?, startSec = 0.0
         while let sample = output.copyNextSampleBuffer() {
             let frames = CMSampleBufferGetNumSamples(sample)
-            guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)) else { continue }
+            guard frames > 0, let description = CMSampleBufferGetFormatDescription(sample) else { continue }
+            let decoded = AVAudioFormat(cmAudioFormatDescription: description)
+            if rate == nil {
+                rate = try RateChange(from: decoded, to: format, blockFrames: blockFrames)
+                startSec = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+            }
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: decoded, frameCapacity: AVAudioFrameCount(frames)) else { continue }
             buffer.frameLength = AVAudioFrameCount(frames)
             let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(frames), into: buffer.mutableAudioBufferList)
-            guard status == noErr else { throw ScanError("the sound could not be copied (\(status))") }
-            try body(buffer)
+            guard status == noErr, let samples = buffer.floatChannelData?[0] else { throw ScanError("the sound could not be copied (\(status))") }
+            try rate?.add(UnsafeBufferPointer(start: samples, count: frames)) { try body($0, startSec) }
         }
         if reader.status == .failed { throw ScanError("the sound stopped decoding: \(reader.error?.localizedDescription ?? "unknown error")") }
+        try rate?.finish { try body($0, startSec) }
+    }
+}
+
+/// Changes the rate of a stream in blocks of one size, whatever the size of the pieces that come in.
+final class RateChange {
+    private let converter: AVAudioConverter
+    private let input: AVAudioPCMBuffer
+    private let output: AVAudioPCMBuffer
+    private let blockFrames: Int
+
+    init(from: AVAudioFormat, to: AVAudioFormat, blockFrames: Int) throws {
+        let room = Int((Double(blockFrames) * to.sampleRate / from.sampleRate).rounded(.up)) + 1024
+        guard let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: from.sampleRate, channels: 1, interleaved: false),
+              let converter = AVAudioConverter(from: mono, to: to),
+              let input = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: AVAudioFrameCount(blockFrames)),
+              let output = AVAudioPCMBuffer(pcmFormat: to, frameCapacity: AVAudioFrameCount(room)) else {
+            throw ScanError("the sound of \(from.sampleRate) Hz cannot be changed to \(to.sampleRate) Hz")
+        }
+        converter.sampleRateConverterQuality = AVAudioQuality.max.rawValue
+        (self.converter, self.input, self.output, self.blockFrames) = (converter, input, output, blockFrames)
+    }
+
+    func add(_ samples: UnsafeBufferPointer<Float>, _ body: (AVAudioPCMBuffer) throws -> Void) throws {
+        var from = 0
+        while from < samples.count {
+            let held = Int(input.frameLength), count = min(blockFrames - held, samples.count - from)
+            input.floatChannelData![0].advanced(by: held).update(from: samples.baseAddress! + from, count: count)
+            input.frameLength = AVAudioFrameCount(held + count)
+            from += count
+            if held + count == blockFrames { try change(isLast: false, body) }
+        }
+    }
+
+    func finish(_ body: (AVAudioPCMBuffer) throws -> Void) throws { try change(isLast: true, body) }
+
+    private func change(isLast: Bool, _ body: (AVAudioPCMBuffer) throws -> Void) throws {
+        var given = input.frameLength == 0, error: NSError?
+        while true {
+            output.frameLength = 0
+            let status = converter.convert(to: output, error: &error) { _, answer in
+                if given {
+                    answer.pointee = isLast ? .endOfStream : .noDataNow
+                    return nil
+                }
+                given = true
+                answer.pointee = .haveData
+                return self.input
+            }
+            if let error { throw ScanError("the rate of the sound could not be changed: \(error.localizedDescription)") }
+            if output.frameLength > 0 { try body(output) }
+            guard status == .haveData else { break }
+        }
+        input.frameLength = 0
     }
 }

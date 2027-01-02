@@ -1,7 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
-import GenesisToolsHost
+import GenesisKitBase
 import SoundAnalysis
 #if canImport(MusicUnderstanding)
 import MusicUnderstanding
@@ -49,7 +49,7 @@ struct SoundSensor {
             if request.sensors.contains(.beat) { try await beats(asset: asset).forEach(write) }
             return
         }
-        let windows = try classify(asset: asset, track: track)
+        let windows = try Self.classify(asset: asset, track: track, pace: pace)
         let spans = Self.spans(windows)
         if request.sensors.contains(.sound) {
             for span in spans {
@@ -88,39 +88,31 @@ struct SoundSensor {
         }.sorted { $0.fromSec < $1.fromSec }
     }
 
-    func classify(asset: AVAsset, track: AVAssetTrack) throws -> [Window] {
-        let rate = 16_000.0
-        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false) else {
+    static let windowSec = 1.5
+    static let overlap = 0.5
+
+    /// The scores of each window, over all of the sound or a part of it, in the time of the movie.
+    static func classify(asset: AVAsset, track: AVAssetTrack, range: CMTimeRange? = nil, pace: Pace) throws -> [Window] {
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false) else {
             throw ScanError("no sound format")
         }
-        let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
-            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 32,
-            AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false, AVLinearPCMIsBigEndianKey: false,
-        ])
-        reader.add(output)
-        guard reader.startReading() else { throw ScanError("cannot read the sound: \(reader.error?.localizedDescription ?? "unknown format")") }
-
         let request = try SNClassifySoundRequest(classifierIdentifier: .version1)
-        request.windowDuration = CMTime(seconds: 1.5, preferredTimescale: 48_000)
-        request.overlapFactor = 0.5
+        request.windowDuration = CMTime(seconds: windowSec, preferredTimescale: 48_000)
+        request.overlapFactor = overlap
         let analyzer = SNAudioStreamAnalyzer(format: format)
         let heard = Heard()
         try analyzer.add(request, withObserver: heard)
-        var position: AVAudioFramePosition = 0
-        while let sample = output.copyNextSampleBuffer() {
-            let frames = CMSampleBufferGetNumSamples(sample)
-            guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)) else { continue }
-            buffer.frameLength = AVAudioFrameCount(frames)
-            let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(frames), into: buffer.mutableAudioBufferList)
-            guard status == noErr else { throw ScanError("the sound could not be copied (\(status))") }
+        var position: AVAudioFramePosition = 0, startSec = 0.0
+        try SoundBlocks.read(asset: asset, track: track, format: format, range: range) { block, atSec in
+            startSec = atSec
+            // The reader fills its one block again, and the analyzer may still hold the last one.
+            guard let buffer = block.copy() as? AVAudioPCMBuffer else { throw ScanError("the sound could not be copied") }
             pace.work("sound") { analyzer.analyze(buffer, atAudioFramePosition: position) }
-            position += AVAudioFramePosition(frames)
+            position += AVAudioFramePosition(buffer.frameLength)
         }
         analyzer.completeAnalysis()
-        if reader.status == .failed { throw ScanError("the sound stopped decoding: \(reader.error?.localizedDescription ?? "unknown error")") }
         if let error = heard.error { throw error }
-        return heard.windows
+        return heard.windows.map { Window(fromSec: $0.fromSec + startSec, toSec: $0.toSec + startSec, scores: $0.scores) }
     }
 
     private func beats(asset: AVAsset) async throws -> [Beat] {
@@ -132,7 +124,7 @@ struct SoundSensor {
             return result.rhythm?.beats.map(\.seconds).map { beat in Beat(atSec: beat, bar: bars.contains { abs($0 - beat) < 0.05 }) } ?? []
         }
         #endif
-        HubPerf.log("clips.scan: this macOS has no beat model")
+        PerfSpans.log("clips.scan: this macOS has no beat model")
         return []
     }
 

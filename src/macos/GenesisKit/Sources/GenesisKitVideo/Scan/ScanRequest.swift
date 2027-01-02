@@ -1,46 +1,7 @@
 import Foundation
-import GenesisToolsHost
 
-// GenesisTools --clips-scan --movie <file> [--sensors webcam,head,text,sound,beat] [--fps <n>] [--text-every <s>]
-//   [--languages cs-CZ,en-US] [--webcam-box x,y,width,height] [--max-load <percent>]
-//   [--sensors matte --matte <file.json> --matte-spans from,to,x,y,width,height;...]
-//   [--sensors cutout --cutout <dir> [--cutout-at <sec>] [--webcam-box x,y,width,height]]
-//   [--sensors track --track-at x,y,sec [--track-size <share of the height>] [--track-for <seconds>]]
-//   Reads one short movie with Apple's on-device models and prints JSON lines: a "movie" line, one "fact" line per
-//   finding (the facts of src/clips/lib/facts.ts), "progress" lines and a "done" line, or one "error" line and exit 1.
-//   [--sensors voice --voice <file.m4a>]
-//   The sensor "voice" writes the voice of the clip without its music as a sound file, only when it is named. A sound
-//   file as --movie answers its beats.
-//   The sensor "cutout" runs only when it is named: without --cutout-at it prints a "reading" line for each sampled
-//   face, with it it writes the person of that frame as a transparent PNG per model into <dir>.
-//   The sensor "track" runs only when it is named: it follows the thing under that point.
-//   [--sensors listen [--sounds <file.json>]] [--sensors print --print-of id,from,to]
-//   [--sensors watch --measures face,hand,stir,words,zones,sheet [--windows x,y,w,h;...] [--zones id:x,y,w,h;...] [--faces-per-sec <n>]]
-//   The sensors "listen" and "watch" run only when they are named: they read a part of a whole recording and answer
-//   numbers and no facts, "track" lines and "frame" lines (Sensors/Measure).
-//   The sensor "matte" runs only when it is named: it writes the person of the clip as a grey movie beside <file.json>.
-//   No window, and one model request at a time.
-package func runClipsScan(_ args: [String]) -> Never {
-    let lines = ScanLines()
-    guard let request = ScanRequest(args) else {
-        lines.write(["type": "error", "error": "--clips-scan needs --movie <file>; sensors: \(ScanRequest.Sensor.names)"])
-        exit(64)
-    }
-
-    Task.detached(priority: .utility) {
-        do {
-            try await ClipsScan(request: request, lines: lines).run()
-            exit(0)
-        } catch {
-            HubPerf.log("clips.scan failed: \(error.localizedDescription)")
-            lines.write(["type": "error", "error": error.localizedDescription])
-            exit(1)
-        }
-    }
-    dispatchMain()
-}
-
-struct ScanRequest {
+/// What one pass over a movie is asked for, as the command line of a program writes it.
+public struct ScanRequest {
     enum Sensor: String, CaseIterable {
         case webcam, head, text, motion, sound, beat, matte, voice, track, listen, watch, print, cutout
 
@@ -67,7 +28,9 @@ struct ScanRequest {
     /// Percent of the time a model or the decoder may work; the rest of it the scan sleeps.
     var maxLoad = 100.0
 
-    init?(_ args: [String]) {
+    public static var sensorNames: String { Sensor.names }
+
+    public init?(_ args: [String]) {
         var movie: String?
         var size: Double?, forSec: Double?
         var index = 0
@@ -139,14 +102,17 @@ struct ScanRequest {
     }
 }
 
-/// JSON lines on stdout, each written whole.
-final class ScanLines: @unchecked Sendable {
+/// JSON lines for the program that asked, each handed over whole.
+public final class ScanLines: @unchecked Sendable {
     private let lock = NSLock()
+    private let send: @Sendable (Data) -> Void
 
-    func write(_ line: [String: Any]) {
+    public init(_ send: @escaping @Sendable (Data) -> Void) { self.send = send }
+
+    public func write(_ line: [String: Any]) {
         guard var data = try? JSONSerialization.data(withJSONObject: line, options: [.sortedKeys, .withoutEscapingSlashes]) else { return }
         data.append(0x0A)
-        lock.withLock { AnswerPipe.write(data) }
+        lock.withLock { send(data) }
     }
 
     func fact(_ kind: String, _ fields: [String: Any]) {

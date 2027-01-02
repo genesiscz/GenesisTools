@@ -1,6 +1,5 @@
 import AVFoundation
 import Foundation
-import GenesisToolsHost
 
 /// The person of a clip as a grey movie beside it: white is the person, one matte frame for each frame of the clip.
 /// Each stretch shows only its own box (the webcam window, or the whole picture when the person fills it), stretched to

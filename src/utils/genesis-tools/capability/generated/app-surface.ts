@@ -26,6 +26,7 @@ export const APP_PART_IDS = [
     "markdown",
     "recorder",
     "meetings",
+    "sensors",
     "clips",
     "voices",
 ] as const;
@@ -41,8 +42,9 @@ export const APP_FACES = {
     "--markdown": { part: "markdown", window: true },
     "--recorder": { part: "recorder", window: false },
     "--meetings": { part: "meetings", window: true },
+    "--clips-scan": { part: "sensors", window: false },
+    "--sense": { part: "sensors", window: false },
     "--clips": { part: "clips", window: true },
-    "--clips-scan": { part: "clips", window: false },
     "--voices": { part: "voices", window: true },
     "--speak-file": { part: "voices", window: false },
     "--window": { part: null, window: true },

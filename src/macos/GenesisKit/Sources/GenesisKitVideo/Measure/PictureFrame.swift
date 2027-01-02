@@ -121,6 +121,11 @@ struct FaceReading {
     var mouthWide: Double?, corners: Double?
     /// The height of the open eyes over their width, and of the brows over the eyes.
     var eyesOpen: Double?, brows: Double?
+    /// The line between the eyes in degrees, clockwise as it is seen, and each eye alone: the left and the right one of the
+    /// picture.
+    var eyeLine: Double?, lids: (left: Double?, right: Double?) = (nil, nil)
+    /// The middle of each eye, 0...1 of the window from the top left, in the same order.
+    var eyes: (left: CGPoint, right: CGPoint)?
 
     static let leastSure: Float = 0.3
 
@@ -165,6 +170,11 @@ struct FaceReading {
             mouthWide = sides.width / unturned / apart
             corners = ((leftmost.y + rightmost.y) / 2 - sides.midY) / apart
         }
+        eyeLine = -tilt * 180 / .pi
+        let fromTop = { (point: CGPoint) in CGPoint(x: point.x / size.width, y: 1 - point.y / size.height) }
+        eyes = (fromTop(first), fromTop(second))
+        let open = { (region: VNFaceLandmarkRegion2D) in level(region).sides.flatMap { $0.width > 1 ? Double($0.height / $0.width) : nil } }
+        lids = one.x < two.x ? (open(left), open(right)) : (open(right), open(left))
         let eyes = [left, right].compactMap { level($0).sides }.filter { $0.width > 1 }
         if !eyes.isEmpty { eyesOpen = eyes.reduce(0) { $0 + $1.height / $1.width } / Double(eyes.count) }
         let lines = [marks.leftEyebrow, marks.rightEyebrow].compactMap { $0.map { level($0).centre.y } }

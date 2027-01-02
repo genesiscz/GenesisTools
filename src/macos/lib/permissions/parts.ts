@@ -30,6 +30,8 @@ interface AppFaceBase {
     flag: string;
     /** Older names that start the same face; every table answers for them as for `flag`. */
     aliases?: readonly string[];
+    /** The part that served it before, so an installed app from before the move still counts as able to serve it. */
+    formerPart?: string;
     /** A rebuild reopens it, under this name in the build output (relaunch.ts). Absent: it stays closed after a rebuild. */
     reopen?: string;
     /** The ⌘Q question names it while its process runs (Host/PartQuit), the lowest `order` first. Absent: never named. */
@@ -175,8 +177,19 @@ const PARTS = [
         summary: "the Meetings window and the Meetings settings pages",
     },
     {
+        id: "sensors",
+        // Each reads one movie, prints what it finds and ends, so nothing reopens or names it.
+        faces: [
+            { flag: "--clips-scan", window: false, formerPart: "clips" },
+            { flag: "--sense", window: false },
+        ],
+        bundleSteps: [],
+        staging: true,
+        afterPartsList: true,
+        summary: `the sensors of ${toolCommand("clips")}: webcam box, heads, text, sounds and beats of a movie (staging)`,
+    },
+    {
         id: "clips",
-        // The scan reads one movie, prints its findings and ends, so nothing reopens or names it.
         faces: [
             {
                 flag: "--clips",
@@ -185,13 +198,13 @@ const PARTS = [
                 quit: { name: "Clips", order: 70 },
                 menu: { title: "Clips", order: 50 },
             },
-            { flag: "--clips-scan", window: false },
         ],
         // Its list of fonts shows each name in its own letters.
         bundleSteps: ["text-fonts"],
+        requires: ["sensors"],
         staging: true,
         afterPartsList: true,
-        summary: `the Clips window, and the sensors of ${toolCommand("clips")}: webcam box, heads, text, sounds and beats of a clip (staging)`,
+        summary: "the Clips window (staging)",
     },
     {
         id: "voices",
@@ -385,6 +398,10 @@ export function isStagedPart(id: string): boolean {
 /** The part that serves a face flag (`--hub` → `hub`), or undefined for a host face. */
 export function partForFace(flag: string): string | undefined {
     return appFace(flag)?.part;
+}
+
+export function formerPartOf(flag: string): string | undefined {
+    return appFace(flag)?.formerPart;
 }
 
 export function isFullBuild(parts: readonly string[]): boolean {

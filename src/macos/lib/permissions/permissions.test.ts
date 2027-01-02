@@ -1342,12 +1342,15 @@ describe("app parts", () => {
         expect(partsForBuild({ installed: ["markdown"], add: ["hub"] })).toEqual(["features", "hub", "markdown"]);
         // A manifest written by a build from before the features part: its next build adds the window.
         expect(partsForBuild({ installed: ["widget"] })).toEqual(["features", "widget"]);
+        // The scan lives in a part of its own, which a build with Clips makes too.
+        expect(partsForBuild({ installed: [], add: ["clips"] })).toEqual(["clips", "sensors"]);
     });
 
     it("reads a manifest from before parts existed as a full build, and no manifest as nothing", () => {
         expect(installedParts(undefined)).toEqual([]);
-        // These two are younger than the list of parts, so an old build never had them and its next build does not add them.
-        expect(installedParts({})).toEqual(ALL_PART_IDS.filter((id) => id !== "clips" && id !== "voices").sort());
+        // These are younger than the list of parts, so an old build never had them and its next build does not add them.
+        const younger = ["clips", "sensors", "voices"];
+        expect(installedParts({})).toEqual(ALL_PART_IDS.filter((id) => !younger.includes(id)).sort());
         expect(partsForBuild({ installed: installedParts({}) })).not.toContain("clips");
         expect(partsForBuild({ installed: [], add: ["hub", "recorder"] })).not.toContain("clips");
         expect(installedParts({ parts: [] })).toEqual([]);

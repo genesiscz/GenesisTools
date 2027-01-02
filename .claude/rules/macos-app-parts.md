@@ -19,8 +19,9 @@ The app is a host plus optional parts (Martin, 2026-10-18). `Sources/Host/` (lib
 launcher, `--rpc`, the permission faces, vault approval, notifications, the microphone, the link router, the
 permissions window, and the launchers that start another part's face (`FeatureSettingsLaunch`, `WidgetLaunch`). Each
 part is one library under `Sources/Parts/`: `Features/` (the feature settings window, `--features`), `Hub/` (hub and
-review), `Widget/`, `Clicky/`, `Markdown/`, `Meetings/`, `Recorder/`. `Sources/GenesisTools/` is the executable: it registers the parts its build
-links (`Parts.swift`) and calls `runHost()`.
+review), `Widget/`, `Clicky/`, `Markdown/`, `Meetings/`, `Recorder/`, `Sensors/` (the door `--clips-scan` to the
+kit's `GenesisKitVideo`, which `clips` requires), and more (Package.swift is the list). `Sources/GenesisTools/` is the executable: it registers
+the parts its build links (`Parts.swift`) and calls `runHost()`.
 
 - 🛑 A part never imports another part (Martin, 2026-10-18: "GenesisToolsClicky doesn't need hub, and hub doens't need
   clicky"). Package.swift gives each part target only the host and the kit, so the compiler refuses such an import.

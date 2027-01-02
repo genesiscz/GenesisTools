@@ -164,7 +164,8 @@ describe("ensureFaceReady", () => {
     test("a part in staging is never started or built while the staged faces are off, and is a normal part while they are on", async () => {
         for (const [face, part] of [
             ["--clips", "clips"],
-            ["--clips-scan", "clips"],
+            ["--clips-scan", "sensors"],
+            ["--sense", "sensors"],
             ["--widget", "widget"],
         ] as const) {
             for (const parts of [EVERY_PART, [...EVERY_PART, part]]) {
@@ -182,6 +183,13 @@ describe("ensureFaceReady", () => {
             });
             expect(on.calls).toEqual(["status", `build ${part}`]);
         }
+    });
+
+    test("a face that moved to another part is served by an app from before the move, and a younger face of that part is not", () => {
+        const before = fakeDeps({ built: true, stale: false, parts: ["clips"] }, undefined, { staged: true });
+
+        expect(faceReadiness("--clips-scan", { build: "refuse" }, before.deps)).toMatchObject({ ready: true });
+        expect(faceReadiness("--sense", { build: "refuse" }, before.deps)).toMatchObject({ ready: false });
     });
 
     test("a face no part serves is a caller's mistake, refused before the machine is asked", () => {

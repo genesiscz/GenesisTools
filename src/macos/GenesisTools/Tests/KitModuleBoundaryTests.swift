@@ -19,7 +19,7 @@ final class KitModuleBoundaryTests: XCTestCase {
     /// it is used or not.
     private static let anchors = [
         "PostureMonitor", "CameraFrameSource", "VisionBodyPoseEngine", "ToolsDiskProvider", "DuIndexReader",
-        "ScreenEffectsController", "SunburstChart", "TreemapView", "HealthBar",
+        "ScreenEffectsController", "SunburstChart", "TreemapView", "HealthBar", "MovieScan",
     ]
 
     private var package: URL {
