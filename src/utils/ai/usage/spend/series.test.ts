@@ -208,6 +208,27 @@ describe("buildSpendSeries", () => {
         expect(opened.map((path) => path.endsWith("rollout-new.jsonl"))).toEqual([true, true]);
     });
 
+    test("a collect with an end hydrates no event from that time on", () => {
+        const collect = (maxTimeMs?: number) =>
+            collectSeriesEvents({
+                storage,
+                pricing: DEFAULT_PRICING,
+                home,
+                sources: ["codex"],
+                minMtimeMs: 0,
+                accounts: options.accounts,
+                drivers: options.drivers,
+                readOnly: true,
+                maxTimeMs,
+            });
+        const all = collect();
+        const first = Math.min(...all.map((event) => Date.parse(event.t)));
+
+        expect(all.length).toBeGreaterThan(0);
+        expect(collect(first)).toEqual([]);
+        expect(collect(Date.now() + 86_400_000)).toHaveLength(all.length);
+    });
+
     test("an unchanged file is never re-read on the second call", async () => {
         await buildSpendSeries({ ...window(), grain: "day" }, options);
 

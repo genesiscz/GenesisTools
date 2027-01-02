@@ -191,6 +191,8 @@ export const intakeRunResultSchema = z.object({
             unnamed: z.array(z.string()),
             problem: z.string().nullable(),
             fix: z.object({ command: z.string(), sentence: z.string() }).nullable(),
+            /** busy: when the lock of the other run ends by itself, also when that run was killed. */
+            until: z.string().optional(),
             /** Nobody named a place, and `problem` says only that. */
             nothingNamed: z.literal(true).optional(),
             /** A dry run: what a real one would file. */

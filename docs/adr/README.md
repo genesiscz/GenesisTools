@@ -208,6 +208,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0179 | [Personal chats are read as Teams is, with no quote of a message in an item](0179-personal-chats-are-read-as-teams-is-with-no-word-in-an-item.md) | Accepted | 2027-01-01 | `tools work`, iMessage and personal Telegram |
 | 0180 | [A change names what it touches, and a page reads again only that](0180-a-change-names-what-it-touches.md) | Accepted | 2027-01-01 | Fewer reads of the work web after each write |
 | 0181 | [A judged find can wait for somebody, and a setting can keep the day when it was turned on](0181-a-judged-find-can-wait-and-a-setting-can-keep-its-day.md) | Accepted | 2027-01-01 | Mail that the owner sent |
+| 0183 | [The log of what the AI accounts did is joined when it is read, and has no store of its own](0183-the-log-of-ai-runs-is-joined-on-read.md) | Accepted | 2027-01-01 | The page "AI usage" of the work store |
 
 ## Live computer use
 

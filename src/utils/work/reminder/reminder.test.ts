@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:
 import { join } from "node:path";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import { CONFIG_VERSION } from "@genesiscz/utils/ai/config/schema";
-import { askSubscriptionModel, NoSubscriptionAccount } from "@genesiscz/utils/ai/core/subscription-call";
+import { AccountRefusal, askModel } from "@genesiscz/utils/ai/consent/ask-model";
+import { AiUseStopped } from "@genesiscz/utils/ai/consent/open";
+import type { AiUse } from "@genesiscz/utils/ai/consent/types";
 import { registerBuiltInPlugins } from "@genesiscz/utils/ai/providers/plugins";
 import { providerPlugin } from "@genesiscz/utils/ai/providers/registry";
 import { env } from "@genesiscz/utils/env";
@@ -463,6 +465,21 @@ describe("reminderWrite", () => {
         expect(asked).toHaveLength(1);
     });
 
+    test("a refused account says how to repair it", async () => {
+        await waiting("Send the offer", "alice", 20);
+        const write = writer.write;
+        writer.write = async () => {
+            throw new AccountRefusal("No account can do this work.", "Run: tools ai config default set chat");
+        };
+
+        try {
+            const reply = await callWork("reminderWrite", { who: "alice" }, session(ctx(), false));
+            expect(SafeJSON.stringify(reply)).toContain("Run: tools ai config default set chat");
+        } finally {
+            writer.write = write;
+        }
+    });
+
     test("leaves the notes out of the prompt when there are none", () => {
         const { prompt } = reminderPrompt({
             entries: [{ title: "x", since: ago(1), days: 1 }],
@@ -499,16 +516,14 @@ describe("the note on a person", () => {
     });
 });
 
-describe("the subscription call", () => {
+describe("the model call", () => {
     const schema = z.object({ text: z.string() });
+    const use: AiUse = { tool: "work", toolTitle: "Work", use: "reminder", title: "Write a reminder", offers: [] };
+    const asked = { use, about: "It writes a reminder.", asker: "person", system: "s", prompt: "p", schema } as const;
     const ask = (store: AiConfigStore, calls: string[]) =>
-        askSubscriptionModel({
-            app: "work",
-            system: "s",
-            prompt: "p",
-            schema,
+        askModel({
+            ...asked,
             store,
-            subscriptionOnly: true,
             call: async () => {
                 calls.push("called");
                 return { object: { text: "made up" } } as never;
@@ -537,7 +552,7 @@ describe("the subscription call", () => {
         await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, async () => {
             AiConfigStore.invalidate();
             const calls: string[] = [];
-            await expect(ask(await AiConfigStore.readOnly(), calls)).rejects.toThrow(NoSubscriptionAccount);
+            await expect(ask(await AiConfigStore.readOnly(), calls)).rejects.toThrow(AccountRefusal);
             expect(calls).toEqual([]);
         });
         AiConfigStore.invalidate();
@@ -569,28 +584,80 @@ describe("the subscription call", () => {
         try {
             await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, async () => {
                 AiConfigStore.invalidate();
-                let asked: unknown;
-                const reply = await askSubscriptionModel({
-                    app: "work",
-                    system: "s",
-                    prompt: "p",
-                    schema,
+                let model: unknown;
+                const reply = await askModel({
+                    ...asked,
                     store: await AiConfigStore.readOnly(),
-                    subscriptionOnly: true,
+                    openUse: () => Promise.reject(new Error("a set model needs no question")),
                     call: async (options) => {
-                        asked = options.model;
+                        model = options.model;
                         expect(dispose).not.toHaveBeenCalled();
                         return { object: { text: "made up" } } as never;
                     },
                 });
+                expect(reply.by).toMatch(/^work, claude-opus/);
 
                 expect(reply.object).toEqual({ text: "made up" });
-                expect(asked).toMatchObject({ account: { id: "acc_sub" }, binding });
+                expect(model).toMatchObject({ account: { id: "acc_sub" }, binding });
                 expect(dispose).toHaveBeenCalledTimes(1);
             });
         } finally {
             bind.mockRestore();
             AiConfigStore.invalidate();
         }
+    });
+
+    test("with no default it asks for an account, and the call carries the use and the items of the question", async () => {
+        const home = join(folder, "home-ask");
+        await Bun.write(
+            join(home, ".genesis-tools", "ai", "config.json"),
+            SafeJSON.stringify({ version: CONFIG_VERSION, accounts: [], defaults: {} })
+        );
+
+        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, async () => {
+            AiConfigStore.invalidate();
+            const store = await AiConfigStore.readOnly();
+            const model = { account: { name: "personal" }, model: { id: "claude-sonnet-5-6" } } as never;
+            const tag = { use: "reminder", run: "run-1", about: "It writes a reminder." };
+            const close = mock(async () => {});
+            const questions: unknown[] = [];
+            const tags: unknown[] = [];
+            const reply = await askModel({
+                ...asked,
+                items: ["w_1"],
+                store,
+                openUse: async (question) => {
+                    questions.push(question);
+                    return { run: tag.run, account: () => null, call: (work) => work(model, tag), close };
+                },
+                call: async (options) => {
+                    tags.push(options.usageTag);
+                    return { object: { text: "made up" } } as never;
+                },
+            });
+
+            expect(reply).toEqual({ object: { text: "made up" }, by: "personal, claude-sonnet-5-6" });
+            expect(questions).toMatchObject([{ use, about: "It writes a reminder.", asker: "person" }]);
+            expect(tags).toEqual([{ ...tag, items: ["w_1"] }]);
+            expect(close).toHaveBeenCalledTimes(1);
+
+            const calls: string[] = [];
+            const waits = askModel({
+                ...asked,
+                store,
+                openUse: () => Promise.reject(new AiUseStopped("waiting", "The question is not answered yet.")),
+                call: async () => {
+                    calls.push("called");
+                    return { object: { text: "made up" } } as never;
+                },
+            });
+            await expect(waits).rejects.toMatchObject({
+                name: "AccountRefusal",
+                message: "The question is not answered yet.",
+                fix: expect.stringContaining("window of GenesisTools"),
+            });
+            expect(calls).toEqual([]);
+        });
+        AiConfigStore.invalidate();
     });
 });

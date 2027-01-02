@@ -3,11 +3,9 @@
  * and names the passage behind each fact. An answer that cites a passage that is not there is thrown away.
  */
 
-import {
-    askSubscriptionModel,
-    NoSubscriptionAccount,
-    type SubscriptionCall,
-} from "@genesiscz/utils/ai/core/subscription-call";
+import { AccountRefusal, askModel, type ModelAsk } from "@genesiscz/utils/ai/consent/ask-model";
+import { TEXT_OFFERS } from "@genesiscz/utils/ai/consent/offers";
+import type { AiUse, Asker } from "@genesiscz/utils/ai/consent/types";
 import { z } from "zod";
 import type { Answers, CitedPassage } from "./ask";
 import { BrainRefusal } from "./types";
@@ -19,6 +17,7 @@ const answerSchema = z.object({
 export type ModelAnswer = z.output<typeof answerSchema>;
 
 export type AnswerModel = (ask: {
+    asker: Asker;
     system: string;
     prompt: string;
     signal?: AbortSignal;
@@ -81,7 +80,7 @@ function whyNoModel(read: Answers, shown: Answers, withheld: number): string {
 
 /** `read` is what the model gets. `shown` is what the asker sees of the same search, and no model gets it. */
 export async function writeAnswer(
-    { read, shown = read }: { read: Answers; shown?: Answers },
+    { read, shown = read, asker }: { read: Answers; shown?: Answers; asker: Asker },
     model: AnswerModel,
     now = new Date()
 ): Promise<WrittenAnswer> {
@@ -95,7 +94,7 @@ export async function writeAnswer(
         withheld === 0
             ? null
             : `No model may read ${withheld === 1 ? "1 source, so the answer does not use it" : `${withheld} sources, so the answer does not use them`}.`;
-    const { answer, by } = await model({ system: SYSTEM, prompt: promptOf(read, now) });
+    const { answer, by } = await model({ asker, system: SYSTEM, prompt: promptOf(read, now) });
     const cited = citedIn(answer.answer);
     const known = new Set(read.passages.map(({ n }) => n));
 
@@ -117,25 +116,31 @@ export async function writeAnswer(
     return { text: answer.answer.trim(), enough: answer.enough, by, note: null, closed };
 }
 
+const ANSWER: AiUse = {
+    tool: "brain",
+    toolTitle: "Brain",
+    use: "answer",
+    title: "Answer a question from your notes, mail and meetings",
+    offers: TEXT_OFFERS,
+};
+
 /**
- * The model of this Mac: the `brain` default when he set one, else the subscription account with the most room. Never
- * an account that bills per call.
+ * The model of this Mac: the `brain` default when he set one, else a subscription that he says yes to. Never an account
+ * that bills per call.
  */
-export function modelOn(deps: Pick<SubscriptionCall<ModelAnswer>, "store" | "call"> = {}): AnswerModel {
-    return async ({ system, prompt, signal }) => {
+export function modelOn(deps: Pick<ModelAsk<ModelAnswer>, "store" | "call" | "openUse"> = {}): AnswerModel {
+    return async (ask) => {
         try {
-            const { object, by } = await askSubscriptionModel({
-                app: "brain",
-                system,
-                prompt,
+            const { object, by } = await askModel({
+                ...ask,
+                use: ANSWER,
+                about: "It answers a question from what this Mac knows.",
                 schema: answerSchema,
-                signal,
-                subscriptionOnly: true,
                 ...deps,
             });
             return { answer: object, by };
         } catch (error) {
-            if (error instanceof NoSubscriptionAccount) {
+            if (error instanceof AccountRefusal) {
                 throw new BrainRefusal(error.message, error.fix);
             }
 

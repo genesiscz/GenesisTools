@@ -10,6 +10,7 @@ import { bannersWait } from "../adapters/calls";
 import { contextHere } from "../adapters/context";
 import { inboxLine } from "../adapters/notify";
 import { agentPort } from "../agents/port";
+import { aiUsagePort } from "../ai-usage/port";
 import { connectorPort, syncNeededAfter } from "../connectors";
 import { integrationPort } from "../integrations/port";
 import { reminderWriterPort } from "../reminder/port";
@@ -46,6 +47,7 @@ export function macHost(): StoreHost {
             routines: routinePort(),
             agents: agentPort(),
             reminderWriter: reminderWriterPort(),
+            aiUsage: aiUsagePort(),
         }),
         ruleLoader: (at) => projectRuleLoader(at),
         context: async (input) => (await contextHere(input)).report,

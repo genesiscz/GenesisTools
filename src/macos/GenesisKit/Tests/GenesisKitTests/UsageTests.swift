@@ -296,6 +296,9 @@ final class UsageTests: XCTestCase {
         XCTAssertEqual(UsageFormat.duration(52 * 3600), "2d 4h")
         XCTAssertEqual(UsageFormat.tokens(6_748_754_532), "6.7B")
         XCTAssertEqual(UsageFormat.usd(1500.76), "$1,501")
+        XCTAssertEqual(UsageFormat.usd(0), "$0.00")
+        XCTAssertEqual(UsageFormat.usd(0.00123), "$0.0012")
+        XCTAssertEqual(UsageFormat.usd(0.00003), "<$0.0001")
         XCTAssertEqual(UsageFormat.project("-Users-someone-Projects-Repo"), "Repo")
     }
 

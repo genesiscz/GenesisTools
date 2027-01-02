@@ -318,7 +318,8 @@ describe("one pass", () => {
 
     test("a second run stays out while the first one holds the lease, and gets it when the lease is old", async () => {
         intakeStore(db).take("notes", { owner: "run-0", now: NOW, since: null });
-        expect((await run()).outcome).toBe("busy");
+        // A run that was killed holds it too, so the answer says when it ends.
+        expect(await run()).toMatchObject({ outcome: "busy", until: minutes(5).toISOString() });
         expect((await run({ now: () => minutes(6) })).outcome).toBe("ran");
     });
 
@@ -335,6 +336,25 @@ describe("one pass", () => {
         expect((await at(0)).outcome).toBe("ran");
         expect((await at(2)).outcome).toBe("not-due");
         expect((await at(4.9)).outcome).toBe("ran");
+    });
+
+    test("a run before its time still says that the last one stood still, and since when is kept", async () => {
+        const broken = { takeIn: () => Promise.reject(new Error("disk full")) };
+        note([item("1#a")]);
+
+        // The first failures are tried again at once; after them it waits for its time.
+        for (const minute of [0, 5, 10, 15]) {
+            await run({ ...broken, now: () => minutes(minute) });
+        }
+
+        const early = await run({ now: () => minutes(16) }, { force: false });
+        expect(early).toMatchObject({ outcome: "not-due", problem: "disk full" });
+        expect(intakeStore(db).stop("notes")?.from).toBe(minutes(0).toISOString());
+        await run({ now: () => minutes(20) });
+        expect(intakeStore(db).stop("notes")).toBeNull();
+        expect(intakeStore(db).stops({ from: minutes(0), to: minutes(60) })).toMatchObject([
+            { outcome: "failed", to: minutes(20).toISOString() },
+        ]);
     });
 });
 

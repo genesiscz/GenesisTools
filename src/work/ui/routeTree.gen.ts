@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ActivityRouteImport } from './routes/activity'
+import { Route as AiRouteImport } from './routes/ai'
 import { Route as AllRouteImport } from './routes/all'
 import { Route as AskRouteImport } from './routes/ask'
 import { Route as CalendarRouteImport } from './routes/calendar'
@@ -37,6 +38,11 @@ const IndexRoute = IndexRouteImport.update({
 const ActivityRoute = ActivityRouteImport.update({
   id: '/activity',
   path: '/activity',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AiRoute = AiRouteImport.update({
+  id: '/ai',
+  path: '/ai',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AllRoute = AllRouteImport.update({
@@ -128,6 +134,7 @@ const PProjectTriageRoute = PProjectTriageRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
+  '/ai': typeof AiRoute
   '/all': typeof AllRoute
   '/ask': typeof AskRoute
   '/calendar': typeof CalendarRoute
@@ -149,6 +156,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
+  '/ai': typeof AiRoute
   '/all': typeof AllRoute
   '/ask': typeof AskRoute
   '/calendar': typeof CalendarRoute
@@ -171,6 +179,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/activity': typeof ActivityRoute
+  '/ai': typeof AiRoute
   '/all': typeof AllRoute
   '/ask': typeof AskRoute
   '/calendar': typeof CalendarRoute
@@ -194,6 +203,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/activity'
+    | '/ai'
     | '/all'
     | '/ask'
     | '/calendar'
@@ -215,6 +225,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/activity'
+    | '/ai'
     | '/all'
     | '/ask'
     | '/calendar'
@@ -236,6 +247,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/activity'
+    | '/ai'
     | '/all'
     | '/ask'
     | '/calendar'
@@ -258,6 +270,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ActivityRoute: typeof ActivityRoute
+  AiRoute: typeof AiRoute
   AllRoute: typeof AllRoute
   AskRoute: typeof AskRoute
   CalendarRoute: typeof CalendarRoute
@@ -291,6 +304,13 @@ declare module '@tanstack/react-router' {
       path: '/activity'
       fullPath: '/activity'
       preLoaderRoute: typeof ActivityRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ai': {
+      id: '/ai'
+      path: '/ai'
+      fullPath: '/ai'
+      preLoaderRoute: typeof AiRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/all': {
@@ -418,6 +438,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ActivityRoute: ActivityRoute,
+  AiRoute: AiRoute,
   AllRoute: AllRoute,
   AskRoute: AskRoute,
   CalendarRoute: CalendarRoute,

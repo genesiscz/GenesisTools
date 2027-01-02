@@ -34,6 +34,7 @@ const APP_ROUTES = new Set([
     "calendar",
     "workload",
     "charts",
+    "ai",
     "tags",
     "api",
 ]);

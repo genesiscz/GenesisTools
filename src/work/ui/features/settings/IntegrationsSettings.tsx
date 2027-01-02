@@ -4,6 +4,7 @@
  */
 import { InlineError, ReadError } from "@app/work/ui/components/Failure";
 import { LoadingRows } from "@app/work/ui/components/notes";
+import { IntakeProblem, type IntakeReportRow, readIntegration } from "@app/work/ui/features/ai-usage/intake-read";
 import { DaemonTask, type DaemonTaskText } from "@app/work/ui/features/settings/DaemonTask";
 import {
     guessProject,
@@ -24,8 +25,9 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { Switch } from "@genesiscz/utils/ui/components/switch";
 import { Button } from "@genesiscz/utils/ui/vitrinka/atoms/button";
-import { APPROVAL_LEVELS, type IntakeRunResult, type IntegrationRow } from "@genesiscz/utils/work/integrations/shapes";
+import { APPROVAL_LEVELS, type IntegrationRow } from "@genesiscz/utils/work/integrations/shapes";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
 const TASK: DaemonTaskText = {
@@ -128,11 +130,7 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
     });
     const look = useMutation({
         scope: { id: `integration:${row.id}` },
-        mutationFn: async (_made: string) => {
-            const params = { integration: row.id, force: true };
-            const reply = await writeWork(client, "intakeRun", { params, call: { dryRun: true } });
-            return reply.data.reports[0];
-        },
+        mutationFn: (_made: string) => readIntegration(client, row.id, { dryRun: true }),
     });
     // A preview says what a read does with the settings it was made with, so a later change takes it away.
     const reader = row.ai && { ...row.ai, today: 0 };
@@ -291,18 +289,23 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
                     <LookResult report={preview} />
                 )}
                 <InlineError error={change.error ?? look.error} typed={false} />
+                {row.ai !== null && (
+                    <Link
+                        to="/ai"
+                        search={{ source: `integration:${row.id}` }}
+                        className="work-link self-start px-0 text-xs underline"
+                    >
+                        AI runs of {row.label}
+                    </Link>
+                )}
             </div>
         </Setting>
     );
 }
 
-function LookResult({ report }: { report: IntakeRunResult["reports"][number] }) {
+function LookResult({ report }: { report: IntakeReportRow }) {
     if (report.problem !== null) {
-        return (
-            <p className="work-tone-warn text-[0.75rem]" data-integration-problem="">
-                {report.problem} {report.fix?.sentence} {report.fix !== null && <code>{report.fix.command}</code>}
-            </p>
-        );
+        return <IntakeProblem report={report} />;
     }
 
     const { preview } = report;

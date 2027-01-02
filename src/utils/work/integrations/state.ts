@@ -1,5 +1,6 @@
 /** The run state of each integration on this Mac: one row of `intake_state`, with a lease, so two runs never read at once. */
 import type { Database } from "bun:sqlite";
+import type { Fix } from "@genesiscz/utils/genesis-tools/actions/define";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
 import { ORIGIN_KEY_SQL } from "../store/schema";
@@ -40,10 +41,34 @@ interface StateRow {
     bound: string | null;
 }
 
+/** A time in which an integration stood still. A new reason in the same time is the same stop, with the newest words. */
+export interface IntakeStop {
+    id: number;
+    integration: string;
+    from: string;
+    /** null: it still stands. */
+    to: string | null;
+    outcome: "blocked" | "failed";
+    problem: string | null;
+    fix: Fix | null;
+}
+
+interface StopRow {
+    id: number;
+    integration: string;
+    from_ts: string;
+    to_ts: string | null;
+    outcome: string;
+    problem: string | null;
+    fix_command: string | null;
+    fix_sentence: string | null;
+}
+
 export interface RunEnd {
     started: Date;
     outcome: IntakeOutcome;
     problem: string | null;
+    fix: Fix | null;
     /** null when the run read nothing: the row then keeps the last one that did. */
     read: LastRead | null;
 }
@@ -73,10 +98,31 @@ export interface IntakeStore {
     made(changes: readonly number[]): number;
     /** Gives the lease back and keeps what the run did. */
     end(integration: string, owner: string, run: RunEnd): void;
+    /** When the lease of a run ends by itself; null when no run has one. */
+    heldUntil(integration: string, now: Date): string | null;
+    /** The stop that is open now. */
+    stop(integration: string): IntakeStop | null;
+    /** The stops that touch this time, the oldest first. */
+    stops(window: { from: Date; to: Date }): IntakeStop[];
 }
 
 const OUTCOME_OF: Readonly<Record<string, Outcome>> = { spotted: "waits", done: "done", dropped: "dropped" };
 const outcomeOf = (state: string): Outcome => OUTCOME_OF[state] ?? "open";
+
+function stopOf(row: StopRow): IntakeStop {
+    return {
+        id: row.id,
+        integration: row.integration,
+        from: row.from_ts,
+        to: row.to_ts,
+        outcome: row.outcome === "blocked" ? "blocked" : "failed",
+        problem: row.problem,
+        fix:
+            row.fix_command === null || row.fix_sentence === null
+                ? null
+                : { command: row.fix_command, sentence: row.fix_sentence },
+    };
+}
 
 export function intakeStore(db: Database): IntakeStore {
     const until = (now: Date) => new Date(now.getTime() + INTAKE_LEASE_MS).toISOString();
@@ -178,8 +224,9 @@ export function intakeStore(db: Database): IntakeStore {
             return row?.made ?? 0;
         },
 
-        end(integration, owner, { started, outcome, problem, read }) {
-            db.run(
+        end: db.transaction((integration: string, owner: string, run: RunEnd) => {
+            const { started, outcome, problem, fix, read } = run;
+            const ended = db.run(
                 `UPDATE intake_state SET lease_owner = NULL, lease_until = NULL, last_run_ts = ?, last_outcome = ?,
                      problem = ?, last_read = COALESCE(?, last_read), failures = CASE WHEN ? THEN failures + 1 ELSE 0 END
                  WHERE integration = ? AND lease_owner = ?`,
@@ -193,6 +240,53 @@ export function intakeStore(db: Database): IntakeStore {
                     owner,
                 ]
             );
+
+            // Another run took over: what stands still is its to say.
+            if (ended.changes === 0) {
+                return;
+            }
+
+            if (outcome !== "blocked" && outcome !== "failed") {
+                db.run("UPDATE intake_stops SET to_ts = ? WHERE integration = ? AND to_ts IS NULL", [
+                    started.toISOString(),
+                    integration,
+                ]);
+                return;
+            }
+
+            db.run(
+                `INSERT INTO intake_stops (integration, from_ts, outcome, problem, fix_command, fix_sentence)
+                 VALUES (?, ?, ?, ?, ?, ?)
+                 ON CONFLICT (integration) WHERE to_ts IS NULL DO UPDATE SET outcome = excluded.outcome,
+                     problem = excluded.problem, fix_command = excluded.fix_command, fix_sentence = excluded.fix_sentence`,
+                [integration, started.toISOString(), outcome, problem, fix?.command ?? null, fix?.sentence ?? null]
+            );
+        }),
+
+        heldUntil(integration, now) {
+            const row = db
+                .query<{ until: string }, [string, string]>(
+                    `SELECT lease_until AS until FROM intake_state
+                     WHERE integration = ? AND lease_owner IS NOT NULL AND lease_until > ?`
+                )
+                .get(integration, now.toISOString());
+            return row?.until ?? null;
+        },
+
+        stop(integration) {
+            const row = db
+                .query<StopRow, [string]>("SELECT * FROM intake_stops WHERE integration = ? AND to_ts IS NULL")
+                .get(integration);
+            return row === null ? null : stopOf(row);
+        },
+
+        stops({ from, to }) {
+            return db
+                .query<StopRow, [string, string]>(
+                    "SELECT * FROM intake_stops WHERE from_ts < ? AND (to_ts IS NULL OR to_ts > ?) ORDER BY from_ts"
+                )
+                .all(to.toISOString(), from.toISOString())
+                .map(stopOf);
         },
     };
 }

@@ -22240,6 +22240,7 @@
                 "command": "fixture",
                 "sentence": "fixture"
               },
+              "until": "fixture",
               "nothingNamed": true,
               "preview": []
             }
@@ -22326,6 +22327,7 @@
               ],
               "problem": null,
               "fix": null,
+              "until": "fixture",
               "nothingNamed": true,
               "preview": [
                 {
@@ -25174,6 +25176,591 @@
     "params": {
       "path": "triggers.everyMinutes",
       "value": true,
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.aiUsage",
+    "params": {
+      "since": "fixture",
+      "until": "fixture",
+      "tz": "fixture",
+      "kind": "integration",
+      "source": "fixture",
+      "account": "fixture",
+      "model": "fixture",
+      "outcome": "done",
+      "limit": 1,
+      "before": "fixture",
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "window": {
+            "from": "fixture",
+            "to": "fixture",
+            "tz": "fixture",
+            "label": "fixture",
+            "grain": "hour",
+            "buckets": []
+          },
+          "pauses": [],
+          "held": [],
+          "sources": [],
+          "accounts": [],
+          "only": {
+            "kind": "integration",
+            "source": "fixture",
+            "account": "fixture",
+            "model": "fixture",
+            "outcome": "done"
+          },
+          "cells": [],
+          "runs": [],
+          "matching": -9007199254740991,
+          "next": "fixture",
+          "notes": []
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "subjects": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.aiUsage",
+    "params": {
+      "since": "fixture",
+      "until": "fixture",
+      "tz": "fixture",
+      "kind": "integration",
+      "source": "fixture",
+      "account": "fixture",
+      "model": "fixture",
+      "outcome": "done",
+      "limit": 1,
+      "before": "fixture",
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "window": {
+            "from": "fixture",
+            "to": "fixture",
+            "tz": "fixture",
+            "label": "fixture",
+            "grain": "hour",
+            "buckets": [
+              "fixture"
+            ]
+          },
+          "pauses": [
+            {
+              "integration": "fixture",
+              "label": "fixture",
+              "outcome": "blocked",
+              "since": "fixture",
+              "lastRead": "fixture",
+              "why": "fixture",
+              "fix": {
+                "sentence": "fixture",
+                "command": "fixture",
+                "reads": true
+              }
+            }
+          ],
+          "held": [
+            {
+              "integration": "fixture",
+              "label": "fixture",
+              "until": "fixture"
+            }
+          ],
+          "sources": [
+            {
+              "id": "fixture",
+              "kind": "integration",
+              "title": "fixture"
+            }
+          ],
+          "accounts": [
+            {
+              "id": "fixture",
+              "name": "fixture",
+              "provider": "fixture",
+              "costs": "plan"
+            }
+          ],
+          "only": {
+            "kind": "integration",
+            "source": "fixture",
+            "account": "fixture",
+            "model": "fixture",
+            "outcome": "done"
+          },
+          "cells": [
+            {
+              "calls": -9007199254740991,
+              "failed": -9007199254740991,
+              "tokens": {
+                "input": 1,
+                "output": 1,
+                "cacheRead": 1,
+                "cacheWrite": 1
+              },
+              "listUsd": 1,
+              "paidUsd": 1,
+              "unpriced": -9007199254740991,
+              "ms": 1,
+              "timed": -9007199254740991,
+              "t": "fixture",
+              "source": "fixture",
+              "account": "fixture",
+              "model": "fixture",
+              "runs": {
+                "all": -9007199254740991,
+                "account": -9007199254740991,
+                "model": -9007199254740991,
+                "both": -9007199254740991
+              }
+            }
+          ],
+          "runs": [
+            {
+              "calls": -9007199254740991,
+              "failed": -9007199254740991,
+              "tokens": {
+                "input": 1,
+                "output": 1,
+                "cacheRead": 1,
+                "cacheWrite": 1
+              },
+              "listUsd": 1,
+              "paidUsd": 1,
+              "unpriced": -9007199254740991,
+              "ms": 1,
+              "timed": -9007199254740991,
+              "id": "fixture",
+              "at": "fixture",
+              "endedAt": "fixture",
+              "source": "fixture",
+              "about": "fixture",
+              "accounts": [],
+              "models": [],
+              "outcome": "done",
+              "why": "fixture",
+              "items": [],
+              "itemCount": -9007199254740991,
+              "session": {
+                "id": "fixture",
+                "harness": "fixture",
+                "title": "fixture"
+              }
+            }
+          ],
+          "matching": -9007199254740991,
+          "next": null,
+          "notes": [
+            "fixture"
+          ]
+        },
+        "diagnostics": [
+          {
+            "code": "fixture",
+            "severity": "error",
+            "message": "fixture",
+            "field": "fixture",
+            "data": null
+          }
+        ],
+        "next": [
+          {
+            "do": "fixture",
+            "call": {
+              "method": "fixture",
+              "params": {}
+            },
+            "ask": "fixture"
+          }
+        ],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [
+            1
+          ],
+          "subjects": [
+            "fixture"
+          ],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.aiUsage",
+    "params": {
+      "since": "fixture",
+      "until": "fixture",
+      "tz": "fixture",
+      "kind": "integration",
+      "source": "fixture",
+      "account": "fixture",
+      "model": "fixture",
+      "outcome": "done",
+      "limit": 1,
+      "before": "fixture",
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "window": {
+            "from": "fixture",
+            "to": "fixture",
+            "tz": "fixture",
+            "label": "fixture",
+            "grain": "hour",
+            "buckets": []
+          },
+          "pauses": [
+            {
+              "integration": "fixture",
+              "label": "fixture",
+              "outcome": "blocked",
+              "since": "fixture",
+              "lastRead": null,
+              "why": "fixture",
+              "fix": {
+                "sentence": "fixture",
+                "command": "fixture",
+                "reads": true
+              }
+            }
+          ],
+          "held": [],
+          "sources": [],
+          "accounts": [],
+          "only": {
+            "kind": "integration",
+            "source": "fixture",
+            "account": "fixture",
+            "model": "fixture",
+            "outcome": "done"
+          },
+          "cells": [],
+          "runs": [
+            {
+              "calls": -9007199254740991,
+              "failed": -9007199254740991,
+              "tokens": {
+                "input": 1,
+                "output": 1,
+                "cacheRead": 1,
+                "cacheWrite": 1
+              },
+              "listUsd": 1,
+              "paidUsd": 1,
+              "unpriced": -9007199254740991,
+              "ms": 1,
+              "timed": -9007199254740991,
+              "id": "fixture",
+              "at": "fixture",
+              "endedAt": "fixture",
+              "source": "fixture",
+              "about": "fixture",
+              "accounts": [
+                "fixture"
+              ],
+              "models": [
+                "fixture"
+              ],
+              "outcome": "done",
+              "why": null,
+              "items": [
+                {
+                  "id": "fixture",
+                  "title": "fixture",
+                  "project": "fixture",
+                  "state": "fixture",
+                  "unaccepted": true
+                }
+              ],
+              "itemCount": -9007199254740991,
+              "session": {
+                "id": "fixture",
+                "harness": "fixture",
+                "title": null
+              }
+            }
+          ],
+          "matching": -9007199254740991,
+          "next": "fixture",
+          "notes": []
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "subjects": [],
+          "replayed": true
+        }
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "work.aiUsage",
+    "params": {
+      "since": "fixture",
+      "until": "fixture",
+      "tz": "fixture",
+      "kind": "integration",
+      "source": "fixture",
+      "account": "fixture",
+      "model": "fixture",
+      "outcome": "done",
+      "limit": 1,
+      "before": "fixture",
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "v": 1,
+        "verb": "fixture",
+        "ok": true,
+        "data": {
+          "window": {
+            "from": "fixture",
+            "to": "fixture",
+            "tz": "fixture",
+            "label": "fixture",
+            "grain": "hour",
+            "buckets": []
+          },
+          "pauses": [],
+          "held": [],
+          "sources": [],
+          "accounts": [],
+          "only": {
+            "kind": "integration",
+            "source": "fixture",
+            "account": "fixture",
+            "model": "fixture",
+            "outcome": "done"
+          },
+          "cells": [],
+          "runs": [
+            {
+              "calls": -9007199254740991,
+              "failed": -9007199254740991,
+              "tokens": {
+                "input": 1,
+                "output": 1,
+                "cacheRead": 1,
+                "cacheWrite": 1
+              },
+              "listUsd": 1,
+              "paidUsd": 1,
+              "unpriced": -9007199254740991,
+              "ms": 1,
+              "timed": -9007199254740991,
+              "id": "fixture",
+              "at": "fixture",
+              "endedAt": "fixture",
+              "source": "fixture",
+              "about": "fixture",
+              "accounts": [],
+              "models": [],
+              "outcome": "done",
+              "why": "fixture",
+              "items": [],
+              "itemCount": -9007199254740991,
+              "session": null
+            }
+          ],
+          "matching": -9007199254740991,
+          "next": "fixture",
+          "notes": []
+        },
+        "diagnostics": [],
+        "next": [],
+        "dryRun": true,
+        "receipt": {
+          "requestId": "fixture",
+          "changes": [],
+          "subjects": [],
+          "replayed": true
+        }
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "work.aiUsage",
+    "params": {
+      "since": "fixture",
+      "until": "fixture",
+      "tz": "fixture",
+      "kind": "integration",
+      "source": "fixture",
+      "account": "fixture",
+      "model": "fixture",
+      "outcome": "done",
+      "limit": 1,
+      "before": "fixture",
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "work.aiUsage",
+    "params": {
+      "since": "fixture",
+      "until": "fixture",
+      "tz": "fixture",
+      "kind": "integration",
+      "source": "fixture",
+      "account": "fixture",
+      "model": "fixture",
+      "outcome": "done",
+      "limit": 1,
+      "before": "fixture",
+      "call": {
+        "request": "fixture",
+        "dryRun": true,
+        "ownerSaid": "fixture",
+        "override": "fixture",
+        "project": "fixture"
+      }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "work.aiUsage",
+    "params": {
+      "since": "fixture",
+      "until": "fixture",
+      "tz": "fixture",
+      "kind": "integration",
+      "source": "fixture",
+      "account": "fixture",
+      "model": "fixture",
+      "outcome": "done",
+      "limit": 1,
+      "before": "fixture",
       "call": {
         "request": "fixture",
         "dryRun": true,

@@ -545,7 +545,16 @@ describe("subjects of live reads", () => {
         const everything = [...SUBJECT_NAMES];
         const quiet = WORK_READ_NAMES.filter((name) => !showsAny(name, {}, everything));
 
-        expect(quiet.map(String).sort()).toEqual(["about", "connectorCheck", "myGet", "openers", "people", "uiGet"]);
+        expect(quiet.map(String).sort()).toEqual([
+            "about",
+            "aiUsage",
+            "connectorCheck",
+            "myGet",
+            "openers",
+            "people",
+            "readers",
+            "uiGet",
+        ]);
         expect(showsAny("a-method-of-a-newer-table", {}, ["items"])).toBe(true);
         expect([showsAny("integrations", {}, ["settings"]), showsAny("routines", {}, ["settings"])]).toEqual([
             true,

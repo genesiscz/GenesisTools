@@ -30,7 +30,7 @@ public enum UsageFormat {
         usd(value) + ((unknown ?? 0) > 0 ? " +?" : "")
     }
 
-    /// "$0.42", "$12.30", "$1,501".
+    /// "$0.42", "$12.30", "$1,501". Under a cent it shows four decimals, because "$0.00" reads as nothing paid.
     public static func usd(_ value: Double?) -> String {
         guard let value, value.isFinite else { return "—" }
         if abs(value) >= 1000 {
@@ -41,7 +41,8 @@ public enum UsageFormat {
             formatter.maximumFractionDigits = 0
             return "$" + (formatter.string(from: NSNumber(value: value.rounded())) ?? String(Int(value.rounded())))
         }
-        return String(format: "$%.2f", locale: locale, value)
+        if value > 0, value < 0.0001 { return "<$0.0001" }
+        return String(format: value > 0 && value < 0.01 ? "$%.4f" : "$%.2f", locale: locale, value)
     }
 
     /// "830", "12.4K", "6.7M", "1.2B".

@@ -461,6 +461,7 @@ export function registerWorkCommands(program: Command): void {
     commands.get("integrationUse")?.alias("integration-use");
     commands.get("outboxRun")?.alias("outbox-run");
     commands.get("startAgent")?.alias("start-agent");
+    commands.get("aiUsage")?.alias("ai-usage");
     commands.get("reminderDraft")?.alias("reminder-draft");
     commands.get("reminderWrite")?.alias("reminder-write");
     commands.get("weekAccept")?.alias("week-accept");

@@ -181,7 +181,7 @@ struct UsageMain: View {
             case "b": UsageSettingsSketchLimitsB(usage: usage, settings: preferences.settings)
             default: UsageLimitsSection(usage: usage, settings: preferences.settings)
             }
-        case .calls: UsageCallsSection(usage: usage)
+        case .calls: UsageCallsSection(usage: usage) { ref in model.apply(HubRequest(["--work", ref])) }
         case .spend: UsageSpendSection(usage: usage, settings: preferences.settings)
         case .waste: UsageWasteSection(usage: usage)
         case .attribution: UsageAttributionSection(usage: usage)

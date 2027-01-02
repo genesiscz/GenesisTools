@@ -3,14 +3,13 @@
  * which subscription may read, and nothing is sent before his yes.
  */
 import { randomBytes } from "node:crypto";
-import { MODEL_ROLES } from "@genesiscz/utils/ai/catalog/roles";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
+import { TEXT_OFFERS } from "@genesiscz/utils/ai/consent/offers";
 import { AiUseStopped, openAiUse } from "@genesiscz/utils/ai/consent/open";
-import type { AiUse } from "@genesiscz/utils/ai/consent/types";
 import { callLLMStructured } from "@genesiscz/utils/ai/core/call";
+import { failureWords } from "@genesiscz/utils/ai/core/failure-words";
 import { isSubscriptionTarget, ModelAccessError, resolveAllowedTarget } from "@genesiscz/utils/ai/core/model-access";
 import type { ResolvedBinding } from "@genesiscz/utils/ai/core/types";
-import { OPENAI_FAMILY_MODELS } from "@genesiscz/utils/ai/openai/sub-models-static";
 import type { UsageTag } from "@genesiscz/utils/ai/usage/types";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { errorMessage } from "@genesiscz/utils/error-message";
@@ -25,15 +24,8 @@ import type { ReaderOption } from "@genesiscz/utils/work/integrations/shapes";
 import { NoObjectGeneratedError } from "ai";
 import { COSTS_MONEY, READER_APP, type ReaderKind, type ReaderOf, stopped, withoutKey } from "./kind";
 
-/** The subscriptions that the question offers, best first, with the model for each. */
-const OFFERS: AiUse["offers"] = [
-    { provider: "anthropic-sub", model: MODEL_ROLES.anthropic.workIntake, modelTitle: "Claude Sonnet 5.6" },
-    { provider: "openai-sub", model: OPENAI_FAMILY_MODELS.astra, modelTitle: "GPT-6.3 Astra" },
-    { provider: "grok-sub", model: MODEL_ROLES.xai.default, modelTitle: "Grok" },
-];
 /** Thinking counts in it too. A page has at most 25 lines, and most of them are no task. */
 const MAX_OUTPUT_TOKENS = 6_000;
-const REASON_MAX = 200;
 
 /** The next request would pass the limit of the day, so it is not sent. */
 class DayIsSpent extends Error {}
@@ -53,7 +45,7 @@ const live: AccountDeps = {
     accounts: async () => (await AiConfigStore.readOnly()).accounts().filter(({ enabled }) => enabled),
 };
 
-const modelFor = (provider: string) => OFFERS.find((offer) => offer.provider === provider)?.model;
+const modelFor = (provider: string) => TEXT_OFFERS.find((offer) => offer.provider === provider)?.model;
 
 /** What the usage ledger and the account question say about one read of an integration. */
 const readUse = (integration: string) => `read-${integration}`;
@@ -120,7 +112,7 @@ export function accountReader(deps: Partial<AccountDeps> = {}): ReaderKind<"acco
                     toolTitle: "Work",
                     use: readUse(integration),
                     title: `Read ${label} and find your tasks`,
-                    offers: OFFERS,
+                    offers: TEXT_OFFERS,
                 },
                 about: aboutOf(ask),
                 counted: Math.ceil((system.length + prompt.length) / 4) + MAX_OUTPUT_TOKENS / 4,
@@ -194,7 +186,7 @@ export function accountReader(deps: Partial<AccountDeps> = {}): ReaderKind<"acco
 
                 return NoObjectGeneratedError.isInstance(error)
                     ? stopped("unreadable", "The model did not answer: its answer does not read")
-                    : stopped("failed", `The model did not answer: ${errorMessage(error).slice(0, REASON_MAX)}`);
+                    : stopped("failed", `The model did not answer. ${failureWords(error)}`);
             }
         },
 

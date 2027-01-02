@@ -9,6 +9,23 @@ export interface UsageTag {
     use: string;
     run: string;
     about: string;
+    /** The ids of the work items that the call was for. */
+    items?: readonly string[];
+}
+
+/** What an emitter may say in `meta` beside the tag. Each one is optional, and a reader takes an absent one as not known. */
+export interface UsageCallFacts {
+    /** How long the request took. */
+    ms?: number;
+    /** One short plain reason: the request went out and brought nothing. */
+    failed?: string;
+    /** What speech is priced by. */
+    characters?: number;
+    /** Seconds of sound. */
+    seconds?: number;
+    /** What the service counts in, when it is no money. */
+    credits?: number;
+    images?: number;
 }
 
 /**
@@ -80,7 +97,8 @@ export interface UsageEvent {
      * Emitter-specific detail. Known keys, by emitter:
      *  - claude usage poller: `{ kind: "bucket-snapshot", bucket, utilization, resetsAt }`
      *  - ai-proxy ledger: `{ kind: "proxy-request", client }`
-     *  - core calls: `{ cacheReadTokens, cacheWriteTokens }`, and `{ use, run, about }` ({@link UsageTag})
+     *  - core calls: `{ cacheReadTokens, cacheWriteTokens }`, `{ use, run, about, items }` ({@link UsageTag}), and
+     *    `{ ms, failed }` ({@link UsageCallFacts})
      *
      * This is the CALLER's namespace: the layer never writes into it.
      */

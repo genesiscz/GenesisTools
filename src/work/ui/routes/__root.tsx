@@ -238,6 +238,7 @@ const VIEW_PLACES: Record<string, string | undefined> = {
     "/waits": "Waits",
     "/workload": "Workload",
     "/charts": "Charts",
+    "/ai": "AI usage",
 };
 
 /** The words of the top bar: the place, never a second heading (each page has its own h1). */

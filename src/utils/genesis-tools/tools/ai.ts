@@ -87,6 +87,11 @@ export function aiConfigSecretExportCommand(): string {
     return `${toolCommand("ai config secret export")} --out <file>`;
 }
 
+/** What the owner said yes to, for each tool and kind of work. */
+export function aiConsentListCommand(): string {
+    return toolCommand("ai consent list");
+}
+
 /** Imports a vault export. */
 export function aiConfigSecretImportCommand(): string {
     return toolCommand("ai config secret import");

@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { randomBytes, randomUUID } from "node:crypto";
 import { errorDiagnostic, failReply, okReply, type Reply } from "@genesiscz/utils/output/reply";
 import type { AgentPort } from "./agents/doors";
+import type { AiUsagePort } from "./ai-usage/doors";
 import type { IntegrationPort } from "./integrations/doors";
 import type { ContextStamp } from "./model/change";
 import type { Actor, Item } from "./model/item";
@@ -51,6 +52,8 @@ export interface WorkPorts {
     agents?: AgentPort;
     /** The model and notes of this Mac for a reminder draft; without them reminderWrite answers WRITER_MISSING. */
     reminderWriter?: ReminderWriterPort;
+    /** The AI accounts of this Mac and what they did; without them aiUsage answers AI_USAGE_MISSING. */
+    aiUsage?: AiUsagePort;
     /** The people of the store; a host without people answers people, peopleAdd and peopleSet with PEOPLE_MISSING. */
     people?: PeoplePort;
 }

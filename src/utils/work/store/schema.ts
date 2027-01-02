@@ -477,4 +477,23 @@ export const WORK_MIGRATIONS: Migration[] = [
             db.run("ALTER TABLE intake_state ADD COLUMN bound TEXT");
         },
     },
+    {
+        id: "2027-01-work-intake-stops",
+        description: "intake: from when to when an integration stood still, and why",
+        apply(db) {
+            // Run state of this Mac, like intake_state: not journaled.
+            db.run(`CREATE TABLE intake_stops (
+                id INTEGER PRIMARY KEY,
+                integration TEXT NOT NULL,
+                from_ts TEXT NOT NULL,
+                to_ts TEXT,
+                outcome TEXT NOT NULL,
+                problem TEXT,
+                fix_command TEXT,
+                fix_sentence TEXT
+            )`);
+            db.run("CREATE UNIQUE INDEX intake_stops_open ON intake_stops (integration) WHERE to_ts IS NULL");
+            db.run("CREATE INDEX intake_stops_from ON intake_stops (from_ts)");
+        },
+    },
 ];

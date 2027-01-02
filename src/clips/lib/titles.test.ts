@@ -383,8 +383,12 @@ describe("the account of the titles", () => {
         await door.close?.();
         expect(binds).toEqual(["work", "personal"]);
         const { events } = queryUsage({ from: "2026-01-01T00:00:00.000Z", to: "2100-01-01T00:00:00.000Z" });
-        expect(events.map((event) => [event.accountId, event.meta?.use, typeof event.meta?.run])).toEqual([
-            ["acc_personal", "titles", "string"],
+        // The refused call stands in the log too, with its reason and no tokens.
+        expect(
+            events.map(({ accountId, meta }) => [accountId, meta?.use, typeof meta?.run, typeof meta?.failed])
+        ).toEqual([
+            ["acc_work", "titles", "string", "string"],
+            ["acc_personal", "titles", "string", "undefined"],
         ]);
         expect(notices).toHaveLength(1);
         expect(notices[0].message).toContain("50 tokens");

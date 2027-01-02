@@ -1,0 +1,24 @@
+/*
+ * The colours of the chart's parts, as tokens of this page. The themes' own --chart-* tokens do not hold seven parts
+ * apart (gold-bento's fail the colour-vision check), so this is the validated categorical set of the dataviz skill.
+ */
+:root {
+    --ai-series-1: #338ced;
+    --ai-series-2: #e76624;
+    --ai-series-3: #00a888;
+    --ai-series-4: #d28e05;
+    --ai-series-5: #e24d8b;
+    --ai-series-6: #0aac23;
+    --ai-series-7: #9887ef;
+    --ai-series-other: color-mix(in oklab, var(--muted-foreground) 70%, var(--background));
+}
+
+.light {
+    --ai-series-1: #257de0;
+    --ai-series-2: #f47230;
+    --ai-series-3: #00b894;
+    --ai-series-4: #f2a600;
+    --ai-series-5: #ee7fac;
+    --ai-series-6: #008a17;
+    --ai-series-7: #6a4ce2;
+}

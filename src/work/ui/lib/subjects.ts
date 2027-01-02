@@ -95,6 +95,8 @@ const SHOWN: Record<WorkReadName, (params: Params) => Shown> = {
     // None of these reads the journal: machine facts and people, which their own writes refresh.
     openers: () => NOTHING,
     about: () => NOTHING,
+    // What the accounts used stands outside the journal, and the page reads it again by its own clock.
+    aiUsage: () => NOTHING,
     people: () => NOTHING,
     readers: () => NOTHING,
     connectorCheck: () => NOTHING,

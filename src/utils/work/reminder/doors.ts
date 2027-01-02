@@ -17,7 +17,13 @@ import {
 /** The parts of the Mac that a model draft needs: the owner's notes that a model may read, and a subscription model. */
 export interface ReminderWriterPort {
     notes(who: string): Promise<OwnerNotes>;
-    write(ask: { system: string; prompt: string }): Promise<{ text: string; by: string }>;
+    /** `items`: the ids it writes about, for the log of the AI runs. An agent does not wait in front of a question. */
+    write(ask: {
+        system: string;
+        prompt: string;
+        items: string[];
+        asker: "person" | "agent";
+    }): Promise<{ text: string; by: string }>;
 }
 
 export interface WriterRefusal {
@@ -126,12 +132,19 @@ export async function writeReply(
             notes,
             now: ask.now,
         });
-        const { text, by } = await ask.writer.write({ system, prompt });
+        const { text, by } = await ask.writer.write({
+            system,
+            prompt,
+            items: result.refs,
+            asker: ask.ctx.actor.kind === "agent" ? "agent" : "person",
+        });
         return okReply("reminderWrite", { ...result, text: text.trim(), by });
     } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        // A refused account says how to repair it; the class is not imported, so this door loads no AI code.
+        const fix = error instanceof Error && "fix" in error && typeof error.fix === "string" ? ` ${error.fix}` : "";
         return failReply("reminderWrite", [
-            errorDiagnostic("WRITE_FAILED", `${message} The fixed text of reminder-draft still works.`),
+            errorDiagnostic("WRITE_FAILED", `${message}${fix} The fixed text of reminder-draft still works.`),
         ]);
     }
 }

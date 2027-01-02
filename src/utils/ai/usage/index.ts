@@ -14,12 +14,14 @@ export { dayFilePath, firstUsageDay, parseBound, usageDir, utcDayOf } from "./pa
 export { emptyAggregate, emptyBuckets, queryUsage } from "./query";
 export { catalogCostUsd, recordUsage } from "./record";
 export { isValidTimeZone, spendBucketKey, systemTimeZone } from "./series-keys";
+export type { TokenSplit } from "./tokens";
 export type {
     AccountRef,
     SpendGrain,
     SpendSeriesBucket,
     SpendSeriesPoint,
     UsageAggregate,
+    UsageCallFacts,
     UsageEvent,
     UsageEventInput,
     UsageQuery,

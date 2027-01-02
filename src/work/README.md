@@ -662,6 +662,31 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
 - **What nobody judged for a week** stands in triage in a group of its own, "Found, not touched for a week", so one
   selection drops it. Nothing is dropped by itself, and what an agent spotted never stands there.
 
+## AI usage: what the accounts did
+
+```bash
+tools work ai-usage                            # the last 7 days: sums, pauses, and the newest runs
+tools work ai-usage --since 24h --outcome failed
+tools work ai-usage --source integration:mail --json
+```
+
+The page **AI usage** of the dashboard, and the part "AI runs" of the hub's Usage view, show the same answer. It joins the
+call log of the AI layer, the usage of the agents' sessions and the journal of this store
+([ADR 0183](../../docs/adr/0183-the-log-of-ai-runs-is-joined-on-read.md)).
+
+- **A run** is one read of an integration, one day of an agent that touched an item, one text that a model wrote, or the
+  calls of another tool that belong together. It names the account, the model that answered, the tokens by kind, the
+  price, the time and the items.
+- **List price and paid** are two numbers. A subscription shows what the calls would cost at the list price, and nobody
+  was charged that. Paid is money that an account billed.
+- **A paused integration** says since when it stands still, why, and what repairs it. A read that holds the lock now says
+  until when, so a killed read explains itself.
+- **The tokens of an agent** are everything that its session used on that day, also for other things.
+
+A model that writes for you (a reminder, an answer of `tools brain`) asks once which subscription it may use. The model
+that you set for the tool (`tools ai config default set chat --app work`) is used with no question, when it is a
+subscription. `tools ai consent list` shows what you allowed.
+
 ## Routines
 
 A routine tells you a short list from this store at a time of the day, or some minutes before a meeting. It reads the

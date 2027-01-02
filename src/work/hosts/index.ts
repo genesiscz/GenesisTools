@@ -29,6 +29,7 @@ export const PORT_NEEDS: Record<keyof WorkPorts, Capability | null> = {
     routines: "routines",
     agents: "sessions",
     reminderWriter: "machine",
+    aiUsage: "machine",
     people: "people",
     connectors: null,
 };
