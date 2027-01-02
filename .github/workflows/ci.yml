@@ -22,6 +22,12 @@ on:
         type: boolean
         default: false
 
+# Only the newest commit of a branch or a pull request keeps its run: a push ends the run of the commit before it, on
+# master too. A run that somebody started by hand has a group of its own, so no push ends it.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # Decide which OSes the test matrix runs on.
   # ubuntu always; windows-latest only when the PR carries the label "Windows", or on a
