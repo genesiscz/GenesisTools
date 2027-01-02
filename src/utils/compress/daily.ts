@@ -160,9 +160,12 @@ export interface DailyPassReport {
     compression: DailyPassReports;
     /** The `agents-objects` step; null when it failed (the error is in the day log). */
     objectStore: MaintenanceReport | null;
-    /** The `metrics-keep` step; null when no metric has a keep rule, in a test home, or when it failed. */
-    metricsKeep?: MetricPruneResult | null;
+    /** The `metrics-keep` step; null when no metric has a keep rule or in a test home. */
+    metricsKeep?: MetricKeepStep;
 }
+
+/** `failed`: a rule is there and the pass did not run (the reason is in the day log). */
+export type MetricKeepStep = MetricPruneResult | "failed" | null;
 
 /** A first pass over a large store takes minutes; the usual two minutes of a call would give up on it. */
 const KEEP_TIMEOUT_MS = 60 * 60_000;
@@ -194,7 +197,7 @@ export async function runMetricsKeepStep({
 }: {
     path: string;
     prune?: (params: MetricsParams<"prune">) => Promise<MetricPruneResult | null>;
-}): Promise<MetricPruneResult | null> {
+}): Promise<MetricKeepStep> {
     try {
         const store = MetricsStore.openReadOnly(path);
         const ruled = store?.keepRules().some((rule) => rule.keep !== undefined) ?? false;
@@ -206,17 +209,18 @@ export async function runMetricsKeepStep({
 
         const result = await prune({});
 
-        if (result) {
-            logger.info(
-                { moved: result.moved, failed: result.failed },
-                "[compress] daily pass, metrics-keep: old single events moved into daily totals"
-            );
+        if (!result) {
+            return "failed";
         }
 
+        logger.info(
+            { moved: result.moved, failed: result.failed },
+            "[compress] daily pass, metrics-keep: old single events moved into daily totals"
+        );
         return result;
     } catch (err) {
         logger.error({ err }, "[compress] daily pass, metrics-keep failed; it removes nothing before it is totalled");
-        return null;
+        return "failed";
     }
 }
 

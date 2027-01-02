@@ -241,7 +241,7 @@ async function runDaily(options: { dryRun?: boolean; json?: boolean }): Promise<
 
 /**
  * Prints a finished daily pass. Exit status 1 when a file of a target did not compress (its plain file is kept), or
- * when the agents-objects step failed or found another pass holding its lock, in the JSON form too: a script reads
+ * when the agents-objects or metrics-keep step failed or found another pass holding its lock, in the JSON form too: a script reads
  * the status, not the text.
  */
 export function reportDailyPass({ compression, objectStore, metricsKeep }: DailyPassReport, json: boolean): void {
@@ -253,7 +253,7 @@ export function reportDailyPass({ compression, objectStore, metricsKeep }: Daily
         failed: report.failed,
     }));
 
-    const keepFailed = (metricsKeep?.failed.length ?? 0) > 0;
+    const keepFailed = metricsKeep === "failed" || (metricsKeep?.failed.length ?? 0) > 0;
 
     if (
         summary.some((item) => item.failed.length > 0) ||
@@ -277,7 +277,9 @@ export function reportDailyPass({ compression, objectStore, metricsKeep }: Daily
 
     out.println(`${pc.bold("agents-objects")}: ${objectStore ? summaryLine(objectStore) : "failed, see the day log"}`);
 
-    if (metricsKeep) {
+    if (metricsKeep === "failed") {
+        out.println(`${pc.bold("metrics-keep")}: failed, see the day log`);
+    } else if (metricsKeep) {
         out.println(
             `${pc.bold("metrics-keep")}: ${metricsKeep.moved.toLocaleString("en-US")} single events moved into daily totals, ${metricsKeep.failed.length} failed`
         );

@@ -3086,6 +3086,7 @@ describe("daily pass: metrics-keep", () => {
         const failing = async () => {
             throw new Error("the service is gone");
         };
-        expect(await runMetricsKeepStep({ path, prune: failing })).toBeNull();
+        expect(await runMetricsKeepStep({ path, prune: failing })).toBe("failed");
+        expect(await runMetricsKeepStep({ path, prune: async () => null })).toBe("failed");
     });
 });
