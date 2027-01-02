@@ -1,12 +1,7 @@
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { safeSessionId } from "@genesiscz/utils/agents/session-id";
-import {
-    readLastLines,
-    readLinesBackwardSync,
-    readLinesSync,
-    readPlainLinesSync,
-} from "@genesiscz/utils/fs/read-lines";
+import { readLinesBackwardSync, readLinesSync, readPlainLinesSync } from "@genesiscz/utils/fs/read-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import type { RmBashWrite } from "@genesiscz/utils/rm";
@@ -199,21 +194,12 @@ function parseLine(line: string): ChangeLogRow | null {
 /**
  * Every row of the change log at `path`, with the count of lines that are not rows (torn, corrupt, foreign) so a
  * caller can say so. A missing log has no rows and carries `missing: true`; any other read error throws.
- * `lastBytes` reads only the end of the log, for a caller that shows the newest changes of a session with a large one.
  */
-export function readChangeLogFile(
-    path: string,
-    { lastBytes }: { lastBytes?: number } = {}
-): { rows: ChangeLogRow[]; skipped: number; missing?: true } {
+export function readChangeLogFile(path: string): { rows: ChangeLogRow[]; skipped: number; missing?: true } {
     const rows: ChangeLogRow[] = [];
     let skipped = 0;
     try {
-        const lines =
-            lastBytes === undefined
-                ? readPlainLinesSync(path, 256 * 1024)
-                : readLastLines(path, { maxBytes: lastBytes }).lines;
-
-        for (const line of lines) {
+        for (const line of readPlainLinesSync(path, 256 * 1024)) {
             const row = parseLine(line);
             if (row) {
                 rows.push(row);
@@ -348,6 +334,60 @@ function recentRows({
     }
 
     return newestFirst.reverse();
+}
+
+/** A row's `path` as written on its raw line, when it holds nothing to unescape. */
+const RAW_PATH = /"path":"([^"\\]*)"/;
+
+/**
+ * The newest row of each file that `session` changed, newest first, at most `limit` files. The log is read from its end
+ * until `limit` different files are known and the rows are older than the last of them by more than
+ * `ROW_ORDER_SLACK_MS`, and never further than `maxBytes`: one file changed thousands of times does not hide the files
+ * before it. A line about a file that is already known is not parsed. Throws when the log cannot be opened.
+ */
+export function readNewestChangedFiles({
+    path,
+    session,
+    limit,
+    maxBytes,
+}: {
+    path: string;
+    session: string;
+    limit: number;
+    maxBytes: number;
+}): ChangeLogRow[] {
+    const newest = new Map<string, ChangeLogRow>();
+    let stopBefore: number | undefined;
+
+    for (const line of readLinesBackwardSync(path, { chunkBytes: WALK_CHUNK_BYTES, maxBytes })) {
+        if (stopBefore !== undefined) {
+            const ts = RAW_TS.exec(line)?.[1];
+
+            if (ts !== undefined && Date.parse(ts) < stopBefore) {
+                break;
+            }
+        }
+
+        const rawPath = RAW_PATH.exec(line)?.[1];
+
+        if (rawPath !== undefined && newest.has(rawPath)) {
+            continue;
+        }
+
+        const row = parseLine(line);
+
+        if (row?.session !== session || newest.has(row.path)) {
+            continue;
+        }
+
+        newest.set(row.path, row);
+
+        if (newest.size === limit) {
+            stopBefore = Date.parse(row.ts) - ROW_ORDER_SLACK_MS;
+        }
+    }
+
+    return [...newest.values()].sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, limit);
 }
 
 /** How much of a change log `walkChangeLogs` reads at a time; the next chunk is read only while rows are still due. */

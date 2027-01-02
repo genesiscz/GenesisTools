@@ -1428,6 +1428,28 @@ describe("widget source and delivery contracts", () => {
         expect(files[99].path).toBe(`/fixture/${count - 100}.ts`);
     });
 
+    test("one file changed thousands of times does not hide the files changed before it", async () => {
+        const directory = await root();
+        const file = join(directory, "changes.jsonl");
+        const row = (path: string, index: number) =>
+            SafeJSON.stringify({
+                session: target.sessionId,
+                path,
+                ts: new Date(Date.UTC(2026, 0, 1) + index * 1000).toISOString(),
+                source: "edit",
+                cwd: "x".repeat(1000),
+            });
+        const older = ["/fixture/one.ts", "/fixture/two.ts"].map((path, index) => row(path, index));
+        const busy = Array.from({ length: 3000 }, (_, index) => row("/fixture/busy.ts", index + 2));
+        await writeFile(file, [...older, ...busy].join("\n"));
+
+        expect(readWidgetChanges({ target, path: file }).files.map((entry) => entry.path)).toEqual([
+            "/fixture/busy.ts",
+            "/fixture/two.ts",
+            "/fixture/one.ts",
+        ]);
+    });
+
     test("filters hide presentation without changing pins or losing the selected-session query", async () => {
         const directory = await root();
         const key = widgetSessionKey(target);

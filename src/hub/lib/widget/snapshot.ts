@@ -41,7 +41,7 @@ import { type ShownRef, shownRefs } from "@app/question/lib/ref-links";
 import { askedAtOf, INBOX_STALE_MS, waitingSet, waitsOnHuman } from "@app/question/lib/waiting/set";
 import { type CallerBrief, type CallerRecord, callerBrief } from "@genesiscz/utils/agent/identity/caller-record";
 import type { TranscriptAnchor } from "@genesiscz/utils/agent/source-anchor";
-import { changeLogPath, readChangeLogFile } from "@genesiscz/utils/agents/change-log";
+import { changeLogPath, readNewestChangedFiles } from "@genesiscz/utils/agents/change-log";
 import { openQuestions, sessionsWithDialogRecords } from "@genesiscz/utils/agents/dialogs/store";
 import { type DialogProvider, type OpenQuestion, openQuestionKey } from "@genesiscz/utils/agents/dialogs/types";
 import { isAccountProviderAlias } from "@genesiscz/utils/ai/providers/alias-list";
@@ -859,11 +859,11 @@ type WidgetChanges = { available: boolean; files: { path: string; at: string; so
 const changesCache = new Map<string, { identity: string; sessionId: string; result: WidgetChanges }>();
 const CHANGES_CACHE_LIMIT = 16;
 /**
- * The end of the ledger that the list of the newest 100 files is made from. A long session writes 15 to 32 MB; its last
- * 2 MB named over 1,600 files and parse in 2 to 11 ms (2026-12-31). A ledger over 16 MiB was refused before, which put
- * a permanent "Some sources are unavailable" into the panel.
+ * The furthest the list of the newest 100 files reads back from the end of a ledger. A long session writes 15 to 32 MB,
+ * and the read normally stops long before, at the hundredth different file. A ledger over 16 MiB was refused before,
+ * which put a permanent "Some sources are unavailable" into the panel.
  */
-const CHANGES_READ_BYTES = 2 * 1024 * 1024;
+const CHANGES_READ_BYTES = 32 * 1024 * 1024;
 
 export function readWidgetChanges({
     target,
@@ -897,13 +897,13 @@ export function readWidgetChanges({
 }
 
 function parseWidgetChanges(path: string, target: WidgetTarget): WidgetChanges {
-    const files = new Map<string, { path: string; at: string; source: string }>();
-    for (const row of readChangeLogFile(path, { lastBytes: CHANGES_READ_BYTES }).rows) {
-        if (row.session === target.sessionId) {
-            files.set(row.path, { path: row.path, at: row.ts, source: row.source });
-        }
-    }
-    return { available: true, files: [...files.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 100) };
+    const rows = readNewestChangedFiles({
+        path,
+        session: target.sessionId,
+        limit: 100,
+        maxBytes: CHANGES_READ_BYTES,
+    });
+    return { available: true, files: rows.map((row) => ({ path: row.path, at: row.ts, source: row.source })) };
 }
 
 /** An inbox item's `title`, when the decision has text to show: its title, else its prompt as cards show it. */
