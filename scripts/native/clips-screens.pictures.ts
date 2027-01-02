@@ -24,10 +24,10 @@ export async function sizeOf(file: string): Promise<{ width: number; height: num
     };
 }
 
-/** An sRGB PNG, not wider than WIDTH. */
-export async function publish(source: string, target: string): Promise<void> {
+/** An sRGB PNG, not wider than `most`. */
+export async function publish(source: string, target: string, most = WIDTH): Promise<void> {
     const { width } = await sizeOf(source);
-    const resize = width > WIDTH ? ["--resampleWidth", String(WIDTH)] : [];
+    const resize = width > most ? ["--resampleWidth", String(most)] : [];
     const { code, text } = await capture([
         "sips",
         "-s",
