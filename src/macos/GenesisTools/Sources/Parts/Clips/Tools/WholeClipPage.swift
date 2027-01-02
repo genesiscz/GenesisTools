@@ -312,8 +312,8 @@ extension ClipsWindowModel {
 
     /// "Face on top" is only true while the face is on top.
     func title(of option: ClipsLook.Option) -> String {
-        guard option.id == "steady", ["steady", "moving"].contains(look?.layout.value ?? ""), let layout = layoutInHand, let swap = layout.params?.first(where: { $0.id == "swap" }),
-              edit.value(swap, of: layout)?.flag == true else { return option.title }
+        guard option.id == "steady", ["steady", "moving"].contains(look?.layout.value ?? ""),
+              scene.map({ $0.layout == "camera-below" }) ?? layoutInHand.map(isSwapped) ?? false else { return option.title }
         return "Face below"
     }
 }

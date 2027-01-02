@@ -89,6 +89,7 @@ final class ClipsLayoutTests: ClipsWindowCase {
         let layout = try XCTUnwrap(model.layoutInHand), parts = try XCTUnwrap(model.partsInHand(of: layout))
         let game = try XCTUnwrap(model.layoutShown?.parts.first { $0.id == "game" && !$0.soft })
         XCTAssertTrue(model.isSwapped(layout), "the game stands above")
+        XCTAssertEqual(model.title(of: .init(id: "steady", title: "Face on top")), "Face below", "the page of the clip names it so, too")
         XCTAssertEqual(parts.seam, game.canvas.height, accuracy: 1e-9)
         XCTAssertEqual(parts.above, game.source)
     }

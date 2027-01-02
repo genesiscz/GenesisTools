@@ -26,6 +26,8 @@ struct TimelineContent: Equatable {
         /// When it has a key, in seconds of the clip.
         var keys: [Double] = []
         var ref: ItemRef { ItemRef(kind: kind, id: id) }
+        /// The sign in the block. What has no reason of its own, as a picture, has the sign of its tool and never an empty dot.
+        var symbol: String { own ?? (tint == .other ? ToolNames[tool].symbol : tint.symbol) }
     }
 
     let duration: Double
