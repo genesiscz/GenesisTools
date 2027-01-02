@@ -5,8 +5,11 @@ import type { Proposal } from "../proposals";
 
 /** What carries the words of the clip. It is there for the whole clip and is no decoration. */
 const CARRIES_WORDS: ReadonlySet<string> = new Set(["acting-captions", "hook-text"]);
-/** They state a number or a fact that was read by a machine. In a real clip one of them was wrong, so a person looks first. */
-const NEEDS_A_LOOK: ReadonlySet<string> = new Set(["score-change", "fact-check", "called-it"]);
+/**
+ * A person looks first: a number or a fact that a machine read (in a real clip one of them was wrong), and taking the
+ * music out, which takes the sound of the game with it. Both are offered and never put in by themselves.
+ */
+const NEEDS_A_LOOK: ReadonlySet<string> = new Set(["score-change", "fact-check", "called-it", "music-out"]);
 /** Which parts tell a story is the opinion of a model. It takes a minute out of a clip, so a person says yes to it. */
 const A_PERSON_DECIDES: ReadonlySet<string> = new Set(["tell-it-short"]);
 /** What a draft consists of: where things stand, and which seconds it has. */

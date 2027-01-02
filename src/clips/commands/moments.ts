@@ -7,13 +7,15 @@ import { out } from "@genesiscz/utils/logger";
 import { createBoxTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 import { addClip } from "../lib/add";
-import { CANDIDATE_STATE_WORDS, type CandidatesFile } from "../lib/candidates";
+import { CANDIDATE_STATE_WORDS, type CandidatesFile, readCandidates } from "../lib/candidates";
 import { startChatLoad } from "../lib/chat-load";
 import { actorHere } from "../lib/clip-decision";
-import { type CutResult, cutCandidate, setCandidateState } from "../lib/cut";
+import { type CutResult, cutCandidate, setCandidateState, setMomentLevel } from "../lib/cut";
 import { findCandidates } from "../lib/find";
+import { byLevel, levelsOf, MOMENT_LEVELS } from "../lib/moment-level";
 import { addRangeCandidate, ensureRecording } from "../lib/range-candidate";
 import { MOMENTS_BY } from "../lib/reader/moments";
+import { vodKey, vodSourceOf } from "../lib/sites";
 
 interface FindFlags {
     from?: string;
@@ -89,7 +91,7 @@ async function candidateOf({
 }
 
 function printCandidates(file: CandidatesFile): void {
-    const table = createBoxTable(["CANDIDATE", "AT", "LENGTH", "SCORE", "STATE", "WHY"]);
+    const table = createBoxTable(["CANDIDATE", "AT", "LENGTH", "SCORE", "LEVEL", "STATE", "WHY"]);
 
     for (const c of file.candidates) {
         table.push([
@@ -97,8 +99,9 @@ function printCandidates(file: CandidatesFile): void {
             formatTimecode(c.fromSec),
             `${c.toSec - c.fromSec} s`,
             c.score.toFixed(1),
+            `${c.level.is}${c.level.by === "person" ? " (yours)" : ""}`,
             CANDIDATE_STATE_WORDS[c.state],
-            c.reasons.join("; "),
+            [c.danger ? `DANGER: ${c.danger.say}` : null, ...c.reasons].filter(Boolean).join("; "),
         ]);
     }
 
@@ -129,7 +132,54 @@ function printCut({ clip, words }: CutResult, json: boolean | undefined): void {
     }
 }
 
+/** The saved moments of a recording by level: nothing is looked for again. */
+function registerLevelCommands(program: Command): void {
+    program
+        .command("levels <recording>")
+        .description("list the saved moments of a recording by level; nothing is looked for again")
+        .option("--level <levels>", `only these: ${MOMENT_LEVELS.join(", ")}, with commas between them`)
+        .option("--sort <by>", "level (best first) or score", "level")
+        .option("--json", "print the candidates file as JSON")
+        .action((recording: string, flags: { level?: string; sort: string; json?: boolean }) => {
+            const id = URL.canParse(recording) ? vodKey(vodSourceOf(recording)) : recording;
+            const file = readCandidates(id);
+
+            if (!file) {
+                throw new Error(`No moments of ${id}; \`${toolCommand("clips find")} <recording url>\` looks for them`);
+            }
+
+            const candidates = byLevel(file.candidates, { levels: levelsOf(flags.level), sort: flags.sort });
+
+            if (flags.json || isQuietOutput("text")) {
+                out.result({ ...file, candidates });
+                return;
+            }
+
+            printCandidates({ ...file, candidates });
+        });
+
+    program
+        .command("level <level> <candidate...>")
+        .description(
+            `say how good moments are (${MOMENT_LEVELS.join(", ")}); none takes your level back. The finder learns from it`
+        )
+        .action((level: string, candidates: string[]) => {
+            const said = level === "none" ? null : levelsOf(level)?.[0];
+
+            if (said === undefined) {
+                throw new Error(`A level is one of ${MOMENT_LEVELS.join(", ")}, or none`);
+            }
+
+            for (const candidate of candidates) {
+                const { level: now } = setMomentLevel(candidate, said);
+                out.println(`${candidate}: ${now.is} (${now.by})`);
+            }
+        });
+}
+
 export function registerMomentCommands(program: Command): void {
+    registerLevelCommands(program);
+
     program
         .command("find <url>")
         .description("propose the moments of a Twitch, Kick or YouTube recording")

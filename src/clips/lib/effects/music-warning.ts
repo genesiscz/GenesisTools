@@ -2,6 +2,7 @@ import { type Built, ClipEffect } from "../clip-effect";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import { type FactsFile, factsOf } from "../facts";
 import { defineParams, type ValuesOf } from "../params";
+import { gameSoundHint } from "../voice";
 import { sec } from "./make";
 import { MOVIE_SOUND } from "./music-out";
 
@@ -129,7 +130,7 @@ export class MusicWarning extends ClipEffect<typeof PARAMS> {
                       }))
                     : [],
             does: "",
-            reason: `Music plays for ${total(inSeconds)} of ${facts.durationSec.toFixed(0)} s (${where}). The app does not know which song; a known one can get the post muted or blocked.`,
+            reason: `Music plays for ${total(inSeconds)} of ${facts.durationSec.toFixed(0)} s (${where}). The app does not know which song; a known one can get the post muted or blocked.${gameSoundHint(facts)}`,
             toSec: spans.at(-1)?.toSec,
         };
     }

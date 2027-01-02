@@ -19,12 +19,16 @@ import { chatPathOf, chatStamp, isCandidatesOutdated, ratedWith } from "./chat-l
 import { messagesOf } from "./chat-messages";
 import { CHAT_DELAY_SEC, type ChatEvent, readChatEvents } from "./chat-signal";
 import { locateCandidate } from "./cut";
+import { dangerOf } from "./danger";
 import { findCandidates, mergeCandidates } from "./find";
 import { findMoments } from "./find-score";
+import { funnyLines } from "./funny-lines";
 import { momentsOfHeatmap } from "./heatmap";
+import { highlightsOf } from "./highlights";
 import { cutPointsOf } from "./measure/cut-points";
 import { type SignalsFile, saveSignals } from "./measure/results";
-import { UNRATED } from "./moment-level";
+import { learnFrom, likedChance } from "./moment-learn";
+import { finderLevel, UNRATED } from "./moment-level";
 import { byStep, stepOf } from "./moment-order";
 import { clipsDir } from "./paths";
 import { addRangeCandidate } from "./range-candidate";
@@ -765,5 +769,91 @@ describe("a search by words", () => {
             env.testing.set("GENESIS_TOOLS_HOME", before);
             rmSync(folder, { recursive: true, force: true });
         }
+    });
+});
+
+const part = (signal: string, reason: Reason, score: number): Why => ({
+    ...{ signal, reason, score, weight: 10, count: null, fromSec: 0, toSec: 5, say: signal },
+});
+
+describe("what a person taught about the moments", () => {
+    const laugh = part("chat-laugh", "chat", 1);
+    const surprise = part("chat-shock", "chat", 1);
+
+    test("a laugh that was liked stands before a surprise that was not, and few answers teach nothing", () => {
+        const examples = Array.from({ length: 8 }, () => [
+            { why: [laugh], level: "good" as const },
+            { why: [surprise], level: "low" as const },
+        ]).flat();
+        const model = learnFrom(examples);
+
+        expect(model && likedChance(model, [laugh]) > likedChance(model, [surprise])).toBe(true);
+        expect(learnFrom(examples.slice(0, 4))).toBeNull();
+    });
+
+    test("the level of the finder says what was heard, and a scream is a loud cry", () => {
+        const why = [part("scream", "shout", 0.9), laugh];
+
+        expect(highlightsOf(why)).toEqual(["laugh", "cry"]);
+        expect(finderLevel({ why, score: 20, reasons: ["9 people laughed"] })).toMatchObject({
+            is: "top",
+            by: "finder",
+            say: "a laugh and a loud cry: 9 people laughed",
+        });
+    });
+});
+
+describe("funny lines", () => {
+    const lines = [
+        { fromSec: 10, toSec: 12, text: "the pancake stole my bicycle." },
+        { fromSec: 30, toSec: 32, text: "now we drive to the harbour." },
+    ];
+
+    test("the sentence just before a laugh is the line, and one far from any laugh is not", () => {
+        expect(funnyLines({ lines, laughs: [{ atSec: 13, by: "voice" }] })).toMatchObject([
+            { fromSec: 10, by: "voice" },
+        ]);
+        expect(funnyLines({ lines, laughs: [{ atSec: 25, by: "voice" }] })).toEqual([]);
+    });
+
+    test("a line that two people write back in the chat is one too", () => {
+        const messages = ["alice", "bob"].map((who) => ({ atSec: 35, who, text: "drive to the harbour haha" }));
+
+        expect(funnyLines({ lines, laughs: [], messages })).toMatchObject([{ fromSec: 30, by: "echo" }]);
+    });
+});
+
+describe("danger", () => {
+    test("a slur inside music is red, masked and placed in the song; a song without one stays unchecked", () => {
+        const music = [{ fromSec: 0, toSec: 20 }];
+        const red = dangerOf({ words: [{ atSec: 4, text: "nigga" }], music });
+        const unchecked = dangerOf({ words: [{ atSec: 4, text: "harbour" }], music });
+
+        expect(red).toMatchObject({ level: "red", marks: [{ atSec: 4, where: "song" }] });
+        expect(red?.say).not.toContain("nigga");
+        expect(unchecked).toMatchObject({ level: "unknown", marks: [] });
+        expect(dangerOf({ words: [{ atSec: 4, text: "fuck" }] })).toBeNull();
+    });
+});
+
+describe("the end of a long moment", () => {
+    test("a late reaction after an early peak stays inside the moment", () => {
+        const events: ChatEvent[] = [
+            [1000, 30],
+            [1026, 6],
+            [1050, 6],
+        ].flatMap(([atSec, people]) =>
+            Array.from({ length: people }, (_, who) => ({
+                atSec,
+                who: `viewer-${atSec}-${who}`,
+                text: "haha",
+                kinds: ["laugh" as const],
+            }))
+        );
+        const range = { fromSec: 0, toSec: 3000, baselineFromSec: 0 };
+        const [moment] = findMoments({ events, loudness: null, ...range, limit: 1 });
+
+        expect(moment.toSec).toBeGreaterThanOrEqual(1060);
+        expect(moment.toSec - moment.fromSec).toBeLessThanOrEqual(120);
     });
 });

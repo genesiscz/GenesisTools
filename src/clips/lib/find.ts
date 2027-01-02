@@ -12,19 +12,21 @@ import {
 } from "./candidates";
 import { momentsOfCaptions } from "./caption-moments";
 import { CHAT_HISTORY_SEC, chatPathOf, ratedWith, recordRunningStream } from "./chat-load";
-import { readChatEvents } from "./chat-signal";
+import { type ChatEvent, readChatEvents } from "./chat-signal";
+import { dangerOfLines } from "./danger";
 import { findMoments, type Moment } from "./find-score";
+import { chatLaughs, endAfterSentence, funnyLines, type Laughed, sentencesOf, withFunnyLine } from "./funny-lines";
 import { momentsOfHeatmap } from "./heatmap";
 import { type Loudness, readVodLoudness, savedLevels } from "./loudness";
 import { readSignals } from "./measure/results";
 import { UNRATED } from "./moment-level";
-import { byStep } from "./moment-order";
-import { asChosen, matcherFor, tasteStamp } from "./moment-taste";
+import { asChosen, matcherFor, momentOrder, tasteStamp } from "./moment-taste";
 import { openRecording } from "./open-recording";
 import { clipsDir } from "./paths";
 import { joinReplayed, joinWords } from "./reader/join";
 import { type MomentsBy, momentsOfTrack, wordsNote } from "./reader/moments";
 import { type NoTrack, type ReadVod, type RecordingTrack, trackOf } from "./reader/recording-track";
+import type { TrackLine } from "./reader/track";
 import { namedUpload } from "./reader/uploads";
 import { noteRecording } from "./recording";
 import { joinSignals, momentsOfSignals, stillAt } from "./signal-moments";
@@ -84,7 +86,7 @@ export function mergeCandidates(found: readonly Candidate[], before: readonly Ca
             : [{ ...candidate, ...old, score: candidate.score, why: old.why.length > 0 ? old.why : candidate.why }];
     });
     // `found` is in the order that this person chose (moment-taste.ts); what was decided before takes its place in it.
-    const order = byStep();
+    const order = momentOrder();
 
     for (const old of before.filter(({ state, id }) => state !== "new" && !used.has(id))) {
         const at = merged.findIndex((candidate) => order(old, candidate) < 0);
@@ -94,14 +96,42 @@ export function mergeCandidates(found: readonly Candidate[], before: readonly Ca
     return merged;
 }
 
-function toCandidates(moments: readonly Moment[], key: string, url: string): Candidate[] {
+/** What the words add to the moments: the line that made somebody laugh, and an end that cuts no sentence. */
+function withWords(
+    moments: readonly Moment[],
+    { vodId, lines, events }: { vodId: string; lines: readonly TrackLine[] | null; events: readonly ChatEvent[] | null }
+): Moment[] {
+    if (!lines) {
+        return [...moments];
+    }
+
+    const heard = [
+        ...lines.flatMap(({ marks }) => marks.filter(({ kind }) => kind === "laugh").map(({ atSec }) => atSec)),
+        ...(readSignals(vodId)
+            ?.signals.find(({ id }) => id === "laugh")
+            ?.spans.map(({ fromSec }) => fromSec) ?? []),
+    ].map((atSec): Laughed => ({ atSec, by: "voice" }));
+    const funny = funnyLines({ lines, laughs: [...heard, ...chatLaughs(events ?? [])], messages: events ?? [] });
+    const sentences = sentencesOf(lines);
+    return moments.map((moment) => endAfterSentence(withFunnyLine(moment, funny), sentences));
+}
+
+function toCandidates(
+    moments: readonly Moment[],
+    {
+        key,
+        url,
+        lines,
+        streamer,
+    }: { key: string; url: string; lines: readonly TrackLine[] | null; streamer: string | null }
+): Candidate[] {
     return moments.map((moment) => ({
         ...moment,
         id: `${key}-${moment.fromSec}`,
         vodUrl: url,
         state: "new",
         level: UNRATED,
-        danger: null,
+        danger: lines ? dangerOfLines(lines, moment, streamer) : null,
     }));
 }
 
@@ -251,9 +281,10 @@ async function findInVod(
     const all = byWords
         ? said
         : joinMoments(joinWords({ others: joinSignals({ heard, shown, hasChat }), said, hasChat }), inside);
-    const moments = asChosen(all, streamer)
-        .slice(0, options.limit)
-        .map((moment) => ({ ...moment, reasons: [...moment.reasons, ...note] }));
+    const lines = track?.from ? track.lines : null;
+    const moments = withWords(asChosen(all, streamer).slice(0, options.limit), { vodId: key, lines, events }).map(
+        (moment) => ({ ...moment, reasons: [...moment.reasons, ...note] })
+    );
     return store(
         {
             words: track ? wordsNote(track) : undefined,
@@ -267,7 +298,7 @@ async function findInVod(
                 chat,
             },
         },
-        toCandidates(moments, key, url),
+        toCandidates(moments, { key, url, lines, streamer }),
         { rated, by: options.by }
     );
 }
@@ -311,7 +342,8 @@ async function findInYoutube(source: VodSource, options: FindOptions): Promise<C
         );
     }
 
-    const quoted = asChosen(moments, streamer).map((moment) => {
+    const lines = track?.from ? track.lines : null;
+    const quoted = withWords(asChosen(moments, streamer), { vodId: key, lines, events: null }).map((moment) => {
         const said = captions?.lines
             .filter((line) => line.startSec < moment.toSec && line.endSec > moment.fromSec)
             .map((line) => line.text)
@@ -332,7 +364,7 @@ async function findInYoutube(source: VodSource, options: FindOptions): Promise<C
                 chat: null,
             },
         },
-        toCandidates(quoted.slice(0, options.limit), key, url),
+        toCandidates(quoted.slice(0, options.limit), { key, url, lines, streamer }),
         { rated: { chatStamp: null, tasteStamp: tasteStamp(streamer) }, by: options.by }
     );
 }

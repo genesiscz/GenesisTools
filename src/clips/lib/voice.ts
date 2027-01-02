@@ -23,6 +23,21 @@ export function musicSpans(facts: FactsFile): FactOf<"sound">[] {
     return factsOf(facts, "sound").filter((fact) => fact.label === "music" && fact.score >= SURE_MUSIC);
 }
 
+/** A song is heard clearly or for long. A sting, a menu or a win tune of a game is neither. */
+const SONG_SCORE = 0.7;
+const SONG_SEC = 12;
+
+/** What to say when the music may be a sound of the game. A guess from length and clearness only, and it says so. */
+export function gameSoundHint(facts: FactsFile): string {
+    const spans = musicSpans(facts);
+    const isWeakAndShort =
+        spans.length > 0 &&
+        spans.every(({ fromSec, toSec, score }) => score < SONG_SCORE && toSec - fromSec <= SONG_SEC);
+    return isWeakAndShort
+        ? " It may be a short sound of the game and no song: each piece is short and only half clear. This is a weak guess, so listen."
+        : "";
+}
+
 export const secondsOf = (spans: ReadonlyArray<{ fromSec: number; toSec: number }>) =>
     spans.reduce((sum, span) => sum + span.toSec - span.fromSec, 0);
 

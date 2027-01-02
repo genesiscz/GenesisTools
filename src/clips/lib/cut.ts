@@ -6,7 +6,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatTimecode } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
 import { readMediaFacts } from "@genesiscz/utils/video/media-facts";
-import { type Candidate, type CandidatesFile, changeCandidates, readCandidates } from "./candidates";
+import { type Candidate, type CandidatesFile, changeCandidates, readCandidates, relearnMoments } from "./candidates";
 import { type CaptionTranscript, cutCaptions, spokenWords } from "./captions";
 import { type Clip, changeClip, knownClip, movieGone, saveClip } from "./clip";
 import { decideClip, decisionOf } from "./clip-decision";
@@ -45,7 +45,7 @@ export function locateCandidate(id: string): LocatedCandidate {
 export function setCandidateState(ids: readonly string[], state: Candidate["state"]): Candidate[] {
     // Every id is checked first, so a typo leaves all the candidates as they were.
     const found = ids.map((id) => locateCandidate(id));
-    return found.map(({ file, candidate }) => {
+    const changed = found.map(({ file, candidate }) => {
         const { candidates } = changeCandidates(file.vod.id, (now = file) => ({
             ...now,
             candidates: now.candidates.map((entry) =>
@@ -54,6 +54,8 @@ export function setCandidateState(ids: readonly string[], state: Candidate["stat
         }));
         return candidates.find((entry) => entry.id === candidate.id) ?? { ...candidate, state };
     });
+    relearnMoments();
+    return changed;
 }
 
 /** A person says how good a moment is, or takes that back with null. The decision follows the level. */
@@ -65,6 +67,7 @@ export function setMomentLevel(id: string, level: MomentLevelName | null): Candi
         ...now,
         candidates: now.candidates.map((entry) => (entry.id === id ? { ...entry, state, level: said } : entry)),
     }));
+    relearnMoments();
     return candidates.find((entry) => entry.id === id) ?? { ...candidate, state, level: said };
 }
 
