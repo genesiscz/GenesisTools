@@ -10,6 +10,29 @@ import GenesisKitCatalog
 final class KitCatalogTests: XCTestCase {
     /// Files in `Controls/` that draw nothing of their own.
     static let notDrawn: [String: String] = [
+        "AssistantLook.swift": "the look of the assistant as a value",
+        "AssistantShimmer.swift": "a modifier, drawn in the chat-gap entry",
+        "AssistantWords.swift": "the words of the assistant that differ from app to app",
+        "AttachReader.swift": "the text of a file that a person attaches; draws nothing",
+        "ChatFinds.swift": "the search of \"@\", a value of the app; the chat-slash list draws what it finds",
+        "ChatDictation.swift": "the state of the dictation; the chat-field entry draws its button",
+        "ChatKeys.swift": "what the keys of the question field do; draws nothing",
+        "ChatVoice.swift": "reads an answer aloud; the chat-read-aloud entry draws its button",
+        "DictationListener.swift": "the microphone as a protocol; draws nothing",
+        "ChatDetail.swift": "how much of the work an answer shows; draws nothing",
+        "ChatFindMark.swift": "what the finder marks in a piece; draws nothing",
+        "ChatFindTypes.swift": "how the finder and the views name a piece; draws nothing",
+        "ChatFolds.swift": "what is open in a chat; draws nothing",
+        "ChatMarkup.swift": "the small Markdown of an answer; draws nothing",
+        "ChatCommandSteps.swift": "what the steps of a command say; the chat-messages entry draws them",
+        "ChatOrderWords.swift": "the words of a command card; draws nothing",
+        "ChatScrollVisibility.swift": "tells whether a view can be seen; draws nothing",
+        "ChatTicks.swift": "what is ticked on the cards; draws nothing",
+        "CommandRulesModel.swift": "the levels of the commands; the chat-commands entry draws them",
+        "ChatMentions.swift": "what the @ of the field asks for; draws nothing",
+        "ChatShortcuts.swift": "the saved questions and the selection of the / list; draws nothing",
+        "ChatWords.swift": "the words of the chat that need no window",
+        "PluginScreens.swift": "what a plug-in adds; the chat-sources entry draws one",
         "AutocompleteFloatingList.swift": "the child window of AutocompleteField; its entry draws the floating list",
         "FailureCapture.swift": "captures a failure's machine facts when it happens",
         "FailureLog.swift": "reads the events and the headline out of a failure's log",
@@ -18,6 +41,7 @@ final class KitCatalogTests: XCTestCase {
         "IssueDraft.swift": "an issue draft's text and the command that posts it",
         "FrameProbe.swift": "reports a control's frame to a test",
         "GenRenderSwap.swift": "swaps content when it is ready",
+        "GenesisKitAIAssistantComponents.swift": "says what the library of the assistant's building blocks holds",
         "GenResize.swift": "the state of a resize drag",
         "KitTextWidth.swift": "measures a label's width for a control that picks its shape",
         "LatestScrollAnchor.swift": "scroll behaviour",
@@ -35,8 +59,8 @@ final class KitCatalogTests: XCTestCase {
     }
 
     func testEveryControlHasAnEntryOrAReason() throws {
-        // The base's controls (GenesisKitBase/Controls) are held to the same rule.
-        let folders = ["Sources/GenesisKit/Controls", "Sources/GenesisKitBase/Controls"].map { Self.kitRoot.appendingPathComponent($0) }
+        // The base's controls (GenesisKitBase/Controls) and the assistant's building blocks are held to the same rule.
+        let folders = ["Sources/GenesisKit/Controls", "Sources/GenesisKitBase/Controls", "Sources/GenesisKitAIAssistantComponents"].map { Self.kitRoot.appendingPathComponent($0) }
         let controls = folders[0]
         // Every level: a control in a folder of its own (Controls/FailureNotice/) is held to the rule too.
         let files = try folders.flatMap { folder in
