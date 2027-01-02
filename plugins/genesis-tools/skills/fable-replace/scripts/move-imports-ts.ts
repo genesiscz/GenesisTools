@@ -73,7 +73,7 @@ export interface ImportStatement {
 /** `text` with every comment and literal body replaced by spaces; newlines and offsets are kept. */
 export const maskNonCode = (text: string): string => {
     const literals: Array<{ start: number; end: number }> = [];
-    const comments = scanComments(text, literals);
+    const comments = scanComments(text, literals, { apostrophes: true });
     return blankSpans(text, [...comments, ...literals]);
 };
 

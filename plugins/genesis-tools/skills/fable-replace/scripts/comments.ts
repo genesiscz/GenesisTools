@@ -23,8 +23,15 @@ import type { AppliedOp, CommentSpan, DeleteLinesOp, DropCommentsOp, DropComment
 /**
  * Comment spans of `src`. When `literals` is given it also receives the CONTENT spans of
  * string, template-text and regex literals, so a caller can mask everything that is not code.
+ *
+ * With `apostrophes` a `'` without a partner in its line is one of a JSX text (`<p>don't</p>`) and opens no string. No
+ * string of TypeScript spans lines without a backslash, but one of PHP does, so only a caller that knows the language asks.
  */
-export const scanComments = (src: string, literals?: Array<{ start: number; end: number }>): CommentSpan[] => {
+export const scanComments = (
+    src: string,
+    literals?: Array<{ start: number; end: number }>,
+    { apostrophes = false }: { apostrophes?: boolean } = {}
+): CommentSpan[] => {
     const spans: CommentSpan[] = [];
     let i = 0;
     let line = 1;
@@ -129,6 +136,11 @@ export const scanComments = (src: string, literals?: Array<{ start: number; end:
                 continue;
             }
             if (c === "\n") {
+                if (apostrophes && quote === "'") {
+                    i = from;
+                    return;
+                }
+
                 line += 1;
             }
             if (c === quote) {

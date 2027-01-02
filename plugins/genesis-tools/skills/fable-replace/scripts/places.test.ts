@@ -3,9 +3,12 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { amend } from "./amend";
+import { scanComments } from "./comments";
 import { applyOps } from "./edit-one-file";
 import { FableReplaceError } from "./internal";
+import { codeMask } from "./lexical";
 import { showPlace } from "./places";
+import { reindent } from "./places-text";
 import { editsFromJson } from "./report-json";
 import { run } from "./sweep-many-files";
 import type { OpResult, PlaceOp, PlacePart } from "./types";
@@ -450,5 +453,36 @@ describe("a refused batch is repaired in one part", () => {
         expect(() => amend([{ file: "a" }], { "[0].ops[0]": { find: "x" } })).toThrow("the item [0] has no ops");
         expect(() => amend([{ file: "a" }], { "a.ts": { find: "x" } })).toThrow("is no place of the request");
         expect(() => amend([{ file: "a" }], {})).toThrow("it takes");
+    });
+});
+
+describe("text that is no code", () => {
+    const page = [
+        "export const Note = () => <p>It's here</p>;",
+        "",
+        "/** The link of a draft. */",
+        "export function link(draft: string) {",
+        "    return draft;",
+        "}",
+        "",
+        "const quote = ')';",
+        "// It's a comment.",
+        "",
+    ].join("\n");
+
+    test("an apostrophe in the text of a page opens no string, so the place behind it is the right one", () => {
+        expect(showPlace(page, { symbol: "link", part: "params" }, "/repo/a.tsx").text).toBe("draft: string");
+        expect(codeMask(page, "/repo/a.tsx")).toContain("export function link(draft: string) {");
+        expect(codeMask(page, "/repo/a.tsx")).not.toContain("a comment");
+        // A string of PHP may span lines, so a caller that does not name TypeScript reads it as before.
+        expect(scanComments("$a = 'one\n// two';\n")).toEqual([]);
+    });
+
+    test("a text that starts inside a doc comment is moved as a whole", () => {
+        const text =
+            "   * keeps in /tmp against the cleaner of macOS and\n   * ends here.\n   */\n  if (a) {\n      b();\n  }";
+        expect(reindent(text, "  ", "", "/repo/a.ts")).toBe(
+            " * keeps in /tmp against the cleaner of macOS and\n * ends here.\n */\nif (a) {\n    b();\n}"
+        );
     });
 });

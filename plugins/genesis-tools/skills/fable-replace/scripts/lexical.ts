@@ -33,7 +33,7 @@ export const codeMask = (text: string, file: string): string | null => {
 
 const typeScriptSpans = (text: string): LiteralSpan[] => {
     const literals: { start: number; end: number }[] = [];
-    const comments = scanComments(text, literals).map(
+    const comments = scanComments(text, literals, { apostrophes: true }).map(
         (one): LiteralSpan => ({
             start: one.start,
             end: one.end,

@@ -10,7 +10,10 @@ export const indentOf = (line: string): string => /^[ \t]*/.exec(line)?.[0] ?? "
 
 /** Whether each line starts inside a string that spans lines: its spaces are content, and no shift may touch them. */
 const insideString = (lines: string[], file: string | undefined): boolean[] => {
-    const spans = file === undefined ? null : literalSpans(lines.join("\n"), file);
+    // A text may start in the middle of a doc comment. Without its opening the scanner takes those lines for code.
+    const code = lines.findIndex((line) => !/^\s*\*(?:[\s/]|$)/.test(line));
+    const text = lines.map((line, index) => (index < code || code === -1 ? " ".repeat(line.length) : line)).join("\n");
+    const spans = file === undefined ? null : literalSpans(text, file);
     if (spans !== null) {
         let offset = 0;
         return lines.map((line) => {
