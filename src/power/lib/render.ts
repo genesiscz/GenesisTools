@@ -71,16 +71,16 @@ export function renderGateTable(gates: readonly PowerGateView[]): void {
     out.println(table.toString());
 }
 
-/** Without a subcommand: power now, the rules' state, problems, and what is held right now. */
+/** Without a subcommand: power now, the rules' state, problems, and the work that the rules would not start now. */
 export function renderStatus(view: PowerView): void {
-    renderCliHeader("Battery and power rules", "power now, rules, holds");
+    renderCliHeader("Battery and power rules", "power now, rules, what would wait");
     renderPower(view);
     renderRulesState(view);
     renderProblems(view);
     const held = heldGates(view);
-    renderCliSection(`Held now (${held.length})`);
+    renderCliSection(`Would not start now (${held.length})`);
     if (held.length === 0) {
-        out.println(`  ${formatDotStatus("ok", "nothing is held: every gate runs")}`);
+        out.println(`  ${formatDotStatus("ok", "everything may start")}`);
     } else {
         renderGateTable(held);
     }
@@ -88,7 +88,7 @@ export function renderStatus(view: PowerView): void {
     renderCliSection("Next");
     out.println(`  ${pc.dim("rules:")}   ${suggest(["rules"])}`);
     out.println(`  ${pc.dim("preview:")} ${suggest(["check", "--assume", "battery,40"])}`);
-    out.println(`  ${pc.dim("log:")}     ${suggest(["log", "--since", "24h"])}`);
+    out.println(`  ${pc.dim("waits:")}   ${suggest(["log"])}`);
     out.println(`  ${pc.dim("why:")}     ${suggest(["explain", "<name>"])}`);
     out.println(`  ${pc.dim("watch:")}   ${suggest(["monitor"])}`);
 }
@@ -99,7 +99,7 @@ export function renderCheck(view: PowerView, gates: readonly PowerGateView[]): v
     renderRulesState(view);
     renderProblems(view);
     const held = gates.filter((gate) => !gate.verdict.run).length;
-    renderCliSection(`Gates (${gates.length}, ${held} held)`);
+    renderCliSection(`Work (${gates.length}, ${held} would not start)`);
     renderGateTable(gates);
 }
 

@@ -2,13 +2,16 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { env } from "@genesiscz/utils/env";
 import {
     createPowerStore,
+    type GateVerdict,
     gateInfo,
     listGates,
+    noteAnswers,
     type PowerLogEntry,
     type PowerMemory,
     parsePolicy,
 } from "@genesiscz/utils/power";
 import { assumeSnapshot, buildPowerView, createPowerMethods } from "@genesiscz/utils/power/api";
+import { noteHold } from "@genesiscz/utils/power/log";
 import * as signals from "@genesiscz/utils/power/signals";
 import type { PowerSnapshot } from "@genesiscz/utils/power/snapshot";
 import { formatMinutes, formatWatts } from "@genesiscz/utils/power/words";
@@ -17,6 +20,7 @@ import { makeTestBackend } from "@genesiscz/utils/prompts/p/__tests__/test-backe
 import { getBackend } from "@genesiscz/utils/prompts/p/backend";
 import { Storage } from "@genesiscz/utils/storage";
 import { stripAnsi } from "@genesiscz/utils/string";
+import { captureOutput } from "@genesiscz/utils/test/capture-out";
 import { Command } from "commander";
 import { registerBatteryCommand } from "./commands";
 import { parseDurationFlag, presetOp, ruleSetOp, ruleSetOps } from "./lib/args";
@@ -310,7 +314,39 @@ describe("the log in words", () => {
             "       may run again  AI account limits, Published notes",
             `       still waits    Build folder clean-up: ${low}`,
             "17:40  pre-push",
-            "       did not run    pre-push.typecheck: the Mac is on battery",
+            "       did not run    Typecheck changed projects: the Mac is on battery",
+        ]);
+    });
+
+    test("the checks that one push left out are one row, and the next push is another", () => {
+        const hold = (minute: number, gate: string, where = "GenesisTools pre-push"): PowerLogEntry => ({
+            kind: "hold",
+            at: at(17, minute),
+            gate,
+            because: "the Mac is on battery",
+            where,
+        });
+
+        expect(
+            plain(
+                logLines([
+                    hold(10, "pre-push.biome"),
+                    hold(11, "pre-push.typecheck"),
+                    hold(12, "run.typecheck", "GenesisTools"),
+                    hold(40, "pre-push.biome"),
+                    hold(46, "pre-push.typecheck"),
+                ])
+            )
+        ).toEqual([
+            "Thursday 31 December",
+            "17:46  GenesisTools pre-push",
+            "       did not run    Typecheck changed projects: the Mac is on battery",
+            "17:40  GenesisTools pre-push",
+            "       did not run    Biome on the changed files: the Mac is on battery",
+            "17:12  GenesisTools",
+            "       did not run    Typecheck changed projects: the Mac is on battery",
+            "17:10  GenesisTools pre-push",
+            "       did not run    Biome on the changed files, Typecheck changed projects: the Mac is on battery",
         ]);
     });
 
@@ -320,6 +356,48 @@ describe("the log in words", () => {
         ]);
         expect(filterLog(entries, { gates: ["daemon.disk-build-purge"] })).toEqual([]);
         expect(filterLog(entries, { kind: "hold" })).toEqual([entries[0]]);
+    });
+
+    test("--only holds leaves out what waits, and --only changes the checks", async () => {
+        const now = Date.now();
+        const held: GateVerdict[] = (["job.log-command", "run.typecheck"] as const).map((gate) => ({
+            gate,
+            run: false,
+            hold: {
+                action: "skip",
+                domain: gate === "run.typecheck" ? "dev" : "tooling",
+                family: gate === "run.typecheck" ? "run" : "job",
+                rule: { preset: null, holdWhen: [], origin: { kind: "domain", domain: "tooling" } },
+                matched: { on: "battery" },
+                reasons: ["of a test"],
+                snapshot: onBattery,
+            },
+        }));
+        await noteAnswers({ verdicts: held, snapshot: onBattery, now });
+        for (const verdict of held) {
+            if (!verdict.run && verdict.gate === "run.typecheck") {
+                noteHold({ verdict, where: "the log command", now });
+            }
+        }
+        const printed = async (...args: string[]) => {
+            const program = new Command();
+            registerBatteryCommand(program);
+            const { stdout } = await captureOutput(async () => {
+                await program.parseAsync(["battery", "log", ...args], { from: "user" });
+            });
+            return stdout;
+        };
+
+        const holds = await printed("--only", "holds");
+        expect(holds).toContain("the log command");
+        expect(holds).not.toContain("job.log-command");
+        const changes = await printed("--only", "changes");
+        expect(changes).toContain("Waits now");
+        expect(changes).toContain("job.log-command");
+        expect(changes).not.toContain("the log command");
+        const one = await printed("--job", "job.log-command");
+        expect(one).toContain("job.log-command");
+        expect(one).not.toContain("Waits now");
     });
 
     test("a time of today has no day", () => {
@@ -356,13 +434,14 @@ describe("explain", () => {
             retries: 0,
             enabled: true,
         };
-        const { title, rows } = explainGate({ gate, task, memory, now, isOnly: true });
-        return { title, ...Object.fromEntries(rows) };
+        const { title, explain: words, rows } = explainGate({ gate, task, memory, now, isOnly: true });
+        return { title, explain: words, ...Object.fromEntries(rows) };
     }
 
     test("what it waits for, by whose rule, and the command that changes it", () => {
         expect(explain(80)).toMatchObject({
             title: "Published notes",
+            explain: expect.stringContaining("web copy"),
             Runs: "every 10 minutes",
             Now: "it may run",
             "Waits when":
@@ -372,6 +451,12 @@ describe("explain", () => {
                 "the daemon asks again every 15 minutes; after 20 hours it runs although somebody uses the Mac",
             "Last waited": "not since the log began",
             "Change it": expect.stringContaining('rules set "Published notes" <preset|off|inherit>'),
+        });
+    });
+
+    test("work that nobody asked to start does not wait, also when it would not start now", () => {
+        expect(explain(64)).toMatchObject({
+            Now: "it would not start now, because the Mac is on battery and the battery is at 64% (under 70%)",
         });
     });
 

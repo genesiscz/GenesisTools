@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { BatterySignal } from "@genesiscz/utils/macos/power";
-import { ASSUME_WORDS, parseAssume } from "./assume";
+import { readLoad } from "@genesiscz/utils/system/load";
+import { ASSUME_WORDS, assumeSnapshot, parseAssume } from "./assume";
 import {
     CONDITION_KEYS,
     CONDITIONS,
@@ -207,6 +208,26 @@ describe("conditions", () => {
         });
     });
 
+    test.each<[PowerCondition, PowerSignalReads]>([
+        [{ systemWattsAbove: 19 }, battery({ flow: { wallWatts: null, systemWatts: null, batteryWatts: null } })],
+        [{ wallWattsBelow: 30 }, battery({ flow: { wallWatts: null, systemWatts: null, batteryWatts: null } })],
+        [{ lowPowerMode: false }, { powerMode: { ok: true, value: { mode: null } } }],
+    ])("a reading without the number is no answer, and never a hold: %j", (condition, signals) => {
+        const signal = Object.keys(signals)[0];
+        expect(evaluateCondition(condition, at(signals))).toEqual({
+            match: false,
+            unknown: [`the ${signal} signal has no value for this condition`],
+        });
+    });
+
+    test("a battery that gives nothing beside the charger is not drained, and a charger counts only while it feeds the Mac", () => {
+        const resting = battery({ ...CHARGER, flow: { wallWatts: 30, systemWatts: 30, batteryWatts: 0 } });
+        expect(evaluateCondition({ draining: true }, at(resting)).match).toBe(false);
+        expect(evaluateCondition({ adapterWattsBelow: 60 }, at(battery({ adapter: CHARGER.adapter }))).match).toBe(
+            false
+        );
+    });
+
     test("two keys of one condition read as one sentence", () => {
         expect(describeCondition({ on: "battery", batteryBelow: 90 })).toBe(
             "the Mac is on battery and the battery is under 90%"
@@ -223,5 +244,17 @@ describe("--assume", () => {
     test("a load for each core", () => {
         expect(parseAssume("load=9.5")).toEqual({ ok: true, assume: { loadPerCore: 9.5 } });
         expect(parseAssume("load=much").ok).toBe(false);
+
+        const assumed = assumeSnapshot({ base: null, assume: { loadPerCore: 9.5 }, now: 0 });
+        expect(evaluateCondition({ loadPerCore: 9 }, assumed)).toEqual({
+            match: true,
+            reasons: ["the load is 9.5 per core (over 9)"],
+        });
+    });
+
+    test("the load is read for each core", () => {
+        const { one, cores, perCore } = readLoad();
+        expect(cores).toBeGreaterThan(0);
+        expect(perCore * cores).toBeCloseTo(one, 6);
     });
 });

@@ -20,11 +20,12 @@ waits for, or when it last waited.
 3. **`definePowerGate` gives a piece of work its name** and one sentence, in the folder of the tool that owns it.
 4. **`tools power` is the door.** `tools macos battery` stays as the older name with the same exit codes.
 5. **The log is written at a change**, by what acts on an answer: the daemon at each tick, a job at its start. The last answer
-   of each gate is one small file, written only when it changes. A question writes nothing.
+   of each gate is one small file, written only when it changes. A question writes nothing. Somebody at the Mac counts only
+   for work whose time has come, or each pause at the keyboard would be a line about jobs of the night.
 6. **No saved setting changed, and no answer.** The verdicts of one real config and of 300 made-up rule sets were compared on
    made-up Macs before and after: 526,500 verdicts, no difference.
 
-Main disadvantage: a process that reads the rules loads 28 small files more, about 5 ms of CPU. A git hook pays
+Main disadvantage: a process that reads the rules loads 28 small files more, 5 to 15 ms of CPU. A git hook pays
 that once.
 
 ## Considered

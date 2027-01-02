@@ -3,8 +3,16 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GateId } from "./catalog";
-import { enforceGate } from "./gate";
-import { changeOf, noteAnswers, type PowerLogPaths, type PowerMemory, readPowerLog, readPowerMemory } from "./log";
+import { enforceGate, runGated } from "./gate";
+import {
+    changeOf,
+    noteAnswers,
+    type PowerLogPaths,
+    type PowerMemory,
+    readPowerLog,
+    readPowerMemory,
+    waitingGates,
+} from "./log";
 import { emptyPolicy } from "./policy";
 import type { PowerSnapshot } from "./snapshot";
 import type { GateVerdict, RunWhy } from "./types";
@@ -145,11 +153,41 @@ describe("the change log of the power rules", () => {
         expect(changeOf({ memory, verdicts: [runs("job.x", why)], snapshot: mac("ac", 1), now: 2 })).toBeNull();
     });
 
+    test("a task that was switched off waits for nothing, which is no line; a job keeps waiting", async () => {
+        await noteAnswers(
+            { verdicts: [waits("daemon.notes"), waits("job.own-script")], snapshot: mac("battery", 40), now: NOON },
+            paths
+        );
+        const now = NOON + MINUTE;
+        const tasks = new Set(["daemon.build"]);
+
+        expect(await noteAnswers({ verdicts: [], snapshot: mac("battery", 40), now, tasks }, paths)).toBeNull();
+        expect(waitingGates(readPowerMemory(paths))).toEqual(["job.own-script"]);
+        expect(readPowerMemory(paths).gates["daemon.notes"]?.last?.to).toBe(now);
+        expect(readPowerLog({ since: 0, paths })).toHaveLength(1);
+    });
+
     test("processes that see one change at the same moment write it once", async () => {
         const input = { verdicts: [waits("daemon.notes")], snapshot: mac("battery", 40), now: NOON };
         await Promise.all([noteAnswers(input, paths), noteAnswers(input, paths), noteAnswers(input, paths)]);
 
         expect(readPowerLog({ since: 0, paths })).toHaveLength(1);
+    });
+
+    test("two days are read oldest first, and a change that nobody read the battery for says so", async () => {
+        const tomorrow = NOON + 24 * 60 * MINUTE;
+        const away: PowerSnapshot = {
+            at: 0,
+            signals: { presence: { ok: true, value: { idleSeconds: 9, locked: true } } },
+        };
+        await noteAnswers({ verdicts: [clear("daemon.notes")], snapshot: away, now: tomorrow }, paths);
+        await noteAnswers({ verdicts: [waits("daemon.notes")], snapshot: away, now: NOON }, paths);
+        await noteAnswers({ verdicts: [clear("daemon.notes")], snapshot: away, now: tomorrow }, paths);
+
+        expect(readPowerLog({ since: 0, paths }).map(({ at, ...entry }) => [at, "mac" in entry && entry.mac])).toEqual([
+            [NOON, "the battery was not read"],
+            [tomorrow, "the battery was not read"],
+        ]);
     });
 
     test("a log that cannot be written never stops the work", async () => {
@@ -195,6 +233,11 @@ describe("enforceGate", () => {
 
         expect((await enforceGate("job.power-log-test", { where: "a test", command: "x" }, runtime)).run).toBe(false);
         expect((await enforceGate("run.typecheck", { where: "a test", command: "x" }, runtime)).run).toBe(false);
+        const gated = { gate: "job.power-log-gated", caller: { where: "a test", command: "x" } } as const;
+        expect((await runGated({ ...gated, work: async () => ({ kind: "pass" }) }, runtime)).verdict.run).toBe(false);
+
+        expect(readPowerMemory().gates["job.power-log-gated"]?.held?.because).toBe("the Mac is on battery");
+        expect(Object.keys(readPowerMemory().gates)).not.toContain("run.typecheck");
 
         expect(readPowerMemory().gates["job.power-log-test"]?.held?.because).toBe("the Mac is on battery");
         const entries = readPowerLog({ since: now });

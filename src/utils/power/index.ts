@@ -62,12 +62,14 @@ export {
 } from "./gate";
 export {
     noteAnswers,
+    type PowerAnswers,
     type PowerLogEntry,
     type PowerLogKind,
     type PowerMemory,
     type PowerWaiting,
     readPowerLog,
     readPowerMemory,
+    waitingGates,
 } from "./log";
 export {
     PAUSE_SCOPES,

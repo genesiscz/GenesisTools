@@ -1,4 +1,4 @@
-import type { PowerLogEntry, PowerMemory, PowerWaiting } from "@genesiscz/utils/power";
+import { gateInfo, type PowerLogEntry, type PowerMemory, type PowerWaiting } from "@genesiscz/utils/power";
 import { clock } from "@genesiscz/utils/power/words";
 import pc from "picocolors";
 import { gateTitle } from "./gates";
@@ -19,26 +19,58 @@ export function period({ from, to }: { from: number; to: number }, now: number):
     return `${moment(from, now)} to ${end}`;
 }
 
-const titlesOf = (gates: readonly string[]) => [...new Set(gates.map(gateTitle))].join(", ");
+const titlesOf = (titles: readonly string[]) => [...new Set(titles)].join(", ");
+/** "Typecheck changed projects": a check on code has its title in the catalog, and `gates.ts` names the background work. */
+const checkTitle = (gate: string) => gateInfo(gate)?.title ?? gate;
 
 /** One line for each reason, so six jobs that wait for the same thing read as one. */
-function waitingLines(word: string, waiting: readonly PowerWaiting[]): string[] {
+function waitingLines(word: string, waiting: readonly PowerWaiting[], titleOf = gateTitle): string[] {
     const byReason = Map.groupBy(waiting, (row) => row.because);
     return [...byReason].map(
         ([because, rows]) =>
-            `${INDENT}${pc.yellow(word.padEnd(14))} ${titlesOf(rows.map((row) => row.gate))}${pc.dim(`: ${because}`)}`
+            `${INDENT}${pc.yellow(word.padEnd(14))} ${titlesOf(rows.map((row) => titleOf(row.gate)))}${pc.dim(`: ${because}`)}`
     );
 }
 
-function entryLines(entry: PowerLogEntry): string[] {
-    if (entry.kind === "hold") {
-        const what = pc.yellow("did not run".padEnd(14));
-        return [`${clock(entry.at)}  ${entry.where}`, `${INDENT}${what} ${entry.gate}${pc.dim(`: ${entry.because}`)}`];
+type Change = Extract<PowerLogEntry, { kind: "change" }>;
+type Hold = Extract<PowerLogEntry, { kind: "hold" }>;
+/** A change, or the checks of one run that were held. */
+type LogRow = { at: number; change: Change } | { at: number; holds: Hold[] };
+
+/** Checks of one place that were held this close together belong to one run: a push holds a dozen within a minute. */
+const ONE_RUN_MS = 5 * 60_000;
+
+function rowsOf(entries: readonly PowerLogEntry[]): LogRow[] {
+    const rows: LogRow[] = [];
+    for (const entry of entries) {
+        if (entry.kind === "change") {
+            rows.push({ at: entry.at, change: entry });
+            continue;
+        }
+
+        const last = rows.at(-1);
+        const before = last && "holds" in last ? last.holds.at(-1) : undefined;
+        if (last && "holds" in last && before?.where === entry.where && entry.at - before.at <= ONE_RUN_MS) {
+            last.holds.push(entry);
+        } else {
+            rows.push({ at: entry.at, holds: [entry] });
+        }
     }
 
+    return rows;
+}
+
+function rowLines(row: LogRow): string[] {
+    if ("holds" in row) {
+        return [`${clock(row.at)}  ${row.holds[0]?.where}`, ...waitingLines("did not run", row.holds, checkTitle)];
+    }
+
+    const entry = row.change;
     return [
         `${clock(entry.at)}  ${pc.bold(entry.mac)}`,
-        ...(entry.free.length > 0 ? [`${INDENT}${pc.green("may run again".padEnd(14))} ${titlesOf(entry.free)}`] : []),
+        ...(entry.free.length > 0
+            ? [`${INDENT}${pc.green("may run again".padEnd(14))} ${titlesOf(entry.free.map(gateTitle))}`]
+            : []),
         ...waitingLines("waits", entry.held),
         ...waitingLines("still waits", entry.still),
     ];
@@ -69,11 +101,11 @@ export function filterLog(
 
 /** Newest first, with a heading for each day. */
 export function logLines(entries: readonly PowerLogEntry[]): string[] {
-    const days = Map.groupBy([...entries].reverse(), (entry) => DAY.format(entry.at));
+    const days = Map.groupBy(rowsOf(entries).reverse(), (row) => DAY.format(row.at));
     return [...days].flatMap(([day, rows], index) => [
         ...(index > 0 ? [""] : []),
         pc.dim(day),
-        ...rows.flatMap(entryLines),
+        ...rows.flatMap(rowLines),
     ]);
 }
 

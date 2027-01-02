@@ -13,7 +13,7 @@ The decisions and what was rejected: `docs/adr/0188-a-power-fact-is-defined-once
 
 - **A fact about the Mac is one file** in `src/utils/power/detectors/` and one row in `DETECTORS` (`signals.ts`). The file
   says how to read it, how the status shows it, and the words of `--assume` that make it up. No other module reads the
-  battery, the lid, the heat or the load by itself: a tool with its own limit takes the number from the same reader
+  battery, the lid, the heat or the load to decide something: a tool with its own limit takes the number from the same reader
   (`readLoad`, `readBatterySignal`, `readThermalSignal`, `readDeskPresence`) and keeps its limit.
 - **A condition is one file** in `conditions/` and one row in `CONDITIONS`. Its test row in `conditions.test.ts` does not
   compile until somebody writes when it holds and what it says.
@@ -26,6 +26,9 @@ The decisions and what was rejected: `docs/adr/0188-a-power-fact-is-defined-once
   sentence what it does for them. That file imports nothing else: the daemon and every `tools power` load it.
 - **`decide()` is pure.** What acts on an answer (`enforceGate`, `runGated`, the daemon's tick) writes the log through
   `noteAnswers` and `noteHold`; what only asks (`evaluateGate`, `check`, `explain`, the status) writes nothing.
+- **"Waits" in the log and "would not start now" in `tools power` are two answers.** `tickAnswers` counts somebody at the Mac
+  only for a task that is due or that the daemon holds, and for a job that waits. The status asks for every gate. Keep the
+  two words apart in every text.
 - **A Mac that does not answer holds nothing**, and that answer frees nobody in the log.
 - **`tools macos battery gate` keeps its exit codes** (0, 75, 2): scripts outside this repository read them.
 - The load is a 1, 5 or 15 minute mean for each core (`readLoad`). Name the window and the unit where you compare it.

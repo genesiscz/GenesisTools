@@ -128,14 +128,42 @@ function isAnswer(verdict: GateVerdict): boolean {
     return !verdict.run || !["power-unknown", "outer", "forced", "ci", "unknown-gate"].includes(verdict.why.kind);
 }
 
-/** What changed since the last answers; null when nothing did. Pure. */
-export function changeOf(input: {
-    memory: PowerMemory;
+/** What a caller knows about the gates at one moment. */
+export interface PowerAnswers {
     verdicts: readonly GateVerdict[];
     snapshot: PowerSnapshot;
     now: number;
-}): { entry: PowerLogEntry; memory: PowerMemory } | null {
+    /** The gates of every background task that is switched on, from a caller that knows them all. */
+    tasks?: ReadonlySet<string>;
+}
+
+/** The gates that wait, as the last answers say. */
+export function waitingGates(memory: PowerMemory): string[] {
+    return Object.keys(memory.gates).filter((gate) => memory.gates[gate]?.held);
+}
+
+/**
+ * What changed since the last answers; null when nothing did. A task that was switched off or removed waits for nothing
+ * any more, which is no news about the Mac: it leaves the memory without a line. Pure.
+ */
+export function changeOf(
+    input: PowerAnswers & { memory: PowerMemory }
+): { entry: PowerLogEntry | null; memory: PowerMemory } | null {
     const gates = { ...input.memory.gates };
+    const ended = (held: { since: number; because: string }) => ({
+        held: null,
+        last: { from: held.since, to: input.now, because: held.because },
+    });
+    const gone = waitingGates(input.memory).filter(
+        (gate) => gate.startsWith("daemon.") && input.tasks?.has(gate) === false
+    );
+    for (const gate of gone) {
+        const held = gates[gate]?.held;
+        if (held) {
+            gates[gate] = ended(held);
+        }
+    }
+
     const free: string[] = [];
     const held: PowerWaiting[] = [];
     const still: PowerWaiting[] = [];
@@ -152,13 +180,12 @@ export function changeOf(input: {
 
         if (before.held) {
             free.push(verdict.gate);
-            const { since, because } = before.held;
-            gates[verdict.gate] = { held: null, last: { from: since, to: input.now, because } };
+            gates[verdict.gate] = ended(before.held);
         }
     }
 
     if (free.length === 0 && held.length === 0) {
-        return null;
+        return gone.length === 0 ? null : { entry: null, memory: { source: input.memory.source, gates } };
     }
 
     const mac = macWords(input.memory.source, input.snapshot);
@@ -181,10 +208,7 @@ function append(entry: PowerLogEntry, paths: PowerLogPaths): void {
  * Compares the answers with the last ones and writes a line when one changed. The file of the last answers is written
  * only then, so a minute without a change costs one small read. A failure is logged: the log never stops a job.
  */
-export async function noteAnswers(
-    input: { verdicts: readonly GateVerdict[]; snapshot: PowerSnapshot; now: number },
-    paths: PowerLogPaths = {}
-): Promise<PowerLogEntry | null> {
+export async function noteAnswers(input: PowerAnswers, paths: PowerLogPaths = {}): Promise<PowerLogEntry | null> {
     try {
         if (changeOf({ ...input, memory: readPowerMemory(paths) }) === null) {
             return null;
@@ -200,7 +224,10 @@ export async function noteAnswers(
             }
 
             atomicWriteFileSync(path, `${SafeJSON.stringify(change.memory, null, 2)}\n`);
-            append(change.entry, paths);
+            if (change.entry) {
+                append(change.entry, paths);
+            }
+
             return change.entry;
         });
     } catch (error) {

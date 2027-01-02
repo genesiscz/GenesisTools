@@ -30,9 +30,11 @@ export interface WorkExplained {
     rows: Array<[label: string, text: string]>;
 }
 
-function nowText(gate: PowerGateView): string {
+/** The verdict answers "if it started now"; that it waits is what the log says (`tickAnswers`). */
+function nowText(gate: PowerGateView, isWaiting: boolean): string {
     if (!gate.verdict.run) {
-        return `it waits, because ${gate.verdict.hold.reasons.join(" and ")}`;
+        const because = gate.verdict.hold.reasons.join(" and ");
+        return isWaiting ? `it waits, because ${because}` : `it would not start now, because ${because}`;
     }
 
     return gate.verdict.why.kind === "clear"
@@ -101,7 +103,7 @@ export function explainGate(input: {
                 ? [["Runs", `${task.every}${task.enabled ? "" : " (switched off)"}`] satisfies [string, string]]
                 : []),
             ...(info.runs ? [["Runs", info.runs] satisfies [string, string]] : []),
-            ["Now", nowText(gate)],
+            ["Now", nowText(gate, input.memory.gates[info.id]?.held != null)],
             ["Waits when", waitsText(gate)],
             ...(rule ? [["Rule", rule] satisfies [string, string]] : []),
             ...(canWait && gate.rule?.holdWhen.length

@@ -89,19 +89,19 @@ export function ruleText(gate: PowerGateView): string {
     return `${what} (${origin})`;
 }
 
-/** The gates the rules hold under this view's reading. */
+/** The gates the rules would hold under this view's reading, if the work started now. */
 export function heldGates(view: PowerView): PowerGateView[] {
     return view.gates.filter((gate) => !gate.verdict.run);
 }
 
-/** The words after "Saved." for a change: the gates held now, or that the reading failed (the change still stands). */
+/** The words after "Saved." for a change: what would not start now, or that the reading failed (the change still stands). */
 export function savedStatus(view: PowerView): string {
     const failure = wholeReadFailure(view.read);
     if (failure !== null) {
         return `Current power status unavailable (${failure}).`;
     }
 
-    return `${heldGates(view).length} gates held right now.`;
+    return `${heldGates(view).length} pieces of work would not start now.`;
 }
 
 /** The gates whose id is the given one, or that a `<prefix>.*` pattern or a bare family name covers. */

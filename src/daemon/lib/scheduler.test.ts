@@ -1225,34 +1225,173 @@ describe("power rules", () => {
         expect(reads).toEqual([["battery"]]);
     });
 
-    test("the change log hears of every task and named job, also of one that is not due or that waited 20 hours", async () => {
-        const { IN_USE_HOLD_LIMIT_MS, tickAnswers } = await import("./scheduler");
+    describe("what the change log hears in a tick", () => {
         const now = new Date("2026-12-04T04:00:00Z");
-        const waitedLong = new Date(now.getTime() - IN_USE_HOLD_LIMIT_MS);
         const used = { presence: { ok: true as const, value: { idleSeconds: 5, locked: false } } };
-        const snapshot = battery({ source: "ac", percent: 80, at: now.getTime() });
-        const answers = tickAnswers({
-            tasks: [task, { ...task, name: "patient" }, { ...task, name: "off", enabled: false }],
-            taskStates: new Map<string, TaskState>([
-                ["purge", { nextRunAt: new Date(now.getTime() + 60_000), attemptCount: 0, running: false }],
-                ["patient", { nextRunAt: now, attemptCount: 0, running: false, powerHeld: true, slotAt: waitedLong }],
-            ]),
-            power: {
-                inputs: inputsWith({
-                    "daemon.*": { holdWhen: [{ inUse: 10 }] },
-                    "job.build-purge": { holdWhen: [{ on: "ac" }] },
-                }),
-                overrides: open,
-                snapshot: { ...snapshot, signals: { ...snapshot.signals, ...used } },
-            },
-            now,
+        const later = (over: Partial<TaskState> = {}): TaskState => ({
+            nextRunAt: new Date(now.getTime() + 3_600_000),
+            attemptCount: 0,
+            running: false,
+            ...over,
         });
-        const runs = Object.fromEntries(answers.map(({ gate, run }) => [gate, run]));
+        /** Every gate by id: whether the work may run. `quiet` is a rule for the battery or somebody at the Mac. */
+        async function heard(input: {
+            states: Record<string, TaskState>;
+            source: "ac" | "battery";
+            presence: boolean;
+            waiting?: string[];
+            disabled?: string[];
+        }) {
+            const { tickAnswers } = await import("./scheduler");
+            const quiet = { holdWhen: [{ on: "battery" }, { inUse: 10 }] };
+            const snapshot = battery({ source: input.source, percent: 80, at: now.getTime() });
+            const answers = tickAnswers({
+                tasks: Object.keys(input.states).map((name) => ({
+                    ...task,
+                    name,
+                    enabled: !input.disabled?.includes(name),
+                })),
+                taskStates: new Map(Object.entries(input.states)),
+                waiting: input.waiting ?? [],
+                power: {
+                    inputs: inputsWith({ "daemon.*": quiet, "job.*": quiet }),
+                    overrides: open,
+                    snapshot: input.presence ? { ...snapshot, signals: { ...snapshot.signals, ...used } } : snapshot,
+                },
+                now,
+            });
+            const runs = Object.fromEntries(answers.verdicts.map((verdict) => [verdict.gate, verdict]));
+            return { runs, tasks: answers.tasks };
+        }
 
-        expect(runs["daemon.purge"]).toBe(false);
-        expect(runs["daemon.patient"]).toBe(true);
-        expect(runs["job.build-purge"]).toBe(false);
-        expect(Object.keys(runs)).not.toContain("daemon.off");
+        test("somebody at the Mac holds only the work whose time has come", async () => {
+            const { IN_USE_HOLD_LIMIT_MS } = await import("./scheduler");
+            const { runs, tasks } = await heard({
+                states: {
+                    due: later({ nextRunAt: now }),
+                    "asked-before": later({ powerHeld: true, slotAt: new Date(now.getTime() - 60_000) }),
+                    "waited-20-hours": later({
+                        powerHeld: true,
+                        slotAt: new Date(now.getTime() - IN_USE_HOLD_LIMIT_MS),
+                    }),
+                    tonight: later(),
+                    "runs-now": later({ nextRunAt: now, running: true }),
+                    off: later({ nextRunAt: now }),
+                },
+                disabled: ["off"],
+                waiting: ["job.its-own-script"],
+                source: "ac",
+                presence: true,
+            });
+
+            expect(Object.entries(runs).flatMap(([gate, { run }]) => (run ? [] : [gate]))).toEqual([
+                "daemon.due",
+                "daemon.asked-before",
+                "job.its-own-script",
+            ]);
+            expect(runs["daemon.off"]).toBeUndefined();
+            expect(tasks?.has("daemon.off")).toBe(false);
+            expect(tasks?.has("daemon.tonight")).toBe(true);
+        });
+
+        test("the battery holds all of it in one line, and frees it although nobody read who is at the Mac", async () => {
+            const states = { tonight: later(), "asked-before": later({ powerHeld: true, slotAt: now }) };
+            const before = await heard({ states, source: "battery", presence: false });
+            expect(before.runs["daemon.tonight"]?.run).toBe(false);
+            expect(before.runs["job.build-purge"]?.run).toBe(false);
+
+            const after = await heard({ states, source: "ac", presence: false });
+            expect(after.runs["daemon.tonight"]).toMatchObject({ run: true, why: { kind: "clear" } });
+            expect(after.runs["job.build-purge"]).toMatchObject({ run: true, why: { kind: "clear" } });
+            // The daemon asks this one again within 15 minutes, and only then knows.
+            expect(after.runs["daemon.asked-before"]).toMatchObject({ run: true, why: { kind: "power-unknown" } });
+        });
+
+        test("a tick reads what a waiting job needs, because no task asks for it", async () => {
+            const { readTickPower } = await import("./scheduler");
+            const reads: PowerSignalName[][] = [];
+            await readTickPower({
+                tasks: [task],
+                jobs: ["job.its-own-script"],
+                now,
+                inputs: () => inputsWith({ "job.*": { holdWhen: [{ inUse: 10 }] } }),
+                overrides: () => open,
+                readSignals: async (names) => {
+                    reads.push(names);
+                    return battery({ source: "ac", percent: 80, at: now.getTime() });
+                },
+            });
+
+            expect(reads).toEqual([["presence"]]);
+        });
+
+        test("the loop writes what its answers changed, and forgets a task that was switched off", async () => {
+            const { decide, noteAnswers, readPowerLog, readPowerMemory } = await import("@genesiscz/utils/power");
+            const started = Date.now();
+            const asked = new Set<PowerSignalName>();
+            // A job that waits for an empty chair: no task asks who is at the Mac, so the loop must.
+            const onBattery = battery({ source: "battery", percent: 40, at: started });
+            const jobRule = {
+                "daemon.*": { holdWhen: [{ on: "battery" as const }] },
+                "job.*": { holdWhen: [{ inUse: 10 }] },
+            };
+            const verdict = decide({
+                gate: "job.log-loop",
+                inputs: inputsWith(jobRule),
+                snapshot: { ...onBattery, signals: used },
+                overrides: open,
+                now: started,
+            });
+            await noteAnswers({ verdicts: [verdict], snapshot: onBattery, now: started });
+            const run = async (enabled: boolean) => {
+                const loop = runSchedulerLoop(logsBaseDir, {
+                    verifyOwnership: () => true,
+                    wakefulTickMs: 10,
+                    loadConfig: async () => ({
+                        tasks: [
+                            { ...task, name: "log-loop", enabled },
+                            { ...task, name: "log-loop-other" },
+                        ],
+                    }),
+                    powerInputs: () => inputsWith(jobRule),
+                    powerOverrides: () => open,
+                    readPowerSignals: async (names) => {
+                        for (const name of names) {
+                            asked.add(name);
+                        }
+
+                        return battery({ source: "battery", percent: 40, at: Date.now() });
+                    },
+                    runTask: runTaskMock,
+                    exit: () => {},
+                    notify: noopNotify,
+                });
+                for (
+                    let i = 0;
+                    i < 200 && (readPowerMemory().gates["daemon.log-loop"]?.held == null) === enabled;
+                    i++
+                ) {
+                    await Bun.sleep(10);
+                }
+                process.emit("SIGINT");
+                await loop;
+            };
+
+            await run(true);
+            expect(readPowerMemory().gates["daemon.log-loop"]?.held?.because).toBe("the Mac is on battery");
+            const held = readPowerLog({ since: started }).flatMap((entry) =>
+                entry.kind === "change" ? entry.held : []
+            );
+            expect(held.map(({ gate }) => gate)).toEqual(
+                expect.arrayContaining(["daemon.log-loop", "daemon.log-loop-other"])
+            );
+
+            expect([...asked].sort()).toEqual(["battery", "presence"]);
+
+            await run(false);
+            expect(readPowerMemory().gates["daemon.log-loop"]?.held).toBeNull();
+            expect(readPowerMemory().gates["daemon.log-loop-other"]?.held?.because).toBe("the Mac is on battery");
+        });
     });
 
     test("a failed or late power read lets the run start (power unknown), and nothing is held", async () => {

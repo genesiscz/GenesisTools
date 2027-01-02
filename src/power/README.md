@@ -7,7 +7,7 @@ change, and explains every piece of work in plain words. It holds nothing until 
 ## Quick start
 
 ```bash
-tools power                                         # the Mac now, the rules, and what waits
+tools power                                         # the Mac now, the rules, and what would not start now
 tools power log                                     # what began to wait and what was free again, with the reason
 tools power explain "Published notes"               # what it does, what it waits for, when it last waited
 tools power rules set tooling on-battery            # all background work waits while the Mac is on battery
@@ -34,16 +34,18 @@ Thursday 31 December
        did not run    pre-push.typecheck: the Mac is on battery
 ```
 
-It writes one line for each change, so an hour on battery is two lines and not one line each minute. `--since 3d` goes
-further back, `--job "Published notes"` keeps one piece of work, `--only changes` or `--only holds` keeps one kind.
+It writes one line for each change, so an hour on battery is two lines and not one line each minute. Somebody at the Mac
+holds only work whose time has come: a clean-up of 04:30 waits at 04:30, and not each time you sit down. `tools power`
+shows such a clean-up at noon too, because it answers what would happen if the work started now. `--since 3d` goes further
+back, `--job "Published notes"` keeps one piece of work, `--only changes` or `--only holds` keeps one kind.
 The lines are in `~/.genesis-tools/logs/<day>-power.jsonl`.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `power [--json]` | The Mac now, the rules, problems in the config, and what waits |
-| `power log [--since 24h] [--job <name>] [--only changes\|holds] [--json]` | What changed, newest first |
+| `power [--json]` | The Mac now, the rules, problems in the config, and what would not start now |
+| `power log [--since 24h] [--job <name>] [--only changes\|holds] [--json]` | What changed, newest first, and what waits now |
 | `power explain [name] [--json]` | One piece of work in words; without a name, all of them |
 | `power rules [--json]` | In a terminal an editor, elsewhere the presets and the rule of each piece of work |
 | `power rules set <target> <preset\|off\|inherit>` | The rule of `dev`, `tooling`, a name, an id or a pattern (`pre-push.guard.*`). `off` never waits, `inherit` drops the entry |
