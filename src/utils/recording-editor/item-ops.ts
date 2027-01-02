@@ -380,7 +380,7 @@ function startAfter(project: EditProject, item: { startUs: number; endUs: number
         .map(({ fromUs }) => fromUs);
 
     if (starts.length === 0) {
-        throw new RangeError("no room for a copy: nothing of the movie plays after it");
+        throw new RangeError("the movie plays nothing after it, so a copy would never be seen");
     }
 
     return Math.min(...starts);

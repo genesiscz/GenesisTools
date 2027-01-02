@@ -3770,7 +3770,7 @@ describe("the editor window's item ops", () => {
 
         project = applyOp(project, { op: "shape", from: 8, to: 9.8, kind: "box" });
         const mark = project.shapes?.[0]?.id ?? "";
-        expect(() => applyOp(project, { op: "duplicate", id: mark })).toThrow("nothing of the movie plays after it");
+        expect(() => applyOp(project, { op: "duplicate", id: mark })).toThrow("a copy would never be seen");
     });
 
     test("removeClickCircles takes out the circles at recorded clicks and keeps the rest", () => {
