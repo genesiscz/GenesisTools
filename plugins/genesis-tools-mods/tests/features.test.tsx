@@ -373,6 +373,58 @@ test("a timer rests in a session where nothing happens, and catches up at once w
     }
 });
 
+test("a resting timer still runs every 30 minutes, and with 0 idle minutes it never rests", async () => {
+    const minute = 60_000;
+    const settle = () => new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
+    const began = Date.now();
+    let passed = 0;
+
+    /** How often a timer of 3 minutes ran at each of these minutes, in a session that did nothing since the start. */
+    const runsAt = async (minutes: number[], idleMinutes: number) => {
+        let tick: () => void = () => undefined;
+        let runs = 0;
+        passed = 0;
+        forgetSettings();
+        noteActive(began);
+        everyWhileActive(
+            {
+                ...checkoutHost(),
+                every: (_ms, fn) => {
+                    tick = fn;
+                },
+                read: async (path) => {
+                    if (path.endsWith("/hooks.json")) {
+                        return JSON.stringify({ mods: { polls: { idleMinutes } } });
+                    }
+                    throw new Error(`no file ${path}`);
+                },
+            },
+            3 * minute,
+            () => {
+                runs++;
+            },
+            () => began + passed
+        );
+        const seen: number[] = [];
+        for (const at of minutes) {
+            passed = at * minute;
+            tick();
+            await settle();
+            seen.push(runs);
+        }
+        return seen;
+    };
+
+    try {
+        // The run at 28 minutes is the last one of the active time, so the next one comes at 58.
+        expect(await runsAt([28, 31, 57, 59, 62], 30)).toEqual([1, 1, 1, 2, 2]);
+        expect(await runsAt([28, 31, 57, 59, 62], 0)).toEqual([1, 2, 3, 4, 5]);
+    } finally {
+        forgetSettings();
+        noteActive();
+    }
+});
+
 test("session files: a worktree's status is as old as its size until a call of the session touches it", () => {
     const now = Date.now();
     expect(statusMaxAge("/work/untouched", now)).toBe(30 * 60_000);

@@ -27,17 +27,17 @@ export function noteActive(now = Date.now()): void {
 }
 
 /** `host.every`, but every 30 minutes once the session did nothing for `mods.polls.idleMinutes` (0: never rests). */
-export function everyWhileActive(host: Host, ms: number, fn: () => void): void {
-    let ranAt = Date.now();
+export function everyWhileActive(host: Host, ms: number, fn: () => void, clock: () => number = Date.now): void {
+    let ranAt = clock();
     const run = () => {
-        ranAt = Date.now();
+        ranAt = clock();
         skipped.delete(run);
         fn();
     };
 
     host.every(ms, () => {
         void settingsOf(host).then(({ polls }) => {
-            const now = Date.now();
+            const now = clock();
             const isResting = polls.idleMinutes > 0 && now - lastActiveAt >= polls.idleMinutes * 60_000;
 
             if (isResting && now - ranAt < RESTING_EVERY_MS) {
