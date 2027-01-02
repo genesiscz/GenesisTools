@@ -40,9 +40,31 @@ jobs:
   setup:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     outputs:
       matrix: ${{ steps.decide.outputs.matrix }}
+      base: ${{ steps.base.outputs.sha }}
     steps:
+      # The commit that this run compares with, for the affected tests, the lint, the types and the smoke test. A pull
+      # request: its base. A push: the commit of the last push run of the branch that ended clean, never
+      # `event.before`, because a newer push ends the run before it (`concurrency` above), and then nobody has tested what
+      # that one held. No such run, or a run by hand: empty, and everything runs.
+      - id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.ref_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          sha=$PR_BASE
+          if [ "$EVENT" = "push" ]; then
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=$BRANCH&event=push&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // ""') || sha=""
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Compares with: ${sha:-nothing, everything runs}"
       - id: decide
         env:
           EVENT: ${{ github.event_name }}
@@ -198,7 +220,7 @@ jobs:
           # finished all 10,211 tests in 209 s (bisect 2026-09-09, runs 34371400960
           # vs 34371404874/34371445859; reverting the toon bump changed nothing).
           # A CI VM is discarded after the job, so there is no orphan to guard against.
-          TEST_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TEST_BASE: ${{ needs.setup.outputs.base }}
           TEST_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
           GENESIS_TOOLS_TEST_ALLOW_ORPHAN_WORKERS: "1"
           # DevDashboard ships its own runners (bun for the mobile units, WDIO for
@@ -427,17 +449,17 @@ jobs:
         if: github.event_name == 'pull_request'
         run: git fetch --depth=1 origin ${{ github.event.pull_request.base.sha }}
 
-      # The typecheck compares against the PR base, or the commit before a push. The PR base is
-      # fetched above; a push's parent is fetched here (a new branch has none: every project runs).
-      - name: Fetch the commit before this push
-        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+      # The typecheck compares against the PR base, or the last clean commit of the branch. The PR base is
+      # fetched above; the last clean commit is fetched here (none: every project runs).
+      - name: Fetch the last clean commit of this branch
+        if: github.event_name == 'push' && needs.setup.outputs.base != ''
         continue-on-error: true
-        run: git fetch --depth=1 origin ${{ github.event.before }}
+        run: git fetch --depth=1 origin ${{ needs.setup.outputs.base }}
 
       - name: Run Biome check + repo lint rules
         timeout-minutes: 6
         shell: bash
-        run: bash scripts/ci/lint-changed.sh "${{ github.event.pull_request.base.sha || github.event.before }}"
+        run: bash scripts/ci/lint-changed.sh "${{ needs.setup.outputs.base }}"
 
       - name: Run Biome check (src/claude-history-dashboard)
         timeout-minutes: 2
@@ -522,13 +544,13 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .git/genesis-typecheck
-          key: ${{ runner.os }}-typecheck-${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          key: ${{ runner.os }}-typecheck-${{ needs.setup.outputs.base }}
 
       - name: TypeScript check
         timeout-minutes: 2
         shell: bash
         env:
-          TYPECHECK_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          TYPECHECK_BASE: ${{ needs.setup.outputs.base }}
           TYPECHECK_SCOPE: ${{ github.event_name == 'workflow_dispatch' && inputs.dashboards && '--all' || '--core-only' }}
         run: bun scripts/ci/typecheck.ts "$TYPECHECK_SCOPE" ${TYPECHECK_BASE:+--base "$TYPECHECK_BASE"}
 
@@ -540,7 +562,7 @@ jobs:
         timeout-minutes: 4
         shell: bash
         env:
-          SMOKE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          SMOKE_BASE: ${{ needs.setup.outputs.base }}
         run: |
           if [ -n "$SMOKE_BASE" ] && [ "$SMOKE_BASE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$SMOKE_BASE^{commit}"; then
             bun scripts/ci/dashboard-smoke.ts --base "$SMOKE_BASE" --head HEAD
