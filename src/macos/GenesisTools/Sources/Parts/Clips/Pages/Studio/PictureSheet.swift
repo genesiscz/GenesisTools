@@ -14,8 +14,7 @@ struct PictureSheet: View {
             PageTitle("Find a picture", size: 26)
             Text(verbatim: finder.say).font(ClipsFont.read(14)).foregroundStyle(skin(.second)).lineLimit(2).padding(.top, 6)
             HStack(spacing: 10) {
-                Picker("Where from", selection: $finder.place) { ForEach(PictureFinder.Place.allCases) { Text($0.rawValue).tag($0) } }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                ChoiceBar(name: "Where from", choices: PictureFinder.Place.allCases.map { .init($0, $0.rawValue) }, chosen: finder.place) { finder.place = $0 }.fixedSize()
                 Spacer(minLength: 0)
                 if finder.shots.count > 1 {
                     Picker("Which picture of the sentence", selection: $finder.shot) {

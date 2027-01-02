@@ -94,6 +94,39 @@ function finishedVideo(pages: string, card: Bag, movie: string): Bag {
     return { ...own, "clip.list": { clips: [clip] } };
 }
 
+/** The clip of the second post, which waits for its time. */
+const WAITING_CLIP = "streamer-a-moment-2";
+
+/** The first post went out in the morning, with its link and the views that were counted. A copy of it waits for a later day. */
+function outAndWaiting(days: Bag[]): Bag[] {
+    const [card] = rows(days[0]?.cards);
+    const later = new Date(Date.parse(`${days[0]?.day}T12:00:00Z`) + 3 * 86_400_000).toISOString().slice(0, 10);
+    const at = `${days[0]?.day}T08:00:00.000Z`;
+    const out = rows(card?.rows).map((row) => ({
+        ...row,
+        at,
+        state: "published",
+        group: "out",
+        keeper: null,
+        title: "It is out.",
+        url: "https://example.com/post/1",
+        views: 1240,
+        acts: [],
+    }));
+    const waitsAt = String(card?.at).replace(/^[\d-]{10}/, later);
+    const waiting = {
+        ...card,
+        clipId: WAITING_CLIP,
+        at: waitsAt,
+        rows: rows(card?.rows).map((row) => ({ ...row, clipId: WAITING_CLIP, at: waitsAt })),
+    };
+    const first = { ...days[0], cards: [{ ...card, at, group: "out", rows: out }, ...rows(days[0]?.cards).slice(1)] };
+    const rest = days
+        .slice(1)
+        .map((day) => (day.day === later ? { ...day, cards: [waiting, ...rows(day.cards)] } : day));
+    return [first, ...rest, ...(rest.some((day) => day.day === later) ? [] : [{ day: later, cards: [waiting] }])];
+}
+
 function pageSets(art: Art, upright: string): Record<string, Bag> {
     const recording = answers("recording", "moments", "watch", "job");
     const compilation = answers("compilation", "video-post", "audience");
@@ -116,25 +149,7 @@ function pageSets(art: Art, upright: string): Record<string, Bag> {
     const search = bag(studio["studio.search"]);
     const posting = thisWeek(answers("post-plan", "job", "watch"));
     const plan7 = bag(posting["post.plan"]);
-    // One post of today is out already, with its link and the views that were counted.
-    const days = rows(plan7.days).map((day, dayIndex) => ({
-        ...day,
-        cards: rows(day.cards).map((card, cardIndex) =>
-            dayIndex === 0 && cardIndex === 0
-                ? {
-                      ...card,
-                      rows: rows(card.rows).map((row) => ({
-                          ...row,
-                          state: "published",
-                          title: "It is out.",
-                          url: "https://example.com/post/1",
-                          views: 1240,
-                          acts: [],
-                      })),
-                  }
-                : card
-        ),
-    }));
+    const days = outAndWaiting(rows(plan7.days));
 
     const sets: Record<string, Bag> = {
         recording,
@@ -153,7 +168,13 @@ function pageSets(art: Art, upright: string): Record<string, Bag> {
         posting: {
             ...posting,
             "post.plan": { ...plan7, days },
-            "clip.list": { ...listed, clips: [{ ...rows(listed.clips)[0], clipId: "streamer-a-moment-1" }] },
+            "clip.list": {
+                ...listed,
+                clips: ["streamer-a-moment-1", WAITING_CLIP].map((clipId, index) => ({
+                    ...rows(listed.clips)[index],
+                    clipId,
+                })),
+            },
         },
         studio: {
             ...drawnStudio(studio, art),
@@ -358,7 +379,7 @@ export function writeHome(home: string, gpu: "none" | "asleep" | "limit"): strin
                 pool: ["acc_personal"],
                 uses: {
                     ask: use("Answers to your questions", {
-                        yes: yes("c", "today", "2027-01-30T18:00:00.000Z", "30d"),
+                        yes: { ...yes("c", "today", "2027-01-30T18:00:00.000Z", "30d"), accounts: ["acc_personal"] },
                     }),
                 },
             },

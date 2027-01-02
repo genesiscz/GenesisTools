@@ -538,7 +538,7 @@ final class RecorderTimelineTests: XCTestCase {
         XCTAssertTrue(try EditorShots.text(lane).contains("Login"))
         let popover = try EditorShots.write(RangeActionsView(model: model, range: TimelineRange(fromUs: 5_000_000, toUs: 7_000_000)),
                                             name: "range-popover-add-marker", width: 300)
-        XCTAssertTrue(try EditorShots.text(popover).contains("Add Marker"))
+        XCTAssertTrue(try EditorShots.text(popover).contains("Add a marker"))
 
         model.undo()
         XCTAssertNil(model.project.markers, "one undo takes the marker back")

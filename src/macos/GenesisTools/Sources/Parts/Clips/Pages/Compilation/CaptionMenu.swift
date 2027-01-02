@@ -8,7 +8,7 @@ struct CaptionMenu {
         switch style {
         case ClipsCompilation.Captions.own: "Own"
         case ClipsCompilation.Captions.none: "None"
-        default: library?.styles.first { $0.id == style }?.title ?? style.replacingOccurrences(of: "-", with: " ").capitalized
+        default: library?.styles.first { $0.id == style }?.title ?? ClipsWords.effect(style)
         }
     }
 

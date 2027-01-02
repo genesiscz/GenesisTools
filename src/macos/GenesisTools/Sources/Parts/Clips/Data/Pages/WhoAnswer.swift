@@ -84,7 +84,7 @@ struct ClipsDisk: Decodable, Equatable {
 
     /// "4.5 GB", "380 MB", as the Finder counts. Nobody clears a disk by the second digit after the point.
     static func size(_ bytes: Double) -> String {
-        if bytes >= 1e9 { return String(format: "%.1f GB", locale: Locale(identifier: "en_US"), bytes / 1e9) }
+        if bytes >= 1e9 { return String(format: bytes >= 1e11 ? "%.0f GB" : "%.1f GB", locale: Locale(identifier: "en_US"), bytes / 1e9) }
         return bytes >= 1e6 ? "\(Int((bytes / 1e6).rounded())) MB" : "under 1 MB"
     }
 }

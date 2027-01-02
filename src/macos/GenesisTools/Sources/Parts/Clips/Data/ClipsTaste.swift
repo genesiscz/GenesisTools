@@ -82,9 +82,9 @@ struct ClipsDanger: Decodable, Equatable {
 
             func says(_ word: String) -> String {
                 switch self {
-                case .speech: "Says \"\(word)\""
-                case .song: "The song says \"\(word)\""
-                case .screen: "\"\(word)\" stands on the screen"
+                case .speech: "Says “\(word)”"
+                case .song: "The song says “\(word)”"
+                case .screen: "“\(word)” stands on the screen"
                 }
             }
         }
