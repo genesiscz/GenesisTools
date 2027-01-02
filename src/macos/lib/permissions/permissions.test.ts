@@ -1349,7 +1349,7 @@ describe("app parts", () => {
     it("reads a manifest from before parts existed as a full build, and no manifest as nothing", () => {
         expect(installedParts(undefined)).toEqual([]);
         // These are younger than the list of parts, so an old build never had them and its next build does not add them.
-        const younger = ["clips", "sensors", "voices"];
+        const younger = ["clips", "readout", "sensors", "voices"];
         expect(installedParts({})).toEqual(ALL_PART_IDS.filter((id) => !younger.includes(id)).sort());
         expect(partsForBuild({ installed: installedParts({}) })).not.toContain("clips");
         expect(partsForBuild({ installed: [], add: ["hub", "recorder"] })).not.toContain("clips");
@@ -1495,6 +1495,7 @@ describe("the menu bar menu", () => {
             "Permissions…",
             "Meetings",
             "Clips",
+            "Readout",
             "Voices",
             "Work",
             "Ask",

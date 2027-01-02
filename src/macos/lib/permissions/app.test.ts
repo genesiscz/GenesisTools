@@ -1317,6 +1317,7 @@ describe("an install is stale only when the code it links changed", () => {
                     "hub",
                     "markdown",
                     "meetings",
+                    "readout",
                     "recorder",
                     "sensors",
                     "voices",
