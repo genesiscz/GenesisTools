@@ -88,8 +88,8 @@ and p50, p90 and p99 within 4.1%. A query over removed days was faster than befo
 
 ## How it works
 
-- **One SQLite file per machine**: `~/.genesis-tools/metrics/metrics.db` (WAL). Events are the source of truth; every
-  statistic is a query over them. The metrics service is the only process that writes it.
+- **One SQLite file per machine**: `~/.genesis-tools/metrics/metrics.db` (WAL). Every statistic is a query over the single events
+  and, for the days a keep rule or `prune` removed, over their checked daily totals. The metrics service is the only process that writes it.
 - **The spool is the default way to record**: `~/.genesis-tools/metrics/spool/<writer>-<YYYY-MM-DD>.jsonl`, one event
   per line with `"v":1`. `record`, `metrics.record(...)` from `@genesiscz/utils/metrics` (buffered, never throws) and
   the mods plugin write it. The service drains it at start, when the folder changes, and before each `query` and

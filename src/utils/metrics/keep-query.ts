@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { type CheckpointMark, checkpointAt } from "./checkpoints";
 import { addHistogram, type Histogram, histogramPercentile } from "./histogram";
 import { DAY_MS, dayName, dayStart } from "./keep";
@@ -63,7 +64,8 @@ function groupValueOf(value: unknown): DimValue {
 }
 
 function keyOf(values: readonly DimValue[]): string {
-    return values.map((value) => `${typeof value}:${String(value)}`).join("\u0000");
+    // Quoted, so no character of a value can pass for the separator between two values.
+    return SafeJSON.stringify(values.map((value) => [typeof value, String(value)]));
 }
 
 /** SQLite's order of one column: NULL, then numbers, then text. */

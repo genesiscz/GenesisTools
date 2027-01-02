@@ -1012,9 +1012,10 @@ export class MetricsStore {
         }
 
         if (options.before !== undefined) {
+            // Read again: a metric can gain a rule in one of the turns above, and its events must not go without totals.
             result.removed = this.deleteBefore(
                 options.before,
-                ruled.map((metric) => metric.id),
+                this.ruled().map((metric) => metric.id),
                 dryRun
             );
         }

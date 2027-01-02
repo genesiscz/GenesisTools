@@ -118,6 +118,9 @@ describe("metrics keep pass", () => {
             groupBy: ["kind"],
             sort: { by: "kind", descending: false },
         });
+        const kindsOf = (rows: typeof exact.rows) => rows.map((row) => row.group.kind);
+        expect(kindsOf(exact.rows).length).toBeGreaterThan(1);
+        expect(kindsOf(estimate.rows)).toEqual(kindsOf(exact.rows));
         estimate.rows.forEach((row, index) => {
             for (const name of ["p50", "p90"] as const) {
                 const real = exact.rows[index]?.values[name] ?? 0;
@@ -161,6 +164,41 @@ describe("metrics keep pass", () => {
 
         const ruleless = seeded(false);
         expect(run(ruleless, { context: ["count"] }).rows[0]?.context?.count).toBe(all?.count);
+    });
+
+    test("groups of removed days stay apart when a dim value holds a separator", async () => {
+        const store = seeded(false);
+        store.define({ project: "shop", metric: "nul.ms", keep: { days: 2, dims: ["a", "b"], context: {} } });
+        const pairs = [
+            ["x\u0000string:y", "z"],
+            ["x", "y\u0000string:z"],
+        ];
+        store.insert(
+            pairs.map(
+                ([a = "", b = ""]): StoredEvent => ({
+                    project: "shop",
+                    metric: "nul.ms",
+                    at: TODAY - 4 * DAY,
+                    value: 1,
+                    dims: { a, b },
+                })
+            )
+        );
+        await store.prune({ now: NOW });
+
+        expect(run(store, { metric: "nul.ms", groupBy: ["a", "b"] }).rows).toHaveLength(2);
+    });
+
+    test("a metric that gains a rule during a prune keeps its older events", async () => {
+        const store = seeded();
+        const plain = () => store.events({ project: "shop", metric: "plain.ms", limit: 1_000 }).rows.length;
+        const before = plain();
+        // Runs in the turn the prune leaves between two days.
+        setTimeout(() => store.define({ project: "shop", metric: "plain.ms", keep: { ...KEEP, dims: ["kind"] } }), 0);
+        await store.prune({ now: NOW, before: NOW + DAY });
+
+        expect(before).toBeGreaterThan(0);
+        expect(plain()).toBe(before);
     });
 
     test("a dim the totals do not keep reads (not kept), a where on it and a partial day say so", async () => {
