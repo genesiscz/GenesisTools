@@ -60,6 +60,12 @@ extension ClipsWindowModel {
         return .edit(clip: clipID, name: name)
     }
 
+    /// Something newer than every step of this window is in the clip now, and the service has its name.
+    func forgetSteps(of clip: String) {
+        steps.removeAll { $0.clip == clip }
+        undone.removeAll { $0.clip == clip }
+    }
+
     func undo() { goBack(true) }
     func redo() { goBack(false) }
 

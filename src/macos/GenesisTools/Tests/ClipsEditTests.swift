@@ -5,6 +5,23 @@ import XCTest
 /// What a person changes in a clip: the four choices, the controls, the picture, the timeline, and the way back.
 @MainActor
 final class ClipsEditTests: ClipsWindowCase {
+    /// An agent put a picture into the clip on screen, and Undo was grey. A stage without the live picture kept the old one.
+    func testAChangeOfAnAgentIsDrawnAgainAndUndoTakesItBackFirst() async throws {
+        let backend = try fixture(), model = try await openWindow(backend, clip: "the-bridge")
+        try await until("the first still") { model.edit.picture != nil || backend.stills > 0 }
+        var clip = try XCTUnwrap(backend.entry("clips", "the-bridge") as? [String: Any])
+        (clip["revision"], clip["undo"]) = (8, "Picture")
+        backend.put(whole: clip, clip: "the-bridge")
+        let stills = backend.stills, news = ClipsSignal.changed(ClipsChanged(what: "clip", id: "the-bridge"))
+        backend.onSignal?(news)
+        try await until("a still of the new edit") { backend.stills > stills && !model.edit.isBehind }
+        XCTAssertEqual(model.undoTitle, "Undo Picture")
+        let drawn = backend.stills
+        backend.onSignal?(news)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(backend.stills, drawn, "the echo of a change that is here already draws nothing")
+    }
+
     func testUndoOfOneClipDoesNotTakeTheStepOfAnother() throws {
         let backend = try fixture()
         func title(_ id: String) -> String? { ((backend.data["clips"] as? [String: Any])?[id] as? [String: Any])?["mark"] as? String }

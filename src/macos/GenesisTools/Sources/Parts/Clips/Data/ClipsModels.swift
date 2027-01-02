@@ -315,6 +315,8 @@ struct ClipsDetail: Decodable, Equatable {
     /// What the service could take back or do again, in words.
     let undo: String?
     let redo: String?
+    /// Goes up with each save of the edit, whoever made it.
+    var revision: Int?
     /// The other shape in which the service answered. Nil: the clip itself.
     var shape: Shape?
 
@@ -329,7 +331,7 @@ struct ClipsDetail: Decodable, Equatable {
     }
 
     /// `words` is the window's own reading of the caption lines and never on the wire.
-    private enum CodingKeys: String, CodingKey { case brokenWords = "words", clip, facts, danger, proposals, transcript, exports, titles, hook, post, webcam, notes, look, trim, told, spans, audience, effects, undo, redo, shape }
+    private enum CodingKeys: String, CodingKey { case brokenWords = "words", clip, facts, danger, proposals, transcript, exports, titles, hook, post, webcam, notes, look, trim, told, spans, audience, effects, undo, redo, revision, shape }
 
     /// The words over the first seconds, whoever wrote them.
     struct Hook: Decodable, Equatable { let text: String; let fromSec: Double; let toSec: Double }

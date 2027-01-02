@@ -11,7 +11,7 @@ import { type Clip, clipOfMovie, movieBehind } from "./clip";
 import { contextOf } from "./clip-context";
 import { CLIP_FORMAT } from "./clip-format";
 import { mustHoldClip, onClip } from "./clip-line";
-import { editMark, editMarks, MOST_STEPS, type Step, saveSteps, standingStep } from "./clip-steps";
+import { editMark, editMarks, MOST_STEPS, type Step, saveSteps, standingStep, stepNames } from "./clip-steps";
 import { clockAfter, clockAfterTrim, clockUnder, withoutClock } from "./clock";
 import { EFFECTS, isLayout, type ProposeInput, propose, reopenUndone } from "./director";
 import { madeItems, removeOps, standsUnclaimed, takeState } from "./edit-takes";
@@ -24,6 +24,7 @@ import { type Proposal, type ProposalsFile, readProposals, saveProposals } from 
 import { scenesFor, withOwn } from "./scenes/for-format";
 import { madeAfterSplits, seamOps } from "./seams";
 import { ensureSounds } from "./sounds";
+import { stepWords } from "./step-words";
 import { chosenFor, lookFor } from "./taste";
 import { saveWholeEdit } from "./whole-edit";
 
@@ -464,6 +465,16 @@ const undoOf = (movie: string, { revision }: EditProject) => {
     const { steps } = readUndoJournal(editPathOf(movie));
     return steps.at(-1)?.afterRevision === revision ? steps : [];
 };
+
+/**
+ * The names of the menu of a clip. A change that an agent made with the editor's own command is no step here, and an undo
+ * takes it back all the same, so it is called after its operations.
+ */
+export function clipStepNames(movie: string, edit: EditProject): ReturnType<typeof stepNames> {
+    const names = stepNames(movie, edit);
+    const last = standingStep(movie, edit).index < 0 ? undoOf(movie, edit).at(-1) : undefined;
+    return last ? { ...names, undo: stepWords(last.ops?.join(", ") ?? "") || HAND } : names;
+}
 
 /** Asks the director again and saves the list. Nothing in the edit changes. */
 export const refreshList = (state: ClipState): ProposalsFile =>
