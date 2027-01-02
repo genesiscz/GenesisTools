@@ -110,7 +110,7 @@ struct VoiceoverSection: View {
             ForEach(clips) { clip in
                 VoiceoverRow(model: model, clip: clip)
             }
-            WideButton(title: "Add Voiceover at the Playhead…", systemImage: "waveform.badge.plus") {
+            WideButton(title: "Add a voiceover at the playhead…", systemImage: "waveform.badge.plus") {
                 model.addVoiceover()
             }
             .instantTooltip("A narration file (mp3, wav, aiff) that plays from here; the music drops under it")

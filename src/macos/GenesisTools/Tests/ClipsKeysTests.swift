@@ -61,7 +61,7 @@ final class ClipsKeysTests: ClipsWindowCase {
         try number(page, .place, "opacity").settle?(1)
         await model.changing?.value
         page = try await shelf(model, text.id, at: text.fromSec + 1)
-        try number(page, .place, "turn").settle?(10)
+        try number(page, .letters, "turn").settle?(10)
         await model.changing?.value
 
         let moving = try XCTUnwrap(model.item(text.id)), motion = try XCTUnwrap(moving.motion)

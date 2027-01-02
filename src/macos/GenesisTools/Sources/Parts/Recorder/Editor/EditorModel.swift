@@ -22,6 +22,12 @@ final class EditorModel {
     private(set) var layerRowIDs: [String] = []
     private(set) var rowClips: [TimelineMap.Placed] = []
     private(set) var layersByID: [String: EditorLayerRow] = [:]
+    /// The pictures and movies over the recording whose file is gone.
+    private(set) var lostLayers: Set<String> = []
+    /// The layers whose file was there at the last look.
+    @ObservationIgnored private var foundLayers: Set<String> = []
+    @ObservationIgnored private var layerFiles: [String: String] = [:]
+    @ObservationIgnored private var layerFilesLook: Task<Void, Never>?
     private(set) var soundRows: [EditorSoundRow] = []
     @ObservationIgnored private var overviewRows: [EditorSoundRow] = []
     private(set) var overviewPeaks: [Float] = []
@@ -130,7 +136,7 @@ final class EditorModel {
     var notice: String?
     var noticeIsError = false
     /// Why the preview has no picture (the movie cannot be read, the edit keeps nothing); the preview shows it in place
-    /// of the picture with Try Again. Nil while the preview plays.
+    /// of the picture with Try again. Nil while the preview plays.
     var previewProblem: PreviewProblem?
     /// A `tools recorder apply` step runs (Remove Still Parts); its button shows progress and does not start another.
     var isRemovingIdle = false
@@ -366,6 +372,34 @@ extension EditorModel {
         layerRowIDs = layerRows.map(\.id)
         layersByID = Dictionary(uniqueKeysWithValues: layerRows.map { ($0.id, $0) })
         if case let .layer(id) = selection, layersByID[id] == nil { selection = .none }
+        let files = layerRows.reduce(into: [String: String]()) { all, row in
+            if let media = row.media, media.source != .movie { all[row.id] = path(of: media) }
+        }
+        if files != layerFiles {
+            layerFiles = files
+            lookForLayerFiles()
+        }
+    }
+
+    /// The file of a layer stands beside the movie, or it has its whole path.
+    func path(of layer: EditProject.MediaLayer) -> String {
+        URL(fileURLWithPath: layer.file, relativeTo: URL(fileURLWithPath: project.source.video).deletingLastPathComponent()).path
+    }
+
+    /// Which files of the layers are gone, read on a background queue: such a file can lie on a slow volume.
+    func lookForLayerFiles() {
+        layerFilesLook?.cancel()
+        let files = layerFiles
+        layerFilesLook = Task { [weak self] in
+            let gone = await Task.detached(priority: .utility) { Set(files.filter { !FileManager.default.fileExists(atPath: $0.value) }.keys) }.value
+            guard let self, !Task.isCancelled else { return }
+            let isBack = lostLayers.contains { files[$0] != nil && !gone.contains($0) }, wentAway = !gone.isDisjoint(with: foundLayers)
+            foundLayers = Set(files.keys).subtracting(gone)
+            guard gone != lostLayers else { return }
+            lostLayers = gone
+            // The movie was built without the file that is back, or with the one that went away: the stage shows what the export has.
+            if isBack || wentAway { rebuild() }
+        }
     }
 
     var inspectedLayer: EditorLayerRow? {
@@ -515,7 +549,7 @@ extension EditorModel {
         AccessibilityNotification.Announcement("\(problem.title). \(problem.advice)").post()
     }
 
-    /// Reads the movie again and builds the preview anew (the Try Again button).
+    /// Reads the movie again and builds the preview anew (the Try again button).
     func retryPreview() {
         previewProblem = nil
         reloadMovie()

@@ -127,7 +127,7 @@
                             {
                                 "id": "acc_pictures/xai/grok-imagine-image",
                                 "title": "Grok Imagine picture",
-                                "account": "pictures",
+                                "account": "personal",
                                 "costs": "money",
                                 "price": "$0.02 for a picture",
                                 "note": null
@@ -278,7 +278,7 @@
                         "now": {
                             "id": "acc_pictures/xai/grok-imagine-image",
                             "title": "Grok Imagine picture",
-                            "account": "pictures",
+                            "account": "personal",
                             "costs": "money",
                             "price": "$0.02 for a picture",
                             "note": null
@@ -288,7 +288,7 @@
                             {
                                 "id": "acc_pictures/xai/grok-imagine-image",
                                 "title": "Grok Imagine picture",
-                                "account": "pictures",
+                                "account": "personal",
                                 "costs": "money",
                                 "price": "$0.02 for a picture",
                                 "note": null
@@ -441,7 +441,7 @@
                             {
                                 "id": "acc_pictures/xai/grok-imagine-image",
                                 "title": "Grok Imagine picture",
-                                "account": "pictures",
+                                "account": "personal",
                                 "costs": "money",
                                 "price": "$0.02 for a picture",
                                 "note": null

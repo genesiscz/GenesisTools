@@ -5,12 +5,21 @@ extension EditorModel {
     /// What a new zoom has to take. Layers that show the movie lie over the picture, so only a zoom of the whole canvas is seen there.
     var seenZoomTarget: EditProject.ZoomTarget? { project.layers?.media.contains { $0.source == .movie } == true ? .canvas : nil }
 
-    /// The playhead goes into an item that was just added at it and does not play there: at the end of the movie the item
-    /// ends with it, and the last picture shows nothing of it.
-    func goInto(_ span: (startUs: Int64, endUs: Int64)) {
-        guard !(span.startUs..<span.endUs).contains(TimelineMap.sourceTime(atOutput: clock.outUs, in: project)),
-              let shown = TimelineMap.shown(fromUs: span.startUs, toUs: span.endUs, in: project) else { return }
-        seek((shown.startOut + shown.endOut) / 2)
+    /// The playhead goes into an item that was just added at it and is not seen whole there. `comesInUs` is how long it fades in
+    /// or draws itself on.
+    func goInto(_ span: (startUs: Int64, endUs: Int64), comesInUs: Int64 = 0) {
+        if let outUs = Self.look(into: span, from: clock.outUs, comesInUs: comesInUs, in: project) { seek(outUs) }
+    }
+
+    /// Where the playhead sees the item whole; nil: it does already. At the end of the movie the item ends with it, and the last
+    /// picture shows nothing of it. At the first picture there is no time before it in which a text could fade in.
+    nonisolated static func look(into span: (startUs: Int64, endUs: Int64), from outUs: Int64, comesInUs: Int64, in project: EditProject) -> Int64? {
+        guard let shown = TimelineMap.shown(fromUs: span.startUs, toUs: span.endUs, in: project) else { return nil }
+        let middle = (shown.startOut + shown.endOut) / 2
+        guard (span.startUs..<span.endUs).contains(TimelineMap.sourceTime(atOutput: outUs, in: project)) else { return middle }
+        let whole = min(middle, shown.startOut + comesInUs)
+        // A rounded time is no reason to move the playhead.
+        return outUs < whole - 10_000 ? whole : nil
     }
 
     /// A zoom from the playhead, two seconds long by default; the service places it after any zoom it would meet.
@@ -33,16 +42,26 @@ extension EditorModel {
             guard let self, let id = Self.addedID(before, after, { ($0.texts ?? []).map(\.id) }) else { return }
             self.selectedText = id
             self.tool = .text
-            if outUs == nil { self.goInto(span) }
+            if outUs == nil { self.goInto(span, comesInUs: lead ? ZoomState.textFadeUs(lengthUs: durationUs) : 0) }
         }
     }
 
     /// The source range of a text added at output time `outUs`: from `textStart`, or where `newSpan` puts an item that
     /// would hardly play.
     nonisolated static func textSpan(project: EditProject, atOutput outUs: Int64, lengthUs: Int64, lead: Bool) -> (startUs: Int64, endUs: Int64) {
+        ledSpan(project: project, atOutput: outUs, lengthUs: lengthUs, comesInUs: lead ? ZoomState.textFadeUs(lengthUs: lengthUs) : 0)
+    }
+
+    /// The source range of a mark added at output time `outUs`. At the playhead (`lead`) it starts as much earlier as it
+    /// takes to draw itself on, as a text does: else the paused frame shows only the tip of a new arrow.
+    nonisolated static func shapeSpan(project: EditProject, atOutput outUs: Int64, lengthUs: Int64, lead: Bool) -> (startUs: Int64, endUs: Int64) {
+        ledSpan(project: project, atOutput: outUs, lengthUs: lengthUs, comesInUs: lead ? ZoomState.shapeDrawUs(lengthUs: lengthUs) : 0)
+    }
+
+    private nonisolated static func ledSpan(project: EditProject, atOutput outUs: Int64, lengthUs: Int64, comesInUs: Int64) -> (startUs: Int64, endUs: Int64) {
         let at = TimelineMap.sourceTime(atOutput: outUs, in: project), span = TimelineMap.newSpan(atOutput: outUs, lengthUs: lengthUs, in: project)
         guard span.startUs == at, span.endUs == at + lengthUs else { return span }
-        let start = textStart(project: project, atOutput: outUs, lengthUs: lengthUs, lead: lead)
+        let start = ledStart(project: project, atOutput: outUs, comesInUs: comesInUs)
         return (start, start + lengthUs)
     }
 
@@ -51,9 +70,13 @@ extension EditorModel {
     /// frame shows it whole in a sped-up part too; never before the clip that plays at the playhead, because the time
     /// before it is cut. From a dragged range it starts where the range does, as every other kind the popover adds.
     nonisolated static func textStart(project: EditProject, atOutput outUs: Int64, lengthUs: Int64, lead: Bool) -> Int64 {
+        ledStart(project: project, atOutput: outUs, comesInUs: lead ? ZoomState.textFadeUs(lengthUs: lengthUs) : 0)
+    }
+
+    private nonisolated static func ledStart(project: EditProject, atOutput outUs: Int64, comesInUs: Int64) -> Int64 {
         let at = TimelineMap.sourceTime(atOutput: outUs, in: project)
-        guard lead else { return at }
-        let early = TimelineMap.sourceTime(atOutput: max(0, outUs - ZoomState.textFadeUs(lengthUs: lengthUs)), in: project)
+        guard comesInUs > 0 else { return at }
+        let early = TimelineMap.sourceTime(atOutput: max(0, outUs - comesInUs), in: project)
         guard let clip = TimelineMap.clip(atOutput: outUs, in: project)?.clip else { return early }
         return min(at, max(clip.fromUs, early))
     }
@@ -104,13 +127,13 @@ extension EditorModel {
     /// A 3 s arrow, box or circle from the playhead; the service places it where the pointer is then (an arrow
     /// points at it, a box or circle goes round it), else in the middle.
     func addShape(_ kind: EditProject.ShapeKind, atOutput outUs: Int64? = nil, durationUs: Int64 = 3_000_000, lane: String? = nil) {
-        let span = TimelineMap.newSpan(atOutput: outUs ?? clock.outUs, lengthUs: durationUs, in: project)
+        let span = Self.shapeSpan(project: project, atOutput: outUs ?? clock.outUs, lengthUs: durationUs, lead: outUs == nil)
         let op = EditOp.Shape(from: EditOpDiff.seconds(span.startUs), to: EditOpDiff.seconds(span.endUs), kind: kind, lane: lane)
         edit([.shape(op)]) { [weak self] before, after in
             guard let self, let id = Self.addedID(before, after, { ($0.shapes ?? []).map(\.id) }) else { return }
             self.selectedShape = id
             self.tool = .mark
-            if outUs == nil { self.goInto(span) }
+            if outUs == nil { self.goInto(span, comesInUs: ZoomState.shapeDrawUs(lengthUs: durationUs)) }
         }
     }
 
@@ -227,7 +250,7 @@ extension EditorModel {
         })
     }
 
-    /// The circles Circle Every Click made: a circle that starts within 0.1 s of a recorded click (whether the Remove
+    /// The circles Circle every click made: a circle that starts within 0.1 s of a recorded click (whether the Remove
     /// button shows; the `removeClickCircles` op decides what goes).
     var clickCircles: [EditProject.Shape] {
         let clicks = (cursor?.clicks ?? []).map { Int64(($0.ms * 1000).rounded()) }

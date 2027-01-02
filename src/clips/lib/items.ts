@@ -69,6 +69,8 @@ export interface ItemContext {
 }
 
 const sec = (us: number) => Math.round(us / 1000) / 1000;
+/** The name of an element that has no name of its own, as a person reads it: "Arrow", "Blur". */
+const named = (kind: string) => kind.charAt(0).toUpperCase() + kind.slice(1);
 const short = (text: string) => {
     const [line = ""] = text.split("\n");
     return line.length > 40 ? `${line.slice(0, 39)}…` : line;
@@ -205,7 +207,7 @@ function pictureRows(edit: EditProject): Row[] {
         (part): Row => ({
             id: part.id,
             kind: "redaction",
-            title: part.label ?? part.style,
+            title: part.label ?? named(part.style),
             fromSec: sec(part.startUs),
             toSec: sec(part.endUs),
             box: { x: part.x, y: part.y, width: part.width, height: part.height },
@@ -216,7 +218,7 @@ function pictureRows(edit: EditProject): Row[] {
         (shape, index): Row => ({
             id: shape.id,
             kind: "shape",
-            title: shape.kind,
+            title: named(shape.kind),
             fromSec: sec(shape.startUs),
             toSec: sec(shape.endUs),
             box: {

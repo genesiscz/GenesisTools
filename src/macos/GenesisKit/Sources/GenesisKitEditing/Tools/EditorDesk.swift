@@ -11,6 +11,18 @@ public struct DeskWord: Equatable, Sendable {
     }
 }
 
+/// An element of a desk whose file was moved or deleted, so nothing of it is seen in the movie.
+public struct DeskLoss: Equatable, Sendable, Identifiable {
+    public let ref: ItemRef
+    public let name: String
+    public var id: String { ref.id }
+
+    public init(ref: ItemRef, name: String) {
+        self.ref = ref
+        self.name = name
+    }
+}
+
 /// An open edit file with the shared tools on it. The recorder part makes one for the window of another part, which puts its
 /// own tools beside them (`ToolTable([desk.tools, own])`) and shows them in a `ToolShell`. So a page exists once, and the
 /// parts do not know each other.
@@ -59,6 +71,10 @@ public protocol EditorDesk: AnyObject {
     var words: [DeskWord] { get }
     /// The words that are chosen in the text, in the seconds of `words`. A window that shows the words too keeps both the same.
     var chosenWords: ClosedRange<Double>? { get set }
+    /// The pictures whose file is gone. Empty until the files were looked for.
+    var lost: [DeskLoss] { get }
+    /// Looks for the files again: a person can move one back while the window is open.
+    func lookForFiles()
     /// After each change of a shared tool that is in the file, with its name as Undo says it: "Move Text".
     var onChange: ((_ name: String) -> Void)? { get set }
 

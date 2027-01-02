@@ -145,8 +145,17 @@ private struct Warnings: View {
 
     var body: some View {
         let _ = RenderProbe.hit("clips.warnings")
-        if !model.warned.isEmpty {
-            ToolSection("Look at \(model.warned.count == 1 ? "this" : "these \(model.warned.count)")") {
+        if model.toLookAt > 0 {
+            ToolSection("Look at \(model.toLookAt == 1 ? "this" : "these \(model.toLookAt)")") {
+                ForEach(model.lost) { loss in
+                    HStack(spacing: 9) {
+                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundStyle(.red).accessibilityHidden(true)
+                        Text(verbatim: "\(loss.name) is gone").font(ClipsFont.strong(13)).lineLimit(2).instantTooltip("Its file was moved or deleted, so nothing of it is seen in the clip.")
+                        Spacer(minLength: 4)
+                        Button("Show") { model.choose(loss.ref) }.buttonStyle(.clipsKey()).instantTooltip("Opens it in the tool Picture")
+                    }
+                    .frame(minHeight: 36)
+                }
                 // lint-rules-ignore: short list (at most one row for each of the eight warnings)
                 ForEach(model.warned) { warning in
                     HStack(spacing: 9) {
@@ -312,8 +321,8 @@ extension ClipsWindowModel {
 
     /// "Face on top" is only true while the face is on top.
     func title(of option: ClipsLook.Option) -> String {
-        guard option.id == "steady", ["steady", "moving"].contains(look?.layout.value ?? ""), let layout = layoutInHand, let swap = layout.params?.first(where: { $0.id == "swap" }),
-              edit.value(swap, of: layout)?.flag == true else { return option.title }
+        guard option.id == "steady", ["steady", "moving"].contains(look?.layout.value ?? ""),
+              scene.map({ $0.layout == "camera-below" }) ?? layoutInHand.map(isSwapped) ?? false else { return option.title }
         return "Face below"
     }
 }

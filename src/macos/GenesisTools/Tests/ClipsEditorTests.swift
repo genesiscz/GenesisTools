@@ -397,6 +397,17 @@ final class ClipsEditorTests: ClipsWindowCase {
         XCTAssertEqual(card.stage, .planned, "only its posts can change that")
     }
 
+    func testAPictureWhoseFileIsGoneIsOneOfTheThingsToLookAt() async throws {
+        let model = try await openWindow(try fixture(), clip: "the-bridge"), desk = DeskFake()
+        model.desk = desk
+        let check = try XCTUnwrap(model.toolTable.shown(model.context).first { $0.id == .check })
+        XCTAssertEqual(check.badge(model.context), "1", "only the warning about the cut")
+        desk.lost = [DeskLoss(ref: ItemRef(kind: "layer", id: "l1"), name: "logo.png")]
+        XCTAssertEqual(model.toLookAt, 2)
+        XCTAssertEqual(check.badge(model.context), "2")
+        XCTAssertEqual(check.says(model.context), "2 things to look at")
+    }
+
     func testTheQuestionsAndTheWarningsAreNoBlocksOfTheTimeline() async throws {
         let model = try await openWindow(try fixture(), clip: "the-bridge")
         let content = try XCTUnwrap(model.content)
@@ -404,6 +415,8 @@ final class ClipsEditorTests: ClipsWindowCase {
         XCTAssertEqual(model.warned.map(\.effect), ["cut-warning"])
         XCTAssertFalse(content.showsWords, "the clip has no captions yet")
         XCTAssertEqual(content.bars.first { $0.id == "p4" }?.tint, .chat)
+        let picture = TimelineContent.Bar(id: "l1", title: "logo.png", from: 0, to: 1, state: .accepted, row: 0, tint: .other, tool: .picture)
+        XCTAssertEqual(picture.symbol, ToolNames[.picture].symbol, "a picture once had a black dot for its sign")
         for height in stride(from: 230.0, through: 520, by: 10) {
             let rows = TimelineLayout(size: CGSize(width: 960, height: height), content: content)
             let frames = [rows.barFrame(lane: .text, row: 0, from: 0, to: 1, scale: ClipWindow(duration: 41, width: 800)), rows.barFrame(lane: .effects, row: 0, from: 0, to: 1, scale: ClipWindow(duration: 41, width: 800)), rows.wordsFrame, rows.scenesFrame, rows.pictureFrame, rows.soundFrame].filter { $0.height > 0 }

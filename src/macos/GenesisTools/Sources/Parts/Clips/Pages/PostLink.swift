@@ -53,19 +53,22 @@ struct PostLinkBand: View {
 
     var body: some View {
         let _ = RenderProbe.hit("clips.postLinkBand")
-        HStack(spacing: 14) {
-            SiteSign(platform: row.platform, size: 30)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: Self.headline(clip: clip, platform: row.platform)).font(ClipsFont.part(16)).foregroundStyle(skin(.text)).lineLimit(1).truncationMode(.middle)
-                Text("Paste its link, and the app counts the views.").font(ClipsFont.read(13)).foregroundStyle(skin(.second)).lineLimit(2)
+        // The field has a row of its own: beside it the name of the clip was cut in the middle, and a link took three lines.
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                SiteSign(platform: row.platform, size: 30)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: Self.headline(clip: clip, platform: row.platform)).font(ClipsFont.part(16)).foregroundStyle(skin(.text)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Text("Paste its link, and the app counts the views.").font(ClipsFont.read(13)).foregroundStyle(skin(.second)).lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Not now") { model.give(link: nil, to: row) }.buttonStyle(.clipsKey(.quiet)).fixedSize()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            PostLinkField { model.give(link: $0, to: row) }.frame(maxWidth: 330).id(row.id)
-            Button("Not now") { model.give(link: nil, to: row) }.buttonStyle(.clipsKey(.quiet)).fixedSize()
+            PostLinkField { model.give(link: $0, to: row) }.id(row.id)
         }
         .padding(.leading, 18)
         .padding(.trailing, 16)
-        .frame(minHeight: 72)
+        .padding(.vertical, 14)
         .background(skin(.chosenRow), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .accessibilityElement(children: .contain)
     }

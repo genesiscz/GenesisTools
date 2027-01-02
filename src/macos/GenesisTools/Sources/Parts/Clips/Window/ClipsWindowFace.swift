@@ -332,7 +332,10 @@ private func runClipsSnapshot(_ request: ClipsRequest, to path: String) -> Never
                 if let second = request.at { shell.player.seek(second) }
                 if request.sheet == "work" { shell.showsWork = true }
                 if let name = request.sheet, name.hasPrefix("settings") {
-                    let tab = SettingsView.Tab.allCases.first { name.hasSuffix($0.rawValue.lowercased().split(separator: " ").first.map(String.init) ?? "") || name.hasSuffix($0.rawValue.lowercased().split(separator: " ").last.map(String.init) ?? "") } ?? .look
+                    let tab = SettingsView.Tab.allCases.first { tab in
+                        let words = tab.rawValue.lowercased().split(separator: " ")
+                        return [words.first, words.last].contains { name.hasSuffix($0 ?? "") }
+                    } ?? .look
                     let settings = ClipsSettings.make(shell, tab: tab)
                     settings.appearance = window.appearance
                     settings.orderInForSnapshot()
@@ -340,20 +343,12 @@ private func runClipsSnapshot(_ request: ClipsRequest, to path: String) -> Never
                     await draw(settings, to: path, stop)
                 }
                 if let name = request.sheet, name.hasPrefix("studio-"), let sheet = shell.studio.sheet {
-                    let hosting = NSHostingView(rootView: StudioSheetView(model: shell.studio, sheet: sheet).environment(\.clipsSkin, shell.choices.skin))
-                    let picture = NSWindow(contentRect: NSRect(origin: .zero, size: hosting.fittingSize), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
-                    picture.appearance = window.appearance
-                    picture.contentView = hosting
-                    picture.orderInForSnapshot()
+                    let picture = WindowSnapshot.sheet(StudioSheetView(model: shell.studio, sheet: sheet).environment(\.clipsSkin, shell.choices.skin), like: window)
                     try? await Task.sleep(for: .seconds(2))
                     await draw(picture, to: path, stop)
                 }
                 if request.sheet == "said", let page = shell.person?.page.value {
-                    let hosting = NSHostingView(rootView: MayIClipHim(page: page).background(shell.choices.skin(.window)).environment(\.clipsSkin, shell.choices.skin))
-                    let sheet = NSWindow(contentRect: NSRect(origin: .zero, size: hosting.fittingSize), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
-                    sheet.appearance = window.appearance
-                    sheet.contentView = hosting
-                    sheet.orderInForSnapshot()
+                    let sheet = WindowSnapshot.sheet(MayIClipHim(page: page).background(shell.choices.skin(.window)).environment(\.clipsSkin, shell.choices.skin), like: window)
                     try? await Task.sleep(for: .seconds(4))
                     await draw(sheet, to: path, stop)
                 }

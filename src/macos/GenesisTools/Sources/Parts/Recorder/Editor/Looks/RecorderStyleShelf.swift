@@ -234,6 +234,7 @@ private struct TextRows {
         case .size: [InspectorRow("recorder.text.size", "Size", .number(size), spoken: "Text size")]
         case .letters:
             [InspectorRow("recorder.text.width", "Wide", .number(percent(note.block?.width ?? 0.8, 0.15...0.95) { value in set { $0.block = .init(width: value, align: $0.block?.align) } }), spoken: "Where the lines break"),
+             InspectorRow("recorder.text.turn", "Turn", .number(degrees), spoken: "Turned by", help: "Degrees, to the right. The tilt of the style comes on top of that"),
              InspectorRow("recorder.text.align", "Lines", .choice(.init((note.block?.align ?? .center).rawValue, [.init("left", "Left"), .init("center", "Centre"), .init("right", "Right")]) { raw in
                  set { $0.block = .init(width: $0.block?.width, align: EditProject.TextAlign(rawValue: raw)) }
              }))]
@@ -267,8 +268,7 @@ private struct TextRows {
     private var standing: [InspectorRow] {
         let numbers = [InspectorRow("recorder.text.x", "X", .number(percent(note.x, 0...1) { value in set { $0.x = value } }), spoken: "Across"),
                        InspectorRow("recorder.text.y", "Y", .number(percent(note.y, 0...1) { value in set { $0.y = value } }), spoken: "Down"),
-                       InspectorRow("recorder.text.opacity", "Seen", .number(percent(note.opacity ?? 1, 0...1) { value in set { $0.opacity = value == 1 ? nil : value } }), spoken: "How strongly it is seen", help: "How strongly all of it is seen"),
-                       InspectorRow("recorder.text.turn", "Turned", .number(degrees), spoken: "Turned by", help: "Degrees, to the right. The style can turn its card on top of that")]
+                       InspectorRow("recorder.text.opacity", "Seen", .number(percent(note.opacity ?? 1, 0...1) { value in set { $0.opacity = value == 1 ? nil : value } }), spoken: "How strongly it is seen", help: "How strongly all of it is seen")]
         guard model.project.matte != nil || note.behind != nil else { return numbers }
         return numbers + [InspectorRow("recorder.text.behind", "Depth", .choice(.init(note.behind == nil ? "front" : "person", [.init("front", "In front"), .init("person", "Behind the person")]) { raw in
             set {

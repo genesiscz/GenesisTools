@@ -14,7 +14,7 @@ import { type EffectReport, explain } from "../explain";
 import { handlesOf } from "../handles";
 import { planHook } from "../hook-plan";
 import { itemsOf, setOps, type Values } from "../items";
-import { type ClipLook, LAYOUT_LOOKS } from "../look";
+import { CAPTION_EFFECTS, type ClipLook, LAYOUT_LOOKS } from "../look";
 import { MODES } from "../modes";
 import { NotScanned } from "../not-scanned";
 import { checkValues, type EffectParam, type ParamValues } from "../params";
@@ -141,6 +141,14 @@ function layoutShown(look: ClipLook, scenes: readonly ShownScene[]): ClipLook["l
 /** The picture of a camera that nobody found cannot be shown. */
 const hasNoCamera = (scenes: readonly ShownScene[]) => scenes.every(({ boxes }) => !boxes.camera);
 
+/**
+ * The switch says what stands in the picture, as the layout does. Words that a model on this Mac heard wait as an idea until
+ * a person takes them, and a clip that wants captions and has none would show a switch that is on and nothing under it.
+ */
+const hasCaptions = ({ file, edit }: ClipState) =>
+    file.proposals.some((item) => item.state === "accepted" && CAPTION_EFFECTS.has(item.effect)) ||
+    (edit.texts ?? []).some((note) => (note.words?.length ?? 0) > 0);
+
 export function shownLook(look: ClipLook, state: ClipState | null): ShownLook {
     const facts = state?.input.facts.facts ?? [];
     const has = (...kinds: string[]) => !state || facts.some((fact) => kinds.includes(fact.kind));
@@ -173,7 +181,7 @@ export function shownLook(look: ClipLook, state: ClipState | null): ShownLook {
         zooms: amounts(look.zooms, noFace),
         chat: amounts(look.chat, noChat),
         captions: {
-            value: look.captions,
+            value: look.captions && (state === null || hasCaptions(state)),
             options: [
                 { id: true, title: "On", blocked: noWords },
                 { id: false, title: "Off", blocked: null },

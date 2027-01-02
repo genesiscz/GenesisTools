@@ -19,6 +19,7 @@ import { textContrast, textOutside, textOverFace, textReadable } from "./text-ru
 import {
     firstSecond,
     gamePaused,
+    goneFiles,
     length,
     lostMovie,
     loudness,
@@ -46,6 +47,7 @@ export const RULES: ReadonlyArray<(evidence: Evidence) => Finding[]> = [
     cutJumps,
     loudness,
     lostMovie,
+    goneFiles,
     silence,
     gamePaused,
     firstSecond,

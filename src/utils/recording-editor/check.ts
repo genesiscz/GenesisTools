@@ -6,6 +6,7 @@ import { ownValue } from "@genesiscz/utils/object";
 import { type AudioFacts, audioLanesOf } from "./audio-lanes";
 import { bubbleRect } from "./camera";
 import { focusAt } from "./focus-track";
+import { missingLayerSentence } from "./layer-files";
 import { layerOrderOf } from "./layers";
 import { isPictureFile } from "./overlays";
 import {
@@ -464,7 +465,10 @@ function layerAndLaneIssues(project: EditProject, facts: AudioFacts | undefined)
                 severity: "fix",
                 kind: "media-layer-missing",
                 item: `layer ${layer.id}`,
-                message: `Layer ${layer.name ?? layer.id} cannot open "${layer.file}". The export continues without that ${layer.kind}.`,
+                message: missingLayerSentence(layer),
+                fix: `movie.layer("${layer.id}", { file: "<the file>" }) or movie.removeLayer("${layer.id}")`,
+                at: Math.round(layer.startUs / 100_000) / 10,
+                action: { label: "Remove", ops: [{ op: "layerRemove", id: layer.id }] },
             });
         }
 

@@ -111,6 +111,30 @@ final class ClipsInputTests: ClipsWindowCase {
         XCTAssertEqual(model.player.second, duration * 0.8, accuracy: duration / 500)
     }
 
+    /// The picture follows a block that is dragged, so the playhead comes along. The block held on to that line once, and it
+    /// went in steps of five points and stayed behind the hand.
+    func testABlockFollowsTheHandAndNotThePlayheadThatItTakesAlong() async throws {
+        let model = try await openWindow(try fixture(), clip: "the-bridge")
+        let (view, window, update) = try plot(model)
+        var drops: [Double] = []
+        view.actions.glance = { model.player.seek($0); update() }
+        view.actions.moveBar = { _, from, _, _ in drops.append(from) }
+        let content = try XCTUnwrap(model.content), layout = TimelineLayout(size: view.bounds.size, content: content), scale = view.scale
+        let bar = try XCTUnwrap(content.bars.first { $0.moves && scale.x($0.to) - scale.x($0.from) > 20 }), frame = layout.barFrame(bar, scale: scale)
+        var edges: [Double] = [0, content.duration]
+        for other in content.bars where other.id != bar.id { edges += [other.from, other.to] }
+        for word in content.words { edges += [word.fromSec, word.toSec] }
+        let by = try XCTUnwrap(stride(from: CGFloat(20), to: 300, by: 1).first { by in
+            let shift = scale.seconds(by)
+            return bar.to + shift < content.duration && !edges.contains { abs($0 - bar.from - shift) < scale.seconds(7) || abs($0 - bar.to - shift) < scale.seconds(7) }
+        }, "a place where nothing else pulls")
+        let start = TimelineLayout.labels + frame.midX
+        view.mouseDown(with: try mouse(.leftMouseDown, start, frame.midY, in: window))
+        for step in stride(from: CGFloat(1), through: by, by: 1) { view.mouseDragged(with: try mouse(.leftMouseDragged, start + step, frame.midY, in: window)) }
+        view.mouseUp(with: try mouse(.leftMouseUp, start + by, frame.midY, in: window))
+        XCTAssertEqual(try XCTUnwrap(drops.first), bar.from + scale.seconds(by), accuracy: scale.seconds(0.6))
+    }
+
     func testAClickTakesAPieceAndAHandPullsAndClosesTheCut() async throws {
         let model = try await openWindow(try fixture(), clip: "the-bridge")
         model.takeOut(10...16)

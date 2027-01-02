@@ -197,6 +197,7 @@ final class ClipsShellTests: ClipsWindowCase {
         XCTAssertNil(ClipsWorkList.Actor(kind: "person", name: nil).says)
         XCTAssertEqual(ClipsWorkList.Actor(kind: "app", name: "watch alice-live").says, "By itself.")
         XCTAssertEqual(ClipsWorkList.Actor(kind: "agent", name: "helper").says, "By an agent, Helper.")
+        XCTAssertEqual(ClipsWorkList.Actor(kind: "agent", name: "claude-code").says, "By an agent, Claude Code.")
     }
 
     func testStopAllIsDoneOnlyWhenTheLastProgramEnded() throws {

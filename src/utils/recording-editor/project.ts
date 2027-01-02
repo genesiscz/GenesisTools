@@ -3472,8 +3472,14 @@ export function parseEditOps(raw: unknown): EditOp[] {
         const parsed = editOpSchema.safeParse(item);
 
         if (!parsed.success) {
+            const variant = editOpSchema.options.find((option) => option.shape.op.value === name);
+            const fields = variant ? Object.keys(editOpFields(variant).shape).join(", ") : "";
             problems.push(
                 ...parsed.error.issues.map((issue) => {
+                    if (issue.code === "unrecognized_keys" && issue.path.length === 0) {
+                        return `${where} (${name}) fields: ${issue.message}; it takes ${fields}`;
+                    }
+
                     const field = issue.path.join(".") || "fields";
                     const missing = issue.path.length === 1 && Reflect.get(item, issue.path[0]) === undefined;
                     return `${where} (${name}) ${field}: ${missing ? "is required" : issue.message}`;

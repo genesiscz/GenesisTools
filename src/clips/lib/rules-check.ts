@@ -39,6 +39,8 @@ export interface CheckInput {
     publications: readonly Publication[];
     /** The sentence about the parts that the clip's movie lost, or null. */
     lost?: string | null;
+    /** The pictures over the clip whose file is gone: one sentence each. */
+    gone?: readonly string[];
     /** What the app says about the rude words of the text, and what is still heard: one sentence each. */
     rude?: readonly string[];
 }
@@ -95,6 +97,10 @@ export function checkClip(input: CheckInput): CheckResult {
 
     if (input.lost) {
         add("movie", "check", input.lost);
+    }
+
+    for (const say of input.gone ?? []) {
+        add("movie", "check", say);
     }
 
     for (const say of input.rude ?? []) {

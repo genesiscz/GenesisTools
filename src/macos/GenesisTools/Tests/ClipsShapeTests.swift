@@ -198,6 +198,8 @@ final class DeskFake: EditorDesk {
     var heard: [Int: [String]] = [:]
     var words: [DeskWord] = []
     var chosenWords: ClosedRange<Double>?
+    var lost: [DeskLoss] = []
+    func lookForFiles() {}
     var onChange: ((String) -> Void)?
     var onClick: ((CGPoint, CGSize) -> Bool)?
     var copyPanel: ((ItemRef, @escaping () -> Void) -> CopyLookPanel?)?

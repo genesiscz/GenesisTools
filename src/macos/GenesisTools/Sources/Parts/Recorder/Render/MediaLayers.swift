@@ -186,7 +186,7 @@ final class RenderWarnings: @unchecked Sendable {
     var entries: [Entry] { lock.withLock { stored } }
 
     func skipped(_ url: URL) {
-        warn(url, "Skipped \(url.lastPathComponent). The file is missing or unreadable.")
+        warn(url, "\(url.lastPathComponent) is missing or cannot be read, so the picture leaves it out")
     }
 
     func noAudio(_ url: URL) {

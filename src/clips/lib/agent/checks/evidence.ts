@@ -1,6 +1,8 @@
 import { existsSync, unlinkSync } from "node:fs";
 import { logger } from "@genesiscz/utils/logger";
 import { shownBox } from "@genesiscz/utils/recording-editor/check";
+import { missingLayers } from "@genesiscz/utils/recording-editor/layer-files";
+import type { MediaLayer } from "@genesiscz/utils/recording-editor/layers";
 import { canvasShape, type EditProject, type EditTextNote } from "@genesiscz/utils/recording-editor/project";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { z } from "zod";
@@ -82,6 +84,8 @@ export interface Evidence {
     exportEvens: boolean;
     /** The parts that the clip's movie lost; null when it is whole. */
     lost: MovieLost | null;
+    /** The pictures and films over the clip whose file is gone. */
+    gone: readonly MediaLayer[];
 }
 
 function greyOf(data: Uint8Array): Uint8Array {
@@ -257,5 +261,6 @@ export async function gatherEvidence({
         loudness,
         exportEvens: whyKept(clip, await exportLoudness()) === null,
         lost: await readLost(clip, signal),
+        gone: missingLayers(project),
     };
 }

@@ -24,7 +24,7 @@ import { exportsOf } from "../clip-exports";
 import { onClip } from "../clip-line";
 import { nameOf } from "../clip-name";
 import { acceptProposals, dropProposals, proposeForMovie, reopenProposals } from "../clip-proposals";
-import { openClip, stepNames, undoStep } from "../clip-state";
+import { clipStepNames, openClip, undoStep } from "../clip-state";
 import { type RenderStill, renderStill } from "../clip-still";
 import { stepFace } from "../compilation/face-steps";
 import { faceSecOf } from "../cover";
@@ -315,7 +315,7 @@ async function clipDetail(clipId: string, format?: string): Promise<ClipDetail> 
     const facts = readFacts(clip.movie);
     const shape = format ? await shapeDetail(clip, format) : null;
     const state = facts ? (shape?.state ?? (await openClip(clip.movie))) : null;
-    const { undo, redo } = shape?.steps ?? (state ? stepNames(clip.movie, state.edit) : { undo: null, redo: null });
+    const { undo, redo } = shape?.steps ?? (state ? clipStepNames(clip.movie, state.edit) : { undo: null, redo: null });
     const counts: Record<string, number> = {};
 
     for (const fact of facts?.facts ?? []) {
@@ -338,6 +338,7 @@ async function clipDetail(clipId: string, format?: string): Promise<ClipDetail> 
         effects: state ? null : [],
         undo,
         redo,
+        revision: state?.edit.revision ?? null,
         trim: await trimOf(clip, state?.edit),
         transcript: hasWords(clip.movie),
         words: wordsState(clip),

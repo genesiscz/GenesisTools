@@ -121,6 +121,11 @@ private struct LayerFile: View {
     var body: some View {
         let _ = RenderProbe.hit("recorder.layerFile")
         ToolSection(layer.displayName) {
+            if model.lostLayers.contains(layer.id) {
+                Label("The file is gone, so nothing of it is seen in the movie. Choose it again, or another one.", systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12)).foregroundStyle(Color.red).fixedSize(horizontal: false, vertical: true)
+                    .instantTooltip(model.path(of: layer)).accessibilityIdentifier("recorder.layers.missing")
+            }
             if let picture, layer.behind != .person || layer.source != .movie {
                 PictureCrop(picture: picture, crop: layer.crop, set: { crop in model.changeLayer(layer.id) { $0.crop = crop } }, drop: { model.finishGesture() }).frame(maxWidth: .infinity, maxHeight: 190)
             }
@@ -134,6 +139,7 @@ private struct LayerFile: View {
                 }
             }
         }
+        .onAppear { model.lookForLayerFiles() }
     }
 }
 
@@ -158,7 +164,7 @@ private struct LayerNumbers: View {
             if layer.shape == nil { slider("corner", "Round corners", layer.corner ?? 0, 0...0.5) { $0.corner = $1 } }
             slider("shadow", "Shadow", layer.shadow ?? 0, 0...1) { $0.shadow = $1 }
             slider("opacity", "Seen", layer.opacity, 0...1) { $0.opacity = $1 }
-            ToolSlider("Turned", layer.turn ?? 0, in: -180...180, step: 1, id: "recorder.layers.turn", help: "Degrees, to the right", words: NumberWords.degrees) { value in
+            ToolSlider("Turn", layer.turn ?? 0, in: -180...180, step: 1, id: "recorder.layers.turn", help: "Degrees, to the right", words: NumberWords.degrees) { value in
                 model.changeLayer(layer.id) { $0.turn = value == 0 ? nil : value }
             }
             slider("soft", "Out of focus", layer.soft ?? 0, 0...1) { $0.soft = $1 }

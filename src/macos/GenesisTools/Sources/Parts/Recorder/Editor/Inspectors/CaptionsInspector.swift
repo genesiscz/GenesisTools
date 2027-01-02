@@ -151,7 +151,7 @@ struct ReplaceWordsRow: View {
         let _ = RenderProbe.hit("recorder.replaceWordsRow")
         // A name the transcriber got wrong is wrong in every line: one replace fixes them all (one ⌘Z).
         SectionLabel(text: "Replace in every line")
-        // AppKit fields: an agent's accessibility write reaches `find`, so Replace All enables for it too.
+        // AppKit fields: an agent's accessibility write reaches `find`, so Replace all enables for it too.
         AgentTextField("Find words, e.g. a name it misheard", text: $find, label: "Find words",
                        identifier: "recorder.captions.find")
             .frame(height: 22)
@@ -160,7 +160,7 @@ struct ReplaceWordsRow: View {
                 model.replaceWords(find: find, replace: replacement)
             })
             .frame(height: 22)
-            GhostButton("Replace All", symbol: "text.badge.checkmark", tooltip: "Replace these words in every line (whole words, any case; ⌘Z takes it back)",
+            GhostButton("Replace all", symbol: "text.badge.checkmark", tooltip: "Replace these words in every line (whole words, any case; ⌘Z takes it back)",
                         identifier: "recorder.captions.replaceAll") { model.replaceWords(find: find, replace: replacement) }
                 .disabled(find.trimmingCharacters(in: .whitespaces).isEmpty)
         }

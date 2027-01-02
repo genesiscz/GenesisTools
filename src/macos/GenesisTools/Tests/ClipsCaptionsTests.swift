@@ -1,3 +1,5 @@
+import GenesisKitEditing
+import SwiftUI
 import XCTest
 @testable import GenesisToolsClips
 
@@ -73,8 +75,10 @@ final class ClipsCaptionsTests: ClipsWindowCase {
         model.undo()
         try await until("the look before it") { model.look?.captions.value == "candy" && model.gallery.chosen?.id == "candy" }
         XCTAssertEqual(model.undoTitle, "Undo Captions: Candy")
+        XCTAssertEqual(model.captionShelf.rows(.end).count, 2, "his next clips, and every next clip")
         model.undo()
         try await until("no captions") { model.look?.captions.value == "off" }
+        XCTAssertEqual(model.captionShelf.rows(.end).count, 0, "nothing stands in the clip, so there is no “like this”")
     }
 
     /// The page of the whole clip chooses with the gallery closed. The next clips get that style, and not the one before it.
@@ -165,5 +169,32 @@ final class ClipsCaptionsTests: ClipsWindowCase {
         let proposal = try XCTUnwrap(model.proposals.first { $0.effect == "punch-in" }), best = try XCTUnwrap(proposal.seenAtSec)
         model.pick(proposal: proposal.id)
         XCTAssertEqual(model.player.second, best, accuracy: 0.01)
+    }
+
+    // Regression test: "Save this look as your style" opened from the light head of the page with dark letters on a dark ground.
+    func testAPopoverOfALightFieldHasTheFaceOfTheWindow() {
+        let seen = SeenSchemes()
+        let view = VStack {
+            SchemeProbe(name: "field", seen: seen)
+            SchemeProbe(name: "popover", seen: seen).popoverFace()
+            SchemeProbe(name: "a field in a field", seen: seen).popoverFace().lightField()
+        }
+        .lightField().environment(\.colorScheme, .dark)
+        let host = NSHostingView(rootView: view.frame(width: 60, height: 60))
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(seen.schemes, ["field": .light, "popover": .dark, "a field in a field": .dark])
+    }
+}
+
+private final class SeenSchemes { var schemes: [String: ColorScheme] = [:] }
+
+private struct SchemeProbe: View {
+    let name: String
+    let seen: SeenSchemes
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let _ = seen.schemes[name] = scheme
+        Color.clear
     }
 }

@@ -147,7 +147,7 @@ private struct LinesControl: View {
             // Not a live row: a tooltip that comes and goes with the pointer makes its field anew, and a person types in it.
             ForEach(showsAll ? lines.all : Array(lines.all.prefix(Self.first)), id: \.fromSec) { row($0) }
             if lines.all.count > Self.first {
-                Button(showsAll ? "Show Fewer" : "Show All \(lines.all.count) Lines") { showsAll.toggle() }.buttonStyle(.link).font(.callout)
+                Button(showsAll ? "Show fewer" : "Show all \(lines.all.count) lines") { showsAll.toggle() }.buttonStyle(.link).font(.callout)
             }
             if lines.all.isEmpty { Text("It has no lines yet").font(.callout).foregroundStyle(.tertiary) }
         }

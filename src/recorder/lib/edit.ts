@@ -28,6 +28,7 @@ import {
 import { isMovieExportFormat, recordExport } from "@genesiscz/utils/recording-editor/exports";
 import { exportVideoArgv } from "@genesiscz/utils/recording-editor/ffmpeg";
 import { findIdle } from "@genesiscz/utils/recording-editor/idle";
+import { missingLayerSentence, missingLayers } from "@genesiscz/utils/recording-editor/layer-files";
 import { integratedLoudness, recordingLaneInputs } from "@genesiscz/utils/recording-editor/loudness";
 import { cardsLeadUs } from "@genesiscz/utils/recording-editor/overlays";
 import { type TimeValue, timeToUs } from "@genesiscz/utils/recording-editor/plan";
@@ -482,6 +483,16 @@ export async function computeEdit({
                     `${issue.message}${issue.fix ? `; ${issue.fix} ${issue.action?.label === "Remove" ? "removes it" : "fixes it"}` : ""}`
             )
     );
+
+    if (ops.some(({ op }) => op === "layerAdd" || op === "layer")) {
+        const before = new Set(project.layers?.media.map(({ file }) => file));
+        warnings.push(
+            ...missingLayers(next)
+                .filter(({ file }) => !before.has(file))
+                .map(missingLayerSentence)
+        );
+    }
+
     return { project: next, changed: true, facts, removedIdleUs, ...(loudness ? { loudness } : {}), warnings };
 }
 
@@ -1274,7 +1285,7 @@ export async function writeSubtitles({
 
     if (!existsSync(cache)) {
         throw new Error(
-            "this movie has no transcript yet; run movie.transcript() or the Captions tab's Transcribe first"
+            "this movie has no transcript yet; run movie.transcript(), or Transcribe under Captions in the editor, first"
         );
     }
 

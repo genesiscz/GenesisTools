@@ -31,7 +31,7 @@ import {
     saveDraft,
     savePrepareFile,
 } from "../prepare/state";
-import { savePost } from "../publishers/post-record";
+import { type PostRecord, savePost } from "../publishers/post-record";
 import { fakePosting } from "../publishers/test-posting";
 import { noteChatFile, noteRecording } from "../recording";
 import { changeStreamerMemory, learnWords, readStreamerMemory } from "../streamer-memory";
@@ -381,6 +381,24 @@ test("a finished clip has the length, the laughs and the colour of what is left 
     expect(card()?.previewIsNow).toBe(false);
     // Nobody saved where its cuts were, so no second of the clip's own movie says anything about it.
     expect(card()?.marks).toBeUndefined();
+});
+
+test("the number beside Posting is what still goes out or waits for him, and no post that is out", async () => {
+    clip("a");
+    const text = { message: null, url: null, afterwards: [], movie: "", caption: "", fingerprint: "" };
+    const save = (platform: PostRecord["platform"], state: PostRecord["state"], more = {}) =>
+        savePost({
+            ...{ version: 1, clipId: "a", channelId: "mixed", platform, publisher: "manual", state },
+            ...{ ...text, remote: null, startedAt: ago(1), updatedAt: ago(1), ...more },
+        });
+    const posts = async () => (await streamerRows(clipCards(listClips(), NO_QUEUE))).map((row) => row.counts.posts);
+    save("tiktok", "published");
+    expect(await posts()).toEqual([0]);
+    save("youtube", "needs-person");
+    save("instagram", "planned");
+    expect(await posts()).toEqual([2]);
+    save("instagram", "planned", { cancelledAt: ago(0) });
+    expect(await posts()).toEqual([1]);
 });
 
 test("two names of one person are put together by him alone, and he can take it back", async () => {

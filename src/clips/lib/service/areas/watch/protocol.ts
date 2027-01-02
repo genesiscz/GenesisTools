@@ -18,7 +18,7 @@ export const streamerRowSchema = z.object({
     count: z.number().int().min(1).max(20),
     /** His clips that nobody decided yet. */
     waiting: z.number().int().nonnegative(),
-    /** All of his clips, and the posts of them that are out or planned. */
+    /** All of his clips, and the posts of them that are still to go out or wait for the person. */
     counts: z.object({ clips: z.number().int().nonnegative(), posts: z.number().int().nonnegative() }),
     /** Whether he allows clips, as his profile says it; null without a profile. */
     verdict: z.string().nullable(),

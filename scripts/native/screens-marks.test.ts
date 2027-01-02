@@ -27,10 +27,10 @@ describe("marks from the names of the controls", () => {
         expect(byId).toMatchObject({ x: 10, y: 390, w: 100, h: 40 });
     });
 
-    test("is one for each control on request, and reaches further down when the words do", () => {
+    test("is only the first control on request, and reaches further down when the words do", () => {
         const spec = { names: ["Music", "Keep*"], label: "e", kind: "new" as const };
-        const marks = marksFrom(tree, [{ ...spec, isEach: true, foot: 10 }], picture);
-        expect(marks).toHaveLength(2);
+        const marks = marksFrom(tree, [{ ...spec, isFirst: true, foot: 10 }], picture);
+        expect(marks).toHaveLength(1);
         expect(marks[0]).toMatchObject({ x: 190, y: 90, w: 140, h: 80, label: "e" });
     });
 

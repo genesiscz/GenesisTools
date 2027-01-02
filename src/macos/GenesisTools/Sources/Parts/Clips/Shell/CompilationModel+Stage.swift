@@ -109,7 +109,7 @@ extension CompilationModel {
         player.seek(second)
     }
 
-    func title(ofJoin look: String) -> String { joinStyles.first { $0.id == look }?.title ?? look.replacingOccurrences(of: "-", with: " ").capitalized }
+    func title(ofJoin look: String) -> String { joinStyles.first { $0.id == look }?.title ?? ClipsWords.effect(look) }
 
     /// The clip in its editor, as it stands in this video: its shape, its layout there, its captions there.
     func edit(_ id: String) {

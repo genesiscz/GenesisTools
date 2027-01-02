@@ -1,4 +1,6 @@
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { missingLayerSentence, missingLayers } from "@genesiscz/utils/recording-editor/layer-files";
+import { projectPathFor, readProject } from "@genesiscz/utils/recording-editor/project";
 import { stillHeard } from "./audience/still-heard";
 import { sayOfApp } from "./audience/title";
 import type { ClipChannel } from "./channels";
@@ -38,6 +40,12 @@ async function rudeIn({
     const heard = clip && !movieGone(clip) ? await stillHeard(clip) : [];
     const danger = clip && !movieGone(clip) ? dangerOfClip(clip) : null;
     return [...(danger ? [danger.say] : []), ...(text ? [text] : []), ...heard];
+}
+
+/** The pictures over the clip that somebody moved or deleted after they were put there. */
+function goneIn(movie: string): string[] {
+    const path = projectPathFor(movie);
+    return existsSync(path) ? missingLayers(readProject(path)).map(missingLayerSentence) : [];
 }
 
 let lastRead: { key: string; texts: string[] } | null = null;
@@ -84,6 +92,7 @@ export async function checkMovie({
     const lost = clip && !movieGone(clip) ? await readLost(clip, signal) : null;
     const result = checkClip({
         lost: lost?.say ?? null,
+        gone: clip ? goneIn(clip.movie) : [],
         rude: await rudeIn({ clip, caption, platform, slug }),
         profile,
         channel,

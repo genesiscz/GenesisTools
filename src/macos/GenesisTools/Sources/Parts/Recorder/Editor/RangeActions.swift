@@ -20,12 +20,12 @@ enum RangeAction: String, CaseIterable, Identifiable {
         case .cut: "Cut"
         case .speed: "Speed"
         case .zoom: "Zoom"
-        case .hide: "Hide a Part"
+        case .hide: "Hide a part"
         case .spotlight: "Spotlight"
         case .text: "Text"
-        case .marker: "Add Marker"
+        case .marker: "Add a marker"
         case .comment: "Comment"
-        case .exportPart: "Export This Part"
+        case .exportPart: "Export this part"
         }
     }
 

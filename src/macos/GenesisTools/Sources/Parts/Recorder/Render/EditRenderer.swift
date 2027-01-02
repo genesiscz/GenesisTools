@@ -299,7 +299,7 @@ final class ZoomState: @unchecked Sendable {
             let shape = MotionKeys.placed(shape, atSourceUs: us)
             switch shape.appear ?? .draw {
             case .draw:
-                return (shape, max(0.02, min(1, into / min(300_000, length / 2))), max(0, out))
+                return (shape, max(0.02, min(1, into / Double(shapeDrawUs(lengthUs: shown.playedUs)))), max(0, out))
             case .fade:
                 return (shape, 1, max(0, min(out, into / min(200_000, length / 3))))
             case .none:
@@ -307,6 +307,9 @@ final class ZoomState: @unchecked Sendable {
             }
         }
     }
+
+    /// How long a shape that plays for `lengthUs` draws itself on: 0.3 s, less for a short one.
+    static func shapeDrawUs(lengthUs: Int64) -> Int64 { min(300_000, max(1, lengthUs / 2)) }
 
     // R5 5 redaction edges
     /// How far a spotlight's dim has come in (0...1): over its `fadeMs` (200 ms unless set, at most a third of the time

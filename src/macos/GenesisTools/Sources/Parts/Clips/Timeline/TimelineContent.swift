@@ -26,6 +26,8 @@ struct TimelineContent: Equatable {
         /// When it has a key, in seconds of the clip.
         var keys: [Double] = []
         var ref: ItemRef { ItemRef(kind: kind, id: id) }
+        /// The sign in the block. What has no reason of its own, as a picture, has the sign of its tool and never an empty dot.
+        var symbol: String { own ?? (tint == .other ? ToolNames[tool].symbol : tint.symbol) }
     }
 
     let duration: Double
@@ -150,8 +152,8 @@ enum ClipsWords {
 
     /// The layouts of src/clips/lib/scenes/layouts.ts by their names.
     static func layout(_ id: String) -> String {
-        ["split": "Face on top", "camera-below": "Face below", "half": "Half and half", "game-full": "Only the game", "camera-full": "Only the face", "camera-wide": "Face with room",
-         "whole": "Whole picture", "small-camera": "Face in a card", "round-camera": "Round corner", "watching": "He watches", "two-cameras": "Two cameras", "two-people": "Two people",
+        ["split": "Face on top", "camera-below": "Face below", "half": "Half and half", "game-full": "Only the game", "camera-full": "Only the face", "camera-wide": "Whole camera",
+         "whole": "Whole picture", "small-camera": "Face in a card", "round-camera": "Round camera", "watching": "He watches", "two-cameras": "Two cameras", "two-people": "Two people",
          "speaker": "The one who speaks", "two-games": "Two games", "detail": "Detail", "as-streamed": "As it was streamed", "game-corner": "Face in a corner", "face-beside": "Face beside the game",
          "face-fills": "Only the face", "two-halves": "Two people", "two-windows": "Two cameras"][id] ?? effect(id)
     }

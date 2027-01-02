@@ -503,7 +503,7 @@ final class RecorderTimelineTests: XCTestCase {
         try recognizeText(in: image, with: request)
         let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " | ")
         // OCR reads a small "s" as "S" at this size, so the words compare without case.
-        for word in ["00:01.5", "00:04.0", "2.5 s", "Cut", "Speed", "Zoom", "Hide a Part", "Spotlight", "Text", "Add Marker", "Comment", "Export This Part"] {
+        for word in ["00:01.5", "00:04.0", "2.5 s", "Cut", "Speed", "Zoom", "Hide a part", "Spotlight", "Text", "Add a marker", "Comment", "Export this part"] {
             XCTAssertTrue(text.lowercased().contains(word.lowercased()), "\(word) missing from: \(text)")
         }
     }
@@ -538,7 +538,7 @@ final class RecorderTimelineTests: XCTestCase {
         XCTAssertTrue(try EditorShots.text(lane).contains("Login"))
         let popover = try EditorShots.write(RangeActionsView(model: model, range: TimelineRange(fromUs: 5_000_000, toUs: 7_000_000)),
                                             name: "range-popover-add-marker", width: 300)
-        XCTAssertTrue(try EditorShots.text(popover).contains("Add Marker"))
+        XCTAssertTrue(try EditorShots.text(popover).contains("Add a marker"))
 
         model.undo()
         XCTAssertNil(model.project.markers, "one undo takes the marker back")
@@ -842,8 +842,8 @@ final class RecorderTimelineTests: XCTestCase {
         XCTAssertEqual(title(left, .option), "Move Selection Earlier")
         XCTAssertEqual(title(right, [.option, .shift]), "Move Selection a Second Later")
         XCTAssertEqual(title(left, [.option, .numericPad, .function]), "Move Selection Earlier", "an arrow key carries these flags")
-        XCTAssertEqual(title(left), "Back One Frame (Shape: Nudge Left)")
-        XCTAssertEqual(title(up), "Nudge Shape Up")
+        XCTAssertEqual(title(left), "Back One Frame (Mark: Nudge Left)")
+        XCTAssertEqual(title(up), "Nudge Mark Up")
         XCTAssertEqual(title("b"), "Add Box at Playhead")
         XCTAssertEqual(title("c"), "Add Circle at Playhead")
         XCTAssertEqual(title("\u{7f}"), "Delete Selection", "the ⌫ key types DEL")
@@ -854,7 +854,7 @@ final class RecorderTimelineTests: XCTestCase {
 
         XCTAssertNil(title("s", singleKeys: false), "Single-Key Shortcuts off: S is not Split")
         XCTAssertNil(title(" ", singleKeys: false))
-        XCTAssertEqual(title(left, .shift, singleKeys: false), "Back One Second (Shape: Nudge More)", "⇧← stays")
+        XCTAssertEqual(title(left, .shift, singleKeys: false), "Back One Second (Mark: Nudge More)", "⇧← stays")
         XCTAssertEqual(title("z", .command, singleKeys: false), "Undo")
     }
 

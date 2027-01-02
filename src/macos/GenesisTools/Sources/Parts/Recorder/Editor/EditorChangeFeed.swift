@@ -32,6 +32,7 @@ struct EditChange: Identifiable, Equatable {
         switch action {
         case "undo": "Undo by \(by)"
         case "redo": "Redo by \(by)"
+        case Self.warning: "Warning"
         default: by
         }
     }
@@ -50,7 +51,7 @@ struct EditChange: Identifiable, Equatable {
     /// the triangle and the footer show; an edit or an undo names who made it.
     var spokenLabel: String {
         let text = lines.map(\.text).joined(separator: ". ")
-        if isWarning { return "Warning from \(by): \(text). \(hint)" }
+        if isWarning { return "\(title): \(text). \(hint)" }
         return "\(action == nil ? "Edit from \(by)" : title): \(text)"
     }
 }
@@ -218,7 +219,7 @@ enum EditDiff {
         if old.lanes != new.lanes {
             lines.append(.init(symbol: "square.stack.3d.up", text: "Changed the effect lanes"))
         }
-        // Caption line fixes by what happened to each line: a fix is no switch, and Replace All touches many lines.
+        // Caption line fixes by what happened to each line: a fix is no switch, and Replace all touches many lines.
         let fixesBefore = old.transcript?.fixes ?? [:]
         let fixesAfter = new.transcript?.fixes ?? [:]
         if fixesBefore != fixesAfter {
@@ -344,7 +345,7 @@ struct ChangeBanners: View {
             HStack(spacing: 6) {
                 Image(systemName: change.isWarning ? "exclamationmark.triangle" : "sparkles")
                     .foregroundStyle(change.isWarning ? Color.orange : RecorderPalette.zoom)
-                Text(verbatim: "\(Self.time.string(from: change.at)) · \(change.title) · revision \(change.revision)")
+                Text(verbatim: "\(Self.time.string(from: change.at)) · \(change.title)\(change.isWarning ? "" : " · revision \(change.revision)")")
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 8)
@@ -364,7 +365,8 @@ struct ChangeBanners: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .frame(width: 360, alignment: .leading)
+        // The upright stage of a clip is narrower.
+        .frame(maxWidth: 360, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(RecorderPalette.panel.opacity(0.96)))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(RecorderPalette.zoom.opacity(0.7), lineWidth: 1))
         .shadow(color: .black.opacity(0.35), radius: 10, y: 4)

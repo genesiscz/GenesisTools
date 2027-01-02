@@ -126,7 +126,7 @@ struct PrivateDataSection: View {
             Text("Emails, tokens and keys, phone numbers, IBANs and card numbers on the screen. The text is read on this Mac with Vision; nothing leaves it.")
                 .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
                 .fixedSize(horizontal: false, vertical: true)
-            WideButton(title: busy ? "Reading the Screen…" : (hits == nil ? "Find Private Data" : "Find Again"),
+            WideButton(title: busy ? "Reading the screen…" : (hits == nil ? "Find private data" : "Find again"),
                        systemImage: "text.viewfinder") { find() }
                 .disabled(busy)
                 .instantTooltip("Reads the screen text (a movie: one frame a second, the first time can take minutes) and lists what looks private")
@@ -152,12 +152,12 @@ struct PrivateDataSection: View {
         }
     }
 
-    /// The hide button's title: what a click hides; "Pick a Hit" while every hit still shows but none is ticked; "All
+    /// The hide button's title: what a click hides; "Pick a hit" while every hit still shows but none is ticked; "All
     /// Hidden" only when every hit is hidden. On this surface an empty selection must never read as done.
     static func hideTitle(hits: [PrivateHitRow], picked: Set<String>) -> String {
-        if hits.allSatisfy(\.hidden) { return "All Hidden" }
+        if hits.allSatisfy(\.hidden) { return "All hidden" }
         let open = hits.filter { picked.contains($0.id) && !$0.hidden }.count
-        return open == 0 ? "Pick a Hit" : "Hide \(Plural.count(open, "Hit"))"
+        return open == 0 ? "Pick a hit" : "Hide \(Plural.count(open, "hit"))"
     }
 
     private func row(_ hit: PrivateHitRow) -> some View {
@@ -276,7 +276,7 @@ struct WaitsSection: View {
             Text("Stretches where only a small part of the picture changes (typing, a spinner, a progress bar) for 4 s or more, away from clicks and speech.")
                 .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
                 .fixedSize(horizontal: false, vertical: true)
-            WideButton(title: busy ? "Comparing the Picture…" : (waits == nil ? "Find Typing and Waiting" : "Find Again"),
+            WideButton(title: busy ? "Comparing the picture…" : (waits == nil ? "Find typing and waiting" : "Find again"),
                        systemImage: "keyboard") { find() }
                 .disabled(busy)
                 .instantTooltip("Compares the picture four times a second (once per movie, then cached) and proposes 4× to 8×")
@@ -291,7 +291,7 @@ struct WaitsSection: View {
                 ForEach(waits) { wait in row(wait) }
                 let chosen = waits.filter { picked.contains($0.id) }
                 if !waits.isEmpty {
-                    WideButton(title: chosen.isEmpty ? "Pick a Stretch" : "Speed Up \(Plural.count(chosen.count, "Stretch", "Stretches"))",
+                    WideButton(title: chosen.isEmpty ? "Pick a stretch" : "Speed up \(Plural.count(chosen.count, "stretch", "stretches"))",
                                systemImage: "forward.fill") { speedUp(chosen.map(\.id)) }
                         .disabled(chosen.isEmpty || busy)
                         .instantTooltip("Plays each at its speed with a ⏩ badge; ⌘Z puts them back")

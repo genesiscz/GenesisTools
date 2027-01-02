@@ -76,14 +76,15 @@ struct ClipsDisk: Decodable, Equatable {
         /// What the switch does, and what it would free now.
         var says: String {
             let movies = count == 1 ? "1 movie" : "\(count) movies"
-            let now = count == 0 ? "No movie is old enough now." : "\(movies) would go now and free \(ClipsDisk.size(bytes))."
+            let go = on ? "\(count == 1 ? "goes" : "go") in the next run and \(count == 1 ? "frees" : "free")" : "would go now and free"
+            let now = count == 0 ? "No movie is old enough now." : "\(movies) \(go) \(ClipsDisk.size(bytes))."
             return "Dropped clips lose their movie after \(dropDays) days, clips that are out after \(outDays). The edit, the words and the finished video stay, and only a movie goes that its site keeps, so it can be loaded again. \(now)"
         }
     }
 
     /// "4.5 GB", "380 MB", as the Finder counts. Nobody clears a disk by the second digit after the point.
     static func size(_ bytes: Double) -> String {
-        if bytes >= 1e9 { return String(format: "%.1f GB", locale: Locale(identifier: "en_US"), bytes / 1e9) }
+        if bytes >= 1e9 { return String(format: bytes >= 1e11 ? "%.0f GB" : "%.1f GB", locale: Locale(identifier: "en_US"), bytes / 1e9) }
         return bytes >= 1e6 ? "\(Int((bytes / 1e6).rounded())) MB" : "under 1 MB"
     }
 }

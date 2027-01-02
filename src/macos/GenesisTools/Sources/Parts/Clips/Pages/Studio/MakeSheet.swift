@@ -14,11 +14,7 @@ struct MakeSheet: View {
             PageTitle("Let a service make it", size: 26)
             Text(verbatim: order.say).font(ClipsFont.read(14)).foregroundStyle(skin(.second)).lineLimit(2).padding(.top, 6)
             HStack(spacing: 10) {
-                Picker("Kind", selection: $order.isMoving) {
-                    Text("Still picture").tag(false)
-                    Text("Moving picture").tag(true)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                ChoiceBar(name: "Kind", choices: [.init(false, "Still picture"), .init(true, "Moving picture")], chosen: order.isMoving) { order.isMoving = $0 }.fixedSize()
                 Spacer(minLength: 0)
                 if order.shots.count > 1 {
                     Picker("Which picture of the sentence", selection: $order.shot) {

@@ -227,12 +227,12 @@ extension EditorModel {
                         (try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])?["fixed"] as? [Any]
                     }?.count
                 self.show(Self.fixAllNotice(fixed: fixed), error: false)
-            case let .failure(failure): self.show("Fix All did not work: \(failure.reason)", error: true)
+            case let .failure(failure): self.show("Fix all did not work: \(failure.reason)", error: true)
             }
         }
     }
 
-    /// What Fix All says: the count it fixed, or that no fix changed the edit (nothing was saved, so ⌘Z has nothing).
+    /// What Fix all says: the count it fixed, or that no fix changed the edit (nothing was saved, so ⌘Z has nothing).
     nonisolated static func fixAllNotice(fixed: Int?) -> String {
         switch fixed {
         case 0?: "Nothing to fix: no fix the check offers changes the edit."

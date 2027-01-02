@@ -13338,7 +13338,7 @@
                     },
                     {
                         "id": "camera-wide",
-                        "title": "Face with room",
+                        "title": "Whole camera",
                         "about": "The camera with room around the head, on a soft copy of it. Nothing moves and no cap is cut.",
                         "needs": [
                             "camera"

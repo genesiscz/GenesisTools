@@ -11,7 +11,7 @@ import { captionStyles } from "./caption-style";
 import { captionsAfterCut } from "./captions-after-cut";
 import { type ClipInput, readClip, saveClip } from "./clip";
 import { acceptProposals, dropProposals, proposeForMovie } from "./clip-proposals";
-import { nameStep, openClip, redoStep, stepNames, undoStep } from "./clip-state";
+import { clipStepNames, nameStep, openClip, redoStep, stepNames, undoStep } from "./clip-state";
 import {
     all,
     any,
@@ -283,6 +283,17 @@ describe("a person changes a clip", () => {
         await redoLastEdit(movie);
         expect(await only("punch-in")).toMatchObject({ state: "accepted", tuned: { strength: 1.6 } });
         expect(stepNames(movie, edit())).toEqual({ undo: "Zoom on the reaction", redo: "Zoom on the reaction" });
+    });
+
+    test("a change of an agent with the command of the editor has a name in the menu, and one undo takes it back", async () => {
+        await acceptProposals(movie, [(await only("face-over-game")).id]);
+        const before = edit();
+        expect(clipStepNames(movie, before).undo).toBe("Face over game");
+        await applyEdit(movie, [{ op: "text", from: 1, to: 3, text: "Hello" }]);
+        expect(clipStepNames(movie, edit()).undo).toBe("Text");
+        await undoStep(movie);
+        expect(edit().texts).toEqual(before.texts);
+        expect(clipStepNames(movie, edit()).undo).toBe("Face over game");
     });
 
     test("a choice that leaves the edit as it was is a step of its own, and an undo never takes the change before it", async () => {
@@ -623,6 +634,21 @@ describe("a person changes a clip", () => {
         ]);
         await undoStep(movie);
         expect(await hook()).toBe("Mistr proti aligátorovi");
+    });
+
+    test("the switch of the captions is off while they wait as an idea, and one press brings them in", async () => {
+        const shown = async () => {
+            const state = await openClip(movie);
+            return [state.look.captions, shownLook(state.look, state).captions.value];
+        };
+        expect((await only("acting-captions")).state).toBe("proposed");
+        expect(edit().texts ?? []).toEqual([]);
+        expect(await shown()).toEqual([true, false]);
+        await setCaptions(movie, {});
+        expect((edit().texts ?? []).length).toBeGreaterThan(0);
+        expect(await shown()).toEqual([true, true]);
+        await setCaptions(movie, { off: true });
+        expect(await shown()).toEqual([false, false]);
     });
 
     test("a layout that is chosen for the clip wins over one that was chosen for its scenes before", async () => {

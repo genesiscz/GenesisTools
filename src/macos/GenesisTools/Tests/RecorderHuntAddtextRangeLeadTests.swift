@@ -39,4 +39,25 @@ final class RecorderHuntAddtextRangeLeadTests: XCTestCase {
         let project = cutProject()
         XCTAssertEqual(EditorModel.textStart(project: project, atOutput: 3_000_000, lengthUs: 1_000_000, lead: false), 7_000_000)
     }
+
+    // Regression test: a new arrow began to draw itself on at the playhead, so the paused picture showed only its tip.
+    func testAMarkAddedAtThePlayheadIsDrawnInFullThere() throws {
+        var project = cutProject()
+        let span = EditorModel.shapeSpan(project: project, atOutput: 3_000_000, lengthUs: 3_000_000, lead: true)
+        XCTAssertEqual([span.startUs, span.endUs], [6_700_000, 9_700_000])
+        project.shapes = [EditProject.Shape(id: "s", startUs: span.startUs, endUs: span.endUs, kind: .arrow, x1: 0.2, y1: 0.2, x2: 0.5, y2: 0.5)]
+        XCTAssertEqual(try XCTUnwrap(ZoomState.shapes(atSourceUs: 7_000_000, project: project).first).drawn, 1, accuracy: 0.001)
+        XCTAssertEqual(EditorModel.shapeSpan(project: project, atOutput: 3_000_000, lengthUs: 3_000_000, lead: false).startUs, 7_000_000)
+        XCTAssertNil(EditorModel.look(into: span, from: 3_000_000, comesInUs: 300_000, in: project), "the playhead stays, the arrow is whole there")
+    }
+
+    // Regression test: at the first picture of a clip there is no time before the playhead, so a new arrow showed only its tip
+    // and a new text nothing at all.
+    func testAtTheFirstPictureThePlayheadGoesToWhereAMarkIsWhole() throws {
+        let project = cutProject()
+        let first = EditorModel.shapeSpan(project: project, atOutput: 0, lengthUs: 3_000_000, lead: true)
+        XCTAssertEqual(first.startUs, TimelineMap.sourceTime(atOutput: 0, in: project))
+        XCTAssertEqual(EditorModel.look(into: first, from: 0, comesInUs: 300_000, in: project), 300_000)
+        XCTAssertNil(EditorModel.look(into: first, from: 0, comesInUs: 0, in: project))
+    }
 }

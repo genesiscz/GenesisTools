@@ -34,7 +34,7 @@ struct StillPartsSection: View {
             GenSegmentedTabs("Then", items: [.init(0, "Cut"), .init(4, "4×"), .init(8, "8×"), .init(16, "16×")], selection: $speed,
                              minSegmentWidth: 44, identifier: "recorder.clip.idleSpeed", fillsWidth: true)
             WideButton(title: model.isRemovingIdle ? "Looking for Still Parts…"
-                       : (speed == 0 ? "Cut Still Parts" : "Speed Up Still Parts \(speed)×"),
+                       : (speed == 0 ? "Cut still parts" : "Speed up still parts \(speed)×"),
                        systemImage: speed == 0 ? "wand.and.stars" : "forward.fill") {
                 model.removeIdle(speed: speed == 0 ? nil : speed)
             }
@@ -66,7 +66,7 @@ struct ClipInspector: View {
                     .font(.system(size: 12.5)).foregroundStyle(RecorderPalette.dim)
                     .fixedSize(horizontal: false, vertical: true)
                 SectionLabel(text: Plural.count(placed.count, "clip"), value: formatClock(model.durationUs, tenths: true))
-                WideButton(title: "Split at Playhead", systemImage: "scissors") { model.splitAtPlayhead() }
+                WideButton(title: "Split at the playhead", systemImage: "scissors") { model.splitAtPlayhead() }
                     .instantTooltip("Splits the clip under the playhead in two (S)")
                 StillPartsSection(model: model)
                 WaitsSection(model: model) // fx B (round 4)
@@ -110,10 +110,10 @@ struct ClipValues: View {
             }
         }
         if hasSplit {
-            WideButton(title: "Split at Playhead", systemImage: "scissors") { model.splitAtPlayhead() }
+            WideButton(title: "Split at the playhead", systemImage: "scissors") { model.splitAtPlayhead() }
                 .instantTooltip("Splits the clip under the playhead in two (S)")
         }
-        WideButton(title: "Delete Clip", systemImage: "trash", role: .destructive) { model.deleteSelection() }
+        WideButton(title: "Delete clip", systemImage: "trash", role: .destructive) { model.deleteSelection() }
             .disabled(count < 2)
             .instantTooltip("Deletes this clip from the edit (⌫); ⌘Z brings it back")
         if count < 2 {

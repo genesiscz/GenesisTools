@@ -43,7 +43,7 @@ struct HideMakers: View {
     var body: some View {
         let _ = RenderProbe.hit("recorder.hideMakers")
         HStack(spacing: 8) {
-            WideButton(title: "Hide a Part", systemImage: "eye.slash") { model.addRedaction() }
+            WideButton(title: "Hide a part", systemImage: "eye.slash") { model.addRedaction() }
                 .instantTooltip("A 3 s blur in the middle of the picture; or drag on the preview to draw one")
                 .accessibilityIdentifier("recorder.hide.add")
             WideButton(title: "Spotlight", systemImage: "light.max") { model.addSpotlight() }

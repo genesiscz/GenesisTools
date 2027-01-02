@@ -118,7 +118,7 @@ struct LookGalleryKeys: View {
             MenuButton(items: items) { Image(systemName: "ellipsis").font(.system(size: 13, weight: .bold)).foregroundStyle(ToolInk.ink).frame(width: 24, height: 27) }
                 .instantTooltip("Save, copy and bring back styles")
                 .accessibilityLabel("More for styles")
-                .popover(isPresented: Binding(get: { asks != nil }, set: { if !$0 { asks = nil } }), arrowEdge: .bottom) { question }
+                .popover(isPresented: Binding(get: { asks != nil }, set: { if !$0 { asks = nil } }), arrowEdge: .bottom) { question.popoverFace() }
         }
     }
 
@@ -126,7 +126,7 @@ struct LookGalleryKeys: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(words.title).font(.system(size: 13, weight: .semibold))
             HStack(spacing: 8) {
-                TextField("Name", text: $name, prompt: Text("Name of the style")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 190).onSubmit(answer)
+                TextField("Name", text: $name, prompt: Text("Name of the style")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 190).onSubmit(answer).typesAtOnce()
                 Button(words.button, action: answer).keyboardShortcut(.defaultAction).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }

@@ -252,7 +252,7 @@ final class ClipsWindowModel {
             if change.what == "clip", edit.isBusy { return readOverviewLater() }
             Task {
                 await loadOverview()
-                if change.what == "clip", let id = clipID, change.id == id { await refreshClip(id) }
+                if change.what == "clip", let id = clipID, change.id == id { await readChange(of: id) }
                 if change.what == "effects" {
                     await effects.reload()
                     gallery.read(clip.value?.clip.id, then: { [weak self] in self?.showStyles() })
@@ -474,6 +474,17 @@ final class ClipsWindowModel {
         took(detail)
         await readWords(id)
         if shape != nil, !edit.isBusy { deskReads() }
+    }
+
+    /// An agent or a command changed the edit of the clip on screen: its picture is drawn again, and Undo takes that change
+    /// back first. The echo of a change of this window has the revision that is here already.
+    private func readChange(of id: String) async {
+        let before = clip.value?.revision
+        await refreshClip(id)
+        guard clipID == id, !edit.isBusy, let now = clip.value?.revision, now != before else { return }
+        forgetSteps(of: id)
+        edit.began()
+        edit.ended(nil)
     }
 
     /// The styles came after the clip: its captions show as one of them from now on.

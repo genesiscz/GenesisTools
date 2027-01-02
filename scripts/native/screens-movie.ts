@@ -12,6 +12,7 @@ import { out } from "@genesiscz/utils/logger";
 import { capture } from "./clips-screens.pictures";
 
 const SECONDS = 48;
+const FPS = 30;
 const svg = (width: number, height: number, body: string) =>
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${body}</svg>`;
 
@@ -106,6 +107,7 @@ async function run(command: string[]): Promise<void> {
 export async function writeMovie(folder: string): Promise<string> {
     mkdirSync(folder, { recursive: true });
     const layers = { ground: ground(), hero, coin, shut: camera(false), open: camera(true) };
+    const names = Object.keys(layers);
     const picture: Record<string, string> = {};
 
     for (const [name, text] of Object.entries(layers)) {
@@ -119,39 +121,36 @@ export async function writeMovie(folder: string): Promise<string> {
     const speaking = transcript()
         .segments.map((one) => `between(t,${one.start},${one.end})`)
         .join("+");
+    // Each still is read once and repeated in the filter, for a count that ends. Endless inputs ("-loop 1") left ffmpeg
+    // waiting for ever on a busy Mac.
+    const layer = (_: string, at: number) => `[${at}]loop=loop=${SECONDS * FPS - 1}:size=1,setpts=N/${FPS}/TB[l${at}]`;
     const filter = [
-        "[0][1]overlay=x='mod(t*110,1380)-100':y='470-abs(sin(t*2.6))*120'[a]",
-        "[a][2]overlay=x='1300-mod(t*160,1360)':y=380[b]",
-        "[b][3]overlay=x=892:y=432[c]",
-        `[c][4]overlay=x=892:y=432:enable='(${speaking})*lt(mod(t,0.34),0.17)'[v]`,
+        ...names.map(layer),
+        "[l0][l1]overlay=x='mod(t*110,1380)-100':y='470-abs(sin(t*2.6))*120'[a]",
+        "[a][l2]overlay=x='1300-mod(t*160,1360)':y=380[b]",
+        "[b][l3]overlay=x=892:y=432[c]",
+        `[c][l4]overlay=x=892:y=432:enable='(${speaking})*lt(mod(t,0.34),0.17)'[v]`,
         `[5]volume='0.04+0.5*(${speaking})*abs(sin(t*9))':eval=frame[s]`,
     ].join(";");
     const movie = join(folder, "stream.mp4");
-    const still = (name: string) => ["-loop", "1", "-framerate", "30", "-i", picture[name]];
+    const still = (name: string) => ["-framerate", String(FPS), "-i", picture[name]];
 
-    // ffmpeg with this many looped stills hung once on a busy Mac, so it has a limit and a second try.
-    const encode = [
-        "perl",
-        "-e",
-        "alarm shift; exec @ARGV",
-        "240",
+    await run([
         "ffmpeg",
         "-v",
         "error",
         "-y",
-        ...["ground", "hero", "coin", "shut", "open"].flatMap(still),
+        ...names.flatMap(still),
         "-f",
         "lavfi",
         "-i",
-        "sine=frequency=210:sample_rate=44100",
+        `sine=frequency=210:sample_rate=44100:duration=${SECONDS}`,
         "-filter_complex",
         filter,
         "-map",
         "[v]",
         "-map",
         "[s]",
-        "-t",
-        String(SECONDS),
         "-c:v",
         "libx264",
         "-preset",
@@ -165,9 +164,7 @@ export async function writeMovie(folder: string): Promise<string> {
         "-b:a",
         "64k",
         movie,
-    ];
-
-    await run(encode).catch(() => run(encode));
+    ]);
     writeFileSync(join(folder, "stream.transcript.json"), SafeJSON.stringify(transcript()));
     return movie;
 }

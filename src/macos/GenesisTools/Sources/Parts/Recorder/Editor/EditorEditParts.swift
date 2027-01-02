@@ -38,7 +38,7 @@ enum EditParts {
         EditPart("keys", "Shortcuts", .captions) { $0.keys != $1.keys },
         EditPart("redactions", "Hidden Part", .hide, count: { $0.redactions?.count ?? 0 }) { $0.redactions != $1.redactions },
         EditPart("texts", "Text", .text, count: { $0.texts?.count ?? 0 }) { $0.texts != $1.texts },
-        EditPart("shapes", "Shape", .mark, count: { $0.shapes?.count ?? 0 }) { $0.shapes != $1.shapes },
+        EditPart("shapes", "Mark", .mark, count: { $0.shapes?.count ?? 0 }) { $0.shapes != $1.shapes },
         EditPart("transcript", "Caption Fix", .words) { $0.transcript != $1.transcript },
         EditPart("motion", "Motion Blur", .zoom) { $0.motion != $1.motion },
         EditPart("lanes", "Lane Change", nil) { $0.lanes != $1.lanes },

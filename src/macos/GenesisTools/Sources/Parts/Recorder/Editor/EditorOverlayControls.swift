@@ -170,7 +170,7 @@ struct CardsSection: View {
                 field("Subtitle", intro.subtitle ?? "", EditLimits.introSubtitle) { value in setIntro { $0?.subtitle = value.isEmpty ? nil : value } }
                 field("Date", intro.date ?? "", EditLimits.introDate) { value in setIntro { $0?.date = value.isEmpty ? nil : value } }
                 HStack(spacing: 8) {
-                    WideButton(title: intro.logo == nil ? "Add a Logo…" : "Other Logo…", systemImage: "photo") {
+                    WideButton(title: intro.logo == nil ? "Add a logo…" : "Other logo…", systemImage: "photo") {
                         let panel = NSOpenPanel()
                         panel.allowedContentTypes = Self.logoTypes
                         panel.message = "A logo for the intro card"

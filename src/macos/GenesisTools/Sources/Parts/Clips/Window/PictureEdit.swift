@@ -20,6 +20,7 @@ struct PictureEdit: View {
                 if model.tool == .layout, let layout = model.layoutInHand {
                     ClockReader({ model.hasTwoParts }) { has in if has { LayoutHands(model: model, layout: layout, picture: picture) } }
                 }
+                if model.tool == .layout { ClockReader({ model.hasCard }) { has in if has { CardHands(model: model, picture: picture) } } }
                 MarkHands(model: model, picture: picture)
                 ElementHands(model: model, picture: picture)
             }

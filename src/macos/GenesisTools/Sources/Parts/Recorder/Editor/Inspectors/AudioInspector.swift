@@ -71,7 +71,7 @@ struct NormalizeButton: View {
 
     var body: some View {
         let _ = RenderProbe.hit("recorder.normalizeButton")
-        WideButton(title: model.isNormalizing ? "Measuring the Loudness…" : "Normalize Loudness", systemImage: "waveform.badge.magnifyingglass") {
+        WideButton(title: model.isNormalizing ? "Measuring the loudness…" : "Normalize loudness", systemImage: "waveform.badge.magnifyingglass") {
             model.normalizeLoudness()
         }
         .disabled(model.isNormalizing)
@@ -181,7 +181,7 @@ struct NoiseReductionSection: View {
 /// under the voiceovers unless it turns those off. nil when something ducks it or it asks for no drop.
 enum MusicDuckHint {
     /// `way`: where the words are written down in the window that shows this edit.
-    static func text(_ project: EditProject, hasTranscript: Bool, way: String = "Captions tab → Transcribe") -> String? {
+    static func text(_ project: EditProject, hasTranscript: Bool, way: String = "transcribe it under Captions") -> String? {
         let ducking = project.audio.ducking
         let underVoiceovers = (ducking?.voiceovers ?? true) && !(project.audio.voiceovers ?? []).isEmpty
         guard project.audio.music != nil, MusicMix.Duck.of(project).drop > 0, !underVoiceovers else { return nil }
@@ -281,7 +281,7 @@ struct MusicSection: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            WideButton(title: model.project.audio.music == nil ? "Add Music…" : "Choose Other Music…", systemImage: "music.note.list") {
+            WideButton(title: model.project.audio.music == nil ? "Add music…" : "Choose other music…", systemImage: "music.note.list") {
                 model.chooseMusic()
             }
             .accessibilityIdentifier("recorder.audio.music.choose")

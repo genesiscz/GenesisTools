@@ -43,6 +43,8 @@ final class TimelinePlotView: NSView {
     private var selected: String?
     private var range: ClosedRange<Double>?
     private var playhead = 0.0
+    /// Where it stood when the mouse went down. The picture follows a drag, and a block must not hold on to the line it takes along.
+    private var pressedPlayhead = 0.0
     private var taken: TimelineState.Taken?
     private var hoveredJoin: String?
     private var pulled: TimelineMediaView.Pull?
@@ -458,7 +460,7 @@ final class TimelinePlotView: NSView {
     private func target(_ second: Double, without index: Int, _ event: NSEvent) -> Double? {
         guard let content, !event.modifierFlags.contains(.command) else { return nil }
         let others = content.bars.enumerated().filter { $0.offset != index }.flatMap { [$0.element.from, $0.element.to] }
-        let edges = [playhead, 0, content.duration] + content.joins.flatMap { [$0.from, $0.to] } + others + content.words.flatMap { [$0.fromSec, $0.toSec] }
+        let edges = [pressedPlayhead, 0, content.duration] + content.joins.flatMap { [$0.from, $0.to] } + others + content.words.flatMap { [$0.fromSec, $0.toSec] }
         return TimelineSnap.nearest(second, to: edges, within: scale.seconds(5))
     }
 
@@ -525,7 +527,7 @@ final class TimelinePlotView: NSView {
         guard let content, let pieces = content.room?.pieces, let place = pieces.firstIndex(where: { $0.id == join.after }), place > 0 else { return }
         let old = isAfter ? join.to : join.from, wanted = old + scale.seconds(points)
         let free = isAfter ? min(pieces[place].toSec - 0.1, max(join.from, wanted)) : max(pieces[place - 1].fromSec + 0.1, min(join.to, wanted))
-        let edges = event.modifierFlags.contains(.command) ? [] : content.words.flatMap { [$0.fromSec, $0.toSec] } + [playhead]
+        let edges = event.modifierFlags.contains(.command) ? [] : content.words.flatMap { [$0.fromSec, $0.toSec] } + [pressedPlayhead]
         let second = TimelineSnap.nearest(free, to: edges.filter { isAfter ? $0 >= join.from : $0 <= join.to }, within: scale.seconds(5)) ?? free
         pulled = .init(join: join.id, isAfter: isAfter, by: isAfter ? old - second : second - old)
         actions.glance(second)
@@ -537,6 +539,7 @@ final class TimelinePlotView: NSView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = plotPoint(event)
+        pressedPlayhead = playhead
         guard let content, point.x >= -TimelineLayout.grip - 2 else { return }
         switch target(at: point) {
         case .bar(let index):

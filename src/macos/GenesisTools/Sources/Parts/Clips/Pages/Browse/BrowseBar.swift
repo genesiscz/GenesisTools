@@ -104,7 +104,8 @@ private struct BrowseTaken: View {
                 ForEach(model.momentJobs) { job in moments(job) }
             }
         }
-        .frame(maxHeight: 150)
+        // The head and four rows; a longer list scrolls.
+        .frame(maxHeight: 184)
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -133,6 +134,7 @@ private struct BrowseTaken: View {
             if item.state == "failed" { Button("Again") { Task { await model.retry(take, item) } }.buttonStyle(.clipsKey()) }
             if let clip = item.clipId, item.state == "done" { Button("Open") { model.showClip(clip) }.buttonStyle(.clipsKey()) }
         }
+        .frame(minHeight: ClipsKeyStyle.Size.small.height)
     }
 
     private func moments(_ job: ClipsJob) -> some View {
@@ -146,5 +148,6 @@ private struct BrowseTaken: View {
             if job.state == .done, let vod = job.result?.vodId { Button("Open the moments") { model.showRecording(vod) }.buttonStyle(.clipsKey(.main)) }
             if !job.isOpen { Button("Put it away") { model.putAway(job: job) }.buttonStyle(.clipsKey()) }
         }
+        .frame(minHeight: ClipsKeyStyle.Size.small.height)
     }
 }

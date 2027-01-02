@@ -21,14 +21,14 @@ struct TransitionStyleKeys: View {
             .instantTooltip("Save, rename and forget transitions")
             .accessibilityLabel("More for transitions")
             .accessibilityIdentifier("recorder.transitions.more")
-            .popover(isPresented: Binding(get: { asks != nil }, set: { if !$0 { asks = nil } }), arrowEdge: .bottom) { question }
+            .popover(isPresented: Binding(get: { asks != nil }, set: { if !$0 { asks = nil } }), arrowEdge: .bottom) { question.popoverFace() }
     }
 
     private var question: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(asks == .save ? "Save this transition as your style" : "Rename the style").font(.system(size: 13, weight: .semibold))
             HStack(spacing: 8) {
-                TextField("Name", text: $name, prompt: Text("Name of the style")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 190).onSubmit(answer)
+                TextField("Name", text: $name, prompt: Text("Name of the style")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 190).onSubmit(answer).typesAtOnce()
                 Button(asks == .save ? "Save" : "Rename", action: answer).keyboardShortcut(.defaultAction).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                     .genHoverEffect(cornerRadius: 6)
             }

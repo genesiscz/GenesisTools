@@ -15,11 +15,8 @@ struct HideHowSection: View {
             ToolSection("How words are hidden") {
                 if let one {
                     @Bindable var shelf = mixes
-                    Picker("For which words", selection: $shelf.isForOne) {
-                        Text("All words").tag(false)
-                        Text(verbatim: one.text.isEmpty ? "Only this place" : "Only “\(one.text)”").tag(true)
-                    }
-                    .pickerStyle(.segmented).labelsHidden()
+                    GenSegmentedTabs("For which words", items: [.init(false, "All words"), .init(true, one.text.isEmpty ? "Only this place" : "Only “\(one.text)”")],
+                                     selection: $shelf.isForOne, identifier: "clips.hide.which", fillsWidth: true)
                     if only?.ownMix == true {
                         ToolLine("It has a mix of its own") { Button("As all others") { model.hideAsOthers(one) }.buttonStyle(.clipsKey(.quiet)) }
                     }
@@ -63,7 +60,7 @@ struct HideHowSection: View {
 
     private var naming: some View {
         HStack(spacing: 8) {
-            TextField("Its name", text: $name, prompt: Text("Its name")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 180).onSubmit(save)
+            TextField("Its name", text: $name, prompt: Text("Its name")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 180).onSubmit(save).typesAtOnce()
             Button("Save", action: save).keyboardShortcut(.defaultAction).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
         }
         .padding(14)

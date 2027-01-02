@@ -29,7 +29,12 @@ struct ZoomAim: View {
             let size = place.size, box = CGRect(x: layout.box.minX * size.width, y: layout.box.minY * size.height, width: layout.box.width * size.width, height: layout.box.height * size.height)
             ZStack(alignment: .topLeading) {
                 Color.black
-                if let picture = stage.picture { Image(decorative: picture, scale: 1).resizable().frame(width: size.width, height: size.height) }
+                if let picture = stage.picture {
+                    Image(decorative: picture, scale: 1).resizable().frame(width: size.width, height: size.height)
+                } else if stage.isCut {
+                    Text("Its seconds are cut out of the movie").font(.system(size: 12)).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
+                        .padding(8).frame(width: size.width, height: size.height, alignment: .top).allowsHitTesting(false)
+                }
                 Path { path in
                     path.addRect(CGRect(origin: .zero, size: size))
                     path.addRect(box)
@@ -68,7 +73,12 @@ struct ZoomAim: View {
     }
 
     /// A zoom with keys looks somewhere else at each moment, so its picture is the one of the playhead.
-    private var middleUs: Int64 { zoom.track == nil ? (zoom.startUs + zoom.endUs) / 2 : min(max(zoom.startUs, model.restUs), max(zoom.startUs, zoom.endUs - 1)) }
+    private var middleUs: Int64 {
+        let middle = zoom.playedMiddle(in: model.project.clips)
+        guard zoom.track != nil else { return middle }
+        let now = min(max(zoom.startUs, model.restUs), max(zoom.startUs, zoom.endUs - 1))
+        return TimelineMap.outputTime(ofSource: now, in: model.project) == nil ? middle : now
+    }
 
     private var plain: EditProject {
         var project = model.project
@@ -123,6 +133,17 @@ extension EditorModel {
 }
 
 extension EditProject.Zoom {
+    /// The middle of what plays of it, in source time. The movie has no picture of a moment that is cut out.
+    func playedMiddle(in clips: [EditProject.Clip]) -> Int64 {
+        let parts = clips.map { (from: max($0.fromUs, startUs), to: min($0.toUs, endUs)) }.filter { $0.from < $0.to }
+        var rest = parts.reduce(0) { $0 + $1.to - $1.from } / 2
+        for part in parts {
+            if rest < part.to - part.from { return part.from + rest }
+            rest -= part.to - part.from
+        }
+        return (startUs + endUs) / 2
+    }
+
     /// The middle that the frame and the export use: a view this close never leaves the picture.
     var heldFocus: (x: Double, y: Double) {
         let half = 0.5 / max(1, scale)
@@ -143,6 +164,8 @@ extension EditProject.Zoom {
 final class ZoomAimPicture {
     private(set) var picture: CGImage?
     private(set) var failure: String?
+    /// Nothing of the zoom plays, so there is no picture of the canvas to aim at.
+    private(set) var isCut = false
 
     /// `plain` is the edit without its zooms, for a zoom of the whole canvas; nil takes the moment from the movie.
     func load(_ model: EditorModel, zoom: EditProject.Zoom, atUs: Int64, plain: EditProject?) async {
@@ -152,7 +175,8 @@ final class ZoomAimPicture {
         defer { span.end() }
         do {
             let made: CGImage?
-            if let plain, let at = TimelineMap.outputTime(ofSource: atUs, in: model.project) {
+            if let plain {
+                guard let at = TimelineMap.outputTime(ofSource: atUs, in: model.project) else { return (picture, failure, isCut) = (nil, nil, true) }
                 made = try await stillFrames(project: plain, atOutput: [at], zoom: ZoomState(project: plain, cursor: model.cursor), maxHeight: 720).first
             } else {
                 let generator = AVAssetImageGenerator(asset: model.asset)
@@ -161,11 +185,11 @@ final class ZoomAimPicture {
                 made = try await generator.image(at: EditRenderer.us(atUs)).image
             }
             guard !Task.isCancelled else { return }
-            (picture, failure) = (made, nil)
+            (picture, failure, isCut) = (made, nil, false)
         } catch {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
             HubPerf.log("recorder.zoom.aim failed at \(atUs) µs: \(error.localizedDescription)")
-            (picture, failure) = (nil, error.localizedDescription)
+            (picture, failure, isCut) = (nil, error.localizedDescription, false)
         }
     }
 }

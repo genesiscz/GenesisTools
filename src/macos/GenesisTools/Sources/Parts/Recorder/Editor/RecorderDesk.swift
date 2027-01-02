@@ -66,6 +66,14 @@ final class RecorderDesk: EditorDesk {
         if model.player.rate != 0 { model.player.rate = rate }
     }
 
+    // MARK: Files
+
+    var lost: [DeskLoss] {
+        model.layersOnTop.filter { model.lostLayers.contains($0.id) }.compactMap { row in EditorSelection.layer(row.id).ref.map { DeskLoss(ref: $0, name: row.name) } }
+    }
+
+    func lookForFiles() { model.lookForLayerFiles() }
+
     // MARK: The picture
 
     func things(at point: CGPoint) -> [ItemRef] { model.things(at: point, size: model.layerCanvasSize) }

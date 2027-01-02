@@ -248,6 +248,8 @@ export const clipDetailSchema = z.object({
     /** What an undo would take back and a redo would do again, in words; null when the tool does not know. */
     undo: z.string().nullable(),
     redo: z.string().nullable(),
+    /** Goes up with each save of the edit, whoever made it. Null: the clip has no edit that was read. */
+    revision: z.number().int().nullable().default(null),
     /** The ends of the clip; null when its movie cannot be read. */
     trim: shownTrimSchema.nullable(),
     transcript: z.boolean(),

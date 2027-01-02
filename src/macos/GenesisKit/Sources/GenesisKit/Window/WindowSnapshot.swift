@@ -1,5 +1,6 @@
 import AppKit
 import ScreenCaptureKit
+import SwiftUI
 
 /// Draws a window for a `--snapshot` run as the window server composes it, Liquid Glass included.
 ///
@@ -43,6 +44,21 @@ public enum WindowSnapshot {
             else { return nil }
             self.init(number: number, layer: layer, alpha: info[kCGWindowAlpha as String] as? Double ?? 1, bounds: rect)
         }
+    }
+
+    /// A sheet in a window of its own, for its picture: under a window that is not on the screen no sheet ends its
+    /// animation. It has the corners of a sheet and no title bar, which no real sheet shows.
+    public static func sheet(_ view: some View, like parent: NSWindow) -> NSWindow {
+        let hosting = NSHostingView(rootView: view)
+        hosting.safeAreaRegions = []
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: hosting.fittingSize), styleMask: [.titled, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.appearance = parent.appearance
+        window.contentView = hosting
+        window.orderInForSnapshot()
+        return window
     }
 
     /// The window `capture` draws `window` with.

@@ -174,6 +174,8 @@ final class ClipsShelf: StyleShelf {
         case .words: words(item)
         case .size: [number("size", "Size", value("size")?.amount ?? 0.055, TextSize.least...TextSize.most(value("text")?.string ?? item.title, behindPerson: value("behind")?.string == "person"), 0.001, times: 100, item) { ["size": .number($0)] }]
         case .letters: [number("wide", "Wide", block("width")?.amount ?? 0.8, 0.15...0.95, 0.01, times: 100, unit: " %", item) { [weak self] in ["block": self?.block(with: "width", .number($0)) ?? .null] },
+                        // The dot on the picture turns it, so its number stands beside the size, which a corner changes.
+                        number("turn", "Turn", value("turn")?.amount ?? 0, -360...360, 1, times: 1, unit: "°", item) { ["turn": .number($0)] },
                         InspectorRow("clips.look.align", "Lines", .choice(.init(block("align")?.string ?? "center", [.init("left", "Left"), .init("center", "Middle"), .init("right", "Right")]) { [weak self] in
                             guard let self else { return }
                             self.save(["block": self.block(with: "align", .text($0))], named: "Lines \($0)", of: item)
@@ -182,7 +184,6 @@ final class ClipsShelf: StyleShelf {
         case .time: [time("from", "From", item.fromSec, item) { ["from": .number($0)] }, length(item)]
         case .place: [number("x", "X", value("x")?.amount ?? 0.5, 0...1, 0.005, times: 100, unit: " %", item) { ["x": .number($0)] }, number("y", "Y", value("y")?.amount ?? 0.12, 0...1, 0.005, times: 100, unit: " %", item) { ["y": .number($0)] },
                       number("opacity", "Seen", value("opacity")?.amount ?? 1, 0...1, 0.01, times: 100, unit: " %", item) { ["opacity": .number($0)] },
-                      number("turn", "Turned", value("turn")?.amount ?? 0, -360...360, 1, times: 1, unit: "°", item) { ["turn": .number($0)] },
                       InspectorRow("clips.look.depth", "Depth", .choice(.init(value("behind")?.string == "person" ? "person" : "none", [.init("none", "In front"), .init("person", "Behind him")]) { [weak self] in
                           self?.save(["behind": .text($0)], named: $0 == "person" ? "Behind Him" : "In Front", of: item)
                       }))]

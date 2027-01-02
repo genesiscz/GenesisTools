@@ -31,7 +31,7 @@ struct ClicksSection: View {
                     }
                 }))
                 .accessibilityIdentifier("recorder.style.clicks")
-                .instantTooltip("A ring at each click as it plays. To move or delete single marks, Annotate → Circle Every Click adds editable circles instead.")
+                .instantTooltip("A ring at each click as it plays. To move or delete single marks, use “Circle every click” under Mark or Text: it adds circles that you can edit.")
                 SwitchRow("Click sound", isOn: Binding(get: { clicks?.sound == true }, set: { on in
                     model.setLooks { $0.clicks = EditProject.Clicks.settingSound(on, in: $0.clicks) }
                 }))

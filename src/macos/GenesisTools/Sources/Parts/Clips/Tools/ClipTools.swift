@@ -49,8 +49,8 @@ enum ClipTools {
                        list: { _ in AnyView(ListOfClip { TextDesk(model: model, isNotes: true) }) }, page: { _ in AnyView(NotesPage(model: model)) }),
             EditorTool(.effects, owns: [ClipsKind.effect], key: "E", says: { _ in model.effectWords },
                        list: { _ in AnyView(ListOfClip { EffectsDesk(model: model) }) }, page: { _ in AnyView(EffectsPage(model: model)) }),
-            EditorTool(.check, key: "Q", badge: { _ in model.warned.isEmpty ? nil : String(model.warned.count) },
-                       says: { _ in model.warned.isEmpty ? "Nothing to look at" : "\(Plural.count(model.warned.count, "thing")) to look at" },
+            EditorTool(.check, key: "Q", badge: { _ in model.toLookAt == 0 ? nil : String(model.toLookAt) },
+                       says: { _ in model.toLookAt == 0 ? "Nothing to look at" : "\(Plural.count(model.toLookAt, "thing")) to look at" },
                        list: { _ in AnyView(ListOfClip { PublishedDesk(model: model) }) }, page: { _ in AnyView(CheckPage(model: model)) }),
         ]
     }
