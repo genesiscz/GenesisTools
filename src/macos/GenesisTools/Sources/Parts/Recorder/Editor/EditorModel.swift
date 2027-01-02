@@ -193,6 +193,8 @@ final class EditorModel {
     var isDrawn = false
     /// Where the movie that is being built goes on; nil while none is built.
     @ObservationIgnored var keptUs: Int64?
+    /// The newest seek that the player has not finished.
+    @ObservationIgnored var seekID: UUID?
     /// How often the paused frame was drawn again.
     @ObservationIgnored var refreshes = 0
     /// The window around it says itself what changed: no banner, no flash and no jump for an edit from outside.
@@ -232,7 +234,8 @@ final class EditorModel {
         let interval = CMTime(value: 1, timescale: 30)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                // Until a seek is done the player tells where it was: a movie that it just got stands at 0.
+                guard let self, self.seekID == nil else { return }
                 self.playbackTick(outUs: Int64((time.seconds * 1_000_000).rounded()), playing: self.player.rate != 0)
             }
         }

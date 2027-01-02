@@ -90,7 +90,12 @@ extension EditorModel {
         clock.outUs = clamped
         // The movie that is being built now begins there.
         if keptUs != nil { keptUs = clamped }
-        player.seek(to: EditRenderer.us(clamped), toleranceBefore: .zero, toleranceAfter: .zero)
+        guard player.currentItem != nil else { return }
+        let id = UUID()
+        seekID = id
+        player.seek(to: EditRenderer.us(clamped), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { if self?.seekID == id { self?.seekID = nil } } }
+        }
     }
 
     func step(frames: Int) {
