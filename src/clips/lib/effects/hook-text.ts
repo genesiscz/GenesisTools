@@ -1,4 +1,5 @@
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { glueNumbers } from "../caption-numbers";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import { type LayoutSpan, layoutAt } from "../layout";
@@ -81,7 +82,7 @@ export class HookText extends ClipEffect<typeof TEXT> {
                 const written = writeText({
                     scene,
                     own,
-                    text,
+                    text: glueNumbers(text),
                     during,
                     sizes: [0.095, 0.085, 0.075, 0.06],
                     wrap: WIDE,

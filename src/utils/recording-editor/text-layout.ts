@@ -54,7 +54,8 @@ const STACK_MOST = 1.7;
 /** A line of a stack has at least so many letters, as long as there are words. */
 const STACK_LEAST = 4;
 
-export const wordsOfText = (text: string): string[] => text.split(/\s+/u).filter(Boolean);
+/** A no-break space holds a number and its unit together, so it does not part two words. */
+export const wordsOfText = (text: string): string[] => text.split(/[^\S\u00a0]+/u).filter(Boolean);
 
 export function casedText(text: string, look: TextLook, row = 0): string {
     const kind = rowOf(look, row)?.case ?? look.type.case;

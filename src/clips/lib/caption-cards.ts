@@ -1,4 +1,5 @@
 import { FILLER_WORDS } from "@genesiscz/utils/recording-editor/transcript-cuts";
+import { gluedNumbers } from "./caption-numbers";
 import { READ_CHARS_PER_SEC } from "./modes";
 import { foldChat } from "./words";
 
@@ -53,7 +54,7 @@ export function groupWords<W extends CardWord>(words: readonly W[], size: CardSi
     const letters = size.letters || Number.POSITIVE_INFINITY;
     const groups: W[][] = [];
 
-    for (const word of words) {
+    for (const word of gluedNumbers(words)) {
         const group = groups.at(-1);
         const last = group?.at(-1);
         const loud = word.z >= LOUD_Z;
@@ -216,6 +217,7 @@ export function cardsOf<W extends CardWord>(
 ): Cards<W> {
     const all = groupWords(words, size);
     const groups = all.filter((group) => !saysNothing(group));
+    // A number with its unit is one word from here on, so the count of left out words is of those.
     let dropped = all.flat().length - groups.flat().length;
     let free = fromSec;
     const cards = groups.map((group, index): CaptionCard<W> => {
