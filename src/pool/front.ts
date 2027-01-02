@@ -12,6 +12,7 @@ import { placeOf } from "@genesiscz/utils/pool/job-run";
 import { callersWorkers } from "@genesiscz/utils/pool/kinds";
 import { kindsOf } from "@genesiscz/utils/pool/policy";
 import { readPoolConfig, readRoom, stateFor, ticketsDir } from "@genesiscz/utils/pool/state";
+import { runStepBack, STEP_BACK_FLAG, startStepBack } from "@genesiscz/utils/pool/step-back";
 import { endFile, ticketFile } from "@genesiscz/utils/pool/tickets";
 import { dropTrials } from "@genesiscz/utils/pool/trial";
 import { folderOf, packageOf, shownCommand } from "./lib/command-line";
@@ -49,7 +50,7 @@ export async function front(argv: readonly string[]): Promise<string> {
             session,
             shown: shownCommand(program, args),
         },
-        { state, readRoom: () => readRoom(config), say: (line) => out.printlnErr(line) }
+        { state, readRoom: () => readRoom(config), say: (line) => out.printlnErr(line), watchStepBack: startStepBack }
     );
 
     // A job inside a job has no ticket of its own, and its length is a part of the other one.
@@ -71,7 +72,11 @@ function writeRecords(): void {
 
 if (import.meta.main) {
     try {
-        out.print(await front(process.argv.slice(2)));
+        if (process.argv[2] === STEP_BACK_FLAG) {
+            await runStepBack();
+        } else {
+            out.print(await front(process.argv.slice(2)));
+        }
     } catch (error) {
         logger.warn({ error }, "pool: the front failed, the command runs without a turn");
     }

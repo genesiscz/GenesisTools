@@ -12,6 +12,7 @@ import {
     readPoolConfig,
     withPoolLock,
 } from "@genesiscz/utils/pool";
+import { endStepBack } from "@genesiscz/utils/pool/step-back";
 import { atomicWriteFileSync, isMissingFileError } from "@genesiscz/utils/storage/atomic-file";
 import { clearOffFile } from "./install";
 
@@ -28,6 +29,7 @@ export async function setPoolState(state: PoolState): Promise<void> {
             mkdirSync(dirname(offFile()), { recursive: true });
             atomicWriteFileSync(offFile(), "");
             dropTrials("all");
+            endStepBack();
         }
 
         await getGenesisToolsStorage().setConfigValue("pool.state", state);
@@ -35,6 +37,19 @@ export async function setPoolState(state: PoolState): Promise<void> {
         if (state !== "off") {
             clearOffFile();
         }
+    });
+}
+
+/** Saves the minutes without a key or the pointer after which nobody counts as at the Mac. */
+export async function setAwayAfter(minutes: number): Promise<void> {
+    const { problem } = readPoolConfig();
+
+    if (problem) {
+        throw new Error(`The key "pool" of the config does not parse, so nothing was changed: ${problem}`);
+    }
+
+    await withPoolLock(async () => {
+        await getGenesisToolsStorage().setConfigValue("pool.awayAfterMinutes", minutes);
     });
 }
 

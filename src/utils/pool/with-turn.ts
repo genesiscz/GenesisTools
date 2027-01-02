@@ -9,6 +9,7 @@ import { type JobOutcome, type JobPlace, placeOf, recordJobRun } from "./job-run
 import { callersWorkers, type PoolKind } from "./kinds";
 import { kindsOf, type PoolState } from "./policy";
 import { isPoolSupported, isSwitchedOff, readPoolConfig, readRoom, stateFor, ticketsDir } from "./state";
+import { startStepBack } from "./step-back";
 import { dropTicket } from "./tickets";
 
 export interface TurnWork {
@@ -73,6 +74,7 @@ async function turnFor(turn: TurnWork, place: JobPlace): Promise<{ grant: Grant 
             readRoom: () => readRoom(config),
             signal: turn.signal,
             say: turn.say ?? ((line) => logger.info({ kind: turn.kind }, line)),
+            watchStepBack: startStepBack,
         }
     );
     return { grant, state: grant ? state : "off" };

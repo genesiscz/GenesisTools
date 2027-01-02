@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
@@ -13,6 +13,8 @@ import {
     shimPrograms,
     withPoolLock,
 } from "@genesiscz/utils/pool";
+import { binDir, installedFile } from "@genesiscz/utils/pool/shell-path";
+import { endStepBack } from "@genesiscz/utils/pool/step-back";
 import { bunProgram, programOnPath } from "@genesiscz/utils/process/program-on-path";
 import { atomicWriteFileSync, isMissingFileError } from "@genesiscz/utils/storage/atomic-file";
 import type { BunPlugin } from "bun";
@@ -35,7 +37,7 @@ export const SHELL_FILES = [
     ".bashrc",
 ] as const;
 
-export const binDir = (): string => poolDir("bin");
+export { binDir };
 export const frontPath = (): string => poolDir("front.js");
 
 const LATE_LOAD = 'requireModule("proper-lockfile")';
@@ -151,7 +153,10 @@ export async function writeShims(standIns = writeStandIns(poolDir("check", "real
 /** `writeShims`, and the block that puts them on the PATH of every agent. */
 export async function installPool(userHome = env.paths.getHome(), standIns?: string): Promise<InstallResult> {
     const programs = await writeShims(standIns);
-    return { programs, files: writeBlocks(userHome, renderBlock(binDir())) };
+    const files = writeBlocks(userHome, renderBlock(binDir()));
+    // Last: the hooks of the agents put the shims on the PATH of a session from now on.
+    atomicWriteFileSync(installedFile(), "");
+    return { programs, files };
 }
 
 /** Takes the block away and leaves small files in the place of the shims that only find the real program. */
@@ -161,6 +166,8 @@ export async function uninstallPool(userHome = env.paths.getHome()): Promise<Ins
         const programs = names.filter((name) => existsSync(join(binDir(), name)));
         atomicWriteFileSync(poolDir("off"), "");
         dropTrials("all");
+        endStepBack();
+        rmSync(installedFile(), { force: true });
 
         for (const program of programs) {
             atomicWriteFileSync(join(binDir(), program), renderPassThrough(program, programOnPath(program)), {

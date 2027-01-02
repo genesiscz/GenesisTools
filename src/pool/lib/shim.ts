@@ -9,6 +9,7 @@ import {
     startsOf,
     WATCHERS,
 } from "@genesiscz/utils/pool";
+import { pathLine } from "@genesiscz/utils/pool/shell-path";
 import { shellQuote } from "@genesiscz/utils/shell/quote";
 
 export interface ShimInput {
@@ -145,7 +146,7 @@ export function renderBlock(binDir: string): string {
     return [
         BLOCK_START,
         `if [ -n "${isAgent}" ] && [ -d ${dir} ]; then`,
-        `    case ":$PATH:" in :${dir}:*) ;; *) PATH=${dir}:"$PATH"; export PATH ;; esac`,
+        `    ${pathLine(binDir)}`,
         "fi",
         BLOCK_END,
     ].join("\n");

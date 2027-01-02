@@ -12,12 +12,13 @@ tools pool sampler on       # measure how the Mac feels, one look each minute, a
 tools pool install          # write the shims, and the block that puts them on the PATH of agents
 tools pool yield            # switch on the first step: builds step back, one key goes to one job
 tools pool doctor           # check the shims, the front and the shells of each agent
+tools pool away-after 1     # minutes without a key or the pointer after which the jobs get all cores
 tools pool off              # end it: every command runs as without the pool
 
 tools pool times            # which builds, tests and checks take long
 ```
 
-`install`, `uninstall`, `yield`, `on`, `off`, `away` and `auto` need you at a terminal: an agent cannot run them. When
+`install`, `uninstall`, `yield`, `on`, `off`, `away`, `away-after` and `auto` need you at a terminal: an agent cannot run them. When
 no tool works any more, `touch ~/.genesis-tools/pool/off` ends the pool too, and removing the folder
 `~/.genesis-tools/pool/trial` ends every trial.
 
@@ -41,7 +42,12 @@ Steer:
 - `tools pool quiet [time]`: the small numbers of the mode `low` for all sessions, for 2 hours or the time you name.
   An agent may run this one.
 - `tools pool away [time]`: the big numbers, also while somebody uses the Mac.
+- `tools pool away-after [minutes]`: shows or sets the minutes without a key or the pointer after which the mode `away`
+  comes by itself. 1 when you set nothing.
 - `tools pool auto`: ends a choice by hand. An agent never ends a choice of yours.
+- `tools pool skip --why "<the user's order>" -- <command>`: one run that shares with nobody, for a measurement. It gets
+  all cores and the normal class and is never stepped back. While it runs, builds of others step back and a new test
+  suite gets 2 workers. `tools pool missed` lists these runs with their reason.
 
 Try it with single sessions, while it is off for all others:
 
@@ -78,6 +84,22 @@ start time, so a killed job holds nothing.
   of different checkouts run side by side; only the swap of the installed app is one at a time.
 - What a job starts needs no turn of its own. A server or a watcher runs outside the pool, with all that it starts.
 
+**Agents that run already.** A command that runs now keeps its PATH and its workers. The next one is reached like this:
+
+- Claude Code takes the PATH of a command from a snapshot of its own start, so the shell files alone do not reach it.
+  A new, resumed or compacted session gets the folder from the start hook of `tools agents hooks` (`CLAUDE_ENV_FILE`).
+  A session that runs already gets it with its next command: the hook before a command puts one line in front of it.
+  Only in a session that asks for no permission, because Claude Code checks its permission rules against the changed
+  command. Other sessions get it with their next start or compaction.
+- Codex starts a login shell for each command, so the shell files reach its next command.
+- Grok was not tried.
+
+**A build that runs while you come back** started in the normal class, and its class cannot change. macOS can hold a
+running process in the background class and let it go again, so the pool does that within about 5 seconds, and ends it
+when you leave, when you switch the pool off, or when the build ends. Tests are never held: they have time limits, and
+on a full Mac a held process gets about 8% of the time of a normal one. What a held build started meanwhile keeps the
+class until it ends.
+
 **The state.**
 
 - `off`: nothing happens. This is the default.
@@ -87,7 +109,7 @@ start time, so a killed job holds nothing.
 
 **The mode** says how many cores all jobs together may use, and how many of them jobs may use that you can feel. The
 first one that fits counts: `low` (battery, Low Power Mode or a hot Mac: 6 and 3), `here` (somebody used the Mac in the
-last 10 minutes: 16 and 6), `away` (16 and 16).
+last minute, or the minutes of `awayAfterMinutes`: 16 and 6), `away` (16 and 16).
 
 **When something breaks** the command runs as without the pool. A front that crashes, a config that does not parse and a
 lock that stays taken all end there. The reason goes into `~/.genesis-tools/logs/<today>.log`.
@@ -106,6 +128,7 @@ The key `pool` in `~/.genesis-tools/GenesisTools/config.json`. A key that does n
 {
     "pool": {
         "state": "yield",
+        "awayAfterMinutes": 1,
         "modes": { "here": { "felt": 4 } },
         "kinds": {
             "swift-build": { "cores": 6 },
@@ -116,6 +139,7 @@ The key `pool` in `~/.genesis-tools/GenesisTools/config.json`. A key that does n
 ```
 
 - `state`: `off` (default), `yield` or `on`. `tools pool <state>` writes it.
+- `awayAfterMinutes`: 1 to 240, default 1. `tools pool away-after <minutes>` writes it.
 - `modes`: a change of `low`, `here` or `away` (`cores`, `felt`), or a mode of your own with `when`, a rule as in
   `tools macos battery rules`. Your own modes are asked first.
 - `kinds`: a change of a shipped row (`cores`, `class`, `starts`, `key`, `workers`), or a new row. Run
@@ -129,6 +153,8 @@ job starts, and `GT_POOL_CORES` with the number of workers in the state `on`.
 - Start heavy commands as always. Do not write a number of workers and do not wrap a command.
 - "pool: this waits" is no error. It starts by itself, so do not start it again.
 - The person says "be nicer to my Mac": run `tools pool quiet`.
+- The person ordered a measurement, and sharing would change its numbers: `tools pool skip --why "<their order>" --
+  <command>`. Never for a normal test or build.
 - A program that takes the slot of the pool in our own code uses `withTurn` from `@genesiscz/utils/pool/with-turn`.
 
 ## The numbers
@@ -151,7 +177,7 @@ tools metrics query GenesisTools pool.ask --since 7d --group-by kind --agg count
 - **A command behaves in another way than in your terminal.** Run it with `GT_POOL=off` in front. If that helps, run
   `tools pool off` and report the command.
 - **`doctor` says "does not get the shims".** A line after the block changes PATH. Run `tools pool install` again: it
-  moves the block to the end. An agent that runs already keeps its old PATH.
+  moves the block to the end.
 - **`doctor` says "older than the code".** The table of kinds changed. Run `tools pool install`.
 
 ## Related

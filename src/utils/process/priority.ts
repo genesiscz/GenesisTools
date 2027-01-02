@@ -57,6 +57,19 @@ export function clearOwnBackground(): boolean {
     return symbols !== null && symbols.setpriority(PRIO_DARWIN_PROCESS, 0, 0) === 0;
 }
 
+/** `PRIO_DARWIN_BG` of sys/resource.h. */
+const PRIO_DARWIN_BG = 0x1000;
+
+/**
+ * Holds a running process of this user in the background class, or lets it go, as `taskpolicy -b -p` and `-B -p`
+ * do. What it starts meanwhile inherits the class and cannot be let go from outside. False when the process is gone,
+ * belongs to somebody else, or off macOS.
+ */
+export function setBackground(pid: number, on: boolean): boolean {
+    const symbols = libSystem();
+    return symbols !== null && symbols.setpriority(PRIO_DARWIN_PROCESS, pid, on ? PRIO_DARWIN_BG : 0) === 0;
+}
+
 /** The argv prefix that runs a program in background QoS (`taskpolicy -b`), or none where taskpolicy is missing. */
 export function backgroundPrefix(onDisk: PriorityTools = priorityToolsOnDisk()): string[] {
     return onDisk.taskpolicy ? [TASKPOLICY, "-b"] : [];
