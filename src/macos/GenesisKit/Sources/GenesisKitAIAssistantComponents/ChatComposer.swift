@@ -366,11 +366,12 @@ public struct ChatComposer: View {
         HStack(spacing: look.sizes.xs) {
             if !actions.attach.isEmpty || actions.addFiles != nil { attachMenu }
             if let framePart = actions.framePart { frameButton(framePart) }
-            if hasModels { modelButton }
+            // The name of a program can be long, and it comes from outside. So the model takes its width before the place does.
+            if hasModels { modelButton.layoutPriority(2) }
             if let pick = values.pick, !pick.choice.efforts.isEmpty { effortButton(pick) }
             if let rules { commands(rules) }
             Spacer(minLength: look.sizes.sm)
-            if let destination = values.destination { place(destination) }
+            if let destination = values.destination { place(destination).layoutPriority(1) }
             sendButton
         }
         .frame(height: 28)
@@ -557,9 +558,13 @@ public struct ChatComposer: View {
         case .program: "server.rack"
         case .internet: "globe"
         }
-        return HStack(spacing: look.sizes.xs) {
-            Image(systemName: symbol)
-            if let shown = Self.placeShown(destination.place, isNarrow: isNarrow) { Text(verbatim: shown).fixedSize() }
+        return ViewThatFits(in: .horizontal) {
+            ForEach(Self.placeWords(destination.place, isNarrow: isNarrow), id: \.self) { shown in
+                HStack(spacing: look.sizes.xs) {
+                    Image(systemName: symbol)
+                    if let shown { Text(verbatim: shown).fixedSize() }
+                }
+            }
         }
         .font(look.font(.caption, size: 12, weight: .regular))
         .foregroundColor(internet ? look.colors.accent : look.colors.textSecondary)
@@ -579,11 +584,14 @@ public struct ChatComposer: View {
         }
     }
 
-    /// The words beside the symbol. A narrow chat has room for none, except the one sign that text leaves this Mac.
-    nonisolated static func placeShown(_ place: ChatDestination.Place, isNarrow: Bool) -> String? {
-        guard isNarrow else { return placeLabel(place) }
-        if case .internet = place { return String(localized: "Internet") }
-        return nil
+    /// The words beside the symbol, the longest first, and nil for the symbol alone. The row takes the first that fits. The
+    /// one sign that text leaves this Mac always keeps a word.
+    nonisolated static func placeWords(_ place: ChatDestination.Place, isNarrow: Bool) -> [String?] {
+        switch place {
+        case .internet: isNarrow ? [String(localized: "Internet")] : [placeLabel(place), String(localized: "Internet")]
+        case .program(let name) where !isNarrow && !name.isEmpty: [placeLabel(place), placeLabel(.program("")), nil]
+        default: isNarrow ? [nil] : [placeLabel(place), nil]
+        }
     }
 
     /// The words in the empty field. Nil while the microphone listens, because the words that it hears stand there.

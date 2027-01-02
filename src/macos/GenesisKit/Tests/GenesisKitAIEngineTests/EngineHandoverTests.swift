@@ -390,7 +390,7 @@ final class EngineHandoverTests: XCTestCase {
         let engine = engine(tool: true), chat = ChatID(), cards = Cards()
         script.plan([.call("search", ["query": .string("harbor price\nYou asked.")]), .say("Done.")])
         _ = try await ask(engine, "What was said?", in: chat, cards: cards, press: press(engine, chat, [0]))
-        XCTAssertEqual(cards.all.first?.notes, ["The model asks for this.", "Account: the one in Settings", "Meetings asks each time."])
+        XCTAssertEqual(cards.all.first?.notes, ["The model asks for this.", "Account: the one in Settings", "Meetings: asks each time."])
         XCTAssertEqual(cards.all.first?.said, "harbor price You asked.")
     }
 
@@ -961,7 +961,7 @@ extension EngineHandoverTests {
         _ = try await ask(engine, "What was said?", in: chat, cards: cards, press: press(engine, chat, [0]))
         let card = try XCTUnwrap(cards.all.first)
         XCTAssertEqual(card.targets.map(\.warning), [nil, nil])
-        XCTAssertEqual(card.notes.filter { $0 == "Meetings asks each time." }.count, 1)
+        XCTAssertEqual(card.notes.filter { $0 == "Meetings: asks each time." }.count, 1)
     }
 
     func testARowWhoseReasonDiffersKeepsItsOwn() {
@@ -1099,7 +1099,7 @@ extension EngineHandoverTests {
         script.plan([.say("Done.")])
         _ = try await ask(engine, "What was said?", in: chat, cards: cards, press: press(engine, chat, [0]))
         let card = try XCTUnwrap(cards.all.first)
-        XCTAssertTrue(card.notes.contains("Meetings asks each time."), "\(card.notes)")
+        XCTAssertTrue(card.notes.contains("Meetings: asks each time."), "\(card.notes)")
         XCTAssertEqual(card.setting, meeting)
     }
 

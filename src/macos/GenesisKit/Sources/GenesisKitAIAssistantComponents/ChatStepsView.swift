@@ -158,6 +158,8 @@ private struct ChatStepRow: View {
                     .truncationMode(step.command == nil ? .tail : .middle)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
+                    // The space that one line has in the height of the row, so that several lines have it too.
+                    .padding(.vertical, 2)
                 Spacer(minLength: look.sizes.xs)
                 Text(verbatim: ChatWords.stepMeta(step))
                     .font(look.font(.caption, size: 11, weight: .regular))

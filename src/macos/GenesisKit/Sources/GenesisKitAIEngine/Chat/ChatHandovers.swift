@@ -170,8 +170,8 @@ extension ChatEngine {
         let isSetting = askable.kinds[item.ref.kind]?.always == true
         return AskedRow(piece: Handover.piece(of: shown), title: shown.title ?? name,
                         place: from.joined(separator: " · "), text: shown.text,
-                        why: isSetting ? String(localized: "\(name) asks each time.") : String(localized: "It is marked to ask before it goes."),
-                        whyAll: isSetting ? String(localized: "\(name) asks each time.")
+                        why: isSetting ? String(localized: "\(name): asks each time.") : String(localized: "It is marked to ask before it goes."),
+                        whyAll: isSetting ? String(localized: "\(name): asks each time.")
                             : String(localized: "All of these are marked to ask before they go."),
                         setting: isSetting ? item.ref.kind : nil,
                         time: shown.time == .distantPast ? nil : shown.time)

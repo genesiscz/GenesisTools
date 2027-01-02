@@ -266,6 +266,23 @@ final class ChatScrollTests: XCTestCase {
         XCTAssertEqual(ChatFollow.answerTop(live: 100, stored: [:], last: answer, isBusy: false), 100)
     }
 
+    /// A card takes its height a moment after it came, and a line under an answer comes from a file.
+    func testTheListStaysAtItsEndWhenItsLastAnswerGrowsLater() async throws {
+        let scene = Scene()
+        scene.under = 500
+        scene.entries = [ChatEntry(message: ChatMessage(role: .person, text: "Why?", created: Date())),
+                         ChatEntry(message: ChatMessage(role: .model, text: "Because.", created: Date()))]
+        let (window, scroll, host) = try await host(scene, height: 400)
+        defer { window.close() }
+        XCTAssertEqual(offset(scroll), end(scroll), accuracy: 2, "it opens at its end")
+        for under: CGFloat in [560, 700, 720] {
+            scene.under = under
+            scene.objectWillChange.send()
+            try await settle(host)
+            XCTAssertEqual(offset(scroll), end(scroll), accuracy: 2, "\(under)")
+        }
+    }
+
     func testACardThatWaitsAndIsHigherThanTheWindowShowsItsHead() async throws {
         let scene = Scene()
         let (window, scroll, host) = try await host(scene, height: 220)

@@ -71,6 +71,73 @@ final class ChatCardsTests: XCTestCase {
 
     // MARK: - The keys
 
+    /// The start of the row under the field, as it is drawn.
+    private func start(of view: some View, width: CGFloat, reaches: CGFloat) throws -> [Int] {
+        let host = NSHostingView(rootView: view.frame(width: width).environment(\.colorScheme, .dark))
+        host.frame.size = host.fittingSize
+        let picture = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: picture)
+        let scale = CGFloat(picture.pixelsWide) / host.bounds.width
+        var bright: [Int] = []
+        for x in Int(20 * scale)..<Int(reaches * scale) {
+            var sum: CGFloat = 0
+            for y in (picture.pixelsHigh - Int(36 * scale))..<(picture.pixelsHigh - Int(8 * scale)) {
+                sum += picture.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB)?.brightnessComponent ?? 0
+            }
+            bright.append(Int(sum * 10))
+        }
+        return bright
+    }
+
+    /// The name of a program comes from outside and can be long. It gives way, and the name of the model keeps its width.
+    func testALongNameOfAProgramLeavesTheNameOfTheModelItsRoom() throws {
+        var values = ChatComposer.Values()
+        values.destination = ChatDestination(place: .program("lantern-server, by The Invented Orchard Company"), model: "Lantern Large")
+        func row(_ width: CGFloat) throws -> [Int] {
+            try start(of: ChatComposer(draft: .constant(""), values: values), width: width, reaches: 150)
+        }
+        let wide = try row(760)
+        XCTAssertGreaterThan(Set(wide).count, 5, "the name is drawn")
+        for width: CGFloat in [560, 500, 420] {
+            let other = zip(try row(width), wide).filter { abs($0 - $1) > 3 }
+            XCTAssertEqual(other.map(\.0), [], "\(width): \(other)")
+        }
+        XCTAssertEqual(ChatComposer.placeWords(.program("lantern"), isNarrow: false),
+                       ["To a program on this Mac: lantern", "To a program on this Mac", nil])
+        XCTAssertEqual(ChatComposer.placeWords(.internet("Lantern"), isNarrow: false), ["Over the internet", "Internet"],
+                       "the sign that text leaves this Mac never goes")
+        XCTAssertEqual(ChatComposer.placeWords(.internet("Lantern"), isNarrow: true), ["Internet"])
+        XCTAssertEqual(ChatComposer.placeWords(.thisMac, isNarrow: true), [nil])
+    }
+
+    /// A title of several lines keeps the space under it that one line has, so the chip below touches no letter.
+    func testATitleOfSeveralLinesHasTheSpaceOfOneLineUnderIt() {
+        func height(_ title: String) -> CGFloat {
+            var step = ChatStep(id: "0", kind: .lookup("search"), title: title, state: .done, began: Date())
+            step.arguments = [("app", "Lamp")].map { ChatStep.Argument($0.0, $0.1) }
+            let folds = ChatFolds()
+            let answer = UUID()
+            folds.set("\(answer)/0", true)
+            return NSHostingView(rootView: ChatStepsView(answer: answer, steps: [step], folds: folds).frame(width: 340)).fittingSize.height
+        }
+        let more = height("Opened the page about the lanterns of the old harbour and their keeper") - height("Opened the page")
+        XCTAssertGreaterThan(more, 0)
+        XCTAssertEqual(more.truncatingRemainder(dividingBy: 16), 0, "\(more): whole lines of 16")
+    }
+
+    func testAHandoverThatIsOverAsksNothing() {
+        var order = ChatOrder(command: HandoverCard.command, app: "Lantern", targets: [target(), target()], title: "Send to Lantern?")
+        XCTAssertEqual(ChatOrderWords.title(of: order), "Send to Lantern?")
+        order.targets[0].state = .done(Date(), .once, undo: nil)
+        XCTAssertEqual(ChatOrderWords.title(of: order), "Send to Lantern?", "a row still waits")
+        order.targets[1].state = .refused
+        XCTAssertEqual(ChatOrderWords.title(of: order), "Sent to Lantern")
+        order.targets[0].state = .refused
+        XCTAssertEqual(ChatOrderWords.title(of: order), "Not sent to Lantern")
+        order.continues = ChatID()
+        XCTAssertEqual(ChatOrderWords.title(of: order), "Not continued with Lantern")
+    }
+
     func testAKeyRunsNothingOfAnOrderThatTheAppDidNotAllow() {
         let order = ChatOrder(command: "page.open", targets: [target()])
         XCTAssertEqual(ChatTicks().ticked(order), [0], "one card that stands alone")
@@ -368,9 +435,8 @@ final class ChatCardsTests: XCTestCase {
     func testThePlaceSaysWhichProgramAndStaysAWordWhenTextLeaves() {
         XCTAssertEqual(ChatComposer.placeLabel(.program("Lantern server")), "To a program on this Mac: Lantern server")
         XCTAssertEqual(ChatComposer.placeLabel(.program("")), "To a program on this Mac")
-        XCTAssertEqual(ChatComposer.placeShown(.internet("Anthropic"), isNarrow: true), "Internet")
-        XCTAssertEqual(ChatComposer.placeShown(.internet("Anthropic"), isNarrow: false), "Over the internet")
-        XCTAssertNil(ChatComposer.placeShown(.thisMac, isNarrow: true))
+        XCTAssertEqual(ChatComposer.placeWords(.internet("Anthropic"), isNarrow: true).first, "Internet")
+        XCTAssertEqual(ChatComposer.placeWords(.internet("Anthropic"), isNarrow: false).first, "Over the internet")
     }
 
     func testTheEmptyFieldSaysNothingWhileItListens() {
@@ -579,7 +645,7 @@ final class ChatCardsTests: XCTestCase {
         func height(_ said: String?, setting: SourceKind? = nil, opens: Bool = false) -> CGFloat {
             var order = ChatOrder(command: HandoverCard.command, app: "Claude",
                                   targets: [CommandTarget(title: "Lanterna review", detail: "Tomorrow", action: .own("row"))], title: "Send to Claude?")
-            order.notes = ["The model asks for this.", "Meetings asks each time."]
+            order.notes = ["The model asks for this.", "Meetings: asks each time."]
             order.said = said
             order.setting = setting
             var actions = ChatOrderActions()

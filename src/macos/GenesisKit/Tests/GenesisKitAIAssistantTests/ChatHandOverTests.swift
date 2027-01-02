@@ -131,7 +131,7 @@ final class ChatHandOverTests: XCTestCase {
                                   CommandTarget(place: "Harbour meetings", title: title, detail: "An invented line about \(title).",
                                                 action: .own(title))
                               }, title: "Send to Model server on this Mac?")
-        asked.notes = ["The model asks for this.", "Account: the one in Settings", "Meetings asks each time.",
+        asked.notes = ["The model asks for this.", "Account: the one in Settings", "Meetings: asks each time.",
                        "2 results that need no question go along too, from Notes and Work items.",
                        "1 earlier answer stays in this chat and is not on this card."]
         asked.said = "harbour crane price, quay, tide table of January, the letter of the harbour master about the crane and its price"
