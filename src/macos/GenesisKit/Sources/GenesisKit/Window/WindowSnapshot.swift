@@ -50,7 +50,9 @@ public enum WindowSnapshot {
         let reason: String
         if CGPreflightScreenCaptureAccess() {
             do {
-                return Capture(image: try await windowServerImage(window), method: "window server")
+                let image = try await windowServerImage(window)
+                let bar = (window.frame.height - window.contentLayoutRect.height) / window.frame.height * CGFloat(image.pixelsHigh)
+                return Capture(image: window.isSheet ? withoutTitleBar(image, pixels: Int(bar.rounded())) : image, method: "window server")
             } catch {
                 reason = (error as? Failure)?.description ?? error.localizedDescription
             }
@@ -64,6 +66,25 @@ public enum WindowSnapshot {
 
         view.cacheDisplay(in: view.bounds, to: rep)
         return Capture(image: rep, method: "cacheDisplay (\(reason); Liquid Glass and what it covers stay transparent)")
+    }
+
+    /// The picture of a sheet without the title bar that the window server draws while its parent is not on the screen. No
+    /// real sheet shows one. The new top takes the round corners of the bottom.
+    static func withoutTitleBar(_ image: NSBitmapImageRep, pixels bar: Int) -> NSBitmapImageRep {
+        let width = image.pixelsWide, height = image.pixelsHigh - bar
+        guard bar > 0, height > 0, let whole = image.cgImage, let rest = whole.cropping(to: CGRect(x: 0, y: bar, width: width, height: height)),
+              let space = rest.colorSpace,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return image }
+        let area = CGRect(x: 0, y: 0, width: width, height: height)
+        context.draw(rest, in: area)
+        context.setBlendMode(.destinationIn)
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        context.draw(rest, in: area)
+        guard let drawn = context.makeImage() else { return image }
+        return NSBitmapImageRep(cgImage: drawn)
     }
 
     /// Whether a desktop picture (a window at or below the desktop level, opaque) covers all of `bounds`. Desktop icons
