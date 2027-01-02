@@ -259,6 +259,19 @@ struct FixtureVoicesClient: VoicesClient {
     func listen(_ hears: VoicesNews) async {}
 }
 
+/// A sheet in a window of its own: a window that is not on the screen never ends the animation of its sheet.
+@MainActor
+private func aloneWindow(_ sheet: some View, like window: NSWindow) -> NSWindow {
+    let hosting = NSHostingView(rootView: sheet)
+    let alone = NSWindow(contentRect: NSRect(origin: .zero, size: hosting.fittingSize), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+    alone.titleVisibility = .hidden
+    alone.titlebarAppearsTransparent = true
+    alone.appearance = window.appearance
+    alone.contentView = hosting
+    alone.orderInForSnapshot()
+    return alone
+}
+
 private func runVoicesSnapshot(_ request: VoicesRequest, to path: String) -> Never {
     func stop(_ words: String) -> Never {
         FileHandle.standardError.write(Data("voices snapshot failed: \(words)\n".utf8))
@@ -281,7 +294,9 @@ private func runVoicesSnapshot(_ request: VoicesRequest, to path: String) -> Nev
             model.pretend(request.show)
             await model.openQuestion(request.show)
             try? await Task.sleep(for: .milliseconds(1200))
-            guard let capture = await WindowSnapshot.capture(window.attachedSheet ?? window), let png = capture.image.representation(using: .png, properties: [:]) else { stop("the window could not be drawn") }
+            let shown = model.copySheet.map { aloneWindow(GpuCopySheet(model: model, sheet: $0), like: window) } ?? window
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let capture = await WindowSnapshot.capture(shown), let png = capture.image.representation(using: .png, properties: [:]) else { stop("the window could not be drawn") }
             do { try png.write(to: URL(fileURLWithPath: path)) } catch { stop(error.localizedDescription) }
             FileHandle.standardError.write(Data("voices snapshot: \(path) by \(capture.method)\n".utf8))
             exit(0)
