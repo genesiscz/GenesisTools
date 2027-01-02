@@ -1,4 +1,4 @@
-// swift-tools-version: 5.9
+// swift-tools-version: 6.2
 import PackageDescription
 
 let package = Package(
@@ -13,5 +13,6 @@ let package = Package(
         .target(name: "SnapshotSupport", path: "SnapshotSupport", resources: [.copy("Resources")]),
         // lint-rules-ignore: these tests use named pasteboards of their own, no preferences and no home
         .testTarget(name: "SnapshotSupportTests", dependencies: ["SnapshotSupport", "ax-tool"], path: "Tests"),
-    ]
+    ],
+    swiftLanguageModes: [.v5]
 )

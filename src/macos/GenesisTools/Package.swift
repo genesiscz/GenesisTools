@@ -1,4 +1,4 @@
-// swift-tools-version: 5.9
+// swift-tools-version: 6.2
 import Foundation
 import PackageDescription
 
@@ -105,5 +105,6 @@ let package = Package(
     platforms: [.macOS(.v14)],
     // The components shared with Genesis.app (cmux picker, path and copy controls, menu buttons).
     dependencies: [.package(path: "../GenesisKit")],
-    targets: kitBaseOnly ? [hostTarget, executable] : [hostTarget] + partTargets + [executable, tests]
+    targets: kitBaseOnly ? [hostTarget, executable] : [hostTarget] + partTargets + [executable, tests],
+    swiftLanguageModes: [.v5]
 )

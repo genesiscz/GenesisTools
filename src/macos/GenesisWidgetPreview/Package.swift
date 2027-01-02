@@ -1,4 +1,4 @@
-// swift-tools-version: 5.9
+// swift-tools-version: 6.2
 import PackageDescription
 
 let package = Package(
@@ -7,5 +7,6 @@ let package = Package(
     dependencies: [.package(path: "../GenesisKit")],
     targets: [
         .executableTarget(name: "GenesisWidgetPreview", dependencies: ["GenesisKit"], path: "Sources")
-    ]
+    ],
+    swiftLanguageModes: [.v5]
 )

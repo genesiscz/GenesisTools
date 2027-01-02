@@ -1,4 +1,4 @@
-// swift-tools-version: 5.9
+// swift-tools-version: 6.2
 import PackageDescription
 
 let package = Package(
@@ -10,5 +10,6 @@ let package = Package(
         .testTarget(name: "GenesisClickyPreviewTests",
                     dependencies: ["GenesisClickyPreview", .product(name: "GenesisKitTestHooks", package: "GenesisKit")],
                     path: "Tests/GenesisClickyPreviewTests"),
-    ]
+    ],
+    swiftLanguageModes: [.v5]
 )
