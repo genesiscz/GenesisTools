@@ -100,6 +100,18 @@ private struct SearchMeetings: AssistantTool {
     }
 }
 
+/// Finds a line while its source is open, and nothing after it was closed, as tools do that read the same setting.
+private struct ClosingSearch: AssistantTool {
+    let choice: Choice
+    var spec: ToolSpec { ToolSpec(name: "search", words: "Search.", parameters: []) }
+    func title(of call: ToolCall, isDone: Bool) -> String { "Search" }
+    func run(_ call: ToolCall, in turn: any ChatTurn) async throws -> ToolOutput {
+        var line = budget
+        line.staysHere = false
+        return choice.value == .always ? ToolOutput(text: line.text, items: [line]) : ToolOutput(text: "Nothing.", items: [])
+    }
+}
+
 /// A tool whose error names a meeting.
 private struct WrongMeetings: AssistantTool {
     let runs: Heard
@@ -1074,6 +1086,27 @@ extension EngineHandoverTests {
         XCTAssertNil(ChatEngine.accountLine(nil, of: server))
         XCTAssertEqual(ChatEngine.accountLine("work", of: server), "Account: work")
         XCTAssertEqual(ChatEngine.accountLine(nil, of: nil), "Account: the one in Settings")
+    }
+
+    /// The model has the words of its first search, and each later request of the same answer carries them again.
+    func testASourceThatWasClosedInTheMiddleEndsTheAnswer() async throws {
+        script.usesTools = true
+        for closed in [LeavingChoice.never, .ask] {
+            let choice = Choice(), before = script.results.count
+            choice.set(.always)
+            var plugin = AssistantPlugin(id: PluginID("meetings"), name: "Meetings", leaving: .afterRelease(what: "Lines"))
+            plugin.sources = [Meetings(items: [budget], shelf: shelf)]
+            plugin.leavingNow = { choice.value.rule(what: "Lines") }
+            // The search is no part of the source, so the door of its own result does not see that the source closed.
+            var search = AssistantPlugin(id: PluginID("everything"), name: "Everything", leaving: .afterRelease(what: "Results"))
+            search.tools = [ClosingSearch(choice: choice)]
+            var app = setup(script, [plugin, search], chats: chats)
+            app.providers = [ScriptedModel(script: script)]
+            script.plan([.call("search", [:]), .run { choice.set(closed) }, .call("search", [:]), .say("Done.")])
+            let reply = try await ask(ChatEngine(app), "What was said?", in: ChatID()) { _ in }
+            XCTAssertEqual(reply.state, .failed, "\(closed): \(reply.text)")
+            XCTAssertEqual(script.results.count, before + 1, "\(closed): the second result would bring a request with the first words")
+        }
     }
 
     func testAStepThatRunsSaysSo() async throws {

@@ -240,6 +240,9 @@ public final class Board: @unchecked Sendable {
         }
     }
 
+    /// The sources whose text left the app in this answer.
+    var sentSources: Set<SourceRef> { lock.withLock { sources } }
+
     /// A request that was counted never left.
     func unsent(bytes: Int) {
         lock.withLock {

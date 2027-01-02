@@ -1577,6 +1577,7 @@ public actor ChatEngine {
             // A result that came after a stop or an erase is thrown away: no model and no card gets it.
             try gate.pass()
             try await self.stillThere(turn, behind, or: gate)
+            if recipient != .thisMac { try await self.stillOpen(turn, model, or: gate) }
             // Before the model hears it, so that a stop or an error keeps the mark.
             var said = answered
             if said.staysHere { if said.staysFor == nil { board.stayHere() } else { board.stayAsking() } }
@@ -1635,6 +1636,27 @@ public actor ChatEngine {
     static func mayHaveGone(_ error: any Error) -> Bool {
         if refusal(of: error) != nil || error is ServerRefusal { return false }
         return (error as? ProviderProblem)?.neverSent != true
+    }
+
+    /// Each request of an answer carries the words of the ones before it. A source that was closed meanwhile, or that asks
+    /// now and has no press, ends the answer, so that its words do not go again.
+    private func stillOpen(_ turn: EngineTurn, _ model: Model, or gate: ToolGate) async throws {
+        await readRules()
+        let sent = turn.board.sentSources, closed = stayingKinds, askable = askable
+        let presses = (handovers[turn.chat] ?? []).filter { $0.holds(for: model.recipient, model: model.id, in: turn.chat) }
+        let asks = sent.filter { ref in
+            askable.kinds[ref.kind]?.always == true && !presses.contains { $0.refs.contains(ref) }
+        }
+        let refusal: ReleaseRefusal
+        if let ref = sent.first(where: { closed.contains($0.kind) }) {
+            refusal = .staysHere(plugins.first { $0.sources.contains { $0.kinds.contains(ref.kind) } }?.id)
+        } else if !asks.isEmpty {
+            refusal = .asks(asks)
+        } else {
+            return
+        }
+        gate.shut(because: refusal)
+        throw refusal
     }
 
     private func stillThere(_ turn: EngineTurn, _ behind: Set<SourceRef>, or gate: ToolGate) async throws {
