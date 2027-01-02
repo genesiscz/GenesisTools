@@ -331,13 +331,14 @@ extension ChatEngine {
     /// Puts the order under the answer, and runs it when the person allows that and asked for it.
     public func offer(_ about: CommandAbout, app: String?, targets: [CommandTarget], isChoice: Bool, byPerson: Bool,
                        of answer: UUID? = nil, title: String? = nil, mixesKinds: Bool = false, showsFiles: Bool = false,
-                       _ doing: Doing) async -> ChatOrder {
+                      note: String? = nil, _ doing: Doing) async -> ChatOrder {
         let chat = doing.asking.chat, message = doing.board.reply.id
         var order = ChatOrder(command: about.id, app: app, targets: targets, isChoice: isChoice, answer: answer,
                               title: title ?? (isChoice ? about.choiceHead : nil) ?? about.head,
                               mixesKinds: mixesKinds, showsFiles: showsFiles)
         order.symbol = about.symbol
         order.detailIsCode = about.detailIsCode
+        order.note = note
         keep(order, in: chat, message: message)
         var grant: CommandGrant?
         // An answer that is asked for again does nothing a second time by itself.

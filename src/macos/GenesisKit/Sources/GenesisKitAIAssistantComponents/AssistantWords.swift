@@ -90,7 +90,13 @@ nonisolated public struct AssistantWords: Sendable {
         sourcesCount: { $0 == 1 ? String(localized: "1 source") : String(localized: "\($0) sources") },
         sourceChip: { [$1, $0 == .distantPast ? nil : $0.formatted(date: .abbreviated, time: .shortened)].compactMap(\.self).joined(separator: ", ") },
         sentLine: { sent, destination in
-            sent.map { String(localized: "\($0.bytes.formatted(.byteCount(style: .file))) sent to \(destination.model)") }
+            sent.map { sent in
+                // The count is of sources and of what went with the question. With none of both, the question alone went,
+                // and "Zero kB" would say that nothing did.
+                sent.bytes == 0 && sent.sources == 0
+                    ? String(localized: "Only your question went to \(destination.model)")
+                    : String(localized: "\(sent.bytes.formatted(.byteCount(style: .file))) sent to \(destination.model)")
+            }
         },
         emptyTitle: String(localized: "Ask about your things"),
         emptyWords: String(localized: "Every answer shows what it was made from."))

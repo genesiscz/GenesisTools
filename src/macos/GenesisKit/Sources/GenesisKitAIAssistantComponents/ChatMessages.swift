@@ -191,6 +191,38 @@ private struct FollowsByPlace: ViewModifier {
     private static let atEnd: CGFloat = 40
 
     func body(content: Content) -> some View {
+        // A row of its own: over the list the button covered the last line that was in view. The list stays where it is
+        // when the row comes and goes, and it gives the row its space from its end.
+        VStack(spacing: 0) {
+            following(content)
+            // While the list stands at the answer by itself, more below it is nothing that was missed. The buttons of a
+            // card that waits are.
+            if !isAtEnd, follows != .answer || waits { toEnd }
+        }
+    }
+
+    private var toEnd: some View {
+        Button {
+            follows = .end
+            isAtButtons = waits
+            position.scrollTo(edge: .bottom)
+        } label: {
+            Label(ChatMessages<EmptyView, EmptyView>.latestTitle(waits: waits), systemImage: "arrow.down")
+                .font(look.font(.caption, size: 12))
+                .foregroundColor(look.colors.textPrimary)
+                .padding(.horizontal, look.sizes.md)
+                .padding(.vertical, 4)
+                .background(look.colors.surfaceElevated, in: Capsule())
+                .overlay(Capsule().stroke(look.colors.glassBorder, lineWidth: 1))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, look.sizes.xs)
+        .accessibilityIdentifier("chat.latest")
+    }
+
+    private func following(_ content: Content) -> some View {
         content
             .scrollPosition($position)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -220,28 +252,6 @@ private struct FollowsByPlace: ViewModifier {
             }
             // A lazy list keeps its place. After a long chat a new one stood outside the window.
             .id(chat)
-            .overlay(alignment: .bottom) {
-                // While the list stands at the answer by itself, more below it is nothing that was missed. The buttons of
-                // a card that waits are.
-                if !isAtEnd, follows != .answer || waits {
-                    Button {
-                        follows = .end
-                        isAtButtons = waits
-                        position.scrollTo(edge: .bottom)
-                    } label: {
-                        Label(ChatMessages<EmptyView, EmptyView>.latestTitle(waits: waits), systemImage: "arrow.down")
-                            .font(look.font(.caption, size: 12))
-                            .foregroundColor(look.colors.textPrimary)
-                            .padding(.horizontal, look.sizes.md)
-                            .padding(.vertical, 6)
-                            .background(look.colors.surfaceElevated, in: Capsule())
-                            .overlay(Capsule().stroke(look.colors.glassBorder, lineWidth: 1))
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .padding(look.sizes.sm)
-                }
-            }
             .onChange(of: chat) {
                 follows = .end
                 isAtButtons = false

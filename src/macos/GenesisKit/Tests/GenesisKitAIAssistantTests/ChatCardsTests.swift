@@ -321,8 +321,48 @@ final class ChatCardsTests: XCTestCase {
     }
 
     func testOnlyTheFirstWaitingRowOfACardHasTheAccent() {
-        let order = ChatOrder(command: "answer.save", targets: [target(state: .refused), target(), target()], isChoice: true)
-        XCTAssertEqual(ChatOrderCard.mainRow(of: order), 1)
+        let order = ChatOrder(command: "answer.save", targets: [target(state: .refused), target(), target()])
+        XCTAssertEqual(order.targets.indices.filter { ChatOrderCard.isMain(order, row: $0) }, [1])
+        let files = ChatOrder(command: "answer.save", targets: [target(), target()], isChoice: true, showsFiles: true)
+        XCTAssertEqual(files.targets.indices.filter { ChatOrderCard.isMain(files, row: $0) }, [0])
+    }
+
+    /// Two times of a reminder: an accent on one of them would read as advice.
+    func testTheRowsOfAChoiceBetweenEqualsAllLookTheSame() {
+        let times = ChatOrder(command: "reminder.add", targets: [target(), target(), target()], isChoice: true)
+        XCTAssertEqual(times.targets.indices.filter { ChatOrderCard.isMain(times, row: $0) }, [0, 1, 2])
+    }
+
+    /// The count is of sources and of what went with the question. A typed question alone counts no byte.
+    func testAQuestionThatWentAloneIsNotSaidAsZeroBytes() {
+        let here = ChatDestination(place: .thisMac, model: "Apple Intelligence")
+        let alone = ChatSent(sources: 0, bytes: 0, to: "Claude")
+        XCTAssertEqual(ChatWords.footerLine(model: nil, seconds: nil, usage: nil, sent: alone, destination: here, isDone: true),
+                       "Only your question went to Claude")
+        XCTAssertEqual(ChatWords.codeLine("Meetings", sent: alone, isDone: true),
+                       "Meetings · no model · Only your question went to Claude")
+        XCTAssertEqual(ChatWords.footerLine(model: nil, seconds: nil, usage: nil, sent: nil, destination: here, isDone: true),
+                       "Nothing left this Mac")
+    }
+
+    func testTheNoteOfACardStandsOnlyWhileARowWaits() {
+        func height(_ note: String?, _ state: CommandTarget.State) -> CGFloat {
+            var order = ChatOrder(command: "page.open", targets: [target(state: state)])
+            order.note = note
+            return NSHostingView(rootView: ChatOrderCard(order: order, about: nil).frame(width: 400)).fittingSize.height
+        }
+        let note = "Nothing is sent yet."
+        XCTAssertGreaterThan(height(note, .offered), height(nil, .offered) + 10)
+        for state in [CommandTarget.State.refused, .done(Date(), .once, undo: nil), .failed("The page is gone.")] {
+            XCTAssertEqual(height(note, state), height(nil, state), accuracy: 0.5, "\(state)")
+        }
+    }
+
+    /// An export takes the text of each entry. The reason of a failed answer is beside it, as its note.
+    func testAnExportDoesNotHoldWhyAnAnswerFailedAsAnAnswer() {
+        var entry = ChatEntry(message: ChatMessage(role: .model, text: "", created: Date(), state: .failed))
+        entry.note = "Nothing was sent: no lantern answers."
+        XCTAssertFalse(ChatWords.export(title: "Lanterns", entries: [entry]).contains("no lantern"))
     }
 
     func testThePlaceSaysWhichProgramAndStaysAWordWhenTextLeaves() {

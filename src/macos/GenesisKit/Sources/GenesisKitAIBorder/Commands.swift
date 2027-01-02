@@ -243,6 +243,8 @@ public struct ChatOrder: Identifiable, Sendable, Equatable {
     public var showsFiles = false
     /// Lines under the head of the card, such as who asks. Each one stands on a line of its own.
     public var notes: [String] = []
+    /// As `CodedCard.note`. A screen shows it only while a row of the order waits.
+    public var note: String?
     /// What the model wrote when it asked, such as the words that it searches for. Text of a source can have told it what to
     /// write, so the card draws it alone on one line, and no note holds it.
     public var said: String?

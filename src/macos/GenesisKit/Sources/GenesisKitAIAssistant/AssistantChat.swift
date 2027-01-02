@@ -70,6 +70,7 @@ public final class AssistantChat: ObservableObject, Identifiable {
     /// Why a file did not come along.
     @Published public var attachNote: String?
     public let live = LiveAnswer()
+    private var cardsOfLive: AnyCancellable?
     public let find = ChatFindModel()
     /// What is open and what is closed by hand.
     public let folds = ChatFolds()
@@ -100,6 +101,15 @@ public final class AssistantChat: ObservableObject, Identifiable {
         self.title = title
         self.isPrivate = isPrivate
         ticks = desk.setup.ticks(desk.commandRules)
+        // The list asks `isWaitingForPress`, which reads the answer that grows. Only its own view watches that one, so
+        // a card that comes or goes in it says so here, else the list follows as if nothing waited.
+        cardsOfLive = live.$reply
+            .map { reply in
+                reply.map { [$0.state == .working, $0.orders.contains { $0.targets.contains { $0.state == .offered } }] }
+            }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
     private var setup: AssistantSetup { desk.setup }

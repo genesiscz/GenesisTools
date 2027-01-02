@@ -67,6 +67,52 @@ final class EngineCardTests: XCTestCase {
         XCTAssertEqual(meter.runs, 2)
     }
 
+    /// The sentence of an answer by code that is true only while its card waits goes with the card, not with the text.
+    func testTheNoteOfACodedCardIsOnItsOrderAndIsNoPartOfTheAnswer() async throws {
+        struct Pages: CommandAnswer {
+            let moment = CodedMoment.typedWords
+            func command(for words: String) -> String? { "page.open" }
+            func answer(in turn: any ChatTurn) async throws -> CodedReply? {
+                var reply = CodedReply(text: "One page.", items: [])
+                reply.card = CodedCard(targets: [CommandTarget(title: "Lanterns", detail: "https://example.com/a",
+                                                                action: .openPage(URL(string: "https://example.com/a")!, browser: nil))],
+                                       note: "Nothing is sent yet.")
+                return reply
+            }
+        }
+        var plugin = orchard(apples())
+        plugin.answers = [Pages()]
+        var app = setup(script, [plugin], chats: chats)
+        app.commands = desk(Recorder())
+        let reply = try await last(ChatEngine(app).send("Show the page", in: chat))
+        XCTAssertEqual(reply.orders.first?.note, "Nothing is sent yet.")
+        XCTAssertEqual(reply.text, "One page.")
+        let stored = try await ChatEngine(app).entries(of: chat)
+        XCTAssertFalse(String(describing: stored).contains("Nothing is sent yet"), "not after a restart")
+    }
+
+    func testAFailedAnswerKeepsWhyAfterARestartAndNothingReadsItAsAnAnswer() async throws {
+        let why = "Nothing was sent: no lantern listens."
+        script.plan([.fail(ProviderProblem(words: why))])
+        let app = setup(script, [orchard(apples())], chats: chats)
+        let failed = try await last(ChatEngine(app).send("Where are the lanterns?", in: chat))
+        XCTAssertEqual(failed.state, .failed)
+        XCTAssertEqual(failed.note, why)
+
+        let later = ChatEngine(app)
+        let entries = try await later.entries(of: chat)
+        let entry = try XCTUnwrap(entries.last)
+        XCTAssertEqual(entry.note, why)
+        XCTAssertEqual(entry.message.text, "", "no words of an answer, so none to copy, find or export")
+        let byReason = await chats.chats(matching: "listens", updatedBefore: nil, limit: 10)
+        XCTAssertEqual(byReason, [], "a search")
+        let byQuestion = await chats.chats(matching: "lanterns", updatedBefore: nil, limit: 10)
+        XCTAssertEqual(byQuestion.map(\.id), [chat])
+        script.plan([.say("Done.")])
+        _ = try await last(later.send("And now?", in: chat))
+        XCTAssertFalse(String(describing: try XCTUnwrap(script.requests.last)).contains("no lantern listens"), "a later turn")
+    }
+
     /// The frame of what a command gave and the guard of the answer read one mark.
     func testTheMarkOfTheAppStandsAroundWhatACommandGaveAndIsCleanedFromAnAnswer() async throws {
         let engine = try await pressTwice(Meter(isRepeatable: false))

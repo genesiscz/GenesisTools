@@ -105,6 +105,8 @@ public struct ChatEntry: Identifiable, Sendable, Equatable {
     public var leftOut: [String] = []
     /// As `ChatReply.skill`. Nil for an answer of an earlier run.
     public var skill: String?
+    /// The sentence under a stored answer, such as why it failed. Nil when none was kept.
+    public var note: String?
     /// As `ChatReply.sourcesStartClosed`. False for an answer of an earlier run.
     public var sourcesStartClosed = false
     /// Whether `unverified` is known. An answer whose check was not stored is checked after it is shown.

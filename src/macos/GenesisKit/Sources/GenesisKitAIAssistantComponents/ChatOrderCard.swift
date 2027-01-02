@@ -79,6 +79,14 @@ public struct ChatOrderCard: View {
     private var plain: some View {
         VStack(alignment: .leading, spacing: 0) {
             head
+            if let note = order.note, isWaiting {
+                Text(verbatim: note)
+                    .font(look.font(.caption, size: 12, weight: .regular))
+                    .foregroundColor(look.colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, look.sizes.md)
+                    .padding(.bottom, 8)
+            }
             if !order.notes.isEmpty, !isRefused {
                 notes
                     .font(look.font(.caption, size: 12, weight: .regular))
@@ -91,7 +99,7 @@ public struct ChatOrderCard: View {
                     line
                     ChatOrderRow(target: target, screens: screens, symbol: symbol, isChoice: isChoice,
                                  isNarrow: isNarrow, mixes: mixes, isSheet: isSheet,
-                                 isTicked: hasBoxes ? chosen.contains(index) : nil, isMain: index == mainRow,
+                                 isTicked: hasBoxes ? chosen.contains(index) : nil, isMain: Self.isMain(order, row: index),
                                  isWhole: isHandover,
                                  continues: order.continues != nil, isCode: order.detailIsCode ?? about?.detailIsCode,
                                  tick: { toggle(index) },
@@ -426,8 +434,11 @@ extension ChatOrderCard {
     private var isSheet: Bool { order.showsFiles }
     private var offered: [Int] { targets.indices.filter { targets[$0].state == .offered } }
     private var isWaiting: Bool { !offered.isEmpty }
-    /// The one row whose button has the accent, on a card whose rows have buttons of their own.
-    private var mainRow: Int? { Self.mainRow(of: order) }
+    /// A row of a choice between equals, such as two times of a reminder, has the accent as every other one: an accent
+    /// on one of them reads as advice. Else one row of the card has it: the first that waits.
+    static func isMain(_ order: ChatOrder, row: Int) -> Bool {
+        order.isChoice && !order.showsFiles || row == mainRow(of: order)
+    }
     static func mainRow(of order: ChatOrder) -> Int? { order.targets.firstIndex { $0.state == .offered } }
     /// Nothing of it was wanted.
     private var isRefused: Bool { targets.allSatisfy { $0.state == .refused } }

@@ -104,7 +104,7 @@ struct ChatEntryView: View {
             question: question, work: entry.work ?? reply?.work, detail: detail,
             destination: reply?.destination, providerID: entry.message.chosenProvider,
             modelName: entry.message.modelName, usage: reply?.usage ?? entry.message.usage, sent: reply?.sent,
-            state: Self.state(entry.message.state), note: reply?.note,
+            state: Self.state(entry.message.state), note: reply?.note ?? entry.note,
             isChecking: session.isChecking && !entry.isChecked,
             isStoring: question.map(session.isToRemember) ?? false,
             isSaved: session.savedAnswers.contains(entry.id),

@@ -205,7 +205,8 @@ public actor ChatEngine {
         return try await chats.messages(of: chat).map { message in
             let used = Self.own(message.used, &earlier, read: Set((self.made[message.id]?.sources ?? [:]).keys))
             return ChatOutline(id: message.id, question: message.role == .person ? message.text : nil,
-                               characters: message.text.count, sources: used.count, cited: used.count { $0.isCited })
+                               characters: message.failureReason == nil ? message.text.count : 0,
+                               sources: used.count, cited: used.count { $0.isCited })
         }
     }
 
@@ -366,6 +367,8 @@ public actor ChatEngine {
                 entries.append(ChatEntry(message: message))
                 continue
             }
+            let why = message.failureReason
+            if why != nil { message.text = "" }
             if message.state == .removed {
                 message.text = sentences.answerRemoved
                 message.used = []
@@ -385,6 +388,7 @@ public actor ChatEngine {
             let isChecked = message.state == .removed || message.text.isEmpty || marked != nil
             var entry = ChatEntry(message: message, sources: sources, unverified: message.state == .removed ? [] : marked ?? [],
                                   work: made?.work, isChecked: isChecked)
+            entry.note = why
             if message.state != .removed {
                 entry.orders = kept[chat]?[message.id] ?? []
                 entry.leftOut = made?.leftOut ?? []
@@ -424,7 +428,8 @@ public actor ChatEngine {
         guard let messages = try? await chats.messages(of: chat) else { return }
         let calendar = setup.calendar
         for (index, message) in messages.enumerated().reversed() {
-            guard message.role == .model, message.state != .removed, !message.text.isEmpty, marks[message.id] == nil,
+            guard message.role == .model, message.state != .removed, !message.text.isEmpty, message.failureReason == nil,
+                  marks[message.id] == nil,
                   message.marked == nil else { continue }
             let question = messages[..<index].last { $0.role == .person }?.text ?? ""
             var found: [Int: SourceItem] = [:]
@@ -1252,7 +1257,7 @@ public actor ChatEngine {
                 byCode(plugin, turn.board, &result)
                 if let about, let card = reply.card {
                     let doing = try await doing(turn.asking, in: turn)
-                    _ = await offer(about, app: nil, targets: card.targets, isChoice: card.isChoice, byPerson: true, doing)
+                    _ = await offer(about, app: nil, targets: card.targets, isChoice: card.isChoice, byPerson: true, note: card.note, doing)
                     await settle(turn, doing.read)
                 }
                 turn.board.change {
@@ -1944,7 +1949,10 @@ public actor ChatEngine {
         }
         let choice = await choice(for: asking.chat, asking.all, once: asking.model)
         // A note that is the whole answer is kept as its text.
-        let text = reply.text.isEmpty && result.state == .complete ? reply.note ?? "" : reply.text
+        var text = reply.text
+        if text.isEmpty, result.state == .complete { text = reply.note ?? "" }
+        // Without it a restart says only that the answer failed, also where the reason was that nothing was sent.
+        if text.isEmpty, result.state == .failed, let why = reply.note { text = ChatMessage.failure(why) }
         let message = ChatMessage(id: reply.id, role: .model, text: text, created: setup.now(), state: result.state,
                                   providerID: made[reply.id]?.staysHere == true ? ChatMessage.here(choice.id.provider) : choice.id.provider,
                                   modelName: result.model ?? choice.id.model,

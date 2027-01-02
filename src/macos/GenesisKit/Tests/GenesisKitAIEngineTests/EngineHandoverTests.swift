@@ -529,6 +529,27 @@ final class EngineHandoverTests: XCTestCase {
         XCTAssertEqual(script.requests.count, 1, "the one of this Mac")
     }
 
+    func testAPressBeforeAnyRequestLeavesNothingThatWasSent() async throws {
+        let engine = engine(), chat = ChatID()
+        let reply = try await ask(engine, "What was said?", in: chat) { card in
+            _ = await engine.answerHere(card.id, in: chat)
+        }
+        XCTAssertNil(reply.sent, "not even the question went")
+    }
+
+    /// A typed question counts no byte. Taking back a later request must not say that nothing went.
+    func testAQuestionThatWentStaysSentWhenALaterRequestDidNot() {
+        let board = Board(ChatReply(id: UUID(), question: "Lanterns?",
+                                               destination: ChatDestination(place: .thisMac, model: "Apple")),
+                                     words: EngineWords()) { _ in }
+        board.sent([], bytes: 0)
+        board.sent([], bytes: 12)
+        board.unsent(bytes: 12)
+        XCTAssertEqual(board.reply.sent, ChatSent(sources: 0, bytes: 0))
+        board.unsent(bytes: 0)
+        XCTAssertNil(board.reply.sent)
+    }
+
     /// What a plug-in reads of an attached answer goes into its own text, so words that ask are not in it.
     func testAnAttachedAnswerThatAsksGivesNoPluginItsWords() async throws {
         let heard = Heard()

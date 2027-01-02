@@ -8,6 +8,8 @@ import AppKit
 import GenesisKitAIBorder
 import SwiftUI
 import XCTest
+import GenesisKitAITestHelpers
+@testable import GenesisKitAIAssistant
 @testable import GenesisKitAIAssistantComponents
 
 @MainActor
@@ -67,8 +69,124 @@ private struct Stage: View {
     }
 }
 
+/// A chat whose answer the test feeds step by step, as a real one grows.
+private final class FedTalker: ChatTalking, @unchecked Sendable {
+    let script: ScriptedChat
+    let stream: AsyncStream<ChatReply>
+    let feed: AsyncStream<ChatReply>.Continuation
+
+    init(_ script: ScriptedChat) {
+        self.script = script
+        (stream, feed) = AsyncStream<ChatReply>.makeStream()
+    }
+
+    var doors: ChatDoors { ChatDoors(chats: script, models: script, orders: script) }
+    func send(_ ask: ChatAsk, in chat: ChatID) -> AsyncStream<ChatReply> { stream }
+    func stop(_ chat: ChatID) async { feed.finish() }
+}
+
+private struct Thread: View {
+    let session: AssistantChat
+
+    var body: some View {
+        ChatThreadView(session: session, live: session.live, openSource: { _ in }, find: session.find)
+    }
+}
+
 @MainActor
 final class ChatScrollTests: XCTestCase {
+    /// A question, the steps of a search that grow, and then the card of a hand-over inside the growing answer.
+    private func grown(rows: Int, height: CGFloat, before: ((NSScrollView) -> Void)? = nil) async throws -> (NSWindow, NSScrollView, NSView, ChatOrder, FedTalker, AssistantDesk) {
+        let shelf = ChatShelf(kept: ChatMemory(), doNotSave: { false }, mask: { $0 }, keys: AssistantKeys(prefix: "invented."))
+        let talker = FedTalker(ScriptedChat(store: shelf, step: .zero) { [] })
+        let desk = AssistantDesk(.inventedApp(talker: talker, store: shelf))
+        let chat = try XCTUnwrap(desk.open)
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: Thread(session: chat).frame(width: 500, height: height))
+        host.frame = NSRect(x: 0, y: 0, width: 500, height: height)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        chat.draft = "Where are the lanterns?"
+        chat.send()
+        try await settle(host)
+        var reply = ChatReply(id: UUID(), question: "Where are the lanterns?",
+                              destination: ChatDestination(place: .internet("Claude"), model: "Claude"))
+        for step in 0..<6 {
+            reply.work.steps.append(ChatStep(id: "\(step)", kind: .lookup("search"), title: "Search number \(step)",
+                                             result: "Nothing of it is a lantern yet.", state: .done,
+                                             began: Date(), seconds: 1))
+            talker.feed.yield(reply)
+            try await settle(host)
+        }
+        if let before {
+            before(try XCTUnwrap(scrollView(in: host)))
+            try await settle(host)
+            try await settle(host)
+        }
+        let targets = (1...rows).map { CommandTarget(title: "Lantern line \($0)", detail: "An invented line number \($0).", action: .own("row")) }
+        let order = ChatOrder(command: HandoverCard.command, app: "Claude", targets: targets, title: "Continue with Claude?")
+        reply.orders = [order]
+        reply.activity = "Waiting for you"
+        talker.feed.yield(reply)
+        try await settle(host)
+        return (window, try XCTUnwrap(scrollView(in: host)), host, order, talker, desk)
+    }
+
+    /// The list as a hand leaves it: a live scroll to the top, as the scroll view reports one.
+    private func scrollByHand(_ scroll: NSScrollView) {
+        let center = NotificationCenter.default
+        center.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+        center.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+        center.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+    }
+
+    func testAPersonWhoScrolledByHandIsNotMovedByTheCard() async throws {
+        var stood: CGFloat = 0
+        var atEnd: CGFloat = 0
+        let (window, scroll, _, _, talker, _) = try await grown(rows: 3, height: 220) { scroll in
+            atEnd = self.end(scroll)
+            self.scrollByHand(scroll)
+            stood = self.offset(scroll)
+        }
+        defer { window.close(); talker.feed.finish() }
+        XCTAssertLessThan(stood, atEnd - 60, "the hand moved the list")
+        XCTAssertEqual(offset(scroll), stood, accuracy: 2, "and the card left it there")
+        XCTAssertLessThan(scroll.frame.height, 200, "the button to the end has a row of its own, under the list")
+    }
+
+    func testWhileNoButtonIsShownTheListKeepsItsWholeHeight() async throws {
+        let (window, scroll, _, _, talker, _) = try await grown(rows: 1, height: 460)
+        defer { window.close(); talker.feed.finish() }
+        XCTAssertEqual(scroll.frame.height, 460, accuracy: 1, "no row while there is no button")
+    }
+
+    private func cardHeight(_ order: ChatOrder) -> CGFloat {
+        NSHostingView(rootView: ChatOrderCard(order: order, about: nil).frame(width: 476)).fittingSize.height
+    }
+
+    func testTheCardThatAppearsInTheGrowingAnswerShowsItsHead() async throws {
+        let (window, scroll, _, order, talker, _) = try await grown(rows: 3, height: 220)
+        defer { window.close(); talker.feed.finish() }
+        let card = cardHeight(order)
+        XCTAssertGreaterThan(card, 220, "higher than the window")
+        let cardTop = (scroll.documentView?.frame.height ?? 0) - 12 - card
+        XCTAssertEqual(offset(scroll), cardTop - 12, accuracy: 30, "the head of the card is at the top")
+        XCTAssertLessThan(offset(scroll), end(scroll) - 30, "its buttons are further down")
+    }
+
+    func testACardThatIsLowerThanTheListStandsWholeInIt() async throws {
+        let (window, scroll, _, order, talker, _) = try await grown(rows: 1, height: 460)
+        defer { window.close(); talker.feed.finish() }
+        let card = cardHeight(order)
+        let documentHeight = scroll.documentView?.frame.height ?? 0
+        XCTAssertLessThan(card, scroll.documentVisibleRect.height)
+        XCTAssertLessThanOrEqual(offset(scroll), documentHeight - 12 - card + 1, "its head is in view")
+        XCTAssertGreaterThanOrEqual(offset(scroll) + scroll.documentVisibleRect.height, documentHeight - 20, "and its buttons")
+    }
+
     private func settle(_ host: NSView) async throws {
         for _ in 0..<20 {
             host.layoutSubtreeIfNeeded()

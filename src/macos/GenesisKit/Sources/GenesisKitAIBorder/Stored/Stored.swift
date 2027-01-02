@@ -77,6 +77,19 @@ extension ChatMessage {
     public var chosenProvider: String? { providerID.map { staysHere ? String($0.dropFirst(Self.mark.count)) : $0 } }
 }
 
+/// A failed answer has no words, so the sentence that says why is kept where they would be, marked, and no new column is
+/// needed. It is no answer: a later turn, a search and an export do not read it. A store that searches the texts of
+/// messages in its own way leaves out each one with a `failureReason`.
+extension ChatMessage {
+    private static let failureMark = "\u{E000}failed:"
+    public static func failure(_ reason: String) -> String { failureMark + reason }
+    /// Why this answer failed. Nil for every other message.
+    public var failureReason: String? {
+        role == .model && state == .failed && text.hasPrefix(Self.failureMark)
+            ? String(text.dropFirst(Self.failureMark.count)) : nil
+    }
+}
+
 /// An answer that code wrote keeps the name of its plug-in as its model, marked, so no new column is needed.
 extension ChatMessage {
     private static let codeMark = "code:"
