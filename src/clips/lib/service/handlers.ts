@@ -28,6 +28,7 @@ import { type RenderStill, renderStill } from "../clip-still";
 import { stepFace } from "../compilation/face-steps";
 import { faceSecOf } from "../cover";
 import { setCandidateState } from "../cut";
+import { dangerOfClip } from "../danger";
 import type { Actor } from "../decision";
 import { effectFit } from "../effect-fit";
 import { windowAbout } from "../effect-groups";
@@ -322,6 +323,7 @@ async function clipDetail(clipId: string, format?: string): Promise<ClipDetail> 
 
     return {
         clip: { ...clip, title: nameOf(clip) },
+        danger: dangerOfClip(clip),
         facts: {
             scanned: facts !== undefined,
             sensors: facts?.sensors ?? [],

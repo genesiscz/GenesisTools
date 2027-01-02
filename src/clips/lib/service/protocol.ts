@@ -6,6 +6,7 @@ import { AUDIENCES } from "../audience/levels";
 import { CANDIDATE_STATES, candidateSchema, candidatesFileSchema } from "../candidates";
 import { CLIP_PLATFORMS, clipChannelSchema, publicationSchema } from "../channels";
 import { clipSchema } from "../clip";
+import { dangerSchema } from "../danger";
 import { EFFECT_GROUPS } from "../effect-groups";
 import { COMES } from "../effect-settings";
 import { exportSoundSchema } from "../export-loudness";
@@ -221,6 +222,8 @@ const notesAnswer = notesSchema.omit({ version: true });
 
 export const clipDetailSchema = z.object({
     clip: clipSchema,
+    /** A word that can get the channel punished (danger.ts); null when nothing was found. */
+    danger: dangerSchema.nullable().default(null),
     facts: z.object({
         scanned: z.boolean(),
         sensors: z.array(z.object({ id: z.string(), version: z.number().int() })),

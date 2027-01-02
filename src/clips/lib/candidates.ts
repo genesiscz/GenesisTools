@@ -1,6 +1,11 @@
+import { existsSync, readdirSync } from "node:fs";
+import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
+import { dangerSchema } from "./danger";
 import { changeJsonFile, readJsonFile } from "./json-file";
-import { candidatesPath } from "./paths";
+import { readMomentModel, saveMomentModel } from "./moment-learn";
+import { levelOfSaved, momentLevelSchema, UNRATED } from "./moment-level";
+import { candidatesPath, clipsDir } from "./paths";
 import { toldSchema } from "./reader/reader-check";
 import { WORDS_FROM } from "./reader/words-from";
 import { inTrueWords, whySchema } from "./reasons";
@@ -8,6 +13,8 @@ import { madeFromChat } from "./recording";
 import { personOf } from "./same-person";
 
 /** 2: a viewer's Twitch clip stands where it starts; before, it stood where it ends. */
+const log = logger.child({ component: "clips:candidates" });
+
 export const PLACES_VERSION = 2;
 
 export const CANDIDATE_STATES = ["new", "kept", "dropped"] as const;
@@ -43,6 +50,10 @@ export const candidateSchema = z.object({
     /** What a person calls it: "spike 4". It stays with this moment, whatever a later look finds. */
     number: z.number().int().positive().optional(),
     state: z.enum(CANDIDATE_STATES),
+    /** How good it is (moment-level.ts). Missing in files before 2027-01-02: the loader fills it. */
+    level: momentLevelSchema.default(UNRATED),
+    /** A word that can get the channel punished (danger.ts); null when nothing was found. */
+    danger: dangerSchema.nullable().default(null),
 });
 export type Candidate = z.infer<typeof candidateSchema>;
 
@@ -78,11 +89,13 @@ function numbered(file: CandidatesFile, given = 0): CandidatesFile {
     let last = Math.max(given, file.lastNumber ?? 0, ...file.candidates.map((candidate) => candidate.number ?? 0));
     const open = file.candidates.filter((candidate) => candidate.number === undefined);
     const numbers = new Map(open.map((candidate) => [candidate.id, ++last]));
+    const model = readMomentModel();
     return {
         ...file,
         lastNumber: last,
         candidates: file.candidates.map((candidate) => ({
             ...inTrueWords(candidate),
+            level: levelOfSaved(candidate, model),
             number: candidate.number ?? numbers.get(candidate.id),
         })),
     };
@@ -138,6 +151,26 @@ export function changeCandidates(
         const now = saved && numbered(saved);
         return numbered(change(now), now?.lastNumber);
     });
+}
+
+/** Learns again from every level that a person gave, in all recordings. */
+export function relearnMoments(): void {
+    const dir = clipsDir("vods");
+    const all = (existsSync(dir) ? readdirSync(dir) : []).flatMap((vodId) => {
+        try {
+            return readCandidates(vodId)?.candidates ?? [];
+        } catch (error) {
+            log.warn({ error, vodId }, "the moments of a recording cannot be read, so they teach nothing");
+            return [];
+        }
+    });
+
+    try {
+        saveMomentModel(all);
+    } catch (error) {
+        // The decision is saved already: a model that cannot be written must not make it look failed.
+        log.warn({ error }, "the moment model cannot be saved, so the moments teach nothing new yet");
+    }
 }
 
 /** Puts a whole list in the place of the saved one. */

@@ -17,12 +17,18 @@ export interface FileIdentity {
 }
 
 /**
- * The identity of `path`, or null when it cannot be stat'ed (the caller then reads the file and reports why).
+ * The identity of `path`, or null when it cannot be stat'ed (the caller then reads the file and reports why). A file that
+ * is not there is an ordinary answer and leaves no line: a loop over an optional file wrote 900 MB of log in two hours.
  * Synchronous on purpose: an async `stat` costs about 4 times the CPU (`scripts/benchmarks/fs/read-primitives.ts`).
  */
 export function fileIdentity(path: string): FileIdentity | null {
     try {
-        const status = statSync(path);
+        const status = statSync(path, { throwIfNoEntry: false });
+
+        if (!status) {
+            return null;
+        }
+
         return { ino: status.ino, size: status.size, mtimeMs: status.mtimeMs, ctimeMs: status.ctimeMs };
     } catch (err) {
         logger.debug({ err, path }, "[identity-cache] file not stat'ed");

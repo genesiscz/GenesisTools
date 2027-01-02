@@ -64,6 +64,9 @@ struct ClipCell: View {
         ClipCover(card: card, size: size, head: head, isPointed: isPointed && moves.isFull, plays: plays && stage != .dropped, saysStep: setting == .night || setting == .land)
             .background { if isChosen { ring } }
             .overlay(alignment: .topTrailing) { viewers }
+            .overlay(alignment: .trailing) {
+                if card.danger?.isRed == true { DangerMark(size: 15).frame(width: 24, height: 24).background(skin(.window), in: Circle()).offset(x: 8) }
+            }
             .overlay { if card.gone != nil { GoneSign(size: min(44, size.width * 0.36)) } }
             .overlay(alignment: .bottomLeading) { state }
             .overlay(alignment: setting == .night ? .topLeading : .bottomLeading) { stamp }
@@ -147,7 +150,7 @@ struct ClipCell: View {
     }
 
     private var spoken: String {
-        [card.title, line(card.words), card.isShown ? "" : card.step ?? "", ClipsTime.length(card.stageSec), stage == .new ? "not decided" : stage.rawValue + (card.agent.map { " by \($0)" } ?? "")].filter { !$0.isEmpty }.joined(separator: ", ")
+        [card.danger?.isRed == true ? "Dangerous" : "", card.title, line(card.words), card.isShown ? "" : card.step ?? "", ClipsTime.length(card.stageSec), stage == .new ? "not decided" : stage.rawValue + (card.agent.map { " by \($0)" } ?? "")].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 

@@ -6,11 +6,12 @@ import { defineFact, type Moment, type Scene } from "../conditions";
 import { bandsOf, type LayoutSpan, type StackWishes } from "../layout";
 import type { ClipLook } from "../look";
 import { listed } from "../moments";
-import { defineParams, type ReadValues } from "../params";
+import { defineParams, type ReadValues, type ValuesOf } from "../params";
 import { layoutRow, SHOWS_PEOPLE } from "../scenes/layouts";
 import { partLayers } from "../scenes/part-layers";
 import { bannerLayers } from "../wide-banner";
 import { sec } from "./make";
+import { movingHalves } from "./moving-halves";
 import { portraitFrame } from "./portrait";
 
 /** The lower picture reaches this far under the upper one, so that rounding never leaves a line between them. */
@@ -30,6 +31,7 @@ const PARAMS = defineParams([
         part: "seam",
     },
     { id: "swap", label: "Game above, face below", kind: "switch", default: false, main: true },
+    { id: "follow-face", label: "The face stays in the middle of its half", kind: "switch", default: true },
     {
         id: "face-part",
         label: "What shows of his camera",
@@ -120,9 +122,9 @@ export class FaceOverGame extends ClipEffect<typeof PARAMS> {
     readonly params = PARAMS;
     readonly when = stacks;
 
-    build(moment: Moment, _values: unknown, { facts, context }: Scene): Built {
+    build(moment: Moment, own: ValuesOf<typeof PARAMS>, { facts, context }: Scene): Built {
         const spans = stacks.of(moment) ?? [];
-        const layers = spans.flatMap((span): EditOp[] => {
+        const drawn = spans.flatMap((span): EditOp[] => {
             if (span.kind === "parts") {
                 return partLayers(span);
             }
@@ -144,6 +146,7 @@ export class FaceOverGame extends ClipEffect<typeof PARAMS> {
                 faceLayer,
             ];
         });
+        const layers = movingHalves(drawn, { facts, follow: own["follow-face"] });
         // Shots of the same face follow each other without a gap: that is one stretch for a person who reads it.
         const timesOf = (list: readonly LaidOut[]) =>
             listed(stretchesOf(list).map(({ fromSec, toSec }) => `${clockAt(fromSec)} to ${clockAt(toSec)}`));

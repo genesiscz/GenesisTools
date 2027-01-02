@@ -4,14 +4,19 @@ import SwiftUI
 struct WordsBanner: View {
     let question: ClipsWindowModel.WordsQuestion
     let confirm: () -> Void
+    /// Set where the clip has words and some came through broken: the question can be put away.
+    var putAway: (() -> Void)? = nil
 
     var body: some View {
         let _ = RenderProbe.hit("clips.wordsBanner")
         VStack(alignment: .leading, spacing: 8) {
-            Text("This clip has no words").font(ClipsFont.name(15))
-            Text(verbatim: "\(question.reason) Captions and effects with text need them.").font(ClipsFont.read()).foregroundStyle(.secondary)
+            Text(putAway == nil ? "This clip has no words" : "Hear it again").font(ClipsFont.name(15))
+            Text(verbatim: putAway == nil ? "\(question.reason) Captions and effects with text need them." : question.reason).font(ClipsFont.read()).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Get them", action: confirm).buttonStyle(.clipsKey(.main))
+            HStack(spacing: 8) {
+                Button(putAway == nil ? "Get them" : "Yes, hear it", action: confirm).buttonStyle(.clipsKey(.main))
+                if let putAway { Button("Not now", action: putAway).buttonStyle(.clipsKey()) }
+            }
             Text(verbatim: "\(ClipsTime.length(question.seconds)) of sound, on this Mac, free").font(ClipsFont.read(12)).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

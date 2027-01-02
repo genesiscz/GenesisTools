@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CLIP_PLATFORMS } from "./channels";
+import { dangerSchema } from "./danger";
 import { REASONS, whySchema } from "./reasons";
 
 /** One clip as every page draws it: Today, Clips, a recording, a streamer. No colour, no sign and no place on a page. */
@@ -67,6 +68,8 @@ export const movieLostSchema = z.object({
 export type MovieLost = z.infer<typeof movieLostSchema>;
 
 export const clipCardSchema = z.object({
+    /** A word that can get the channel punished (danger.ts); null when nothing was found. */
+    danger: dangerSchema.nullable().default(null),
     clipId: z.string(),
     /** What the clip is called everywhere (clip-name.ts). */
     title: z.string(),

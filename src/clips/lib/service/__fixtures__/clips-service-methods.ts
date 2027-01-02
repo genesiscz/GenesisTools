@@ -137,6 +137,7 @@ export const ONLY_STUDIO_METHODS = [
     "draft.set",
     "job.again",
     "job.first",
+    "clips.momentLevel",
     "moments.get",
     "moments.set",
     "moments.try",

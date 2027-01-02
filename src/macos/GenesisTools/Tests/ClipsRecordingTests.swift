@@ -78,6 +78,125 @@ final class ClipsRecordingTests: ClipsWindowCase {
         try await until("both saves") { backend.calls.filter { $0 == "candidate.set" }.count == 2 }
     }
 
+    static func candidate(_ id: String, _ level: String?, by: String = "person", state: String = "kept") -> [String: Any] {
+        var candidate: [String: Any] = ["id": id, "fromSec": 600, "toSec": 640, "state": state]
+        if let level { candidate["level"] = ["is": level, "by": by, "say": by == "person" ? "you said \(level)" : "the chat laughed"] }
+        return candidate
+    }
+
+    /// The service's answer to each level that a key can send.
+    private static func levels(_ id: String) -> [String: Any] {
+        var answers: [String: Any] = ["by": "level", "<null>": ["candidate": candidate(id, "mid", by: "finder", state: "new")]]
+        for name in ["top", "good", "mid", "low"] { answers[name] = ["candidate": candidate(id, name, state: name == "low" ? "dropped" : "kept")] }
+        return answers
+    }
+
+    func testAKeyGivesALevelAndASecondPressTakesItBack() async throws {
+        let (shell, recording, backend) = try await openRecording([], [Self.spike(1, 600, score: 9), Self.spike(2, 9000, score: 5)], more: ["clips.momentLevel": Self.levels("m-1")])
+        XCTAssertTrue(shell.rate(.top, goesOn: false))
+        XCTAssertEqual(recording.chosen?.level?.level, .top)
+        XCTAssertEqual(recording.chosen?.level?.by, .person)
+        XCTAssertEqual(recording.moment, "m-1", "a plain key stays")
+        XCTAssertEqual(shell.undoTitle, "Undo Rating")
+        try await until("the save") { backend.calls.contains("clips.momentLevel") }
+        XCTAssertEqual(backend.asked["clips.momentLevel"]?["level"] as? String, "top")
+        shell.rate(.top, goesOn: false)
+        XCTAssertNil(recording.chosen?.level.flatMap { $0.by == .person ? $0.level : nil })
+        try await until("the take back") { backend.asked["clips.momentLevel"]?["level"] is NSNull }
+        shell.undo()
+        XCTAssertEqual(recording.chosen?.level?.level, .top)
+    }
+
+    func testShiftGivesTheLevelAndGoesOnAndUndoComesBack() async throws {
+        let (shell, recording, _) = try await openRecording([], [Self.spike(1, 600, score: 9), Self.spike(2, 9000, score: 5)], more: ["clips.momentLevel": Self.levels("m-1")])
+        XCTAssertTrue(shell.rate(.low, goesOn: true))
+        XCTAssertEqual(recording.moment, "m-2")
+        XCTAssertEqual(shell.items.map(\.id), ["m-2"], "a low one is gone from the night")
+        shell.undo()
+        XCTAssertEqual(recording.moment, "m-1")
+        XCTAssertEqual(shell.items.map(\.id), ["m-1", "m-2"])
+    }
+
+    func testALevelThatWasNotSavedGoesBack() async throws {
+        let (shell, recording, backend) = try await openRecording([], [Self.spike(1, 600, score: 9)], more: ["clips.momentLevel": Self.levels("m-1")])
+        backend.failures["clips.momentLevel"] = ClipsFailure(sentence: "The disk is full.")
+        shell.rate(.good, goesOn: false)
+        try await until("the notice") { shell.work.notice?.isError == true }
+        XCTAssertNil(recording.chosen?.level)
+    }
+
+    func testTheListShowsWhatIsChosenInItsOrderAndKeepsTheChoice() async throws {
+        let candidates = ["candidates": [Self.candidate("m-1", "mid", by: "finder", state: "new"), Self.candidate("m-2", "top"), Self.candidate("m-3", "good", by: "finder", state: "new")]]
+        let spikes = [Self.spike(1, 600, score: 9), Self.spike(2, 4000, score: 5), Self.spike(3, 8000, score: 7)]
+        let (shell, recording, _) = try await openRecording([], spikes, at: 600, more: ["recording.candidates": candidates])
+        XCTAssertEqual(shell.walkRows.map(\.id), ["m-1", "m-2", "m-3"])
+        recording.choice.order = .best
+        XCTAssertEqual(shell.walkRows.map(\.id), ["m-2", "m-3", "m-1"])
+        recording.choice.show = .topGood
+        XCTAssertEqual(shell.items.map(\.id), ["m-1", "m-2", "m-3"], "the moment in front stays")
+        recording.letGo()
+        XCTAssertEqual(shell.items.map(\.id), ["m-2", "m-3"])
+        XCTAssertEqual(MomentChoice.read(defaults, recording: "rec-1"), MomentChoice(show: .topGood, order: .best))
+        XCTAssertEqual(MomentChoice.read(defaults, recording: "another"), MomentChoice(show: .topGood, order: .best), "the last choice holds for a new one")
+    }
+
+    func testEverythingButLowLeavesOutTheSkippedMarks() async throws {
+        let candidates = ["candidates": [Self.candidate("m-2", "low", state: "dropped")]]
+        let (shell, recording, _) = try await openRecording([], [Self.spike(1, 600, score: 9), Self.spike(2, 4000, score: 5, state: "dropped")], more: ["recording.candidates": candidates])
+        XCTAssertEqual(shell.skipped.map(\.id), ["m-2"])
+        recording.choice.show = .butLow
+        XCTAssertTrue(shell.skipped.isEmpty)
+    }
+
+    func testPicturesOfTheList() async throws {
+        let candidates = ["candidates": [Self.candidate("m-1", "mid", by: "finder", state: "new"), Self.candidate("m-2", "top")]]
+        let (shell, _, _) = try await openRecording([], [Self.spike(1, 600, score: 9), Self.spike(2, 4000, score: 5)], more: ["clips.momentLevel": Self.levels("m-1"), "recording.candidates": candidates])
+        try await draw(shell, as: "list")
+    }
+
+    static let slur: [String: Any] = ["level": "red", "say": "A word in the song.", "marks": [["atSec": 612, "masked": "n…", "where": "song"]]]
+    static let unchecked: [String: Any] = ["level": "unknown", "say": "Nobody checked the words of this song.", "marks": [Any]()]
+
+    func testADangerousMomentCarriesItsMarkAndAnUncheckedSongIsNotRed() async throws {
+        var red = Self.candidate("m-1", nil, state: "new"), grey = Self.candidate("m-2", nil, state: "new")
+        red["danger"] = Self.slur
+        grey["danger"] = Self.unchecked
+        let (shell, recording, _) = try await openRecording([], [Self.spike(1, 600, score: 9), Self.spike(2, 4000, score: 5)], at: 600, more: ["recording.candidates": ["candidates": [red, grey]]])
+        XCTAssertEqual(recording.chosen?.danger?.isRed, true)
+        XCTAssertEqual(recording.activity.value?.spikes.last?.danger?.isRed, false)
+        let marks = try JSONDecoder().decode(ClipsDanger.self, from: Data(#"{"level":"red","say":"","marks":[{"atSec":9,"masked":"n…","where":"speech"},{"atSec":9,"masked":"n…","where":"speech","playSec":4},{"atSec":9,"masked":"n…","where":"speech","playSec":null}]}"#.utf8)).marks
+        XCTAssertEqual(marks.map(\.playSec), [9, 4, nil])
+        XCTAssertEqual(DangerLine.words(try XCTUnwrap(recording.chosen?.danger?.marks.first), more: 1), "Says \"n…\" in the song, and 1 more place")
+        try await draw(shell, as: "danger-moment")
+        recording.choose(try XCTUnwrap(recording.activity.value?.spikes.last), plays: false)
+        try await draw(shell, as: "danger-unchecked")
+    }
+
+    func testAWayOutFromTheStageRunsWhenTheClipIsRead() async throws {
+        var card = ClipsShellTests.card("wrong-message", at: 610)
+        card["danger"] = Self.slur
+        let (shell, _, backend) = try await openRecording([card], [])
+        XCTAssertEqual(shell.card("wrong-message")?.danger?.isRed, true)
+        try await draw(shell, as: "danger-clip")
+        shell.wayOut(.hideWord, of: "wrong-message", at: 12)
+        try await until("the hidden word") { backend.calls.contains(ClipsAPI.TurnWords.name) }
+    }
+
+    func testTheDigitsAreReadByTheirPlace() {
+        XCTAssertEqual([18, 19, 20, 21, 23].map { ClipsLevelName.of(keyCode: $0) }, [.top, .good, .mid, .low, nil])
+    }
+
+    func testPicturesOfTheLevels() async throws {
+        let (shell, recording, _) = try await openRecording([], [Self.spike(1, 600, score: 9)], more: [
+            "clips.momentLevel": Self.levels("m-1"),
+            "recording.candidates": ["candidates": [Self.candidate("m-1", "mid", by: "finder", state: "new")]],
+        ])
+        XCTAssertEqual(recording.chosen?.level?.by, .finder)
+        try await draw(shell, as: "level-guess")
+        shell.rate(.top, goesOn: false)
+        try await draw(shell, as: "level-said")
+    }
+
     func testAPartByHandIsCutAsItStands() async throws {
         let (shell, recording, backend) = try await openRecording([], [Self.spike(1, 600, score: 9)], at: 3000)
         XCTAssertTrue(recording.isByHand, "no moment is near that second")

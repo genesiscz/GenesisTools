@@ -184,6 +184,8 @@ private struct StoryNote: View {
                 Text(verbatim: "\u{201C}\(quote)\u{201D}").font(.system(size: 14, weight: .heavy, design: .rounded)).lineLimit(2).minimumScaleFactor(0.9).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
                 HStack(spacing: 6) {
+                    if let level = story.level { LevelMark(level: level, size: 10) }
+                    if story.danger?.isRed == true { DangerMark(size: 10) }
                     Text(verbatim: "\(ClipsTime.clock(story.told?.quoteSec ?? story.fromSec)), \(ClipsTime.length(story.toSec - story.fromSec))").monospacedDigit()
                     if clip != nil {
                         Image(systemName: "film").font(.system(size: 10, weight: .bold))

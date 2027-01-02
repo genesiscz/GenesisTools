@@ -3,7 +3,7 @@ import AppKit
 /// Every key of the window with its words. The monitor, the sheet behind "?" and the tests read this one table.
 enum ClipsKey: CaseIterable {
     case playPause, slower, pause, faster, back, forward, next, previous, yes, no, put, split, rangeStart, rangeEnd
-    case zoomIn, zoomOut, fit, remove, clear, keys
+    case zoomIn, zoomOut, fit, remove, clear, keys, compare
     case clip, cut, layout, frame, zoom, words, captions, text, notes, picture, mark, hide, sound, effects, check
 
     struct Row { let keys: String; let words: String }
@@ -30,6 +30,7 @@ enum ClipsKey: CaseIterable {
         case .remove: Row(keys: "⌫", words: "Take out what is chosen: a word, a text, a piece, an effect")
         case .clear: Row(keys: "Esc", words: "Let go of what is chosen, then back to the whole clip, then out")
         case .keys: Row(keys: "?", words: "Show these keys")
+        case .compare: Row(keys: "B", words: "The chosen idea: with it and without it")
         case .clip: Row(keys: "1", words: "The whole clip")
         case .cut: Row(keys: "X", words: "Cut")
         case .layout: Row(keys: "F", words: "Layout. Again: the next one, with ⇧ the one before")
@@ -73,7 +74,7 @@ enum ClipsKey: CaseIterable {
     static let tools: [ClipsKey] = allCases.filter { $0.tool != nil }
 
     static let groups: [(title: String, keys: [ClipsKey])] = [
-        ("Play", [.playPause, .slower, .pause, .faster, .back, .forward]),
+        ("Play", [.playPause, .slower, .pause, .faster, .back, .forward, .compare]),
         ("Decide", [.yes, .no, .next, .previous, .put, .remove]),
         ("Tools", tools),
         ("Timeline", [.split, .rangeStart, .rangeEnd, .clear, .zoomIn, .zoomOut, .fit]),
@@ -86,7 +87,7 @@ enum ClipsKey: CaseIterable {
 
     private static let letters: [String: ClipsKey] = [
         "j": .slower, "k": .pause, "l": .faster, ",": .back, ".": .forward, "a": .yes, "d": .no, "s": .split, "i": .rangeStart, "o": .rangeEnd, "+": .zoomIn, "=": .zoomIn, "-": .zoomOut, "0": .fit,
-        "1": .clip, "x": .cut, "f": .layout, "r": .frame, "z": .zoom, "w": .words, "c": .captions, "t": .text, "n": .notes, "p": .picture, "m": .mark, "h": .hide, "v": .sound, "e": .effects, "q": .check, "?": .keys,
+        "1": .clip, "x": .cut, "f": .layout, "r": .frame, "z": .zoom, "w": .words, "c": .captions, "t": .text, "n": .notes, "p": .picture, "m": .mark, "h": .hide, "v": .sound, "e": .effects, "q": .check, "?": .keys, "b": .compare,
     ]
 
     /// The key a plain press names; none with ⌘, ⌃ or ⌥ held.
@@ -138,6 +139,9 @@ enum ClipsKey: CaseIterable {
         case .zoomIn: timeline.zoom(by: 1.6, around: player.second)
         case .zoomOut: timeline.zoom(by: 1 / 1.6, around: player.second)
         case .fit: timeline.fit()
+        case .compare:
+            guard model.preview.canSwitch else { return false }
+            model.preview.flip()
         case .remove:
             HubMainBusy.measure("clips.editor.remove")
             return model.removeSelected()

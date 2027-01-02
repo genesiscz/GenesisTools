@@ -51,7 +51,9 @@ const SENTENCES: ReadonlyArray<{ say: RegExp; signal: string; reason: Reason; co
     { say: /^viewers made (\d+) clips of it/u, signal: "viewers-clipped", reason: "viewers", counts: "clips" },
     { say: /^viewers replayed this part/u, signal: "replayed", reason: "viewers" },
     { say: /^(\d+) people laughed/u, signal: "chat-laugh", reason: "chat" },
-    { say: /^(\d+) people (?:reacted with surprise|cheered|in chat)/u, signal: "chat-spike", reason: "chat" },
+    { say: /^(\d+) people reacted with surprise/u, signal: "chat-shock", reason: "chat" },
+    { say: /^(\d+) people cheered/u, signal: "chat-hype", reason: "chat" },
+    { say: /^(\d+) people in chat/u, signal: "chat-spike", reason: "chat" },
     {
         say: /^(\d+) (?:people|person) asks? for a clip|^(\d+) people asked for a clip/u,
         signal: "chat-clip",

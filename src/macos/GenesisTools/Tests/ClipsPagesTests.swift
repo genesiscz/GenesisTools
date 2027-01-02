@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import XCTest
 @testable import GenesisToolsClips
 @testable import GenesisToolsHost
@@ -42,6 +43,58 @@ final class ClipsPagesTests: ClipsWindowCase {
             try await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertEqual(backend.calls.filter { $0 == "clip.propose" }.count, 1)
+    }
+
+    // MARK: With and without
+
+    func testAnIdeaLoadsBothMoviesAndBSwitchesThem() async throws {
+        let backend = try fixture()
+        // A movie that cannot be read would take both away again.
+        let movie = try movieFolder().appendingPathComponent("result.mp4")
+        try await writeMovie(movie, seconds: 2)
+        let other = movie.deletingLastPathComponent().appendingPathComponent("without.mp4")
+        try await writeMovie(other, seconds: 2)
+        backend.result = movie.path
+        backend.resultWithout = other.path
+        let model = try await openWindow(backend, clip: "the-bridge")
+        model.pick(proposal: "p3")
+        try await until("both movies") { model.preview.canSwitch }
+        func onScreen() -> String? { (model.player.av.currentItem?.asset as? AVURLAsset)?.url.lastPathComponent }
+        XCTAssertEqual(model.preview.side, .with)
+        XCTAssertEqual(onScreen(), "result.mp4")
+        XCTAssertTrue(ClipsKey.compare.run(on: model))
+        XCTAssertEqual(model.preview.side, .without)
+        XCTAssertEqual(onScreen(), "without.mp4")
+        model.preview.flip()
+        XCTAssertEqual(model.preview.side, .with)
+        XCTAssertEqual(onScreen(), "result.mp4")
+        XCTAssertEqual(ClipsKey.of(keyCode: 11, characters: "b", modifiers: []), .compare)
+    }
+
+    @MainActor
+    func testTheWaveBarsReadTheSameSecondsOfBothMovies() {
+        let peaks: [Float] = (0..<200).map { $0 < 100 ? 0.2 : 0.8 }
+        let plain = SoundWave.bars(peaks, spans: [], from: 0, to: 4, count: 2)
+        XCTAssertEqual(plain, [0.2, 0.8])
+        XCTAssertEqual(SoundWave.bars(peaks, spans: [ClipsSpan(atSec: 0, fromSec: 2, toSec: 4, speed: 1)], from: 2, to: 4, count: 2), [0.2, 0.2])
+    }
+
+    // MARK: Suggestions
+
+    func testAMissingSuggestionFieldIsAnIdeaAndOnlyASuggestionIsUnderItsOwnHeading() async throws {
+        let backend = try fixture()
+        var detail = try XCTUnwrap(backend.entry("clips", "the-bridge") as? [String: Any])
+        var proposals = try XCTUnwrap(detail["proposals"] as? [[String: Any]])
+        proposals = proposals.map { row in
+            guard row["id"] as? String == "p3" else { return row }
+            return row.merging(["suggestion": true]) { _, new in new }
+        }
+        detail["proposals"] = proposals
+        backend.put(whole: detail, clip: "the-bridge")
+        let model = try await openWindow(backend, clip: "the-bridge")
+        XCTAssertEqual(model.blocks.filter { $0.suggestion == true }.map(\.id), ["p3"])
+        XCTAssertNil(model.blocks.first { $0.id == "p2" }?.suggestion)
+        XCTAssertEqual(model.blocks.first { $0.id == "p3" }.map { model.isIn($0) }, false, "a suggestion is never on by itself")
     }
 
     // MARK: The webcam

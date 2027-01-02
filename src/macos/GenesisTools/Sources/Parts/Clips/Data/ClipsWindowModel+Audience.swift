@@ -158,6 +158,17 @@ extension ClipsWindowModel {
         }
     }
 
+    /// A way out of a dangerous word: the word is hidden with its sound, or the music of the clip goes.
+    func takeWayOut(_ way: DangerWay, at second: Double) {
+        guard let detail = clip.value else { return }
+        switch way {
+        case .hideWord:
+            change("Hide the Word") { [backend] id in try await backend.call(ClipsAPI.TurnWords.self, .init(clipId: id, at: [second], hidden: true)) }
+        case .musicOut:
+            if let there = detail.proposals.first(where: { $0.effect == "music-out" }) { set(there, on: true) } else { add("music-out", at: second) }
+        }
+    }
+
     /// Everything that he turned over goes back to the level.
     func giveBackWords() {
         change("Back to the Level") { [backend] id in try await backend.call(ClipsAPI.TurnWords.self, .init(clipId: id, at: nil, hidden: nil)) }

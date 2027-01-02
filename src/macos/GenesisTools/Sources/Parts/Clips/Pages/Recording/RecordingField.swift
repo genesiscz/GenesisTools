@@ -189,6 +189,14 @@ private struct MomentTile: View {
                 Image(systemName: model.making[moment.id] == nil ? "plus" : "scissors").font(.system(size: 10, weight: .bold)).foregroundStyle(skin(.text))
                     .frame(width: 24, height: 24).background(skin(.window), in: Circle()).shadow(color: .black.opacity(0.25), radius: 3, y: 2).offset(x: 9, y: -9)
             }
+            .overlay(alignment: .topLeading) {
+                if let level = moment.level {
+                    LevelMark(level: level, size: 10).frame(width: 20, height: 20).background(skin(.window), in: Circle()).shadow(color: .black.opacity(0.25), radius: 3, y: 2).offset(x: -8, y: -8)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if moment.danger?.isRed == true { DangerMark(size: 14).frame(width: 22, height: 22).background(skin(.window), in: Circle()).offset(x: -8, y: 8) }
+            }
             .shadow(color: .black.opacity(0.28), radius: 5, y: 3)
             .scaleEffect(isPointed && moves.isFull ? 1.05 : 1)
             .contentShape(shape)

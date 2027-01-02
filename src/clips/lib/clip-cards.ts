@@ -8,6 +8,7 @@ import type { ClipCard } from "./clip-card";
 import { decisionOf } from "./clip-decision";
 import { nameOf } from "./clip-name";
 import { shownCover } from "./cover";
+import { type Danger, dangerOfClip } from "./danger";
 import { stageOf } from "./decision";
 import { savedEmote } from "./emote-art";
 import { type FactsFile, factsOf, readFacts } from "./facts";
@@ -31,6 +32,7 @@ import {
     readDraft,
     STEPS_THAT_COUNT,
 } from "./prepare/state";
+import type { PreviewSpan } from "./preview";
 import { listPosts, type PostRecord } from "./publishers/post-record";
 import { readTold } from "./reader/told";
 import { mainReason, type Reason, type Why, whyFromWords } from "./reasons";
@@ -291,6 +293,19 @@ const outOf = (posts: readonly PostRecord[]): ClipCard["out"] => {
         : undefined;
 };
 
+/** The marks keep their second of the clip's own movie, for the edit; a card also needs where its preview plays them. */
+function dangerAsPlayed(
+    danger: Danger | null,
+    { spans, unplaced }: { spans: readonly PreviewSpan[] | null; unplaced: boolean }
+): Danger | null {
+    if (!danger) {
+        return null;
+    }
+
+    const playOf = (atSec: number) => (unplaced ? null : spans ? secondIn(spans, atSec) : atSec);
+    return { ...danger, marks: danger.marks.map((mark) => ({ ...mark, playSec: playOf(mark.atSec) })) };
+}
+
 function cardOf(
     clip: Clip,
     prepared: MadeClip | undefined,
@@ -340,6 +355,7 @@ function cardOf(
         atSec: clip.source.site === "file" ? null : clip.source.fromSec,
         recordingId: recordingOf(clip, prepared),
         origin: originOf(clip, chosenFor),
+        danger: gone ? null : dangerAsPlayed(dangerOfClip(clip), { spans, unplaced }),
         clippedBy: clip.clippedBy,
         decidedBy: decision
             ? decision.by.kind === "person"

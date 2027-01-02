@@ -188,8 +188,9 @@ describe("the camera", () => {
     test("stands still while the head stays near the middle, and moves once when it leaves", () => {
         const at = (x: number): Box => ({ x: x - 0.05, y: 0.2, width: 0.1, height: 0.2 });
         const trackOf = (box: (sec: number) => Box) => {
-            const [op] = of(propose({ facts: factsWith(heads(0, 30, box)), context: contextWith() }), "head-center")[0]
-                .ops;
+            const facts = factsWith(heads(0, 30, box));
+            const chosen = (effect: string) => (effect === "head-center" ? [{ follow: "calm" }] : []);
+            const [op] = of(propose({ facts, context: contextWith(), chosen }), "head-center")[0].ops;
             return op.op === "frame" ? (op.layout?.focusTrack ?? []) : [];
         };
         expect(trackOf((sec) => at(0.5 + Math.sin(sec) * 0.03))).toHaveLength(1);

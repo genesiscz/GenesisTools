@@ -14,12 +14,22 @@ struct MomentStage: View {
         let _ = RenderProbe.hit("clips.momentStage")
         GeometryReader { place in
             let edge = (place.size.width - clip.width) / 2, hill = StageMeasure.hill
+            // The row of the levels has its place with and without a moment, so the picture keeps one size.
+            let levels = shell.can(ClipsAPI.MomentLevel.name) ? LevelKeys.height + 6 : 0
+            let movie = CGSize(width: ((clip.height - levels) * 9 / 16).rounded(), height: clip.height - levels)
             ZStack(alignment: .topLeading) {
                 if let activity = model.activity.value {
                     CutHill(model: model, activity: activity, reason: reason, size: CGSize(width: place.size.width, height: hill)).offset(y: place.size.height - hill)
                 }
                 head.frame(width: clip.width, height: 34).offset(x: edge, y: 12)
-                StreamPicture(model: model, size: clip).offset(x: edge, y: 54)
+                StreamPicture(model: model, size: movie).offset(x: (place.size.width - movie.width) / 2, y: 54)
+                if let danger = model.chosen?.danger {
+                    DangerLine(danger: danger, play: { model.player.seek($0); model.player.play() })
+                        .frame(width: movie.width - 16).offset(x: (place.size.width - movie.width) / 2 + 8, y: 62)
+                }
+                if levels > 0, let moment = model.chosen {
+                    LevelKeys(shell: shell, level: moment.level).frame(width: clip.width, height: LevelKeys.height).offset(x: edge, y: 54 + movie.height + 6)
+                }
                 CutHandles(model: model, size: CGSize(width: place.size.width, height: hill)).offset(y: place.size.height - hill)
                 keys.frame(width: clip.width, height: 50).offset(x: edge, y: place.size.height - 80)
             }

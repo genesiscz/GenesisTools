@@ -100,6 +100,7 @@ export function shownProposals(proposals: readonly Proposal[], source: ClipState
             nothingToChange: proposal.apart
                 ? "Taken apart. Its elements are yours; change them one by one."
                 : (effect?.nothingToChange ?? null),
+            suggestion: Boolean(effect?.onlyOffered) && !proposal.always && !proposal.tuned && !proposal.byHand,
         };
     });
 }

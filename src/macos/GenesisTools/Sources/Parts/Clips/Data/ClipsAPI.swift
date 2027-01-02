@@ -76,6 +76,26 @@ enum ClipsAPI {
         struct Result: Decodable { let candidate: ClipsCandidate }
     }
 
+    enum MomentLevel: ClipsMethod {
+        static let name = "clips.momentLevel"
+
+        struct Params: Encodable {
+            let moment: String
+            /// Nil takes it back, so it goes as null and is never left out.
+            let level: ClipsLevelName?
+
+            private enum Keys: String, CodingKey { case moment, level }
+
+            func encode(to encoder: Encoder) throws {
+                var fields = encoder.container(keyedBy: Keys.self)
+                try fields.encode(moment, forKey: .moment)
+                try fields.encode(level, forKey: .level)
+            }
+        }
+
+        struct Result: Decodable { let candidate: ClipsCandidate }
+    }
+
     enum Cut: ClipsMethod {
         static let name = "clip.cut"
         /// A candidate, or a range; the strict schema takes one of the two.

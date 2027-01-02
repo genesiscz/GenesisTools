@@ -1,5 +1,23 @@
 {
     "methods": {
+        "clips.momentLevel": {
+            "params": { "moment": "twitch-1000001-100", "level": "top" },
+            "result": {
+                "candidate": {
+                    "id": "twitch-1000001-100",
+                    "vodUrl": "https://www.twitch.tv/videos/1000001",
+                    "fromSec": 100,
+                    "toSec": 160,
+                    "score": 12,
+                    "reasons": ["14 people laughed in chat, against 2 usually"],
+                    "why": [],
+                    "number": 1,
+                    "state": "kept",
+                    "level": { "is": "top", "by": "person", "say": "you said top" },
+                    "danger": null
+                }
+            }
+        },
         "moments.get": {
             "params": {
                 "streamer": "streamer-a"

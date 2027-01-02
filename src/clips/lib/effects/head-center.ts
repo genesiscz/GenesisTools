@@ -4,7 +4,7 @@ import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { UPRIGHT_ONLY } from "../clip-format";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import { factsOf } from "../facts";
-import { type HeadWishes, headViewOf, type LayoutSpan } from "../layout";
+import { FOLLOWS, type HeadWishes, headViewOf, type LayoutSpan } from "../layout";
 import { defineParams, type ReadValues, type ValuesOf } from "../params";
 import type { ClipContext } from "../proposals";
 import { type LayoutId, SHOWS_PEOPLE } from "../scenes/layouts";
@@ -50,7 +50,20 @@ const PARAMS = defineParams([
         default: null,
         main: true,
     },
-    { id: "follow", label: "The camera goes with the head", kind: "switch", default: true, main: true },
+    {
+        id: "follow",
+        label: "The camera goes with the head",
+        kind: "choice",
+        options: [
+            { id: "always", title: "Face always in the middle" },
+            { id: "calm", title: "Calm, moves only when it must" },
+            { id: "still", title: "Stands still" },
+        ],
+        default: "always",
+        main: true,
+        // Before 2026-12-31 it was a switch.
+        was: { true: "always", false: "still" },
+    },
     // Off, the camera goes to the one who speaks. In a narrow picture that a person chose, they stand above each other.
     { id: "both", label: "Everybody in the camera stays in the picture", kind: "switch", default: true },
 ]);
@@ -61,7 +74,7 @@ export function headWishes(read: ReadValues): HeadWishes {
     return {
         closer: values.closer,
         aside: values.aside,
-        still: !values.follow,
+        follow: FOLLOWS.find((follow) => follow === values.follow) ?? "always",
         room: values.room,
         everybody: values.both,
     };
@@ -168,7 +181,7 @@ export class HeadCenter extends ClipEffect<typeof PARAMS> {
     readonly id = "head-center";
     readonly title = "Head in the centre";
     readonly about =
-        "The person fills the picture: a calm camera keeps the head in the middle, or the head has room and nothing moves.";
+        "The person fills the picture: the camera keeps the face in the middle, or the head has room and nothing moves.";
     readonly group = "picture";
     readonly worth = 0.92;
     readonly formats = UPRIGHT_ONLY;
@@ -214,7 +227,20 @@ export class HeadCenter extends ClipEffect<typeof PARAMS> {
             })
         );
         const closer = headViewOf(context.layout)?.closer ?? 1;
-        const how = path.moves > 0 ? `moves ${path.moves} ${path.moves === 1 ? "time" : "times"}` : "stands still";
+        const follow = headViewOf(context.layout)?.follow ?? "always";
+        const calm = path.moves > 0 ? `moves ${path.moves} ${path.moves === 1 ? "time" : "times"}` : "stands still";
+        const how =
+            follow === "always"
+                ? "follows the point between the eyes and the nose, so the face stays in the middle"
+                : calm;
+        const edge =
+            path.edgeSec >= 1
+                ? ` The face stands at the edge of the stream for ${path.edgeSec.toFixed(1)} s, so the camera stops there.${
+                      path.closerAtEdge
+                          ? ` With "How close the picture is" at ${path.closerAtEdge} it would be in the middle.`
+                          : ""
+                  }`
+                : "";
         const two = splits.length > 0 ? " Where both speak and do not fit, one is shown above the other." : "";
         const middle =
             own.aside === 0 ? "the head in the middle" : `the head on the ${own.aside > 0 ? "right" : "left"}`;
@@ -225,7 +251,7 @@ export class HeadCenter extends ClipEffect<typeof PARAMS> {
                 ...layers,
             ],
             does: `Fill the 9:16 picture with ${middle}`,
-            note: `The camera ${how}.${two}${roomy.length > 0 ? " Where the head is wider than the picture, it has room and nothing moves." : ""}`,
+            note: `The camera ${how}.${edge}${two}${roomy.length > 0 ? " Where the head is wider than the picture, it has room and nothing moves." : ""}`,
             fromSec: startOf(all),
             toSec: endOf(all),
             ...(wide ? { values } : {}),

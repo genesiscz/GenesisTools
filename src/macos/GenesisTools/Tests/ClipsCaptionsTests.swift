@@ -4,6 +4,19 @@ import XCTest
 /// The caption gallery on invented data: real styles, and a service that makes each preview with a job.
 @MainActor
 final class ClipsCaptionsTests: ClipsWindowCase {
+    func testBrokenWordsAreSaidAndHearingThemAgainStartsOnlyByThePress() async throws {
+        let backend = try fixture()
+        backend.put(field: "words", ["broken": 2, "of": 40, "say": "2 of 40 words came through broken.", "hearAgain": ["sec": 40]], clip: "the-bridge")
+        let model = try await openWindow(backend, clip: "the-bridge")
+        XCTAssertEqual(model.clip.value?.brokenWords?.broken, 2)
+        XCTAssertFalse(backend.calls.contains(ClipsAPI.Transcribe.name), "nothing starts by itself")
+        XCTAssertNil(model.wordsQuestion)
+        model.hearAgain()
+        try await until("the question with its time") { model.wordsQuestion != nil }
+        XCTAssertNil(backend.asked[ClipsAPI.Transcribe.name]?["confirmed"], "the press asks; only the yes starts it")
+        XCTAssertEqual(ClipsBrokenWords.time(40), "40 seconds")
+    }
+
     func testAStyleForALineThatIsStillReadNeverGoesToAllLines() async throws {
         let backend = try fixture()
         let model = try await openGallery(backend)

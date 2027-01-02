@@ -1,6 +1,7 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { z } from "zod";
 import type { Moment } from "./find-score";
+import { likedChance, readMomentModel } from "./moment-learn";
 import { byStep } from "./moment-order";
 import { mainReason, REASONS, type Reason, type reasonChoiceSchema, type Why } from "./reasons";
 import { changeStreamerMemory, readStreamerMemory, type StreamerMemory } from "./streamer-memory";
@@ -10,6 +11,7 @@ import { foldChat, REACTION_KINDS, type WordMatcher, wordMatcher } from "./words
 /** What counts as a moment: for every streamer, and for one. The later one wins: the app, all, the streamer. */
 
 type Choice = z.infer<typeof reasonChoiceSchema>;
+type Rated = Pick<Moment, "why" | "score">;
 export type Layer = "app" | "all" | "streamer";
 export type Speaker = "chat" | "he";
 type Taste = Pick<StreamerMemory, "reasons" | "words" | "said" | "wordsOff" | "wordsOn">;
@@ -100,7 +102,18 @@ export function asChosen(moments: readonly Moment[], streamer: string | null): M
                 },
             ];
         })
-        .sort(byStep(raised));
+        .sort(momentOrder(raised));
+}
+
+/**
+ * The order of a list. Once the levels of a person taught something, the chance that he likes a moment decides and the
+ * score breaks a tie; a reason that he gave more dots keeps the usual order, which follows his dots.
+ */
+export function momentOrder(raised: ReadonlySet<Reason> = new Set()): (a: Moment | Rated, b: Moment | Rated) => number {
+    const model = raised.size > 0 ? null : readMomentModel();
+    return model
+        ? (a, b) => likedChance(model, b.why) - likedChance(model, a.why) || b.score - a.score
+        : byStep(raised);
 }
 
 const offKey = (who: Speaker, word: string) => `${who}:${foldChat(word.trim())}`;

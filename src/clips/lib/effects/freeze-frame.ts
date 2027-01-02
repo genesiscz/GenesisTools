@@ -130,6 +130,7 @@ export const faceOfShock = called(
 
 export class FreezeFrame extends ClipEffect<typeof PARAMS> {
     readonly id = "freeze-frame";
+    readonly onlyOffered = true;
     readonly title = "Freeze on the reaction";
     readonly about = "The picture stops for a moment on the face, close, with the word that caused it.";
     readonly group = "picture";

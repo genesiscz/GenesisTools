@@ -10,6 +10,7 @@ import { AUDIENCES } from "../lib/audience/levels";
 import { CLIP_PLATFORMS } from "../lib/channels";
 import { clipOfMovie } from "../lib/clip";
 import { movieOf } from "../lib/clip-proposals";
+import { dangerOfClip } from "../lib/danger";
 import { EXPORT_LOUDNESS } from "../lib/export-loudness";
 
 interface ExportFlags {
@@ -80,7 +81,9 @@ export function registerExportCommand(program: Command): void {
 
                 out.println(`${made.movie}\n${made.size}, ${made.seconds} s, made in ${made.renderSec} s`);
 
-                for (const line of [made.lost, ...made.notes, ...(made.rules?.open ?? [])]) {
+                const danger = dangerOfClip(clip)?.say;
+
+                for (const line of [danger, made.lost, ...made.notes, ...(made.rules?.open ?? [])]) {
                     if (line) {
                         out.println(line);
                     }

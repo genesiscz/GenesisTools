@@ -6,6 +6,7 @@ import { CLIP_PROVIDERS } from "@app/video/clips/providers";
 import type { Vod } from "@app/video/clips/types";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { projectPathFor, wholeProject, writeProject } from "@genesiscz/utils/recording-editor/project";
 import {
     type Candidate,
     type CandidatesFile,
@@ -19,11 +20,17 @@ import { chatPathOf, chatStamp, isCandidatesOutdated, ratedWith } from "./chat-l
 import { messagesOf } from "./chat-messages";
 import { CHAT_DELAY_SEC, type ChatEvent, readChatEvents } from "./chat-signal";
 import { locateCandidate } from "./cut";
+import { dangerOf, dangerOfClip, dangerOfLines } from "./danger";
+import { saveFacts } from "./facts";
 import { findCandidates, mergeCandidates } from "./find";
 import { findMoments } from "./find-score";
+import { funnyLines } from "./funny-lines";
 import { momentsOfHeatmap } from "./heatmap";
+import { highlightsOf } from "./highlights";
 import { cutPointsOf } from "./measure/cut-points";
 import { type SignalsFile, saveSignals } from "./measure/results";
+import { learnFrom, likedChance } from "./moment-learn";
+import { finderLevel, UNRATED } from "./moment-level";
 import { byStep, stepOf } from "./moment-order";
 import { clipsDir } from "./paths";
 import { addRangeCandidate } from "./range-candidate";
@@ -182,6 +189,8 @@ describe("find moments", () => {
             reasons: [],
             why: [],
             state,
+            level: UNRATED,
+            danger: null,
         });
         const merged = mergeCandidates(
             [candidate("v-105", 105, "new")],
@@ -200,6 +209,8 @@ describe("find moments", () => {
             reasons: [],
             why: [],
             state: "new",
+            level: UNRATED,
+            danger: null,
             ...own,
         });
         const save = (candidates: Candidate[], recording = "kick-numbers") =>
@@ -540,6 +551,8 @@ describe("moments of a file with old places", () => {
             kind: "clipped",
             clipped: { fromSec: 1047, toSec: 1094 },
             state: "kept" as const,
+            level: UNRATED,
+            danger: null,
         };
         const found = { ...kept, id: "v-1000", fromSec: 1000, toSec: 1047, peakSec: 1033, state: "new" as const };
         const merged = mergeCandidates([found], [movedToClipStart(kept)]);
@@ -677,7 +690,7 @@ describe("the edges of a proposed moment", () => {
     test("a list that comes back without its numbers keeps the ones that were given", () => {
         const moment = (id: string, fromSec: number): Candidate => ({
             ...{ id, vodUrl: "https://kick.com/streamer-a/videos/x", fromSec, toSec: fromSec + 30 },
-            ...{ score: 1, reasons: [], why: [], state: "new" },
+            ...{ score: 1, reasons: [], why: [], state: "new", level: UNRATED, danger: null },
         });
         const file = {
             version: 1 as const,
@@ -758,5 +771,147 @@ describe("a search by words", () => {
             env.testing.set("GENESIS_TOOLS_HOME", before);
             rmSync(folder, { recursive: true, force: true });
         }
+    });
+});
+
+const part = (signal: string, reason: Reason, score: number): Why => ({
+    ...{ signal, reason, score, weight: 10, count: null, fromSec: 0, toSec: 5, say: signal },
+});
+
+describe("what a person taught about the moments", () => {
+    const laugh = part("chat-laugh", "chat", 1);
+    const surprise = part("chat-shock", "chat", 1);
+
+    test("a laugh that was liked stands before a surprise that was not, and few answers teach nothing", () => {
+        const examples = Array.from({ length: 8 }, () => [
+            { why: [laugh], level: "good" as const },
+            { why: [surprise], level: "low" as const },
+        ]).flat();
+        const model = learnFrom(examples);
+
+        expect(model && likedChance(model, [laugh]) > likedChance(model, [surprise])).toBe(true);
+        expect(learnFrom(examples.slice(0, 4))).toBeNull();
+    });
+
+    test("the level of the finder says what was heard, and a scream is a loud cry", () => {
+        const why = [part("scream", "shout", 0.9), laugh];
+
+        expect(highlightsOf(why)).toEqual(["laugh", "cry"]);
+        expect(finderLevel({ why, score: 20, reasons: ["9 people laughed"] })).toMatchObject({
+            is: "top",
+            by: "finder",
+            say: "a laugh and a loud cry: 9 people laughed",
+        });
+    });
+});
+
+describe("funny lines", () => {
+    const lines = [
+        { fromSec: 10, toSec: 12, text: "the pancake stole my bicycle." },
+        { fromSec: 30, toSec: 32, text: "now we drive to the harbour." },
+    ];
+
+    test("the sentence just before a laugh is the line, and one far from any laugh is not", () => {
+        expect(funnyLines({ lines, laughs: [{ atSec: 13, by: "voice" }] })).toMatchObject([
+            { fromSec: 10, by: "voice" },
+        ]);
+        expect(funnyLines({ lines, laughs: [{ atSec: 25, by: "voice" }] })).toEqual([]);
+    });
+
+    test("a line that two people write back in the chat is one too", () => {
+        const messages = ["alice", "bob"].map((who) => ({ atSec: 35, who, text: "drive to the harbour haha" }));
+
+        expect(funnyLines({ lines, laughs: [], messages })).toMatchObject([{ fromSec: 30, by: "echo" }]);
+    });
+});
+
+describe("danger", () => {
+    test("a slur inside music is red, masked and placed in the song; a song without one stays unchecked", () => {
+        const music = [{ fromSec: 0, toSec: 20 }];
+        const red = dangerOf({ words: [{ atSec: 4, text: "nigga" }], music });
+        const unchecked = dangerOf({ words: [{ atSec: 4, text: "harbour" }], music });
+
+        expect(red).toMatchObject({ level: "red", marks: [{ atSec: 4, where: "song" }] });
+        expect(red?.say).not.toContain("nigga");
+        expect(unchecked).toMatchObject({ level: "unknown", marks: [] });
+        expect(dangerOf({ words: [{ atSec: 4, text: "fuck" }] })).toBeNull();
+    });
+
+    test("a word on screen that stands against a comma or a slash is still found", () => {
+        const screen = [{ atSec: 4, text: "hello,nigga" }];
+
+        expect(dangerOf({ words: [], screen })).toMatchObject({ level: "red", marks: [{ where: "screen" }] });
+    });
+
+    test("a word of a caption line that lies before the moment is not a word of the moment", () => {
+        const line = { fromSec: 0, toSec: 10, text: "nigga and then the harbour", turns: 0, startsTurn: false };
+        const lines = [{ ...line, hidden: 0, marks: [], words: null }];
+
+        expect(dangerOfLines(lines, { fromSec: 0, toSec: 10 }, null)).toMatchObject({ level: "red" });
+        expect(dangerOfLines(lines, { fromSec: 8, toSec: 12 }, null)).toBeNull();
+    });
+
+    test("a word that the edit mutes is not said any more", () => {
+        const movie = join(mkdtempSync(join(tmpdir(), "clips-danger-")), "clip.mp4");
+        writeFileSync(movie, "");
+        const source = { width: 1920, height: 1080, canvas: { width: 1080, height: 1920 } };
+        const project = wholeProject({ video: movie, durationUs: 10_000_000, ...source });
+        writeProject(projectPathFor(movie), project);
+        const word = { kind: "word" as const, fromSec: 4, toSec: 4.4, text: "nigga", estimated: false };
+        saveFacts({ version: 1, movie, durationSec: 10, sensors: [], facts: [word] });
+
+        expect(dangerOfClip({ movie, streamer: null })?.level).toBe("red");
+
+        const mutedRanges = [{ id: "a", startUs: 3_900_000, endUs: 4_500_000 }];
+        writeProject(projectPathFor(movie), {
+            ...project,
+            audio: {
+                ...project.audio,
+                lanes: [{ id: "movie-0", source: "movie", offsetMs: 0, muted: false, volume: 1, mutedRanges }],
+            },
+        });
+
+        expect(dangerOfClip({ movie, streamer: null })).toBeNull();
+    });
+
+    test("a word on screen that the edit covers is not read any more", () => {
+        const movie = join(mkdtempSync(join(tmpdir(), "clips-danger-")), "clip.mp4");
+        writeFileSync(movie, "");
+        const source = { width: 1920, height: 1080, canvas: { width: 1080, height: 1920 } };
+        const project = wholeProject({ video: movie, durationUs: 10_000_000, ...source });
+        writeProject(projectPathFor(movie), project);
+        const box = { x: 0.2, y: 0.2, width: 0.2, height: 0.05 };
+        const line = { kind: "screen-text" as const, atSec: 4, box, text: "nigga" };
+        saveFacts({ version: 1, movie, durationSec: 10, sensors: [], facts: [line] });
+        const cover = { id: "r", startUs: 3_000_000, endUs: 6_000_000, x: 0.1, y: 0.1, width: 0.4, height: 0.2 };
+        const danger = (style: "blur" | "spotlight") => {
+            writeProject(projectPathFor(movie), { ...project, redactions: [{ ...cover, style }] });
+            return dangerOfClip({ movie, streamer: null });
+        };
+
+        expect(danger("spotlight")).toMatchObject({ level: "red", marks: [{ where: "screen" }] });
+        expect(danger("blur")).toBeNull();
+    });
+});
+
+describe("the end of a long moment", () => {
+    test("a late reaction after an early peak stays inside the moment", () => {
+        const events: ChatEvent[] = [
+            [1000, 30],
+            [1026, 6],
+            [1050, 6],
+        ].flatMap(([atSec, people]) =>
+            Array.from({ length: people }, (_, who) => ({
+                atSec,
+                who: `viewer-${atSec}-${who}`,
+                text: "haha",
+                kinds: ["laugh" as const],
+            }))
+        );
+        const range = { fromSec: 0, toSec: 3000, baselineFromSec: 0 };
+        const [moment] = findMoments({ events, loudness: null, ...range, limit: 1 });
+
+        expect(moment.toSec).toBeGreaterThanOrEqual(1060);
+        expect(moment.toSec - moment.fromSec).toBeLessThanOrEqual(120);
     });
 });

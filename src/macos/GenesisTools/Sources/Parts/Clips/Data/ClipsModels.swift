@@ -132,6 +132,9 @@ struct ClipsActivity: Decodable, Equatable {
         let reasons: [String]
         /// The recording at the start of this moment, at its site.
         var link: String?
+        /// How good it is, from the list of moments. The curve of the recording does not carry it.
+        var level: ClipsLevel?
+        var danger: ClipsDanger?
     }
 
     let vod: Vod
@@ -157,6 +160,20 @@ struct ClipsCandidate: Decodable, Equatable, Identifiable {
     var reasons: [String]?
     /// The story that a reader found there.
     var told: ClipsTold?
+    var level: ClipsLevel?
+    var danger: ClipsDanger?
+}
+
+/// Words of the captions that came through broken, and whether this Mac can hear them again.
+struct ClipsBrokenWords: Decodable, Equatable {
+    struct Again: Decodable, Equatable { let sec: Double }
+    let broken: Int
+    let of: Int
+    let say: String
+    let hearAgain: Again?
+
+    /// "40 seconds", "2 minutes"
+    static func time(_ seconds: Double) -> String { seconds < 60 ? Plural.count(max(1, Int(seconds.rounded())), "second") : ClipsTime.spoken(seconds) }
 }
 
 struct ClipsProposal: Decodable, Equatable, Identifiable {
@@ -170,6 +187,8 @@ struct ClipsProposal: Decodable, Equatable, Identifiable {
     let reason: String
     let score: Double
     var state: State
+    /// Only a suggestion: it is never on by itself. A service without this says nothing, which means false.
+    var suggestion: Bool?
     /// Versions to choose from, and the one the proposal holds now.
     let variants: [Variant]?
     let variant: String?
@@ -269,6 +288,9 @@ struct ClipsDetail: Decodable, Equatable {
 
     let clip: Clip
     let facts: Facts
+    var danger: ClipsDanger?
+    /// Nil when no caption word is broken.
+    var brokenWords: ClipsBrokenWords?
     var proposals: [ClipsProposal]
     let transcript: Bool
     let exports: [String]
@@ -307,7 +329,7 @@ struct ClipsDetail: Decodable, Equatable {
     }
 
     /// `words` is the window's own reading of the caption lines and never on the wire.
-    private enum CodingKeys: String, CodingKey { case clip, facts, proposals, transcript, exports, titles, hook, post, webcam, notes, look, trim, told, spans, audience, effects, undo, redo, shape }
+    private enum CodingKeys: String, CodingKey { case brokenWords = "words", clip, facts, danger, proposals, transcript, exports, titles, hook, post, webcam, notes, look, trim, told, spans, audience, effects, undo, redo, shape }
 
     /// The words over the first seconds, whoever wrote them.
     struct Hook: Decodable, Equatable { let text: String; let fromSec: Double; let toSec: Double }
@@ -370,12 +392,19 @@ extension ClipsActivity.Spike {
     init(_ own: ClipsCandidate) {
         self.init(number: own.number ?? 0, id: own.id, fromSec: own.fromSec, toSec: own.toSec, score: own.score ?? 0, state: own.state, summary: own.reasons?.first ?? "A moment",
                   chatPercent: nil, laughed: nil, clips: nil, subs: nil, reasons: own.reasons ?? [])
+        level = own.level
+        danger = own.danger
     }
 }
 
 extension ClipsActivity {
     mutating func apply(_ decided: [ClipsCandidate]) {
-        let states = Dictionary(decided.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
-        for index in spikes.indices { spikes[index].state = states[spikes[index].id] ?? spikes[index].state }
+        let known = Dictionary(decided.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for index in spikes.indices {
+            guard let own = known[spikes[index].id] else { continue }
+            spikes[index].state = own.state
+            spikes[index].level = own.level ?? spikes[index].level
+            spikes[index].danger = own.danger ?? spikes[index].danger
+        }
     }
 }

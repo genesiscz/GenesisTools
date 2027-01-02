@@ -82,6 +82,8 @@ struct ClipCard: Decodable, Equatable, Identifiable {
     let main: ClipsReason?
     let marks: [Mark]?
     let warnings: [ClipsWarning]
+    /// A word that can get the channel punished; nil when nothing was found.
+    var danger: ClipsDanger?
     /// Why it cannot be played: its movie was deleted or moved.
     let gone: String?
     /// Where the movie was, and what can be done.

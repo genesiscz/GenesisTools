@@ -3,7 +3,7 @@ import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import { type FactOf, factsOf } from "../facts";
 import { defineParams, type ValuesOf } from "../params";
-import { hasMusic, musicSpans, secondsOf } from "../voice";
+import { gameSoundHint, hasMusic, musicSpans, secondsOf } from "../voice";
 
 /** The movie's own sound in the editor's list of sounds. */
 export const MOVIE_SOUND = "movie-0";
@@ -73,8 +73,6 @@ export class MusicOut extends ClipEffect<typeof PARAMS> {
         "The clip plays only the voice, because known music can take it down. The game goes with the music.";
     readonly group = "sound";
     readonly worth = 0.9;
-    readonly offAtFirst = true;
-    readonly whyOff = "The sound of the game goes with the music.";
     readonly params = PARAMS;
     readonly when = separated;
 
@@ -99,7 +97,7 @@ export class MusicOut extends ClipEffect<typeof PARAMS> {
                 },
             ],
             does: "Play only the voice",
-            note: `The sound classifier hears music with ${percent(voice.music.before)} before and ${percent(voice.music.after)} after, and speech with ${percent(voice.speech.before)} and ${percent(voice.speech.after)}.${quieter} Game sounds and laughter get weaker too, so listen to it once.`,
+            note: `The sound classifier hears music with ${percent(voice.music.before)} before and ${percent(voice.music.after)} after, and speech with ${percent(voice.speech.before)} and ${percent(voice.speech.after)}.${quieter} Game sounds and laughter get weaker too, so listen to it once.${gameSoundHint(facts)}`,
             fromSec: 0,
             toSec: facts.durationSec,
         };

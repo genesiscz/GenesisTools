@@ -141,6 +141,8 @@ final class ClipsWindowModel {
     /// A person put the question of this clip off; it comes back when the clip is opened again.
     @ObservationIgnored var webcamIsPostponed = false
     var jobs: [ClipsJob] = []
+    /// A way out of a dangerous word that was pressed before its clip was read.
+    @ObservationIgnored var waitingWay: (clip: String, way: DangerWay, second: Double)?
     var notice: Notice?
     var wordsQuestion: WordsQuestion?
     var check: ClipsLoad<ClipsCheck> = .idle
@@ -374,6 +376,7 @@ final class ClipsWindowModel {
         notice = nil
         check = .idle
         wordsQuestion = nil
+        if waitingWay?.clip != id { waitingWay = nil }
         preview.close()
         edit.close()
         layout.close()
@@ -393,6 +396,7 @@ final class ClipsWindowModel {
     /// The window went back to a place of its own: what is still loading for this one is dropped.
     func leave() {
         opened += 1
+        waitingWay = nil
         Task { await saveTitles() }
         closeDesk()
         leaveWebcam()
@@ -426,6 +430,10 @@ final class ClipsWindowModel {
             let detail = try await backend.call(ClipsAPI.GetClip.self, .init(clipId: id))
             guard turn == opened else { return }
             clip = .loaded(filled(detail))
+            if let waiting = waitingWay, waiting.clip == detail.clip.id {
+                waitingWay = nil
+                takeWayOut(waiting.way, at: waiting.second)
+            }
             // The ids of proposals are the same in every clip, so a choice never goes along to the next one.
             chosenVariants = [:]
             restoreHook(detail)

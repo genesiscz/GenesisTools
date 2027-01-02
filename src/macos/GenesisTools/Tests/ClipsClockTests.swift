@@ -28,8 +28,7 @@ final class ClipsClockTests: ClipsWindowCase {
         window.contentView = NSHostingView(rootView: page)
         window.orderBack(nil)
         model.player.seek(12.2)
-        try await Task.sleep(nanoseconds: 2_000_000_000)
-        _ = RenderProbe.take()
+        try await untilAtRest()
         for step in 1...30 {
             model.player.seek(12.2 + Double(step) * 0.01)
             try await Task.sleep(nanoseconds: 12_000_000)
@@ -71,8 +70,7 @@ final class ClipsClockTests: ClipsWindowCase {
         window.alphaValue = 0
         window.contentView = NSHostingView(rootView: page)
         window.orderBack(nil)
-        try await Task.sleep(nanoseconds: 1_500_000_000)
-        _ = RenderProbe.take()
+        try await untilAtRest()
         model.choose(lines[1].ref)
         try await Task.sleep(nanoseconds: 700_000_000)
         let drawn = RenderProbe.take()

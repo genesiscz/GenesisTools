@@ -116,14 +116,16 @@ struct RecordingPage: View {
         let width = size.width - ClipsMeasure.edge * 2
         let lines = RecordingLine.all(activity, model.words, bins: max(4, Int((width - RecordingLines.label) / RecordingLines.chip)))
         let rows = lines.isEmpty ? 0 : CGFloat(lines.count) * Self.row + Self.gaps.rows, hasStories = StoryStrip.shows(model)
+        let hasList = MomentList.shows(shell, model), list = hasList ? MomentList.height + Self.gaps.rows : 0
         // Everything has its height from the window, so the landscape takes what is left and is never measured.
-        let room = size.height - Self.head - (hasStories ? StoryStrip.height + Self.gaps.stories : 0) - Self.gaps.panel - Self.panel - Self.gaps.foot
+        let room = size.height - Self.head - (hasStories ? StoryStrip.height + Self.gaps.stories : 0) - list - Self.gaps.panel - Self.panel - Self.gaps.foot
         // In a small window the counts go under the panel, because the thing in front and its keys are needed first.
         let areLast = room - rows < Self.leastField, field = min(620, max(Self.leastField, areLast ? room : room - rows))
         let counts = RecordingLines(shell: shell, lines: lines, duration: activity.vod.durationSec, width: width, row: Self.row).padding(.top, Self.gaps.rows)
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
                 RecordingField(shell: shell, model: model, activity: activity, size: CGSize(width: width, height: field))
+                if hasList { MomentList(shell: shell, model: model).frame(width: width).padding(.top, Self.gaps.rows) }
                 if !lines.isEmpty, !areLast { counts }
                 if hasStories { StoryStrip(shell: shell, model: model).frame(width: width).padding(.top, Self.gaps.stories) }
                 RecordingPanel(shell: shell, model: model, activity: activity).frame(width: width, height: Self.panel).padding(.top, Self.gaps.panel)

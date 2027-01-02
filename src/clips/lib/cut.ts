@@ -6,12 +6,13 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatTimecode } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
 import { readMediaFacts } from "@genesiscz/utils/video/media-facts";
-import { type Candidate, type CandidatesFile, changeCandidates, readCandidates } from "./candidates";
+import { type Candidate, type CandidatesFile, changeCandidates, readCandidates, relearnMoments } from "./candidates";
 import { type CaptionTranscript, cutCaptions, spokenWords } from "./captions";
 import { type Clip, changeClip, knownClip, movieGone, saveClip } from "./clip";
 import { decideClip, decisionOf } from "./clip-decision";
 import { ensureWords, type WordsResult } from "./clip-words";
 import type { Actor } from "./decision";
+import { decisionOfLevel, levelAfterDecision, type MomentLevelName, personLevel, UNRATED } from "./moment-level";
 import { clipDir, clipsDir, transcriptPathFor } from "./paths";
 import { onClipClock, saveTold } from "./reader/told";
 import { uploadCaptions } from "./reader/upload-captions";
@@ -44,13 +45,30 @@ export function locateCandidate(id: string): LocatedCandidate {
 export function setCandidateState(ids: readonly string[], state: Candidate["state"]): Candidate[] {
     // Every id is checked first, so a typo leaves all the candidates as they were.
     const found = ids.map((id) => locateCandidate(id));
-    return found.map(({ file, candidate }) => {
+    const changed = found.map(({ file, candidate }) => {
         const { candidates } = changeCandidates(file.vod.id, (now = file) => ({
             ...now,
-            candidates: now.candidates.map((entry) => (entry.id === candidate.id ? { ...entry, state } : entry)),
+            candidates: now.candidates.map((entry) =>
+                entry.id === candidate.id ? { ...entry, state, level: levelAfterDecision(entry.level, state) } : entry
+            ),
         }));
         return candidates.find((entry) => entry.id === candidate.id) ?? { ...candidate, state };
     });
+    relearnMoments();
+    return changed;
+}
+
+/** A person says how good a moment is, or takes that back with null. The decision follows the level. */
+export function setMomentLevel(id: string, level: MomentLevelName | null): Candidate {
+    const { file, candidate } = locateCandidate(id);
+    const state = decisionOfLevel(level);
+    const said = level === null ? UNRATED : personLevel(level);
+    const { candidates } = changeCandidates(file.vod.id, (now = file) => ({
+        ...now,
+        candidates: now.candidates.map((entry) => (entry.id === id ? { ...entry, state, level: said } : entry)),
+    }));
+    relearnMoments();
+    return candidates.find((entry) => entry.id === id) ?? { ...candidate, state, level: said };
 }
 
 export function clipIdFrom(name: string): string {
