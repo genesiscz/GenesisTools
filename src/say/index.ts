@@ -11,6 +11,8 @@ import { bookSpeech } from "@genesiscz/utils/ai/tasks/speech-booking";
 import type { AIProviderType } from "@genesiscz/utils/ai/types.ts";
 import { type RentedSpeech, rentedNotice, speakRented } from "@genesiscz/utils/ai/voices/rented";
 import { changeSayProfile, type SayVoice, saySpeaker, sayVoiceOf } from "@genesiscz/utils/ai/voices/say-voice";
+import { askToSend } from "@genesiscz/utils/ai/voices/send-ask";
+import { copySend } from "@genesiscz/utils/ai/voices/sends";
 import { typedVoiceProblem } from "@genesiscz/utils/ai/voices/typed-voice";
 import { playBuffer } from "@genesiscz/utils/audio/playback";
 import { launcherConfigArgs } from "@genesiscz/utils/bun/launcher-config";
@@ -1029,6 +1031,19 @@ async function speakCopy({
         return mayStandIn
             ? { kind: "stand-in", standIn: null, line: `[say] ${reason}, so macOS speaks.`, reason }
             : { kind: "refused", line: `[say] ${reason}.`, reason };
+    }
+
+    // He asked for the GPU by name, so a yes that is missing is asked for. Else the voice of this Mac speaks and says so.
+    if (opts.wake === true || !mayStandIn) {
+        const send = await copySend(copy.id);
+
+        if (send.kind === "ask") {
+            const answer = await askToSend(send.question, { say: (line) => out.error(pc.dim(`[say] ${line}`)) });
+
+            if (!answer.ok) {
+                out.error(pc.yellow(`[say] ${answer.why}`));
+            }
+        }
     }
 
     let shownAt = 0;

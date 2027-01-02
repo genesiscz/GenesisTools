@@ -26068,6 +26068,7 @@
       "value": {
         "voices": [],
         "recordings": [],
+        "voiceSends": [],
         "meetings": {
           "people": [],
           "problem": "fixture"
@@ -26152,10 +26153,18 @@
             "savedAt": "fixture",
             "seconds": 1,
             "from": "fixture",
-            "staysOnThisMac": true,
+            "fromMeetings": true,
+            "sends": [],
             "text": "fixture",
             "path": "fixture",
             "voices": []
+          }
+        ],
+        "voiceSends": [
+          {
+            "voiceId": "fixture",
+            "name": "fixture",
+            "sends": []
           }
         ],
         "meetings": {
@@ -26312,11 +26321,33 @@
             "savedAt": "fixture",
             "seconds": 1,
             "from": "fixture",
-            "staysOnThisMac": true,
+            "fromMeetings": true,
+            "sends": [
+              {
+                "site": "fixture",
+                "accountId": "fixture",
+                "account": "fixture",
+                "at": "fixture"
+              }
+            ],
             "text": "fixture",
             "path": "fixture",
             "voices": [
               "fixture"
+            ]
+          }
+        ],
+        "voiceSends": [
+          {
+            "voiceId": "fixture",
+            "name": "fixture",
+            "sends": [
+              {
+                "site": "fixture",
+                "accountId": "fixture",
+                "account": "fixture",
+                "at": "fixture"
+              }
             ]
           }
         ],
@@ -26462,6 +26493,7 @@
           }
         ],
         "recordings": [],
+        "voiceSends": [],
         "meetings": null,
         "ways": [],
         "models": [
@@ -26553,6 +26585,7 @@
           }
         ],
         "recordings": [],
+        "voiceSends": [],
         "meetings": {
           "people": [],
           "problem": "fixture"
@@ -27638,6 +27671,400 @@
     }
   },
   {
+    "method": "voices.sendQuestions",
+    "params": {
+      "recording": "fixture",
+      "from": "fixture",
+      "ways": [],
+      "voice": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "questions": []
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "voices.sendQuestions",
+    "params": {
+      "recording": "fixture",
+      "from": "fixture",
+      "ways": [
+        "fingerprint"
+      ],
+      "voice": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "questions": [
+          {
+            "subject": "recording",
+            "id": "fixture",
+            "site": "fixture",
+            "accountId": "fixture",
+            "title": "fixture",
+            "text": "fixture",
+            "confirm": "fixture",
+            "decline": "fixture"
+          }
+        ]
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "voices.sendQuestions",
+    "params": {
+      "recording": "fixture",
+      "from": "fixture",
+      "ways": [],
+      "voice": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "questions": []
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "voices.sendQuestions",
+    "params": {
+      "recording": "fixture",
+      "from": "fixture",
+      "ways": [],
+      "voice": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "voices.sendQuestions",
+    "params": {
+      "recording": "fixture",
+      "from": "fixture",
+      "ways": [],
+      "voice": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "voices.sendQuestions",
+    "params": {
+      "recording": "fixture",
+      "from": "fixture",
+      "ways": [],
+      "voice": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "voices.allowSend",
+    "params": {
+      "subject": "recording",
+      "id": "fixture",
+      "site": "fixture",
+      "accountId": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "voices.allowSend",
+    "params": {
+      "subject": "recording",
+      "id": "fixture",
+      "site": "fixture",
+      "accountId": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "voices.allowSend",
+    "params": {
+      "subject": "recording",
+      "id": "fixture",
+      "site": "fixture",
+      "accountId": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "voices.allowSend",
+    "params": {
+      "subject": "recording",
+      "id": "fixture",
+      "site": "fixture",
+      "accountId": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "voices.allowSend",
+    "params": {
+      "subject": "recording",
+      "id": "fixture",
+      "site": "fixture",
+      "accountId": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "voices.allowSend",
+    "params": {
+      "subject": "recording",
+      "id": "fixture",
+      "site": "fixture",
+      "accountId": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "voices.takeBackSend",
+    "params": {
+      "subject": "recording",
+      "id": "fixture",
+      "site": "fixture",
+      "accountId": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "voices.takeBackSend",
+    "params": {
+      "subject": "recording",
+      "id": "fixture",
+      "site": "fixture",
+      "accountId": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "voices.takeBackSend",
+    "params": {
+      "subject": "recording",
+      "id": "fixture",
+      "site": "fixture",
+      "accountId": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "voices.takeBackSend",
+    "params": {
+      "subject": "recording",
+      "id": "fixture",
+      "site": "fixture",
+      "accountId": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "voices.takeBackSend",
+    "params": {
+      "subject": "recording",
+      "id": "fixture",
+      "site": "fixture",
+      "accountId": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "voices.takeBackSend",
+    "params": {
+      "subject": "recording",
+      "id": "fixture",
+      "site": "fixture",
+      "accountId": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
     "method": "voices.gpuCopyPlan",
     "params": {
       "id": "fixture"
@@ -27650,6 +28077,16 @@
         "site": "fixture",
         "company": "fixture",
         "name": "fixture",
+        "send": {
+          "subject": "recording",
+          "id": "fixture",
+          "site": "fixture",
+          "accountId": "fixture",
+          "title": "fixture",
+          "text": "fixture",
+          "confirm": "fixture",
+          "decline": "fixture"
+        },
         "wake": {
           "sec": 1,
           "usd": 1
@@ -27673,6 +28110,7 @@
         "site": "fixture",
         "company": "fixture",
         "name": "fixture",
+        "send": null,
         "wake": null,
         "usedUsd": null,
         "limitUsd": null
@@ -27703,6 +28141,16 @@
         "site": "fixture",
         "company": "fixture",
         "name": "fixture",
+        "send": {
+          "subject": "recording",
+          "id": "fixture",
+          "site": "fixture",
+          "accountId": "fixture",
+          "title": "fixture",
+          "text": "fixture",
+          "confirm": "fixture",
+          "decline": "fixture"
+        },
         "wake": {
           "sec": 1,
           "usd": 1

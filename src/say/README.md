@@ -197,8 +197,9 @@ Some fields matter only to some providers. Storing them on a profile that does n
 ### A copy on a rented GPU
 
 An exact voice can be copied to a GPU that runs ZONOS3-Small (`tools ai gpu setup zonos3-small --account <name>
---month-limit <usd>`). The copy sends the codes of the voice to the company with each sentence, so only a person makes it,
-and a voice whose recording came from a meeting is never copied.
+--month-limit <usd>`). The copy sends the codes of the voice to the company with each sentence, so only a person says yes
+to it. For a voice from your meetings, or one that is older than the library, that yes is asked and stored by itself: see
+"A yes for each place" below.
 
 ```bash
 tools ai voices copy "Alice (exact)" --to gpu --name modal-alice
@@ -230,6 +231,7 @@ tools say voice recordings add <file> --person Alice --language en [--text "..."
 tools say voice recordings add <file> --person Alice --language en --voice <id> # link voices learned from these bytes
 tools say voice recordings from-meetings --dry       # what would be taken; saving it needs --language
 tools say voice recordings remove <id>               # to the trash; for a person only
+tools say voice recordings take-back <id>            # take back where it may be sent
 tools say voice learn --from <recording id>          # learn again, with any model, without the file
 tools say voice models                               # the model: what it is, how large, and what of it is on this Mac
 tools say voice models --load full-sound             # a part of it; it says how large it is and asks first
@@ -247,7 +249,14 @@ tools say voice service zyphra --on                  # the same for ZONOS3-Small
   to the trash. Forgetting a voice leaves its recording.
 - **Your meetings can be a source.** Only your own voice is taken: confirmed samples, one speaker, 2 to 12 s, not
   clipped, from several meetings, at most 3 minutes together. Nobody else is open, because nobody asked them. Such a
-  recording is learned on this Mac only: lines of a work meeting never go to a service.
+  recording goes to a service only after your yes.
+- **A yes for each place.** A recording with lines of meetings, and a voice whose recording is older than the library,
+  goes nowhere until you say yes. The question says what goes, how many seconds, from how many meetings, to which site
+  and with which account. The window asks on the card, and a terminal asks with y/N (no is the default). When an agent
+  runs `voice copy`, or `say --wake` or `say --output` with such a copy, the app opens the question for you, and the agent
+  cannot answer it. Without a yes nothing leaves and nothing is stored. The yes holds for that recording, that site and
+  that account. Take it back on the Recordings page of the window, or with
+  `tools say voice recordings take-back <id> [--to <site>]`.
 - **The model has parts, and each one is loaded by itself.** The page "Models and services" of the window shows them with
   their size, what they do and whether they are on this Mac, and opens their folder in Finder. `speak` (1.1 GB) is what
   every voice speaks with. `full-sound` (2.2 GB) is a choice: a five times larger file turns the voice into sound. It

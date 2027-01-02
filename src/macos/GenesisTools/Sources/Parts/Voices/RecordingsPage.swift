@@ -18,6 +18,11 @@ struct RecordingsPage: View {
                     RecordingEntry(model: model, recording: recording) { asksToRemove = recording }
                 }
             }
+            ForEach(state.voiceSends) { voice in
+                Section("\(voice.name), older than the library") {
+                    ForEach(voice.sends, id: \.site) { SendRow(model: model, send: $0, subject: "voice", id: voice.voiceId) }
+                }
+            }
         }
         .formStyle(.grouped)
         .navigationTitle("Recordings")
@@ -58,8 +63,9 @@ private struct RecordingEntry: View {
             .foregroundStyle(recording.text.isEmpty ? .secondary : .primary)
             .lineLimit(3)
             .textSelection(.enabled)
+        ForEach(recording.sends, id: \.site) { SendRow(model: model, send: $0, subject: "recording", id: recording.id) }
         HStack {
-            if recording.staysOnThisMac { Text("Learned on this Mac only.").font(.callout).foregroundStyle(.secondary) }
+            if recording.fromMeetings { Text("Holds lines of meetings.").font(.callout).foregroundStyle(.secondary) }
             Spacer()
             Button("Remove…", action: remove).buttonStyle(.kit(.tinted, hue: .danger)).fixedSize().disabled(model.isBusy)
             Button("Learn a voice from it") { model.learn(from: recording) }.buttonStyle(.kit(.soft)).fixedSize().disabled(model.isMaking)
@@ -73,10 +79,28 @@ private struct RecordingEntry: View {
         return parts.joined(separator: " · ")
     }
 
-    private static func day(_ written: String) -> String {
+    fileprivate static func day(_ written: String) -> String {
         let format = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
         guard let date = try? format.parse(written) else { return written }
         return date.formatted(date: .abbreviated, time: .shortened)
+    }
+}
+
+/// One yes that stands, and the key that takes it back.
+private struct SendRow: View {
+    let model: VoicesModel
+    let send: VoicesState.Send
+    let subject: String
+    let id: String
+
+    var body: some View {
+        let _ = RenderProbe.hit("voices.sendRow")
+        HStack {
+            Text(verbatim: "May go to \(send.site), since \(RecordingEntry.day(send.at))").font(.callout).help("Account: \(send.account)")
+            Spacer()
+            Button("Take back") { Task { await model.takeBack(send, subject: subject, id: id) } }
+                .buttonStyle(.kit(.soft)).fixedSize().disabled(model.isBusy)
+        }
     }
 }
 

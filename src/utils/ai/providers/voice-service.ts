@@ -11,15 +11,15 @@ export const serviceAccounts = async (provider: string): Promise<readonly Accoun
 export const noServiceAccount = (title: string): string =>
     `There is no ${title} account in the AI accounts of this Mac.`;
 
-/** The account that a new voice is made with. */
-export function learningAccount(accounts: readonly AccountEntry[], title: string): AccountEntry {
-    const [first] = accounts;
+/** The account that a new voice is made with. A named one is taken or nothing is. */
+export function learningAccount(accounts: readonly AccountEntry[], title: string, id?: string): AccountEntry {
+    const account = id ? accounts.find((entry) => entry.id === id) : accounts[0];
 
-    if (!first) {
+    if (!account) {
         throw new Error(noServiceAccount(title));
     }
 
-    return first;
+    return account;
 }
 
 /** The account that holds a voice. No other one is ever taken in its place. */

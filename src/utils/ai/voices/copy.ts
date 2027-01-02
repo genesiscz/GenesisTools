@@ -1,13 +1,21 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { aiGpuSetupCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
-import { logger } from "@genesiscz/utils/logger";
 import { gpuCompanyOf } from "../gpu/account";
 import { readDeployment } from "../gpu/deployments";
 import type { GpuModelId } from "../gpu/models";
 import { codeRows } from "../local/runtimes/zonos3/npy";
 import { assertPersonConsent, type PersonConsent } from "./consent";
-import { assertMayUseRecording, findRecordingBySha, getRecording } from "./recordings";
+import {
+    accountNameOf,
+    maySend,
+    needsSendYes,
+    refOf,
+    SendNotAllowed,
+    type SendQuestion,
+    sendQuestion,
+    subjectOfVoice,
+} from "./sends";
 import { getLearnedVoice, newVoiceId, saveVoice, voiceDir } from "./store";
 import type { LearnedVoice } from "./types";
 
@@ -22,6 +30,8 @@ export interface GpuCopyPlan {
     /** Where the codes go with each sentence, such as "modal.com". */
     site: string;
     codes: Uint8Array;
+    /** What has to be asked before its codes may go. Null: nothing beyond the copy itself. */
+    send: SendQuestion | null;
 }
 
 /** Everything that refuses a copy, before a person is asked. */
@@ -42,29 +52,6 @@ export async function planGpuCopy({
         );
     }
 
-    const { recording } = voice;
-    let kept: ReturnType<typeof getRecording> | undefined;
-
-    if (recording.id) {
-        try {
-            kept = getRecording(recording.id);
-        } catch (error) {
-            // The same bytes can be in the library under another id.
-            logger.debug(
-                { error, recording: recording.id },
-                "[voices] the recording of the voice cannot be read by its id"
-            );
-        }
-    }
-
-    kept ??= findRecordingBySha(recording.sha256);
-
-    if (!kept) {
-        throw new Error(
-            `Nothing says where the recording of "${voice.name}" came from, so it is not copied. Learn the voice again from a recording of the library.`
-        );
-    }
-
     const deployment = readDeployment(model);
     const company = deployment ? await companyOf(deployment.accountId) : null;
 
@@ -72,7 +59,6 @@ export async function planGpuCopy({
         throw new Error(`Set up the rented GPU first: "${aiGpuSetupCommand(model)}".`);
     }
 
-    assertMayUseRecording(kept, { sendsTo: company.site });
     const codes = new Uint8Array(readFileSync(join(voiceDir(voice.id), CODES)));
     const frames = codeRows(codes).length;
 
@@ -82,7 +68,11 @@ export async function planGpuCopy({
         );
     }
 
-    return { voice, model, accountId: deployment.accountId, site: company.site, codes };
+    const { accountId } = deployment;
+    const subject = subjectOfVoice(voice);
+    const to = { site: company.site, accountId, accountName: await accountNameOf(accountId) };
+    const send = maySend(subject, to) ? null : sendQuestion({ subject, thing: "codes", to });
+    return { voice, model, accountId, site: company.site, codes, send };
 }
 
 /** The question to the person. It says exactly what leaves this Mac. */
@@ -104,7 +94,15 @@ export function copyToGpu({
     consent: PersonConsent;
 }): LearnedVoice {
     assertPersonConsent(consent, plan.site);
-    const { voice, model, accountId, codes } = plan;
+    const { voice, model, accountId, site, codes } = plan;
+    // Read again: the yes can have been taken back since the plan was made.
+    const subject = subjectOfVoice(getLearnedVoice(voice.id));
+
+    if (!maySend(subject, { site, accountId })) {
+        const to = { site, accountId, accountName: accountId };
+        throw new SendNotAllowed(plan.send ?? sendQuestion({ subject, thing: "codes", to }));
+    }
+
     const copy: LearnedVoice = {
         version: 1,
         id: newVoiceId(name),
@@ -116,7 +114,7 @@ export function copyToGpu({
         learnedAt: new Date().toISOString(),
         recording: voice.recording,
         consent: { ...consent },
-        rented: { accountId, standIn: voice.id },
+        rented: { accountId, standIn: voice.id, ...(needsSendYes(subject) ? { gate: refOf(subject) } : {}) },
     };
     saveVoice(copy, [{ name: CODES, bytes: codes }]);
     return copy;

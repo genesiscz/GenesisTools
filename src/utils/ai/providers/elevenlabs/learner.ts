@@ -120,8 +120,13 @@ export function createElevenLabsLearner(given: Partial<ElevenLabsLearnerDeps> = 
             return { missing: null, costs: "plan", ready, blocked: !ready, why };
         },
 
-        async learn({ recording, name, language, signal, progress }) {
-            const account = learningAccount(await deps.accounts(), TITLE);
+        async account() {
+            const { id, name } = learningAccount(await deps.accounts(), TITLE);
+            return { id, name };
+        },
+
+        async learn({ recording, name, accountId, language, signal, progress }) {
+            const account = learningAccount(await deps.accounts(), TITLE, accountId);
 
             const site = await deps.site(account);
             progress?.(null, `Asking ${TITLE} what the plan may do`);

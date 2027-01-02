@@ -56,7 +56,14 @@ struct NewVoicePage: View {
         }
         .formStyle(.grouped)
         .disabled(isWorking)
-        .safeAreaInset(edge: .bottom, spacing: 0) { MakeBar(model: model) }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let ask = model.sendAsk, ask.after == .make, let question = ask.questions.first {
+                SendCard(model: model, question: question).padding(.horizontal, 20).padding(.vertical, 12).background(.bar)
+                    .overlay(alignment: .top) { Divider() }
+            } else {
+                MakeBar(model: model)
+            }
+        }
         .overlay { if isOver { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 2).padding(6).allowsHitTesting(false) } }
         .dropDestination(for: URL.self) { urls, _ in
             guard let file = urls.first(where: \.isFileURL), !isWorking else { return false }
@@ -150,7 +157,7 @@ private struct MeetingsSection: View {
         } header: {
             Text("From your meetings")
         } footer: {
-            Text("Only your own confirmed voice is taken, up to 3 minutes, and kept under Recordings. Play it above. It is learned on this Mac only.")
+            Text("Only your own confirmed voice is taken, up to 3 minutes, and kept under Recordings. Play it above. It goes to a service only after your yes.")
                 .footerWords()
         }
     }
@@ -243,13 +250,10 @@ private struct WayRowView: View {
             if let words { Text(verbatim: words) }
         }
         .toggleStyle(.checkbox)
-        .disabled(way.why != nil || isKeptHome)
+        .disabled(way.why != nil)
     }
 
-    private var isKeptHome: Bool { model.takeStaysHome && way.sendsTo != nil }
-
     private var words: String? {
-        if isKeptHome { return "Lines of your meetings never leave this Mac." }
         if let why = way.why { return why }
         let parts = [way.sendsTo.map { "The recording is sent to \($0)." }, way.missing.map { "Loads \($0.size) first." }, way.note]
         let said = parts.compactMap(\.self).joined(separator: " ")

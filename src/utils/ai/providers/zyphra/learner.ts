@@ -83,8 +83,13 @@ export function createZyphraLearner(given: Partial<ZyphraLearnerDeps> = {}): Voi
             return { missing: null, costs: "money", ready, blocked: !ready, why };
         },
 
-        async learn({ recording, name, signal, progress }) {
-            const account = learningAccount(await deps.accounts(), COMPANY);
+        async account() {
+            const { id, name } = learningAccount(await deps.accounts(), COMPANY);
+            return { id, name };
+        },
+
+        async learn({ recording, name, accountId, signal, progress }) {
+            const account = learningAccount(await deps.accounts(), COMPANY, accountId);
             const site = await deps.site(account);
             const form = new FormData();
             form.append("name", name);

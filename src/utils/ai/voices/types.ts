@@ -12,6 +12,14 @@ export const LEARNED_VOICE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 export const CONSENT_KINDS = ["own-voice", "written-consent"] as const;
 export type ConsentKind = (typeof CONSENT_KINDS)[number];
 
+/** One yes to send a recording, or the codes of a voice, to one account at one site. */
+export const sendSchema = z.object({ site: z.string().min(1), accountId: z.string().min(1), at: z.string() });
+export type Send = z.infer<typeof sendSchema>;
+
+/** What a yes is stored with: a recording of the library, or a voice that has none. */
+export const sendSubjectSchema = z.object({ kind: z.enum(["recording", "voice"]), id: z.string().min(1) });
+export type SendSubjectRef = z.infer<typeof sendSubjectSchema>;
+
 /** The file `<ai data>/voices/<id>/voice.json`. The recording itself is in the library, `recordings.ts`. */
 export const learnedVoiceSchema = z.object({
     version: z.literal(1),
@@ -35,7 +43,16 @@ export const learnedVoiceSchema = z.object({
     /** A voice that a service holds: nothing of it is on this Mac, and it speaks only through this account. */
     held: z.object({ accountId: z.string(), voiceId: z.string() }).optional(),
     /** A copy that speaks on a rented GPU. `standIn`: the voice of this Mac that it was copied from. */
-    rented: z.object({ accountId: z.string(), standIn: z.string().nullable() }).optional(),
+    rented: z
+        .object({
+            accountId: z.string(),
+            standIn: z.string().nullable(),
+            /** Where the yes for its codes stands. Absent: the copy needed no such yes. */
+            gate: sendSubjectSchema.optional(),
+        })
+        .optional(),
+    /** Where its codes may go, for a voice whose recording is older than the library: see `sends.ts`. */
+    sends: z.array(sendSchema).optional(),
 });
 export type LearnedVoice = z.infer<typeof learnedVoiceSchema>;
 
@@ -111,6 +128,8 @@ export interface VoiceLearner {
     readonly ways: readonly VoiceWay[];
     /** The site that gets the recording. Absent: nothing leaves this Mac. The question to the person has to name it. */
     readonly sendsTo?: string;
+    /** The account that a new voice is made with. A learner with `sendsTo` that learns has it. */
+    account?(): Promise<{ id: string; name: string }>;
     /** False: it learns nothing itself, it only holds copies. */
     readonly learns?: false;
     /** Absent: the limits of `prepareRecording`. */
@@ -124,6 +143,8 @@ export interface VoiceLearner {
         name: string;
         language: string;
         way?: string;
+        /** The account that a yes named. No other one gets the recording. */
+        accountId?: string;
         signal?: AbortSignal;
         progress?(share: number | null, words: string): void;
     }): Promise<LearnedParts>;

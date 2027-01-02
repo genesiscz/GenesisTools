@@ -59,6 +59,17 @@ final class VoicesModel {
     private(set) var isCollecting = false
     private(set) var meetings: VoicesState.MeetingPeople?
 
+    // A yes that is asked before something goes to a service.
+    struct SendAsk: Equatable {
+        enum After: Equatable { case make, play(voice: String, wake: Bool) }
+        var questions: [SendQuestion]
+        let after: After
+    }
+
+    /// The card that stands in place of the key that was pressed. Nil: nothing is asked.
+    private(set) var sendAsk: SendAsk?
+    @ObservationIgnored private var isAnswering = false
+
     // A part of a model.
     private(set) var loading: VoicesState.Loading?
     /// This window waits for the load, so its process has to stay until it ends.
@@ -193,7 +204,7 @@ final class VoicesModel {
         guard place != next else { return }
         player.stop()
         // A sentence about one page says nothing on another one.
-        (place, voiceNote, copyNote) = (next, nil, nil)
+        (place, voiceNote, copyNote, sendAsk) = (next, nil, nil, nil)
         showVoice()
     }
 
@@ -246,7 +257,7 @@ final class VoicesModel {
         do {
             try recorder.start(atMost: speech.atMost) { [weak self] in Task { await self?.endRecording() } }
             taking += 1
-            (take, readAloud) = (nil, false)
+            (take, readAloud, sendAsk) = (nil, false, nil)
         } catch {
             newNote = failed(error, "The microphone did not start", "Record a voice")
         }
@@ -272,7 +283,7 @@ final class VoicesModel {
         taking += 1
         recorder.cancel()
         player.stop()
-        (take, newNote) = (.file(file, seconds: nil), nil)
+        (take, newNote, sendAsk) = (.file(file, seconds: nil), nil, nil)
         Task {
             let length = try? await AVURLAsset(url: file).load(.duration).seconds
             guard case .file(file, _) = take else { return }
@@ -284,7 +295,7 @@ final class VoicesModel {
         taking += 1
         recorder.cancel()
         player.stop()
-        (take, newNote) = (nil, nil)
+        (take, newNote, sendAsk) = (nil, nil, nil)
     }
 
     func playTake() {
@@ -331,6 +342,7 @@ final class VoicesModel {
         recorder.cancel()
         player.stop()
         (take, newNote, consent, language, readAloud) = (.library(recording), nil, nil, recording.languageCode, false)
+        sendAsk = nil
         if name.trimmingCharacters(in: .whitespaces).isEmpty { name = recording.person }
     }
 
@@ -350,21 +362,15 @@ final class VoicesModel {
         await act("The recording was not removed", "Remove a recording") { try await self.client.removeRecording(recording.id) }
     }
 
-    /// Lines of a work meeting go to no service.
-    var takeStaysHome: Bool {
-        if case .library(let recording) = take { return recording.staysOnThisMac }
-        return false
-    }
-
     // MARK: - Making the voice
 
     func choose(_ way: VoicesState.Way, on: Bool) {
-        chosenWays = true
+        (chosenWays, sendAsk) = (true, nil)
         if on { ways.insert(way) } else { ways.remove(way) }
     }
 
     var chosen: [VoicesState.WayRow] {
-        (state?.ways ?? []).filter { ways.contains($0.id) && $0.why == nil && !(takeStaysHome && $0.sendsTo != nil) }
+        (state?.ways ?? []).filter { ways.contains($0.id) && $0.why == nil }
     }
 
     /// The key says what it does: what it loads, and where the recording goes.
@@ -392,6 +398,7 @@ final class VoicesModel {
         guard stillNeeds == nil, !isMaking, let take, let consent else { return }
         let title = name.trimmingCharacters(in: .whitespaces)
         player.stop()
+        guard await mayMake(take, named: title, consent: consent) else { return }
         (isMaking, isStopping, newNote) = (true, false, nil)
         learning = .init(name: title, words: "Looking at the recording", share: nil)
         var written: URL?
@@ -435,6 +442,65 @@ final class VoicesModel {
         } catch {
             newNote = isStopping ? Note(words: "You stopped it. No voice was made.") : failed(error, Self.notMade, Self.making)
         }
+    }
+
+    /// False: a yes is asked first, or it could not be asked. A take that this window recorded is new, so nothing asks about it.
+    private func mayMake(_ take: Take, named title: String, consent: VoiceConsent) async -> Bool {
+        let path: String
+        var from: String?
+        switch take {
+        case .recorded: return true
+        case .file(let file, _): path = file.path
+        case .library(let recording): (path, from) = (recording.path, recording.id)
+        }
+        guard chosen.contains(where: { $0.sendsTo != nil }) else { return true }
+        let turn = taking
+        do {
+            let questions = try await client.sendQuestions(for: .init(
+                recording: path, name: title, language: language, ways: chosen, consent: consent, from: from))
+            guard turn == taking else { return false }
+            guard !questions.isEmpty else { return true }
+            (sendAsk, newNote) = (.init(questions: questions, after: .make), nil)
+        } catch {
+            newNote = failed(error, Self.notMade, Self.making)
+        }
+        return false
+    }
+
+    // MARK: - The yes before something goes
+
+    /// "Send it to …": the yes is stored, and the action that waited goes on.
+    func sendIt() async {
+        guard let ask = sendAsk, let question = ask.questions.first, !isAnswering else { return }
+        isAnswering = true
+        defer { isAnswering = false }
+        do {
+            try await client.allowSend(question)
+        } catch {
+            let note = failed(error, "Your yes was not saved", "Allow a recording to go to a service")
+            if ask.after == .make { newNote = note } else { voiceNote = note }
+            return
+        }
+        guard sendAsk == ask else { return }
+        var rest = ask
+        rest.questions.removeFirst()
+        if !rest.questions.isEmpty {
+            sendAsk = rest
+            return
+        }
+        sendAsk = nil
+        switch ask.after {
+        case .make: await make()
+        case .play(let id, let wake):
+            if let voice, voice.id == id { await playRented(voice, wake: wake) }
+        }
+    }
+
+    /// "Keep it here": nothing leaves, and the recording stays chosen.
+    func keepItHere() { sendAsk = nil }
+
+    func takeBack(_ send: VoicesState.Send, subject: String, id: String) async {
+        await act("The yes was not taken back", "Take back where a recording may go") { try await self.client.takeBack(send, subject: subject, id: id) }
     }
 
     static let notMade = "The voice was not made", making = "Make a voice from a recording"
@@ -584,6 +650,7 @@ final class VoicesModel {
         copySheet?.isMaking = true
         copySheet?.note = nil
         do {
+            if let send = sheet.plan.send { try await client.allowSend(send) }
             let made = try await client.copyToGpu(sheet.id, name: name, sendsTo: sheet.plan.site)
             copySheet = nil
             await read()
@@ -599,9 +666,14 @@ final class VoicesModel {
         guard playingRented == nil else { return }
         guard wake || player.playing != voice.id else { return player.stop() }
         player.stop()
-        (playingRented, voiceNote) = (voice.id, nil)
+        (playingRented, voiceNote, sendAsk) = (voice.id, nil, nil)
         defer { (playingRented, waking) = (nil, nil) }
         do {
+            let questions = try await client.sendQuestions(voice: voice.id)
+            if !questions.isEmpty {
+                if self.voice?.id == voice.id { sendAsk = .init(questions: questions, after: .play(voice: voice.id, wake: wake)) }
+                return
+            }
             let text = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
             let played = try await client.playRented(voice.id, wake: wake, text: text.isEmpty ? nil : text, language: spokenLanguage)
             await read()

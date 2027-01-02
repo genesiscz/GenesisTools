@@ -2,7 +2,6 @@ import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync
 import { tmpdir } from "node:os";
 import { basename, extname, join, resolve } from "node:path";
 import { everyPercent, modelSize } from "@genesiscz/utils/ai/local/artifacts/model-files";
-import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { logger } from "@genesiscz/utils/logger";
 import type { PersonConsent } from "./consent";
 import { assertPersonConsent } from "./consent";
@@ -11,8 +10,6 @@ import { learnVoice } from "./learn";
 import { voiceLearner, voiceLearners } from "./learners";
 import { AT_MOST_SEC } from "./reading";
 import {
-    assertMayUseRecording,
-    findRecordingBySha,
     getRecording,
     type RecordingSource,
     type RecordingText,
@@ -21,6 +18,7 @@ import {
 } from "./recordings";
 import type { OwnVoiceState, OwnVoiceWay } from "./schemas";
 import { OWN_VOICE_WAYS } from "./schemas";
+import { assertMaySendRecording, keptRecordingOf, SendNotAllowed } from "./sends";
 import { isServiceOn } from "./services";
 import { listLearnedVoices, spokenName } from "./store";
 import type { LearnedVoice, LearnedVoiceProvider, VoiceLearner } from "./types";
@@ -221,11 +219,6 @@ export async function mayLearn({
         throw new Error("The recording is not there any more. Choose it again.");
     }
 
-    if (learner.sendsTo) {
-        // A copy of a recording of meetings is refused by its bytes, before anything is loaded or asked.
-        assertMayUseRecording(findRecordingBySha(await sha256FileAsync(recording)), learner);
-    }
-
     const bytes = await mayUseWay({ way, learner });
 
     assertLoads(bytes, loadsBytes);
@@ -280,8 +273,12 @@ export async function learnOwnVoice(input: LearnOwnVoice): Promise<LearnedVoice>
     try {
         const bytes = await mayLearn(input);
         assertPersonConsent(consent, learner.sendsTo);
+        // A copy of a recording of meetings is found by its bytes, before anything is kept or loaded.
+        if (learner.sendsTo) {
+            await assertMaySendRecording(await keptRecordingOf({ recording, from: input.from }), learner);
+        }
+
         const kept = await keptRecording(input);
-        assertMayUseRecording(kept, learner);
 
         if (bytes > 0) {
             const words = `Loading ${modelSize(bytes)}`;
@@ -321,6 +318,12 @@ export async function learnOwnVoice(input: LearnOwnVoice): Promise<LearnedVoice>
         });
     } catch (error) {
         signal?.throwIfAborted();
+
+        // It names no path, and its question is what a surface shows.
+        if (error instanceof SendNotAllowed) {
+            throw error;
+        }
+
         throw withoutRecording(error, recording);
     } finally {
         rmSync(unnamed, { recursive: true, force: true });

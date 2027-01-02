@@ -76,15 +76,15 @@ struct GpuCopySheet: View {
                 TextField("Name", text: Binding(get: { now.name }, set: { model.copySheet?.name = $0 }))
                     .labelsHidden().accessibilityLabel("The name of the copy").accessibilityIdentifier("voices.copy.name")
             }
-            Text(verbatim: sheet.plan.question).fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: sheet.plan.send?.text ?? sheet.plan.question).fixedSize(horizontal: false, vertical: true)
             Text(verbatim: "\(sheet.plan.company) (\(sheet.plan.site)). Nothing is sent now: the codes go with each sentence that is spoken there.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text(verbatim: sheet.plan.money).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let note = now.note { VoiceNoteLine(note: note) }
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) { model.copySheet = nil }.keyboardShortcut(.cancelAction)
-                Button("Make the copy") { Task { await model.makeCopy() } }
+                Button(sheet.plan.send?.decline ?? "Cancel", role: .cancel) { model.copySheet = nil }.keyboardShortcut(.cancelAction)
+                Button(sheet.plan.send?.confirm ?? "Make the copy") { Task { await model.makeCopy() } }
                     .buttonStyle(.borderedProminent)
                     .disabled(now.isMaking || now.name.trimmingCharacters(in: .whitespaces).isEmpty)
                     .accessibilityIdentifier("voices.copy.make")

@@ -167,6 +167,22 @@ struct VoicesState: Decodable, Equatable {
         let share: Double?
     }
 
+    struct Send: Decodable, Equatable {
+        let site: String
+        let accountId: String
+        /// The name of the account.
+        let account: String
+        let at: String
+    }
+
+    struct VoiceSends: Decodable, Equatable, Identifiable {
+        let voiceId: String
+        let name: String
+        let sends: [Send]
+
+        var id: String { voiceId }
+    }
+
     /// A recording of the library of spoken recordings.
     struct Recording: Decodable, Equatable, Identifiable {
         let id: String
@@ -178,8 +194,10 @@ struct VoicesState: Decodable, Equatable {
         let savedAt: String
         let seconds: Double
         let from: String
-        /// It holds lines of work meetings, so no service can learn from it.
-        let staysOnThisMac: Bool
+        /// It holds lines of work meetings, so each service and account needs its own yes.
+        let fromMeetings: Bool
+        /// Where a person said it may go.
+        var sends: [Send]
         /// Empty: nobody knows what is said in it.
         let text: String
         let path: String
@@ -206,6 +224,8 @@ struct VoicesState: Decodable, Equatable {
 
     var voices: [Voice]
     var recordings: [Recording]
+    /// The yeses that stand with a voice, because its recording is older than the library.
+    var voiceSends: [VoiceSends]
     /// Nil until somebody asks: reading them takes time.
     var meetings: MeetingPeople?
     var ways: [WayRow]
@@ -281,11 +301,26 @@ struct VoiceSample: Decodable, Equatable {
 }
 
 /// What a copy for a rented GPU would send and cost.
+/// What a person is asked before a sound that needs its own yes goes: to which site, with which account.
+struct SendQuestion: Decodable, Equatable {
+    /// "recording" or "voice".
+    let subject: String
+    let id: String
+    let site: String
+    let accountId: String
+    let title: String
+    let text: String
+    let confirm: String
+    let decline: String
+}
+
 struct GpuCopyPlan: Decodable, Equatable {
     /// What the person is asked, in these words.
     let question: String
     /// Where the codes go, which the yes has to name.
     let site: String
+    /// Asked in place of `question` when the codes need their own yes.
+    var send: SendQuestion? = nil
     let company: String
     let name: String
     let wake: VoicesState.Rented.Wake?

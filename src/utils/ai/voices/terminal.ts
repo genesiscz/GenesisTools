@@ -28,6 +28,7 @@ import { AT_MOST_SEC, LANGUAGE_NAMES, LONG_ENOUGH_SEC, READ_THIS } from "./readi
 import { prepareRecording, RECORDING_RATE } from "./recording";
 import { getRecording, type RecordingSource, type RecordingText, recordingSound } from "./recordings";
 import { OWN_VOICE_LANGUAGES, OWN_VOICE_WAYS, type OwnVoiceLanguage, type OwnVoiceWay } from "./schemas";
+import { allowSend, keptRecordingOf, recordingSend } from "./sends";
 import type { LearnedVoice, VoiceLearner } from "./types";
 
 /** `voice learn` at the terminal: it records the person when no recording is given, and asks for what is missing. */
@@ -294,12 +295,23 @@ export async function learnInTerminal({
 
     for (const [sendsTo, group] of Map.groupBy(wanted, ({ learner }) => learner.sendsTo)) {
         const bytes = await loadsTogether(group);
+        const [{ learner }] = group;
+        const kept = sendsTo ? await keptRecordingOf({ recording, from }) : undefined;
+        const { question } = await recordingSend(kept, learner);
 
-        if (!(await ask(learnQuestion(writtenConsent, bytes, group[0].learner)))) {
+        if (!(await ask(learnQuestion(writtenConsent, bytes, learner)))) {
+            continue;
+        }
+
+        if (question && !(await ask(`${question.text} ${question.title}`))) {
             continue;
         }
 
         const consent = personConsent({ kind, sendsTo, agent });
+
+        if (question) {
+            allowSend(question, consent);
+        }
 
         const learned = await learnEachWay({
             recording,
@@ -325,12 +337,9 @@ export async function learnInTerminal({
 async function askMissing({
     flags,
     learnerOf,
-    staysHome,
 }: {
     flags: { name: string; language: OwnVoiceLanguage | null; ways: OwnVoiceWay[] | null };
     learnerOf: LearnerOf;
-    /** The recording goes to no service, so none is offered. */
-    staysHome: boolean;
 }): Promise<{ name: string; language: OwnVoiceLanguage; ways: OwnVoiceWay[] } | null> {
     const name =
         flags.name ||
@@ -360,9 +369,7 @@ async function askMissing({
         return { name: name.trim(), language, ways: flags.ways };
     }
 
-    const offered = (await ownVoiceState(learnerOf)).ways.filter(
-        ({ why, sendsTo }) => why === null && !(staysHome && sendsTo)
-    );
+    const offered = (await ownVoiceState(learnerOf)).ways.filter(({ why }) => why === null);
     const here = offered.filter(({ missing, sendsTo }) => !missing && !sendsTo).map(({ id }) => id);
     const ways = await p.multiselect({
         message: "How is it learned? Each way makes a voice of its own.",
@@ -443,7 +450,6 @@ export async function learnWithQuestions({
             ? await askMissing({
                   flags: { name: flags.name?.trim() ?? "", language, ways },
                   learnerOf,
-                  staysHome: kept?.source.kind === "meetings",
               })
             : null;
         const source: RecordingSource | undefined = kept || recording ? undefined : { kind: "microphone" };

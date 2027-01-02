@@ -23,12 +23,12 @@ import {
     adoptRecording,
     getRecording,
     listRecordings,
-    MEETINGS_STAY_HOME,
     recordingDir,
     recordingSound,
     removeRecording,
     saveRecording,
 } from "./recordings";
+import { allowSend, recordingSend, SendNotAllowed, type SendQuestion, takeBackSend } from "./sends";
 import { turnVoiceService } from "./services";
 import { getLearnedVoice, voiceDir } from "./store";
 import { fakeLearner, playedElevenLabs, recordingFile } from "./test-voice";
@@ -306,16 +306,46 @@ describe("the voice samples of meetings", () => {
         expect(voice.recording).toMatchObject({ id: kept.id, sha256: kept.sha256 });
     });
 
-    test("no service gets it, by its id or by a copy of its file, and nothing is sent", async () => {
+    test("a service gets it only after the yes for that site and account, which can be taken back", async () => {
         const { recording: kept } = await fromMeetings();
         const { learner, asked } = playedElevenLabs();
         turnVoiceService("elevenlabs", true);
         const copy = join(folder, "copy.wav");
         writeFileSync(copy, readFileSync(recordingSound(kept)));
-        const input = { way: "elevenlabs" as const, loadsBytes: Number.POSITIVE_INFINITY, learner };
+        const send = (file: string, to: VoiceLearner = learner) =>
+            learnOwnVoice({
+                recording: file,
+                name: "Alice",
+                language: "en",
+                way: "elevenlabs",
+                consent: personConsent({ kind: "own-voice", sendsTo: to.sendsTo, agent: null }),
+                loadsBytes: Number.POSITIVE_INFINITY,
+                learner: to,
+            });
 
-        await expect(mayLearn({ recording: recordingSound(kept), ...input })).rejects.toThrow(MEETINGS_STAY_HOME);
-        await expect(mayLearn({ recording: copy, ...input })).rejects.toThrow(MEETINGS_STAY_HOME);
+        await expect(send(recordingSound(kept))).rejects.toThrow(SendNotAllowed);
+        await expect(send(copy)).rejects.toThrow('from 6 meetings. To: elevenlabs.io, with your account "voice".');
+        expect(asked).toEqual([]);
+
+        const { question } = await recordingSend(getRecording(kept.id), learner);
+        expect(() => allowSend(question as SendQuestion, { ...consent(), sendsTo: "elevenlabs.io" })).toThrow(
+            "consent of a person"
+        );
+        allowSend(
+            question as SendQuestion,
+            personConsent({ kind: "own-voice", sendsTo: "elevenlabs.io", agent: null })
+        );
+        await send(copy);
+        expect(asked).toContain("POST /v1/voices/add");
+
+        const elsewhere = { ...learner, sendsTo: "other.example" };
+        const otherAccount = { ...learner, account: async () => ({ id: "acc_other", name: "other" }) };
+        await expect(send(copy, elsewhere)).rejects.toThrow(SendNotAllowed);
+        await expect(send(copy, otherAccount)).rejects.toThrow(SendNotAllowed);
+
+        asked.length = 0;
+        expect(takeBackSend({ kind: "recording", id: kept.id }, { site: "elevenlabs.io" })).toBe(1);
+        await expect(send(copy)).rejects.toThrow(SendNotAllowed);
         expect(asked).toEqual([]);
     });
 

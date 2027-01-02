@@ -12,7 +12,7 @@ import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import { createBoxTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
-import { personConsent } from "./consent";
+import { type PersonConsent, personConsent } from "./consent";
 import { copyToGpu, gpuCopyQuestion, planGpuCopy } from "./copy";
 import { meetingPeople, meetingSampleReader, ownerPieces, piecesSeconds, recordingFromPieces } from "./from-meetings";
 import { voiceLearner } from "./learners";
@@ -21,13 +21,14 @@ import {
     adoptRecording,
     getRecording,
     listRecordings,
-    MEETINGS_STAY_HOME,
     recordingSound,
     removeRecording,
     voicesOfRecording,
 } from "./recordings";
 import { endVoice, sayProfiles, sayVoiceOf, speakForSay } from "./say-voice";
 import { OWN_VOICE_LANGUAGES, OWN_VOICE_WAYS, type OwnVoiceLanguage, type VoiceModelState } from "./schemas";
+import { askToSend } from "./send-ask";
+import { takeBackSend } from "./sends";
 import { turnVoiceService, voiceServices } from "./services";
 import { getLearnedVoice, listLearnedVoices, spokenName } from "./store";
 import { type LearnFlags, learnWithQuestions, newLines } from "./terminal";
@@ -235,7 +236,11 @@ function registerRecordingCommands(voice: Command): void {
             out.println(`From: ${SOURCE_WORDS[record.source.kind]}. Sound: ${recordingSound(record)}`);
 
             if (record.source.kind === "meetings") {
-                out.println(MEETINGS_STAY_HOME);
+                out.println("It holds lines of meetings, so each service and account needs your yes.");
+            }
+
+            for (const { site, accountId, at } of record.sends ?? []) {
+                out.println(`May go to ${site} with the account ${accountId}, since ${at.slice(0, 10)}.`);
             }
 
             const learned = voices.map((row) => `${row.name} (${row.id})`).join(", ");
@@ -289,6 +294,18 @@ function registerRecordingCommands(voice: Command): void {
         .option("--language <code>", `what is spoken: ${OWN_VOICE_LANGUAGES.join(", ")}`)
         .option("--person <name>", "what the recording is called")
         .action(takeFromMeetings);
+
+    recordings
+        .command("take-back <id>")
+        .description("take back where a recording, or a voice older than the library, may be sent")
+        .option("--to <site>", "only this site")
+        .action((id: string, { to }: { to?: string }) => {
+            const kind = listRecordings().some((record) => record.id === id) ? "recording" : "voice";
+            const taken = takeBackSend({ kind, id }, { site: to });
+            out.println(
+                taken > 0 ? "Taken back. The next time you are asked again." : "There was no yes to take back."
+            );
+        });
 
     recordings
         .command("remove <id>")
@@ -345,16 +362,36 @@ export function registerVoiceCopy(parent: Command): void {
             }
 
             const plan = await planGpuCopy({ id: found.id, model: "zonos3-small" });
+            let consent: PersonConsent;
 
-            if (refuseWithoutPerson("Copying a voice to a rented GPU")) {
-                return;
+            if (plan.send) {
+                // One question for the copy and for where its codes go. An agent gets the window for a person.
+                const answer = await askToSend(plan.send, {
+                    kind: plan.voice.consent.kind,
+                    say: (line) => out.println(line),
+                });
+
+                if (!answer.ok) {
+                    process.exitCode = 1;
+                    out.println(answer.why);
+                    return;
+                }
+
+                consent = answer.consent;
+            } else {
+                if (refuseWithoutPerson("Copying a voice to a rented GPU")) {
+                    return;
+                }
+
+                const message = gpuCopyQuestion(plan);
+
+                if ((await p.confirm({ message, initialValue: false, cancel: "back" })) !== true) {
+                    return;
+                }
+
+                consent = personConsent({ kind: plan.voice.consent.kind, sendsTo: plan.site });
             }
 
-            if ((await p.confirm({ message: gpuCopyQuestion(plan), initialValue: false, cancel: "back" })) !== true) {
-                return;
-            }
-
-            const consent = personConsent({ kind: plan.voice.consent.kind, sendsTo: plan.site });
             const copy = copyToGpu({ plan, name, consent });
             out.println(
                 `The copy "${copy.name}" is made. "${sayVoiceCommand(copy.name)}" speaks with "${plan.voice.name}" while the GPU sleeps, and --wake starts it.`

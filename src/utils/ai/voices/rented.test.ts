@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { AgentInstructionsError } from "@genesiscz/utils/ai/agent-instructions";
 import { wavOfPcm16 } from "@genesiscz/utils/audio/wav";
 import { env } from "@genesiscz/utils/env";
+import type { NoticeInput } from "@genesiscz/utils/genesis-tools/areas/person/request";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { type DeploymentFile, forgetDeployment, readDeployment, saveDeployment } from "../gpu/deployments";
 import type { GpuDoor } from "../gpu/open";
@@ -15,10 +16,12 @@ import { copyAtDesk, gpuCopyPlanAtDesk, playRentedAtDesk, stopRentedAtDesk } fro
 import { rentedRows } from "./gpu-rows";
 import { forgetVoice } from "./learn";
 import { voiceLearners } from "./learners";
-import { recordingDir } from "./recordings";
+import { getRecording, recordingDir } from "./recordings";
 import { rentedNotice, speakRented } from "./rented";
 import { sayVoiceOf } from "./say-voice";
-import { listLearnedVoices, saveVoice, voiceDir } from "./store";
+import { askToSend, type SendAskDeps } from "./send-ask";
+import { copySend, SendNotAllowed, type SendQuestion, takeBackSend } from "./sends";
+import { getLearnedVoice, listLearnedVoices, saveVoice, voiceDir } from "./store";
 import type { LearnedVoice } from "./types";
 import { wakingNow } from "./waking";
 
@@ -168,10 +171,6 @@ describe("a copy of a voice for a rented GPU", () => {
         expect(existsSync(join(voiceDir(copy.id), "codes.npy"))).toBe(true);
         expect(sayVoiceOf("modal-alice")).toMatchObject({ provider: "gpu", voice: copy.id, account: null });
         expect(voiceLearners().some((learner) => learner.provider === "gpu")).toBe(false);
-    });
-
-    test("refuses a voice whose recording came from a meeting", async () => {
-        await expect(copyOf("meetings")).rejects.toThrow("work meetings");
     });
 
     test("refuses a voice that is not exact", async () => {
@@ -398,4 +397,91 @@ describe("a message in a voice of a rented GPU", () => {
         expect(run.stderr.toString()).toContain("Use --wake to start it.");
         expect(existsSync(file)).toBe(false);
     }, 90_000);
+});
+
+/** A command that an agent runs: the window is played here, and a terminal that it must never use. */
+function agentAsks(status: "done" | "declined" | "pending") {
+    const shown: NoticeInput[] = [];
+    const deps: Partial<SendAskDeps> = {
+        agent: () => "Claude Code",
+        interactive: () => true,
+        confirm: async () => {
+            throw new Error("an agent never answers at the terminal");
+        },
+        window: async (notice) => {
+            shown.push(notice);
+            return { id: notice.id, status, reason: null };
+        },
+    };
+    return { deps, shown };
+}
+
+async function speakWith(id: string, through: GpuDoor) {
+    const voice = sayVoiceOf(id);
+
+    if (!voice) {
+        throw new Error("no copy");
+    }
+
+    return speakRented({ voice, text: "Done.", wake: true, mayStandIn: true, door: through });
+}
+
+describe("codes that need their own yes", () => {
+    test("a voice from meetings: no yes, no copy; an agent opens the question and cannot answer it", async () => {
+        const { plan } = await copyOf("meetings");
+        const question = plan.send;
+
+        if (!question) {
+            throw new Error("nothing is asked");
+        }
+
+        expect(question.text).toContain("12 seconds of sound, with lines from 1 meeting. To: modal.com");
+        expect(() => copyToGpu({ plan, name: "x", consent: agree() })).toThrow(SendNotAllowed);
+
+        for (const status of ["declined", "pending"] as const) {
+            const { deps, shown } = agentAsks(status);
+            const answer = await askToSend(question, { deps });
+            expect(answer.ok).toBe(false);
+            expect(shown).toMatchObject([
+                {
+                    title: "Send it to modal.com?",
+                    buttons: { confirm: "Send it to modal.com", decline: "Keep it here" },
+                },
+            ]);
+        }
+
+        expect(getRecording("rec-one").sends).toBeUndefined();
+        expect(() => copyToGpu({ plan, name: "x", consent: agree() })).toThrow(SendNotAllowed);
+        expect(listLearnedVoices()).toHaveLength(1);
+    });
+
+    test("with the yes the codes go, and taking it back stops them", async () => {
+        const { plan } = await copyOf("meetings");
+        const answer = await askToSend(plan.send as SendQuestion, { deps: agentAsks("done").deps });
+        expect(answer.ok).toBe(true);
+        const copy = copyToGpu({ plan, name: "modal-alice", consent: agree() });
+        const { made, asked } = door();
+
+        expect((await speakWith(copy.id, made)).kind).toBe("spoken");
+        expect(asked).toContain("/v1/audio/speech");
+
+        asked.length = 0;
+        expect(takeBackSend({ kind: "recording", id: "rec-one" })).toBe(1);
+        expect(await speakWith(copy.id, made)).toMatchObject({ kind: "stand-in" });
+        expect(asked).toEqual([]);
+        expect((await copySend(copy.id)).kind).toBe("ask");
+    });
+
+    test("a voice older than the library is asked about, and the yes stays with it", async () => {
+        const { voice } = await copyOf();
+        const older = { ...voice, recording: { sha256: "gone", seconds: 24 } };
+        writeFileSync(join(voiceDir(voice.id), "voice.json"), SafeJSON.stringify(older));
+        const plan = await planGpuCopy({ id: voice.id, model: "zonos3-small", companyOf: async () => company });
+
+        expect(plan.send).toMatchObject({ subject: "voice", id: voice.id });
+        expect(plan.send?.text).toContain("older than the library, so nobody knows where it was recorded");
+        expect((await askToSend(plan.send as SendQuestion, { deps: agentAsks("done").deps })).ok).toBe(true);
+        expect(getLearnedVoice(voice.id).sends).toMatchObject([{ site: "modal.com", accountId: "acc_work" }]);
+        expect(copyToGpu({ plan, name: "x", consent: agree() }).rented?.gate).toEqual({ kind: "voice", id: voice.id });
+    });
 });

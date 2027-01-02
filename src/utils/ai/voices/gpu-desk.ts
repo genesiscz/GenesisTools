@@ -40,6 +40,7 @@ export async function gpuCopyPlanAtDesk(
     return {
         question: gpuCopyQuestion(plan),
         site: plan.site,
+        send: plan.send,
         company: company?.title ?? plan.site,
         name: suggestedName(company?.id ?? "gpu", plan.voice.name),
         wake: local.wake,

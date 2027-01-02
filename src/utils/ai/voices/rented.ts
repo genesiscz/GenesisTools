@@ -9,6 +9,7 @@ import { rentedDialect } from "../providers/zonos3-small/rented";
 import { rentedCodes } from "./copy";
 import { otherAccountWords } from "./gpu-rows";
 import { type SayVoice, sayVoiceOf } from "./say-voice";
+import { copySend } from "./sends";
 import { getLearnedVoice } from "./store";
 
 export type RentedSpeech =
@@ -25,6 +26,21 @@ function standInOf(id: string): SayVoice | null {
 function otherAccount(id: string, model: GpuModelId): Error | null {
     const words = otherAccountWords(getLearnedVoice(id), model);
     return words ? new Error(words) : null;
+}
+
+/** A copy whose yes was taken back sends nothing. */
+async function takenBack(id: string): Promise<Error | null> {
+    const send = await copySend(id);
+
+    if (send.kind === "allowed") {
+        return null;
+    }
+
+    return new Error(
+        send.kind === "gone"
+            ? "What you said yes to for this copy is not on this Mac any more, so nothing is sent. Make the copy again"
+            : `You have no yes for ${send.question.site} for this copy now, so nothing is sent. Speak it with --wake to be asked again`
+    );
 }
 
 const nameOf = (standIn: SayVoice | null): string => standIn?.name ?? "macOS";
@@ -48,7 +64,7 @@ export async function rentedNotice(voice: SayVoice, { wake }: { wake: boolean })
         return null;
     }
 
-    const other = otherAccount(voice.id, voice.model);
+    const other = otherAccount(voice.id, voice.model) ?? (await takenBack(voice.id));
 
     if (other) {
         return standInLine(other, standInOf(voice.id));
@@ -100,7 +116,7 @@ export async function speakRented({
             throw new Error(`${model} runs on no rented GPU`);
         }
 
-        const other = otherAccount(voice.id, model);
+        const other = otherAccount(voice.id, model) ?? (await takenBack(voice.id));
 
         if (other) {
             throw other;

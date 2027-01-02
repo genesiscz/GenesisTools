@@ -16,6 +16,9 @@ import {
     modelPartArgs,
     OWN_VOICE_LANGUAGES,
     rentedPlaySchema,
+    sendQuestionsArgs,
+    sendQuestionsSchema,
+    sendYesArgs,
     voicesStateSchema,
 } from "@genesiscz/utils/ai/voices/schemas";
 import { LEARNED_VOICE_PROVIDERS } from "@genesiscz/utils/ai/voices/types";
@@ -164,6 +167,37 @@ export const voices = defineArea({
                 }
 
                 await (await desk()).forgetAtDesk(ctx.args.id);
+                ctx.emit("changed", {});
+                return { ok: true };
+            },
+        }),
+        sendQuestions: defineAction({
+            summary:
+                "What has to be asked before a recording with lines of meetings, or a voice older than the library, is sent",
+            args: sendQuestionsArgs,
+            result: sendQuestionsSchema,
+            native: async ({ args }) => (await desk()).sendQuestionsAtDesk(args),
+        }),
+        allowSend: defineAction({
+            summary: "Say yes to one site and account for one recording or voice (a person only)",
+            args: sendYesArgs,
+            result: okSchema,
+            native: async (ctx) => {
+                if (isAgent(ctx)) {
+                    return ctx.pass(PERSON_ONLY);
+                }
+
+                (await desk()).allowSendAtDesk(ctx.args);
+                ctx.emit("changed", {});
+                return { ok: true };
+            },
+        }),
+        takeBackSend: defineAction({
+            summary: "Take back a yes to send a recording or a voice to a site",
+            args: sendYesArgs,
+            result: okSchema,
+            native: async (ctx) => {
+                (await desk()).takeBackSendAtDesk(ctx.args);
                 ctx.emit("changed", {});
                 return { ok: true };
             },

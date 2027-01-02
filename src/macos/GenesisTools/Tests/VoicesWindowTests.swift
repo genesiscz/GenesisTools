@@ -107,6 +107,15 @@ final class VoicesWindowTests: XCTestCase {
             with(&held.models[0].parts[at])
         }
         func set(_ service: VoicesState.Service, on: Bool) async throws { calls.append("\(service.provider) \(on)") }
+        /// What is asked before something goes; a yes takes its question away.
+        var questions: [SendQuestion] = []
+        func sendQuestions(for request: LearnRequest) async throws -> [SendQuestion] { questions }
+        func sendQuestions(voice id: String) async throws -> [SendQuestion] { questions }
+        func allowSend(_ question: SendQuestion) async throws {
+            calls.append("allow \(question.site)")
+            questions.removeAll { $0.site == question.site }
+        }
+        func takeBack(_ send: VoicesState.Send, subject: String, id: String) async throws { calls.append("take back \(send.site) \(id)") }
         var playRefusal: AreaAnswer.Refusal?
         func gpuCopyPlan(_ id: String) async throws -> GpuCopyPlan {
             calls.append("plan \(id)")
@@ -333,7 +342,7 @@ final class VoicesWindowTests: XCTestCase {
         XCTAssertFalse(asked.isFromMicrophone)
     }
 
-    func testMeetingsAreReadOnlyWhenAskedAndTheirRecordingGoesToNoService() async throws {
+    func testMeetingsAreReadOnlyWhenAskedAndTheirRecordingGoesToAServiceOnlyAfterTheYes() async throws {
         let (model, client, _) = try await opened()
         XCTAssertEqual(client.askedMeetings, [false])
         XCTAssertNil(model.meetings)
@@ -345,9 +354,24 @@ final class VoicesWindowTests: XCTestCase {
 
         model.choose(.elevenlabs, on: true)
         await model.collectFromMeetings()
-        XCTAssertTrue(model.takeStaysHome)
-        XCTAssertNil(model.chosen.first { $0.sendsTo != nil }, "no service gets lines of meetings")
-        XCTAssertEqual(model.makeTitle, "Make the voice")
+        XCTAssertNotNil(model.chosen.first { $0.sendsTo != nil }, "a service can be chosen for lines of meetings")
+
+        client.questions = [.init(subject: "recording", id: "alice-meetings-3d4e5f", site: "elevenlabs.io", accountId: "acc_voice",
+                                  title: "Send it to elevenlabs.io?", text: "What goes: 164 seconds of sound.",
+                                  confirm: "Send it to elevenlabs.io", decline: "Keep it here")]
+        (model.name, model.consent) = ("Alice", .own)
+        await model.make()
+        XCTAssertEqual(model.sendAsk?.questions.first?.site, "elevenlabs.io")
+        XCTAssertEqual(client.asked, [], "nothing is made before the yes")
+        model.keepItHere()
+        XCTAssertNil(model.sendAsk)
+        XCTAssertNotNil(model.take, "the recording stays chosen")
+        XCTAssertFalse(client.calls.contains("allow elevenlabs.io"))
+
+        await model.make()
+        await model.sendIt()
+        XCTAssertTrue(client.calls.contains("allow elevenlabs.io"))
+        XCTAssertEqual(client.asked.count, 1, "the yes goes on without a second press")
     }
 
     func testARemovedRecordingLeavesTheNewVoiceToo() async throws {

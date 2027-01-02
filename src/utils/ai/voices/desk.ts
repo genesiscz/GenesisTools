@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { rememberVoice } from "@genesiscz/utils/ai/media/voice-prints";
 import { speechEngineFor } from "@genesiscz/utils/ai/providers/speech-engines";
 import { logger } from "@genesiscz/utils/logger";
+import { AiConfigStore } from "../config/AiConfigStore";
 import { personConsent } from "./consent";
 import { meetingPeople, meetingSampleReader, ownerPieces, recordingFromPieces } from "./from-meetings";
 import { canCopyToGpu, rentedRows } from "./gpu-rows";
@@ -41,11 +42,23 @@ import {
     type OwnVoiceLanguage,
     type RecordingRow,
     type RentedRow,
+    type SendQuestionsArgs,
+    type SendRow,
+    type SendYesArgs,
     type VoicesState,
 } from "./schemas";
+import {
+    allowSend,
+    assertMaySendRecording,
+    copySend,
+    keptRecordingOf,
+    recordingSend,
+    type SendQuestion,
+    takeBackSend,
+} from "./sends";
 import { voiceServices } from "./services";
 import { getLearnedVoice, listLearnedVoices, spokenName, voiceDir } from "./store";
-import type { LearnedVoice } from "./types";
+import type { LearnedVoice, Send } from "./types";
 import { wakingNow } from "./waking";
 
 /** What the Voices window does. It runs in the service of the app, one for all windows of this Mac. */
@@ -97,7 +110,14 @@ const FROM_WORDS: Record<RecordingSource["kind"], string> = {
     meetings: "Your meetings",
 };
 
-function recordingRows(): RecordingRow[] {
+const sendRows = (sends: readonly Send[] | undefined, names: ReadonlyMap<string, string>): SendRow[] =>
+    (sends ?? []).map((send) => ({ ...send, account: names.get(send.accountId) ?? send.accountId }));
+
+async function accountNames(): Promise<Map<string, string>> {
+    return new Map((await AiConfigStore.readOnly()).accounts().map(({ id, name }) => [id, name]));
+}
+
+function recordingRows(names: ReadonlyMap<string, string>): RecordingRow[] {
     const voices = listLearnedVoices();
     return listRecordings()
         .reverse()
@@ -114,7 +134,8 @@ function recordingRows(): RecordingRow[] {
                 savedAt,
                 seconds,
                 from: source.kind === "file" ? `File ${source.fileName}` : FROM_WORDS[source.kind],
-                staysOnThisMac: source.kind === "meetings",
+                fromMeetings: source.kind === "meetings",
+                sends: sendRows(record.sends, names),
                 text: text.full,
                 path: recordingSound(record),
                 voices: voicesOfRecording(record, voices).map(({ name }) => name),
@@ -143,6 +164,7 @@ export async function voicesState(
         sayProfiles(),
     ]);
     const learned = listLearnedVoices();
+    const names = await accountNames();
     const waking = wakingNow();
     const gpu = await rentedRows({
         voices: learned,
@@ -151,7 +173,10 @@ export async function voicesState(
     return {
         // The newest one stands first: it is the one that he just made.
         voices: learned.reverse().map((voice) => rowOf(voice, blocked, gpu)),
-        recordings: recordingRows(),
+        recordings: recordingRows(names),
+        voiceSends: learned.flatMap(({ id, name, sends }) =>
+            sends?.length ? [{ voiceId: id, name, sends: sendRows(sends, names) }] : []
+        ),
         meetings: meetings ? meetingsState() : null,
         ways,
         models,
@@ -210,6 +235,10 @@ export async function learnAtDesk({
 
         for (const way of wanted) {
             await mayLearn({ recording, ...way });
+
+            if (way.learner.sendsTo) {
+                await assertMaySendRecording(await keptRecordingOf({ recording, from }), way.learner);
+            }
         }
 
         const learned: LearnedWays = { voices: [], failed: [] };
@@ -236,6 +265,51 @@ export async function learnAtDesk({
     } finally {
         learning = null;
     }
+}
+
+/** What the window has to ask before it goes on. Nothing is sent and nothing is stored. */
+export async function sendQuestionsAtDesk(
+    { recording, from, ways = [], voice }: SendQuestionsArgs,
+    learnerOf: LearnerOf = voiceLearner
+): Promise<{ questions: SendQuestion[] }> {
+    if (voice) {
+        const send = await copySend(voice);
+        return { questions: send.kind === "ask" ? [send.question] : [] };
+    }
+
+    const path = from ? recordingSound(getRecording(from)) : recording;
+
+    if (!path) {
+        throw new Error("Name a recording or a voice.");
+    }
+
+    const questions = new Map<string, SendQuestion>();
+
+    for (const way of ways) {
+        const learner = learnerOfWay(way, learnerOf);
+
+        if (!learner.sendsTo) {
+            continue;
+        }
+
+        const { question } = await recordingSend(await keptRecordingOf({ recording: path, from }), learner);
+
+        if (question) {
+            questions.set(question.site, question);
+        }
+    }
+
+    return { questions: [...questions.values()] };
+}
+
+/** The caller has made sure that a person asks. */
+export function allowSendAtDesk(args: SendYesArgs): void {
+    // The kind is not stored with this yes: whose voice it is stays with the consent to learn or copy it.
+    allowSend(args, personConsent({ kind: "own-voice", sendsTo: args.site, agent: null }));
+}
+
+export function takeBackSendAtDesk({ subject, id, site, accountId }: SendYesArgs): void {
+    takeBackSend({ kind: subject, id }, { site, accountId });
 }
 
 /** Ends the learning or the load that runs, in whichever window it was started. What is loaded already stays. */

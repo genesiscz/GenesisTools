@@ -49,6 +49,13 @@ protocol VoicesClient {
     /// Speaks with a part that is a choice, or without it.
     func choose(_ part: VoicesState.Model.Part, of model: VoicesState.Model, on: Bool) async throws
     func set(_ service: VoicesState.Service, on: Bool) async throws
+    /// What has to be asked before these ways get the recording. Nothing is sent.
+    func sendQuestions(for request: LearnRequest) async throws -> [SendQuestion]
+    /// The same for a copy on a rented GPU.
+    func sendQuestions(voice id: String) async throws -> [SendQuestion]
+    /// The press of a person: the service refuses an agent.
+    func allowSend(_ question: SendQuestion) async throws
+    func takeBack(_ send: VoicesState.Send, subject: String, id: String) async throws
     func gpuCopyPlan(_ id: String) async throws -> GpuCopyPlan
     /// A person pressed it after he read where the voice goes.
     func copyToGpu(_ id: String, name: String, sendsTo: String) async throws -> LearnedVoices.Made
@@ -136,6 +143,30 @@ struct LiveVoicesClient: VoicesClient {
 
     func set(_ service: VoicesState.Service, on: Bool) async throws {
         let _: Nothing = try AreaAnswer.value(await rpc.voices.setService(VoicesSetServiceParams(provider: try wire(service.provider), on: on)))
+    }
+
+    private struct Questions: Decodable { let questions: [SendQuestion] }
+
+    func sendQuestions(for request: LearnRequest) async throws -> [SendQuestion] {
+        let ways: [VoicesSendQuestionsParamsWaysItem] = try request.ways.map { try wire($0.id.rawValue) }
+        let answer: Questions = try AreaAnswer.value(await rpc.voices.sendQuestions(VoicesSendQuestionsParams(
+            recording: request.recording, from: request.from, ways: ways)))
+        return answer.questions
+    }
+
+    func sendQuestions(voice id: String) async throws -> [SendQuestion] {
+        let answer: Questions = try AreaAnswer.value(await rpc.voices.sendQuestions(VoicesSendQuestionsParams(voice: id)))
+        return answer.questions
+    }
+
+    func allowSend(_ question: SendQuestion) async throws {
+        let _: Nothing = try AreaAnswer.value(await rpc.voices.allowSend(VoicesAllowSendParams(
+            subject: try wire(question.subject), id: question.id, site: question.site, accountId: question.accountId)))
+    }
+
+    func takeBack(_ send: VoicesState.Send, subject: String, id: String) async throws {
+        let _: Nothing = try AreaAnswer.value(await rpc.voices.takeBackSend(VoicesTakeBackSendParams(
+            subject: try wire(subject), id: id, site: send.site, accountId: send.accountId)))
     }
 
     func gpuCopyPlan(_ id: String) async throws -> GpuCopyPlan {

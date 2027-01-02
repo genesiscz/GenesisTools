@@ -84,6 +84,28 @@ extension View {
     func footerWords() -> some View { multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
 }
 
+/// The question before something goes to a service: what goes, to whom, and two keys.
+struct SendCard: View {
+    let model: VoicesModel
+    let question: SendQuestion
+
+    var body: some View {
+        let _ = RenderProbe.hit("voices.send")
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: question.title).font(.headline)
+            Text(verbatim: question.text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            HStack {
+                Spacer()
+                Button(question.decline) { model.keepItHere() }.buttonStyle(.kit(.soft)).fixedSize()
+                    .accessibilityIdentifier("voices.send.keep")
+                Button(question.confirm) { Task { await model.sendIt() } }.buttonStyle(.kit(.primary, hue: .play)).fixedSize()
+                    .accessibilityIdentifier("voices.send.confirm")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// One sentence under a part of a page.
 struct VoiceNoteLine: View {
     let note: VoicesModel.Note
@@ -118,6 +140,9 @@ private struct VoicePage: View {
             Section {
                 if let rented = voice.rented { RentedListen(model: model, state: state, voice: voice, rented: rented) } else { listen }
             } header: { Text("Listen") }
+            if let ask = model.sendAsk, case .play(voice.id, _) = ask.after, let question = ask.questions.first {
+                Section { SendCard(model: model, question: question) }
+            }
             if voice.canCopy {
                 Section {
                     HStack {
