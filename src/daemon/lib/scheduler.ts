@@ -602,7 +602,8 @@ export function dispatchDueTasks(options: {
  */
 function decideTask(input: { task: DaemonTask; state: TaskState; power: TickPower; now: Date }): GateVerdict {
     const { state, power } = input;
-    const waitedMs = state.powerHeld && state.slotAt ? input.now.getTime() - state.slotAt.getTime() : 0;
+    // From the slot at every decision, the first one too: a run whose slot is that old has missed its day already.
+    const waitedMs = state.slotAt ? input.now.getTime() - state.slotAt.getTime() : 0;
     const verdict = decide({
         gate: daemonGateId(input.task.name),
         inputs: power.inputs,

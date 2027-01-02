@@ -954,6 +954,9 @@ describe("power rules", () => {
         expect(await dispatchAt(IN_USE_HOLD_LIMIT_MS - 1, 80, held())).toBe(0);
         expect(await dispatchAt(IN_USE_HOLD_LIMIT_MS, 40, held())).toBe(0);
         expect(await dispatchAt(IN_USE_HOLD_LIMIT_MS, 80, held())).toBe(1);
+        // A missed run found past the limit is not held first and started at the recheck.
+        const missed = { nextRunAt: slot, slotAt: slot, attemptCount: 0, running: false };
+        expect(await dispatchAt(IN_USE_HOLD_LIMIT_MS, 80, missed)).toBe(1);
     });
 
     test("the child gets the decision in GT_POWER_DECIDED, so its nested gates do not ask again", async () => {
