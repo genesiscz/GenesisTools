@@ -3760,6 +3760,19 @@ describe("the editor window's item ops", () => {
         expect(project.texts?.[1]?.id).not.toBe(text);
     });
 
+    // Regression test: a copy at the end of the movie lasted 0.1 s, and one before a cut stood in the cut part.
+    test("duplicate starts where the movie plays again, and refuses a copy that nobody would see", () => {
+        let project = applyOp(wholeProject(source), { op: "text", from: 1, to: 3, text: "Hello" });
+        const id = project.texts?.[0]?.id ?? "";
+        project = applyOp(project, { op: "cut", from: 3, to: 6 });
+        project = applyOp(project, { op: "duplicate", id });
+        expect(project.texts?.[1]).toMatchObject({ startUs: 6_000_000, endUs: 8_000_000 });
+
+        project = applyOp(project, { op: "shape", from: 8, to: 9.8, kind: "box" });
+        const mark = project.shapes?.[0]?.id ?? "";
+        expect(() => applyOp(project, { op: "duplicate", id: mark })).toThrow("nothing of the movie plays after it");
+    });
+
     test("removeClickCircles takes out the circles at recorded clicks and keeps the rest", () => {
         let project = applyOp(withCursor(), { op: "annotateClicks" });
         project = applyOp(project, { op: "shape", from: 4, to: 5, kind: "circle" });
