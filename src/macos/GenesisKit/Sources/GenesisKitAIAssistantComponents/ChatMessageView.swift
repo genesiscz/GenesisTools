@@ -71,6 +71,8 @@ public struct ChatAnswerView: View, Equatable {
         public var undoRemember: (() -> Void)?
         /// Makes a new chat that ends with this answer. Nil while one is written.
         public var branch: (() -> Void)?
+        /// Hands a part of the chat to one of these models, which are those that the chat does not have.
+        public var handOver: (choices: [ChatChoice], choose: (ChatChoice.ID) -> Void)?
         public var readAloud: (() -> Void)?
         public var openKeptHere: () -> Void = {}
         public var openAnswers: (() -> Void)?
@@ -113,6 +115,8 @@ public struct ChatAnswerView: View, Equatable {
     var leftOut: [String]
     /// The name of the skill that the person picked for the question.
     var skill: String?
+    /// The list of sources starts closed, also with no card.
+    var sourcesStartClosed: Bool
     var choices: [ChatChoice]
     var chosen: ChatChoice.ID?
     /// What Command-F lights in the text.
@@ -137,7 +141,7 @@ public struct ChatAnswerView: View, Equatable {
          activity: String? = nil, state: ChatReply.State = .complete, note: String? = nil, isChecking: Bool = false,
          isStoring: Bool = false, isSaved: Bool = false, isSpeaking: Bool = false, readAloudMissing: String? = nil,
          orders: [ChatOrder] = [], newestOrder: UUID? = nil, leftOut: [String] = [], skill: String? = nil,
-         choices: [ChatChoice] = [], chosen: ChatChoice.ID? = nil, found: ChatFindMark? = nil, folds: ChatFolds? = nil,
+         sourcesStartClosed: Bool = false, choices: [ChatChoice] = [], chosen: ChatChoice.ID? = nil, found: ChatFindMark? = nil, folds: ChatFolds? = nil,
          ticks: ChatTicks? = nil, screens: PluginScreens = PluginScreens(), catalog: CommandCatalog = CommandCatalog([]),
          orderActions: ChatOrderActions = ChatOrderActions(), actions: Actions = Actions()) {
         self.id = id
@@ -164,6 +168,7 @@ public struct ChatAnswerView: View, Equatable {
         self.newestOrder = newestOrder
         self.leftOut = leftOut
         self.skill = skill
+        self.sourcesStartClosed = sourcesStartClosed
         self.choices = choices
         self.chosen = chosen
         self.found = found
@@ -182,6 +187,7 @@ public struct ChatAnswerView: View, Equatable {
             && a.activity == b.activity && a.state == b.state && a.note == b.note && a.isChecking == b.isChecking
             && a.isStoring == b.isStoring && a.givenFolds === b.givenFolds && a.orders == b.orders
             && a.newestOrder == b.newestOrder && a.givenTicks === b.givenTicks && a.leftOut == b.leftOut && a.skill == b.skill
+            && a.sourcesStartClosed == b.sourcesStartClosed
             && a.isSaved == b.isSaved && a.isSpeaking == b.isSpeaking && a.readAloudMissing == b.readAloudMissing
             && a.choices == b.choices && a.chosen == b.chosen && a.found == b.found && a.present == b.present
     }
@@ -190,7 +196,7 @@ public struct ChatAnswerView: View, Equatable {
     private var present: [Bool] {
         [actions.askAgain != nil, actions.askAgainWith != nil, actions.save != nil, actions.runEvery != nil,
          actions.remember != nil, actions.undoRemember != nil, actions.branch != nil, actions.readAloud != nil,
-         actions.openAnswers != nil, actions.menuOpened != nil]
+         actions.openAnswers != nil, actions.menuOpened != nil, actions.handOver != nil]
     }
 
     private var openSource: (ChatSource) -> Void { actions.openSource ?? { [screens] in screens.open($0) } }
@@ -217,6 +223,13 @@ public struct ChatAnswerView: View, Equatable {
 
     private var sentSoFar: ChatSent? { work?.sent ?? sent }
 
+    /// The model of this Mac gets what a step gave without a request. Every other one got it only when one left.
+    static func modelGotText(destination: ChatDestination?, sent: ChatSent?) -> Bool {
+        destination.map { $0.place == .thisMac || sent != nil } ?? true
+    }
+
+    var listStartsClosed: Bool { sourcesStartClosed || !orders.isEmpty }
+
     /// What a command did is read from its card. With the steps put away, one line for each command stays.
     private var steps: [ChatStep] {
         let all = ChatCommandSteps.shown(work?.steps ?? [], orders: orders, own: { screens.words(for: $0) })
@@ -233,7 +246,8 @@ public struct ChatAnswerView: View, Equatable {
             }
             if !steps.isEmpty {
                 ChatStepsView(answer: id, steps: steps, sources: sources, detail: detail, folds: folds,
-                              screens: screens, catalog: catalog, openSource: openSource)
+                              screens: screens, catalog: catalog,
+                              modelGot: Self.modelGotText(destination: destination, sent: sentSoFar), openSource: openSource)
             }
             if !text.isEmpty {
                 ChatAnswerText(text: text, sources: sources, unverified: unverified, found: found)
@@ -247,16 +261,18 @@ public struct ChatAnswerView: View, Equatable {
             }
             if let row = stateRow {
                 ChatStateRow(symbol: row.symbol, text: row.text, tint: row.tint,
+                             first: state == .failed ? screens.failedActions(of: id) : [],
                              retry: state == .failed ? actions.askAgain : nil)
             }
+            // A card that holds the answer waits while the answer is made. Every other one comes with the finished answer.
+            ForEach(state == .working ? orders.filter(\.holdsTheAnswer) : orders) { order in
+                ChatOrderCard(order: order, about: catalog.command(order.command)?.about, screens: screens, ticks: givenTicks,
+                              takesReturn: order.id == newestOrder, catalog: catalog, actions: orderActions)
+            }
             if state != .working {
-                ForEach(orders) { order in
-                    ChatOrderCard(order: order, about: catalog.command(order.command)?.about, screens: screens, ticks: givenTicks,
-                                  takesReturn: order.id == newestOrder, catalog: catalog, actions: orderActions)
-                }
                 if !sources.isEmpty {
                     ChatSourcesView(answer: id, sources: sources, screens: screens, folds: folds,
-                                    isShortAnswer: text.count <= 280, startsClosed: !orders.isEmpty)
+                                    isShortAnswer: text.count <= 280, startsClosed: listStartsClosed)
                 }
                 footer
                 if state == .complete {
@@ -297,6 +313,13 @@ public struct ChatAnswerView: View, Equatable {
         }
     }
 
+    private var handOver: ChatAskWith? {
+        actions.handOver.map { offer in
+            ChatAskWith(choices: offer.choices, choose: offer.choose, setUp: actions.openAnswers ?? actions.openKeptHere,
+                        opened: actions.menuOpened, panel: actions.panel)
+        }
+    }
+
     private var wholeFooter: some View {
         let line = ChatWords.footerLine(model: model, seconds: work?.seconds, usage: usage, sent: sentSoFar,
                                         destination: destination, isDone: state == .complete, words: words)
@@ -317,7 +340,7 @@ public struct ChatAnswerView: View, Equatable {
                               reading: isDone && !text.isEmpty ? actions.readAloud.map {
                                   ChatReading(isReading: isSpeaking, missing: readAloudMissing, toggle: $0)
                               } : nil,
-                              branch: actions.branch, askWith: askWith)
+                              branch: actions.branch, askWith: askWith, handOver: handOver)
     }
 }
 

@@ -53,12 +53,37 @@ extension View {
     }
 }
 
+/// "Hand to Another Model": the same list of models, and what a choice does there.
+public struct ChatHandOverList: View {
+    public let askWith: ChatAskWith
+    public let close: () -> Void
+
+    public init(askWith: ChatAskWith, close: @escaping () -> Void) {
+        self.askWith = askWith
+        self.close = close
+    }
+
+    public var body: some View {
+        var list = ChatAskWithList(choices: askWith.choices, chosen: nil) { id in
+            close()
+            askWith.choose(id)
+        } setUp: {
+            close()
+            askWith.setUp()
+        }
+        list.head = String(localized: "A new chat with this model. You pick what goes along first.")
+        return list.task { await askWith.opened?() }
+    }
+}
+
 public struct ChatAskWithList: View {
     @Environment(\.assistantLook) private var look
     public let choices: [ChatChoice]
     public var chosen: ChatChoice.ID?
     public let choose: (ChatChoice.ID) -> Void
     public let setUp: () -> Void
+    /// The line over the models, which says what a choice does.
+    public var head = String(localized: "For this answer only. The chat keeps its model.")
 
     public init(choices: [ChatChoice], chosen: ChatChoice.ID? = nil, choose: @escaping (ChatChoice.ID) -> Void,
                 setUp: @escaping () -> Void) {
@@ -70,7 +95,7 @@ public struct ChatAskWithList: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("For this answer only. The chat keeps its model.")
+            Text(verbatim: head)
                 .font(look.font(.caption, size: 12, weight: .regular))
                 .foregroundColor(look.colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -47,11 +47,14 @@ public struct ChatStateRow: View {
     public var tint: Color?
     /// Only a failed turn offers to try again.
     public var retry: (() -> Void)?
+    /// The presses that stand before "Try Again", because they can work when it cannot.
+    public var first: [ScreenAction] = []
 
-    public init(symbol: String, text: String, tint: Color? = nil, retry: (() -> Void)? = nil) {
+    public init(symbol: String, text: String, tint: Color? = nil, first: [ScreenAction] = [], retry: (() -> Void)? = nil) {
         self.symbol = symbol
         self.text = text
         self.tint = tint
+        self.first = first
         self.retry = retry
     }
 
@@ -66,6 +69,11 @@ public struct ChatStateRow: View {
                 .foregroundColor(look.colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(first) { one in
+                Button(one.title, action: one.run)
+                    .controlSize(.small)
+                    .fixedSize()
+            }
             if let retry {
                 Button(String(localized: "Try Again"), action: retry)
                     .controlSize(.small)
@@ -108,11 +116,15 @@ public struct ChatTurnFooter: View {
     public var branch: (() -> Void)?
     /// Offers the other models, beside "Ask Again".
     public var askWith: ChatAskWith?
+    /// "Hand to Another Model…" in the menu "More", with the models that the chat does not have.
+    public var handOver: ChatAskWith?
+    @State private var isHandingOver = false
 
     public init(line: String? = nil, text: String, withSteps: (() -> String)? = nil, askAgain: (() -> Void)? = nil,
                 leftOut: [String] = [], openKeptHere: @escaping () -> Void = {}, skill: String? = nil, save: (() -> Void)? = nil,
                 isSaved: Bool = false, runEvery: (() -> Void)? = nil, remember: (() -> Void)? = nil, undo: (() -> Void)? = nil,
-                reading: ChatReading? = nil, branch: (() -> Void)? = nil, askWith: ChatAskWith? = nil) {
+                reading: ChatReading? = nil, branch: (() -> Void)? = nil, askWith: ChatAskWith? = nil, handOver: ChatAskWith? = nil) {
+        self.handOver = handOver
         self.line = line
         self.text = text
         self.withSteps = withSteps
@@ -172,7 +184,13 @@ public struct ChatTurnFooter: View {
                     .buttonStyle(.plain)
                     if let askWith { ChatAskWithButton(askWith: askWith) }
                 }
-                if withSteps != nil || remember != nil || runEvery != nil || branch != nil { more }
+                if withSteps != nil || remember != nil || runEvery != nil || branch != nil || handOver != nil {
+                    more
+                        .popover(isPresented: $isHandingOver, arrowEdge: .top) {
+                            if let handOver { ChatHandOverList(askWith: handOver) { isHandingOver = false } }
+                        }
+                        .takesEscape(handOver?.panel, whileOpen: isHandingOver) { isHandingOver = false }
+                }
             }
         }
     }
@@ -189,6 +207,9 @@ public struct ChatTurnFooter: View {
             if let remember { Button(String(localized: "Remember…"), systemImage: "brain", action: remember) }
             if let runEvery { Button(String(localized: "Run This Every…"), systemImage: "repeat", action: runEvery) }
             if let branch { Button(String(localized: "Branch from Here"), systemImage: "arrow.triangle.branch", action: branch) }
+            if handOver != nil {
+                Button(String(localized: "Hand to Another Model…"), systemImage: "arrowshape.turn.up.right") { isHandingOver = true }
+            }
         } label: {
             ChatActionLabel(title: String(localized: "More"), symbol: "ellipsis")
         }
@@ -202,12 +223,13 @@ public struct ChatTurnFooter: View {
         let text = Text(verbatim: note)
             .font(look.font(.caption, size: 11, weight: .regular))
             .foregroundColor(look.colors.textSecondary)
-        let link = ChatLinkButton(title: String(localized: "Change"), action: openKeptHere)
-            .help(words.leftOutHelp)
+        let link = words.leftOutChange.map { title in
+            ChatLinkButton(title: title, action: openKeptHere).help(words.leftOutHelp)
+        }
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: look.sizes.sm) {
                 text.lineLimit(1).fixedSize()
-                link.fixedSize()
+                link?.fixedSize()
             }
             VStack(alignment: .leading, spacing: look.sizes.xs) {
                 text.fixedSize(horizontal: false, vertical: true)

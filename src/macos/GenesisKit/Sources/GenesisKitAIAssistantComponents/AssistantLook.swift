@@ -51,6 +51,8 @@ nonisolated public struct AssistantLook: Sendable {
     public var corners = Corners()
     /// A card shows a long path in full, so that the person sees all of what a press opens. True: it folds one behind a link.
     public var foldsLongPaths = false
+    /// True: sources of which none has a picture stand as compact rows. False: each has its card, as with a picture.
+    public var rowsWithoutPicture = false
     /// Nil: the window follows the system.
     public var scheme: ColorScheme?
     public init(colors: Colors = Colors(), scheme: ColorScheme? = nil) { self.colors = colors; self.scheme = scheme }

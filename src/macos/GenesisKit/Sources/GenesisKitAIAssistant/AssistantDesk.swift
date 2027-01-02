@@ -138,6 +138,18 @@ public final class AssistantDesk: ObservableObject {
         return chat
     }
 
+    /// The chat that a hand-over made: it opens with the cursor in its field.
+    public func openContinued(_ id: ChatID) async {
+        if let shelf = setup.store as? ChatShelf, await shelf.isPrivate(id) { privateChats.insert(id) }
+        await reloadList()
+        // A search in the list can hide it.
+        var summary = chats.first { $0.id == id }
+        if summary == nil { summary = await allChats().first { $0.id == id } }
+        guard let summary else { return setup.announce(String(localized: "That chat is not there any more.")) }
+        await open(summary)
+        focus()
+    }
+
     public func open(_ summary: ChatSummary) async {
         guard summary.id != open.id else { return }
         let chat = chat(summary.id)
@@ -220,6 +232,11 @@ public final class AssistantDesk: ObservableObject {
 
     /// The chat that is open, when the list shows it: what a key in the list may act on.
     public var openChat: ChatSummary? { chats.first { $0.id == open.id } }
+
+    /// A question that waits at the card of a handover ends when its window closes, and nothing leaves.
+    public func endHandovers() {
+        Task { [talker = setup.talker] in await talker.doors.orders?.endHandovers(in: nil) }
+    }
 
     /// The window of the chat closed. The next one starts with the whole list, and not with the words that were looked for.
     public func listCloses() {

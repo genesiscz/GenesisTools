@@ -59,6 +59,8 @@ public final class BarModel: ObservableObject {
         front = nil
         note = nil
         hide()
+        // The window can show the same chat with its card. Then it stays.
+        if !isWindowShown() { desk.endHandovers() }
     }
 
     func escape() {

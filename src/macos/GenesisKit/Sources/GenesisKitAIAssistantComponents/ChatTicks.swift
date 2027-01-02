@@ -45,14 +45,15 @@ public final class ChatTicks {
 
     /// Several targets are waiting, and this order can take several at once.
     public func hasBoxes(_ order: ChatOrder) -> Bool {
-        takesSeveral(order) && order.targets.count > 1 && order.targets.contains { $0.state == .offered }
+        (takesSeveral(order) || order.command == HandoverCard.command) && order.targets.count > 1 && order.targets.contains { $0.state == .offered }
     }
 
     /// The places that the main button acts on. Without boxes that is all that waits, and nothing of a choice.
     public func ticked(_ order: ChatOrder) -> [Int] {
         let waiting = order.targets.indices.filter { order.targets[$0].state == .offered }
         // Nothing is opened with a field that is not right.
-        guard keyRuns(order), draft(of: order)?.problem == nil else { return [] }
+        // No key runs the card of a handover, and its own button still acts on what is ticked.
+        guard keyRuns(order) || order.command == HandoverCard.command, draft(of: order)?.problem == nil else { return [] }
         guard hasBoxes(order) else { return order.isChoice ? [] : waiting }
         let chosen = chosen[order.id] ?? Self.first(order)
         return waiting.filter(chosen.contains)
@@ -67,8 +68,16 @@ public final class ChatTicks {
         chosen[order.id] = isOn ? Set(order.targets.indices) : []
     }
 
+    /// What the card of a handover says about the size of the rows that are ticked. Nil: none is.
+    public func handedSize(of order: ChatOrder) -> String? {
+        let places = ticked(order)
+        guard order.command == HandoverCard.command, !places.isEmpty else { return nil }
+        return HandoverCard.size(places.reduce(0) { $0 + (order.targets[$1].characters ?? order.targets[$1].detail.count) })
+    }
+
     /// "Open all" starts with all, except what can sign in or carries a key. A choice starts with none.
     private static func first(_ order: ChatOrder) -> Set<Int> {
-        order.isChoice ? [] : Set(order.targets.indices.filter { order.targets[$0].warning == nil })
+        if order.command == HandoverCard.command { return order.ticked ?? Set(order.targets.indices) }
+        return order.isChoice ? [] : Set(order.targets.indices.filter { order.targets[$0].warning == nil })
     }
 }

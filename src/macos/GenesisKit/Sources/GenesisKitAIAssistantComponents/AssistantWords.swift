@@ -28,6 +28,10 @@ nonisolated public struct AssistantWords: Sendable {
     public var chatGoes: @Sendable (String) -> String = { String(localized: "“\($0)” goes away.") }
     /// Under an answer that a model did not get all of: what was left out.
     public var leftOut: @Sendable ([String]) -> String = { String(localized: "Left out for this model: \($0.joined(separator: ", "))") }
+    /// The head of the sources when the answer has no number, as the answers of a small model. Nil: "Sources".
+    public var sourcesWithoutNumbers: String?
+    /// The link beside it, which opens where that can be changed. Nil: the app has no such place, and no link stands.
+    public var leftOutChange: String? = String(localized: "Change")
     /// Under a pointer on the link beside it.
     public var leftOutHelp = String(localized: "Open the list of what is left out")
     /// Beside an answer while it is compared with its sources.
@@ -74,10 +78,15 @@ nonisolated public struct AssistantWords: Sendable {
     public var appOffersHelper = String(localized: "The app offers it: the model on this Mac could not answer.")
     public var goesAlong: @Sendable (Int, String) -> String = { String(localized: "What goes along: \($0) sources, \($1)") }
 
+    /// Nil for a thing without a date, such as a note: `distantPast` has a time of the day too.
+    private static func clock(_ date: Date) -> String? {
+        date == .distantPast ? nil : date.formatted(date: .omitted, time: .shortened)
+    }
+
     public static let standard = AssistantWords(
-        sourceLabel: { [$0.item.place, $0.item.time.formatted(date: .omitted, time: .shortened)].compactMap(\.self).joined(separator: ", ") },
+        sourceLabel: { [$0.item.place, clock($0.item.time)].compactMap(\.self).joined(separator: ", ") },
         sourcesCount: { $0 == 1 ? String(localized: "1 source") : String(localized: "\($0) sources") },
-        sourceChip: { [$1, $0.formatted(date: .abbreviated, time: .shortened)].compactMap(\.self).joined(separator: ", ") },
+        sourceChip: { [$1, $0 == .distantPast ? nil : $0.formatted(date: .abbreviated, time: .shortened)].compactMap(\.self).joined(separator: ", ") },
         sentLine: { sent, destination in
             sent.map { String(localized: "\($0.bytes.formatted(.byteCount(style: .file))) sent to \(destination.model)") }
         },

@@ -11,6 +11,17 @@ import XCTest
 @testable import GenesisKitAIAssistantComponents
 
 @MainActor
+final class ChatShortModelNameTests: XCTestCase {
+    func testANarrowPlaceDropsTheCompanyAndNeverAVersion() {
+        let claude = "Claude (Anthropic)"
+        XCTAssertEqual(ChatModelWords.short("Claude Opus 5.6", provider: claude), "Opus 5.6")
+        XCTAssertEqual(ChatModelWords.short("Claude 3.5 Sonnet", provider: claude), "Claude 3.5 Sonnet")
+        XCTAssertEqual(ChatModelWords.short("Gemini 3 Pro", provider: "Gemini (Google)"), "Gemini 3 Pro")
+        XCTAssertEqual(ChatModelWords.short("GPT-5.6", provider: "GPT (OpenAI)"), "GPT-5.6")
+        XCTAssertEqual(ChatModelWords.short("Invented Large", provider: claude), "Invented Large")
+    }
+}
+
 final class ChatListAndPickerTests: XCTestCase {
     private var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)

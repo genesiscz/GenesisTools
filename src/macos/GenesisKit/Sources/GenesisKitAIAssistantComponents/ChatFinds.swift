@@ -79,10 +79,14 @@ nonisolated public struct ChatFindSources: Sendable {
     public var pause: Duration
     /// How long the search of all files may run.
     public var limit: Duration
+    /// A search of the app for things of its own. It is asked at each letter, from the first one, and its rows come
+    /// first. It waits for `pause`, may run for `limit`, and an answer for words that are gone is dropped.
+    public var things: (@Sendable (String) async -> [NamedThing])?
 
     public init(files: (any ChatFileSearch)? = nil, contacts: (any ChatContactSearch)? = nil,
                 contactAttachment: (@Sendable (ChatContact) -> ChatAttachment)? = nil, home: String = NSHomeDirectory(),
-                store: String? = nil, pause: Duration = .milliseconds(200), limit: Duration = .milliseconds(1_500)) {
+                store: String? = nil, pause: Duration = .milliseconds(200), limit: Duration = .milliseconds(1_500),
+                things: (@Sendable (String) async -> [NamedThing])? = nil) {
         self.files = files
         self.contacts = contacts
         self.contactAttachment = contactAttachment
@@ -90,6 +94,7 @@ nonisolated public struct ChatFindSources: Sendable {
         self.store = store
         self.pause = pause
         self.limit = limit
+        self.things = things
     }
 }
 
@@ -114,7 +119,7 @@ public final class ChatFinder: ObservableObject {
         typed = words
         search?.cancel()
         search = nil
-        guard words.count >= Self.fewestLetters else {
+        guard words.count >= Self.fewestLetters || (sources.things != nil && !words.isEmpty) else {
             if !found.isEmpty { found = [] }
             return
         }
@@ -130,9 +135,12 @@ public final class ChatFinder: ObservableObject {
         search = Task { [weak self] in
             try? await Task.sleep(for: pause)
             guard !Task.isCancelled else { return }
-            async let files = Self.files(words, sources)
-            async let people = Self.people(words, sources)
-            let all = await files + people
+            async let own = Self.own(words, sources)
+            // The files and the people of the Mac start after the second letter.
+            let isLong = words.count >= Self.fewestLetters
+            async let files = isLong ? Self.files(words, sources) : []
+            async let people = isLong ? Self.people(words, sources) : []
+            let all = await own + files + people
             guard !Task.isCancelled, let self, self.typed == words else { return }
             self.found = all
         }
@@ -169,16 +177,26 @@ public final class ChatFinder: ObservableObject {
         return picked.map { NamedThing(file: $0.url, home: sources.home) }
     }
 
+    private nonisolated static func own(_ words: String, _ sources: ChatFindSources) async -> [NamedThing] {
+        guard let things = sources.things else { return [] }
+        return await bounded(sources.limit) { await things(words) }.map { thing in
+            var thing = thing
+            thing.isFound = true
+            return thing
+        }
+    }
+
     /// Cancels the search after the limit and takes what it had.
-    private nonisolated static func bounded(_ limit: Duration,
-                                            _ search: @escaping @Sendable () async -> [FoundFile]) async -> [FoundFile] {
-        await withTaskGroup(of: [FoundFile]?.self) { group in
+    private nonisolated static func bounded<Found: Sendable>(
+        _ limit: Duration, _ search: @escaping @Sendable () async -> [Found]
+    ) async -> [Found] {
+        await withTaskGroup(of: [Found]?.self) { group in
             group.addTask { await search() }
             group.addTask {
                 try? await Task.sleep(for: limit)
                 return nil
             }
-            var found: [FoundFile] = []
+            var found: [Found] = []
             while let next = await group.next() {
                 group.cancelAll()
                 if let next { found = next }
@@ -208,16 +226,20 @@ nonisolated extension NamedThing {
         if folder == home || folder.hasPrefix(home + "/") { folder = "~" + folder.dropFirst(home.count) }
         self.init(id: url.path, symbol: "doc", title: name, detail: folder,
                   chip: ChatChip(.file(AttachedFile(name: name, text: "", url: url)), label: name, symbol: "doc"))
+        isFound = true
     }
 
     public init(contact: ChatContact, attachment: ChatAttachment) {
         let detail = String(localized: "Contact")
         self.init(id: detail + " " + contact.name, symbol: "person", title: contact.name, detail: detail,
                   chip: ChatChip(attachment, label: contact.name, symbol: "person"))
+        isFound = true
     }
 
     public static var lookInContacts: NamedThing {
-        NamedThing(id: lookInContactsID, symbol: "person.crop.circle.badge.questionmark",
-                   title: String(localized: "Look in Contacts…"), detail: String(localized: "Contact"))
+        var row = NamedThing(id: lookInContactsID, symbol: "person.crop.circle.badge.questionmark",
+                             title: String(localized: "Look in Contacts…"), detail: String(localized: "Contact"))
+        row.isFound = true
+        return row
     }
 }

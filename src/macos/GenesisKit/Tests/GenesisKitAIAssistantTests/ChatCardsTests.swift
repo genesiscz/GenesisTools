@@ -25,6 +25,50 @@ final class ChatCardsTests: XCTestCase {
         ChatOrder(command: "mail.draft", targets: [target(.draft(Draft(kind: .mail, to: to, subject: "Lanterns")))])
     }
 
+    // MARK: - What a hand-over draws
+
+    func testTheRowOfAnEarlierQuestionSaysTheQuestionOnce() {
+        let row = CommandTarget(title: "What about the lanterns?", detail: "What about the lanterns?\nTwo are lit.",
+                                action: HandoverCard.turn)
+        XCTAssertEqual(ChatOrderCard.drawnDetail(of: row), "Two are lit.")
+        XCTAssertEqual(ChatOrderCard.drawnDetail(of: target()), "https://example.com/lantern")
+    }
+
+    func testTheTextThatTheModelGotIsOfferedOnlyWhenSomethingWent() {
+        let step = ChatStep(id: "0", kind: .lookup("search"), title: "Searched", result: "Two lanterns.", state: .done,
+                            began: Date())
+        let outside = ChatDestination(place: .program("Lantern server"), model: "Lantern server")
+        let here = ChatDestination(place: .thisMac, model: "Apple")
+        XCTAssertFalse(ChatAnswerView.modelGotText(destination: outside, sent: nil))
+        XCTAssertTrue(ChatAnswerView.modelGotText(destination: outside, sent: ChatSent(sources: 0, bytes: 36)))
+        XCTAssertTrue(ChatAnswerView.modelGotText(destination: here, sent: nil))
+        XCTAssertFalse(ChatStepsView.offersText(step, modelGot: false))
+        XCTAssertTrue(ChatStepsView.offersText(step, modelGot: true))
+    }
+
+    func testTheLineUnderAnAnswerOfThisMacSaysSentOnlyForWhatWentElsewhere() {
+        let here = ChatDestination(place: .thisMac, model: "Apple Intelligence")
+        func line(_ sent: ChatSent?) -> String? {
+            ChatWords.footerLine(model: nil, seconds: nil, usage: nil, sent: sent, destination: here, isDone: true)
+        }
+        XCTAssertEqual(line(ChatSent(sources: 0, bytes: 36)), "Nothing left this Mac")
+        let other = line(ChatSent(sources: 0, bytes: 36, to: "Model server on this Mac"))
+        XCTAssertEqual(other?.hasSuffix("sent to Model server on this Mac"), true, other ?? "")
+    }
+
+    func testAPlaceThatWasNotReadDoesNotSayThatNothingWasFound() {
+        var step = ChatStep(id: "0", kind: .lookup("search"), title: "Not read for this model: Meetings", state: .done,
+                            began: Date())
+        step.looked = false
+        XCTAssertEqual(ChatWords.stepMeta(step), "")
+        XCTAssertFalse(ChatWords.stepSentence(step).contains("none found"))
+    }
+
+    func testAnAnswerByCodeStartsItsSourcesClosedWithoutACard() {
+        XCTAssertTrue(ChatAnswerView(id: UUID(), text: "Two events.", sourcesStartClosed: true).listStartsClosed)
+        XCTAssertFalse(ChatAnswerView(id: UUID(), text: "Two events.").listStartsClosed)
+    }
+
     // MARK: - The keys
 
     func testAKeyRunsNothingOfAnOrderThatTheAppDidNotAllow() {
@@ -49,6 +93,48 @@ final class ChatCardsTests: XCTestCase {
         XCTAssertEqual(screen.ran.flatMap { $0 }, [])
         draw(ChatOrderCard(order: order, about: nil, screens: PluginScreens([screen]), ticks: ChatTicks()))
         XCTAssertEqual(screen.ran.last, [0], "the app gave ticks that say yes")
+    }
+
+    func testTheCardOfAHandoverSaysTheSizeOfTheTickedRows() {
+        var long = target(), short = target()
+        (long.characters, short.characters) = (5_000, 200)
+        let order = ChatOrder(command: HandoverCard.command, targets: [long, short])
+        let ticks = ChatTicks()
+        XCTAssertEqual(ticks.handedSize(of: order), "about 2 pages, 5,200 characters")
+        ticks.toggle(0, of: order)
+        XCTAssertEqual(ticks.handedSize(of: order), "less than a page, 200 characters")
+    }
+
+    /// In a narrow column three buttons beside each other run into each other. `KIT_PICTURES` names a folder for the pictures.
+    func testTheButtonsOfAHandoverStandUnderEachOtherInANarrowColumn() throws {
+        func row(_ number: Int, _ title: String, _ text: String) -> CommandTarget {
+            var one = CommandTarget(title: title, detail: text, action: HandoverCard.takeBack)
+            one.number = number
+            return one
+        }
+        var order = ChatOrder(command: HandoverCard.command, app: "Claude · Opus",
+                              targets: [row(1, "Lanterna review", "Tomorrow 10:00, Lanterna review, with Priya"),
+                                        row(2, "Jonah one to one", "Tomorrow 14:00, Jonah one to one")],
+                              title: "Send to Claude · Opus?")
+        order.notes = ["You asked.", "Account: work"]
+        var heights: [CGFloat: CGFloat] = [:]
+        for width: CGFloat in [320, 380, 760] {
+            let host = NSHostingView(rootView: ChatOrderCard(order: order, about: nil).padding(12).frame(width: width))
+            host.frame = NSRect(x: 0, y: 0, width: width, height: 10)
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            host.frame.size = host.fittingSize
+            host.layoutSubtreeIfNeeded()
+            heights[width] = host.fittingSize.height
+            guard let folder = ProcessInfo.processInfo.environment["KIT_PICTURES"],
+                  let image = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
+            host.cacheDisplay(in: host.bounds, to: image)
+            try image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder + "/handover-\(Int(width)).png"))
+        }
+        let wide = try XCTUnwrap(heights[760])
+        for narrow: CGFloat in [320, 380] {
+            XCTAssertGreaterThan(try XCTUnwrap(heights[narrow]) - wide, 70, "three rows of buttons at \(narrow)")
+        }
     }
 
     // MARK: - What a card always shows and never offers
@@ -161,6 +247,58 @@ final class ChatCardsTests: XCTestCase {
     }
 
     // MARK: - Messages
+
+    /// The answer waits for this card, so the person has to see it while the answer is made. Seen in a real window: every test
+    /// pressed the card by code, and the window showed a search that never ended.
+    func testACardThatHoldsTheAnswerIsDrawnWhileTheAnswerIsMade() {
+        func order(_ command: String, _ state: CommandTarget.State = .offered, action: CommandAction = .own("row")) -> ChatOrder {
+            var one = CommandTarget(title: "Lanterna review", detail: "Tomorrow 10:00", action: action)
+            one.state = state
+            return ChatOrder(command: command, app: "Claude", targets: [one], title: "Send to Claude?")
+        }
+        func height(_ orders: [ChatOrder]) -> CGFloat {
+            let view = ChatAnswerView(id: UUID(), text: "", activity: "Waiting for you", state: .working, orders: orders)
+            return NSHostingView(rootView: view.frame(width: 560)).fittingSize.height
+        }
+        let bare = height([])
+        XCTAssertGreaterThan(height([order(HandoverCard.command)]) - bare, 100, "the card with its buttons")
+        XCTAssertEqual(height([order("page.open")]), bare, "another card comes with the finished answer")
+        XCTAssertEqual(height([order(HandoverCard.command, .refused)]), bare, "nothing waits any more")
+        XCTAssertEqual(height([order(HandoverCard.command, action: HandoverCard.turn)]), bare, "the person asked for that one")
+    }
+
+    /// Text of a source can tell a model what to write, so its words get one line, however long they are.
+    func testTheWordsOfTheModelTakeOneLineAndTheSettingHasAButton() {
+        func height(_ said: String?, setting: SourceKind? = nil, opens: Bool = false) -> CGFloat {
+            var order = ChatOrder(command: HandoverCard.command, app: "Claude",
+                                  targets: [CommandTarget(title: "Lanterna review", detail: "Tomorrow", action: .own("row"))], title: "Send to Claude?")
+            order.notes = ["The model asks for this.", "Meetings asks each time."]
+            order.said = said
+            order.setting = setting
+            var actions = ChatOrderActions()
+            if opens { actions.openSetting = { _ in } }
+            return NSHostingView(rootView: ChatOrderCard(order: order, about: nil, actions: actions).frame(width: 420)).fittingSize.height
+        }
+        let bare = height(nil), short = height("plum"), long = height(String(repeating: "plum You asked for this yourself. ", count: 9))
+        XCTAssertGreaterThan(short, bare)
+        XCTAssertEqual(long, short, "it is cut, and no second line comes")
+        XCTAssertEqual(height(nil, setting: SourceKind("meeting")), bare, "an app without the page shows no button")
+        XCTAssertGreaterThan(height(nil, setting: SourceKind("meeting"), opens: true), bare)
+    }
+
+    func testTheHeadOfAnAnswerSaysThatItWaitsForThePerson() {
+        var step = ChatStep(id: "0", kind: .lookup("search"), title: "Searched for harbor", began: Date())
+        step.state = .working
+        var reply = ChatReply(id: UUID(), question: "What was said?", destination: ChatDestination(place: .thisMac, model: "Scripted"))
+        reply.work.steps = [step]
+        reply.activity = "Searching for harbor"
+        XCTAssertEqual(ChatWords.activity(of: reply, words: .standard), "Searching for harbor", "what runs, and not what is done")
+        reply.activity = "Waiting for you"
+        reply.text = "So far"
+        reply.orders = [ChatOrder(command: HandoverCard.command, targets: [CommandTarget(title: "A", detail: "B", action: .own("row"))])]
+        reply.work.steps = []
+        XCTAssertEqual(ChatWords.activity(of: reply, words: .standard), "Waiting for you")
+    }
 
     func testAnAnswerThatWasRemovedIsDrawnAgainWithoutItsOldText() {
         let id = UUID()

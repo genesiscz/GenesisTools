@@ -60,7 +60,8 @@ private struct ChatPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ChatHead(session: session, toggleList: toggleList, close: close, renaming: $renaming, deleting: $deleting)
+            ChatHead(session: session, toggleList: toggleList, close: close, openAnswers: openAnswers, renaming: $renaming,
+                     deleting: $deleting)
             Divider().overlay(look.colors.glassBorder)
             ChatFindLine(session: session, live: session.live, find: session.find)
             ChatThreadView(session: session, live: session.live, openSource: openSource, openAnswers: openAnswers,
@@ -117,12 +118,16 @@ struct ChatHead: View {
 
     @AppStorage private var detail: ChatDetail
     @State private var width: CGFloat = 520
+    @State private var isHandingOver = false
+    /// The page of the models, from the list of "Hand to Another Model".
+    var openAnswers: () -> Void
 
     init(session: AssistantChat, toggleList: (() -> Void)? = nil, close: (() -> Void)? = nil,
-         renaming: Binding<ChatSummary?>, deleting: Binding<ChatSummary?>) {
+         openAnswers: @escaping () -> Void = {}, renaming: Binding<ChatSummary?>, deleting: Binding<ChatSummary?>) {
         self.session = session
         self.toggleList = toggleList
         self.close = close
+        self.openAnswers = openAnswers
         _renaming = renaming
         _deleting = deleting
         _detail = AppStorage(wrappedValue: .everything, session.desk.setup.keys.detail)
@@ -152,6 +157,11 @@ struct ChatHead: View {
             Spacer(minLength: look.sizes.sm)
             detailMenu
             moreMenu
+                .popover(isPresented: $isHandingOver, arrowEdge: .bottom) {
+                    ChatHandOverList(askWith: ChatAskWith(choices: session.handOverModels, choose: { model in
+                        Task { await session.handOver(to: model) }
+                    }, setUp: openAnswers, opened: { await session.modelMenuOpened() })) { isHandingOver = false }
+                }
             ChatIcon("square.and.pencil", String(localized: "New Chat (Command N)")) { session.desk.newChat() }
                 .keyboardShortcut("n", modifiers: .command)
             if let close {
@@ -212,6 +222,9 @@ struct ChatHead: View {
     private var moreMenu: some View {
         Menu {
             Button(String(localized: "New Private Chat")) { session.desk.newChat(isPrivate: true) }
+            if !session.handOverModels.isEmpty, !session.entries.isEmpty {
+                Button(String(localized: "Hand to Another Model…")) { isHandingOver = true }.disabled(session.isBusy)
+            }
             Divider()
             Button(String(localized: "Export as Text…")) {
                 if let stored { ChatEditsOfDesk.export(stored, of: session.desk) }

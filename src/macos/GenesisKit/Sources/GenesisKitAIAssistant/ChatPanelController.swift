@@ -21,6 +21,8 @@ public struct ChatWindowHost {
     /// True: another place of the app showed the chat, so no window opens.
     public var showsElsewhere: () -> Bool = { false }
     public var dress: (NSWindow) -> Void = { _ in }
+    /// Where the window stands among the others, asked at each open. The app gives `.normal` for a plain window.
+    public var level: () -> NSWindow.Level = { .floating }
     /// The screen that a test wants its windows on.
     public var testScreen: () -> NSScreen? = { nil }
     /// Brings the panel up and gives it the keys. A test gives its own, so that no window shows.
@@ -60,6 +62,7 @@ public final class ChatPanelController: NSObject, NSWindowDelegate {
         if host.showsElsewhere() { return }
         let panel = self.panel ?? make()
         self.panel = panel
+        panel.level = host.level()
         // The panel takes the keyboard without the app: macOS may refuse to activate an app that is not in front.
         host.show(panel)
         host.desk().focus()
@@ -73,7 +76,6 @@ public final class ChatPanelController: NSObject, NSWindowDelegate {
         panel.title = host.title()
         host.dress(panel)
         panel.isReleasedWhenClosed = false
-        panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
         // Room for the list of chats and for the tool row of the field beside it.
@@ -99,6 +101,7 @@ public final class ChatPanelController: NSObject, NSWindowDelegate {
     public func windowWillClose(_ notification: Notification) {
         host.windowCloses()
         host.desk().listCloses()
+        host.desk().endHandovers()
         panel?.contentViewController = nil
         panel = nil
     }

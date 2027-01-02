@@ -8,29 +8,31 @@
 import CoreGraphics
 import Foundation
 
-nonisolated enum BarRules {
+public nonisolated enum BarRules {
     /// A bar that is opened again this long after it closed still shows its last answer.
-    static let remembers: TimeInterval = 10 * 60
-    static let width: CGFloat = 680
+    public static let remembers: TimeInterval = 10 * 60
+    public static let width: CGFloat = 680
 
-    static func keepsLast(closedAt: Date?, now: Date) -> Bool {
+    public static func keepsLast(closedAt: Date?, now: Date) -> Bool {
         closedAt.map { now.timeIntervalSince($0) <= remembers } ?? false
     }
 
-    struct Screen: Equatable {
-        var frame: CGRect
-        var visible: CGRect
+    public struct Screen: Equatable {
+        public var frame: CGRect
+        public var visible: CGRect
+
+        public init(frame: CGRect, visible: CGRect) { (self.frame, self.visible) = (frame, visible) }
     }
 
     /// The screen that holds the pointer, else the first one.
-    static func screen(under pointer: CGPoint, of screens: [Screen]) -> Screen? {
+    public static func screen(under pointer: CGPoint, of screens: [Screen]) -> Screen? {
         screens.first { $0.frame.contains(pointer) } ?? screens.first
     }
 
-    static func tallest(on visible: CGRect) -> CGFloat { visible.height * 0.6 }
+    public static func tallest(on visible: CGRect) -> CGFloat { visible.height * 0.6 }
 
     /// The top stays in the upper third, and the bar grows downward.
-    static func frame(height: CGFloat, on visible: CGRect) -> CGRect {
+    public static func frame(height: CGFloat, on visible: CGRect) -> CGRect {
         let width = min(width, visible.width - 32)
         let tall = min(height, tallest(on: visible))
         return CGRect(x: visible.midX - width / 2, y: visible.maxY - visible.height * 0.2 - tall,

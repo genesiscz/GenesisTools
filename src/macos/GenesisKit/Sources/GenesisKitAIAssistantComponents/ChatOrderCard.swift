@@ -13,6 +13,12 @@ import SwiftUI
 public struct ChatOrderActions {
     public var perform: (UUID, [Int], CommandGrant) -> Void = { _, _, _ in }
     public var refuse: (UUID) -> Void = { _ in }
+    /// "Answer on this Mac" of the card of a handover.
+    public var answerHere: (UUID) -> Void = { _ in }
+    /// Opens the chat that a hand-over to another model made.
+    public var open: (ChatID) -> Void = { _ in }
+    /// Opens the setting of the source that makes a card ask. Nil: the card names the setting only.
+    public var openSetting: ((SourceKind) -> Void)?
     /// Nil: nothing can be taken back, and no row offers it.
     public var undo: ((UUID, Int) -> Void)?
     /// Writes the rule first, then does it. Nil: the app keeps no rules, and the menu does not offer it.
@@ -73,12 +79,20 @@ public struct ChatOrderCard: View {
     private var plain: some View {
         VStack(alignment: .leading, spacing: 0) {
             head
+            if !order.notes.isEmpty, !isRefused {
+                notes
+                    .font(look.font(.caption, size: 12, weight: .regular))
+                    .foregroundColor(look.colors.textSecondary)
+                    .padding(.horizontal, look.sizes.md)
+                    .padding(.bottom, 8)
+            }
             if !isRefused {
                 ForEach(Array(targets.enumerated()), id: \.offset) { index, target in
                     line
                     ChatOrderRow(target: target, screens: screens, symbol: symbol, isChoice: isChoice,
                                  isNarrow: isNarrow, mixes: mixes, isSheet: isSheet,
-                                 isTicked: hasBoxes ? chosen.contains(index) : nil,
+                                 isTicked: hasBoxes ? chosen.contains(index) : nil, isWhole: isHandover,
+                                 continues: order.continues != nil,
                                  tick: { toggle(index) },
                                  draft: draft, edit: edit, field: $field,
                                  run: { actions.perform(orderID, [index], .once) },
@@ -86,7 +100,10 @@ public struct ChatOrderCard: View {
                 }
                 if isWaiting {
                     line
-                    footer
+                    if isHandover { handoverFooter } else { footer }
+                } else if let new = order.continues, isContinued {
+                    line
+                    continuedFooter(new)
                 }
             }
         }
@@ -101,6 +118,37 @@ public struct ChatOrderCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(isWaiting ? String(localized: "Waiting for you: \(title)") : title)
         .accessibilityIdentifier("chat.order")
+    }
+
+    /// The notes of a handover stand under each other, so that no text of one looks like the next one.
+    @ViewBuilder private var notes: some View {
+        if isHandover {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(Array(order.notes.enumerated()), id: \.offset) { index, note in
+                    Text(verbatim: note).fixedSize(horizontal: false, vertical: true)
+                    if index == 0, let said = order.said { words(of: said) }
+                }
+                if let setting = order.setting, let open = actions.openSetting, isWaiting {
+                    Button(String(localized: "Change When It Asks…")) { open(setting) }
+                        .buttonStyle(.plain)
+                        .foregroundColor(look.colors.accent)
+                        .accessibilityIdentifier("chat.order.setting")
+                }
+            }
+        } else {
+            Text(verbatim: order.notes.joined(separator: " ")).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// One line, whatever the model wrote. The whole text comes at the pointer.
+    private func words(of said: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(String(localized: "The model’s words:")).fixedSize()
+            Text(verbatim: said).foregroundColor(look.colors.textPrimary).lineLimit(1).truncationMode(.tail)
+        }
+        .help(said)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(String(localized: "The model’s words: \(said)"))
     }
 
     private var line: some View {
@@ -122,7 +170,7 @@ public struct ChatOrderCard: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: look.sizes.sm)
             if isRefused {
-                Text("Not done")
+                Text(isHandover ? String(localized: "Left out") : String(localized: "Not done"))
                     .font(look.font(.caption, size: 12, weight: .regular))
                     .foregroundColor(look.colors.textTertiary)
             } else if let preset = catalog.presets.first(where: { $0.id == about?.preset }), !isNarrow {
@@ -172,6 +220,102 @@ public struct ChatOrderCard: View {
             VStack(alignment: .leading, spacing: look.sizes.sm) {
                 if hasBoxes { boxLine }
                 buttons.frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+        .padding(.horizontal, look.sizes.md)
+        .padding(.vertical, 10)
+    }
+
+    /// The text under the title of a row. A row of an earlier question has the question as its title, so its text
+    /// does not begin with it a second time.
+    nonisolated static func drawnDetail(of target: CommandTarget) -> String {
+        guard target.action == HandoverCard.turn, target.detail.hasPrefix(target.title + "\n") else { return target.detail }
+        return String(target.detail.dropFirst(target.title.count + 1))
+    }
+
+    private var isHandover: Bool { order.command == HandoverCard.command }
+
+    /// The press of a hand-over to another model made its chat.
+    private var isContinued: Bool {
+        order.targets.contains { if case .done = $0.state { true } else { $0.state == .undone } }
+    }
+
+    private func continuedFooter(_ new: ChatID) -> some View {
+        let words = Text("Continues in a new chat")
+            .font(look.font(.caption, size: 12))
+            .foregroundColor(look.colors.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+        let open = Button(String(localized: "Open That Chat")) { actions.open(new) }
+            .buttonStyle(ChatOrderButtonStyle())
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: look.sizes.sm) {
+                words.fixedSize()
+                Spacer(minLength: 0)
+                open.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: look.sizes.sm) {
+                words
+                open
+            }
+        }
+        .padding(.horizontal, look.sizes.md)
+        .padding(.vertical, 10)
+    }
+
+    /// Three presses, and no key: Return presses none of them.
+    private var handoverFooter: some View {
+        // A hand-over to another model sends nothing at its press, and its button does not say that it does.
+        let continues = order.continues != nil
+        let send = continues ? String(localized: "Continue in a New Chat") : String(localized: "Send to \(order.app ?? "")")
+        let leave = continues ? String(localized: "Cancel") : String(localized: "Leave These Out")
+        // A card that the person asked for is no question of the model, so nothing waits for an answer.
+        let asksTheModel = targets.first?.action != HandoverCard.turn
+        let buttons = HStack(spacing: look.sizes.sm) {
+            Button(leave) { actions.refuse(orderID) }
+                .buttonStyle(ChatOrderButtonStyle())
+            if asksTheModel {
+                Button(String(localized: "Answer on This Mac")) { actions.answerHere(orderID) }
+                    .buttonStyle(ChatOrderButtonStyle())
+            }
+            Button(send) { actions.perform(orderID, chosen, .once) }
+                .buttonStyle(ChatOrderButtonStyle(isMain: true))
+                .disabled(chosen.isEmpty)
+        }
+        // Beside each other their words would run into the next button in a narrow column.
+        let stacked = VStack(spacing: look.sizes.sm) {
+            Button(send) { actions.perform(orderID, chosen, .once) }
+                .buttonStyle(ChatOrderButtonStyle(isMain: true, fills: true))
+                .disabled(chosen.isEmpty)
+                .help(send)
+            if asksTheModel {
+                Button(String(localized: "Answer on This Mac")) { actions.answerHere(orderID) }
+                    .buttonStyle(ChatOrderButtonStyle(fills: true))
+            }
+            Button(leave) { actions.refuse(orderID) }
+                .buttonStyle(ChatOrderButtonStyle(fills: true))
+        }
+        let size = ticks.handedSize(of: order).map { words in
+            Text(verbatim: words)
+                .font(look.font(.caption, size: 12, weight: .regular))
+                .foregroundColor(look.colors.textSecondary)
+                .monospacedDigit()
+        }
+        return VStack(alignment: .leading, spacing: look.sizes.sm) {
+            size
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: look.sizes.sm) {
+                    if hasBoxes { boxLine }
+                    Spacer(minLength: 0)
+                    buttons
+                }
+                VStack(alignment: .trailing, spacing: look.sizes.sm) {
+                    if hasBoxes { boxLine.frame(maxWidth: .infinity, alignment: .leading) }
+                    buttons
+                }
+                VStack(alignment: .leading, spacing: look.sizes.sm) {
+                    if hasBoxes { boxLine }
+                    stacked
+                }
             }
         }
         .padding(.horizontal, look.sizes.md)
@@ -298,6 +442,10 @@ private struct ChatOrderRow: View {
     let isSheet: Bool
     /// Nil when the card has no boxes.
     let isTicked: Bool?
+    /// The whole text stands open, such as on the card of a handover: the person presses what is shown.
+    var isWhole = false
+    /// The card hands to another model: its press sends nothing, so no row says "Sent".
+    var continues = false
     let tick: () -> Void
     let draft: Draft?
     let edit: (Draft) -> Void
@@ -327,7 +475,8 @@ private struct ChatOrderRow: View {
             } else {
                 HStack(alignment: .top, spacing: look.sizes.md) {
                     if let isTicked { box(isTicked) }
-                    if mixes { kind } else { picture }
+                    // A handover shows words. Without a picture of the thing an empty box would stand beside them.
+                    if mixes { kind } else if showsPicture { picture }
                     words
                     if isChoice, !isNarrow { choiceButton }
                 }
@@ -357,7 +506,10 @@ private struct ChatOrderRow: View {
         }
     }
 
-    private var rowHeight: CGFloat { mixes ? 34 : isNarrow ? 38 : 48 }
+    /// The height of what stands beside the words. The box stands in the middle of it, or at the title when nothing does.
+    private var rowHeight: CGFloat { mixes ? 34 : !showsPicture ? 20 : isNarrow ? 38 : 48 }
+
+    private var showsPicture: Bool { !isWhole || screens.picture(of: target) != nil }
 
     private var kind: some View {
         Image(systemName: ChatOrderWords.symbol(target.action, own: own))
@@ -449,11 +601,11 @@ private struct ChatOrderRow: View {
                     .font(look.font(.body, size: 13, weight: .medium))
                     .foregroundColor(look.colors.textPrimary)
                     // A row whose title is its whole address or path shows it here only, so it is not cut.
-                    .lineLimit(target.detail == target.title && !look.foldsLongPaths ? nil : 2)
+                    .lineLimit(isWhole || target.detail == target.title && !look.foldsLongPaths ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             detail
-            if let seen = ChatOrderWords.seen(target, words: assistantWords) {
+            if let seen = ChatOrderWords.seen(target, words: assistantWords) ?? (isWhole ? target.place : nil) {
                 Text(verbatim: seen)
                     .font(look.font(.caption, size: 11, weight: .regular))
                     .foregroundColor(look.colors.textTertiary)
@@ -478,10 +630,11 @@ private struct ChatOrderRow: View {
         if isSheet, case .save(let text, let name) = target.action {
             file(text, name: name)
         } else if !target.detail.isEmpty, target.detail != target.title {
-            let parts = ChatOrderWords.detail(target.detail)
-            let isLong = (isProse || look.foldsLongPaths) && target.detail.count > Self.longest && parts.host.isEmpty
+            let text = ChatOrderCard.drawnDetail(of: target)
+            let parts = ChatOrderWords.detail(text)
+            let isLong = !isWhole && (isProse || look.foldsLongPaths) && text.count > Self.longest && parts.host.isEmpty
             Text("\(Text(verbatim: parts.before))\(Text(verbatim: parts.host).foregroundStyle(look.colors.textPrimary).bold())\(Text(verbatim: parts.after))")
-                .font(isProse ? look.font(.body, size: 12) : look.font(.mono, size: 11.5, weight: .regular))
+                .font(isProse || isWhole ? look.font(.body, size: 12) : look.font(.mono, size: 11.5, weight: .regular))
                 .foregroundColor(look.colors.textSecondary)
                 .lineSpacing(2)
                 .lineLimit(isLong && !showsAll ? 4 : nil)
@@ -533,24 +686,32 @@ private struct ChatOrderRow: View {
                     .foregroundColor(look.colors.textSecondary)
             }
         case .done(let time, let grant, let undoAction):
+            let sent = String(localized: "Sent, \(time.formatted(date: .omitted, time: .shortened))")
             receipt(symbol: "checkmark.circle.fill", tint: look.colors.success,
-                    words: ChatOrderWords.receipt(target.action, at: time, own: own), note: ChatOrderWords.grant(grant)) {
+                    words: continues ? String(localized: "In the new chat") : isWhole ? sent : ChatOrderWords.receipt(target.action, at: time, own: own),
+                    note: ChatOrderWords.grant(grant)) {
                 if undoAction != nil, let undo {
-                    Button(String(localized: "Undo"), action: undo).buttonStyle(ChatOrderButtonStyle())
+                    Button(isWhole ? String(localized: "Take Back") : String(localized: "Undo"), action: undo)
+                        .buttonStyle(ChatOrderButtonStyle())
                 }
-                if ChatOrderWords.repeats(target.action, own: own) {
+                if !isWhole, ChatOrderWords.repeats(target.action, own: own) {
                     Button(ChatOrderWords.again(target.action, own: own), action: run).buttonStyle(ChatOrderButtonStyle())
                 }
             }
         case .undone:
             receipt(symbol: "arrow.uturn.backward.circle", tint: look.colors.textSecondary,
-                    words: String(localized: "Undone"), note: nil) { EmptyView() }
+                    words: isWhole ? String(localized: "Taken back") : String(localized: "Undone"), note: nil) { EmptyView() }
         case .refused:
             receipt(symbol: "minus.circle", tint: look.colors.textSecondary,
-                    words: String(localized: "Not done"), note: nil) { EmptyView() }
+                    words: isWhole ? String(localized: "Left out") : String(localized: "Not done"), note: nil) { EmptyView() }
         case .failed(let reason):
             receipt(symbol: "exclamationmark.circle.fill", tint: look.colors.error, words: reason, note: nil) {
-                Button(String(localized: "Try Again"), action: run).buttonStyle(ChatOrderButtonStyle())
+                // A press of a handover is one send. Another one needs another card.
+                if !isWhole { Button(String(localized: "Try Again"), action: run).buttonStyle(ChatOrderButtonStyle()) }
+                // Nothing went, and the press still holds for the next question, so it can be taken back here.
+                if isWhole, target.action != HandoverCard.turn, let undo {
+                    Button(String(localized: "Take Back"), action: undo).buttonStyle(ChatOrderButtonStyle())
+                }
             }
         }
     }
@@ -592,20 +753,24 @@ public struct ChatOrderButtonStyle: ButtonStyle {
     var isMain = false
     /// The side that touches the button next to it.
     var joins: HorizontalEdge?
+    /// It takes the whole width, as buttons under each other do. Words that are too long are cut in the middle.
+    var fills = false
 
-    public init(isMain: Bool = false, joins: HorizontalEdge? = nil) {
+    public init(isMain: Bool = false, joins: HorizontalEdge? = nil, fills: Bool = false) {
         self.isMain = isMain
         self.joins = joins
+        self.fills = fills
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        Face(configuration: configuration, isMain: isMain, joins: joins)
+        Face(configuration: configuration, isMain: isMain, joins: joins, fills: fills)
     }
 
     private struct Face: View {
         let configuration: Configuration
         let isMain: Bool
         let joins: HorizontalEdge?
+        let fills: Bool
         @State private var hovered = false
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.assistantLook) private var look
@@ -620,9 +785,10 @@ public struct ChatOrderButtonStyle: ButtonStyle {
                 .font(look.font(.caption, size: 12))
                 .foregroundStyle(isMain ? look.colors.background : look.colors.textPrimary)
                 .lineLimit(1)
-                .fixedSize()
+                .truncationMode(.middle)
+                .fixedSize(horizontal: !fills, vertical: true)
                 .padding(.horizontal, isMain ? look.sizes.md : 10)
-                .frame(minWidth: 26, minHeight: 26, maxHeight: 26)
+                .frame(minWidth: 26, maxWidth: fills ? .infinity : nil, minHeight: 26, maxHeight: 26)
                 .background(isMain ? (lit ? look.colors.accentGlow : look.colors.accent)
                                    : (lit ? look.colors.glassHighlight : look.colors.glassFill), in: shape)
                 .contentShape(Rectangle())

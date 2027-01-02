@@ -48,7 +48,7 @@ private final class CatalogListener: DictationListening {
 extension KitCatalog {
     static var assistantEntries: [CatalogEntry] {
         [chatSources, chatGap, chatLink, chatQuestionField, chatReadAloud, chatButtons, chatStarters, chatNext, chatCards,
-         chatSteps, chatDrafts, chatPickers, chatFooter, chatSlash, chatList, chatOrders, chatCommands, chatProposal,
+         chatSteps, chatDrafts, chatPickers, chatFooter, chatSlash, chatList, chatOrders, chatHandover, chatCommands, chatProposal,
          chatMessages, chatFind, chatComposer, chatWaiting, chatDeleted, chatSmall, chatWindows]
     }
 
@@ -383,6 +383,75 @@ extension KitCatalog {
                     ChatOrderCard(order: own, about: catalogCommands.command("lantern.light")?.about,
                                   screens: PluginScreens([CatalogPageScreen()]), catalog: catalogCommands)
                         .frame(width: 520)
+                },
+            ])])
+    }
+
+    static var chatHandover: CatalogEntry {
+        let morning = Date(timeIntervalSince1970: 1_790_000_000)
+        func row(_ title: String, _ text: String, _ place: String,
+                 _ state: CommandTarget.State = .offered) -> CommandTarget {
+            var target = CommandTarget(place: place, title: title, detail: text, action: .own(title),
+                                       warning: "Harbour meetings asks each time.", state: state)
+            target.seen = morning
+            return target
+        }
+        func card(_ targets: [CommandTarget], to receiver: String, notes: [String]) -> ChatOrder {
+            var order = ChatOrder(command: HandoverCard.command, app: receiver, targets: targets, title: "Send to \(receiver)?")
+            order.notes = notes
+            return order
+        }
+        let berth = row("Berth fees", "Priya wants the fees for the winter berth paid before March.",
+                        "Harbour meetings · who: Priya")
+        let tide = row("Tide table", "Oren reads the spring tides from the new table from Monday.",
+                       "Harbour meetings · who: Oren")
+        let letter = row("A letter of the yard", "The yard can take the boat out on the second Friday.",
+                         "Mail · from: yard@example.com")
+        let long = row("The whole of the crane talk", String(repeating: "The crane is booked and the straps are checked. ", count: 12),
+                       "Harbour meetings · who: Priya")
+        let claude = "Claude · large"
+        let sent = CommandTarget.State.done(morning, .once, undo: HandoverCard.takeBack)
+        let relay = card([
+            CommandTarget(title: "When is the crane?", detail: "When is the crane?\nOn the second Friday.", action: HandoverCard.turn),
+            CommandTarget(title: "What does the berth cost?", detail: "What does the berth cost?\nThe yard did not say yet.",
+                          action: HandoverCard.turn),
+        ], to: "An agent", notes: ["You asked.", "Account work, folder harbour, asks before each write."])
+        func drawn(_ order: ChatOrder) -> some View { ChatOrderCard(order: order, about: nil).frame(width: 520) }
+        return CatalogEntry(id: "chat-handover", group: "Assistant", name: "Ask before a handover",
+            summary: "What would go to a model or an agent, shown whole: a row for each piece, and only a press sends it.",
+            source: "GenesisKitAIAssistantComponents/ChatOrderCard.swift · GenesisKitAIAssistantComponents/ChatLeavingRow.swift", isNew: true,
+            critique: ["Every text stands open, so a long piece makes a tall card.", "No key presses it."],
+            looks: [.classic],
+            sections: [CatalogSection("Cards", flow: .column, [
+                CatalogVariant("One piece", props: "order.command = HandoverCard.command") {
+                    drawn(card([berth], to: claude, notes: ["You asked."]))
+                },
+                CatalogVariant("Three pieces from two places", props: "three targets, notes") {
+                    drawn(card([berth, tide, letter], to: claude, notes: ["The model asks for this.", "Harbour meetings asks each time.", "2 results that need no question go along too, from Notes."]))
+                },
+                CatalogVariant("A long text", props: "nothing is folded") { drawn(card([long], to: claude, notes: ["You asked."])) },
+                CatalogVariant("A part of a chat to an agent", props: "HandoverCard.turn, order.ticked") {
+                    var order = relay
+                    order.ticked = [1]
+                    return drawn(order)
+                },
+                CatalogVariant("After Leave These Out", props: "state: refused") {
+                    drawn(card([row("Berth fees", berth.detail, "Harbour meetings", .refused)], to: claude, notes: []))
+                },
+                CatalogVariant("Sent, then Take Back", props: "state: done, then undone") {
+                    VStack(spacing: 12) {
+                        drawn(card([row("Berth fees", berth.detail, "Harbour meetings", sent)], to: claude, notes: []))
+                        drawn(card([row("Tide table", tide.detail, "Harbour meetings", .undone)], to: claude, notes: []))
+                    }
+                },
+            ]), CatalogSection("Settings row", flow: .column, [
+                CatalogVariant("The three states", props: "title, choice") {
+                    VStack(spacing: 8) {
+                        ChatLeavingRow(title: "Harbour meetings", choice: .constant(.ask))
+                        ChatLeavingRow(title: "Notes", choice: .constant(.always))
+                        ChatLeavingRow(title: "Letters", choice: .constant(.never))
+                    }
+                    .frame(width: 520)
                 },
             ])])
     }
