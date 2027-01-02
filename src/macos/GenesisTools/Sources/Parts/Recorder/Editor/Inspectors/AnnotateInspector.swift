@@ -318,8 +318,8 @@ struct ShapeValues: View {
         // The kit's segmented control, as every other choice in the inspector: the native one drew grey in a
         // window that is not key and looked unlike its neighbours.
         GenSegmentedTabs("How the \(name.lowercased()) appears",
-                         items: [.init(EditProject.ShapeAppear.draw, "Draws On"), .init(EditProject.ShapeAppear.fade, "Fades In"),
-                                 .init(EditProject.ShapeAppear.none, "At Once")],
+                         items: [.init(EditProject.ShapeAppear.draw, "Draws on"), .init(EditProject.ShapeAppear.fade, "Fades in"),
+                                 .init(EditProject.ShapeAppear.none, "At once")],
                          selection: Binding(get: { shape.appear ?? .draw }, set: { value in
                              model.updateShape(shape.id) { $0.appear = value == .draw ? nil : value }
                          }),

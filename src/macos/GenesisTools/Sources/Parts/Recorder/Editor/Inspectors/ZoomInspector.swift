@@ -88,7 +88,7 @@ struct ZoomValues: View {
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: "Zoom mode")
             if zoom.offersFollowCursor {
-                GenSegmentedTabs("Zoom mode", items: [.init(EditProject.ZoomMode.follow, "Follow Cursor"), .init(.manual, "Manual")],
+                GenSegmentedTabs("Zoom mode", items: [.init(EditProject.ZoomMode.follow, "Follow cursor"), .init(.manual, "Manual")],
                                  selection: Binding(get: { zoom.mode }, set: { mode in model.updateZoom(id) { $0.mode = mode } }),
                                  minSegmentWidth: 110, identifier: "recorder.zoom.mode", fillsWidth: true)
                 if zoom.mode == .follow && model.cursor == nil {

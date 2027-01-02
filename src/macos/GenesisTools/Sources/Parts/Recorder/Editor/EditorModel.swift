@@ -24,6 +24,8 @@ final class EditorModel {
     private(set) var layersByID: [String: EditorLayerRow] = [:]
     /// The pictures and movies over the recording whose file is gone.
     private(set) var lostLayers: Set<String> = []
+    /// The layers whose file was there at the last look.
+    @ObservationIgnored private var foundLayers: Set<String> = []
     @ObservationIgnored private var layerFiles: [String: String] = [:]
     @ObservationIgnored private var layerFilesLook: Task<Void, Never>?
     private(set) var soundRows: [EditorSoundRow] = []
@@ -390,11 +392,13 @@ extension EditorModel {
         let files = layerFiles
         layerFilesLook = Task { [weak self] in
             let gone = await Task.detached(priority: .utility) { Set(files.filter { !FileManager.default.fileExists(atPath: $0.value) }.keys) }.value
-            guard let self, !Task.isCancelled, gone != lostLayers else { return }
-            let isBack = lostLayers.contains { files[$0] != nil && !gone.contains($0) }
+            guard let self, !Task.isCancelled else { return }
+            let isBack = lostLayers.contains { files[$0] != nil && !gone.contains($0) }, wentAway = !gone.isDisjoint(with: foundLayers)
+            foundLayers = Set(files.keys).subtracting(gone)
+            guard gone != lostLayers else { return }
             lostLayers = gone
-            // The movie was built without the file that is back.
-            if isBack { rebuild() }
+            // The movie was built without the file that is back, or with the one that went away: the stage shows what the export has.
+            if isBack || wentAway { rebuild() }
         }
     }
 

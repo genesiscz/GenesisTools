@@ -126,7 +126,7 @@ struct LookGalleryKeys: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(words.title).font(.system(size: 13, weight: .semibold))
             HStack(spacing: 8) {
-                TextField("Name", text: $name, prompt: Text("Name of the style")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 190).onSubmit(answer)
+                TextField("Name", text: $name, prompt: Text("Name of the style")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 190).onSubmit(answer).typesAtOnce()
                 Button(words.button, action: answer).keyboardShortcut(.defaultAction).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }

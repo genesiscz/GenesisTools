@@ -34,7 +34,7 @@ struct MarkPage: View {
             return kinds.isEmpty ? "No arrows, no boxes" : kinds.joined(separator: ", ")
         }, list: { context in
             let shapes = (model.project.shapes ?? []).sorted { ($0.startUs, $0.id) < ($1.startUs, $1.id) }, numbers = ShapeValues.numbers(of: shapes)
-            return AnyView(ToolItems(.mark, title: "All \(Plural.count(shapes.count, "mark"))", items: shapes.map { shape in
+            return AnyView(ToolItems(.mark, title: EditorModel.all(shapes.count, "mark"), items: shapes.map { shape in
                 model.item(.shape(shape.id), ShapeValues.name(shape, number: numbers[shape.id]), fromUs: shape.startUs, toUs: shape.endUs) { model.deleteShape(shape.id) }
             }, context: context))
         }) { AnyView(MarkPage(model: model, context: $0)) }

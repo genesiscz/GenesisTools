@@ -136,7 +136,7 @@ struct CaptionLines: View {
     private func replacing(_ words: String) -> some View {
         HStack(spacing: 8) {
             Text(verbatim: "“\(words)” becomes").font(ClipsFont.strong(13))
-            TextField("New words", text: $replace, prompt: Text("New words")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 170).onSubmit { change(words) }
+            TextField("New words", text: $replace, prompt: Text("New words")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 170).onSubmit { change(words) }.typesAtOnce()
             Button("Replace") { change(words) }.keyboardShortcut(.defaultAction)
         }
         .padding(14)

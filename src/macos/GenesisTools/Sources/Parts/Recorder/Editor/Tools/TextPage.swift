@@ -35,7 +35,7 @@ struct TextPage: View {
 
     @MainActor fileprivate static func list(_ model: EditorModel, _ context: ToolContext, _ tool: EditorToolID) -> AnyView {
         let texts = texts(model, areNotes: tool == .notes)
-        return AnyView(ToolItems(tool, title: "All \(Plural.count(texts.count, tool == .notes ? "note" : "text"))", items: texts.map { note in
+        return AnyView(ToolItems(tool, title: EditorModel.all(texts.count, tool == .notes ? "note" : "text"), items: texts.map { note in
             model.item(.text(note.id), note.text.replacingOccurrences(of: "\n", with: ", "), fromUs: note.startUs, toUs: note.endUs) { model.deleteText(note.id) }
         }, context: context))
     }

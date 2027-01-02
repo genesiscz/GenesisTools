@@ -37,6 +37,11 @@ final class RecorderPicturePageTests: XCTestCase {
         desk.lookForFiles()
         try await until("the file that is back") { desk.lost.isEmpty }
         XCTAssertNotEqual(model.renderID, built, "the movie is built again, now with the file")
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("gone.png"))
+        let whole = model.renderID
+        desk.lookForFiles()
+        try await until("the file that went away") { !desk.lost.isEmpty }
+        XCTAssertNotEqual(model.renderID, whole, "the stage does not show a picture that the export would not have")
     }
 
     // MARK: Places

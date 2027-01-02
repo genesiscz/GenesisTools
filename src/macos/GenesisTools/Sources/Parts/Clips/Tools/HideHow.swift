@@ -60,7 +60,7 @@ struct HideHowSection: View {
 
     private var naming: some View {
         HStack(spacing: 8) {
-            TextField("Its name", text: $name, prompt: Text("Its name")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 180).onSubmit(save)
+            TextField("Its name", text: $name, prompt: Text("Its name")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 180).onSubmit(save).typesAtOnce()
             Button("Save", action: save).keyboardShortcut(.defaultAction).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
         }
         .padding(14)
