@@ -92,6 +92,16 @@ final class EditingTimelineTests: XCTestCase {
         XCTAssertEqual(TransportScrubber.inside(5, durationUs: 0), 0)
     }
 
+    func testThePlateOfThePlayheadHidesAWholeTimeOrNone() {
+        let scale = TimelineScale(pointsPerSecond: 20, inset: 0), step = CGFloat(scale.labelStep() * 20), half: CGFloat = 4 * 3.7 + 1, plate: CGFloat = 66
+        for plateX in stride(from: step, to: step * 2, by: 1) {
+            let covers = TimelinePlayhead<EmptyView>.covers(plateX: plateX, scale: scale, durationUs: 59_000_000), hidden = (plateX - covers.left)...(plateX + plate + covers.right)
+            for time in stride(from: step, through: step * 5, by: step) where time + half > hidden.lowerBound + 0.01 && time - half < hidden.upperBound - 0.01 {
+                XCTAssertTrue(time - half >= hidden.lowerBound - 0.01 && time + half <= hidden.upperBound + 0.01, "the time at \(time) is cut by a plate at \(plateX)")
+            }
+        }
+    }
+
     func testTheWordsOfABlockComeBeforeItsSign() {
         let wide = LaneBlock.room(words: "Zoom 1.4×", size: 11, width: 120), tight = LaneBlock.room(words: "Zoom 1.4×", size: 11, width: 82)
         XCTAssertEqual(wide.lead, 12)
