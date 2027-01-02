@@ -54,13 +54,30 @@ function asksUser(record: JsonRecord): boolean {
     return message?.stop_reason === "end_turn";
 }
 
+/** What Claude Code tells the model after `/rename`, as a hidden user record. It starts no turn. */
+const CLAUDE_RENAME_NOTE = "<system-reminder>\nThe user named this session ";
+
+function isRenameNote(record: JsonRecord): boolean {
+    return (
+        record.type === "user" &&
+        record.isMeta === true &&
+        claudeTextBlocks(record).some((text) => text.startsWith(CLAUDE_RENAME_NOTE))
+    );
+}
+
 /**
- * A record of the conversation itself. The compaction summary Claude Code writes as a user record is not one: an idle
- * compaction must not read as a turn that started and never ended (observed 2026-12-10, an idle compaction of the
- * mods plugin read as a cut-off turn in the session watch).
+ * A record of the conversation itself. Two user records Claude Code writes by itself are not, because an idle session
+ * must not read as one whose turn started and never ended: the compaction summary (observed 2026-12-10, an idle
+ * compaction of the mods plugin read as a cut-off turn in the session watch), and the note after `/rename` (observed
+ * 2026-12-31, two sessions idle for a day read STALLED, so a restart held them back).
  */
 function isConversation(record: JsonRecord): boolean {
-    return typeof record.type === "string" && CLAUDE_CONVERSATION.has(record.type) && record.isCompactSummary !== true;
+    return (
+        typeof record.type === "string" &&
+        CLAUDE_CONVERSATION.has(record.type) &&
+        record.isCompactSummary !== true &&
+        !isRenameNote(record)
+    );
 }
 
 /** Whether a tail holds a record of the conversation, and not only the bookkeeping Claude Code writes after a turn. */

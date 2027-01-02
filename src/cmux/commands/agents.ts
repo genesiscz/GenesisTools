@@ -38,6 +38,7 @@ import {
 import {
     confirmedPlans,
     inspectRestart,
+    leftDown,
     type RestartPlan,
     type RestartReport,
     restartSession,
@@ -537,15 +538,19 @@ async function runSessionRestart(queries: string[], options: RestartFlags): Prom
     }
 
     const reports: RestartReport[] = [];
+    let notStarted: RestartPlan[] = [];
 
     // One after another: each restart types into a tab and waits for it, and a failure should not hide in a crowd.
-    for (const plan of chosen) {
+    for (const [index, plan] of chosen.entries()) {
         const report = await restartSession({
             query: plan.query,
             options: {
                 account: blank(options.account),
                 message: blank(options.then),
-                accept: new Set(plan.warnings),
+                // A running subagent is no process, so no plan can warn of it: naming the session accepts that it stops.
+                accept: new Set(
+                    named(plan) || options.force ? [...plan.warnings, "running-items" as const] : plan.warnings
+                ),
                 graceMs: grace * 1000,
                 resumeMs: RESTART_RESUME_MS,
                 // The session the person saw in the plan: a ref that names another one now is refused.
@@ -566,11 +571,24 @@ async function runSessionRestart(queries: string[], options: RestartFlags): Prom
                 out.println(`  ${note}`);
             }
         }
+
+        if (leftDown(report)) {
+            notStarted = chosen.slice(index + 1);
+            break;
+        }
     }
 
     if (options.json) {
-        out.result({ plans, reports });
+        out.result({ plans, reports, notStarted: notStarted.map((plan) => plan.sessionId ?? plan.query) });
     } else {
+        if (notStarted.length > 0) {
+            out.println("The run stopped, because a session quit and did not come back. These still run, untouched:");
+        }
+
+        for (const plan of notStarted) {
+            out.println(`  ${plan.sessionId ?? plan.query}  ${restartLabel(plan)}`);
+        }
+
         for (const plan of held) {
             out.println(
                 `held (${plan.warnings.join(", ")})  ${restartLabel(plan)}: add --only-sessions ${plan.sessionId ?? plan.query}, or --force`

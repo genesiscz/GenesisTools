@@ -5,6 +5,7 @@ import {
     PLANNED_QUIT_TTL_MS,
     takePlannedQuit,
 } from "@genesiscz/utils/ai/live-sessions/planned-quit";
+import { claudeLaunch } from "@genesiscz/utils/ai/providers/plugins/anthropic-sub/harness-launch";
 import { claudePromptOf } from "@genesiscz/utils/ai/providers/plugins/anthropic-sub/harness-prompt";
 import type { SessionCmuxRefs } from "@genesiscz/utils/cmux/session-refs";
 import type { ProcessEntry } from "@genesiscz/utils/process/processes";
@@ -26,6 +27,7 @@ import {
     confirmedPlans,
     distinctPlans,
     inspectRestart,
+    leftDown,
     namesSession,
     type RestartIO,
     type RestartPlan,
@@ -36,7 +38,13 @@ import {
     selectRestartPlans,
 } from "./session-restart";
 import { openSessions, type SessionCreatedRecord, SessionNameBusyError, type SessionRecordLine } from "./session-store";
-import { type SessionTerminalDeps, sessionTerminal, tmuxKeyName } from "./session-terminal";
+import {
+    runShellLine,
+    type SessionTerminal,
+    type SessionTerminalDeps,
+    sessionTerminal,
+    tmuxKeyName,
+} from "./session-terminal";
 import { type ShellAfterQuit, shellLeftAfterQuit } from "./tab-process";
 
 function created(overrides: Partial<SessionCreatedRecord> = {}): SessionCreatedRecord {
@@ -899,6 +907,8 @@ function restartFake(input: {
     running: boolean[];
     accounts: (string | null)[];
     questions?: (string | null)[];
+    /** What the agent's own exit question lists, per check; null when it asks nothing. */
+    exitQuestions?: (string[] | null)[];
     prompts?: Prompt[];
     items?: RunningItem[];
     shells?: (ShellAfterQuit | null)[];
@@ -938,6 +948,7 @@ function restartFake(input: {
     const running = next(input.running, false);
     const account = next(input.accounts, null);
     const question = next(input.questions ?? [], null);
+    const exitQuestion = next<string[] | null>(input.exitQuestions ?? [], null);
     const prompt = next<Prompt>(input.prompts ?? [], { text: "" });
     const shell = next<ShellAfterQuit | null>(input.shells ?? [], { stays: true, shell: "-zsh" });
     const said = next<{ sent: true } | { sent: false; reason: string }>(input.said ?? [], { sent: true });
@@ -971,6 +982,10 @@ function restartFake(input: {
         runningItems: async () => input.items ?? [],
         shellAfterQuit: async () => shell(),
         launcherQuestion: async () => question(),
+        exitQuestion: async () => {
+            const items = exitQuestion();
+            return items === null ? null : { accept: "enter", decline: "escape", items };
+        },
         pressKey: async (_subject, key) => {
             base.calls.push(`key ${key}`);
         },
@@ -1382,6 +1397,92 @@ test("an accepted unfinished turn is quit, and the message goes out once the ses
     expect(report.command).toContain("'start' 'work' '--' '--resume'");
 });
 
+test("a message whose submit key was lost gets Enter until it leaves the prompt; a text of the person gets no key", async () => {
+    const after = async (prompts: Prompt[]) => {
+        const { io, calls } = restartFake({
+            running: QUITS_AND_RESUMES,
+            accounts: ["work"],
+            // The plan reads the prompt once; then it is not drawn, and drawn for two reads, before the message goes out.
+            prompts: [{ text: "" }, null, { text: "" }, { text: "" }, ...prompts],
+        });
+        const message = "continue. first of all, resume the subagents";
+        const report = await restartSession({ query: "0199cc33", options: { ...RESTART, message }, io });
+        return { report, sent: calls.filter((call) => /^(say|key)/.test(call)) };
+    };
+    const held = { text: "continue. first of all, resume\nthe subagents" };
+    const say = "say continue. first of all, resume the subagents";
+
+    const lost = await after([held, held, { text: "" }]);
+    expect(lost.sent).toEqual([say, "key enter", "key enter"]);
+    expect(lost.report).toMatchObject({ outcome: "restarted", steps: { messageSent: true } });
+
+    const typing = await after([{ text: "cont" }]);
+    expect(typing.sent).toEqual([say]);
+    expect(typing.report.steps.messageSent).toBe(true);
+
+    const stuck = await after([held]);
+    expect(stuck.report).toMatchObject({ outcome: "partial", steps: { resumed: true, messageSent: false } });
+    expect(stuck.report.notes.join(" ")).toContain("still stands in its prompt, not sent");
+
+    const blind = restartFake({ running: QUITS_AND_RESUMES, accounts: ["work"], prompts: [{ text: "" }, null] });
+    const unseen = await restartSession({
+        query: "0199cc33",
+        options: { ...RESTART, message: "continue" },
+        io: blind.io,
+    });
+    expect(unseen).toMatchObject({ outcome: "partial", steps: { resumed: true, messageSent: false } });
+    expect(blind.calls).not.toContain("say continue");
+});
+
+test("an agent that asks before it stops its background work: accepted, it exits; not accepted, it stays", async () => {
+    const items = ["shell · bun wait.ts", "subagent · fix the lane"];
+    const running = [true, true, true, false, false, false, true];
+    const asks = restartFake({ running, accounts: ["work", "side"], exitQuestions: [items, null] });
+    const ended = await restartSession({
+        query: "0199cc33",
+        options: { ...RESTART, account: "side", accept: new Set<RestartWarning>(["running-items"]) },
+        io: asks.io,
+    });
+
+    expect(ended).toMatchObject({ outcome: "restarted", steps: { agentExited: true, resumed: true } });
+    expect(asks.calls.indexOf("key enter")).toBeGreaterThan(asks.calls.indexOf("exit /exit"));
+    expect(asks.calls.indexOf(RESUME_SIDE)).toBeGreaterThan(asks.calls.indexOf("key enter"));
+    expect(ended.notes).toContain(`its background work ended with the restart: ${items.join("; ")}`);
+
+    const stays = restartFake({ running: [true], accounts: ["work"], exitQuestions: [items, null] });
+    const kept = await restartSession({ query: "0199cc33", options: { ...RESTART, account: "side" }, io: stays.io });
+
+    expect(kept).toMatchObject({ outcome: "refused", reason: "not-accepted", steps: { resumeTyped: false } });
+    expect(acted(stays.calls)).toEqual(["note", "exit /exit", "key escape", "cancel-note"]);
+    expect(kept.notes.join(" ")).toContain("subagent · fix the lane");
+});
+
+test("Claude's exit question is read off the screen with what it would stop, and only while Enter would exit", () => {
+    const question = claudeLaunch.exitQuestion;
+    const screen = (cursor: number) =>
+        [
+            "✻ Waiting for 1 background agent to finish",
+            "▔▔▔▔▔▔▔▔▔▔",
+            "  Background work is running",
+            "  The following will stop when you exit:",
+            "",
+            "  shell · bun '/work/scripts/wait.ts' --max 200",
+            "  subagent · (S) Fix the Swift lane",
+            "",
+            ...["Exit and stop tasks", "Move to background and exit", "Stay"].map(
+                (option, i) => `  ${cursor === i + 1 ? "❯" : " "} ${i + 1}. ${option}`
+            ),
+            "",
+            "  enter to confirm · esc to cancel",
+        ].join("\n");
+
+    expect(question?.shows.test(screen(1))).toBe(true);
+    expect(question?.shows.test(screen(3))).toBe(false);
+    expect(question?.items(screen(1))).toEqual([
+        "shell · bun '/work/scripts/wait.ts' --max 200",
+        "subagent · (S) Fix the Swift lane",
+    ]);
+});
 test("a launcher that still holds the tab with its question gets the decline key before anything is typed", async () => {
     // The launcher outlives the agent (running stays true through the grace), asks once, then ends.
     const { io, calls } = restartFake({
@@ -1857,4 +1958,101 @@ test("after a refused quit a new agent process that names no session gets no dra
     expect(report).toMatchObject({ outcome: "refused", steps: { draftRestored: false } });
     expect(report.notes.join(" ")).toContain("it was: also check the links");
     expect(replaced.calls.some((call) => call.startsWith("draft "))).toBe(false);
+});
+
+/** A shell prompt in a terminal 60 columns wide. `eats`: how many typed lines go to a widget and never show. */
+function shellFake(input: { waiting?: string[]; eats?: number; above?: string }) {
+    const prompt = "➜  app git:(main) ✗ ";
+    const ran: string[] = [];
+    const keys: string[] = [];
+    let waiting = input.waiting ?? [];
+    let eats = input.eats ?? 0;
+    let above = input.above ?? "";
+    let typed = "";
+    let clock = 0;
+    const terminal: SessionTerminal = {
+        read: async () => `${above}${`${prompt}${typed}`.replace(/(.{60})/g, "$1\n")}`,
+        write: async ({ keys: pressed = [] }) => {
+            for (const key of pressed) {
+                keys.push(typeof key === "string" ? key : "text");
+
+                if (key === "ctrl+c") {
+                    waiting = [];
+                    typed = "";
+                } else if (key === "enter") {
+                    ran.push(typed);
+                    above += `${prompt}${typed}\n`;
+                    typed = "";
+                } else if (typeof key !== "string") {
+                    // Escape and the first letter are one key (Alt+C opens fzf's folder picker), and the rest is lost.
+                    const lost = waiting.includes("escape") || eats > 0;
+                    eats -= 1;
+                    typed = lost ? "" : typed + key.text;
+                }
+            }
+        },
+    };
+    const run = (line: string) =>
+        runShellLine({
+            terminal,
+            line,
+            now: () => clock,
+            sleep: async (ms) => {
+                clock += ms;
+            },
+        });
+
+    return { run, ran, keys };
+}
+
+test("a resume line runs only once the prompt shows all of it, and keys that waited in the terminal cannot eat it", async () => {
+    const line =
+        "cd -- '/repo/app' && 'tools' 'claude' 'start' 'side' '--' '--resume' '0199cc33-0000-7000-8000-000000000003'";
+
+    const waited = shellFake({ waiting: ["escape", "escape"] });
+    await waited.run(line);
+    expect(waited.ran).toEqual([line]);
+    expect(waited.keys).toEqual(["ctrl+c", "text", "enter"]);
+
+    // An older copy of the same line stands above the prompt: it does not count as the typed one.
+    const eaten = shellFake({ eats: 1, above: `➜  app git:(main) ✗ ${line}\nResume this session with:\n` });
+    await eaten.run(line);
+    expect(eaten.ran).toEqual([line]);
+    expect(eaten.keys).toEqual(["ctrl+c", "text", "ctrl+c", "text", "enter"]);
+
+    const never = shellFake({ eats: 9 });
+    await expect(never.run(line)).rejects.toThrow("did not show the line after 3 tries, so it was not run");
+    expect(never.ran).toEqual([]);
+    expect(never.keys.at(-1)).toBe("ctrl+c");
+});
+
+test("the launcher's account question counts only while it is open, not once it is answered or cancelled", () => {
+    const question = claudeLaunch.quitQuestion;
+    const pick = (mark: string, rest: string) =>
+        `│\n${mark}  Launch Claude Code as which account? (best first, % left)\n│  ${rest}\n`;
+    const swap = (mark: string, rest: string) => `│\n${mark}  Do you want to switch to another account?\n│  ${rest}\n`;
+
+    expect(question?.shows.test(pick("◆", "❯ ● work   100%"))).toBe(true);
+    expect(question?.shows.test(swap("◆", "● Yes / ○ No"))).toBe(true);
+    expect(question?.shows.test(`${pick("◇", "work")}Starting Claude as work\n`)).toBe(false);
+    expect(question?.shows.test(pick("■", "cancelled"))).toBe(false);
+    expect(question?.shows.test(swap("◇", "No"))).toBe(false);
+});
+
+test("a session that quit and did not come back is down; one that never quit, or came back, is not", async () => {
+    const lost = restartFake({ running: QUITS_AND_RESUMES, accounts: ["work", "side"] });
+    lost.io.typeLine = async () => {
+        throw new Error("the prompt did not show the line after 3 tries, so it was not run");
+    };
+    const options = { ...RESTART, account: "side" };
+    const down = await restartSession({ query: "0199cc33", options, io: lost.io });
+    expect(down).toMatchObject({ outcome: "partial", reason: "not-resumed", steps: { resumeTyped: false } });
+    expect(down.notes.join(" ")).toContain("'start' 'side' '--' '--resume'");
+    expect(leftDown(down)).toBe(true);
+
+    const back = restartFake({ running: QUITS_AND_RESUMES, accounts: ["work", "side"] });
+    expect(leftDown(await restartSession({ query: "0199cc33", options, io: back.io }))).toBe(false);
+
+    const kept = restartFake({ running: [true], accounts: ["work"], exitQuestions: [["shell · bun wait.ts"], null] });
+    expect(leftDown(await restartSession({ query: "0199cc33", options, io: kept.io }))).toBe(false);
 });

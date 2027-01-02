@@ -37,6 +37,15 @@ export interface SelectedSession {
     parent: AgentParent | undefined;
 }
 
+/**
+ * Whether the session's process runs. Two readers answer: Claude's process registry (`row.alive`, null for other
+ * providers) and the hub's process scan (`parent.open`). One yes is enough: on 2026-12-29 the scan missed 4 of 16
+ * running sessions, and the watch called a working session closed.
+ */
+export function isRunning({ row, parent }: SelectedSession): boolean {
+    return row.alive === true || parent?.open === true;
+}
+
 function startsWithAny(id: string, prefixes: readonly string[]): boolean {
     return prefixes.some((prefix) => prefix.length >= 6 && id.startsWith(prefix));
 }
@@ -63,7 +72,7 @@ export function selectSessions(source: WatchSource, options: SelectOptions): Sel
         })
         .filter((row) => !startsWithAny(row.sessionId, options.excludeSessions ?? []))
         .map((row) => ({ row, parent: parents.get(row.sessionId) }))
-        .filter(({ row, parent }) => row.mtime >= cutoff || parent?.open === true)
+        .filter((selected) => selected.row.mtime >= cutoff || isRunning(selected))
         .sort((a, b) => b.row.mtime - a.row.mtime);
 }
 
@@ -155,7 +164,7 @@ function agentViews(nodes: readonly AgentNode[]): WatchAgentView[] {
 }
 
 export function sessionView({
-    selected: { row, parent },
+    selected,
     decisions,
     now,
 }: {
@@ -163,8 +172,9 @@ export function sessionView({
     decisions: ReadonlyMap<string, WatchDecisionView[]>;
     now: number;
 }): WatchSessionView {
+    const { row, parent } = selected;
     const snapshot = turnStateOf({ provider: row.provider, filePath: row.filePath, now });
-    const live = parent?.open ?? false;
+    const live = isRunning(selected);
     const fromTranscript = withProcess(stateOf(snapshot), live);
     // A permission prompt shows in the transcript only as a tool call with no result ("working", then "stalled");
     // Claude Code's registry names it at once.
@@ -342,7 +352,10 @@ export function closedSessions({
     return (
         selectSessions(source, { ...options, sinceMs: Number.POSITIVE_INFINITY, now })
             // Only an entry the roster holds and marks not open proves the exit: a missing entry proves nothing.
-            .filter(({ row, parent }) => wanted.has(row.sessionId) && parent?.open === false)
+            .filter(
+                (selected) =>
+                    wanted.has(selected.row.sessionId) && selected.parent?.open === false && !isRunning(selected)
+            )
             .map((selected) => sessionView({ selected, decisions, now }))
     );
 }

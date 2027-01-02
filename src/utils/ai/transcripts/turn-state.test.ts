@@ -142,6 +142,31 @@ describe("claudeTurnState", () => {
         expect(snap.state).not.toBe("STALLED");
     });
 
+    it("a /rename opens no turn, and does not end one that runs", () => {
+        const renamed = {
+            ...claudeUser(
+                60,
+                '<system-reminder>\nThe user named this session "work". This may indicate the session\'s focus or intent.\n</system-reminder>'
+            ),
+            isMeta: true,
+        };
+        const ended = claudeAssistant(5, [{ type: "text", text: "done" }], "end_turn", "msg_a");
+        const working = claudeAssistant(
+            5,
+            [{ type: "tool_use", id: "t1", name: "Bash", input: {} }],
+            "tool_use",
+            "msg_a"
+        );
+        const idle = claudeTurnState(input([claudeUser(0), ended, renamed], 90));
+
+        expect(idle.state).toBe("AWAITING-INPUT");
+        expect(idle.lastText).toBe("done");
+        expect(claudeTurnState(input([claudeUser(0), working, renamed], 90)).state).toBe("RUNNING");
+        // Another hidden row can start a turn, so it still counts.
+        const hidden = { ...claudeUser(60, "Continue from where you left off."), isMeta: true };
+        expect(claudeTurnState(input([claudeUser(0), ended, hidden], 90)).state).toBe("RUNNING");
+    });
+
     it("keeps an earlier message out of the last message text", () => {
         const snap = claudeTurnState(
             input(

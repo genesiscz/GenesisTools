@@ -147,6 +147,20 @@ export interface LaunchRecipe {
      * the agent to type its own next command (`tools cmux agents restart`) declines it.
      */
     readonly quitQuestion: { readonly shows: RegExp; readonly decline: string } | null;
+    /**
+     * The question the agent itself asks on its exit command while it still runs background work, as a plain-text
+     * screen reads; null when it exits without one. `accept` ends that work and exits, `decline` keeps the session
+     * open, and `items` names what would stop.
+     */
+    readonly exitQuestion: ExitQuestion | null;
+}
+
+export interface ExitQuestion {
+    /** Matches only while `accept` would take the option that exits. */
+    readonly shows: RegExp;
+    readonly accept: string;
+    readonly decline: string;
+    items(screen: string): string[];
 }
 
 /** D, F, T: static facts about the shape of a harness's transcript, which readers and renderers branch on. */
@@ -190,6 +204,8 @@ export type PromptPane =
           read(screen: string): { text: string } | null;
           /** The keys that empty the prompt and send nothing. */
           readonly clearKeys: readonly string[];
+          /** What the prompt shows in place of a long pasted text; null when it always shows the text. */
+          readonly pasteMark: RegExp | null;
       }
     | { readonly supported: false; readonly reason: string };
 

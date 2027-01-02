@@ -6,22 +6,14 @@
  * While the session runs, this guard puts back the model the file had at launch whenever a session-only id lands
  * there. The session keeps its own pick in memory.
  */
-import {
-    chmodSync,
-    existsSync,
-    type FSWatcher,
-    readFileSync,
-    renameSync,
-    statSync,
-    watch,
-    writeFileSync,
-} from "node:fs";
+import { existsSync, type FSWatcher, readFileSync, realpathSync, watch } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { isObject } from "@genesiscz/utils/object";
 import { nativeHome } from "@genesiscz/utils/providers/session-paths";
+import { atomicWriteFileSync } from "@genesiscz/utils/storage/storage";
 
 /**
  * A model id only a proxy session can run: `codex/…` and `grok/…`, also as the `/model` picker's `codex-claude/…`,
@@ -73,11 +65,9 @@ export function restoreSharedModel(path: string, launchModel: string | undefined
         settings.model = launchModel;
     }
 
-    const mode = statSync(path).mode & 0o777;
-    const tmp = join(dirname(path), `.${basename(path)}.model-guard-${process.pid}`);
-    writeFileSync(tmp, `${SafeJSON.stringify(settings, null, 2)}\n`, { mode });
-    chmodSync(tmp, mode);
-    renameSync(tmp, path);
+    // The shared writer follows a link and keeps the mode: this file is often a link into a dotfiles repo, and a
+    // rename over the link would leave a plain file and cut the repo off.
+    atomicWriteFileSync(path, `${SafeJSON.stringify(settings, null, 2)}\n`);
     logger.warn(
         { path, removed, restored: launchModel ?? "(no model key)" },
         "[codex] a session-only model reached the shared Claude settings; put back the launch value"
@@ -124,9 +114,11 @@ export function guardSharedModel(
     };
 
     try {
-        // The folder, not the file: an atomic save replaces the file, which ends a watch on the old one.
-        watcher = (options.watchFolder ?? watchFolder)(dirname(path), (name) => {
-            if (name !== basename(path)) {
+        // The folder, not the file: an atomic save replaces the file, which ends a watch on the old one. Behind a
+        // link it is the folder of the real file, where the save lands.
+        const saved = existsSync(path) ? realpathSync(path) : path;
+        watcher = (options.watchFolder ?? watchFolder)(dirname(saved), (name) => {
+            if (name !== basename(saved)) {
                 return;
             }
 

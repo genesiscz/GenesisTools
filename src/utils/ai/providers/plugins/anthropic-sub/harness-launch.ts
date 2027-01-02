@@ -17,8 +17,20 @@ export const claudeLaunch: LaunchRecipe = {
     // `tools claude run` asks to switch accounts when the account is nearly out of quota (`offerAccountSwitch`), and
     // its account picker follows a yes.
     quitQuestion: {
-        shows: /Do you want to switch to another account\?[^\n]*\n[^\n]*Yes \/ [●○] No|Launch Claude Code as which account\?/,
+        // An open question has the mark ◆. Answered (◇) or cancelled (■) it keeps its text on the screen.
+        shows: /◆\s+(?:Do you want to switch to another account\?[^\n]*\n[^\n]*Yes \/ [●○] No|Launch Claude Code as which account\?)/,
         decline: "escape",
+    },
+    // Claude Code 2.1.355, seen 2026-12-30: `/exit` with a background shell or subagent opens a menu ("Exit and stop
+    // tasks", "Move to background and exit", "Stay") with the cursor on the first option.
+    exitQuestion: {
+        shows: /❯ 1\. Exit and stop tasks/,
+        accept: "enter",
+        decline: "escape",
+        items: (screen) => {
+            const listed = screen.split("The following will stop when you exit:").at(-1)?.split("❯ 1.")[0] ?? "";
+            return listed.split("\n").flatMap((line) => /^\s+(\S[^·]* · .+?)\s*$/.exec(line)?.[1] ?? []);
+        },
     },
 
     resumeFlags: {
