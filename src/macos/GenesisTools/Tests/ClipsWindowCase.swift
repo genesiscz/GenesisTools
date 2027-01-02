@@ -1,6 +1,8 @@
 import AppKit
 import AVFoundation
 import GenesisKit
+import GenesisKitTestSupport
+import SwiftUI
 import XCTest
 @testable import GenesisToolsClips
 
