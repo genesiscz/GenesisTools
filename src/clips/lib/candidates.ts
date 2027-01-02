@@ -1,8 +1,11 @@
+import { existsSync, readdirSync } from "node:fs";
+import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import { dangerSchema } from "./danger";
 import { changeJsonFile, readJsonFile } from "./json-file";
+import { readMomentModel, saveMomentModel } from "./moment-learn";
 import { levelOfSaved, momentLevelSchema, UNRATED } from "./moment-level";
-import { candidatesPath } from "./paths";
+import { candidatesPath, clipsDir } from "./paths";
 import { toldSchema } from "./reader/reader-check";
 import { WORDS_FROM } from "./reader/words-from";
 import { inTrueWords, whySchema } from "./reasons";
@@ -10,6 +13,8 @@ import { madeFromChat } from "./recording";
 import { personOf } from "./same-person";
 
 /** 2: a viewer's Twitch clip stands where it starts; before, it stood where it ends. */
+const log = logger.child({ component: "clips:candidates" });
+
 export const PLACES_VERSION = 2;
 
 export const CANDIDATE_STATES = ["new", "kept", "dropped"] as const;
@@ -84,12 +89,13 @@ function numbered(file: CandidatesFile, given = 0): CandidatesFile {
     let last = Math.max(given, file.lastNumber ?? 0, ...file.candidates.map((candidate) => candidate.number ?? 0));
     const open = file.candidates.filter((candidate) => candidate.number === undefined);
     const numbers = new Map(open.map((candidate) => [candidate.id, ++last]));
+    const model = readMomentModel();
     return {
         ...file,
         lastNumber: last,
         candidates: file.candidates.map((candidate) => ({
             ...inTrueWords(candidate),
-            level: levelOfSaved(candidate),
+            level: levelOfSaved(candidate, model),
             number: candidate.number ?? numbers.get(candidate.id),
         })),
     };
@@ -145,6 +151,20 @@ export function changeCandidates(
         const now = saved && numbered(saved);
         return numbered(change(now), now?.lastNumber);
     });
+}
+
+/** Learns again from every level that a person gave, in all recordings. */
+export function relearnMoments(): void {
+    const dir = clipsDir("vods");
+    const all = (existsSync(dir) ? readdirSync(dir) : []).flatMap((vodId) => {
+        try {
+            return readCandidates(vodId)?.candidates ?? [];
+        } catch (error) {
+            log.warn({ error, vodId }, "the moments of a recording cannot be read, so they teach nothing");
+            return [];
+        }
+    });
+    saveMomentModel(all);
 }
 
 /** Puts a whole list in the place of the saved one. */

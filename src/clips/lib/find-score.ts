@@ -251,11 +251,12 @@ function mergeHits(hits: readonly Hit[], toSec: number): Moment[] {
 
     return groups.map(({ first, last, best }) => {
         let from = first - LEAD_SEC;
-        let to = last + TAIL_SEC;
+        const to = last + TAIL_SEC;
 
+        // The end stays: a moment ends after its last reaction. What is too long loses its start, never the part
+        // just before the strongest reaction, and so it may run over the usual length: at most MAX_CLIP_SEC, LEAD_SEC and TAIL_SEC together.
         if (to - from > MAX_CLIP_SEC) {
-            from = Math.max(from, best.atSec - LEAD_SEC - 10);
-            to = Math.min(to, from + MAX_CLIP_SEC);
+            from = Math.max(from, Math.min(best.atSec - LEAD_SEC, to - MAX_CLIP_SEC));
         }
 
         return {

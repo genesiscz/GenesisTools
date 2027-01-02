@@ -453,6 +453,8 @@ describe("the clips service on its socket: the subjects that stand alone", () =>
         const { clips: cards } = await call("clip.list", {});
         expect(cards.find((card) => card.clipId === clip.id)).toMatchObject({ ready: true, step: null, cover: null });
 
+        const unknown = { moment: "twitch-1000001-999999", level: "top" } as const;
+        await expect(call("clips.momentLevel", unknown)).rejects.toThrow();
         const { rows, spend } = await call("who.get", {});
         expect(rows.map(({ job }) => job)).toEqual([...WHO_JOBS]);
         expect(spend.limitUsd).toBe(0);

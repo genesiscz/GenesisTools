@@ -1,5 +1,6 @@
 import type { Moment } from "./find-score";
 import { gameEventUse, gamePacks } from "./games";
+import { isFailureSay } from "./highlights";
 import { readSignals, reasonOfSignal, type SignalsFile } from "./measure/results";
 import type { Reason, Why } from "./reasons";
 import { clamp } from "./signals/series";
@@ -20,6 +21,8 @@ const HELPS_ONLY: ReadonlySet<string> = new Set(["smile", "hand-face", "arms-up"
 /** While he plays a slot machine its tones and its "BIG WIN" say nothing: only these do, and a voice only with his face. */
 const COUNTS_WHILE_GAMBLING: ReadonlySet<string> = new Set(["big-win", "clip-that", "sub-gift"]);
 const VOICES_WHILE_GAMBLING: ReadonlySet<string> = new Set(["laugh", "scream"]);
+
+const FAILURE_BONUS = 1.4;
 
 interface Weighed extends SignalSpan {
     id: string;
@@ -52,7 +55,8 @@ function weighed({ signals }: Pick<SignalsFile, "signals">): Weighed[] {
                     id,
                     reason,
                     weight,
-                    worth: weight * span.score * clamp(span.sure + 0.2),
+                    // A death or a lost round is what viewers want to see, more than any other line of a game.
+                    worth: weight * span.score * clamp(span.sure + 0.2) * (isFailureSay(span.say) ? FAILURE_BONUS : 1),
                 }));
         });
 }
