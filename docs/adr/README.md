@@ -233,6 +233,9 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0140 | [A clip effect is a class with a condition, controls and limits](0140-clips-effects-as-classes-with-conditions.md) | Accepted | 2026-12-28 | The owner wanted to change every effect after he saw it, and an effect only when a good editor would use it |
 | 0142 | [The look of a text is data in the edit, and the place it follows is another choice](0142-recording-editor-looks-as-data.md) | Accepted | 2026-12-28 | The owner wanted many caption styles that a person can change, in the clips and in the recording editor |
 | 0150 | [An editor is a rail of tools, and a part of the app adds tools through a table](0150-an-editor-is-a-rail-of-tools.md) | Accepted | 2026-12-28 | The owner called the page of a clip chaotic and asked for tools that he can swap, as in the recording editor |
+| 0184 | [The readers of a movie are a library of the kit](0184-the-readers-of-a-movie-are-a-library-of-the-kit.md) | Accepted | 2027-01-01 | A second product will measure videos and must build without the Clips window |
+| 0185 | [A reading has an error, a card and no verdict](0185-a-reading-has-an-error-a-card-and-no-verdict.md) | Accepted | 2027-01-01 | The owner asked for a tool that stands on research about faces, voices and lie clues |
+| 0186 | [The lie meter is computed, and no model sets it](0186-the-lie-meter-is-computed-and-no-model-sets-it.md) | Accepted | 2027-01-01 | The owner wants a lie meter with a confidence and its clues, and a judging model must not invent the number |
 
 ## AI: parts made to order
 
