@@ -13,6 +13,7 @@ import {
     namesToChoose,
     namesWith,
     projectsToOffer,
+    readerWords,
     switchChange,
     switchesOf,
     switchWords,
@@ -242,12 +243,15 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
                         ))}
                     </ul>
                 )}
-                {/* A setup without a project holds nothing yet, so there is nowhere to keep a choice. */}
-                {row.ai !== null && (
+                {/* A setup without a project holds nothing yet, so there is no choice to keep: only how it would read. */}
+                {row.ai !== null && row.project === null && (
+                    <p className="text-[0.75rem] text-muted-foreground">{readerWords(row.ai)}</p>
+                )}
+                {row.ai !== null && row.project !== null && (
                     <ReaderSetting
                         label={row.label}
                         ai={row.ai}
-                        disabled={row.project === null || change.isPending}
+                        disabled={change.isPending}
                         onChange={(ai) => change.mutateAsync({ ai })}
                     />
                 )}
@@ -289,7 +293,7 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
                     <LookResult report={preview} />
                 )}
                 <InlineError error={change.error ?? look.error} typed={false} />
-                {row.ai !== null && (
+                {row.ai !== null && row.project !== null && (
                     <Link
                         to="/ai"
                         search={{ source: `integration:${row.id}` }}
