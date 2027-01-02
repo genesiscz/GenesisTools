@@ -3755,7 +3755,9 @@ describe("the pull request opener", () => {
 
 describe("the worktree clean-up note", () => {
     const git = (cwd: string, ...args: string[]): string => {
-        const run = Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
+        const run = Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+            env: process.env,
+        });
         expect({ args, code: run.exitCode, stderr: run.exitCode === 0 ? "" : run.stderr.toString() }).toEqual({
             args,
             code: 0,
