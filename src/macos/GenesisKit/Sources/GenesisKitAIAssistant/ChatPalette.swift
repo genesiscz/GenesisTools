@@ -148,6 +148,7 @@ nonisolated enum ChatPalette {
 struct ChatPaletteView: View {
     @Environment(\.assistantLook) private var look
     @StateObject private var model: ChatPaletteModel
+    @Environment(\.assistantWords) private var words
     let close: () -> Void
     @FocusState private var isTyping: Bool
 
@@ -160,8 +161,8 @@ struct ChatPaletteView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TextField(String(localized: "Action, time, chat, project or call"), text: $model.query)
-                .accessibilityLabel(String(localized: "Action, time, chat, project or call"))
+            TextField(words.paletteHint, text: $model.query)
+                .accessibilityLabel(words.paletteHint)
                 .textFieldStyle(.plain)
                 .font(look.font(.body, size: 15))
                 .foregroundColor(look.colors.textPrimary)

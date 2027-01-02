@@ -334,7 +334,8 @@ extension ChatEngine {
                        _ doing: Doing) async -> ChatOrder {
         let chat = doing.asking.chat, message = doing.board.reply.id
         var order = ChatOrder(command: about.id, app: app, targets: targets, isChoice: isChoice, answer: answer,
-                              title: title ?? about.head, mixesKinds: mixesKinds, showsFiles: showsFiles)
+                              title: title ?? (isChoice ? about.choiceHead : nil) ?? about.head,
+                              mixesKinds: mixesKinds, showsFiles: showsFiles)
         order.symbol = about.symbol
         order.detailIsCode = about.detailIsCode
         keep(order, in: chat, message: message)

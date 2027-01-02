@@ -32,7 +32,7 @@ public struct ChatCommandPicker: View {
                     .font(look.font(.headline, size: 14))
                     .foregroundColor(look.colors.textPrimary)
                     .accessibilityAddTraits(.isHeader)
-                Text("What the chat may do when you ask. Press a preset to allow all of it.")
+                Text("What the chat may do when you ask. Click a group to allow all its commands.")
                     .font(look.font(.caption, size: 12, weight: .regular))
                     .foregroundColor(look.colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)

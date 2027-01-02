@@ -50,7 +50,7 @@ public struct ChatHabitLine: View {
     }
 
     @ViewBuilder private var buttons: some View {
-        ChatLinkButton(title: String(localized: "Run This Every…"), action: run).fixedSize()
+        ChatLinkButton(title: String(localized: "Make It a Routine…"), action: run).fixedSize()
         Button(action: notNow) {
             Text("Not Now")
                 .font(look.font(.caption, size: 12))

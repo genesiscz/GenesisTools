@@ -208,7 +208,7 @@ public struct ChatTurnFooter: View {
                 }
             }
             if let remember { Button(String(localized: "Remember…"), systemImage: "brain", action: remember) }
-            if let runEvery { Button(String(localized: "Run This Every…"), systemImage: "repeat", action: runEvery) }
+            if let runEvery { Button(String(localized: "Make It a Routine…"), systemImage: "repeat", action: runEvery) }
             if let branch { Button(String(localized: "Branch from Here"), systemImage: "arrow.triangle.branch", action: branch) }
             if handOver != nil {
                 Button(String(localized: "Hand to Another Model…"), systemImage: "arrowshape.turn.up.right") { isHandingOver = true }

@@ -91,7 +91,8 @@ public struct ChatOrderCard: View {
                     line
                     ChatOrderRow(target: target, screens: screens, symbol: symbol, isChoice: isChoice,
                                  isNarrow: isNarrow, mixes: mixes, isSheet: isSheet,
-                                 isTicked: hasBoxes ? chosen.contains(index) : nil, isWhole: isHandover,
+                                 isTicked: hasBoxes ? chosen.contains(index) : nil, isMain: index == mainRow,
+                                 isWhole: isHandover,
                                  continues: order.continues != nil, isCode: order.detailIsCode ?? about?.detailIsCode,
                                  tick: { toggle(index) },
                                  draft: draft, edit: edit, field: $field,
@@ -208,7 +209,8 @@ public struct ChatOrderCard: View {
                     .accessibilityLabel(primaryWords)
                     .disabled(chosen.isEmpty)
                 }
-                if !permissions.isEmpty { permissionMenu }
+                // The two halves are one control, so they are switched off together.
+                if !permissions.isEmpty { permissionMenu.disabled((!isChoice || hasBoxes) && chosen.isEmpty) }
             }
         }
         return ViewThatFits(in: .horizontal) {
@@ -424,6 +426,9 @@ extension ChatOrderCard {
     private var isSheet: Bool { order.showsFiles }
     private var offered: [Int] { targets.indices.filter { targets[$0].state == .offered } }
     private var isWaiting: Bool { !offered.isEmpty }
+    /// The one row whose button has the accent, on a card whose rows have buttons of their own.
+    private var mainRow: Int? { Self.mainRow(of: order) }
+    static func mainRow(of order: ChatOrder) -> Int? { order.targets.firstIndex { $0.state == .offered } }
     /// Nothing of it was wanted.
     private var isRefused: Bool { targets.allSatisfy { $0.state == .refused } }
     private var isFlagged: Bool { offered.contains { targets[$0].warning != nil } }
@@ -466,6 +471,8 @@ private struct ChatOrderRow: View {
     let isSheet: Bool
     /// Nil when the card has no boxes.
     let isTicked: Bool?
+    /// One button of a card has the accent.
+    var isMain = false
     /// The whole text stands open, such as on the card of a handover: the person presses what is shown.
     var isWhole = false
     /// The card hands to another model: its press sends nothing, so no row says "Sent".
@@ -572,7 +579,7 @@ private struct ChatOrderRow: View {
         if target.state == .offered {
             let verb = ChatOrderWords.verb(target.action, own: own)
             Button(verb, action: run)
-                .buttonStyle(ChatOrderButtonStyle(isMain: isTicked == nil))
+                .buttonStyle(ChatOrderButtonStyle(isMain: isMain && isTicked == nil))
                 .accessibilityLabel(String(localized: "\(verb) \(ChatOrderWords.oneLine(target.title))"))
         }
     }
@@ -781,6 +788,13 @@ public struct ChatOrderButtonStyle: ButtonStyle {
         self.fills = fills
     }
 
+    /// The words and the ground of a button. A switched off one loses the accent, and its words stay readable.
+    static func tones(isMain: Bool, isEnabled: Bool, isLit: Bool, look: AssistantLook) -> (words: Color, ground: Color) {
+        guard isEnabled else { return (look.colors.textPrimary.opacity(0.65), look.colors.glassFill) }
+        if isMain { return (look.colors.background, isLit ? look.colors.accentGlow : look.colors.accent) }
+        return (look.colors.textPrimary, isLit ? look.colors.glassHighlight : look.colors.glassFill)
+    }
+
     public func makeBody(configuration: Configuration) -> some View {
         Face(configuration: configuration, isMain: isMain, joins: joins, fills: fills)
     }
@@ -800,18 +814,17 @@ public struct ChatOrderButtonStyle: ButtonStyle {
             let shape = UnevenRoundedRectangle(
                 topLeadingRadius: joins == .leading ? 0 : round, bottomLeadingRadius: joins == .leading ? 0 : round,
                 bottomTrailingRadius: joins == .trailing ? 0 : round, topTrailingRadius: joins == .trailing ? 0 : round)
-            configuration.label
+            let tones = ChatOrderButtonStyle.tones(isMain: isMain, isEnabled: isEnabled, isLit: lit, look: look)
+            return configuration.label
                 .font(look.font(.caption, size: 12))
-                .foregroundStyle(isMain ? look.colors.background : look.colors.textPrimary)
+                .foregroundStyle(tones.words)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .fixedSize(horizontal: !fills, vertical: true)
                 .padding(.horizontal, isMain ? look.sizes.md : 10)
                 .frame(minWidth: 26, maxWidth: fills ? .infinity : nil, minHeight: 26, maxHeight: 26)
-                .background(isMain ? (lit ? look.colors.accentGlow : look.colors.accent)
-                                   : (lit ? look.colors.glassHighlight : look.colors.glassFill), in: shape)
+                .background(tones.ground, in: shape)
                 .contentShape(Rectangle())
-                .opacity(isEnabled ? 1 : 0.5)
                 .onHover { hovered = $0 }
         }
     }

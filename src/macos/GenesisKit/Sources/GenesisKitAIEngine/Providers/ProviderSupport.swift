@@ -228,9 +228,9 @@ func row<Row>(of model: String, in table: [String: Row]) -> Row? {
 }
 
 /// What a person reads in the picker for the id of a model.
-enum ModelName {
+public enum ModelName {
     /// "claude-opus-5-6" is "Claude Opus 5.6". A date at the end is left out.
-    static func claude(_ id: String) -> String {
+    public static func claude(_ id: String) -> String {
         var parts = id.split(separator: "-").map(String.init)
         if parts.count > 1, parts.last?.count == 8, parts.last?.allSatisfy(\.isNumber) == true { parts.removeLast() }
         var words: [String] = []
@@ -245,7 +245,7 @@ enum ModelName {
     }
 
     /// "gpt-6.3-astra" is "GPT-6.3 Astra".
-    static func gpt(_ id: String) -> String {
+    public static func gpt(_ id: String) -> String {
         let plain = id.replacingOccurrences(of: #"-\d{4}-\d{2}-\d{2}$"#, with: "", options: .regularExpression)
         let parts = plain.split(separator: "-").map(String.init)
         guard parts.count > 1, parts[0] == "gpt" else { return id }
@@ -254,7 +254,7 @@ enum ModelName {
     }
 
     /// A model of a server on this Mac, named as "name:tag": "qwen3.5:35b" is "qwen3.5 (35B)".
-    static func local(_ id: String) -> String {
+    public static func local(_ id: String) -> String {
         guard let colon = id.lastIndex(of: ":") else { return id }
         let name = String(id[..<colon])
         var tag = String(id[id.index(after: colon)...])

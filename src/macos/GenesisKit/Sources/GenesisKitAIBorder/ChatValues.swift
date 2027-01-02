@@ -67,6 +67,9 @@ public struct ChatStep: Identifiable, Sendable, Equatable {
         /// What became of it, in a word. The app fills it from the order.
         public var result: String
 
+        /// The symbol that the order carries, for a screen without the catalog of the app.
+        public var symbol: String?
+
         public init(order: UUID, place: Int?, offered: String, done: String, result: String = "") {
             self.order = order
             self.place = place

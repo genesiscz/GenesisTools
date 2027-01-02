@@ -114,7 +114,7 @@ nonisolated public enum ChatOrderWords {
                       own: Own? = nil) -> String {
         let about = catalog.command(order.command)?.about
         guard let first = order.targets.first else { return about?.title ?? "" }
-        if let own = order.title ?? about?.head { return own }
+        if let own = order.title ?? (order.isChoice ? about?.choiceHead : nil) ?? about?.head { return own }
         let done = order.targets.count { if case .done = $0.state { true } else { false } }
         if case .openPage = first.action, order.targets.count > 1, done > 0 {
             return String(localized: "Opened \(done) of \(order.targets.count) pages")
@@ -166,7 +166,7 @@ nonisolated public enum ChatOrderWords {
 
     public static func grant(_ grant: CommandGrant) -> String {
         switch grant {
-        case .once: String(localized: "Allowed once")
+        case .once: String(localized: "You allowed it once")
         case .chat: String(localized: "Allowed in this chat")
         case .always: String(localized: "Allowed always")
         }

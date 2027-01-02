@@ -236,7 +236,8 @@ public struct ChatAnswerView: View, Equatable {
 
     /// What a command did is read from its card. With the steps put away, one line for each command stays.
     private var steps: [ChatStep] {
-        let all = ChatCommandSteps.shown(work?.steps ?? [], orders: orders, own: { screens.words(for: $0) })
+        let all = ChatCommandSteps.shown(work?.steps ?? [], orders: orders, underCard: state != .working,
+                                         own: { screens.words(for: $0) })
         return detail.showsSteps ? all : all.filter { $0.command != nil }
     }
 
@@ -337,7 +338,9 @@ public struct ChatAnswerView: View, Equatable {
     }
 
     private var wholeFooter: some View {
-        let line = byPlugin.map(ChatWords.codeLine)
+        let line = byPlugin.map {
+            ChatWords.codeLine($0, sent: sentSoFar, orders: orders, catalog: catalog, isDone: state == .complete, words: words)
+        }
             ?? ChatWords.footerLine(model: model, seconds: work?.seconds, usage: usage, sent: sentSoFar,
                                     destination: destination, isDone: state == .complete, words: words)
         let hasMore = !(work?.steps.isEmpty ?? true) || !sources.isEmpty

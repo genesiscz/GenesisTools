@@ -99,10 +99,12 @@ nonisolated enum CommandShown {
         }
     }
 
-    /// Where a level came from. Nil for one that nobody has changed.
+    /// Where a level came from. Nil for one that nobody has changed, and for one of the preset that it stands under.
     static func origin(of about: CommandAbout, in rules: CommandRules, catalog: CommandCatalog) -> String? {
         guard rules.entries[about.id] != nil else { return nil }
         guard let preset = rules.origin(of: about, in: catalog) else { return String(localized: "Set by you") }
-        return String(localized: "From \(preset.title)")
+        // The heading above the command says its preset already.
+        guard preset.id != about.preset else { return nil }
+        return String(localized: "Allowed by \(preset.title)")
     }
 }

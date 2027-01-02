@@ -95,6 +95,8 @@ public struct CommandAbout: Identifiable, Sendable, Equatable {
     public var symbol: String
     /// The head of its cards, such as "Which pull request?". Nil: the card says what its action does.
     public var head: String?
+    /// The head of a card that offers a choice of several, such as "When shall I remind you?". Nil: `head`.
+    public var choiceHead: String?
     /// Its detail is a path, a command or an address, so it stands in typewriter letters. Nil: the card reads it from
     /// the action and the text.
     public var detailIsCode: Bool?
@@ -107,7 +109,8 @@ public struct CommandAbout: Identifiable, Sendable, Equatable {
 
     public init(id: String, preset: String, title: String, words: String, model: String, symbol: String,
                 takes: Takes = .sources(most: 1), standard: CommandLevel = .ask, ceiling: CommandLevel = .always,
-                head: String? = nil, detailIsCode: Bool? = nil) {
+                head: String? = nil, detailIsCode: Bool? = nil, choiceHead: String? = nil) {
+        self.choiceHead = choiceHead
         self.head = head
         self.detailIsCode = detailIsCode
         self.id = id

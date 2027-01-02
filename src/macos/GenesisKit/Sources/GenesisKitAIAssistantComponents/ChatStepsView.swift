@@ -124,7 +124,7 @@ private struct ChatStepRow: View {
                 .font(.system(size: 11))
                 .foregroundColor(look.colors.error)
         case .done:
-            Image(systemName: ChatWords.symbol(step.kind, catalog: catalog))
+            Image(systemName: ChatWords.symbol(step.kind, catalog: catalog, carried: step.command?.symbol))
                 .font(.system(size: 12))
                 .foregroundColor(look.colors.textSecondary)
         }

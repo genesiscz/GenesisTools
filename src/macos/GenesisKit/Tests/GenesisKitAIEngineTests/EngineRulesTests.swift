@@ -162,6 +162,22 @@ final class EngineRulesTests: XCTestCase {
         XCTAssertTrue(runner.actions.isEmpty)
     }
 
+    func testAChoiceTakesTheHeadThatItsCommandHasForSeveral() async throws {
+        let pack = CommandPack.pages()
+        let commands = pack.commands.map { command -> any PlainCommand in
+            guard var own = command as? any WordedCommand, command.about.id == "page.open" else { return command }
+            (own.about.head, own.about.choiceHead) = ("A page", "Which page shall I open?")
+            return own
+        }
+        var setup = app([plugin("ponds", Shelf([pond], [thing(pond, "1", "Ducks")])),
+                         plugin("barns", Shelf([barn], [thing(barn, "1", "Hay")]))], writes: false)
+        setup.commands = CommandDesk(catalog: CommandCatalog(commands.map { (PluginID("orchard"), $0 as any ChatCommand) },
+                                                             presets: pack.presets), rules: { CommandRules() }, runner: runner)
+        let reply = try await last(ChatEngine(setup).send("open the Lanterna page", in: chat))
+        XCTAssertEqual(reply.orders.first?.title, "Which page shall I open?")
+        XCTAssertEqual(CommandPack.apps.commands.first?.about.symbol, "macwindow")
+    }
+
     func testTheOneWhoseTitleIsTheWordsWins() async throws {
         let hay = thing(barn, "1", "Lanterna")
         let engine = engine([plugin("ponds", Shelf([pond], [thing(pond, "1", "Lanterna ducks")])),

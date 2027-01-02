@@ -488,18 +488,20 @@ public final class AssistantChat: ObservableObject, Identifiable {
 
     // MARK: - Commands
 
-    /// The card that waits and came last. A choice counts once something of it is ticked.
-    public var newestOffered: ChatOrder? {
-        let shown = live.reply.map { $0.state == .working ? [] : $0.orders }
+    /// The card that Command-Return runs: the last one that waits and takes the key. A choice counts once something of
+    /// it is ticked.
+    public var newestOffered: ChatOrder? { finishedOrders.last { ticks.takesReturn($0) } }
+
+    private var finishedOrders: [ChatOrder] {
+        live.reply.map { $0.state == .working ? [] : $0.orders }
             ?? entries.last { $0.message.role == .model }?.orders ?? []
-        // No key presses the card of a handover.
-        return shown.last { $0.command != HandoverCard.command && !ticks.ticked($0).isEmpty }
     }
 
     /// A card waits for a press at the end of the list: one of a command, or one of a hand-over.
     public var isWaitingForPress: Bool {
         let shown = live.reply?.orders ?? entries.last { $0.message.role == .model }?.orders ?? []
-        return newestOffered != nil || shown.contains { order in
+        // A card with a button and without the key waits too.
+        return finishedOrders.contains { $0.command != HandoverCard.command && !ticks.ticked($0).isEmpty } || shown.contains { order in
             order.command == HandoverCard.command && order.targets.contains { $0.state == .offered }
         }
     }

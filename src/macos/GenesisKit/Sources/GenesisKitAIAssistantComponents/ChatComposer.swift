@@ -272,12 +272,14 @@ public struct ChatComposer: View {
                 .buttonStyle(ChatToolButtonStyle())
                 .disabled(values.isBusy)
                 .fixedSize()
+                // The button has a margin of its own, and its words start where all words of the field start.
+                .padding(.leading, look.sizes.xs - look.sizes.sm)
             }
             if let note = values.attachNote {
                 Text(verbatim: note)
                     .foregroundColor(look.colors.warning)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, look.sizes.sm)
+                    .padding(.horizontal, look.sizes.xs)
             }
         }
         .font(look.font(.caption, size: 12))
@@ -287,6 +289,7 @@ public struct ChatComposer: View {
         ChatChipRows(spacing: look.sizes.sm) {
             ForEach(chipItems) { item in chip(item) }
         }
+        .padding(.horizontal, look.sizes.xs)
     }
 
     /// What stands above the field, each with the press that takes exactly that one away.
@@ -349,13 +352,7 @@ public struct ChatComposer: View {
 
     private var fieldText: some View {
         ZStack(alignment: .topLeading) {
-            if draft.isEmpty {
-                Text(values.isBusy ? String(localized: "Return asks it after this answer") : words.fieldHint)
-                    .font(.system(size: 14))
-                    .foregroundColor(look.colors.textTertiary)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
+            if draft.isEmpty { FieldHint(isBusy: values.isBusy, idle: words.fieldHint, dictation: dictation) }
             ChatField(text: $draft, height: $fieldHeight, focusRequest: values.focusRequest,
                       perform: perform, focus: { hasKeys = $0 }, isListOpen: !listed.isEmpty,
                       hasNext: values.hasNext, voice: dictation?.fieldVoice,
@@ -499,7 +496,7 @@ public struct ChatComposer: View {
         let levels = pick.choice.efforts
         let current = pick.effort ?? pick.choice.standardEffort
         let bars = EffortWords.bars(current ?? "", in: levels)
-        let word = current.map(EffortWords.word) ?? String(localized: "Standard")
+        let word = current.map(EffortWords.word) ?? String(localized: "Default")
         return Button {
             (showsModels, showsCommands) = (false, false)
             showsEfforts.toggle()
@@ -542,7 +539,7 @@ public struct ChatComposer: View {
     // MARK: - Commands
 
     private func commands(_ rules: CommandRulesModel) -> some View {
-        ComposerCommands(rules: rules, isNarrow: isNarrow, isTight: isTight, isShown: $showsCommands,
+        ComposerCommands(rules: rules, isNarrow: isNarrow, isShown: $showsCommands,
                          toggle: {
                              (showsModels, showsEfforts) = (false, false)
                              showsCommands.toggle()
@@ -554,14 +551,15 @@ public struct ChatComposer: View {
 
     private func place(_ destination: ChatDestination) -> some View {
         let internet = if case .internet = destination.place { true } else { false }
-        let (label, symbol) = switch destination.place {
-        case .thisMac: (String(localized: "On this Mac"), "lock.fill")
-        case .program: (String(localized: "To a program"), "server.rack")
-        case .internet: (String(localized: "Over the internet"), "globe")
+        let label = Self.placeLabel(destination.place)
+        let symbol = switch destination.place {
+        case .thisMac: "lock.fill"
+        case .program: "server.rack"
+        case .internet: "globe"
         }
         return HStack(spacing: look.sizes.xs) {
             Image(systemName: symbol)
-            if !isNarrow { Text(verbatim: label).fixedSize() }
+            if let shown = Self.placeShown(destination.place, isNarrow: isNarrow) { Text(verbatim: shown).fixedSize() }
         }
         .font(look.font(.caption, size: 12, weight: .regular))
         .foregroundColor(internet ? look.colors.accent : look.colors.textSecondary)
@@ -570,6 +568,28 @@ public struct ChatComposer: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
         .accessibilityHint(words.whoGets(destination))
+    }
+
+    nonisolated static func placeLabel(_ place: ChatDestination.Place) -> String {
+        switch place {
+        case .thisMac: String(localized: "On this Mac")
+        case .program(let name):
+            name.isEmpty ? String(localized: "To a program on this Mac") : String(localized: "To a program on this Mac: \(name)")
+        case .internet: String(localized: "Over the internet")
+        }
+    }
+
+    /// The words beside the symbol. A narrow chat has room for none, except the one sign that text leaves this Mac.
+    nonisolated static func placeShown(_ place: ChatDestination.Place, isNarrow: Bool) -> String? {
+        guard isNarrow else { return placeLabel(place) }
+        if case .internet = place { return String(localized: "Internet") }
+        return nil
+    }
+
+    /// The words in the empty field. Nil while the microphone listens, because the words that it hears stand there.
+    nonisolated static func hint(isBusy: Bool, isListening: Bool, idle: String) -> String? {
+        guard !isListening else { return nil }
+        return isBusy ? String(localized: "Press Return to ask next") : idle
     }
 
     // MARK: - Sending
@@ -627,12 +647,46 @@ public struct ChatComposer: View {
     }
 }
 
+/// The words in the empty field. It watches the microphone, which takes their place while it listens.
+private struct FieldHint: View {
+    let isBusy: Bool
+    let idle: String
+    let dictation: ChatDictation?
+
+    var body: some View {
+        if let dictation { Watching(isBusy: isBusy, idle: idle, dictation: dictation) }
+        else { Words(text: ChatComposer.hint(isBusy: isBusy, isListening: false, idle: idle)) }
+    }
+
+    private struct Watching: View {
+        let isBusy: Bool
+        let idle: String
+        @ObservedObject var dictation: ChatDictation
+
+        var body: some View { Words(text: ChatComposer.hint(isBusy: isBusy, isListening: dictation.isActive, idle: idle)) }
+    }
+
+    private struct Words: View {
+        @Environment(\.assistantLook) private var look
+        let text: String?
+
+        var body: some View {
+            if let text {
+                Text(verbatim: text)
+                    .font(.system(size: 14))
+                    .foregroundColor(look.colors.textTertiary)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
 /// The button that opens what the chat may do. It watches the levels, so that its count follows a press.
 private struct ComposerCommands: View {
     @Environment(\.assistantLook) private var look
     @ObservedObject var rules: CommandRulesModel
     let isNarrow: Bool
-    let isTight: Bool
     @Binding var isShown: Bool
     let toggle: () -> Void
     let allowances: Set<String>
@@ -655,11 +709,6 @@ private struct ComposerCommands: View {
                         .font(look.font(.caption, size: 12))
                         .foregroundColor(look.colors.textPrimary)
                         .fixedSize()
-                }
-                if count > 0, !isTight {
-                    Text(verbatim: "\(count)")
-                        .font(look.font(.mono, size: 11))
-                        .foregroundColor(look.colors.textSecondary)
                 }
             }
         }
