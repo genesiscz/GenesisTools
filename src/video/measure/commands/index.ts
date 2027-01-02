@@ -6,7 +6,9 @@ import type { Command } from "commander";
 import { MEASURE_METHODS, measureCalls } from "../api";
 import { READOUT } from "../name";
 import { measureAnswer } from "../render";
+import { registerAnswersCommand } from "./answers";
 import { arrangeHelp, inHelpOrder } from "./help";
+import { registerProveCommand } from "./prove";
 import { registerWindowCommands } from "./window";
 
 const PREFIX = `${READOUT.command}_`;
@@ -66,6 +68,8 @@ export function registerMeasureCommands(program: Command): void {
             },
         }
     );
+    registerProveCommand(measure);
+    registerAnswersCommand(measure);
     registerWindowCommands(measure);
     arrangeHelp(measure);
 }

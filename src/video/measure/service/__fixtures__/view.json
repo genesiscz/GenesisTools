@@ -2228,7 +2228,8 @@
      "title": "Typical pitch",
      "say": "The middle of the pitch of this speaker where nobody else speaks; a pitch counts where the finder is sure of it (0.6 of 1) and the sound is over a line 40% of the way from the quiet of this recording to its loud parts; a value under 0.75 times the lower quartile of this speaker or over 2.5 times the upper one is no pitch of this voice (De Looze and Hirst 2008), and one at twice or half of what is around it (0.5 s, within 0.1 octaves) is a mistake that pitch finders make; so is a part that leaves the longer part beside it faster than 12 octaves a second, which is the top speed of people over an octave (Xu and Sun 2002)",
      "proof": [
-      "Not tested on material whose answer is known."
+      "Tested on 10 people whose voice was measured at the larynx, a clean recording: half of the values were off by less than 2.7 Hz, and 19 of 20 by less than 10.5 Hz; the true value lay inside the stated error in 100%.",
+      "Tested on 12 made voices, a clean recording: half of the values were off by less than 0.2 Hz, and 19 of 20 by less than 0.4 Hz; the true value lay inside the stated error in 100%."
      ]
     }
    ],
@@ -2337,7 +2338,7 @@
      "title": "Speech rate",
      "say": "Words a minute of one speaker without the pauses (articulation rate): every time of 0.25 s or more without a word of this speaker is taken out; a run of 30 words is named when it stands further from the other runs of this speaker than chance puts one of so many",
      "proof": [
-      "Not tested on material whose answer is known."
+      "Tested on 12 made voices, a clean recording: half of the values were off by less than 0.3 words/min, and 19 of 20 by less than 0.8 words/min."
      ]
     }
    ],
@@ -2420,7 +2421,7 @@
      "title": "Admitting a gap in memory",
      "say": "The speaker says with a verb of memory that something is gone, such as \"I can't recall\" or \"nepamatuju si\", by rules for English, Czech and Slovak; \"I have no idea\" does not count, because it need not be memory",
      "proof": [
-      "Not tested on material whose answer is known."
+      "Tested on 30 invented speakers, English: it found 65% of what was there (41% to 89%); it made up none."
      ]
     }
    ],
@@ -2503,7 +2504,7 @@
      "title": "Repeated words",
      "say": "The same 1 to 4 words of one speaker said again at once, each time within 3 s; case and punctuation do not count",
      "proof": [
-      "Not tested on material whose answer is known."
+      "Tested on 25 invented speakers, English: it found 100% of what was there (85% to 100%); it made up none."
      ]
     }
    ],
@@ -2572,7 +2573,9 @@
      "title": "Pitch peaks and range",
      "say": "The highest pitch that a stretch of speech (without a hole of 0.15 s) holds for 0.1 s, when it stands further from the tops of the speaker's other stretches than chance explains, and else the farthest one; a tone under 0.2 s that is an octave or more over the middle of this voice is a mistake of the finder; a pitch counts where the finder is sure of it (0.6 of 1) and the sound is over a line 40% of the way from the quiet of this recording to its loud parts; a value under 0.75 times the lower quartile of this speaker or over 2.5 times the upper one is no pitch of this voice (De Looze and Hirst 2008), and one at twice or half of what is around it (0.5 s, within 0.1 octaves) is a mistake that pitch finders make; so is a part that leaves the longer part beside it faster than 12 octaves a second, which is the top speed of people over an octave (Xu and Sun 2002)",
      "proof": [
-      "Not tested on material whose answer is known."
+      "Tested on 10 people whose voice was measured at the larynx, a clean recording: half of the values were off by less than 1.5 Hz, and 19 of 20 by less than 4.9 Hz; the true value lay inside the stated error in 100%.",
+      "Its stated error was too small with a living room (88%) and a bare room (86%).",
+      "Tested on 12 made voices, a clean recording: half of the values were off by less than 0.5 Hz, and 19 of 20 by less than 5.8 Hz; the true value lay inside the stated error in 100%."
      ]
     }
    ],
@@ -2654,7 +2657,9 @@
      "title": "Silent pauses",
      "say": "A silence of 0.25 to 8 s between two words of one speaker, in which nobody else speaks: the level is under a line 40% of the way from the quiet floor of this recording (its lowest 5%) to the usual level of its speech; with less than 15 dB between the two nothing is read; a sound outside the words that stays 6 dB under usual speech is no voice, and a louder one that is still under usual speech leaves the edge open; a room that gives echoes is measured and taken out, up to 1 s",
      "proof": [
-      "Not tested on material whose answer is known."
+      "Tested on 10 people whose voice was measured at the larynx, noise 30 dB under the voice: half of the values were off by less than 0.047 s, and 19 of 20 by less than 0.305 s; the true value lay inside the stated error in 90%; it made up 1 in 10 minutes; it said \"cannot say\" in 1%.",
+      "Its stated error was too small with other people 20 dB under the voice (89%), 30 dB too quiet (89%) and AAC at 16 kbit/s (86%).",
+      "Tested on 12 made voices, a clean recording: half of the values were off by less than 0.008 s, and 19 of 20 by less than 0.019 s; the true value lay inside the stated error in 100%."
      ]
     }
    ],
@@ -2766,7 +2771,7 @@
      "title": "Gap before an answer",
      "say": "From the last sound of the other speaker to the first sound of this one, between turns of 1 s or more and up to 8 s; below 0 when both talk; silence is where the level is under a line 40% of the way from the quiet floor of this recording (its lowest 5%) to the usual level of its speech; with less than 15 dB between the two nothing is read; a sound outside the words that stays 6 dB under usual speech is no voice, and a louder one that is still under usual speech leaves the edge open; a room that gives echoes is measured and taken out, up to 1 s",
      "proof": [
-      "Not tested on material whose answer is known."
+      "Tested on 12 made voices, a clean recording: half of the values were off by less than 0.007 s, and 19 of 20 by less than 0.020 s; the true value lay inside the stated error in 100%; it found 100% of what was there (98% to 100%)."
      ]
     }
    ],
@@ -2821,7 +2826,7 @@
      "title": "Laughter",
      "say": "Where Apple's sound classifier gives laughter a score of 0.5 or more, in windows of 1.5 s; windows that overlap are one laugh",
      "proof": [
-      "Not tested on material whose answer is known."
+      "Tested on 3 meetings with marked laughs, a meeting, each with a microphone: it found 9% of what was there (0% to 21%); it made up 2 in 70 minutes."
      ]
     }
    ],
@@ -2886,7 +2891,8 @@
      "title": "Head tilt",
      "say": "The tilt of the line between the eyes, its middle in each 0.5 s of one camera shot, when it stands further from the other windows than chance explains, and else the farthest one; a window whose values scatter by more than 6 degrees is not read, because no head moves like that",
      "proof": [
-      "Not tested on material whose answer is known."
+      "Tested on 6 turned portraits, a clear picture: half of the values were off by less than 0.26 deg, and 19 of 20 by less than 0.52 deg; the true value lay inside the stated error in 100%; it made up 1 in 1 minute.",
+      "Its stated error was too small with strong compression (83%)."
      ]
     }
    ],
@@ -2953,7 +2959,7 @@
      "title": "Pull in free flight",
      "say": "A parabola is laid through the heights of one flight by least squares; it needs 8 frames and lies within 5% of the height",
      "proof": [
-      "Not tested on material whose answer is known."
+      "Tested on 7 drawn throws of a ball, 30 pictures a second, in the hand: half of the values were off by less than 0.014 m/s2, and 19 of 20 by less than 0.139 m/s2; the true value lay inside the stated error in 93%."
      ]
     }
    ],

@@ -1,1 +1,5032 @@
-{ "version": 1, "sets": {} }
+{
+ "version": 1,
+ "sets": {
+  "sentences": {
+   "at": "2027-01-02T08:16:41.298Z",
+   "what": "invented speakers",
+   "versions": {
+    "repeats": 1,
+    "memory": 3
+   },
+   "rows": [
+    {
+     "detector": "memory",
+     "condition": "English",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "memory",
+     "people": 30,
+     "hours": 0.054250000000000013,
+     "known": 20,
+     "told": 12,
+     "cannotSay": 0,
+     "missed": 8,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": {
+      "share": 0.6,
+      "of": 20,
+      "low": 0.3684210526315789,
+      "high": 0.8421052631578947
+     }
+    },
+    {
+     "detector": "memory",
+     "condition": "English",
+     "source": "made",
+     "isKeptBack": true,
+     "quantity": "memory",
+     "people": 30,
+     "hours": 0.05386111111111111,
+     "known": 20,
+     "told": 13,
+     "cannotSay": 0,
+     "missed": 7,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": {
+      "share": 0.65,
+      "of": 20,
+      "low": 0.4090909090909091,
+      "high": 0.8947368421052632
+     }
+    },
+    {
+     "detector": "memory",
+     "condition": "Czech",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "memory",
+     "people": 20,
+     "hours": 0.028777777777777777,
+     "known": 12,
+     "told": 9,
+     "cannotSay": 0,
+     "missed": 3,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": {
+      "share": 0.75,
+      "of": 12,
+      "low": 0.46768966087934005,
+      "high": 1
+     }
+    },
+    {
+     "detector": "memory",
+     "condition": "Czech",
+     "source": "made",
+     "isKeptBack": true,
+     "quantity": "memory",
+     "people": 20,
+     "hours": 0.028388888888888887,
+     "known": 13,
+     "told": 8,
+     "cannotSay": 0,
+     "missed": 5,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": {
+      "share": 0.6153846153846154,
+      "of": 13,
+      "low": 0.35522480972268555,
+      "high": 0.8461538461538461
+     }
+    },
+    {
+     "detector": "memory",
+     "condition": "Slovak",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "memory",
+     "people": 20,
+     "hours": 0.029263888888888888,
+     "known": 12,
+     "told": 9,
+     "cannotSay": 0,
+     "missed": 3,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": {
+      "share": 0.75,
+      "of": 12,
+      "low": 0.46768966087934005,
+      "high": 1
+     }
+    },
+    {
+     "detector": "memory",
+     "condition": "Slovak",
+     "source": "made",
+     "isKeptBack": true,
+     "quantity": "memory",
+     "people": 20,
+     "hours": 0.028388888888888887,
+     "known": 13,
+     "told": 8,
+     "cannotSay": 0,
+     "missed": 5,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": {
+      "share": 0.6153846153846154,
+      "of": 13,
+      "low": 0.35522480972268555,
+      "high": 0.8461538461538461
+     }
+    },
+    {
+     "detector": "repeats",
+     "condition": "English",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "repeats",
+     "people": 25,
+     "hours": 0.03781944444444443,
+     "known": 18,
+     "told": 18,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "of": 18,
+      "low": 0.8241154494176252,
+      "high": 1
+     }
+    },
+    {
+     "detector": "repeats",
+     "condition": "English",
+     "source": "made",
+     "isKeptBack": true,
+     "quantity": "repeats",
+     "people": 25,
+     "hours": 0.0385,
+     "known": 21,
+     "told": 21,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "of": 21,
+      "low": 0.8453561767357979,
+      "high": 1
+     }
+    },
+    {
+     "detector": "repeats",
+     "condition": "Czech",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "repeats",
+     "people": 15,
+     "hours": 0.01925,
+     "known": 11,
+     "told": 11,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "of": 11,
+      "low": 0.7411599827511859,
+      "high": 1
+     }
+    },
+    {
+     "detector": "repeats",
+     "condition": "Czech",
+     "source": "made",
+     "isKeptBack": true,
+     "quantity": "repeats",
+     "people": 15,
+     "hours": 0.01973611111111111,
+     "known": 14,
+     "told": 14,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "of": 14,
+      "low": 0.7846829880728186,
+      "high": 1
+     }
+    },
+    {
+     "detector": "repeats",
+     "condition": "Slovak",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "repeats",
+     "people": 15,
+     "hours": 0.019444444444444445,
+     "known": 11,
+     "told": 11,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "of": 11,
+      "low": 0.7411599827511859,
+      "high": 1
+     }
+    },
+    {
+     "detector": "repeats",
+     "condition": "Slovak",
+     "source": "made",
+     "isKeptBack": true,
+     "quantity": "repeats",
+     "people": 15,
+     "hours": 0.020027777777777773,
+     "known": 14,
+     "told": 14,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "of": 14,
+      "low": 0.7846829880728186,
+      "high": 1
+     }
+    }
+   ]
+  },
+  "laughs": {
+   "at": "2027-01-02T07:44:00.918Z",
+   "what": "meetings with marked laughs",
+   "versions": {
+    "laugh": 1
+   },
+   "rows": [
+    {
+     "detector": "laugh",
+     "condition": "a meeting, each with a microphone",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "likeness",
+     "people": 3,
+     "hours": 0.9434901996527777,
+     "known": 25,
+     "told": 4,
+     "cannotSay": 0,
+     "missed": 21,
+     "wrong": 8,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": {
+      "share": 0.16,
+      "low": 0,
+      "high": 0.34654013980238163,
+      "of": 25
+     }
+    },
+    {
+     "detector": "laugh",
+     "condition": "a meeting, each with a microphone",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "likeness",
+     "people": 3,
+     "hours": 1.1744669791666666,
+     "known": 44,
+     "told": 4,
+     "cannotSay": 0,
+     "missed": 40,
+     "wrong": 2,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": {
+      "share": 0.09090909090909091,
+      "low": 0,
+      "high": 0.21159519397917487,
+      "of": 44
+     }
+    }
+   ]
+  },
+  "falls": {
+   "at": "2027-01-02T07:44:00.918Z",
+   "what": "drawn throws of a ball",
+   "versions": {
+    "fall": 1
+   },
+   "rows": [
+    {
+     "detector": "fall",
+     "condition": "30 pictures a second, in the hand",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "acceleration",
+     "people": 7,
+     "hours": 0.00825,
+     "known": 14,
+     "told": 14,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.014115452458062228,
+     "farMiss": 0.13858815828804774,
+     "inside": {
+      "share": 0.9285714285714286,
+      "low": 0.6853073044604219,
+      "high": 1,
+      "of": 14
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7846829880728186,
+      "high": 1,
+      "of": 14
+     }
+    },
+    {
+     "detector": "fall",
+     "condition": "on a tripod",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "acceleration",
+     "people": 7,
+     "hours": 0.00825,
+     "known": 14,
+     "told": 14,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.015760893320539315,
+     "farMiss": 0.12181483891177657,
+     "inside": {
+      "share": 0.9285714285714286,
+      "low": 0.6853073044604219,
+      "high": 1,
+      "of": 14
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7846829880728186,
+      "high": 1,
+      "of": 14
+     }
+    },
+    {
+     "detector": "fall",
+     "condition": "60 pictures a second",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "acceleration",
+     "people": 7,
+     "hours": 0.008226851851851852,
+     "known": 14,
+     "told": 14,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.016448147184058515,
+     "farMiss": 0.12233738083566274,
+     "inside": {
+      "share": 1,
+      "low": 0.7846829880728186,
+      "high": 1,
+      "of": 14
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7846829880728186,
+      "high": 1,
+      "of": 14
+     }
+    },
+    {
+     "detector": "fall",
+     "condition": "24 pictures a second",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "acceleration",
+     "people": 7,
+     "hours": 0.00824074074074074,
+     "known": 14,
+     "told": 14,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.023277012394155916,
+     "farMiss": 0.14851843798610226,
+     "inside": {
+      "share": 0.9285714285714286,
+      "low": 0.6853073044604219,
+      "high": 1,
+      "of": 14
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7846829880728186,
+      "high": 1,
+      "of": 14
+     }
+    },
+    {
+     "detector": "fall",
+     "condition": "15 pictures a second",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "acceleration",
+     "people": 7,
+     "hours": 0.008277777777777776,
+     "known": 14,
+     "told": 12,
+     "cannotSay": 0,
+     "missed": 2,
+     "wrong": 0,
+     "middleMiss": 0.019733249800091834,
+     "farMiss": 0.10781789826772836,
+     "inside": {
+      "share": 1,
+      "low": 0.7574992425007574,
+      "high": 1,
+      "of": 12
+     },
+     "found": {
+      "share": 0.8571428571428571,
+      "low": 0.600580922361363,
+      "high": 1,
+      "of": 14
+     }
+    },
+    {
+     "detector": "fall",
+     "condition": "pictures at uneven times",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "acceleration",
+     "people": 7,
+     "hours": 0.008268518518518517,
+     "known": 14,
+     "told": 14,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.01653551187546687,
+     "farMiss": 0.14505100363555962,
+     "inside": {
+      "share": 1,
+      "low": 0.7846829880728186,
+      "high": 1,
+      "of": 14
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7846829880728186,
+      "high": 1,
+      "of": 14
+     }
+    },
+    {
+     "detector": "fall",
+     "condition": "strong compression",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "acceleration",
+     "people": 7,
+     "hours": 0.00825,
+     "known": 14,
+     "told": 12,
+     "cannotSay": 0,
+     "missed": 2,
+     "wrong": 0,
+     "middleMiss": 0.04334320342298936,
+     "farMiss": 0.24442247430913233,
+     "inside": {
+      "share": 0.9166666666666666,
+      "low": 0.6461140782014047,
+      "high": 1,
+      "of": 12
+     },
+     "found": {
+      "share": 0.8571428571428571,
+      "low": 0.5714285714285714,
+      "high": 1,
+      "of": 14
+     }
+    },
+    {
+     "detector": "fall",
+     "condition": "320 pixels wide",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "acceleration",
+     "people": 7,
+     "hours": 0.00825,
+     "known": 14,
+     "told": 14,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.019312366774511203,
+     "farMiss": 0.13161594892114284,
+     "inside": {
+      "share": 0.9285714285714286,
+      "low": 0.6853073044604219,
+      "high": 1,
+      "of": 14
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7846829880728186,
+      "high": 1,
+      "of": 14
+     }
+    },
+    {
+     "detector": "fall",
+     "condition": "a dark room with grain",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": null,
+     "people": 7,
+     "hours": 0.00825,
+     "known": 14,
+     "told": 0,
+     "cannotSay": 14,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": null
+    }
+   ]
+  },
+  "heads": {
+   "at": "2027-01-02T07:44:00.918Z",
+   "what": "turned portraits",
+   "versions": {
+    "tilt": 2
+   },
+   "rows": [
+    {
+     "detector": "tilt",
+     "condition": "a clear picture",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "tilt",
+     "people": 6,
+     "hours": 0.021666666666666667,
+     "known": 6,
+     "told": 6,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.16045891887042663,
+     "farMiss": 0.38499056747998006,
+     "inside": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     },
+     "found": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     }
+    },
+    {
+     "detector": "tilt",
+     "condition": "a clear picture",
+     "source": "made",
+     "isKeptBack": true,
+     "quantity": "tilt",
+     "people": 6,
+     "hours": 0.021666666666666667,
+     "known": 6,
+     "told": 6,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 1,
+     "middleMiss": 0.26189411499770454,
+     "farMiss": 0.5181037556915546,
+     "inside": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     },
+     "found": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     }
+    },
+    {
+     "detector": "tilt",
+     "condition": "a face of 130 pixels",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "tilt",
+     "people": 6,
+     "hours": 0.021666666666666667,
+     "known": 6,
+     "told": 6,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.15086059540510188,
+     "farMiss": 0.2972897292126446,
+     "inside": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     },
+     "found": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     }
+    },
+    {
+     "detector": "tilt",
+     "condition": "a face of 130 pixels",
+     "source": "made",
+     "isKeptBack": true,
+     "quantity": "tilt",
+     "people": 6,
+     "hours": 0.021666666666666667,
+     "known": 6,
+     "told": 6,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 1,
+     "middleMiss": 0.17058140893001061,
+     "farMiss": 0.45935375569155434,
+     "inside": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     },
+     "found": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     }
+    },
+    {
+     "detector": "tilt",
+     "condition": "a face of 90 pixels",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "tilt",
+     "people": 6,
+     "hours": 0.021666666666666667,
+     "known": 6,
+     "told": 6,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.31388185929972634,
+     "farMiss": 0.4520478791510687,
+     "inside": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     },
+     "found": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     }
+    },
+    {
+     "detector": "tilt",
+     "condition": "a face of 90 pixels",
+     "source": "made",
+     "isKeptBack": true,
+     "quantity": "tilt",
+     "people": 6,
+     "hours": 0.021666666666666667,
+     "known": 6,
+     "told": 5,
+     "cannotSay": 1,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.06578699466772342,
+     "farMiss": 0.20074869369529294,
+     "inside": {
+      "share": 1,
+      "low": 0.5655085052479191,
+      "high": 1,
+      "of": 5
+     },
+     "found": {
+      "share": 1,
+      "low": 0.5655085052479191,
+      "high": 1,
+      "of": 5
+     }
+    },
+    {
+     "detector": "tilt",
+     "condition": "strong compression",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "tilt",
+     "people": 6,
+     "hours": 0.021666666666666667,
+     "known": 6,
+     "told": 6,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.40817734326003086,
+     "farMiss": 0.8648227573686733,
+     "inside": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     },
+     "found": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     }
+    },
+    {
+     "detector": "tilt",
+     "condition": "strong compression",
+     "source": "made",
+     "isKeptBack": true,
+     "quantity": "tilt",
+     "people": 6,
+     "hours": 0.021666666666666667,
+     "known": 6,
+     "told": 6,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 1,
+     "middleMiss": 0.3587193704140379,
+     "farMiss": 1.0196546985511654,
+     "inside": {
+      "share": 0.8333333333333334,
+      "low": 0.43649056343635395,
+      "high": 1,
+      "of": 6
+     },
+     "found": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     }
+    },
+    {
+     "detector": "tilt",
+     "condition": "a dark room with grain",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "tilt",
+     "people": 6,
+     "hours": 0.021666666666666667,
+     "known": 6,
+     "told": 6,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.141577059570702,
+     "farMiss": 0.3735566049243789,
+     "inside": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     },
+     "found": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     }
+    },
+    {
+     "detector": "tilt",
+     "condition": "a dark room with grain",
+     "source": "made",
+     "isKeptBack": true,
+     "quantity": "tilt",
+     "people": 6,
+     "hours": 0.021666666666666667,
+     "known": 6,
+     "told": 6,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.25511339268879984,
+     "farMiss": 0.7005292390997049,
+     "inside": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     },
+     "found": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     }
+    },
+    {
+     "detector": "tilt",
+     "condition": "12 pictures a second",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "tilt",
+     "people": 6,
+     "hours": 0.021666666666666667,
+     "known": 6,
+     "told": 6,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.053404105384833644,
+     "farMiss": 0.3470290972653327,
+     "inside": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     },
+     "found": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     }
+    },
+    {
+     "detector": "tilt",
+     "condition": "12 pictures a second",
+     "source": "made",
+     "isKeptBack": true,
+     "quantity": "tilt",
+     "people": 6,
+     "hours": 0.021666666666666667,
+     "known": 6,
+     "told": 6,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.1355457684351138,
+     "farMiss": 0.5906037556915544,
+     "inside": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     },
+     "found": {
+      "share": 1,
+      "low": 0.6096569663469354,
+      "high": 1,
+      "of": 6
+     }
+    }
+   ]
+  },
+  "larynx": {
+   "at": "2027-01-02T07:44:00.918Z",
+   "what": "people whose voice was measured at the larynx",
+   "versions": {
+    "pause": 4,
+    "pitch": 3,
+    "pitch-peak": 4
+   },
+   "rows": [
+    {
+     "detector": "pitch",
+     "condition": "a clean recording",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.6923080445000096,
+     "farMiss": 4.333957672124989,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "a clean recording",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.4716812134999913,
+     "farMiss": 20.937811431724974,
+     "inside": {
+      "share": 0.9,
+      "low": 0.5958436145024278,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "noise 30 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.938516235499989,
+     "farMiss": 4.245032195874989,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "noise 30 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.646681213500031,
+     "farMiss": 4.554434051650032,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "noise 30 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 99,
+     "told": 98,
+     "cannotSay": 1,
+     "missed": 0,
+     "wrong": 5,
+     "middleMiss": 0.04111716800133891,
+     "farMiss": 0.22642238806428702,
+     "inside": {
+      "share": 0.9591836734693877,
+      "low": 0.899710305133373,
+      "high": 0.9915272041019798,
+      "of": 98
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9622786759045421,
+      "high": 1,
+      "of": 98
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "noise 20 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 3.2885162354999906,
+     "farMiss": 5.191771392624987,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "noise 20 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.4500762939999987,
+     "farMiss": 35.30870254507494,
+     "inside": {
+      "share": 0.9,
+      "low": 0.5958436145024278,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "noise 20 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 99,
+     "told": 90,
+     "cannotSay": 8,
+     "missed": 1,
+     "wrong": 7,
+     "middleMiss": 0.06662646130152794,
+     "farMiss": 0.2512576615946901,
+     "inside": {
+      "share": 0.9555555555555556,
+      "low": 0.8912298532290508,
+      "high": 1,
+      "of": 90
+     },
+     "found": {
+      "share": 0.989010989010989,
+      "low": 0.9403491964093862,
+      "high": 1,
+      "of": 91
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "noise 10 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 4.305899048000001,
+     "farMiss": 8.4503776551,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "noise 10 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.955102538999995,
+     "farMiss": 4.255743865850029,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "noise 10 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": null,
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 99,
+     "told": 0,
+     "cannotSay": 99,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": null
+    },
+    {
+     "detector": "pitch",
+     "condition": "other people 20 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 4.738516235500001,
+     "farMiss": 6.1328456116000085,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "other people 20 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.000099182000014,
+     "farMiss": 4.125743865850005,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "other people 20 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 99,
+     "told": 77,
+     "cannotSay": 19,
+     "missed": 3,
+     "wrong": 6,
+     "middleMiss": 0.08288691140543847,
+     "farMiss": 0.4594299166517388,
+     "inside": {
+      "share": 0.922077922077922,
+      "low": 0.8028169014084507,
+      "high": 0.9887640449438202,
+      "of": 77
+     },
+     "found": {
+      "share": 0.9625,
+      "low": 0.8954510802560568,
+      "high": 1,
+      "of": 80
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "music 25 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.938516235499989,
+     "farMiss": 4.877532195874989,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "music 25 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.5716812134999856,
+     "farMiss": 4.416934051650032,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "music 25 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 99,
+     "told": 98,
+     "cannotSay": 0,
+     "missed": 1,
+     "wrong": 6,
+     "middleMiss": 0.05340425189948261,
+     "farMiss": 0.24126940283799878,
+     "inside": {
+      "share": 0.9591836734693877,
+      "low": 0.899710305133373,
+      "high": 0.9915272041019798,
+      "of": 98
+     },
+     "found": {
+      "share": 0.98989898989899,
+      "low": 0.944983344585968,
+      "high": 1,
+      "of": 99
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "music 15 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 3.3135162354999963,
+     "farMiss": 6.541771392624997,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "music 15 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 3.242294311500004,
+     "farMiss": 4.532531662199987,
+     "inside": {
+      "share": 0.9,
+      "low": 0.5958436145024278,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "music 15 dB under the voice",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": null,
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 99,
+     "told": 0,
+     "cannotSay": 99,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": null
+    },
+    {
+     "detector": "pitch",
+     "condition": "a living room",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 3.529315185499989,
+     "farMiss": 5.776301269724994,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "a living room",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 9,
+     "hours": 0.15072499999999997,
+     "known": 9,
+     "told": 9,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.4949737549999895,
+     "farMiss": 12.083669433199972,
+     "inside": {
+      "share": 0.7777777777777778,
+      "low": 0.4525833436728054,
+      "high": 1,
+      "of": 9
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7008472464490407,
+      "high": 1,
+      "of": 9
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "a living room",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 99,
+     "told": 91,
+     "cannotSay": 4,
+     "missed": 4,
+     "wrong": 1,
+     "middleMiss": 0.053941332864411606,
+     "farMiss": 0.15470332566264267,
+     "inside": {
+      "share": 0.989010989010989,
+      "low": 0.9403491964093862,
+      "high": 1,
+      "of": 91
+     },
+     "found": {
+      "share": 0.9578947368421052,
+      "low": 0.8966896986726255,
+      "high": 1,
+      "of": 95
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "a bare room",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 9,
+     "cannotSay": 1,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 3.617782592999987,
+     "farMiss": 7.287923584199994,
+     "inside": {
+      "share": 1,
+      "low": 0.7008472464490407,
+      "high": 1,
+      "of": 9
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7008472464490407,
+      "high": 1,
+      "of": 9
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "a bare room",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 99,
+     "told": 92,
+     "cannotSay": 0,
+     "missed": 7,
+     "wrong": 4,
+     "middleMiss": 0.066333976589533,
+     "farMiss": 0.2563620781088473,
+     "inside": {
+      "share": 0.9891304347826086,
+      "low": 0.9409707111384389,
+      "high": 1,
+      "of": 92
+     },
+     "found": {
+      "share": 0.9292929292929293,
+      "low": 0.8611835734333936,
+      "high": 0.9705882352941176,
+      "of": 99
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "a large hall",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 9,
+     "cannotSay": 1,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 4.82306518599998,
+     "farMiss": 14.746147461200001,
+     "inside": {
+      "share": 0.8888888888888888,
+      "low": 0.5649937852319399,
+      "high": 1,
+      "of": 9
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7008472464490407,
+      "high": 1,
+      "of": 9
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "a large hall",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 5,
+     "hours": 0.08240833333333332,
+     "known": 5,
+     "told": 5,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 3.755303955000045,
+     "farMiss": 5.624125976600004,
+     "inside": {
+      "share": 1,
+      "low": 0.5655085052479191,
+      "high": 1,
+      "of": 5
+     },
+     "found": {
+      "share": 1,
+      "low": 0.5655085052479191,
+      "high": 1,
+      "of": 5
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "a large hall",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": null,
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 99,
+     "told": 0,
+     "cannotSay": 99,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": null
+    },
+    {
+     "detector": "pitch",
+     "condition": "a telephone (300 to 3400 Hz)",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 3.6493423464999992,
+     "farMiss": 5.215968932999999,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "a telephone (300 to 3400 Hz)",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.1618240357000005,
+     "farMiss": 4.41009613005002,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "a telephone (300 to 3400 Hz)",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 99,
+     "told": 96,
+     "cannotSay": 0,
+     "missed": 3,
+     "wrong": 1,
+     "middleMiss": 0.020468218411904715,
+     "farMiss": 0.1397455564809622,
+     "inside": {
+      "share": 0.9583333333333334,
+      "low": 0.8888888888888888,
+      "high": 1,
+      "of": 96
+     },
+     "found": {
+      "share": 0.9696969696969697,
+      "low": 0.9146617688347427,
+      "high": 1,
+      "of": 99
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "30 dB too quiet",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 3.838516235499995,
+     "farMiss": 9.916372222900007,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "30 dB too quiet",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.1949966430000103,
+     "farMiss": 4.540777130200011,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "30 dB too quiet",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 99,
+     "told": 98,
+     "cannotSay": 1,
+     "missed": 0,
+     "wrong": 6,
+     "middleMiss": 0.03842479998368953,
+     "farMiss": 0.21346304606966524,
+     "inside": {
+      "share": 0.9285714285714286,
+      "low": 0.8598383015319639,
+      "high": 0.9801980198019802,
+      "of": 98
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9622786759045421,
+      "high": 1,
+      "of": 98
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "AAC at 32 kbit/s",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.4885162354999935,
+     "farMiss": 4.101457672124994,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "AAC at 32 kbit/s",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.2305953980250024,
+     "farMiss": 54.98937744159491,
+     "inside": {
+      "share": 0.9,
+      "low": 0.5958436145024278,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "AAC at 32 kbit/s",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 99,
+     "told": 98,
+     "cannotSay": 1,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.00005037171812816155,
+     "farMiss": 0.040825560185791296,
+     "inside": {
+      "share": 0.9897959183673469,
+      "low": 0.9444438369076963,
+      "high": 1,
+      "of": 98
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9622786759045421,
+      "high": 1,
+      "of": 98
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "AAC at 16 kbit/s",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.3173080445000025,
+     "farMiss": 4.228513641374984,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "AAC at 16 kbit/s",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.2805953980249996,
+     "farMiss": 5.716799774115014,
+     "inside": {
+      "share": 0.9,
+      "low": 0.5958436145024278,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "AAC at 16 kbit/s",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16449666666666665,
+     "known": 99,
+     "told": 96,
+     "cannotSay": 2,
+     "missed": 1,
+     "wrong": 3,
+     "middleMiss": 0.01999944735427528,
+     "farMiss": 0.16496614083446026,
+     "inside": {
+      "share": 0.96875,
+      "low": 0.9121117385108631,
+      "high": 1,
+      "of": 96
+     },
+     "found": {
+      "share": 0.9896907216494846,
+      "low": 0.9438936439364473,
+      "high": 1,
+      "of": 97
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "a clean recording",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.746204757774997,
+     "farMiss": 10.510873565475,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "a clean recording",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 11,
+     "told": 11,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.5267089839999812,
+     "farMiss": 4.858775329499991,
+     "inside": {
+      "share": 1,
+      "low": 0.7411599827511859,
+      "high": 1,
+      "of": 11
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7411599827511859,
+      "high": 1,
+      "of": 11
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "noise 30 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.821204757774993,
+     "farMiss": 10.720873565474989,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "noise 30 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.1751632689999951,
+     "farMiss": 4.976284332224975,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "noise 30 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 83,
+     "told": 82,
+     "cannotSay": 1,
+     "missed": 0,
+     "wrong": 1,
+     "middleMiss": 0.04707714343309277,
+     "farMiss": 0.3047860161433365,
+     "inside": {
+      "share": 0.9024390243902439,
+      "low": 0.8191260766932333,
+      "high": 0.9655172413793104,
+      "of": 82
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9552478052599207,
+      "high": 1,
+      "of": 82
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "noise 20 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.621204757774997,
+     "farMiss": 11.57337356547499,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "noise 20 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 11,
+     "told": 11,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 3.387031555500016,
+     "farMiss": 5.366070556499977,
+     "inside": {
+      "share": 1,
+      "low": 0.7411599827511859,
+      "high": 1,
+      "of": 11
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7411599827511859,
+      "high": 1,
+      "of": 11
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "noise 20 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 83,
+     "told": 73,
+     "cannotSay": 10,
+     "missed": 0,
+     "wrong": 1,
+     "middleMiss": 0.0858661249472803,
+     "farMiss": 0.31400781866117916,
+     "inside": {
+      "share": 0.9315068493150684,
+      "low": 0.8494770066805462,
+      "high": 0.9857142857142858,
+      "of": 73
+     },
+     "found": {
+      "share": 1,
+      "low": 0.950006246616416,
+      "high": 1,
+      "of": 73
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "noise 10 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 4.3765029910000095,
+     "farMiss": 14.600873565474988,
+     "inside": {
+      "share": 0.9,
+      "low": 0.5958436145024278,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "noise 10 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 12,
+     "told": 12,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.901265716499978,
+     "farMiss": 13.695504760849964,
+     "inside": {
+      "share": 0.9166666666666666,
+      "low": 0.6461140782014047,
+      "high": 1,
+      "of": 12
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7574992425007574,
+      "high": 1,
+      "of": 12
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "noise 10 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": null,
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 83,
+     "told": 0,
+     "cannotSay": 83,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": null
+    },
+    {
+     "detector": "pitch",
+     "condition": "other people 20 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.7016410829000037,
+     "farMiss": 12.120873565474998,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "other people 20 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 12,
+     "told": 12,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.855928039499986,
+     "farMiss": 38.08012390094995,
+     "inside": {
+      "share": 0.9166666666666666,
+      "low": 0.6461140782014047,
+      "high": 1,
+      "of": 12
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7574992425007574,
+      "high": 1,
+      "of": 12
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "other people 20 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 83,
+     "told": 61,
+     "cannotSay": 20,
+     "missed": 2,
+     "wrong": 1,
+     "middleMiss": 0.11921400724732756,
+     "farMiss": 0.45644533460855996,
+     "inside": {
+      "share": 0.8852459016393442,
+      "low": 0.7815546169010973,
+      "high": 0.9538636363636364,
+      "of": 61
+     },
+     "found": {
+      "share": 0.9682539682539683,
+      "low": 0.8914331816504081,
+      "high": 1,
+      "of": 63
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "music 25 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.871204757774997,
+     "farMiss": 10.903373565475015,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "music 25 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.8921234130000073,
+     "farMiss": 5.367134399249993,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "music 25 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 83,
+     "told": 80,
+     "cannotSay": 2,
+     "missed": 1,
+     "wrong": 2,
+     "middleMiss": 0.06996031228746702,
+     "farMiss": 0.3255509877489247,
+     "inside": {
+      "share": 0.9125,
+      "low": 0.8205128205128205,
+      "high": 0.97750307125307,
+      "of": 80
+     },
+     "found": {
+      "share": 0.9876543209876543,
+      "low": 0.9333295783588225,
+      "high": 1,
+      "of": 81
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "music 15 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 3.3252799989999957,
+     "farMiss": 12.99837356547501,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "music 15 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 11,
+     "told": 11,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.3713653565000072,
+     "farMiss": 5.31607055649998,
+     "inside": {
+      "share": 1,
+      "low": 0.7411599827511859,
+      "high": 1,
+      "of": 11
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7411599827511859,
+      "high": 1,
+      "of": 11
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "music 15 dB under the voice",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": null,
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 83,
+     "told": 0,
+     "cannotSay": 83,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": null
+    },
+    {
+     "detector": "pitch",
+     "condition": "a living room",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.1712047577750013,
+     "farMiss": 13.42910186782499,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "a living room",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 83,
+     "told": 77,
+     "cannotSay": 4,
+     "missed": 2,
+     "wrong": 1,
+     "middleMiss": 0.04065856232577403,
+     "farMiss": 0.14114303040194479,
+     "inside": {
+      "share": 0.987012987012987,
+      "low": 0.9300363315482386,
+      "high": 1,
+      "of": 77
+     },
+     "found": {
+      "share": 0.9746835443037974,
+      "low": 0.9123124646752687,
+      "high": 1,
+      "of": 79
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "a bare room",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 3.575483703499991,
+     "farMiss": 13.52587356547498,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "a bare room",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 83,
+     "told": 74,
+     "cannotSay": 0,
+     "missed": 9,
+     "wrong": 1,
+     "middleMiss": 0.06972164578007956,
+     "farMiss": 0.2587332971656563,
+     "inside": {
+      "share": 0.9864864864864865,
+      "low": 0.9273446957024043,
+      "high": 1,
+      "of": 74
+     },
+     "found": {
+      "share": 0.891566265060241,
+      "low": 0.8065934609334693,
+      "high": 0.9487179487179487,
+      "of": 83
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "a large hall",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 3.7811454775000186,
+     "farMiss": 14.358373565474999,
+     "inside": {
+      "share": 0.9,
+      "low": 0.5958436145024278,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "a large hall",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 6,
+     "hours": 0.09744444444444444,
+     "known": 7,
+     "told": 7,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.89448242200001,
+     "farMiss": 4.046500778234987,
+     "inside": {
+      "share": 1,
+      "low": 0.6456611570247934,
+      "high": 1,
+      "of": 7
+     },
+     "found": {
+      "share": 1,
+      "low": 0.6456611570247934,
+      "high": 1,
+      "of": 7
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "a large hall",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": null,
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 83,
+     "told": 0,
+     "cannotSay": 83,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": null
+    },
+    {
+     "detector": "pitch",
+     "condition": "a telephone (300 to 3400 Hz)",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.9752799990000014,
+     "farMiss": 11.45087356547499,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "a telephone (300 to 3400 Hz)",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 13,
+     "told": 13,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.7713653564999845,
+     "farMiss": 8.03002532938,
+     "inside": {
+      "share": 0.9230769230769231,
+      "low": 0.6668546607175265,
+      "high": 1,
+      "of": 13
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7718981569447083,
+      "high": 1,
+      "of": 13
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "a telephone (300 to 3400 Hz)",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 83,
+     "told": 77,
+     "cannotSay": 1,
+     "missed": 5,
+     "wrong": 0,
+     "middleMiss": 0.02425846332456416,
+     "farMiss": 0.14644675192670611,
+     "inside": {
+      "share": 1,
+      "low": 0.9524799113327793,
+      "high": 1,
+      "of": 77
+     },
+     "found": {
+      "share": 0.9390243902439024,
+      "low": 0.8650777373754472,
+      "high": 1,
+      "of": 82
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "30 dB too quiet",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 3.000279998999993,
+     "farMiss": 13.755873565474992,
+     "inside": {
+      "share": 0.9,
+      "low": 0.5958436145024278,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "30 dB too quiet",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 11,
+     "told": 11,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.537118530500038,
+     "farMiss": 5.416070556500003,
+     "inside": {
+      "share": 1,
+      "low": 0.7411599827511859,
+      "high": 1,
+      "of": 11
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7411599827511859,
+      "high": 1,
+      "of": 11
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "30 dB too quiet",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 83,
+     "told": 81,
+     "cannotSay": 2,
+     "missed": 0,
+     "wrong": 1,
+     "middleMiss": 0.04416109228052534,
+     "farMiss": 0.3107375948498685,
+     "inside": {
+      "share": 0.8888888888888888,
+      "low": 0.8021271435356178,
+      "high": 0.9625,
+      "of": 81
+     },
+     "found": {
+      "share": 1,
+      "low": 0.954720325877871,
+      "high": 1,
+      "of": 81
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "AAC at 32 kbit/s",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.871204757775004,
+     "farMiss": 10.655873565475005,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "AAC at 32 kbit/s",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 11,
+     "told": 11,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.7643310549999853,
+     "farMiss": 5.058775329499994,
+     "inside": {
+      "share": 1,
+      "low": 0.7411599827511859,
+      "high": 1,
+      "of": 11
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7411599827511859,
+      "high": 1,
+      "of": 11
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "AAC at 32 kbit/s",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 83,
+     "told": 80,
+     "cannotSay": 0,
+     "missed": 3,
+     "wrong": 0,
+     "middleMiss": 0.0002109436174961843,
+     "farMiss": 0.024251853626870438,
+     "inside": {
+      "share": 1,
+      "low": 0.954180263735425,
+      "high": 1,
+      "of": 80
+     },
+     "found": {
+      "share": 0.963855421686747,
+      "low": 0.8990394046094535,
+      "high": 1,
+      "of": 83
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "AAC at 16 kbit/s",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 3.0962047577749985,
+     "farMiss": 10.530873565474998,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "AAC at 16 kbit/s",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 10,
+     "told": 10,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.5636062622499907,
+     "farMiss": 6.082134399249997,
+     "inside": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     },
+     "found": {
+      "share": 1,
+      "low": 0.7224598312333834,
+      "high": 1,
+      "of": 10
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "AAC at 16 kbit/s",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pause",
+     "people": 10,
+     "hours": 0.16058333333333333,
+     "known": 83,
+     "told": 78,
+     "cannotSay": 2,
+     "missed": 3,
+     "wrong": 2,
+     "middleMiss": 0.020086136269775068,
+     "farMiss": 0.22058524567879315,
+     "inside": {
+      "share": 0.8589743589743589,
+      "low": 0.7307692307692307,
+      "high": 0.9493670886075949,
+      "of": 78
+     },
+     "found": {
+      "share": 0.9629629629629629,
+      "low": 0.896675186197318,
+      "high": 1,
+      "of": 81
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "a living room",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 8,
+     "hours": 0.12952222222222223,
+     "known": 8,
+     "told": 8,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.55877532949998,
+     "farMiss": 11.008790092352505,
+     "inside": {
+      "share": 0.875,
+      "low": 0.5291051942301386,
+      "high": 1,
+      "of": 8
+     },
+     "found": {
+      "share": 1,
+      "low": 0.6755843804891231,
+      "high": 1,
+      "of": 8
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "a bare room",
+     "source": "reference",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 7,
+     "hours": 0.11505277777777778,
+     "known": 7,
+     "told": 7,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 2.1949737550000066,
+     "farMiss": 3.9929113767000044,
+     "inside": {
+      "share": 0.8571428571428571,
+      "low": 0.48686549668097007,
+      "high": 1,
+      "of": 7
+     },
+     "found": {
+      "share": 1,
+      "low": 0.6456611570247934,
+      "high": 1,
+      "of": 7
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "a bare room",
+     "source": "reference",
+     "isKeptBack": true,
+     "quantity": "pitch",
+     "people": 6,
+     "hours": 0.09608611111111112,
+     "known": 7,
+     "told": 7,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.545565795999977,
+     "farMiss": 6.476350021235002,
+     "inside": {
+      "share": 0.8571428571428571,
+      "low": 0.48686549668097007,
+      "high": 1,
+      "of": 7
+     },
+     "found": {
+      "share": 1,
+      "low": 0.6456611570247934,
+      "high": 1,
+      "of": 7
+     }
+    }
+   ]
+  },
+  "voices": {
+   "at": "2027-01-02T07:44:00.918Z",
+   "what": "made voices",
+   "versions": {
+    "pause": 4,
+    "gap": 4,
+    "pitch": 3,
+    "pitch-peak": 4,
+    "pace": 1
+   },
+   "rows": [
+    {
+     "detector": "pitch",
+     "condition": "a clean recording",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.18817986043158896,
+     "farMiss": 0.39400612002615104,
+     "inside": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     },
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "a clean recording",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 43,
+     "told": 43,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.5239936613270402,
+     "farMiss": 5.75111977258035,
+     "inside": {
+      "share": 1,
+      "low": 0.9179874299767729,
+      "high": 1,
+      "of": 43
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9179874299767729,
+      "high": 1,
+      "of": 43
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "a clean recording",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 12,
+     "hours": 1.6,
+     "known": 602,
+     "told": 602,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.007583948096502979,
+     "farMiss": 0.01940595897830377,
+     "inside": {
+      "share": 1,
+      "low": 0.9936590686410443,
+      "high": 1,
+      "of": 602
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9936590686410443,
+      "high": 1,
+      "of": 602
+     }
+    },
+    {
+     "detector": "gap",
+     "condition": "a clean recording",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "gap",
+     "people": 12,
+     "hours": 1.6,
+     "known": 319,
+     "told": 318,
+     "cannotSay": 0,
+     "missed": 1,
+     "wrong": 0,
+     "middleMiss": 0.0067404066687402064,
+     "farMiss": 0.02007001294301318,
+     "inside": {
+      "share": 1,
+      "low": 0.9880636934442285,
+      "high": 1,
+      "of": 318
+     },
+     "found": {
+      "share": 0.9968652037617555,
+      "low": 0.982459246347468,
+      "high": 1,
+      "of": 319
+     }
+    },
+    {
+     "detector": "pace",
+     "condition": "a clean recording",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pace",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.259856015091259,
+     "farMiss": 0.7631843977032347,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "noise 30 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.20837800728966727,
+     "farMiss": 0.43914691328438515,
+     "inside": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     },
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "noise 30 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 42,
+     "told": 42,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.6188383634464856,
+     "farMiss": 5.76371945343583,
+     "inside": {
+      "share": 0.9761904761904762,
+      "low": 0.8767851883475174,
+      "high": 1,
+      "of": 42
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9161983874908382,
+      "high": 1,
+      "of": 42
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "noise 30 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 12,
+     "hours": 1.6,
+     "known": 602,
+     "told": 602,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.010393823600653551,
+     "farMiss": 0.02608478796150937,
+     "inside": {
+      "share": 1,
+      "low": 0.9936590686410443,
+      "high": 1,
+      "of": 602
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9936590686410443,
+      "high": 1,
+      "of": 602
+     }
+    },
+    {
+     "detector": "gap",
+     "condition": "noise 30 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "gap",
+     "people": 12,
+     "hours": 1.6,
+     "known": 319,
+     "told": 318,
+     "cannotSay": 0,
+     "missed": 1,
+     "wrong": 0,
+     "middleMiss": 0.010483494555558082,
+     "farMiss": 0.023771633580588487,
+     "inside": {
+      "share": 1,
+      "low": 0.9880636934442285,
+      "high": 1,
+      "of": 318
+     },
+     "found": {
+      "share": 0.9968652037617555,
+      "low": 0.982459246347468,
+      "high": 1,
+      "of": 319
+     }
+    },
+    {
+     "detector": "pace",
+     "condition": "noise 30 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pace",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.2201639701108462,
+     "farMiss": 0.5983562863995572,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "noise 20 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.3555894736080063,
+     "farMiss": 0.5347849676663172,
+     "inside": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     },
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "noise 20 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 44,
+     "told": 44,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.5419366473858389,
+     "farMiss": 5.672229322224772,
+     "inside": {
+      "share": 0.9772727272727273,
+      "low": 0.8819202086846235,
+      "high": 1,
+      "of": 44
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9197016822179859,
+      "high": 1,
+      "of": 44
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "noise 20 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 12,
+     "hours": 1.6,
+     "known": 602,
+     "told": 452,
+     "cannotSay": 150,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.011835407322770664,
+     "farMiss": 0.02583421488002244,
+     "inside": {
+      "share": 1,
+      "low": 0.9915725111529972,
+      "high": 1,
+      "of": 452
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9915725111529972,
+      "high": 1,
+      "of": 452
+     }
+    },
+    {
+     "detector": "gap",
+     "condition": "noise 20 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "gap",
+     "people": 12,
+     "hours": 1.6,
+     "known": 319,
+     "told": 235,
+     "cannotSay": 83,
+     "missed": 1,
+     "wrong": 0,
+     "middleMiss": 0.01194068453966679,
+     "farMiss": 0.026423845314108435,
+     "inside": {
+      "share": 1,
+      "low": 0.983915699777593,
+      "high": 1,
+      "of": 235
+     },
+     "found": {
+      "share": 0.9957627118644068,
+      "low": 0.9763922831472771,
+      "high": 1,
+      "of": 236
+     }
+    },
+    {
+     "detector": "pace",
+     "condition": "noise 20 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pace",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.2201639701108462,
+     "farMiss": 0.5983562863995572,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "noise 10 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.084812133733621,
+     "farMiss": 2.3732631227662004,
+     "inside": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     },
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "noise 10 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 30,
+     "told": 30,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 2,
+     "middleMiss": 1.1981196022577478,
+     "farMiss": 10.968157177269852,
+     "inside": {
+      "share": 0.9333333333333333,
+      "low": 0.7867618227892791,
+      "high": 1,
+      "of": 30
+     },
+     "found": {
+      "share": 1,
+      "low": 0.8864829086095221,
+      "high": 1,
+      "of": 30
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "noise 10 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": null,
+     "people": 12,
+     "hours": 1.6,
+     "known": 602,
+     "told": 0,
+     "cannotSay": 602,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": null
+    },
+    {
+     "detector": "gap",
+     "condition": "noise 10 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": null,
+     "people": 12,
+     "hours": 1.6,
+     "known": 319,
+     "told": 0,
+     "cannotSay": 319,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": null
+    },
+    {
+     "detector": "pace",
+     "condition": "noise 10 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pace",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.2201639701108462,
+     "farMiss": 0.5983562863995572,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "other people 20 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.28429340306157513,
+     "farMiss": 0.5631326051055161,
+     "inside": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     },
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "other people 20 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 40,
+     "told": 40,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 1,
+     "middleMiss": 1.0646773024854994,
+     "farMiss": 5.668719453435835,
+     "inside": {
+      "share": 1,
+      "low": 0.9123754607496077,
+      "high": 1,
+      "of": 40
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9123754607496077,
+      "high": 1,
+      "of": 40
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "other people 20 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 12,
+     "hours": 1.6,
+     "known": 602,
+     "told": 577,
+     "cannotSay": 22,
+     "missed": 3,
+     "wrong": 0,
+     "middleMiss": 0.012083421248206605,
+     "farMiss": 0.10939733605347317,
+     "inside": {
+      "share": 0.9688041594454073,
+      "low": 0.9512293776894926,
+      "high": 0.9801777391561329,
+      "of": 577
+     },
+     "found": {
+      "share": 0.9948275862068966,
+      "low": 0.9849039553379526,
+      "high": 1,
+      "of": 580
+     }
+    },
+    {
+     "detector": "gap",
+     "condition": "other people 20 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "gap",
+     "people": 12,
+     "hours": 1.6,
+     "known": 319,
+     "told": 302,
+     "cannotSay": 16,
+     "missed": 1,
+     "wrong": 0,
+     "middleMiss": 0.012166974979095357,
+     "farMiss": 0.10553657441991943,
+     "inside": {
+      "share": 0.9403973509933775,
+      "low": 0.9072830613777565,
+      "high": 0.9702994723814486,
+      "of": 302
+     },
+     "found": {
+      "share": 0.9966996699669967,
+      "low": 0.9815449762439091,
+      "high": 1,
+      "of": 303
+     }
+    },
+    {
+     "detector": "pace",
+     "condition": "other people 20 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pace",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.3046708283345225,
+     "farMiss": 0.8086182126707739,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "music 25 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.19197618113757642,
+     "farMiss": 0.46567509236689514,
+     "inside": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     },
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "music 25 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 42,
+     "told": 42,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.6490507607717575,
+     "farMiss": 11.535053481999856,
+     "inside": {
+      "share": 0.9523809523809523,
+      "low": 0.8420986468452026,
+      "high": 1,
+      "of": 42
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9161983874908382,
+      "high": 1,
+      "of": 42
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "music 25 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 12,
+     "hours": 1.6,
+     "known": 602,
+     "told": 596,
+     "cannotSay": 6,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.012397264984005618,
+     "farMiss": 0.026944109855428167,
+     "inside": {
+      "share": 1,
+      "low": 0.9935956425829753,
+      "high": 1,
+      "of": 596
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9935956425829753,
+      "high": 1,
+      "of": 596
+     }
+    },
+    {
+     "detector": "gap",
+     "condition": "music 25 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "gap",
+     "people": 12,
+     "hours": 1.6,
+     "known": 319,
+     "told": 314,
+     "cannotSay": 4,
+     "missed": 1,
+     "wrong": 0,
+     "middleMiss": 0.01220361468947928,
+     "farMiss": 0.02695934460557261,
+     "inside": {
+      "share": 1,
+      "low": 0.9879134763983067,
+      "high": 1,
+      "of": 314
+     },
+     "found": {
+      "share": 0.9968253968253968,
+      "low": 0.9822392777795256,
+      "high": 1,
+      "of": 315
+     }
+    },
+    {
+     "detector": "pace",
+     "condition": "music 25 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pace",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.26423447406418177,
+     "farMiss": 0.886307546789288,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "music 15 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.4839931856560469,
+     "farMiss": 1.269101852380273,
+     "inside": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     },
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "music 15 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 30,
+     "told": 30,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 1,
+     "middleMiss": 1.2551057085123887,
+     "farMiss": 10.831123055919965,
+     "inside": {
+      "share": 0.9333333333333333,
+      "low": 0.7867618227892791,
+      "high": 1,
+      "of": 30
+     },
+     "found": {
+      "share": 1,
+      "low": 0.8864829086095221,
+      "high": 1,
+      "of": 30
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "music 15 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": null,
+     "people": 12,
+     "hours": 1.6,
+     "known": 602,
+     "told": 0,
+     "cannotSay": 602,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": null
+    },
+    {
+     "detector": "gap",
+     "condition": "music 15 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": null,
+     "people": 12,
+     "hours": 1.6,
+     "known": 319,
+     "told": 0,
+     "cannotSay": 319,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": null
+    },
+    {
+     "detector": "pace",
+     "condition": "music 15 dB under the voice",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pace",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.26423447406418177,
+     "farMiss": 0.886307546789288,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "a living room",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.3198456429893497,
+     "farMiss": 0.806338350397766,
+     "inside": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     },
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "a living room",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 55,
+     "told": 55,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.6061544688757863,
+     "farMiss": 7.121042585732511,
+     "inside": {
+      "share": 0.9818181818181818,
+      "low": 0.9039399953951678,
+      "high": 1,
+      "of": 55
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9347128562105721,
+      "high": 1,
+      "of": 55
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "a living room",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 12,
+     "hours": 1.6,
+     "known": 602,
+     "told": 596,
+     "cannotSay": 5,
+     "missed": 1,
+     "wrong": 0,
+     "middleMiss": 0.022082339460496314,
+     "farMiss": 0.05953196831082863,
+     "inside": {
+      "share": 0.9966442953020134,
+      "low": 0.9878479343168204,
+      "high": 1,
+      "of": 596
+     },
+     "found": {
+      "share": 0.998324958123953,
+      "low": 0.9905733768675722,
+      "high": 1,
+      "of": 597
+     }
+    },
+    {
+     "detector": "gap",
+     "condition": "a living room",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "gap",
+     "people": 12,
+     "hours": 1.6,
+     "known": 319,
+     "told": 313,
+     "cannotSay": 5,
+     "missed": 1,
+     "wrong": 0,
+     "middleMiss": 0.022279861747421137,
+     "farMiss": 0.057287580252403804,
+     "inside": {
+      "share": 0.9936102236421726,
+      "low": 0.9770047476188771,
+      "high": 1,
+      "of": 313
+     },
+     "found": {
+      "share": 0.9968152866242038,
+      "low": 0.9821834208996962,
+      "high": 1,
+      "of": 314
+     }
+    },
+    {
+     "detector": "pace",
+     "condition": "a living room",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pace",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.32386896555695444,
+     "farMiss": 0.8339732880614092,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "a bare room",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.35261016541515744,
+     "farMiss": 0.935399044191341,
+     "inside": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     },
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "a bare room",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 62,
+     "told": 62,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.9522445307678993,
+     "farMiss": 9.893032212912342,
+     "inside": {
+      "share": 0.967741935483871,
+      "low": 0.8897932286898178,
+      "high": 1,
+      "of": 62
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9416539087749995,
+      "high": 1,
+      "of": 62
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "a bare room",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 12,
+     "hours": 1.6,
+     "known": 602,
+     "told": 558,
+     "cannotSay": 9,
+     "missed": 35,
+     "wrong": 0,
+     "middleMiss": 0.027195344455607895,
+     "farMiss": 0.14353824910795643,
+     "inside": {
+      "share": 0.9982078853046595,
+      "low": 0.9899191776710419,
+      "high": 1,
+      "of": 558
+     },
+     "found": {
+      "share": 0.9409780775716695,
+      "low": 0.9048394148978457,
+      "high": 0.9728847857775745,
+      "of": 593
+     }
+    },
+    {
+     "detector": "gap",
+     "condition": "a bare room",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "gap",
+     "people": 12,
+     "hours": 1.6,
+     "known": 319,
+     "told": 300,
+     "cannotSay": 18,
+     "missed": 1,
+     "wrong": 0,
+     "middleMiss": 0.02666058030435181,
+     "farMiss": 0.1530044074094605,
+     "inside": {
+      "share": 0.99,
+      "low": 0.9710159953649371,
+      "high": 1,
+      "of": 300
+     },
+     "found": {
+      "share": 0.9966777408637874,
+      "low": 0.9814239472054616,
+      "high": 1,
+      "of": 301
+     }
+    },
+    {
+     "detector": "pace",
+     "condition": "a bare room",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pace",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.2163370912945055,
+     "farMiss": 0.6370862675248034,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "a large hall",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.39167060807456267,
+     "farMiss": 1.1129007873786445,
+     "inside": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     },
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "a large hall",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 70,
+     "told": 70,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 1,
+     "middleMiss": 1.0473836013592646,
+     "farMiss": 18.40640537831657,
+     "inside": {
+      "share": 0.9,
+      "low": 0.7804756097560976,
+      "high": 0.970304309842749,
+      "of": 70
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9479751251327163,
+      "high": 1,
+      "of": 70
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "a large hall",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": null,
+     "people": 12,
+     "hours": 1.6,
+     "known": 602,
+     "told": 0,
+     "cannotSay": 602,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": null
+    },
+    {
+     "detector": "gap",
+     "condition": "a large hall",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": null,
+     "people": 12,
+     "hours": 1.6,
+     "known": 319,
+     "told": 0,
+     "cannotSay": 319,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": null,
+     "farMiss": null,
+     "inside": null,
+     "found": null
+    },
+    {
+     "detector": "pace",
+     "condition": "a large hall",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pace",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.23226135530191527,
+     "farMiss": 0.9661908453635304,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "a telephone (300 to 3400 Hz)",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.17414508498485048,
+     "farMiss": 0.3696123793307294,
+     "inside": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     },
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "a telephone (300 to 3400 Hz)",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 46,
+     "told": 46,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 1,
+     "middleMiss": 0.5883662631623423,
+     "farMiss": 5.494165192253462,
+     "inside": {
+      "share": 1,
+      "low": 0.9229238226702192,
+      "high": 1,
+      "of": 46
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9229238226702192,
+      "high": 1,
+      "of": 46
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "a telephone (300 to 3400 Hz)",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 12,
+     "hours": 1.6,
+     "known": 602,
+     "told": 602,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.007914025827361115,
+     "farMiss": 0.019724221705176286,
+     "inside": {
+      "share": 1,
+      "low": 0.9936590686410443,
+      "high": 1,
+      "of": 602
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9936590686410443,
+      "high": 1,
+      "of": 602
+     }
+    },
+    {
+     "detector": "gap",
+     "condition": "a telephone (300 to 3400 Hz)",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "gap",
+     "people": 12,
+     "hours": 1.6,
+     "known": 319,
+     "told": 318,
+     "cannotSay": 0,
+     "missed": 1,
+     "wrong": 0,
+     "middleMiss": 0.006938868691030109,
+     "farMiss": 0.019731585975649318,
+     "inside": {
+      "share": 1,
+      "low": 0.9880636934442285,
+      "high": 1,
+      "of": 318
+     },
+     "found": {
+      "share": 0.9968652037617555,
+      "low": 0.982459246347468,
+      "high": 1,
+      "of": 319
+     }
+    },
+    {
+     "detector": "pace",
+     "condition": "a telephone (300 to 3400 Hz)",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pace",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.259856015091259,
+     "farMiss": 0.7631843977032347,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "30 dB too quiet",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.38589153154335776,
+     "farMiss": 2.4541018523802767,
+     "inside": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     },
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "30 dB too quiet",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 30,
+     "told": 30,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 1.0082465803903347,
+     "farMiss": 6.183871998265712,
+     "inside": {
+      "share": 1,
+      "low": 0.8864829086095221,
+      "high": 1,
+      "of": 30
+     },
+     "found": {
+      "share": 1,
+      "low": 0.8864829086095221,
+      "high": 1,
+      "of": 30
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "30 dB too quiet",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 12,
+     "hours": 1.6,
+     "known": 602,
+     "told": 602,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.010567202524647712,
+     "farMiss": 0.026532595073775055,
+     "inside": {
+      "share": 1,
+      "low": 0.9936590686410443,
+      "high": 1,
+      "of": 602
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9936590686410443,
+      "high": 1,
+      "of": 602
+     }
+    },
+    {
+     "detector": "gap",
+     "condition": "30 dB too quiet",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "gap",
+     "people": 12,
+     "hours": 1.6,
+     "known": 319,
+     "told": 318,
+     "cannotSay": 0,
+     "missed": 1,
+     "wrong": 0,
+     "middleMiss": 0.0105504674807122,
+     "farMiss": 0.023542572622062954,
+     "inside": {
+      "share": 1,
+      "low": 0.9880636934442285,
+      "high": 1,
+      "of": 318
+     },
+     "found": {
+      "share": 0.9968652037617555,
+      "low": 0.982459246347468,
+      "high": 1,
+      "of": 319
+     }
+    },
+    {
+     "detector": "pace",
+     "condition": "30 dB too quiet",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pace",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.259856015091259,
+     "farMiss": 0.7631843977032347,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "AAC at 32 kbit/s",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.23005607567093023,
+     "farMiss": 0.3797415527908071,
+     "inside": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     },
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "AAC at 32 kbit/s",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 45,
+     "told": 45,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.5121705671936638,
+     "farMiss": 5.639792150926769,
+     "inside": {
+      "share": 1,
+      "low": 0.9213457380593594,
+      "high": 1,
+      "of": 45
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9213457380593594,
+      "high": 1,
+      "of": 45
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "AAC at 32 kbit/s",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 12,
+     "hours": 1.6,
+     "known": 602,
+     "told": 602,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.00849787248235856,
+     "farMiss": 0.023002645223442638,
+     "inside": {
+      "share": 1,
+      "low": 0.9936590686410443,
+      "high": 1,
+      "of": 602
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9936590686410443,
+      "high": 1,
+      "of": 602
+     }
+    },
+    {
+     "detector": "gap",
+     "condition": "AAC at 32 kbit/s",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "gap",
+     "people": 12,
+     "hours": 1.6,
+     "known": 319,
+     "told": 318,
+     "cannotSay": 0,
+     "missed": 1,
+     "wrong": 0,
+     "middleMiss": 0.006816045398998938,
+     "farMiss": 0.02203534594009806,
+     "inside": {
+      "share": 0.9968553459119497,
+      "low": 0.9824047666023707,
+      "high": 1,
+      "of": 318
+     },
+     "found": {
+      "share": 0.9968652037617555,
+      "low": 0.982459246347468,
+      "high": 1,
+      "of": 319
+     }
+    },
+    {
+     "detector": "pace",
+     "condition": "AAC at 32 kbit/s",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pace",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.259856015091259,
+     "farMiss": 0.7631843977032347,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch",
+     "condition": "AAC at 16 kbit/s",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.18901982321675348,
+     "farMiss": 0.5417255422450334,
+     "inside": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     },
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    },
+    {
+     "detector": "pitch-peak",
+     "condition": "AAC at 16 kbit/s",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pitch",
+     "people": 12,
+     "hours": 1.6,
+     "known": 43,
+     "told": 43,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.5360459235827193,
+     "farMiss": 5.316819343365682,
+     "inside": {
+      "share": 1,
+      "low": 0.9179874299767729,
+      "high": 1,
+      "of": 43
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9179874299767729,
+      "high": 1,
+      "of": 43
+     }
+    },
+    {
+     "detector": "pause",
+     "condition": "AAC at 16 kbit/s",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pause",
+     "people": 12,
+     "hours": 1.6,
+     "known": 602,
+     "told": 602,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.011823612638811376,
+     "farMiss": 0.04876280514152848,
+     "inside": {
+      "share": 0.9867109634551495,
+      "low": 0.9729260948120106,
+      "high": 0.9983333333333333,
+      "of": 602
+     },
+     "found": {
+      "share": 1,
+      "low": 0.9936590686410443,
+      "high": 1,
+      "of": 602
+     }
+    },
+    {
+     "detector": "gap",
+     "condition": "AAC at 16 kbit/s",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "gap",
+     "people": 12,
+     "hours": 1.6,
+     "known": 319,
+     "told": 318,
+     "cannotSay": 0,
+     "missed": 1,
+     "wrong": 0,
+     "middleMiss": 0.014650134138456394,
+     "farMiss": 0.05232636766676108,
+     "inside": {
+      "share": 0.9371069182389937,
+      "low": 0.9048576749391332,
+      "high": 0.9648590281028062,
+      "of": 318
+     },
+     "found": {
+      "share": 0.9968652037617555,
+      "low": 0.982459246347468,
+      "high": 1,
+      "of": 319
+     }
+    },
+    {
+     "detector": "pace",
+     "condition": "AAC at 16 kbit/s",
+     "source": "made",
+     "isKeptBack": false,
+     "quantity": "pace",
+     "people": 12,
+     "hours": 1.6,
+     "known": 24,
+     "told": 24,
+     "cannotSay": 0,
+     "missed": 0,
+     "wrong": 0,
+     "middleMiss": 0.259856015091259,
+     "farMiss": 0.7631843977032347,
+     "inside": null,
+     "found": {
+      "share": 1,
+      "low": 0.8620194241710247,
+      "high": 1,
+      "of": 24
+     }
+    }
+   ]
+  }
+ }
+}

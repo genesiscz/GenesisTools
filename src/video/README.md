@@ -687,6 +687,9 @@ had read 119, and two jumps on the Moon at 1.72 and 1.73 m/s2 (the Moon pulls wi
 | `readout open [video or id]` | Opens the window: the video over its curves and moments, the lie meter of each moment, every clue, and the report |
 | `readout serve` | The service behind the window, which starts it by itself; it ends after 10 minutes without a window or a measurement |
 | `readout film <id>` | Writes an edit for the recorder: the video with its curves, and the chosen moments again with their values. `tools recorder edit <file>` opens it. A film that you changed is kept when a new one is made |
+| `readout answers` | Films you in the browser: 24 short answers, 12 of them lies, to test the lie meter |
+| `readout prove-meter [--sets own]` | Tests the lie meter on people whose lies are known, beside each clue alone and a guess from the recording alone |
+| `readout prove [--sets larynx,voices]` | Runs each clue over material whose answer is known, and says how far off it was; exit code 1 when a clue got worse |
 
 ### The lie meter
 
@@ -707,8 +710,50 @@ clue that stands far off gives about 57, with a range of 50 to 72.
 ### How often it is right
 
 Each clue shows how far off it was on material whose answer is known: in `readout clues`, in the window and in the report.
-A clue without such a test says "Not tested on material whose answer is known". This says how well a value is read. It says
-nothing about lies.
+`readout prove` makes that table again. It uses made voices with known pauses, 250 invented sentences, drawn throws of a
+ball, portraits that are turned by a known angle, people whose voice was recorded at the larynx too (PTDB-TUG), and
+meetings with marked laughs (AMI). Each is shown clean and spoiled: with noise, over a telephone, small, dark, compressed.
+
+```sh
+tools video readout prove --fetch                            # all sets; real material is fetched once
+tools video readout prove --sets larynx --worst 20           # one set, with its 20 worst mistakes
+```
+
+A run takes the whole Mac for about an hour, so it works only while nobody has used the Mac for 5 minutes. When somebody
+comes back it stops with exit code 75. What the app read of a film is kept (`~/.genesis-tools/video/readout-passes`), so the
+same command goes on from there, and after a change of a rule nothing is read again. `--now` runs it at once, with a low load.
+
+Half of the real people are kept back: their rows are counted, and their mistakes are never listed, so no rule can be
+fitted to them. This says how well a value is read. It says nothing about lies.
+
+### Film answers whose truth is known
+
+```sh
+tools video readout answers                 # opens a page in your browser (--language cs: in Czech)
+tools video readout answers --list
+tools video readout answers --forget <id>   # deletes one recording with everything that was read of it
+```
+
+The page shows 24 cards, about 11 minutes. Above each question stands "truth" or "lie", so the answer needs no mark
+afterwards. The questions come in pairs about the same kind of memory: one of each pair is answered with the truth and the
+other with a lie, in different halves of the recording. The browser films with your camera and microphone, without its
+own changes to the loudness. Film and answers lie in `~/.genesis-tools/video/readout-sets/own/<id>` and go nowhere else. A
+page that is closed before the end keeps nothing. One person gives no hit rate: that needs ten.
+
+### How often the lie meter is right
+
+```sh
+tools video readout prove-meter                 # every set that is on this Mac
+tools video readout prove-meter --sets own      # only your own answers
+```
+
+It judges statements whose truth is known and says how often the meter stood on the right side, and how often a lie stood
+above a truth. Chance is 50% for both. Beside the meter stand each clue alone, the meter without it, and what the recording
+alone gives away: the length, the loudness, the place and the laughter. When one of these parts lies from truths as well as
+the meter does, or when there are fewer than 40 lies, 40 truths and 10 people, the table says that it is no hit rate.
+
+Your own answers work without a transcript, by the voice only. The command names the local transcription that adds the
+words. Two sets are known: `own`, and `box-of-lies`, a research set that is never fetched for you.
 
 ### Let a model judge, and read the report
 
