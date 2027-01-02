@@ -4,10 +4,10 @@ import ApplicationServices
 /// Reads the window of this process the way VoiceOver does and says what can be pressed, moved or typed into and has no name.
 /// Only for `--snapshot … --voice`: SwiftUI builds that tree for a client of a running app and never in a test.
 @MainActor
-enum ClipsVoice {
+package enum SnapshotVoice {
     private static let hands: Set<String> = [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXSliderRole, kAXPopUpButtonRole, kAXMenuButtonRole, kAXTextFieldRole, kAXTextAreaRole, kAXIncrementorRole, "AXLink"]
 
-    static func report() -> String {
+    package static func report(_ face: String) -> String {
         var all = 0, named = 0, missing: [String] = []
         func read<T>(_ element: AXUIElement, _ name: String, _ type: T.Type) -> T? {
             var value: CFTypeRef?
@@ -26,6 +26,6 @@ enum ClipsVoice {
             for child in read(element, kAXChildrenAttribute, [AXUIElement].self) ?? [] { walk(child, String(next.suffix(120)), depth - 1) }
         }
         for window in read(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute, [AXUIElement].self) ?? [] { walk(window, "", 60) }
-        return "clips voice: \(all) elements, \(named) keys with a name, \(missing.count) without" + missing.prefix(40).map { "\n  nameless: \($0)" }.joined()
+        return "\(face) voice: \(all) elements, \(named) keys with a name, \(missing.count) without" + missing.prefix(40).map { "\n  nameless: \($0)" }.joined()
     }
 }

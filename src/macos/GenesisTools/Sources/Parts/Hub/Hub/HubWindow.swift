@@ -448,6 +448,7 @@ package func runHub(_ args: [String]) -> Never {
                                     if request.snapshotTree {
                                         SnapshotViewTree.write(png: snapshotPath, face: "hub", window: window)
                                     }
+                                    SnapshotViewTree.writeNamed(png: snapshotPath, face: "hub", window: window)
                                     exit(0)
                                 }
                             }

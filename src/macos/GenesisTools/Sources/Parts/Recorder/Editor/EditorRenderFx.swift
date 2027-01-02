@@ -99,9 +99,9 @@ struct LensControls: View {
         let lenses = model.project.lens?.items ?? []
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: "Magnifier lens", value: lenses.isEmpty ? nil : Plural.count(lenses.count, "lens", "lenses"))
-            GhostButton("Add Lens at Playhead", symbol: "magnifyingglass.circle",
-                        tooltip: model.cursor == nil ? "A 2 s lens in the middle of the picture" : "A 2 s lens that follows the cursor",
-                        fullWidth: true, identifier: "recorder.style.addLens") { model.addLensAtPlayhead() }
+            WideButton(title: "Add Lens at Playhead", systemImage: "magnifyingglass.circle") { model.addLensAtPlayhead() }
+                .instantTooltip(model.cursor == nil ? "A 2 s lens in the middle of the picture" : "A 2 s lens that follows the cursor")
+                .accessibilityIdentifier("recorder.style.addLens")
             ForEach(Array(lenses.enumerated()), id: \.element.id) { index, lens in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
@@ -158,10 +158,9 @@ extension EditorModel {
 
     /// A 2 s lens from the playhead's source time, kept inside the movie; it follows the cursor when there is one.
     func addLensAtPlayhead() {
-        let durationUs = project.source.durationUs
-        let startUs = min(max(0, TimelineMap.sourceTime(atOutput: clock.outUs, in: project)), max(0, durationUs - 200_000))
-        let endUs = min(durationUs, startUs + 2_000_000)
-        edit([.lens(EditOp.Lens(from: EditOpDiff.seconds(startUs), to: EditOpDiff.seconds(endUs), follow: cursor != nil))])
+        let span = TimelineMap.newSpan(atOutput: clock.outUs, lengthUs: 2_000_000, in: project)
+        let end = min(project.source.durationUs, span.endUs)
+        edit([.lens(EditOp.Lens(from: EditOpDiff.seconds(span.startUs), to: EditOpDiff.seconds(end), follow: cursor != nil))])
     }
 
     func changeLens(_ id: String, _ change: (inout EditProject.LensItem) -> Void) {

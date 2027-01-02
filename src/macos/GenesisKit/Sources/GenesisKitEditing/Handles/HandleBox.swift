@@ -95,6 +95,9 @@ public struct HandleBox<Frame: View>: View {
         return copy
     }
 
+    /// `.position` comes after the gesture and the tooltip of a handle. It makes a view as large as the picture, and an app that
+    /// is linked against an SDK before 15 (this one says 14.0) then gives that whole size the presses: the last corner lay over
+    /// the frame and the other handles, and nothing moved.
     public var body: some View {
         let _ = RenderProbe.hit("kit.handleBox")
         ZStack(alignment: .topLeading) {
@@ -105,21 +108,21 @@ public struct HandleBox<Frame: View>: View {
                 ForEach(HandleGrip.all.filter { !$0.isCorner && ($0.across == 0 ? rect.width : rect.height) > 64 }, id: \.self) { grip in
                     HandleDot(.side(isUpright: grip.across != 0))
                         .rotationEffect(.degrees(turn))
-                        .position(placed(grip.point(of: rect)))
                         .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named(handleSpace))
                             .onChanged { cut(grip, taken(), HandleGeometry.along($0.translation, turn: turn)) }
                             .onEnded { _ in release() })
                         .instantTooltip("Drag to cut this side")
+                        .position(placed(grip.point(of: rect)))
                         .accessibilityHidden(true)
                 }
             }
             ForEach(corners, id: \.self) { corner in
                 HandleDot(.corner)
-                    .position(placed(corner.point(of: rect)))
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named(handleSpace))
                         .onChanged { resize(corner, taken(), HandleGeometry.along($0.translation, turn: turn)) }
                         .onEnded { _ in release() })
                     .instantTooltip(sizeTip)
+                    .position(placed(corner.point(of: rect)))
                     .accessibilityHidden(true)
             }
         }
@@ -136,7 +139,6 @@ public struct HandleBox<Frame: View>: View {
     private var turnGrip: some View {
         let y = turnY
         return HandleDot(.turn)
-            .position(placed(CGPoint(x: rect.midX, y: y)))
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named(handleSpace)).onChanged { value in
                 StepPace.step("kit.handle.drag")
                 let from = startTurn ?? turn, keys = NSEvent.modifierFlags
@@ -145,6 +147,7 @@ public struct HandleBox<Frame: View>: View {
                                             isFree: keys.contains(.command), inSteps: keys.contains(.shift)))
             }.onEnded { _ in release() })
             .instantTooltip(turn == 0 ? "Drag to turn it, with ⇧ in steps" : "Turned by \(Int(turn.rounded()))°. Drag to turn it, with ⇧ in steps")
+            .position(placed(CGPoint(x: rect.midX, y: y)))
             .accessibilityElement()
             .accessibilityLabel("Turn it")
             .accessibilityValue("\(Int(turn.rounded())) degrees")

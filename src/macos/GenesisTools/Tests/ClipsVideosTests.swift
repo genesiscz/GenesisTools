@@ -53,6 +53,7 @@ final class ClipsVideosTests: ClipsWindowCase {
         }
         let first = try XCTUnwrap(rows[0]["id"] as? String), second = try XCTUnwrap(rows[1]["id"] as? String)
         backend.video["made"] = finished
+        backend.others[first] = backend.video
         await model.look(at: second)
         rows[1]["made"] = ["kind": "changed", "changed": 1]
         list["compilations"] = rows
@@ -299,8 +300,30 @@ final class ClipsVideosTests: ClipsWindowCase {
             (.card(.intro, nil), #"{"intro":null,"op":"intro"}"#), (.card(.end, .init(kind: .end, words: "Bye", line: "example.com", seconds: 5, look: .init(color: "#FFC93C", heads: ["a"], picture: nil))), ##"{"end":{"link":"example.com","look":{"color":"#FFC93C","heads":["a"]},"seconds":5,"text":"Bye"},"op":"end"}"##),
             (.captions("e", .init(style: "none")), #"{"captions":{"style":"none"},"entry":"e","op":"captions"}"#), (.captions("e", nil), #"{"captions":null,"entry":"e","op":"captions"}"#), (.allCaptions(.init(style: "own")), #"{"captions":{"style":"own"},"op":"defaults"}"#),
             (.music(.init(file: "/a.mp3", volume: 0.25)), #"{"music":{"file":"/a.mp3","volume":0.25},"op":"music"}"#), (.music(nil), #"{"music":null,"op":"music"}"#), (.loudness(-18), #"{"lufs":-18,"op":"loudness"}"#),
+            (.clipMusic(isOut: true), #"{"clipMusic":"out","op":"clip-music"}"#), (.clipMusic(isOut: false), #"{"clipMusic":"keep","op":"clip-music"}"#),
         ]
         for (change, json) in changes { XCTAssertEqual(try written(change), json) }
+    }
+
+    func testOnePressTakesTheMusicOutOfEveryClipWhoseVoiceCanStandAlone() async throws {
+        let (model, _) = try await openVideo()
+        var video = try XCTUnwrap(model.open)
+        video.compilation.clipMusic = nil
+        XCTAssertTrue(WholeBar.clipMusicItems(video) { _ in }.isEmpty, "a service that cannot do it offers nothing")
+        video.compilation.clipMusic = "keep"
+        for index in video.entries.indices { video.entries[index].shows.music = ClipsCompilation.Entry.OwnMusic.none }
+        video.entries[0].shows.music = .plays
+        video.entries[1].shows.music = .stays
+        XCTAssertEqual(WholeBar.musicTitle(video), "In \(Plural.count(2, "clip"))")
+        var wanted: Bool?
+        for case .action(let title, _, _, _, _, _, let run) in WholeBar.clipMusicItems(video, set: { wanted = $0 }) where title.hasPrefix("Take the Music out") { run() }
+        XCTAssertEqual(wanted, true)
+
+        let out = video.after(.clipMusic(isOut: true))
+        XCTAssertEqual(out.entries.prefix(2).map(\.shows.music), [.out, .stays])
+        XCTAssertEqual(out.entries[0].part, .init(draft: .toMake, full: .toMake))
+        XCTAssertEqual(out.entries[1].part, video.entries[1].part, "a clip whose voice cannot stand alone is not drawn again")
+        XCTAssertTrue(CompilationChange.clipMusic(isOut: true).needsMovie)
     }
 
     func testATrimKeepsASecondAndKnowsTheWholeClip() async throws {
@@ -549,6 +572,11 @@ final class ClipsVideosTests: ClipsWindowCase {
         let state = video.state
         video.state = .working
         XCTAssertNotEqual(VideoRoom.fact(of: video, hasMovie: true, isWide: true), "Finished", "its job still reads the loudness")
+        video.made = nil
+        video.state = .ready
+        XCTAssertEqual(VideoRoom.fact(of: video, hasMovie: true, isOld: true, isWide: false), "Made new now", "the draft is the one of the board")
+        video.state = .stale
+        XCTAssertEqual(VideoRoom.fact(of: video, hasMovie: true, isWide: false), "Older draft")
         video.state = state
 
         model.cards = { [] }

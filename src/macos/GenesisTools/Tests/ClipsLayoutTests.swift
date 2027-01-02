@@ -28,6 +28,75 @@ final class ClipsLayoutTests: ClipsWindowCase {
         try await until("the old layout") { model.scene?.layout == "split" }
     }
 
+    /// A scene with a layout of its own has its own height. The line wrote the height of the whole clip once, and jumped back.
+    func testTheLineOnThePictureWritesTheHeightOfItsScene() async throws {
+        let backend = try fixture()
+        let model = try await openWindow(backend, clip: "the-bridge")
+        model.openLayouts(at: 13)
+        try await until("the layouts") { !model.layout.layouts.isEmpty && model.player.second > 12 }
+        let layout = try XCTUnwrap(model.layoutInHand), parts = try XCTUnwrap(model.partsInHand(of: layout))
+        let camera = try XCTUnwrap(model.layoutShown?.parts.first { $0.id == "camera" && !$0.soft })
+        XCTAssertEqual(parts.seam, camera.canvas.height, accuracy: 1e-9, "the line stands where the scene has it")
+        model.settle(parts.seam(at: 0.5, webcam: nil, source: 16.0 / 9), of: layout, name: "Face Larger")
+        XCTAssertEqual(try XCTUnwrap(model.partsInHand(of: layout)).seam, 0.5, accuracy: 1e-9, "and stays where the hand left it")
+        await model.changing?.value
+        XCTAssertEqual(backend.asked["layout.set"]?["span"] as? String, "s116")
+        XCTAssertEqual((backend.asked["layout.set"]?["values"] as? [String: Any])?["height"] as? Double ?? 0, 0.5, accuracy: 1e-9)
+        XCTAssertFalse(backend.calls.contains("proposal.tune"), "the clip has no new height")
+        XCTAssertEqual(model.undoTitle, "Undo Face Larger")
+    }
+
+    /// "Face below" chosen for a scene: the value of the clip still says that the face stands above, and the frame said "Game"
+    /// over the face.
+    func testTheHandsFollowAFaceBelowThatOnlyItsSceneHas() async throws {
+        let model = try await openLayouts()
+        // This clip has no movie on the disk. The playhead once went back to 0 when the player found that out.
+        try await until("the answer of the player") { if case .unavailable = model.player.status { true } else { false } }
+        XCTAssertEqual(model.player.second, 13)
+        model.choose(layout: try layout("camera-below", model))
+        await model.changing?.value
+        let layout = try XCTUnwrap(model.layoutInHand), parts = try XCTUnwrap(model.partsInHand(of: layout))
+        let game = try XCTUnwrap(model.layoutShown?.parts.first { $0.id == "game" && !$0.soft })
+        XCTAssertTrue(model.isSwapped(layout), "the game stands above")
+        XCTAssertEqual(parts.seam, game.canvas.height, accuracy: 1e-9)
+        XCTAssertEqual(parts.above, game.source)
+    }
+
+    func testADragInTheGameGoesToTheFrameThatAPersonDrewThere() async throws {
+        let backend = try fixture()
+        let model = try await openWindow(backend, clip: "the-bridge")
+        model.openLayouts(at: 13)
+        try await until("the layouts") { !model.layout.layouts.isEmpty && model.player.second > 12 }
+        model.layout.hold("game", ClipsBox(x: 0.2, y: 0.1, width: 0.4, height: 0.8))
+        model.settle(box: "game")
+        await model.changing?.value
+        XCTAssertEqual(model.scene?.byHand.contains("game"), true)
+        let layout = try XCTUnwrap(model.layoutInHand), parts = try XCTUnwrap(model.partsInHand(of: layout))
+        model.settle(parts.dragged(.below, 0.1, 0), of: layout, name: "Game Left")
+        await model.changing?.value
+        XCTAssertNotNil((backend.asked["layout.set"]?["boxes"] as? [String: Any])?["game"])
+        XCTAssertFalse(backend.calls.contains("proposal.tune"))
+    }
+
+    /// A fresh clip has a layout that is only proposed. Its tile looked chosen, and a press on it did nothing.
+    func testAProposedLayoutIsAnIdeaUntilAPersonTakesIt() async throws {
+        let backend = try fixture()
+        var clip = try XCTUnwrap(backend.entry("clips", "the-bridge") as? [String: Any])
+        let rows = try XCTUnwrap(clip["proposals"] as? [[String: Any]])
+        clip["proposals"] = rows.map { ClipsWindowModel.layoutEffects.contains($0["effect"] as? String ?? "") ? $0.merging(["state": "proposed"]) { _, new in new } : $0 }
+        backend.put(whole: clip, clip: "the-bridge")
+        let model = try await openWindow(backend, clip: "the-bridge")
+        model.openLayouts(at: 13)
+        try await until("the layouts") { !model.layout.layouts.isEmpty }
+        let detail = try XCTUnwrap(model.clip.value), own = try XCTUnwrap(model.scene?.layout)
+        XCTAssertTrue(detail.isLayoutIdea)
+        model.choose(layout: try layout(own, model))
+        await model.changing?.value
+        XCTAssertEqual(backend.asked["layout.set"]?["layout"] as? String, own, "the press puts the proposed layout in")
+        let ready = try await openWindow(try fixture(), clip: "the-bridge")
+        XCTAssertEqual(ready.clip.value?.isLayoutIdea, false)
+    }
+
     func testAPersonSaysYesToThePlaceOfTheCamera() async throws {
         let model = try await openLayouts()
         let unsure = try XCTUnwrap(model.scenes.first(where: \.isUnsure))

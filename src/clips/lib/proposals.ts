@@ -50,6 +50,8 @@ export const proposalSchema = z.object({
     /** The version that `ops` holds now. */
     variant: z.string().optional(),
     state: z.enum(PROPOSAL_STATES),
+    /** It is listed and it never comes by itself: why, what to ask a person, and the one step that repairs it. */
+    held: z.object({ reason: z.string(), question: z.string(), command: z.string() }).optional(),
     /** A guard wrote it into the edit without a click. It is done once: after an undo it stays open. */
     byItself: z.boolean().optional(),
     /** The second that the effect found. A person who moves the effect in time does not change it. Absent: `atSec`. */

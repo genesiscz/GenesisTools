@@ -84,7 +84,7 @@ export function onlyAnthropic(base: typeof fetch): typeof fetch {
         const url = new URL(input instanceof Request ? input.url : input);
 
         if (url.protocol !== "https:" || url.hostname !== API_HOST) {
-            throw new Error(`Titles go to ${API_HOST} only, not to ${url.host} (is ANTHROPIC_BASE_URL set?).`);
+            throw new Error(`The words go to ${API_HOST} only, not to ${url.host} (is ANTHROPIC_BASE_URL set?).`);
         }
 
         return base(input, init);

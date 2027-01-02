@@ -331,8 +331,8 @@ struct SpeakerTalkTimeLanes: View {
             ForEach(banners, id: \.self) { banner in
                 bannerControl(banner)
                     .fixedSize()
-                    .position(x: banner.x, y: 12)
                     .instantTooltip(bannerText(banner))
+                    .position(x: banner.x, y: 12)
                     .accessibilityLabel(bannerText(banner))
             }
         }

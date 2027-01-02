@@ -359,7 +359,7 @@ private func runClipsSnapshot(_ request: ClipsRequest, to path: String) -> Never
                 }
                 if request.sheet == "text", let id = shell.chosen { shell.open(text: id) }
                 try? await Task.sleep(for: .milliseconds(1200))
-                if request.speaks { FileHandle.standardError.write(Data((ClipsVoice.report() + "\n").utf8)) }
+                if request.speaks { FileHandle.standardError.write(Data((SnapshotVoice.report("clips") + "\n").utf8)) }
                 if let seconds = request.idle {
                     // The pictures are taken with quiet clips, and a card plays only when chosen clips may play.
                     if request.hover != nil { shell.work.defaults.set(true, forKey: ClipsPreferences.playOnSelect.key) }
@@ -419,7 +419,7 @@ private func runClipsSnapshot(_ request: ClipsRequest, to path: String) -> Never
             try? await Task.sleep(for: .milliseconds(300))
             if let seconds = request.idle { await measureIdle(shell, seconds) }
             await press(request.presses, in: window, shell)
-            if request.speaks { FileHandle.standardError.write(Data((ClipsVoice.report() + "\n").utf8)) }
+            if request.speaks { FileHandle.standardError.write(Data((SnapshotVoice.report("clips") + "\n").utf8)) }
             await draw(window, to: path, stop)
         }
         NSApp.run()
@@ -488,6 +488,7 @@ private func measureIdle(_ shell: ShellModel, _ seconds: Double) async {
 
 @MainActor
 private func draw(_ window: NSWindow, to path: String, _ stop: (String) -> Never) async -> Never {
+    SnapshotViewTree.writeNamed(png: path, face: "clips", window: window.attachedSheet ?? window)
     guard let capture = await WindowSnapshot.capture(window.attachedSheet ?? window),
           let png = capture.image.representation(using: .png, properties: [:]) else { stop("the window could not be drawn") }
     do { try png.write(to: URL(fileURLWithPath: path)) } catch { stop(error.localizedDescription) }

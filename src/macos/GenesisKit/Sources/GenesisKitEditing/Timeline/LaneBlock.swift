@@ -178,7 +178,8 @@ public struct LaneBlock: View {
     }
 
     private func hand(_ part: LaneDrag.Part, after points: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: points).onChanged { value in
+        // In the window's own points: the block goes with the hand, so in its own space each step takes back a part of the way.
+        DragGesture(minimumDistance: points, coordinateSpace: .global).onChanged { value in
             if held == nil {
                 let isCopy = part == .middle && can.contains(.copy) && NSEvent.modifierFlags.contains(.option)
                 guard part != .middle || can.contains(.move) || isCopy else { return }

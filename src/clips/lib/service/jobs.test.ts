@@ -392,7 +392,7 @@ describe("Stop all", () => {
     });
 
     test("the real service: a run and an export end, the half movie goes, and both go on from there", async () => {
-        const { child, client } = await startService(150);
+        const { child, client } = await startService(60);
         const stopAll = () => client.call<{ say: string }>("queue.pause", { paused: true });
         // Only a person may call Go on, and a test is none. The service hears of the changed file.
         const goOn = () => setPaused(false);
@@ -401,7 +401,7 @@ describe("Stop all", () => {
         expect((await stopAll()).say).toBe("Stopping…");
         await until("it stopped", () => jobsNow().every(({ job }) => job.state === "queued"));
         const before = calls().length;
-        await Bun.sleep(400);
+        await Bun.sleep(200);
         expect(calls()).toHaveLength(before);
         const { runs } = await client.call<{ runs: Array<{ message: string }> }>("prepare.status", {});
         expect(runs[0]?.message).toBe("You stopped it. It goes on from here when you press Go on.");
@@ -630,42 +630,38 @@ const calls = () => (existsSync(callsPath()) ? readFileSync(callsPath(), "utf8")
 const jobsNow = (): SavedJob[] => newStore().list();
 
 describe("the service is killed", () => {
-    for (const how of ["SIGKILL", "SIGTERM"] as const) {
-        test(`in a run of clips (${how}), and the next one makes every clip ready`, async () => {
-            const first = await startService(60);
-            await first.client.call("prepare.start", { source: "streamer-a", count: 3 });
-            await until("the second scan", () => calls().includes("begins scan v-2"));
-            first.child.kill(how);
-            await first.child.exited;
-            expect(draftRows().filter((row) => row.ready)).toHaveLength(0);
-            const [left] = jobsNow();
-            expect(left).toMatchObject({
-                stops: 0,
-                job: { kind: "prepare", state: how === "SIGKILL" ? "running" : "queued" },
-            });
+    // One chain, because each start of the service reads all of its modules: 1.4 s of a processor.
+    test("in a run of clips, in the middle and at its end, and then in an export: the next one makes all of it", async () => {
+        const first = await startService(60);
+        await first.client.call("prepare.start", { source: "streamer-a", count: 3 });
+        await until("the second scan", () => calls().includes("begins scan v-2"));
+        first.child.kill("SIGKILL");
+        await first.child.exited;
+        expect(draftRows().filter((row) => row.ready)).toHaveLength(0);
+        expect(jobsNow()[0]).toMatchObject({ stops: 0, job: { kind: "prepare", state: "running" } });
 
-            const second = await startService(5);
-            await until("the run", () => !jobsNow().some(isOpen));
-            expect(jobsNow().map(({ job }) => [job.kind, job.state])).toEqual([["prepare", "done"]]);
-            expect(draftRows().map((row) => [row.clipId, row.ready])).toEqual([
-                ["v-1", true],
-                ["v-2", true],
-                ["v-3", true],
-            ]);
-            const done = calls().filter((line) => !line.startsWith("begins"));
-            // Nothing that was finished is done twice.
-            expect(new Set(done).size).toBe(done.length);
-            expect(done.filter((line) => line.startsWith("cut"))).toHaveLength(3);
-            second.child.kill("SIGTERM");
-            await second.child.exited;
-        }, 40_000);
-    }
+        const second = await startService(60);
+        await until("the third cut", () => calls().includes("begins cut v-3"));
+        second.child.kill("SIGTERM");
+        await second.child.exited;
+        expect(draftRows().filter((row) => row.ready)).toHaveLength(0);
+        // This one could put the job back itself, and the run came further since the first stop, so none counts.
+        expect(jobsNow()[0]).toMatchObject({ stops: 0, job: { kind: "prepare", state: "queued" } });
 
-    test("in an export: the hung renderer ends, the half movie goes, and the export is made", async () => {
-        const first = await startService(5);
-        await first.client.call("prepare.start", { source: "streamer-a", count: 1 });
-        await until("a clip", () => !jobsNow().some(isOpen) && draftRows()[0]?.ready === true);
-        await first.client.call("clip.export", { clipId: "v-1" });
+        const third = await startService(5);
+        await until("the run", () => !jobsNow().some(isOpen));
+        expect(jobsNow().map(({ job }) => [job.kind, job.state])).toEqual([["prepare", "done"]]);
+        expect(draftRows().map((row) => [row.clipId, row.ready])).toEqual([
+            ["v-1", true],
+            ["v-2", true],
+            ["v-3", true],
+        ]);
+        const done = calls().filter((line) => !line.startsWith("begins"));
+        // Nothing that was finished is done twice.
+        expect(new Set(done).size).toBe(done.length);
+        expect(done.filter((line) => line.startsWith("cut"))).toHaveLength(3);
+
+        await third.client.call("clip.export", { clipId: "v-1" });
         await until("the renderer", () => calls().some((line) => line.startsWith("renderer")));
         const pid = Number(
             calls()
@@ -676,14 +672,14 @@ describe("the service is killed", () => {
         await until("its number is noted", () =>
             jobsNow().some((saved) => saved.children.some((child) => child.pid === pid))
         );
-        first.child.kill("SIGKILL");
-        await first.child.exited;
+        third.child.kill("SIGKILL");
+        await third.child.exited;
         expect(isProcessAlive(pid)).toBe(true);
         expect(readdirSync(exports)).toEqual([expect.stringMatching(/^\.v-1\.part-[0-9a-f]{8}\.mp4$/u)]);
 
         mkdirSync(clipsDir(), { recursive: true });
         writeFileSync(clipsDir("finish"), "");
-        const second = await startService(5);
+        await startService(5);
         await until("the export", () => existsSync(join(exports, "v-1.mp4")));
         await until("its end", () => !jobsNow().some(isOpen));
         expect(isProcessAlive(pid)).toBe(false);
@@ -693,8 +689,6 @@ describe("the service is killed", () => {
             stops: 1,
             job: { state: "done" },
         });
-        second.child.kill("SIGTERM");
-        await second.child.exited;
     }, 40_000);
 
     test("twice in the same step: the job says so and does not start a third time", async () => {

@@ -4,10 +4,12 @@ import type { Command } from "commander";
 import { AUDIENCES } from "../lib/audience/levels";
 import { videoAudience } from "../lib/audience/of-video";
 import type { PlanChange } from "../lib/compilation/change";
+import type { ClipMusicState } from "../lib/compilation/clip-music";
 import { entryNamed } from "../lib/compilation/entry-name";
 import { readCompilation } from "../lib/compilation/store";
-import { type CardLook, NO_CAPTIONS, OWN_CAPTIONS } from "../lib/compilation/types";
-import { changeNow, type JsonFlag, show } from "./compilation-output";
+import { type CardLook, CLIP_MUSIC, NO_CAPTIONS, OWN_CAPTIONS } from "../lib/compilation/types";
+import { compilationDetail } from "../lib/compilation/view";
+import { changeNow, type JsonFlag, oneOf, show } from "./compilation-output";
 
 interface CardFlags extends JsonFlag {
     words?: string;
@@ -24,6 +26,13 @@ interface CardFlags extends JsonFlag {
 const USUAL_SECONDS = { intro: 3, end: 4 };
 /** No level for the whole video: every clip keeps its own. */
 const EACH_ITS_OWN = "own";
+const CLIP_MUSIC_WORDS: Record<ClipMusicState, string> = {
+    none: "no music",
+    plays: "music plays, and the voice could stand alone",
+    out: "only the voice plays",
+    stays: "music plays, and the voice cannot be taken out of it well enough",
+    unknown: "nobody listened to this clip yet",
+};
 
 function lookOf(flags: CardFlags, was: CardLook = {}): CardLook | null {
     if (flags.plain) {
@@ -107,6 +116,31 @@ export function registerCards(compilation: Command): void {
             const shown = await videoAudience(id);
             const rows = shown.levels.map((row) => `${row.id === shown.level ? "* " : "  "}${row.id}: ${row.say}`);
             show(flags, shown, [shown.say, ...rows].join("\n"));
+        });
+
+    compilation
+        .command("clip-music <video> [choice]")
+        .description(
+            'the music that plays in the clips themselves: "out" plays only the voices in every clip whose voice can stand alone, "keep" leaves each clip as it is; without a choice what plays now'
+        )
+        .option("--json", "print as JSON")
+        .action(async (id: string, choice: string | undefined, flags: JsonFlag) => {
+            if (choice !== undefined) {
+                const clipMusic = await oneOf("clip-music", "<choice>", choice, CLIP_MUSIC);
+
+                if (clipMusic) {
+                    await changeNow(id, { op: "clip-music", clipMusic }, flags);
+                }
+
+                return;
+            }
+
+            const { compilation: plan, entries } = await compilationDetail(id);
+            const rows = entries.map(({ clip, shows }, index) => ({
+                ...{ place: index + 1, title: clip.title, music: shows.music },
+            }));
+            const lines = rows.map(({ place, title, music }) => `${place}. ${title}: ${CLIP_MUSIC_WORDS[music]}`);
+            show(flags, { clipMusic: plan.clipMusic, clips: rows }, lines.join("\n"));
         });
 
     compilation

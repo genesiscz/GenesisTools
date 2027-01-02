@@ -26,13 +26,25 @@ extension ClipsWindowModel {
     /// The parts as the hands take them. Only the face is one part: the height that another layout left behind draws no
     /// line across it.
     func partsInHand(of layout: ClipsProposal) -> SourceParts? {
+        if let rows { return rows.parts }
         guard let parts = parts(of: layout), clip.value?.spans?.first(where: { $0.holds(player.second) })?.layout == "camera-full" else { return parts(of: layout) }
         let face = isSwapped(layout) ? parts.below : parts.above
         return SourceParts(above: face, below: face, seam: 1)
     }
 
+    /// The face and the game of the scene under the playhead as the service laid them out, with what a hand holds. The values of
+    /// the clip tell of its first such scene only, and a scene with a layout of its own has its own line.
+    private var rows: (parts: SourceParts, isSwapped: Bool)? {
+        guard let scene, scene.holds(player.second), let shown = layoutShown else { return nil }
+        let flat = shown.parts.filter { !$0.over && !$0.soft && $0.canvas.width > 0.99 }
+        guard flat.count == 2, let face = flat.first(where: { $0.id == "camera" }), let game = flat.first(where: { $0.id == "game" }) else { return nil }
+        let height = face.canvas.height
+        return game.canvas.y < face.canvas.y ? (SourceParts(above: game.source, below: face.source, seam: 1 - height), true)
+            : (SourceParts(above: face.source, below: game.source, seam: height), false)
+    }
+
     /// The game stands above.
-    func isSwapped(_ layout: ClipsProposal) -> Bool { layout.partParams?.swap.flatMap { edit.value($0, of: layout)?.flag } ?? false }
+    func isSwapped(_ layout: ClipsProposal) -> Bool { rows?.isSwapped ?? layout.partParams?.swap.flatMap { edit.value($0, of: layout)?.flag } ?? false }
 
     /// The hand rests: the parts that differ from the saved ones are one change.
     func settle(_ parts: SourceParts, of layout: ClipsProposal, name: String) {
@@ -40,9 +52,20 @@ extension ClipsWindowModel {
         var values: [String: ClipsValue] = [:]
         let isSwapped = isSwapped(layout), face = isSwapped ? parts.below : parts.above, game = isSwapped ? parts.above : parts.below
         let height = params.height.fitted(isSwapped ? 1 - parts.seam : parts.seam)
-        let wanted = parts.isOne ? [(params.face, ClipsValue.box(face))] : [(params.face, .box(face)), (params.game, .box(game)), (params.height, .number(height))]
-        for (param, value) in wanted
-        where (layout.values?[param.id] ?? nil) != value { values[param.id] = value }
+        if let rows, let scene {
+            let now = isSwapped ? 1 - rows.parts.seam : rows.parts.seam
+            // What a scene has of its own counts there, and the value of the clip would change nothing that he sees.
+            if abs(height - now) > 0.0005 { return settle(name, values: ["height": .number(height)]) }
+            if game != (isSwapped ? rows.parts.above : rows.parts.below) {
+                if scene.byHand.contains("game") { return settle(name, boxes: ["game": game]) }
+                values[params.game.id] = .box(game)
+            }
+            if face != (isSwapped ? rows.parts.below : rows.parts.above) { values[params.face.id] = .box(face) }
+        } else {
+            let wanted = parts.isOne ? [(params.face, ClipsValue.box(face))] : [(params.face, .box(face)), (params.game, .box(game)), (params.height, .number(height))]
+            for (param, value) in wanted
+            where (layout.values?[param.id] ?? nil) != value { values[param.id] = value }
+        }
         guard !values.isEmpty else { return }
         edit.set(values, of: layout.id, at: player.second)
         settle(name)
@@ -85,9 +108,12 @@ struct LayoutHands: View {
                 }
             }
             .clockTask({ player.isPlaying ? -1 : player.second }) { await readFrame() }
-            .onChange(of: model.edit.isCaughtUp) { _, isCaughtUp in if isCaughtUp, start == nil { live = nil } }
+            .onChange(of: isShown) { _, isShown in if isShown, start == nil { live = nil } }
         }
     }
+
+    /// The picture has every change that was made.
+    private var isShown: Bool { model.edit.isCaughtUp && !model.edit.isBehind }
 
     private func readFrame() async {
         guard !player.isPlaying, let movie = model.clip.value?.clip.movie else { return }
@@ -187,7 +213,8 @@ struct LayoutHands: View {
 
     private func begin(_ side: SourceParts.Side?) -> SourceParts? {
         if start == nil {
-            start = model.partsInHand(of: layout)
+            // What the last drag left is the start, also before the service has answered it.
+            start = live ?? model.partsInHand(of: layout)
             hovered = side
             player.pause()
             if let side { model.choose(ItemRef(kind: ClipsKind.part, id: part(side))) }
@@ -231,7 +258,8 @@ struct LayoutHands: View {
     }
 
     private func moveLine() -> some Gesture {
-        DragGesture(minimumDistance: 1)
+        // In the window's points: the line goes with the hand.
+        DragGesture(minimumDistance: 1, coordinateSpace: .global)
             .onChanged { hand in
                 guard let start = begin(nil) else { return }
                 StepPace.step("clips.layout.drag")
@@ -250,7 +278,7 @@ struct LayoutHands: View {
         HubMainBusy.measure("clips.editor.layoutDrop")
         // The drawn picture stays until the still of these values is there.
         model.settle(live, of: layout, name: name)
-        if model.edit.draft == nil { self.live = nil }
+        if isShown { self.live = nil }
     }
 
     private func step(_ side: SourceParts.Side, _ change: (SourceParts) -> SourceParts) {

@@ -12,7 +12,7 @@ const SERVICE = resolve(import.meta.dir, "..", "..", "src/clips/lib/service");
 type Answers = Record<string, unknown>;
 
 /** The answers of a fixture of the service, by method. */
-function methodsOf(area: string): Answers {
+export function methodsOf(area: string): Answers {
     const file = join(SERVICE, "areas", area, "fixture.json");
     const data: { methods: Record<string, { result: unknown }> } = SafeJSON.parse(readFileSync(file, "utf8"), {
         strict: true,
@@ -21,7 +21,7 @@ function methodsOf(area: string): Answers {
 }
 
 /** A drawn scene with a drawn head: the picture of a clip that nobody has to hide. */
-function drawing(index: number, width = 640, height = 360): string {
+export function drawing(index: number, width = 640, height = 360): string {
     const grounds = ["#2b2340", "#17414a", "#4a2338", "#2f3b1c", "#1f2a52", "#4a3420", "#203a2c", "#3a1f4a"];
     const hats = ["#e2554f", "#f2b632", "#3fa7d6", "#59cd90", "#9b5de5", "#f15bb5"];
     const x = width * (0.28 + 0.09 * (index % 5));
@@ -40,6 +40,31 @@ function drawing(index: number, width = 640, height = 360): string {
         "</svg>",
     ].join("");
 }
+
+/** The drawn head with nothing around it: what a card of a clip shows of the person in it. */
+export function cutOut(index: number): string {
+    const hats = ["#e2554f", "#f2b632", "#3fa7d6", "#59cd90", "#9b5de5", "#f15bb5"];
+    return [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="480">',
+        '<path d="M40 480q16-220 160-220t160 220z" fill="#c2417a"/>',
+        '<circle cx="200" cy="170" r="100" fill="#f2c29b"/>',
+        `<path d="M100 145a100 100 0 0 1 200 0z" fill="${hats[index % hats.length]}"/>`,
+        '<circle cx="165" cy="178" r="11"/><circle cx="235" cy="178" r="11"/>',
+        '<ellipse cx="200" cy="220" rx="28" ry="13" fill="#7a2733"/>',
+        "</svg>",
+    ].join("");
+}
+
+/** Writes the drawing of this number once and answers its file. */
+export type Art = (index: number, isPerson?: boolean) => string;
+
+export const artIn =
+    (folder: string): Art =>
+    (index, isPerson = false) => {
+        const file = join(folder, "art", `${isPerson ? "person-" : ""}${index % 24}.svg`);
+        writeFileSync(file, isPerson ? cutOut(index % 24) : drawing(index % 24));
+        return file;
+    };
 
 const CHANNELS = [
     { site: "twitch", channel: "nightowl", followers: 48200, live: true },
@@ -181,18 +206,18 @@ function browsePages(art: (index: number) => string): Record<string, Answers> {
     };
 }
 
-/** Every invented poster of a fixture ("/invented/…jpg") becomes a drawing. */
-function drawn(answers: Answers, art: (index: number) => string): Answers {
+/** Every invented poster of a fixture ("/invented/…jpg") becomes a drawing, and every person of a card a cut-out head. */
+export function drawn(answers: Answers, art: Art): Answers {
     const seen = new Map<string, string>();
     const text = SafeJSON.stringify(answers).replace(/\/invented\/[^"\\]+\.(jpg|png)/g, (path) => {
-        const known = seen.get(path) ?? art(seen.size);
+        const known = seen.get(path) ?? art(seen.size, path.endsWith("/cover.png"));
         seen.set(path, known);
         return known;
     });
     return SafeJSON.parse(text, { strict: true }) as Answers;
 }
 
-function videoPages(art: (index: number) => string): Record<string, Answers> {
+function videoPages(art: Art): Record<string, Answers> {
     const all = drawn({ ...methodsOf("compilation"), ...methodsOf("video-post") }, art);
     const video = all["compilation.get"] as { compilation: Record<string, unknown>; [key: string]: unknown };
     const list = all["compilation.list"] as { formats: unknown[] };
@@ -253,11 +278,7 @@ function accountPages(): Answers {
 
 export function writePages(folder: string): void {
     mkdirSync(join(folder, "art"), { recursive: true });
-    const art = (index: number) => {
-        const file = join(folder, "art", `${index % 24}.svg`);
-        writeFileSync(file, drawing(index % 24));
-        return file;
-    };
+    const art = artIn(folder);
     const files: Record<string, Answers> = {
         ...browsePages(art),
         ...videoPages(art),

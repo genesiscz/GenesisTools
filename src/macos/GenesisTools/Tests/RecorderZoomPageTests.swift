@@ -8,10 +8,10 @@ import XCTest
 final class RecorderZoomPageTests: XCTestCase {
     private let zoom = EditProject.Zoom(id: "z", startUs: 2_000_000, endUs: 4_000_000, scale: 2, focusX: 0.5, focusY: 0.5, easeInMs: 400, easeOutMs: 200)
 
-    private func link(_ zooms: [EditProject.Zoom]? = nil) -> (EditorModel, FakeServiceLink) {
+    private func link(_ zooms: [EditProject.Zoom]? = nil, rules: @escaping FakeServiceLink.Rules = { project, _ in project }) -> (EditorModel, FakeServiceLink) {
         var project = EditProject.whole(video: "/none.mp4", durationUs: 20_000_000, width: 1920, height: 1080, cursor: nil, recording: nil)
         project.zooms = zooms ?? [zoom]
-        let link = FakeServiceLink(project: project)
+        let link = FakeServiceLink(project: project, rules: rules)
         return (EditorModel.on(link, store: ProjectStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("zoom-\(UUID().uuidString).json"))), link)
     }
 
@@ -38,6 +38,16 @@ final class RecorderZoomPageTests: XCTestCase {
         XCTAssertEqual(link.sentOps[0]["easeInMs"] as? Int, 4000, "a push comes closer over its whole length")
         XCTAssertEqual(link.sentOps[0]["easeOutMs"] as? Int, 0)
         XCTAssertNil(link.sentOps[0]["follow"])
+    }
+
+    func testANewZoomAtTheVeryEndEndsWithTheMovieAndIsSeen() async {
+        let (model, link) = link([], rules: FakeRules.basic)
+        model.seek(20_000_000)
+        model.takeZoom(ZoomPreset.all(hasCursor: false)[1], for: nil)
+        XCTAssertEqual(link.sentOps[0]["from"] as? Double, 16)
+        XCTAssertEqual(link.sentOps[0]["to"] as? Double, 20)
+        await model.saved()
+        XCTAssertEqual(model.clock.outUs, 18_000_000, "the playhead goes into it")
     }
 
     func testTheFrameSaysHowCloseAndStaysInThePicture() {

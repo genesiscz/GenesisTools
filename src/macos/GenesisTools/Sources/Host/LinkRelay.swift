@@ -58,7 +58,7 @@ enum LinkRelay {
     /// leaves this face to open its own window instead of starting copy after copy that each exit.
     static func ensure(_ arguments: [String]) {
         // Outside an app bundle Launch Services would open the folder of the program, and macOS tells the person that it is damaged.
-        guard FaceLaunch.inBundle, !isRunning else { return }
+        guard FaceLaunch.inBundle(), !isRunning else { return }
         let bundleId = Bundle.main.bundleIdentifier ?? ""
         let own = ProcessInfo.processInfo.processIdentifier
         let registered = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)

@@ -47,7 +47,7 @@ describe("the edit over the whole", () => {
     };
     const planWith = (entries: Entry[], extra: Partial<Plan> = {}): Plan => ({
         ...{ title: "Week", format: "16x9", entries, defaults: FIRST_DEFAULTS, loudness: { lufs: -14 } },
-        ...{ intro: null, end: null, music: null, thumbnail: null, post: null, audience: null },
+        ...{ intro: null, end: null, music: null, thumbnail: null, post: null, audience: null, clipMusic: "keep" },
         ...extra,
     });
     const looks: TopLooks = {

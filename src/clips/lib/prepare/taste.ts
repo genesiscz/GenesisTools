@@ -38,6 +38,7 @@ export function worthTaking(
         (item) =>
             item.state === "proposed" &&
             item.ops.length > 0 &&
+            !item.held &&
             !isLayout(item.effect) &&
             !ASKS.has(item.effect) &&
             !(OFFERED.has(item.effect) && !item.always && !item.tuned && !item.byHand) &&

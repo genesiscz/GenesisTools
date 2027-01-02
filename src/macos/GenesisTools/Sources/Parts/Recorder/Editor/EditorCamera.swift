@@ -9,8 +9,8 @@ extension EditorModel {
             show("This recording has no camera bubble. Record with Camera bubble on in the capture picker.", error: false)
             return
         }
-        let start = TimelineMap.sourceTime(atOutput: outUs ?? clock.outUs, in: project)
-        let op = EditOp.CameraHide(from: EditOpDiff.seconds(start), to: EditOpDiff.seconds(start + durationUs), lane: lane)
+        let span = TimelineMap.newSpan(atOutput: outUs ?? clock.outUs, lengthUs: durationUs, in: project)
+        let op = EditOp.CameraHide(from: EditOpDiff.seconds(span.startUs), to: EditOpDiff.seconds(span.endUs), lane: lane)
         edit([.cameraHide(op)]) { [weak self] before, after in
             guard let self, let id = Self.addedID(before, after, { ($0.camera?.hidden ?? []).map(\.id) }) else { return }
             self.selection = .cameraHide(id)

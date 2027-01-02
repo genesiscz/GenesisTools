@@ -152,6 +152,22 @@ const LIVE_ROW_OUTSIDE_CONTROL_RULE: SwiftStructRule = {
         "Put `.liveRow(` after the row's controls, or `// lint-rules-ignore: <why the control belongs to the container>`.",
 };
 
+/** `view.position(…)`: the view it returns is as large as its parent. */
+const POSITION_SET = /\.position\(/;
+/** What takes the pointer over the whole size of the view it is put on. */
+const POINTER_TAKER =
+    /\.(?:gesture|highPriorityGesture|simultaneousGesture|onTapGesture|onLongPressGesture|onHover|onContinuousHover|instantTooltip|contextMenu)\b/;
+
+const POINTER_AFTER_POSITION_RULE: SwiftStructRule = {
+    name: "swift-pointer-after-position",
+    severity: "error",
+    message:
+        "`.position(` makes a view as large as its parent, and what comes after it in the chain takes the pointer there. " +
+        "The app is linked as SDK 14.0, where SwiftUI gives a gesture or a tooltip that whole size: the last corner of a " +
+        "frame lay over the frame and the other corners, and no handle moved (2027-01-02). A test does not show it, " +
+        "because the test runner has the newest SDK. Put the gesture, the tooltip and the hover before `.position(`.",
+};
+
 const OBSERVATION_ASYNC_REARM_RULE: SwiftStructRule = {
     name: "swift-observation-async-rearm",
     severity: "error",
@@ -215,10 +231,20 @@ export function checkSwiftStructRules(
         const setterColumn = line.search(LIVE_SETTER);
 
         if (setterColumn !== -1) {
-            const hit = controlAfterSetter(codeLines, index, setterColumn);
+            const hit = laterInChain(codeLines, index, setterColumn, GATED_CONTROL);
 
             if (hit) {
                 push(LIVE_ROW_OUTSIDE_CONTROL_RULE, hit.line, hit.column);
+            }
+        }
+
+        const positionColumn = line.search(POSITION_SET);
+
+        if (positionColumn !== -1) {
+            const hit = laterInChain(codeLines, index, positionColumn, POINTER_TAKER);
+
+            if (hit) {
+                push(POINTER_AFTER_POSITION_RULE, hit.line, hit.column);
             }
         }
 
@@ -237,17 +263,18 @@ export function checkSwiftStructRules(
 }
 
 /**
- * A `.rowButton` or `.instantTooltip(` later in the chain that `.liveRow(` / `.rowLive(` sits in: the rest of the
- * setter's own line, then every continuation line of the chain (`walkChain`).
+ * The first match of `pattern` later in the chain than the modifier at `setterColumn`: the rest of its own line, then
+ * every continuation line of the chain (`walkChain`).
  */
-function controlAfterSetter(
+function laterInChain(
     codeLines: string[],
     index: number,
-    setterColumn: number
+    setterColumn: number,
+    pattern: RegExp
 ): { line: number; column: number } | null {
     const hits: Array<{ line: number; column: number }> = [];
     walkChain(codeLines, index, setterColumn + 1, (lineIndex, text, offset) => {
-        const column = text.search(GATED_CONTROL);
+        const column = text.search(pattern);
 
         if (column !== -1) {
             hits.push({ line: lineIndex + 1, column: offset + column });

@@ -288,6 +288,9 @@ final class EditorModel {
 
     /// The scale at which the whole edit fits the timeline's width; the timeline keeps it current.
     @ObservationIgnored var fittedPointsPerSecond: Double = 100
+    /// The fitted scale of the moment in which a hand took the end of a piece. The trim makes the movie shorter, and a
+    /// timeline that fitted itself anew with each step ran away from the hand.
+    var heldPointsPerSecond: Double?
 
     /// The moments marked while it recorded (`recording.json` settings.markers), at source microseconds.
     private(set) var recordingMarkers: [(us: Int64, label: String)] = []

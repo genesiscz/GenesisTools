@@ -121,6 +121,8 @@ struct ClipsCompilation: Decodable, Equatable {
         var loudness: Loudness
         /// Who may watch all of it: one level for every clip. Nil: each clip keeps its own.
         var audience: String?
+        /// "out": only the voices play in the clips that have music. Nil comes from a service that cannot do it.
+        var clipMusic: String?
     }
 
     struct Span: Codable, Equatable { var fromSec: Double; var toSec: Double }
@@ -154,9 +156,16 @@ struct ClipsCompilation: Decodable, Equatable {
         struct ShownJoin: Decodable, Equatable { var look: String; var ms: Int; var byHand: Bool }
         /// "in-style", "own", "by-hand" (changed in the clip), "no-style" (it is not in the library any more) or "none".
         struct ShownCaptions: Decodable, Equatable { var style: String; var state: String }
+        /// What the music of the clip itself does here. `stays`: the voice cannot be taken out of it well enough.
+        enum OwnMusic: String, Decodable {
+            case none, plays, out, stays, unknown
+            init(from decoder: Decoder) throws { self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown }
+        }
+
         struct Shows: Decodable, Equatable {
             var note: ShownNote
             var captions: ShownCaptions?
+            var music: OwnMusic?
             /// How it comes in. Nil for the first one, which follows nothing.
             var transition: ShownJoin?
         }

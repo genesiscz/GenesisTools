@@ -20,6 +20,8 @@ struct TakesSheet: View {
                     ForEach(parts, id: \.part) { need in part(need) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // The shadow of the last key needs this much.
+                .padding(.bottom, 5)
             }
             HStack {
                 Spacer(minLength: 0)

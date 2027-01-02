@@ -7,10 +7,13 @@ import { logger, out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import { createBoxTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
+import { hearAgain, hearQuestion } from "../lib/caption-hear";
+import { savedClip } from "../lib/cut";
 import { ensureRecording } from "../lib/range-candidate";
 import { planReading, type ReadingPlan, readMoments, wordsOfRecording } from "../lib/reader/read-moments";
 import type { Reading } from "../lib/reader/reader";
 import type { NoTrack, RecordingTrack } from "../lib/reader/recording-track";
+import { scanMovie } from "../lib/scan";
 import { sendsOf } from "../lib/titles";
 import { openTitleDoor } from "../lib/titles-door";
 
@@ -60,7 +63,54 @@ function printReading({ moments, pieces, calls, costUsd }: Reading): void {
     out.println(`${pieces.length} pieces in ${calls} calls${price}. ${thrown} answers did not pass the check.`);
 }
 
+/** Only a person's yes starts the model of this Mac. */
+async function hear(id: string, { yes, json }: { yes?: boolean; json?: boolean }): Promise<void> {
+    const clip = savedClip(id);
+
+    if (!clip) {
+        throw new Error(`No clip ${id}`);
+    }
+
+    const question = hearQuestion(clip.durationSec);
+    let start = yes === true;
+
+    if (!start && isInteractive()) {
+        start = (await p.confirm({ message: `${question}. Start it?`, initialValue: false })) === true;
+    }
+
+    if (!start) {
+        logger.error(`${question}. It does not start without a yes.`);
+        logger.info(suggestCommand("tools clips", { add: ["--yes"] }));
+        process.exitCode = 1;
+        return;
+    }
+
+    const heard = await hearAgain({ movie: clip.movie, durationSec: clip.durationSec, language: clip.language });
+    await scanMovie({ movie: clip.movie });
+
+    if (json || isQuietOutput("text")) {
+        out.result(heard);
+        return;
+    }
+
+    const took = {
+        mended: `${heard.mended} broken words of the captions are repaired. Read them, then accept the captions again.`,
+        heard: "The captions have the words that this Mac heard now. Read them, then accept the captions again.",
+        site: "The words of the site are better, so the captions keep them.",
+    }[heard.taken];
+    out.println(
+        `${took}\nBroken words: ${heard.siteBroken} from the site, ${heard.heardBroken} heard. The other words are at ${heard.keptAt}`
+    );
+}
+
 export function registerWordCommands(program: Command): void {
+    program
+        .command("hear <clip>")
+        .description("hear a clip again with the model of this Mac, when the captions of the site lost letters")
+        .option("--yes", "start without asking")
+        .option("--json", "print which words were taken as JSON")
+        .action(hear);
+
     program
         .command("words <recording>")
         .description(

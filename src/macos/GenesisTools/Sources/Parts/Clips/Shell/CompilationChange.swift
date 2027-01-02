@@ -42,6 +42,8 @@ enum CompilationChange: Equatable {
     case loudness(Double)
     /// One level for all of its clips. Nil: each clip keeps its own.
     case audience(String?)
+    /// Only the voices in every clip that has music, or each clip as it is.
+    case clipMusic(isOut: Bool)
     /// Nil: the title and the text are made from the clips again.
     case post(VideoPost.Words?)
     case thumbnail(VideoPost.Choice?)
@@ -50,7 +52,7 @@ enum CompilationChange: Equatable {
     var needsMovie: Bool {
         switch self {
         case .title, .note, .join, .allNotes, .allJoins, .music, .post, .thumbnail: false
-        case .format, .add, .remove, .move, .trim, .card, .captions, .allCaptions, .loudness, .audience: true
+        case .format, .add, .remove, .move, .trim, .card, .captions, .allCaptions, .loudness, .audience, .clipMusic: true
         }
     }
 
@@ -74,6 +76,7 @@ enum CompilationChange: Equatable {
         case .music(let music): ["op": .text("music"), "music": music.map { .fields(["file": .text($0.file), "volume": .number($0.volume)]) } ?? .null]
         case .loudness(let lufs): ["op": .text("loudness"), "lufs": .number(lufs)]
         case .audience(let level): ["op": .text("audience"), "audience": level.map(ClipsJSON.text) ?? .null]
+        case .clipMusic(let isOut): ["op": .text("clip-music"), "clipMusic": .text(isOut ? "out" : "keep")]
         case .post(let words): ["op": .text("post"), "post": words.map { .fields(["title": .text($0.title), "text": .text($0.text)]) } ?? .null]
         case .thumbnail(let choice): ["op": .text("thumbnail"), "thumbnail": choice?.fields ?? .null]
         }
@@ -147,6 +150,13 @@ extension ClipsCompilation {
         case .music(let music): next.compilation.music = music
         // Only the service knows in which clips other words are hidden, and it says which parts are drawn again.
         case .audience(let level): next.compilation.audience = level
+        case .clipMusic(let isOut):
+            next.compilation.clipMusic = isOut ? "out" : "keep"
+            // On the way back only the service knows which clip had it out by itself.
+            for index in next.entries.indices where isOut && next.entries[index].shows.music == .plays {
+                next.entries[index].shows.music = .out
+                next.entries[index].part = .init(draft: .toMake, full: .toMake)
+            }
         // Neither shows on the board.
         case .post, .thumbnail: break
         case .loudness(let lufs):

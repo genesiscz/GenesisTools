@@ -5,6 +5,7 @@ import type { EditOp, EditProject } from "@genesiscz/utils/recording-editor/proj
 import { soundsHidden } from "./audience/hidden-spans";
 import { isBleep } from "./audience/rude-words";
 import { ensureTakes } from "./audience/voice-takes";
+import { captionsReplaced } from "./captions-standing";
 import { LAYOUT_LAYERS } from "./claims";
 import { type Clip, clipOfMovie, movieBehind } from "./clip";
 import { contextOf } from "./clip-context";
@@ -294,9 +295,15 @@ export function planOps({ edit, file }: ClipState, { remove, add, before = [] }:
     const out = remove.flatMap((proposal) => removeOps(proposal, file.made?.[proposal.id], edit));
     const gone = new Set(out.flatMap((op) => (op.op === "layerRemove" ? [op.id] : [])));
     const top = cardsOnTop(add, edit).filter((op) => op.op !== "layerMove" || !gone.has(op.id));
+    const removed = new Set(out.flatMap((op) => (op.op === "untext" ? [op.id] : [])));
+    const twice = captionsReplaced(
+        edit,
+        add.flatMap((proposal) => proposal.ops)
+    ).filter((op) => op.op !== "untext" || !removed.has(op.id));
     return [
         ...before,
         ...out,
+        ...twice,
         ...withoutClock(remove, file.clock ?? [], edit),
         ...[...add]
             .sort((a, b) => Number(isLayout(b.effect)) - Number(isLayout(a.effect)))

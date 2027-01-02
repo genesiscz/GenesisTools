@@ -293,7 +293,8 @@ private struct SwitchLineHandle: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .editorResizeCursor()
-        .gesture(DragGesture(minimumDistance: 1)
+        // In the window's points: the line goes with the hand.
+        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
             .onChanged { value in
                 dragging = true
                 StepPace.step("recorder.display.switch.drag")

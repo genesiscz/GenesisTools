@@ -10,7 +10,7 @@ import { cutText } from "./cut-rules";
 import { type Evidence, gatherEvidence } from "./evidence";
 import { type Finding, WEIGHTS } from "./finding";
 import { peak } from "./peak-rules";
-import { darkness, faceAtEdge, jumps, standstill } from "./picture-rules";
+import { cutJumps, darkness, faceAtEdge, jumps, standstill } from "./picture-rules";
 import { readAllowed, type SavedFinding, saveCheck } from "./saved";
 import { strayEnds, textAgain } from "./stray-rules";
 import { strips } from "./strip-rules";
@@ -43,6 +43,7 @@ export const RULES: ReadonlyArray<(evidence: Evidence) => Finding[]> = [
     darkness,
     standstill,
     jumps,
+    cutJumps,
     loudness,
     lostMovie,
     silence,

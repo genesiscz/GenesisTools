@@ -169,6 +169,63 @@ export function jumps(evidence: Evidence): Finding[] {
           ];
 }
 
+/** Less than this over a cut, and nobody sees that a piece is missing. */
+const CUT_CHANGE = 6;
+const CUT_ZOOM = 1.15;
+
+/**
+ * A cut in the same picture with the same size is seen as a jump: he, or the game, is suddenly somewhere else. A change
+ * of size at the cut makes it read as a second shot.
+ */
+export function cutJumps({ frames, project }: Evidence): Finding[] {
+    const clips = project.clips;
+    const changesSize = (atSec: number) =>
+        project.zooms.some((zoom) => Math.abs(zoom.startUs / 1e6 - atSec) < STEP_SEC) ||
+        (project.layers?.media ?? []).some((layer) => Math.abs((layer.startUs ?? -1e6) / 1e6 - atSec) < STEP_SEC);
+    return frames.flatMap((frame, index): Finding[] => {
+        if (index === 0) {
+            return [];
+        }
+
+        const now = clipSecondAt(project, frame.atSec);
+        const before = clipSecondAt(project, frames[index - 1].atSec);
+        const piece = clips.find(({ fromUs, toUs }) => now >= fromUs / 1e6 - 0.001 && now < toUs / 1e6);
+
+        if (
+            now - before - STEP_SEC <= 0.3 ||
+            !piece ||
+            changeOf(frames[index - 1].light, frame.light) < CUT_CHANGE ||
+            changesSize(piece.fromUs / 1e6)
+        ) {
+            return [];
+        }
+
+        const from = piece.fromUs / 1e6;
+        return [
+            {
+                rule: "jump-cut",
+                playsSec: frame.atSec,
+                sees: `The cut at ${from.toFixed(1)} s jumps: the same picture at the same size, and something in it is suddenly elsewhere`,
+                weight: "fix",
+                repair: {
+                    say: "shows the piece after the cut a little larger, so that it reads as a second shot",
+                    ops: [
+                        {
+                            op: "zoom",
+                            from,
+                            to: piece.toUs / 1e6,
+                            scale: CUT_ZOOM,
+                            target: "canvas",
+                            easeInMs: 0,
+                            easeOutMs: 0,
+                        },
+                    ],
+                },
+            },
+        ];
+    });
+}
+
 const EDGE = 0.012;
 const FACE_CUT_LEAST_SEC = 2;
 /** How wide a whole face is for its height, where the clip shows none in the middle of the picture. */

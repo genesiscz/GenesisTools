@@ -6,6 +6,7 @@ import { checkLines } from "./fields";
 import { newEntry } from "./store";
 import {
     type CardLook,
+    CLIP_MUSIC,
     cardLookSchema,
     type Entry,
     endSchema,
@@ -61,6 +62,8 @@ export const planChangeSchema = z.discriminatedUnion("op", [
     op("post", { post: postSchema.nullable() }),
     /** One level for all of its clips; what somebody turned over in a clip stays. Null: each clip keeps its own. */
     op("audience", { audience: z.enum(AUDIENCES).nullable() }),
+    /** Takes the music out of every clip whose voice can stand alone, or leaves each clip as it is. */
+    op("clip-music", { clipMusic: z.enum(CLIP_MUSIC) }),
 ]);
 export type PlanChange = z.infer<typeof planChangeSchema>;
 
@@ -259,6 +262,11 @@ export function applyChange(plan: Plan, change: PlanChange, facts: ChangeFacts):
             const { audience } = change;
             const say = audience ? `Who may watch: ${levelNamed(audience).title}` : "Who may watch: as each clip says";
             return { plan: { ...plan, audience }, say };
+        }
+        case "clip-music": {
+            const { clipMusic } = change;
+            const say = clipMusic === "out" ? "Music out of the clips" : "Music of the clips back";
+            return { plan: { ...plan, clipMusic }, say };
         }
     }
 }

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { CAPTION_STATES } from "../../../compilation/captions";
 import { CARDS } from "../../../compilation/cards";
 import { planChangeSchema } from "../../../compilation/change";
+import { CLIP_MUSIC_STATES } from "../../../compilation/clip-music";
 import {
     compilationSchema,
     entrySchema,
@@ -102,6 +103,8 @@ export const compilationEntrySchema = entrySchema.extend({
             .nullable(),
         /** The style that the video wants, and what the clip does with it. */
         captions: videoCaptionsSchema.extend({ state: z.enum(CAPTION_STATES) }),
+        /** What the music of the clip itself does here. */
+        music: z.enum(CLIP_MUSIC_STATES),
     }),
     /** The chapter that starts here, or null when it belongs to the chapter before. */
     chapter: z.object({ atSec: sec, title: z.string() }).nullable(),

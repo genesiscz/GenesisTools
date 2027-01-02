@@ -133,7 +133,7 @@ extension ClipsWindowModel {
     }
 
     func choose(layout next: ClipsLayout) {
-        guard let scene, next.id != scene.layout || layout.hand.layout != nil || layout.takesAll else { return }
+        guard let scene, next.id != scene.layout || layout.hand.layout != nil || layout.takesAll || clip.value?.isLayoutIdea == true else { return }
         guard next.blocked == nil else { return draw(for: next) }
         layout.release()
         let isAll = layout.takesAll && scenes.count > 1
@@ -198,6 +198,12 @@ extension ClipsWindowModel {
     func settle(_ param: ClipsParam, _ value: ClipsValue) {
         let words = value.number.map(param.words) ?? value.flag.map { $0 ? "On" : "Off" } ?? "Moved"
         set("\(param.label) \(words)") { .init(clipId: $0, span: $1, values: [param.id: value]) }
+    }
+
+    /// A hand on the picture itself changed the parts of this scene.
+    func settle(_ name: String, values: [String: ClipsValue]? = nil, boxes: [String: ClipsBox]? = nil) {
+        layout.hold(values ?? [:])
+        set(name) { .init(clipId: $0, span: $1, boxes: boxes, values: values) }
     }
 
     func resetLayout() { change("Reset the Layout", then: release) { [backend, scene] id in try await backend.call(ClipsAPI.ResetLayout.self, .init(clipId: id, span: scene?.id ?? ClipsAPI.SetLayout.all)) } }

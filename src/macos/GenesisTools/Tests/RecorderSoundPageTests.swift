@@ -27,6 +27,22 @@ final class RecorderSoundPageTests: XCTestCase {
         XCTAssertEqual([-40, -17.7, 0, 6].map(Loudness.words), ["off", "\u{2212}18 dB", "0 dB", "+6 dB"])
     }
 
+    func testASongThatPlaysOnceEndsWithItsFileInTheCurveAndInTheLevel() throws {
+        var music = EditProject.Music(file: "/music/bed.mp3")
+        XCTAssertEqual(MusicMix.stopsUs(music, fileUs: 9_000_000, lengthUs: 28_000_000), 28_000_000, "it plays again until the end")
+        music.loop = false
+        XCTAssertEqual(MusicMix.stopsUs(music, fileUs: 9_000_000, lengthUs: 28_000_000), 9_000_000)
+        XCTAssertEqual(MusicMix.stopsUs(music, fileUs: 40_000_000, lengthUs: 28_000_000), 28_000_000)
+        XCTAssertEqual(MusicMix.stopsUs(music, fileUs: nil, lengthUs: 28_000_000), 28_000_000, "its file is not read yet")
+        music.startMs = 2000
+        let end = MusicMix.stopsUs(music, fileUs: 9_000_000, lengthUs: 28_000_000)
+        XCTAssertEqual(end, 7_000_000)
+        let last = try XCTUnwrap(MusicMix.keyframes(music: music, speech: [], lengthUs: end).last)
+        XCTAssertEqual(last.us, end)
+        XCTAssertEqual(last.volume, 0, accuracy: 0.0001)
+        XCTAssertEqual(MusicMix.gain(atUs: 12_000_000, music: music, speech: [], lengthUs: end), 0, accuracy: 0.0001)
+    }
+
     func testAFlatLineIsExplainedOnlyWhenTheTalkHasNoGap() {
         XCTAssertTrue(MusicCurve.hasNoGap([(200_000, 19_800_000)], lengthUs: 20_000_000))
         XCTAssertFalse(MusicCurve.hasNoGap([(200_000, 9_000_000), (12_000_000, 19_800_000)], lengthUs: 20_000_000))

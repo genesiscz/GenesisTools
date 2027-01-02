@@ -30,7 +30,7 @@ struct SoundMixer: View {
                     }
                 }
             }
-            if let music = model.project.audio.music { MusicCurve(model: model, music: music) }
+            if let music = model.project.audio.music { MusicCurve(model: model, music: music, fileUs: model.soundRows.first { $0.music != nil }?.waveform.durationUs) }
         }
     }
 }
@@ -43,7 +43,8 @@ extension EditorModel {
         guard !row.silent(source: source..<(source + 1)) else { return 0 }
         let peak = Double(row.peak(source: source..<(source + 60_000), output: out..<(out + 60_000)))
         guard let music = row.music else { return peak * row.volume * project.audio.volume }
-        return peak * row.lane.volume * MusicMix.gain(atUs: out, music: music, speech: spoken.parts(lines: zoom.captionLines, project: project), lengthUs: durationUs, duck: .of(project))
+        return peak * row.lane.volume * MusicMix.gain(atUs: out, music: music, speech: spoken.parts(lines: zoom.captionLines, project: project),
+                                                        lengthUs: MusicMix.stopsUs(music, fileUs: row.waveform.durationUs, lengthUs: durationUs), duck: .of(project))
     }
 }
 
@@ -185,11 +186,16 @@ private struct LevelBar: View {
 struct MusicCurve: View {
     let model: EditorModel
     let music: EditProject.Music
+    /// How long its file is; nil while it is read.
+    let fileUs: Int64?
     @Environment(\.editorSkin) private var skin
+
+    private var endUs: Int64 { MusicMix.stopsUs(music, fileUs: fileUs, lengthUs: model.durationUs) }
 
     var body: some View {
         let _ = RenderProbe.hit("recorder.musicCurve")
-        let speech = MusicMix.speech(lines: model.zoom.captionLines, project: model.project), under = model.project.audio.underVoiceDb
+        // Only talk while the music still plays turns it down.
+        let speech = MusicMix.speech(lines: model.zoom.captionLines, project: model.project).filter { $0.fromUs < endUs }, under = model.project.audio.underVoiceDb
         ToolSection(speech.isEmpty || under == 0 ? "The music keeps its level" : "The music goes down while somebody talks") {
             Canvas { context, size in draw(&context, size, speech) }
                 .frame(height: 96)
@@ -198,7 +204,7 @@ struct MusicCurve: View {
                 .accessibilityValue("\(Loudness.words(Loudness.db(music.volume))), \(Loudness.words(-under)) under \(Plural.count(speech.count, "part")) with a voice")
         } trailing: {
             Text(verbatim: under == 0 || speech.isEmpty ? Loudness.words(Loudness.db(music.volume))
-                : Self.hasNoGap(speech, lengthUs: model.durationUs) ? "\(Loudness.words(-under)), no gap" : "\(Loudness.words(-under)) there")
+                : Self.hasNoGap(speech, lengthUs: endUs) ? "\(Loudness.words(-under)), no gap" : "\(Loudness.words(-under)) there")
         }
     }
 
@@ -221,7 +227,7 @@ struct MusicCurve: View {
             context.fill(hill, with: .color(ToolNames[.sound].color.opacity(0.3)))
         }
         guard music.volume > 0 else { return }
-        let frames = MusicMix.keyframes(music: music, speech: speech, lengthUs: length, duck: .of(model.project), silent: MusicMix.silent(model.project))
+        let frames = MusicMix.keyframes(music: music, speech: speech, lengthUs: endUs, duck: .of(model.project), silent: MusicMix.silent(model.project))
         // Half of the way down is the deepest dip that is drawn: the line stays a line and no floor.
         let y = { (volume: Double) in 6 + (size.height - 14) * CGFloat(min(1, -Loudness.db(volume / music.volume) / 24)) }
         var line = Path()

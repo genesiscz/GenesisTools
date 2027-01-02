@@ -70,6 +70,6 @@ struct DangerLine: View {
 
     static func words(_ mark: ClipsDanger.Mark, more: Int) -> String {
         let also = more > 0 ? ", and \(Plural.count(more, "more place"))" : ""
-        return "Says \"\(mark.masked)\" \(mark.`where`.words)\(also)"
+        return "\(mark.`where`.says(mark.masked))\(also)"
     }
 }

@@ -13,6 +13,7 @@ import { clipDir } from "../paths";
 import { contentOf } from "../studio/made-files";
 import type { CaptionState } from "./captions";
 import { type Card, cardEntry, cardKey, cardOf } from "./cards";
+import type { ClipMusicState } from "./clip-music";
 import { faceForPart } from "./face-memory";
 import { textBands } from "./note-place";
 import { type EntryWords, wordsOf } from "./part-words";
@@ -31,6 +32,7 @@ export interface PartPlan extends EntryWords {
     gone: string | null;
     face: FaceKind;
     captions: CaptionState;
+    music: ClipMusicState;
     /** The intro or the end, which is drawn; null for a clip. */
     card: Card | null;
     /** What is rendered of a clip, already trimmed; null when it is gone, and for a card. */
@@ -165,18 +167,19 @@ async function planEntry(
 
     if (!clip || gone) {
         return {
-            ...{ entry, clip, ...said, gone, face: "derived", captions: "none", card: null, edit: null },
+            ...{ entry, clip, ...said, gone, face: "derived", captions: "none", music: "none", card: null, edit: null },
             ...{ plays: [], texts: [], key: "", seconds: 0, wholeSec: 0, played: { fromSec: 0, toSec: 0 } },
         };
     }
 
-    const { edit: whole, kind, captions } = await faceForPart(clip, format, { plan: compilation, entry, atLeast });
+    const face = await faceForPart(clip, format, { plan: compilation, entry, atLeast });
+    const { edit: whole, kind, captions, music } = face;
     const edit = asPart(trimmed(whole, entry.trim));
     const wholeSec = secondsOf(whole);
     const files = [...new Set(exportInputsOf(edit))].filter((path) => path !== clip.movie && existsSync(path));
     const isEmpty = edit.clips.length === 0;
     return {
-        ...{ entry, clip, ...said, face: kind, captions, card: null, wholeSec, plays: playsOf(edit) },
+        ...{ entry, clip, ...said, face: kind, captions, music, card: null, wholeSec, plays: playsOf(edit) },
         seconds: secondsOf(edit),
         texts: textBands(edit, format),
         gone: isEmpty ? NOTHING_LEFT : null,
@@ -214,7 +217,8 @@ function planCard(compilation: Compilation, kind: "intro" | "end"): PartPlan[] {
     return [
         {
             ...{ entry: cardEntry(kind), clip: null, title: words, streamer: null, lines: [], gone: null },
-            ...{ face: "own", captions: "none", card, edit: null, texts: [], key: cardKey(card, compilation.format) },
+            ...{ face: "own", captions: "none", music: "none", card, edit: null, texts: [] },
+            key: cardKey(card, compilation.format),
             ...{ plays: [{ ...whole, speed: 1 }], seconds, wholeSec: seconds, played: whole },
         },
     ];

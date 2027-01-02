@@ -136,6 +136,7 @@ enum RecorderRenders {
         window.contentView = content
         window.orderInForSnapshot()
         try await Task.sleep(for: .milliseconds(500))
+        SnapshotViewTree.writeNamed(png: path, face: "recorder", window: window)
         guard let capture = await WindowSnapshot.capture(window),
               let png = capture.image.representation(using: .png, properties: [:]) else {
             throw NSError(domain: "recorder", code: 70, userInfo: [NSLocalizedDescriptionKey: "the window could not be drawn"])

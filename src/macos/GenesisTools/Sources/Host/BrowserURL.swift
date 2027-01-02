@@ -219,6 +219,10 @@ package final class BrowserURLForwarder: NSObject {
     }
 
     private func forwardNormally(_ raw: String) {
+        guard FaceLaunch.inBundle() else {
+            FaceLaunch.start([raw], activates: false)
+            return
+        }
         // A new instance started by LaunchServices, not a child Process: a child inherits this face's
         // session, and a route's `open message://…` then failed inside LaunchServices
         // (`_LSOpenURLsWithCompletionHandler() failed`, 2026-09-24).

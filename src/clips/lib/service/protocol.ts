@@ -4,6 +4,7 @@ import { z } from "zod";
 import { activitySchema } from "../activity";
 import { AUDIENCES } from "../audience/levels";
 import { CANDIDATE_STATES, candidateSchema, candidatesFileSchema } from "../candidates";
+import { wordsStateSchema } from "../caption-hear";
 import { CLIP_PLATFORMS, clipChannelSchema, publicationSchema } from "../channels";
 import { clipSchema } from "../clip";
 import { dangerSchema } from "../danger";
@@ -250,6 +251,8 @@ export const clipDetailSchema = z.object({
     /** The ends of the clip; null when its movie cannot be read. */
     trim: shownTrimSchema.nullable(),
     transcript: z.boolean(),
+    /** The words of the clip are broken. `clip.transcribe` hears it again, after a person's yes. Null: they are good. */
+    words: wordsStateSchema.nullable().default(null),
     exports: z.array(z.string()),
     /** The saved hooks and title; null until `clip.titles` ran. */
     titles: titlesSchema.nullable(),
@@ -488,7 +491,7 @@ export const clipsApi = defineApi({
                 z.object({ status: z.literal("confirm"), durationSec: z.number(), reason: z.string() }),
                 z.object({ status: z.literal("started"), job: jobSchema }),
             ]),
-            doc: "Transcribes the clip's sound on this Mac, only with confirmed: true, which a person gives.",
+            doc: "Transcribes the clip's sound on this Mac, only with confirmed: true, which a person gives. With broken words (`words.hearAgain` of the clip) it hears the clip again and takes the better words.",
             effect: "reversible",
             reaches: ["user"],
         }),

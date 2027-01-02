@@ -250,6 +250,24 @@ describe("swift struct and chain rules (dense rows, Observation)", () => {
         expect(swiftRules('label.instantTooltip("x").rowLive(true)')).toEqual([]);
     });
 
+    test("a gesture or a tooltip after .position takes the whole parent, so it goes before it", () => {
+        const wrong = [
+            "            HandleDot(.corner)",
+            "                .position(corner)",
+            "                .gesture(DragGesture(minimumDistance: 1)",
+            "                    .onChanged { resize($0.translation) })",
+            "                .accessibilityHidden(true)",
+        ].join("\n");
+        expect(checkSwiftSource("Sources/Example.swift", wrong)).toMatchObject([
+            { rule: "swift-pointer-after-position", line: 3 },
+        ]);
+        expect(swiftRules('dot.position(x: 4, y: 5).instantTooltip("Drag it")')).toEqual([
+            "swift-pointer-after-position",
+        ]);
+        expect(swiftRules('dot.gesture(drag).instantTooltip("Drag it").position(x: 4, y: 5)')).toEqual([]);
+        expect(swiftRules("dot.position(x: 4, y: 5).accessibilityHidden(true)\nother.gesture(drag)")).toEqual([]);
+    });
+
     test("a control inside a closure of a later modifier, or in a new statement, does not count as the chain", () => {
         const source = [
             "struct Row: View {",

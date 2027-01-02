@@ -39,6 +39,10 @@
   them every time (the ax-tool smoke test's own AppKit app, and GenesisKit's `GenResizeDragSurface`). A control an
   agent must drive without the user's pointer owns its press in AppKit, with `acceptsFirstMouse` true and
   `mouseDownCanMoveWindow` false, and reports translations to SwiftUI (2026-10-29).
+- **A gesture needs a real mouse in a window with a title bar.** An `NSEvent` made by hand and sent with
+  `window.sendEvent` moves a SwiftUI `DragGesture` in a borderless test window and never in a titled one (six ways tried,
+  2027-01-02), so such a test proves the code after the gesture, not that a hand reaches it. Once for each new handle:
+  open the real app, drag with `CGEvent`s, and read the saved value.
 - **A watcher that counts events names normal use a defect.** The layout-loop watch counted width writes per second
   and fired on every sidebar drag once content reflowed per step; it needs the shape of a loop (reversals), not the
   rate (2026-10-29).
@@ -51,6 +55,12 @@
 
 - **A `repeatForever` animation can repeatedly invalidate layout.** Measure the affected view and
   animated properties; use a layer animation for a measured hot path (see performance.md).
+- **The app says it was built with SDK 14.0, a test and a small program of yours say the newest one, and SwiftUI behaves
+  differently for the two.** `vtool -show-build <binary>` prints the number. With 14.0 a gesture or a tooltip after
+  `.position(` takes the whole parent, so the last handle of a frame lay over all others and every drag on the picture
+  was dead, while each test and each small program worked (2027-01-02). To test a view as the app shows it, build it into
+  a small program and give that the app's number: `vtool -set-build-version macos 14.0 14.0 -replace -output <new> <old>`,
+  then `codesign -f -s - <new>`. Gate: `swift-pointer-after-position`.
 - **`withAnimation` around a first load** animates every row; skip it when nothing was on screen.
 - **`Process.waitUntilExit()` inside a body** spins the run loop and can double-free StackLayout
   (crash). Load in a store on a background queue (`.claude/rules/macos-app.md`, "Never block the main thread").
@@ -682,3 +692,35 @@ Keep measured findings separate from hypotheses; faster CPU numbers alone do not
   appears while the value is already set. A follower also places itself in `onAppear`, on the next main-queue turn.
 - **A lazy stack places a far row by an estimate.** One `scrollTo` for a row far below lands near it; ask again on
   the next main-queue turn, when the rows around it are laid out.
+
+## A sheet that changes while it slides in — 2027-01-02 03:45
+
+- **A sheet that opens empty and fills itself can hang the whole window when an accessibility client is attached.** The
+  Voices window showed its sheet with "Looking at the voice…" and replaced the content 20 to 300 ms later, while the
+  sheet still slid in. With a reader attached the main thread never came back (an AttributeGraph cycle between the
+  sheet's size, the new content and the reader's question). Without a reader it worked every time, so a test that only
+  presses the button proves nothing. Fix: get the facts first, show a line beside the button while they are read, and
+  present the sheet when its content is complete. An error belongs on the page under the button and not in the sheet.
+- **Prove it from outside.** A small program that presses the button through accessibility and then asks the app for its
+  tree without a pause for 8 s shows it in one run: before, no answer after 7 s; after, 1,500 to 5,000 questions per run
+  with none late, in six runs. Press the path that opens the sheet, not only the one that ends in an error.
+- **A grouped form puts the second line of a footer at the right edge.** `.frame(maxWidth: .infinity, alignment:
+  .leading)` places the block and not its lines. Add `.multilineTextAlignment(.leading)`. One line hides the fault, so
+  look at each footer at the narrowest width of the window.
+
+## A drag that comes half of the way, and tests that hid it — 2027-01-02 05:06
+
+- **A `DragGesture` in its default `.local` space on a view that moves with the hand takes back half of each step.** The
+  view follows the pointer, so the next event measures the pointer against the moved view. A block dragged by 40 points
+  moved 0.5 s where 1.08 s lay under the hand, and nobody saw an error: it only felt heavy. Give the gesture
+  `coordinateSpace: .global` (or a named space of the view that stands still) whenever the gesture changes the frame of
+  the view that carries it: the block of a lane, a trim grip, a line between two halves.
+- **A scale that follows the content changes under the hand.** With "Fit" on, a trim made the movie shorter, so the points
+  per second grew during the drag. Hold the scale from the press to the release.
+- **A test that asks "did it move" passes on the half way.** Ask for the exact distance, at two distances. An older test
+  explained the missing half away as a limit of synthetic events; synthetic events are exact once the gesture is.
+- **Send a `mouseMoved` before the press** in a test, or the hover that arms the grip never comes, and let the fake
+  service answer the operation that ends the drag, or the block jumps back and the test fails for another reason.
+- **A hand on a picture reads what the picture shows.** The line between two halves wrote a value of the whole document
+  while the part under the playhead had a value of its own: the line jumped back on release. Read and write the row that
+  was drawn, never the default that it may have overridden.
