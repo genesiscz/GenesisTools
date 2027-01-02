@@ -7,7 +7,7 @@ import { type AudioFacts, audioLanesOf } from "./audio-lanes";
 import { bubbleRect } from "./camera";
 import { focusAt } from "./focus-track";
 import { missingLayerSentence } from "./layer-files";
-import { layerOrderOf, type MediaLayer } from "./layers";
+import { layerOrderOf } from "./layers";
 import { isPictureFile } from "./overlays";
 import {
     applyOp,
@@ -73,8 +73,6 @@ export interface EditFacts {
     // R4 voiceover clips
     /** The ids of the voiceover clips whose file is gone; absent is none checked. */
     missingVoiceovers?: readonly string[];
-    /** The pictures and films over the movie whose file is gone; absent is none checked. */
-    missingLayers?: readonly MediaLayer[];
     // R7 10 zoom edge text
     /** The screen text read so far (the OCR cache of findText/hideText, or a frames recording's); absent: not read. */
     screenText?: ReadonlyArray<{
@@ -281,18 +279,6 @@ export function checkProject(project: EditProject, facts: EditFacts): EditIssue[
         });
     }
 
-    for (const layer of facts.missingLayers ?? []) {
-        issues.push({
-            severity: "fix",
-            kind: "layer-missing",
-            item: `layer ${layer.id}`,
-            message: missingLayerSentence(layer),
-            fix: `movie.layer("${layer.id}", { file: "<the file>" }) or movie.removeLayer("${layer.id}")`,
-            at: seconds(layer.startUs),
-            action: { label: "Remove", ops: [{ op: "layerRemove", id: layer.id }] },
-        });
-    }
-
     if (!facts.hasTranscript) {
         if (project.captions?.show) {
             issues.push({
@@ -479,7 +465,10 @@ function layerAndLaneIssues(project: EditProject, facts: AudioFacts | undefined)
                 severity: "fix",
                 kind: "media-layer-missing",
                 item: `layer ${layer.id}`,
-                message: `Layer ${layer.name ?? layer.id} cannot open "${layer.file}". The export continues without that ${layer.kind}.`,
+                message: missingLayerSentence(layer),
+                fix: `movie.layer("${layer.id}", { file: "<the file>" }) or movie.removeLayer("${layer.id}")`,
+                at: Math.round(layer.startUs / 100_000) / 10,
+                action: { label: "Remove", ops: [{ op: "layerRemove", id: layer.id }] },
             });
         }
 

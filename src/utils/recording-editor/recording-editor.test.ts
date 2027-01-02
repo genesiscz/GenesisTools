@@ -1674,8 +1674,10 @@ describe("edit project (edit.json)", () => {
         const logo = { op: "layerAdd", kind: "image", file: "/gone/logo.png", startUs: 0, endUs: 1_000_000 } as const;
         const pictured = applyOp(project, logo);
         const [layer] = missingLayers(pictured);
-        const gone = checkProject(pictured, { ...facts, missingLayers: [layer] });
-        expect(gone.find(({ kind }) => kind === "layer-missing")).toMatchObject({
+        const gone = checkProject(pictured, facts).filter(({ message }) => message.includes("logo.png"));
+        expect(gone).toHaveLength(1);
+        expect(gone[0]).toMatchObject({
+            kind: "media-layer-missing",
             severity: "fix",
             message: 'The file "logo.png" is not there, so the movie is made without it (it should be /gone/logo.png)',
             action: { ops: [{ op: "layerRemove", id: layer.id }] },

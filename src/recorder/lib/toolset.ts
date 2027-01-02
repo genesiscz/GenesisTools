@@ -26,7 +26,6 @@ import { MOVIE_EVENT_KINDS, type MovieEventKind, type Tap, tapSchema } from "@ge
 import { findIdle } from "@genesiscz/utils/recording-editor/idle";
 import { arrowTail } from "@genesiscz/utils/recording-editor/item-ops";
 import { DEFAULT_LANES, EFFECT_KINDS, type EffectLane } from "@genesiscz/utils/recording-editor/lanes";
-import { missingLayers } from "@genesiscz/utils/recording-editor/layer-files";
 import { layerOrderOf, type MediaLayer } from "@genesiscz/utils/recording-editor/layers";
 import {
     recordingLaneInputs,
@@ -1492,7 +1491,6 @@ function facts(opened: { path: string; project: EditProject }): EditFacts {
         missingVoiceovers: (project.audio.voiceovers ?? [])
             .filter((clip) => !existsSync(clip.file))
             .map((clip) => clip.id),
-        missingLayers: missingLayers(project),
         // R7 10 zoom edge text: only what was read already; check() never starts an OCR.
         screenText: screenTextForCheck(project),
         ...nominalFpsOf(opened),
