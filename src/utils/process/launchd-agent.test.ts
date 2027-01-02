@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+    chmodSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    statSync,
+    symlinkSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
@@ -17,7 +27,7 @@ import {
     runLaunchctlCommand,
     writeLaunchdPlist,
 } from "@genesiscz/utils/process/launchd-agent";
-import { pathWithoutShims, programOnPath } from "@genesiscz/utils/process/program-on-path";
+import { lastingBun, pathWithoutShims, programOnPath } from "@genesiscz/utils/process/program-on-path";
 import { skip } from "@genesiscz/utils/test/skip";
 import { hostEffectRefusal } from "@genesiscz/utils/test-process";
 
@@ -246,8 +256,19 @@ test.skipIf(process.platform === "win32")(
     "a program that is saved for later is the real one, never a shim of the pool",
     () => {
         const bin = join(mkdtempSync(join(tmpdir(), "saved-path-")), "pool", "bin");
+        // A shim that a lookup without the filter would find first.
+        mkdirSync(bin, { recursive: true });
+        symlinkSync("/bin/sh", join(bin, "sh"));
         expect(pathWithoutShims(`${bin}:/usr/bin:/x/pool/bin/:/bin`)).toBe("/usr/bin:/bin");
         expect(programOnPath("sh", `${bin}:/bin`)).toBe("/bin/sh");
         expect(programOnPath("sh", bin)).toBeNull();
     }
 );
+
+test.skipIf(process.platform === "win32")("a bun that is saved without one on PATH is no path with a version", () => {
+    expect(lastingBun("/opt/homebrew/Cellar/bun/1.4.0/bin/bun")).toBe("/opt/homebrew/bin/bun");
+    expect(lastingBun("/Users/alice/.bun/bin/bun")).toBe("/Users/alice/.bun/bin/bun");
+    const tool = "/Users/alice/.genesis-tools/bin/gt-automate";
+    expect(lastingBun(tool, (path) => path === "/usr/local/bin/bun")).toBe("/usr/local/bin/bun");
+    expect(lastingBun(tool, () => false)).toBe(tool);
+});

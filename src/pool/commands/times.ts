@@ -9,6 +9,7 @@ import { JOB_RUN_METRIC, POOL_METRICS_PROJECT } from "@genesiscz/utils/pool";
 import { formatTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 import {
+    allRowsArgs,
     everyEvent,
     jobOfCheck,
     jobOfPool,
@@ -150,7 +151,10 @@ export function registerTimesCommand(program: Command): void {
             printRows(rows.slice(0, limit), by.toUpperCase());
 
             if (rows.length > limit) {
-                const more = suggestCommand(TOOL, { replaceCommand: ["times", "--by", by, "--limit", "100"] });
+                const { since, project } = flags;
+                const more = suggestCommand(TOOL, {
+                    replaceCommand: allRowsArgs({ by, sort, since, project, rows: rows.length }),
+                });
                 out.println(`\n${rows.length - limit} rows more: ${more}`);
             }
 

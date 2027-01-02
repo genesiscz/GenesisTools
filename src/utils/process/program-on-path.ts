@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { basename, join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 
 /** The folder of the pool's shims (`tools pool install`), also the one of another home. */
@@ -22,5 +24,24 @@ export function programOnPath(name: string, path?: string): string | null {
  * `gt-<tool>` copy, and for a Homebrew bun it is a path with a version in it, which the next upgrade removes.
  */
 export function bunProgram(): string {
-    return programOnPath("bun") ?? process.execPath;
+    return programOnPath("bun") ?? lastingBun(process.execPath);
+}
+
+/**
+ * The path of the running bun as it can be saved, for a PATH without one. Homebrew's versioned folder becomes the link
+ * that an upgrade moves along. A `gt-<tool>` copy becomes the first bun at a usual place, and stays when there is none.
+ */
+export function lastingBun(running: string, exists: (path: string) => boolean = existsSync): string {
+    const brew = /^(.*)\/Cellar\/bun\/[^/]+\/bin\/bun$/.exec(running);
+
+    if (brew) {
+        return `${brew[1]}/bin/bun`;
+    }
+
+    if (!basename(running).startsWith("gt-")) {
+        return running;
+    }
+
+    const usual = [join(env.paths.getHome(), ".bun", "bin", "bun"), "/opt/homebrew/bin/bun", "/usr/local/bin/bun"];
+    return usual.find(exists) ?? running;
 }

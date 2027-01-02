@@ -126,3 +126,16 @@ export function timesRows(jobs: readonly TimedJob[], options: { by: TimesBy; sor
     });
     return rows.sort((a, b) => b[SORT_KEY[sort]] - a[SORT_KEY[sort]]);
 }
+
+/** The arguments of `tools pool times` that list every one of `rows` rows, with what the caller had chosen. */
+export function allRowsArgs(chosen: {
+    by: TimesBy;
+    sort: TimesSort;
+    since: string;
+    project?: string;
+    rows: number;
+}): string[] {
+    const { by, sort, since, project, rows } = chosen;
+    const only = project === undefined ? [] : ["--project", project];
+    return ["times", "--by", by, "--sort", sort, "--since", since, ...only, "--limit", String(rows)];
+}

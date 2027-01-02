@@ -1810,16 +1810,38 @@ describe("a GENESIS_TOOLS_HOME sandbox and the installed app", () => {
                 });
                 await isHeld;
                 const others = [1, 2, 3].map((turn) => withAppBuildSlot(async () => order.push(turn)));
-                const line = appBuildLine();
-                expect(line.holder?.pid).toBe(process.pid);
-                expect(line.callers).toHaveLength(4);
-                expect(putNextInAppBuildLine(1)).toBe(false);
-                end();
-                await Promise.all([first, ...others]);
+
+                try {
+                    const line = appBuildLine();
+                    expect(line.holder?.pid).toBe(process.pid);
+                    expect(line.callers).toHaveLength(4);
+                    expect(putNextInAppBuildLine(1)).toBe(false);
+                } finally {
+                    // Also after a failed look: no caller stays in a folder that this test removes.
+                    end();
+                    await Promise.allSettled([first, ...others]);
+                }
 
                 expect(order).toEqual([0, 1, 2, 3]);
                 expect(appBuildLine()).toEqual({ holder: null, callers: [] });
             });
+        } finally {
+            rmSync(appHome, { recursive: true, force: true });
+        }
+    });
+
+    it("names nobody as the holder when the process of the record is gone", async () => {
+        const appHome = mkdtempSync(join(tmpdir(), "gt-app-line-gone-"));
+        const lock = genesisToolsDirIn(appHome, "app", "build.lock");
+        const gone = Bun.spawnSync(["/usr/bin/true"]).pid;
+
+        try {
+            mkdirSync(dirname(lock), { recursive: true });
+            writeFileSync(lock, SafeJSON.stringify({ pid: gone, command: "bun run app", startedAt: 1, writtenAt: 1 }));
+            await env.testing.withOverrides({ GENESIS_TOOLS_APP_HOME: appHome }, () => {
+                expect(appBuildLine().holder).toBeNull();
+            });
+            expect(existsSync(lock)).toBe(true);
         } finally {
             rmSync(appHome, { recursive: true, force: true });
         }

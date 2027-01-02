@@ -63,14 +63,16 @@ function runs(line: Line, now: number): string {
 }
 
 function waits(line: Line, now: number): string {
-    const rows = line.waiting.map((job) => {
+    const rows = line.waiting.map((job, at) => {
+        // Who has the key, else who stands in front for it: never the job itself.
         const holder =
-            line.running.find(({ key }) => key === job.key) ?? line.waiting.find(({ key }) => key === job.key);
+            line.running.find(({ key }) => key === job.key) ??
+            line.waiting.slice(0, at).find(({ key }) => key === job.key);
         return [
             String(job.owner.pid),
             job.shown,
             formatDuration(now - job.askedAt),
-            `${holder?.owner.pid ?? "?"} has the turn ${job.key}`,
+            holder ? `${holder.owner.pid} has the turn ${job.key}` : `the turn ${job.key}, which is free now`,
         ];
     });
     return rows.length > 0 ? formatTable(rows, ["WAITS", "COMMAND", "SINCE", "BEHIND"]) : "WAITS  nobody";

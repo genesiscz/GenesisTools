@@ -22,6 +22,7 @@ import {
 } from "@genesiscz/utils/pool";
 import { COMMAND_LINES } from "@genesiscz/utils/pool/__fixtures__/command-lines";
 import { ownerRecord, type Ticket, writeTicket } from "@genesiscz/utils/pool/tickets";
+import { emptyPolicy } from "@genesiscz/utils/power/policy";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { persistentFixture } from "@genesiscz/utils/test/persistent-fixture";
 import { isMac } from "@genesiscz/utils/test/skip";
@@ -32,8 +33,8 @@ import { buildFront, installPool, SHELL_FILES, uninstallPool, writeShims } from 
 import { type JobSeen, keepLook, measuredState, readMemory, remember } from "./lib/look";
 import { BLOCK_START, renderBlock, renderPassThrough, withBlock } from "./lib/shim";
 import { chooseMode, forgetChoice, setPoolState } from "./lib/state-change";
-import { trialLines } from "./lib/status-text";
-import { everyEvent, jobOfCheck, jobOfPool, timesRows } from "./lib/times";
+import { statusText, trialLines } from "./lib/status-text";
+import { allRowsArgs, everyEvent, jobOfCheck, jobOfPool, timesRows } from "./lib/times";
 import { agentRefusal, startTrial } from "./lib/trial-start";
 
 const [SESSION = ""] = sessionVariables();
@@ -297,6 +298,46 @@ test("the counts of a look hold the last 30 days only, also those of a file with
     } finally {
         rmSync(poolDir("looks.json"), { force: true });
     }
+});
+
+test("a waiting job is never named as the holder of its own turn", () => {
+    const waiter = (pid: number, askedAt: number): Ticket => ({
+        v: 1,
+        id: `w-${pid}`,
+        kind: "swift-build",
+        class: "utility",
+        cores: 4,
+        wanted: 4,
+        sized: true,
+        felt: false,
+        key: "swift",
+        askedAt,
+        waitedMs: 0,
+        owner: { ...ownerRecord(process.pid), pid },
+        startedAt: null,
+        seenAt: askedAt,
+        session: "s",
+        folder: "/work",
+        shown: "swift build",
+        mode: null,
+    });
+    const text = statusText({
+        config: { policy: { state: "on" }, power: emptyPolicy(), problem: null },
+        isOff: false,
+        room: { mode: { name: "here", cores: 16, felt: 6 }, because: "test", room: { cores: 16, felt: 6 } },
+        line: { running: [], waiting: [waiter(4001, 1), waiter(4002, 2)], ended: [], gaveUp: [], broken: [] },
+        memory: { last: null, missed: {}, skipped: {} },
+        trials: [],
+        now: 3,
+    });
+    expect(text).toContain("the turn swift, which is free now");
+    expect(text).toContain("4001 has the turn swift");
+    expect(text).not.toContain("4002 has the turn");
+});
+
+test("the hint for the rows that a table left out asks for all of them, with what the caller chose", () => {
+    const args = allRowsArgs({ by: "kind", sort: "runs", since: "30d", project: "shop", rows: 150 });
+    expect(args.join(" ")).toBe("times --by kind --sort runs --since 30d --project shop --limit 150");
 });
 
 test("a look remembers heavy work without a turn, and forgets it after a month", () => {

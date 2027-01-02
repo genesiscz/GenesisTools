@@ -43,7 +43,7 @@ import { type AppBuildSdk, genesisAppBuildHint, resolveAppBuildSdk } from "@gene
 import { dispatchNotification } from "@genesiscz/utils/notifications";
 import { turnCores, withTurn } from "@genesiscz/utils/pool/with-turn";
 import { boundedCommand } from "@genesiscz/utils/process/bounded-command";
-import { clearPidFile, readPidRecord, writePidFile } from "@genesiscz/utils/process/pidfile";
+import { clearPidFile, inspectPidFile, writePidFile } from "@genesiscz/utils/process/pidfile";
 import { executableInode } from "@genesiscz/utils/process/process-files";
 import { listProcesses, type ProcessEntry } from "@genesiscz/utils/process/processes";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
@@ -622,7 +622,9 @@ export interface AppBuildLine {
 
 /** Who has the app build slot and who waits for it, in the order of service. It changes nothing. */
 export function appBuildLine(): AppBuildLine {
-    const record = readPidRecord(appBuildLockPath());
+    // A build that was killed leaves its record behind: only a process that lives, and is still that one, has the slot.
+    const lock = inspectPidFile(appBuildLockPath());
+    const record = lock.status === "live" || lock.status === "unverified" ? lock.record : null;
 
     return {
         holder: record && { pid: record.pid, command: record.command ?? null },
