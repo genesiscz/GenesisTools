@@ -115,7 +115,7 @@ const expandPlace = (op: JsonObject, path: string): JsonObject | null => {
         return null;
     }
 
-    if (op.kind !== undefined || op.find !== undefined) {
+    if ((op.kind !== undefined && op.kind !== "place") || op.find !== undefined) {
         refuse(path, "names a place (symbol or heading) and also another op: one op does one thing, so write two ops");
     }
 

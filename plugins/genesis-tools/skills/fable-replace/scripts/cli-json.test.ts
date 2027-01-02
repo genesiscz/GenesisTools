@@ -150,6 +150,24 @@ describe("the CLI takes what the MCP tool takes", () => {
         expect(fs.readFileSync(path.join(dir, "a.ts"), "utf8")).toBe("const a = 2;\nconst b = 8;\n");
     });
 
+    test("an option of another type is refused, filePath is the file, and a named lookup is printed", async () => {
+        put("typed/a.ts", "export function f() {\n    return 1;\n}\n");
+        const dir = path.join(base, "typed");
+        const send = async (call: object) =>
+            cli(["--edits", "-", "--json", "--cwd", dir], { cwd: base, stdin: JSON.stringify(call) });
+        const typed = await send({ dryRun: "true", edits: [{ file: "a.ts", find: "1", replace: "2" }] });
+        expect(typed.status).toBe(2);
+        expect(reportOf(typed).error).toContain("dryRun must be true or false");
+        expect(fs.readFileSync(path.join(dir, "a.ts"), "utf8")).toContain("return 1;");
+        expect((await send({ filePath: "a.ts", edits: [{ find: "1", replace: "3" }] })).status).toBe(0);
+        const found = await cli(["--find-json", "-", "--cwd", dir], {
+            cwd: base,
+            stdin: JSON.stringify({ file: "a.ts", symbol: "f", part: "body" }),
+        });
+        expect(found.stdout).toContain("return 3;");
+        expect(found.stdout).toContain('was: "');
+    });
+
     test("a lockfile is refused, and a file outside of the folder is a warning", async () => {
         put("lock/bun.lock", "{}\n");
         put("beside.ts", "const a = 1;\n");

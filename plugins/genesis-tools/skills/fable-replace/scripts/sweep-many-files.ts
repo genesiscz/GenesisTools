@@ -870,9 +870,16 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
             );
         }
 
-        const inside = path.relative(cwd, abs);
-        if (inside.startsWith("..") || path.isAbsolute(inside)) {
-            outside.push(edit.file);
+        for (const [written, asWritten] of [
+            [abs, edit.file],
+            ...(edit.renameTo ? [[resolve(edit.renameTo), edit.renameTo]] : []),
+        ]) {
+            const inside = path.relative(cwd, written);
+            if (inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) {
+                if (!outside.includes(asWritten)) {
+                    outside.push(asWritten);
+                }
+            }
         }
 
         const structural = validateEdit(edit);
@@ -927,6 +934,17 @@ export const run = async ({ edits, moves, ...opts }: RunParams): Promise<RunRepo
                 refuseFile(
                     edit.file,
                     `refusing to rename into node_modules (${edit.renameTo}; set allowNodeModules to override)`
+                );
+            }
+            if (
+                opts.allowGenerated !== true &&
+                edit.allowGenerated !== true &&
+                target !== abs &&
+                LOCKFILES.has(path.basename(target))
+            ) {
+                refuseFile(
+                    edit.file,
+                    `refusing to rename onto a lockfile ${edit.renameTo}: run the package manager's install, or pass allowGenerated: true.`
                 );
             }
             if (opts.allowGenerated !== true && edit.allowGenerated !== true && target !== abs) {

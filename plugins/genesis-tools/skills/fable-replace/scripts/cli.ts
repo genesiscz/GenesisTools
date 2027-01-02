@@ -249,6 +249,33 @@ const CALL_FLAGS: Record<string, string> = {
     verifyControl: "--verify-control",
 };
 
+/** Why an option of that call cannot be read; refused once the refusal can be said, before anything runs. */
+let callProblem: string | undefined;
+
+const callProblemOf = (call: Record<string, unknown>): string | undefined => {
+    const { temporarily, dryRun, sessionId } = call;
+    // A value of another type is dropped as a flag, so `dryRun: "true"` would write for real.
+    const wrong = [...Object.keys(CALL_FLAGS), "sessionId"].find(
+        (key) => call[key] !== undefined && call[key] !== null && typeof call[key] !== "string"
+    );
+    if (wrong !== undefined) {
+        return `${wrong} must be a string, not ${JSON.stringify(wrong === "sessionId" ? sessionId : call[wrong])}`;
+    }
+
+    if (dryRun !== undefined && dryRun !== null && typeof dryRun !== "boolean") {
+        return `dryRun must be true or false, not ${JSON.stringify(dryRun)}`;
+    }
+
+    if (temporarily === undefined || temporarily === null || typeof temporarily === "string") {
+        return undefined;
+    }
+
+    const { command, expect } = isObject(temporarily) ? temporarily : {};
+    return typeof command === "string" && (expect === undefined || typeof expect === "string")
+        ? undefined
+        : `temporarily is a command, or { command, expect }, not ${JSON.stringify(temporarily)}`;
+};
+
 /**
  * `--edits` takes the whole input of a genesis_replace call too, so one text works at both doors: its options become
  * flags, and a flag on the command line wins. Input that is no JSON is refused later, by the door.
@@ -268,6 +295,7 @@ const flagsOfCall = (): string[] => {
         return [];
     }
 
+    callProblem = callProblemOf(call);
     const { temporarily } = call;
     const command = isObject(temporarily) ? temporarily.command : temporarily;
     const given: [string, unknown][] = [
@@ -291,7 +319,8 @@ const editsOfCall = (value: unknown): unknown => {
 
     const { temporarily: _, dryRun: __, sessionId: ___, ...rest } = value;
     const own = Object.fromEntries(Object.entries(rest).filter(([key]) => !Object.hasOwn(CALL_FLAGS, key)));
-    return own.edits !== undefined && own.file === undefined && own.path === undefined ? own.edits : own;
+    const names = own.file ?? own.path ?? own.filePath ?? own.file_path;
+    return own.edits !== undefined && names === undefined ? own.edits : own;
 };
 // Inspect option positions before parsing, including malformed calls that still need a JSON refusal.
 const outputFlags: string[] = [];
@@ -346,6 +375,10 @@ const refuse = async (message: string): Promise<never> => {
 
     return finish(2, reportToJson({ error: new FableReplaceError(message, 2), dryRun: argv.includes("--dry") }));
 };
+
+if (callProblem !== undefined) {
+    await refuse(`--edits: ${callProblem}. Nothing was done.`);
+}
 
 for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -673,6 +706,13 @@ const findDoor = async (raw: string, jsonInput = false): Promise<never> => {
                     return { file, ...showPlace(fs.readFileSync(abs, "utf8"), place, abs) };
                 });
                 const list = Array.isArray(query.symbol) || Array.isArray(query.heading);
+                if (!jsonMode) {
+                    for (const place of places) {
+                        console.log(`${place.file}:${place.lines}  ${place.name} (${place.part})  was: "${place.was}"`);
+                        console.log(place.text);
+                    }
+                }
+
                 return finish(0, { v: 1, ...(list ? { places } : places[0]) });
             }
 

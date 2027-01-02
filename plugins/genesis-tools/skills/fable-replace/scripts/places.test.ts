@@ -434,6 +434,17 @@ describe("a refused batch is repaired in one part", () => {
         ]);
     });
 
+    test("a fix that drops an op that is not there is refused, and an explicit kind: place is a place", () => {
+        const request = [{ file: "a", ops: [{ find: "x", replace: "y" }] }];
+        expect(() => amend(request, { "[0].ops[9]": null })).toThrow("nothing at [0].ops[9]");
+        expect(() => amend([{ file: "a" }], { "[0].ops[0]": null })).toThrow("nothing at [0].ops[0]");
+        expect(
+            editsFromJson([
+                { file: "a.ts", ops: [{ kind: "place", symbol: "f", part: "body", replace: "x", was: "y" }] },
+            ])
+        ).toMatchObject([{ ops: [{ kind: "place", symbol: "f" }] }]);
+    });
+
     test("a place that is not there and a fix of nothing are refused", () => {
         expect(() => amend([{ file: "a" }], { "[1]": { find: "x" } })).toThrow("has 1 item(s), so none at [1]");
         expect(() => amend([{ file: "a" }], { "[0].ops[0]": { find: "x" } })).toThrow("the item [0] has no ops");

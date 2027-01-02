@@ -71,6 +71,11 @@ export const amend = (request: unknown, fix: unknown): unknown => {
         }
 
         if (change === null) {
+            const target = items[item];
+            if (op !== undefined && !(isObject(target) && Array.isArray(target.ops) && target.ops[op] !== undefined)) {
+                refuse(`the request has nothing at ${place}`);
+            }
+
             dropped.push({ item, op });
             continue;
         }
