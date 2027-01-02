@@ -74,12 +74,13 @@ export function scanStorePath(): string {
 function database(): Database | null {
     const path = scanStorePath();
 
-    if (open?.path === path) {
-        return open.db;
-    }
-
+    // Before the open connection too: a query or a write that failed would else be tried again at once.
     if (Date.now() - failedAt < RETRY_MS) {
         return null;
+    }
+
+    if (open?.path === path) {
+        return open.db;
     }
 
     closeScanStore();
@@ -115,10 +116,10 @@ export function closeScanStore(): void {
 export function loadScan(kind: string, path: string): StoredScan | null {
     try {
         const row = database()
-            ?.query<ScanRow, [string, string]>(
-                "SELECT ino, generation, committed, mark, state FROM scans WHERE kind = ? AND path = ?"
+            ?.query<ScanRow, [string, string, number]>(
+                "SELECT ino, generation, committed, mark, state FROM scans WHERE kind = ? AND path = ? AND saved_at >= ?"
             )
-            .get(kind, path);
+            .get(kind, path, Date.now() - KEEP_MS);
 
         return row ? { ...row, state: SafeJSON.parse(row.state, { strict: true }) } : null;
     } catch (error) {

@@ -1,4 +1,5 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { appendFileSync, mkdirSync, mkdtempSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,6 +12,7 @@ import { readPrefixMark } from "./file-scan";
 import { transcriptEnvelope, transcriptParser, transcriptSnapshot, transcriptTailEnvelope } from "./load";
 import { readRecordsAppendOnly } from "./record-cache";
 import type { ResolvedTranscript } from "./resolve";
+import { flushScans, loadScan, saveScan } from "./scan-store";
 import { foldTurnsAppendOnly } from "./turn-fold-cache";
 import * as turnIndex from "./turn-index";
 
@@ -734,5 +736,43 @@ describe("a compressed Codex rollout (.jsonl.zst, one zstd frame as Codex 0.164 
         expect(foldTurnsAppendOnly(zst, createCodexTurnParser, { minBytes: 0 })).toEqual(full);
         // The size gate counts decompressed bytes, as the plain form's stat does.
         expect(foldTurnsAppendOnly(zst, createCodexTurnParser)).toBeNull();
+    });
+});
+
+describe("the scan store", () => {
+    const scan = { ino: 1, generation: "g", committed: 10, mark: "m", state: { count: 2 } };
+    const keep = (path: string) => {
+        saveScan("test@1", path, scan);
+        flushScans();
+    };
+
+    test("a row older than its 30 days is not handed out, although no flush has pruned it yet", () => {
+        const path = join(fixtureRoot(), "old.jsonl");
+        keep(path);
+        expect(loadScan("test@1", path)).toEqual(scan);
+        try {
+            setSystemTime(new Date(Date.now() + 31 * 24 * 3_600_000));
+            expect(loadScan("test@1", path)).toBeNull();
+        } finally {
+            setSystemTime();
+        }
+    });
+
+    test("a query that failed on the open connection leaves the store alone for a minute", () => {
+        const path = join(fixtureRoot(), "busy.jsonl");
+        keep(path);
+        const query = spyOn(Database.prototype, "query").mockImplementationOnce(() => {
+            throw new Error("database is locked");
+        });
+        try {
+            expect(loadScan("test@1", path)).toBeNull();
+            expect(loadScan("test@1", path)).toBeNull();
+            expect(query).toHaveBeenCalledTimes(1);
+            setSystemTime(new Date(Date.now() + 61_000));
+            expect(loadScan("test@1", path)).toEqual(scan);
+        } finally {
+            query.mockRestore();
+            setSystemTime();
+        }
     });
 });
