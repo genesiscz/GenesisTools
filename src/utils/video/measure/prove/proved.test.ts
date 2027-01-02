@@ -51,7 +51,7 @@ describe("what a clue says of itself", () => {
             found: { share: 0.3, low: 0.2, high: 0.4, of: 40 },
         });
         expect(sayProved({ id: "laugh", version: 1 }, table([laugh]))[0]).toBe(
-            "Tested on 10 people, as made: it found 30% of what was there (20% to 40%); it made up 6.0 an hour."
+            "Tested on 10 people, as made: it found 30% of what was there (20% to 40%); it made up 3 in 30 minutes."
         );
     });
 

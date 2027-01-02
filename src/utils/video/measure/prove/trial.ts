@@ -13,7 +13,7 @@ export interface Known extends Span {
 /** One piece of material through one detector. */
 export interface Shown {
     detector: string;
-    /** What was done to the material: "as made", "noise 20 dB under the voice". */
+    /** What was done to the material: "a clean recording", "noise 20 dB under the voice". */
     condition: string;
     source: Source;
     /** Whose voice, face or thing. Rows count people, because ten pieces of one person are alike. */

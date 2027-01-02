@@ -7,6 +7,10 @@ import { type ProofTable, proofTableSchema } from "./table";
 export const PROVED: ProofTable = proofTableSchema.parse(proved);
 
 const percent = (share: number): string => `${Math.round(100 * share)}%`;
+const sayLong = (hours: number): string => {
+    const minutes = Math.max(1, Math.round(60 * hours));
+    return minutes < 120 ? `${minutes} ${minutes === 1 ? "minute" : "minutes"}` : `${hours.toFixed(1)} hours`;
+};
 const both = (items: readonly string[]): string =>
     items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
@@ -32,7 +36,8 @@ function sayRow({ quantity, middleMiss, farMiss, inside, found, wrong, hours, kn
     }
 
     if (wrong > 0) {
-        parts.push(`it made up ${(wrong / hours).toFixed(1)} an hour`);
+        // A rate over an hour says too much when the material lasts a minute.
+        parts.push(`it made up ${wrong} in ${sayLong(hours)}`);
     } else if (middleMiss === null) {
         parts.push("it made up none");
     }
