@@ -50,6 +50,12 @@ final class UsageRunsTests: XCTestCase {
         XCTAssertNil(data.next)
     }
 
+    func testTheHeadingOfAWindowReadsAsWords() {
+        XCTAssertEqual(UsageRange.allCases.map { UsageRange.heading(windowLabel: "since \($0.rawValue)") },
+                       ["Last 6 hours", "Last 24 hours", "Last 7 days", "Last 30 days"])
+        XCTAssertEqual(UsageRange.heading(windowLabel: "since 2026-12-01 until 2026-12-05"), "since 2026-12-01 until 2026-12-05")
+    }
+
     func testFiltersSumTheCellsAndARankedListKeepsItsOwnDimension() throws {
         let data = try data(cells: [
             cell("2026-03-01", "mail", "a1", model: "m1", tokens: 100),

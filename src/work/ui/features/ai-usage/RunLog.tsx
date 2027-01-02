@@ -73,7 +73,7 @@ function ItemChip({ item, onOpen }: { item: AiItem; onOpen: (ref: string) => voi
         >
             <StateGlyph state={item.state} />
             <span className="truncate">{item.title}</span>
-            {item.unaccepted && <span className="flex-none text-muted-foreground">, outside text</span>}
+            {item.unaccepted && <span className="flex-none text-muted-foreground">not accepted yet</span>}
         </ItemLink>
     );
 }
@@ -195,23 +195,27 @@ export function RunLog({
                                                         {run.why}
                                                     </p>
                                                 )}
-                                            <p className="m-0 flex flex-wrap gap-x-3 ps-[1.125rem] text-xs text-muted-foreground">
-                                                <span>
-                                                    {run.accounts.map((id) => accounts.get(id) ?? id).join(", ")}
-                                                </span>
-                                                <span>{run.models.join(", ")}</span>
-                                                <span className="tabular-nums" title="Tokens in / out / cache">
-                                                    {formatNumber(run.tokens.input)} in /{" "}
-                                                    {formatNumber(run.tokens.output)} out /{" "}
-                                                    {formatNumber(run.tokens.cacheRead + run.tokens.cacheWrite)} cache
-                                                </span>
-                                                <span className="tabular-nums">{priceWords(run)}</span>
-                                                {run.timed > 0 && (
-                                                    <span className="tabular-nums" title="How long">
-                                                        {timeWords(run.ms, run.timed)}
+                                            {/* A row that only says why an integration stood still called no model. */}
+                                            {run.calls > 0 && (
+                                                <p className="m-0 flex flex-wrap gap-x-3 ps-[1.125rem] text-xs text-muted-foreground">
+                                                    <span>
+                                                        {run.accounts.map((id) => accounts.get(id) ?? id).join(", ")}
                                                     </span>
-                                                )}
-                                            </p>
+                                                    <span>{run.models.join(", ")}</span>
+                                                    <span className="tabular-nums" title="Tokens in / out / cache">
+                                                        {formatNumber(run.tokens.input)} in /{" "}
+                                                        {formatNumber(run.tokens.output)} out /{" "}
+                                                        {formatNumber(run.tokens.cacheRead + run.tokens.cacheWrite)}{" "}
+                                                        cache
+                                                    </span>
+                                                    <span className="tabular-nums">{priceWords(run)}</span>
+                                                    {run.timed > 0 && (
+                                                        <span className="tabular-nums" title="How long">
+                                                            {timeWords(run.ms, run.timed)}
+                                                        </span>
+                                                    )}
+                                                </p>
+                                            )}
                                             {run.items.length > 0 && (
                                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 ps-3.5 text-xs">
                                                     {run.items
@@ -254,6 +258,8 @@ function RunDetails({ run }: { run: AiRun }) {
     const facts: [string, string][] = [
         ...(run.startedBy === null ? [] : [["Started by", run.startedBy] satisfies [string, string]]),
         ...(run.reads === null ? [] : [["It read", run.reads] satisfies [string, string]]),
+    ];
+    const calls: [string, string][] = [
         ["Calls", run.failed === 0 ? exact(run.calls) : `${exact(run.calls)}, ${exact(run.failed)} failed`],
         ["Tokens in", exact(run.tokens.input)],
         ["Tokens out", exact(run.tokens.output)],
@@ -272,11 +278,16 @@ function RunDetails({ run }: { run: AiRun }) {
                   : timeWords(run.ms, run.timed),
         ],
     ];
+    // A time in which an integration stood still has a start and an end, and no call to count.
+    const still: [string, string][] = [
+        ["Since", exactTime(run.at)],
+        ["Last look", exactTime(run.endedAt)],
+    ];
     const session = run.session;
 
     return (
         <dl className="m-0 mt-1 grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-x-4 gap-y-1 rounded-md bg-[var(--work-wash)] p-2 text-xs">
-            {facts.map(([label, value]) => (
+            {[...facts, ...(run.calls === 0 ? still : calls)].map(([label, value]) => (
                 <div key={label} className="min-w-0">
                     <dt className="text-muted-foreground">{label}</dt>
                     <dd className="m-0 tabular-nums">{value}</dd>

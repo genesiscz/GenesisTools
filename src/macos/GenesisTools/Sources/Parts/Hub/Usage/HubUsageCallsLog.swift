@@ -44,7 +44,8 @@ struct AiRunsLog: View {
 
     private func detail(_ state: AiRunsState) -> String {
         guard let data = state.data else { return "" }
-        return "\(state.shownRuns) of \(Plural.count(data.matching, "run"))"
+        // Rows, not runs: a time in which an integration stood still has a row, and it is no run.
+        return "\(state.shownRuns) of \(Plural.count(data.matching, "row"))"
     }
 
     @ViewBuilder
@@ -110,21 +111,10 @@ private struct AiRunLine: View, Equatable {
                     .font(.system(size: 12)).foregroundColor(Color.white.opacity(0.9))
                     .lineLimit(isOpen ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
-                WrapLayout(spacing: 12, lineSpacing: 3) {
-                    HStack(spacing: 5) {
-                        if let provider = row.provider {
-                            AIProviderGlyph(meta: AIProviders.meta(for: provider), size: 13)
-                        }
-                        Text(verbatim: row.accounts.isEmpty ? "No account named" : row.accounts)
-                    }
-                    Text(verbatim: row.models.isEmpty ? "Model not named" : row.models)
-                    Text(verbatim: row.tokens)
-                    Text(verbatim: row.price)
-                    if !row.duration.isEmpty {
-                        Text(verbatim: row.duration).instantTooltip("How long it took")
-                    }
+                // A row that only says why an integration stood still called no model: no account, tokens or price.
+                if run.sum.calls > 0 {
+                    facts
                 }
-                .font(.system(size: 11)).foregroundColor(ReviewPalette.dim)
                 if let why = run.why {
                     Text(verbatim: why).font(.system(size: 11))
                         .foregroundColor(run.outcome == "failed" ? ReviewPalette.removed : ReviewPalette.modified)
@@ -134,6 +124,24 @@ private struct AiRunLine: View, Equatable {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
+    }
+
+    private var facts: some View {
+        WrapLayout(spacing: 12, lineSpacing: 3) {
+            HStack(spacing: 5) {
+                if let provider = row.provider {
+                    AIProviderGlyph(meta: AIProviders.meta(for: provider), size: 13)
+                }
+                Text(verbatim: row.accounts.isEmpty ? "No account named" : row.accounts)
+            }
+            Text(verbatim: row.models.isEmpty ? "Model not named" : row.models)
+            Text(verbatim: row.tokens)
+            Text(verbatim: row.price)
+            if !row.duration.isEmpty {
+                Text(verbatim: row.duration).instantTooltip("How long it took")
+            }
+        }
+        .font(.system(size: 11)).foregroundColor(ReviewPalette.dim)
     }
 
     private var outcome: some View {
@@ -189,22 +197,26 @@ private struct AiRunLine: View, Equatable {
         Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 3) {
             if let startedBy = run.startedBy { detail("Started by", startedBy) }
             if let reads = run.reads { detail("It read", reads) }
-            detail("Calls", "\(run.sum.calls), \(run.sum.failed) failed")
-            detail("Tokens", "in \(UsageFormat.tokens(run.sum.tokens.input)), out \(UsageFormat.tokens(run.sum.tokens.output)), "
-                + "cache read \(UsageFormat.tokens(run.sum.tokens.cacheRead)), "
-                + "cache written \(UsageFormat.tokens(run.sum.tokens.cacheWrite))")
-            detail("Price", row.price)
-            if run.sum.timed > 0 {
-                detail("Time", "\(row.duration), \(run.sum.timed) of \(Plural.count(run.sum.calls, "call")) timed")
-            }
-            detail("First call", UsageFormat.clock(UsageTime.date(run.at)))
-            detail("Last call", UsageFormat.clock(UsageTime.date(run.endedAt)))
+            if run.sum.calls > 0 { calls }
+            detail(run.sum.calls > 0 ? "First call" : "Since", UsageFormat.clock(UsageTime.date(run.at)))
+            detail(run.sum.calls > 0 ? "Last call" : "Last look", UsageFormat.clock(UsageTime.date(run.endedAt)))
             if let session = run.session {
                 detail("Session", "\(session.title ?? session.id) (\(session.harness))")
             }
         }
         .font(.system(size: 11))
         .textSelection(.enabled)
+    }
+
+    @ViewBuilder private var calls: some View {
+        detail("Calls", "\(run.sum.calls), \(run.sum.failed) failed")
+        detail("Tokens", "in \(UsageFormat.tokens(run.sum.tokens.input)), out \(UsageFormat.tokens(run.sum.tokens.output)), "
+            + "cache read \(UsageFormat.tokens(run.sum.tokens.cacheRead)), "
+            + "cache written \(UsageFormat.tokens(run.sum.tokens.cacheWrite))")
+        detail("Price", row.price)
+        if run.sum.timed > 0 {
+            detail("Time", "\(row.duration), \(run.sum.timed) of \(Plural.count(run.sum.calls, "call")) timed")
+        }
     }
 
     private func detail(_ name: String, _ value: String) -> some View {
