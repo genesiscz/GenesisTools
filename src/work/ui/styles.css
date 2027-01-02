@@ -613,6 +613,11 @@ body[data-grip-resizing] .work-item-record {
     border-color: color-mix(in oklab, var(--foreground) 22%, transparent);
 }
 
+/* The same edge for a field that is drawn as a box around an editor. */
+.work-field:not(:focus-within) {
+    border-color: color-mix(in oklab, var(--foreground) 22%, transparent);
+}
+
 /* Words that do not fit a field end in dots, also its placeholder in a narrow window. */
 input {
     text-overflow: ellipsis;

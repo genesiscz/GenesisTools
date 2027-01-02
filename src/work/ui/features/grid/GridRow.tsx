@@ -444,7 +444,10 @@ export const ItemRow = memo(function ItemRow({
                 { id: cell.column.id, node: flexRender(cell.column.columnDef.cell, cell.getContext()) },
             ])
     );
-    const trailing = rowCells(row.getVisibleCells().flatMap((cell) => gridColumnOf(cell.column.id) ?? []));
+    const trailing = rowCells(
+        row.getVisibleCells().flatMap((cell) => gridColumnOf(cell.column.id) ?? []),
+        mode
+    );
     const showProgress = cells.has("progress");
 
     const title = editing ? (

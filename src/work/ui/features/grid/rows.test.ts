@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { pathSteps } from "@app/work/ui/components/item-path";
 import { batchDone, bulkApplies, callsByProject, planEdits, stateInverse } from "@app/work/ui/features/filters/bulk";
+import { rowCells } from "@app/work/ui/features/grid/columns";
 import { scratchFor } from "@app/work/ui/features/grid/open-rows";
 import {
     columnStates,
@@ -96,6 +97,13 @@ function findMaybe(items: readonly GridItem[], ref: string): GridItem | undefine
         return undefined;
     }
 }
+
+test("the tags of a tree stand next to the age, so a row with a worker does not push them aside", () => {
+    const shown = ["ref", "title", "severity", "tags", "worker", "updated"] as const;
+
+    expect(rowCells(shown, "tree")).toEqual(["severity", "worker", "tags", "updated"]);
+    expect(rowCells(shown, "list")).toEqual(["severity", "tags", "worker", "updated"]);
+});
 
 describe("treeItems and listItems", () => {
     test("the pre-order list becomes a tree with every level", () => {

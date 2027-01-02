@@ -67,14 +67,19 @@ const PLACED_COLUMNS: ReadonlySet<GridColumn> = new Set<GridColumn>([...LEAD_COL
 /** The end of every row, in this order; the other shown columns stand before it, in their own order. */
 const TAIL_COLUMNS: readonly GridColumn[] = ["tags", "worker", "updated"];
 
+/** In the tree only some rows have a worker, and no cell keeps an empty place: the tags stand next to the age, in line. */
+const TREE_TAIL_COLUMNS: readonly GridColumn[] = ["worker", "tags", "updated"];
+
 /** The shown columns a person can put in another order: not placed in a slot of their own and not at the row's end. */
 export function movableColumns(shown: readonly GridColumn[]): GridColumn[] {
     return shown.filter((column) => !PLACED_COLUMNS.has(column) && !TAIL_COLUMNS.includes(column));
 }
 
 /** The shown columns that are cells at the row's end, in the order the row draws them. */
-export function rowCells(shown: readonly GridColumn[]): GridColumn[] {
-    return [...movableColumns(shown), ...TAIL_COLUMNS.filter((column) => shown.includes(column))];
+export function rowCells(shown: readonly GridColumn[], mode: "tree" | "list" = "list"): GridColumn[] {
+    const tail = mode === "tree" ? TREE_TAIL_COLUMNS : TAIL_COLUMNS;
+
+    return [...movableColumns(shown), ...tail.filter((column) => shown.includes(column))];
 }
 
 /**

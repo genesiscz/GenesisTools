@@ -430,7 +430,7 @@ export const CommentComposer = forwardRef<CommentComposerHandle, CommentComposer
                 className={cn(
                     "relative",
                     rich &&
-                        "rounded-md border border-input px-2 py-1 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring"
+                        "work-field rounded-md border border-input px-2 py-1 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring"
                 )}
                 onKeyDownCapture={onKeyDownCapture}
                 onKeyUp={(event) => {
