@@ -14,7 +14,7 @@ extension EditorModel {
         guard let plan = displayPlan, !isSwitchingDisplay, toUs > fromUs else { return }
         let folder = URL(fileURLWithPath: project.source.video).deletingLastPathComponent()
         isSwitchingDisplay = true
-        show("Making the movie with \(plan.name(of: displayId)) from \(formatClock(fromUs, tenths: true))…", error: false)
+        hint("Making the movie with \(plan.name(of: displayId)) from \(formatClock(fromUs, tenths: true))…")
         HubPerf.log("recorder.editor.display: \(folder.path) \(fromUs)-\(toUs)=\(displayId)")
         let params: [String: Any] = ["from": EditOpDiff.seconds(fromUs), "to": EditOpDiff.seconds(toUs), "display": displayId]
         movie("switchDisplay", params, recording: folder.path,
@@ -99,7 +99,7 @@ extension EditorModel {
     func stepDisplaySwitch(undo: Bool, doing: String, done: @escaping @MainActor (Bool) -> Void) {
         let folder = URL(fileURLWithPath: project.source.video).deletingLastPathComponent()
         isSwitchingDisplay = true
-        show("\(doing): making the movie again…", error: false)
+        hint("\(doing): making the movie again…")
         HubPerf.log("recorder.editor.display: \(undo ? "undo" : "redo") a switch in \(folder.path)")
         movie(undo ? "undoDisplaySwitch" : "redoDisplaySwitch", recording: folder.path,
               argv: ["recorder", "proxy", folder.path, undo ? "--undo-switch" : "--redo-switch"], timeout: 30 * 60) { [weak self] result, _ in

@@ -68,4 +68,20 @@ final class AppFaceTableTests: XCTestCase {
             Set(AppParts.partOfFace.keys),
             ["--hub", "--review", "--widget", "--features", "--clicky", "--markdown", "--recorder", "--meetings", "--clips", "--clips-scan", "--voices", "--speak-file"])
     }
+
+    /// A snapshot writes its tree of controls as JSON. SwiftUI gives an element that draws nothing a place without end, and
+    /// JSONSerialization raises for such a number, which stopped every picture of a window with one.
+    func testARecordWithANumberWithoutEndWritesNothingAndRaisesNothing() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("sidecar-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let png = folder.appendingPathComponent("shot.png").path
+        func write(_ x: Double) -> Bool {
+            SnapshotSidecar.write(["nodes": [["x": x]]], png: png, suffix: "tree", options: [], label: "test", summary: "", started: Date())
+            return FileManager.default.fileExists(atPath: SnapshotSidecar.path(for: png, suffix: "tree"))
+        }
+
+        XCTAssertFalse(write(.infinity))
+        XCTAssertTrue(write(1))
+    }
 }

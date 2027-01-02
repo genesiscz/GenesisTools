@@ -49,7 +49,7 @@ extension EditorModel {
     /// Brings a part of the movie back that was cut out: the nearer piece grows over it, and two pieces that meet become one.
     func bringBack(fromUs: Int64, toUs: Int64) {
         guard let ops = Self.bringBackOps(fromUs: fromUs, toUs: toUs, clips: project.clips) else {
-            show("This plays already.", error: false)
+            hint("This plays already.")
             return
         }
         edit(ops)

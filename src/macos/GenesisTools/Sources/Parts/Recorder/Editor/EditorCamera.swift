@@ -6,7 +6,7 @@ extension EditorModel {
     /// A hidden part from an output time, 3 s long by default, on `lane` when given.
     func addCameraHidden(atOutput outUs: Int64? = nil, durationUs: Int64 = 3_000_000, lane: String? = nil) {
         guard project.camera != nil else {
-            show("This recording has no camera bubble. Record with Camera bubble on in the capture picker.", error: false)
+            hint("This recording has no camera bubble. Record with Camera bubble on in the capture picker.")
             return
         }
         let span = TimelineMap.newSpan(atOutput: outUs ?? clock.outUs, lengthUs: durationUs, in: project)
@@ -37,7 +37,7 @@ extension EditorModel {
     /// edit without a camera says how to get one instead.
     func changeCamera(_ change: EditProject.CameraChange) {
         guard project.camera != nil || change.file != nil else {
-            show("This recording has no camera bubble. Record with Camera bubble on in the capture picker.", error: false)
+            hint("This recording has no camera bubble. Record with Camera bubble on in the capture picker.")
             return
         }
         let op = EditOp.Camera(file: change.file, show: change.show, corner: change.corner, x: change.x, y: change.y, size: change.size,

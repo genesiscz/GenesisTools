@@ -76,6 +76,22 @@ async function recordingFor(step: BoardStep, data: Data, work: string, env: Reco
     return movie;
 }
 
+/** "text:t1" for the first text. The things of an edit get their ids when they are made, so a step names them by their place. */
+function itemOf(movie: string, kind: string, index: number): string {
+    const edit: { clips: { id: string }[]; texts?: { id: string }[] } = SafeJSON.parse(
+        readFileSync(movie.replace(/\.mp4$/, ".edit.json"), "utf8"),
+        { strict: true }
+    );
+    // A join has the id of the piece after it.
+    const id = kind === "join" ? edit.clips[index + 1]?.id : edit.texts?.[index]?.id;
+
+    if (!id) {
+        throw new Error(`the edit has no ${kind} with the number ${index}`);
+    }
+
+    return `${kind}:${id}`;
+}
+
 /** A window that a test of the app drew already. */
 async function questionShot(name: string, target: string): Promise<Made> {
     const drawn = options.questions ? join(resolve(options.questions), `ask-${name}.png`) : null;
@@ -116,10 +132,17 @@ async function make(step: BoardStep, data: Data, target: string, work: string, f
 
     for (const arg of step.args) {
         const named = arg.match(/^\{(fixture|pages):(.+)\}$/);
+        const item = arg.match(/^\{item:(text|join):(\d+)\}$/);
 
         if (arg === homeArg) {
         } else if (named) {
             args.push(fileOf(data, named[2]));
+        } else if (item) {
+            if (!recording) {
+                throw new Error(`${arg} stands before {recording}`);
+            }
+
+            args.push(itemOf(recording, item[1], Number(item[2])));
         } else if (arg === "{window}") {
             args.push(fileOf(data, "window"));
         } else if (arg === "{movie}") {

@@ -1,3 +1,4 @@
+import GenesisKitEditing
 import SwiftUI
 
 /// Lines of text over the picture: a list, and for the selected one its words, place, size, style and length.
@@ -151,9 +152,9 @@ struct ClickCircleButtons: View {
                 .accessibilityIdentifier("recorder.shape.markClicks")
             let circles = model.clickCircles.count
             if circles > 0 {
-                GhostButton("Remove \(Plural.count(circles, "click circle"))", symbol: "trash",
-                            tooltip: "Takes out the circles at the clicks in one step; your other shapes stay (⌘Z puts them back)",
-                            identifier: "recorder.shape.removeClickCircles") { model.removeClickCircles() }
+                PageKey("Remove \(Plural.count(circles, "click circle"))", symbol: "trash",
+                        tooltip: "Takes out the circles at the clicks in one step; your other shapes stay (⌘Z puts them back)",
+                        identifier: "recorder.shape.removeClickCircles") { model.removeClickCircles() }
             }
         }
     }
@@ -179,7 +180,7 @@ struct TextValues: View {
                 if !words.trimmingCharacters(in: .whitespaces).isEmpty { model.updateText(id) { $0.say(words) } }
             }
             .lineLimit(1...3)
-            .textFieldStyle(.roundedBorder)
+            .pageField()
             .accessibilityIdentifier("recorder.text.words")
             SectionLabel(text: "Place")
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 6), count: 3), spacing: 6) {
@@ -288,7 +289,8 @@ struct ShapeValues: View {
     @Bindable var model: EditorModel
     let shape: EditProject.Shape
     let name: String
-    private static let colors = [("#FF3B30", "Red"), ("#FFCC00", "Yellow"), ("#34C759", "Green"), ("#0A84FF", "Blue"), ("#FFFFFF", "White")]
+    static let colors = [("#FF3B30", "Red"), ("#FFCC00", "Yellow"), ("#34C759", "Green"), ("#0A84FF", "Blue"), ("#FFFFFF", "White")]
+    static let ways: [GenSegmentedTabs<EditProject.ShapeAppear>.Item] = [.init(.draw, "Draws on"), .init(.fade, "Fades in"), .init(.none, "At once")]
 
     /// "Box 2": a kind with more than one gets numbers in time order.
     static func name(_ shape: EditProject.Shape, number: Int?) -> String { shape.kind.rawValue.capitalized + (number.map { " \($0)" } ?? "") }
@@ -318,16 +320,15 @@ struct ShapeValues: View {
         // The kit's segmented control, as every other choice in the inspector: the native one drew grey in a
         // window that is not key and looked unlike its neighbours.
         GenSegmentedTabs("How the \(name.lowercased()) appears",
-                         items: [.init(EditProject.ShapeAppear.draw, "Draws on"), .init(EditProject.ShapeAppear.fade, "Fades in"),
-                                 .init(EditProject.ShapeAppear.none, "At once")],
+                         items: Self.ways,
                          selection: Binding(get: { shape.appear ?? .draw }, set: { value in
                              model.updateShape(shape.id) { $0.appear = value == .draw ? nil : value }
                          }),
                          identifier: "recorder.shape.appears", fillsWidth: true)
         // The row named the start but showed the whole range, and its button was cut to "Start at Playh…".
         SectionLabel(text: "Shows", value: model.plays(fromUs: shape.startUs, toUs: shape.endUs))
-        GhostButton("Start at the playhead", symbol: "arrow.right.to.line", tooltip: "Move the start here and keep the length",
-                    identifier: "recorder.shape.startHere") { model.moveShapeStart(shape.id) }
+        PageKey("Start at the playhead", symbol: "arrow.right.to.line", tooltip: "Move the start here and keep the length",
+                identifier: "recorder.shape.startHere") { model.moveShapeStart(shape.id) }
         let longest = max(0.6, min(15, Double(model.project.source.durationUs - shape.startUs) / 1_000_000))
         InspectorSlider("Lasts", words: NumberWords.seconds, value: min(longest, Double(shape.endUs - shape.startUs) / 1_000_000), in: 0.5...longest, aside: editLengthAside(model.project, fromUs: shape.startUs, toUs: shape.endUs),
                         spoken: "\(name) length in seconds") { value in

@@ -21,7 +21,8 @@ depends on too; its README lists them. That is `IconButton`, `.instantTooltip`, 
 Change them there, never in a copy here: a second copy of a modifier or button style (`.instantTooltip`,
 `.genHoverPlain()`) makes every call to it ambiguous. `Host/KitHostAdapter.swift` re-exports the package and gives it
 this app's log and perf file; the hub part's `Hub/GenesisKitHost.swift` adds cmux, panel find and the transcript
-markdown. Hub-only pieces (`ExternalLink`, `TitlebarHeader`, `GroupHeader`, …) stay in Hub/HubComponents.swift.
+markdown. On a page of an editor (Clips, the recording editor) a small button is a `PageKey`, and a text field is a
+`PageField` or has `.pageField()` (GenesisKitEditing), so that it has the look of its window. Hub-only pieces (`ExternalLink`, `TitlebarHeader`, `GroupHeader`, …) stay in Hub/HubComponents.swift.
 
 ## Host and optional parts
 

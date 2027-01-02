@@ -14,19 +14,19 @@ final class RecorderHuntDragTagPlayedLengthTests: XCTestCase {
     func testTheDragTagOverAFasterClipShowsThePlayedLengthAndTheRecordingLength() {
         let fast = project([EditProject.Clip(id: "a", fromUs: 0, toUs: 4_000_000),
                             EditProject.Clip(id: "b", fromUs: 4_000_000, toUs: 10_000_000, speed: 2)])
-        XCTAssertEqual(DragTimeTag.label(project: fast, startUs: 5_000_000, endUs: 8_000_000), "00:04.5 · 1.5 s, 3.0 s of the recording")
+        XCTAssertEqual(DragTimeTag.label(project: fast, startUs: 5_000_000, endUs: 8_000_000), "0:04.5 · 1.5 s, 3.0 s of the recording")
     }
 
     func testTheDragTagOfAnItemWhoseStartWasCutBeginsWhereItsSegmentDoes() {
         let cut = project([EditProject.Clip(id: "a", fromUs: 0, toUs: 4_000_000),
                            EditProject.Clip(id: "b", fromUs: 5_000_000, toUs: 10_000_000)])
-        XCTAssertEqual(DragTimeTag.label(project: cut, startUs: 4_500_000, endUs: 7_000_000), "00:04.0 · 2.0 s, 2.5 s of the recording")
+        XCTAssertEqual(DragTimeTag.label(project: cut, startUs: 4_500_000, endUs: 7_000_000), "0:04.0 · 2.0 s, 2.5 s of the recording")
     }
 
     func testTheDragTagOverAPlainClipShowsOneLength() {
         let cut = project([EditProject.Clip(id: "a", fromUs: 0, toUs: 2_000_000),
                            EditProject.Clip(id: "b", fromUs: 4_000_000, toUs: 10_000_000)])
-        XCTAssertEqual(DragTimeTag.label(project: cut, startUs: 5_000_000, endUs: 6_500_000), "00:03.0 · 1.5 s")
+        XCTAssertEqual(DragTimeTag.label(project: cut, startUs: 5_000_000, endUs: 6_500_000), "0:03.0 · 1.5 s")
     }
 
     func testThePlayedLengthAddsUpTheOutputSpansAtTheirSpeeds() {

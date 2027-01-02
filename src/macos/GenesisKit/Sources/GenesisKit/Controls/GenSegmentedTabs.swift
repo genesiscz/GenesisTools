@@ -51,6 +51,8 @@ public struct GenSegmentedTabs<ID: Hashable>: View {
     /// The width a filling strip is offered, in whole points; nil until its first layout.
     @State private var offered: CGFloat?
     @FocusState private var focusedSegment: ID?
+    /// The arrow keys go on from a clicked segment, but the ring is for a person who came with the keys.
+    @State private var showsRing = true
     @Environment(\.layoutDirection) private var layoutDirection
 
     /// `identifier` names the group for UI automation; each segment is then `<identifier>.<id>`, the id as
@@ -230,6 +232,7 @@ public struct GenSegmentedTabs<ID: Hashable>: View {
         }
         .background(KitSurfaceBackground(look.surface(.well, scheme: scheme), radius: wellRadius, corners: look.corners))
         .animation(GenMotion.animation(expanding: true, reduceMotion: reduceMotion), value: selection)
+        .onChange(of: focusedSegment) { _, now in if now == nil { showsRing = true } }
         .fixedSize(horizontal: !fillsWidth, vertical: true)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
@@ -239,6 +242,7 @@ public struct GenSegmentedTabs<ID: Hashable>: View {
     private func segment(_ item: Item, _ fit: Fit, width: CGFloat?) -> some View {
         let selected = item.id == selection
         return Button {
+            showsRing = NSApp.currentEvent?.type != .leftMouseUp
             selection = item.id
         } label: {
             title(item, .sizing, fit, width: width)
@@ -247,8 +251,10 @@ public struct GenSegmentedTabs<ID: Hashable>: View {
         .buttonStyle(GenSegmentStyle(selected: selected, radius: thumbRadius))
         .focusable()
         .focused($focusedSegment, equals: item.id)
+        .focusEffectDisabled(!showsRing)
         .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
             guard press.modifiers.intersection([.command, .control, .option]).isEmpty else { return .ignored }
+            showsRing = true
             let direction = (press.key == .rightArrow ? 1 : -1) * (layoutDirection == .rightToLeft ? -1 : 1)
             if let next = Self.adjacentItem(in: items, from: item.id, direction: direction) {
                 selection = next

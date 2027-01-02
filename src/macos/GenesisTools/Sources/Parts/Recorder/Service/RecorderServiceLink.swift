@@ -11,6 +11,8 @@ protocol RecorderServiceLink: AnyObject {
     func call(_ method: String, params: [String: Any], timeout: TimeInterval,
               onProgress: ((LiveRecordingRPCClient.CallProgress) -> Void)?,
               completion: @escaping (Result<Any?, Error>) -> Void) -> Int?
+    /// Stops a call that still waits; its answer is then the service's "cancelled".
+    func cancel(_ id: Int)
     func listen(_ owner: AnyObject, notification: @escaping (String, Any?) -> Void, connected: @escaping () -> Void)
     func unlisten(_ owner: AnyObject)
 }

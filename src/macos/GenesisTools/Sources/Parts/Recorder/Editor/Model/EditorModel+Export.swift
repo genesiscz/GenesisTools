@@ -79,6 +79,12 @@ extension EditorModel {
         return trimmed
     }
 
+    /// The key in the bar and ⌘E: the page first, because it says what to look at before, and what comes out. On the page
+    /// the export starts.
+    func openExportOrStart() {
+        if tool == .export { export() } else { tool = .export }
+    }
+
     func export() {
         guard exportProgress == nil, !exportWaiting else { return }
         HubMainBusy.measure("recorder.export.start")
@@ -134,7 +140,7 @@ extension EditorModel {
             } catch is CancellationError {
                 self?.exportProgress = nil
                 HubPerf.log("recorder.export cancelled: \(url.path)")
-                self?.show("Export cancelled; no file was written.", error: false)
+                self?.hint("Export cancelled; no file was written.")
             } catch {
                 self?.exportProgress = nil
                 HubPerf.log("recorder.export failed: \(error.localizedDescription)")

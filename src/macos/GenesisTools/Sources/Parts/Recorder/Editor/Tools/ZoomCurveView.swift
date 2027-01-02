@@ -40,13 +40,27 @@ struct ZoomShape {
 struct ZoomLaneCurve: View {
     let zoom: EditProject.Zoom
 
+    private static func rect(_ size: CGSize) -> CGRect { CGRect(x: 4, y: 5, width: size.width - 8, height: size.height - 11) }
+
+    /// A short block has no room for a curve that says something.
+    static func fits(_ size: CGSize) -> Bool { size.width > 46 && size.height > 16 }
+
+    /// Where words of this length stand on the block: under the line, between its two keys. nil: they would lie on a key or on a
+    /// way in or out, so the block keeps its words and gets no curve.
+    static func words(_ zoom: EditProject.Zoom, length: CGFloat, on size: CGSize) -> ClosedRange<CGFloat>? {
+        guard fits(size) else { return nil }
+        let moments = ZoomMoments(zoom), rect = rect(size)
+        let from = rect.minX + rect.width * CGFloat(moments.close) + 5.5, to = rect.minX + rect.width * CGFloat(moments.leaves) - 5
+        return to - from >= length ? from...to : nil
+    }
+
     var body: some View {
         let _ = RenderProbe.hit("recorder.zoomLaneCurve")
         Canvas { context, size in
-            // A short block has no room for a curve that says something.
-            guard size.width > 46, size.height > 16 else { return }
+            guard Self.fits(size) else { return }
             let shape = ZoomShape(zoom), moments = shape.moments
-            let rect = CGRect(x: 4, y: 5, width: size.width - 8, height: size.height - 11), ink = GraphicsContext.Shading.color(.black.opacity(0.55))
+            // With keys of its own the line goes up and down through the words, so it is lighter than they are.
+            let rect = Self.rect(size), ink = GraphicsContext.Shading.color(.black.opacity(shape.motion == nil ? 0.55 : 0.28))
             context.stroke(shape.path(in: rect), with: ink, style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
             // Its own keys are drawn over it, and they can be taken.
             guard shape.motion == nil else { return }

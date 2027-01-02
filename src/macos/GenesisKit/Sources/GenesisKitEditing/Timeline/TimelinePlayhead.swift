@@ -33,6 +33,17 @@ public struct TimelinePlayhead<Beside: View>: View {
         self.beside = beside
     }
 
+    /// How far the ground goes past each side of the plate: over the whole of a time on the ruler that the plate touches. Half
+    /// of one beside the plate reads as another time.
+    static func covers(plateX: CGFloat, scale: TimelineScale, durationUs: Int64) -> (left: CGFloat, right: CGFloat) {
+        let step = scale.labelStep(), half = CGFloat(TimelineTime.clock(durationUs, tenths: step < 1).count) * 3.7 + 1
+        func place(near x: CGFloat, _ rule: FloatingPointRoundingRule) -> CGFloat {
+            scale.x(Int64((Double(scale.us(x)) / 1_000_000 / step).rounded(rule) * step * 1_000_000))
+        }
+        let first = place(near: plateX - half, .up), last = place(near: plateX + plate + half, .down)
+        return (max(0, plateX - first + half), max(0, last + half - plateX - plate))
+    }
+
     /// The left edge of the time plate: centred on the line, and not past what is seen beside either end of the recording.
     static func plateX(at x: CGFloat, scale: TimelineScale, durationUs: Int64, trailing: CGFloat) -> CGFloat {
         min(max(0, x - plate / 2), max(0, scale.x(durationUs) + trailing - plate))
@@ -47,11 +58,13 @@ public struct TimelinePlayhead<Beside: View>: View {
         let x = scale.x(us)
         ZStack(alignment: .topLeading) {
             if skin.look == .cutout {
+                let plateX = Self.plateX(at: x, scale: scale, durationUs: durationUs, trailing: trailing), covers = Self.covers(plateX: plateX, scale: scale, durationUs: durationUs)
                 RoundedRectangle(cornerRadius: 1.5).fill(skin.colors.playhead).frame(width: 3, height: bottom - top + 18).offset(x: x - 1.5, y: top - 14).allowsHitTesting(false)
                 // The time stands on the line itself, so nobody has to look for it beside the keys.
                 Text(verbatim: skin.short(TimelineTime.clock(us, tenths: true))).font(.system(size: 13, weight: .heavy, design: skin.letters).monospacedDigit()).foregroundStyle(skin.colors.window)
                     .frame(width: Self.plate, height: 21).background(skin.colors.playhead, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .offset(x: Self.plateX(at: x, scale: scale, durationUs: durationUs, trailing: trailing), y: top - 32)
+                    .background { skin.colors.window.padding(.leading, -covers.left).padding(.trailing, -covers.right) }
+                    .offset(x: plateX, y: top - 32)
                     .allowsHitTesting(false).accessibilityHidden(true)
             } else {
                 Rectangle()

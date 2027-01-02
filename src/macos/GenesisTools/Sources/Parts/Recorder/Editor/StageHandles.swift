@@ -43,8 +43,12 @@ struct TextHandles: View {
                          }) { frame in
             frame.shadow(color: .black.opacity(0.6), radius: 1)
                 .simultaneousGesture(SpatialTapGesture().onEnded { tap in model.clickPicture(at: CGPoint(x: tap.location.x / size.width, y: tap.location.y / size.height), size: size) })
+                .simultaneousGesture(TapGesture(count: 2).onEnded {
+                    model.selectedText = id
+                    model.textToType = id
+                })
                 .onHover { inside in pointed = inside ? id : pointed == id ? nil : pointed }
-                .instantTooltip("\(note.text): drag to move")
+                .instantTooltip("\(note.text): drag to move, double-click to write")
                 .accessibilityElement()
                 .accessibilityLabel("Text \(note.text)")
                 .accessibilityAddTraits(isChosen ? [.isButton, .isSelected] : .isButton)

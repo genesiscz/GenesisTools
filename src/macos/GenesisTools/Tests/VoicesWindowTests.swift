@@ -439,6 +439,7 @@ final class VoicesWindowTests: XCTestCase {
     }
 
     func testACueWrittenIntoTheFieldOfTheWindowIsTheSentenceThatIsSpoken() async throws {
+        FieldUndo.install()
         let (model, client, _) = try await opened()
         let window = VoicesWindow.makeWindow(model: model, size: VoicesRequest([]).size)
         window.orderInForSnapshot()

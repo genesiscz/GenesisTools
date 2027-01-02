@@ -125,7 +125,7 @@ extension EditorModel {
     func normalizeLoudness(target: Double = -16) {
         guard !isNormalizing else { return }
         isNormalizing = true
-        show("Measuring the loudness…", error: false)
+        hint("Measuring the loudness…")
         applyOps(EditOp.json([.normalize(EditOp.Normalize(targetLufs: target == -16 ? nil : target))])) { [weak self] result in
             guard let self else { return }
             self.isNormalizing = false

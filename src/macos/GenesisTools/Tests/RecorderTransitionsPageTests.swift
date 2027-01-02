@@ -33,6 +33,7 @@ final class RecorderTransitionsPageTests: XCTestCase {
         XCTAssertEqual(joins.map(\.id), ["b", "c", "d"])
         XCTAssertEqual(joins.map(\.isSplit), [false, true, false])
         XCTAssertEqual(joins.map(\.isOwn), [false, false, true])
+        XCTAssertEqual(joins.map(\.transition.lookID), ["crossfade", EditProject.Transition.cut, "whip"], "a split plays nothing, so its page shows a cut")
         XCTAssertEqual(joins.map(\.atUs), [4_000_000, 8_000_000, 11_000_000])
         XCTAssertEqual(TransitionLook.joins(in: project()).map(\.atUs), joins.filter { !$0.isSplit }.map(\.atUs), "the renderer has the same joins")
         XCTAssertEqual(joins[2].roomMs, 3000, "half of each neighbour: the shorter one decides")
@@ -153,8 +154,8 @@ final class RecorderTransitionsPageTests: XCTestCase {
     func testANumberForAllChangesEveryLook() {
         let (model, link) = model(project())
         model.changeTransition(.all) { transition, _ in transition.ms = 1000 }
-        XCTAssertEqual(model.joins.map(\.transition.ms), [1000, 1000, 1000])
-        XCTAssertEqual(model.joins.map(\.transition.lookID), ["crossfade", "crossfade", "whip"])
+        XCTAssertEqual(model.seenJoins.map(\.transition.ms), [1000, 1000], "the split between them plays nothing")
+        XCTAssertEqual(model.seenJoins.map(\.transition.lookID), ["crossfade", "whip"])
         model.finishGesture()
         XCTAssertEqual(link.sentTags, ["transition", "transition"])
     }
@@ -202,10 +203,19 @@ final class RecorderTransitionsPageTests: XCTestCase {
     // MARK: The timeline
 
     func testASignIsSmallerWhereThePiecesAreShort() {
-        let joins = EditJoin.all(project()), sizes = { (pointsPerSecond: Double, chosen: String?) in JoinChips.sizes(joins, chosen: chosen, scale: TimelineScale(pointsPerSecond: pointsPerSecond)) }
+        let joins = EditJoin.all(project()), sizes = { (pointsPerSecond: Double, chosen: String?) in JoinChips.sizes(joins, selection: chosen.map { .join($0) } ?? .none, scale: TimelineScale(pointsPerSecond: pointsPerSecond)) }
         XCTAssertEqual(sizes(40, nil), ["b": .sign, "c": .dot, "d": .sign])
         XCTAssertEqual(sizes(6, nil), ["b": .dot, "c": .dot, "d": .dot])
         XCTAssertEqual(sizes(2, "c"), ["c": .sign], "no room, and only the chosen one is seen")
+    }
+
+    // Regression test: the sign lay over the grip of a chosen piece, so a hand that wanted to trim opened the transitions.
+    func testAtTheEdgesOfTheChosenPieceASignLeavesTheGripFree() {
+        let joins = EditJoin.all(project())
+        XCTAssertEqual(JoinChips.sizes(joins, selection: .clip("b"), scale: TimelineScale(pointsPerSecond: 40)), ["b": .dot, "c": .dot, "d": .sign], "the join before a piece has the id of the piece")
+        XCTAssertEqual(JoinChips.sizes(joins, selection: .clip("c"), scale: TimelineScale(pointsPerSecond: 40)), ["b": .sign, "c": .dot, "d": .dot])
+        XCTAssertEqual(joins.filter { $0.isEdge(of: "c") }.map(\.id), ["c", "d"])
+        XCTAssertEqual(joins.filter { $0.isEdge(of: nil) }, [])
     }
 
     func testTheFilmOfATileRestsBetweenTwoRounds() {

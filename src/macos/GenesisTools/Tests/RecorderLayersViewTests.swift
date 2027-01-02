@@ -241,7 +241,7 @@ final class RecorderLayersViewTests: XCTestCase {
             ["op": "audioMute", "id": "mic", "from": 1, "to": 1.5],
             ["op": "audioUnmute", "id": "mic", "part": "u1"],
         ] as NSArray)
-        XCTAssertEqual(model.mutedPartTitle(.init(id: "u1", startUs: 1_000_000, endUs: 1_500_000)), "00:01.0 to 00:01.5")
+        XCTAssertEqual(model.mutedPartTitle(.init(id: "u1", startUs: 1_000_000, endUs: 1_500_000)), "0:01.0 to 0:01.5")
     }
 
     func testLayersAppearFrontToBack() async throws {

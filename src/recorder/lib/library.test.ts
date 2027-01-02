@@ -40,15 +40,7 @@ import { Command } from "commander";
 import * as displayOpsModule from "./display-ops";
 import { applyDisplayOps, displayOpOverrides, displayOpSchema, displayTimeline, isDisplayOp } from "./display-ops";
 import * as edits from "./edit";
-import {
-    computeEdit,
-    exportAs,
-    exportProgressPrinter,
-    exportTargetOf,
-    parseExportSize,
-    renderInto,
-    withEditCancel,
-} from "./edit";
+import { computeEdit, exportAs, exportProgressPrinter, exportTargetOf, parseExportSize, renderInto } from "./edit";
 import { EditSessions } from "./edit-session";
 import { displaySwitchDepth, keepingSwitchStep, keptPlan, stepDisplaySwitch } from "./frames-movie";
 import { eventsOut, findOnScreenOf, privateData, screenTextEverySeconds } from "./fx-analysis";
@@ -77,6 +69,7 @@ import {
     proxyVideoFilter,
 } from "./proxy";
 import { copyRecording, currentGif, shareableMovie, trashRecording, trashRecordings } from "./quick-actions";
+import { withRequest } from "./request-context";
 import { screenHitsWithOps } from "./screen-ops";
 import { findOnScreen } from "./screen-search";
 import * as serviceClient from "./service-client";
@@ -663,17 +656,21 @@ describe("find-screen on a movie recording", () => {
         const { folder, project } = movieRecording();
         const hits = await findOnScreenOf(folder, async () => project, "notification");
 
+        // Two samples of a line that stands still are one hit: a counter that stood for a minute filled 60 rows.
         expect(hits.map((hit) => [hit.sec, hit.untilSec, hit.shown, hit.file, hit.lines])).toEqual([
-            [0, 1, true, undefined, ["Notification sound"]],
-            [1, 2, true, undefined, ["Notification sound"]],
+            [0, 2, true, undefined, ["Notification sound"]],
         ]);
-        expect(hits[0].boxes).toEqual([
-            { text: "Notification sound", x: 0, y: 0.19, width: 0.06, height: 0.02, untilSec: 2 },
-        ]);
+        expect(hits[0].boxes).toEqual([{ text: "Notification sound", x: 0, y: 0.19, width: 0.06, height: 0.02 }]);
         const [first] = screenHitsWithOps(hits, 6);
         expect(first.ops.hide[0]).toMatchObject({ op: "redact", from: 0, to: 2 });
-        expect(first.ops.cut).toHaveLength(1);
-        expect(await findOnScreenOf(folder, async () => project, "notification", { limit: 1 })).toHaveLength(1);
+        expect(first.ops.cut).toMatchObject([{ op: "cut", from: 0, to: 2 }]);
+        // "o" is in both lines of the first sample and in one of the second: the line that stays runs on.
+        const both = await findOnScreenOf(folder, async () => project, "o");
+        expect(both.map((hit) => [hit.sec, hit.untilSec, hit.boxes.map((box) => box.untilSec)])).toEqual([
+            [0, 1, [2, undefined]],
+            [1, 2, [undefined]],
+        ]);
+        expect(await findOnScreenOf(folder, async () => project, "o", { limit: 1 })).toHaveLength(1);
         expect(await findOnScreenOf(folder, async () => project, "   ")).toEqual([]);
     });
 
@@ -1669,13 +1666,13 @@ it("cancelled queued undo and redo preserve history and the project", async () =
     const session = await sessions.hold(path);
     await session.apply([{ op: "volume", volume: 0.4 }], { by: "fixture" });
     const undoCancel = new AbortController();
-    const undo = withEditCancel(undoCancel.signal, () => session.undo({ by: "fixture" }));
+    const undo = withRequest({ signal: undoCancel.signal }, () => session.undo({ by: "fixture" }));
     undoCancel.abort(new Error("cancelled queued undo"));
     await expect(undo).rejects.toThrow("cancelled queued undo");
     expect(session.current.project.audio.volume).toBe(0.4);
     await session.undo({ by: "fixture" });
     const redoCancel = new AbortController();
-    const redo = withEditCancel(redoCancel.signal, () => session.redo({ by: "fixture" }));
+    const redo = withRequest({ signal: redoCancel.signal }, () => session.redo({ by: "fixture" }));
     redoCancel.abort(new Error("cancelled queued redo"));
     await expect(redo).rejects.toThrow("cancelled queued redo");
     await session.redo({ by: "fixture" });

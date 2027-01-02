@@ -58,7 +58,7 @@ struct PartPill: View {
             Text(verbatim: "Part \(String(format: "%.1f s", Double(part.toUs - part.fromUs) / 1_000_000))")
                 .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                 .instantTooltip("From \(formatClock(part.fromUs, tenths: true)) to \(formatClock(part.toUs, tenths: true)); drag its edges on the timeline")
-            Button("Export") { model.tool = .export; model.export() }
+            Button("Export") { model.openExportOrStart() }
                 .buttonStyle(.genHoverPlain())
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(RecorderSkin.current.mark)

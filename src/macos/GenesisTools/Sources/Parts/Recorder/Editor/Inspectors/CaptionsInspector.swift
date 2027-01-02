@@ -1,3 +1,4 @@
+import GenesisKitEditing
 import SwiftUI
 
 struct CaptionsInspector: View {
@@ -152,25 +153,60 @@ struct ReplaceWordsRow: View {
         // A name the transcriber got wrong is wrong in every line: one replace fixes them all (one ⌘Z).
         SectionLabel(text: "Replace in every line")
         // AppKit fields: an agent's accessibility write reaches `find`, so Replace all enables for it too.
-        AgentTextField("Find words, e.g. a name it misheard", text: $find, label: "Find words",
-                       identifier: "recorder.captions.find")
-            .frame(height: 22)
+        PageField("Find words, e.g. a name it misheard", text: $find, label: "Find words", identifier: "recorder.captions.find")
         HStack(spacing: 6) {
-            AgentTextField("Replace with", text: $replacement, identifier: "recorder.captions.replace", onSubmit: {
+            PageField("Replace with", text: $replacement, identifier: "recorder.captions.replace", onSubmit: {
                 model.replaceWords(find: find, replace: replacement)
             })
-            .frame(height: 22)
-            GhostButton("Replace all", symbol: "text.badge.checkmark", tooltip: "Replace these words in every line (whole words, any case; ⌘Z takes it back)",
-                        identifier: "recorder.captions.replaceAll") { model.replaceWords(find: find, replace: replacement) }
+            PageKey("Replace all", symbol: "text.badge.checkmark", tooltip: "Replace these words in every line (whole words, any case; ⌘Z takes it back)",
+                    identifier: "recorder.captions.replaceAll") { model.replaceWords(find: find, replace: replacement) }
                 .disabled(find.trimmingCharacters(in: .whitespaces).isEmpty)
         }
         .padding(.bottom, 4)
     }
 }
 
+/// The caption line that is heard at the playhead. Only the mark of a row reads it, so a playing movie draws two marks
+/// at a change of the line and no list.
+@Observable final class CaptionLineNow {
+    fileprivate(set) var index: Int?
+
+    static func index(in lines: [CaptionTrack.Line], atSourceUs: Int64) -> Int? {
+        lines.firstIndex { ($0.fromUs..<max($0.fromUs, $0.toUs)).contains(atSourceUs) }
+    }
+
+    /// Reads the clock and draws nothing.
+    fileprivate struct Watch: View {
+        let model: EditorModel
+        let clock: PlayheadClock
+        let now: CaptionLineNow
+
+        var body: some View {
+            let _ = RenderProbe.hit("recorder.captionLineNowWatch")
+            let at = CaptionLineNow.index(in: model.zoom.captionLines, atSourceUs: TimelineMap.sourceTime(atOutput: clock.outUs, in: model.project))
+            Color.clear.onChange(of: at, initial: true) { now.index = at }.accessibilityHidden(true)
+        }
+    }
+
+    fileprivate struct Mark: View {
+        let now: CaptionLineNow
+        let index: Int
+        @Environment(\.editorSkin) private var skin
+
+        var body: some View {
+            let _ = RenderProbe.hit("recorder.captionLineNowMark")
+            if now.index == index {
+                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(skin.colors.text.opacity(0.09))
+                    .padding(.horizontal, -6).accessibilityHidden(true)
+            }
+        }
+    }
+}
+
 /// The lines of the transcript, one row each.
 struct CaptionLineRows: View {
     @Bindable var model: EditorModel
+    @State private var now = CaptionLineNow()
 
     /// "14 lines", or "2 of 14 lines edited"
     static func count(_ model: EditorModel) -> String {
@@ -182,18 +218,20 @@ struct CaptionLineRows: View {
         let _ = RenderProbe.hit("recorder.captionLineRows")
         let fixes = model.project.transcript?.fixes ?? [:]
         LazyVStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(model.zoom.captionLines.enumerated()), id: \.offset) { _, line in
+            ForEach(Array(model.zoom.captionLines.enumerated()), id: \.offset) { index, line in
                 CaptionLineRow(shown(line, fix: fixes[EditProject.TranscriptSettings.key(line)]), actions: actions(line)) {
                     CaptionLineCutButton(model: model, line: line)
                 }
+                .background { CaptionLineNow.Mark(now: now, index: index) }
             }
         }
+        .background { CaptionLineNow.Watch(model: model, clock: model.clock, now: now) }
     }
 
     /// A fix without words hides the line, and the row shows what was heard.
     private func shown(_ line: CaptionTrack.Line, fix: String?) -> CaptionLine {
         let plays = TimelineMap.outputTime(ofSource: line.fromUs, in: model.project)
-        return .init(time: plays.map { shownClock($0) },
+        return .init(time: plays.map { formatClock($0) },
               words: fix == "" ? line.text : fix ?? line.text, heard: fix == nil ? nil : line.text, isHidden: fix == "",
               name: "Caption line at \(plays.map { formatClock($0) } ?? "a part that is cut out")")
     }

@@ -287,6 +287,7 @@ private struct LookWords: View {
     let move: (String) -> Void
     let settle: (String) -> Void
     @State private var words = TypedWords()
+    @State private var choosesAll = false
     @FocusState private var types: Bool
     @Environment(\.editorSkin) private var skin
 
@@ -298,7 +299,10 @@ private struct LookWords: View {
                 .labelsHidden().textFieldStyle(.plain).lineLimit(1...6)
                 .font(.system(size: 13.5, weight: .semibold, design: .rounded)).foregroundStyle(skin.colors.text)
                 .focused($types)
-                .onSubmit(write)
+                .endsTyping(atAClickElsewhereWhile: types, selectsAll: choosesAll, write)
+                // Return and Esc give the keys back to the window, so that Space plays again.
+                .onSubmit { types = false }
+                .onExitCommand { types = false }
                 .accessibilityLabel(row.spoken ?? row.title)
                 .accessibilityIdentifier(row.id)
         }
@@ -307,10 +311,23 @@ private struct LookWords: View {
         .overlay { if types { RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(skin.colors.accent, lineWidth: 1.5) } }
         .contentShape(Rectangle())
         .onTapGesture { types = true }
+        .lookTip(row.help)
         .padding(.vertical, 2)
         .onChange(of: value, initial: true) { words.arrived(value, isTyping: types) }
         .onChange(of: words.text) { if types { move(words.text) } }
-        .onChange(of: types) { _, types in if !types { write() } }
+        .onChange(of: types) { _, types in
+            guard !types else { return }
+            choosesAll = false
+            write()
+        }
+        .task(id: row.wantsKeys != nil) {
+            guard let took = row.wantsKeys else { return }
+            // The field stands in its window only after this pass.
+            await Task.yield()
+            choosesAll = true
+            types = true
+            took()
+        }
         .task(id: words.text) {
             guard types else { return }
             try? await Task.sleep(for: .milliseconds(1500))

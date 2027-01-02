@@ -12,6 +12,47 @@ final class EditingTextTests: XCTestCase {
         XCTAssertEqual(FieldDraft.shown(draft: nil, stored: "Hello"), "Hello")
     }
 
+    private final class Typed: ObservableObject {
+        @Published var words = "first"
+    }
+
+    private struct Field: View {
+        @ObservedObject var typed: Typed
+        let axis: Axis
+
+        var body: some View { TextField("", text: $typed.words, axis: axis).frame(width: 200) }
+    }
+
+    @MainActor func testWhatIsTakenBackInAFieldIsTakenBackInItsValueToo() throws {
+        FieldUndo.install()
+        func fields(in view: NSView) -> [NSTextField] { view.subviews.flatMap { [$0 as? NSTextField].compactMap { $0 } + fields(in: $0) } }
+        func turn() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+
+        for axis in [Axis.horizontal, .vertical] {
+            let typed = Typed()
+            let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 300, height: 100), styleMask: .titled, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            let content = NSHostingView(rootView: Field(typed: typed, axis: axis))
+            window.contentView = content
+            window.orderBack(nil)
+            turn()
+            XCTAssertTrue(window.makeFirstResponder(try XCTUnwrap(fields(in: content).first)))
+            let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+            editor.selectAll(nil)
+            editor.insertText("second", replacementRange: editor.selectedRange())
+            turn()
+            XCTAssertEqual(typed.words, "second")
+            editor.undoManager?.undo()
+            turn()
+            XCTAssertEqual(editor.string, "first")
+            XCTAssertEqual(typed.words, "first", "SwiftUI alone keeps the second words")
+            editor.undoManager?.redo()
+            turn()
+            XCTAssertEqual(typed.words, "second")
+        }
+    }
+
     func testAShiftClickPicksEveryWordFromTheFirstClickAndASecondClickLetsGo() {
         let first = WordChips.picking(4, extending: false, picked: nil, anchor: nil)
         XCTAssertEqual(first.picked, 4...4)

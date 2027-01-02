@@ -97,6 +97,17 @@ test("captions stay at one height while a face comes under them for a moment", (
     expect(heights(false)).toBeGreaterThan(0.2);
 });
 
+test("a word that the voice gave no time of its own stands in the captions all the same", () => {
+    const line = "většina soli v moři pochází ze skal na pevnině";
+    // The voice says "v moři" in one breath, so "moři" begins and ends with the end of "v".
+    const said = speech(2, line, 0.5).map((fact) =>
+        fact.kind === "word" && fact.text === "moři" ? { ...fact, fromSec: 3.5, toSec: 3.5 } : fact
+    );
+    const [captions] = of(propose({ facts: factsWith(said), context: contextWith() }), "acting-captions");
+    const shown = (captions?.ops ?? []).flatMap((op) => (op.op === "text" ? [op.text] : []));
+    expect(words(shown.join(" ").toLocaleLowerCase("cs").replaceAll("\n", " "))).toEqual(words(line));
+});
+
 test("heard words are taken when they say as much and break less", () => {
     const site = words("č se stalo j ho ky obraňoval");
     expect(heardIsBetter(site, words("co se stalo já ho taky obraňoval"))).toBe(true);

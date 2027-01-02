@@ -55,6 +55,59 @@ final class RecorderHuntPreviewRebuildInputsTests: XCTestCase {
         return EditProject.whole(video: movie.path, durationUs: 2_000_000, width: 320, height: 200, cursor: cursor, recording: nil)
     }
 
+    // Regression test: a movie that reached its end kept the pause button, because no report came after the player stopped.
+    func testTheButtonFollowsAMovieThatReachesItsEnd() async throws {
+        let model = try await openModel(try await screenProject())
+        try await model.pictureSettled()
+        model.seek(1_700_000)
+        model.togglePlay()
+        XCTAssertTrue(model.isPlaying)
+        try await until("the movie reached its end", timeout: 10) { model.player.rate == 0 }
+        try await until("the button says play again") { !model.isPlaying }
+    }
+
+    // Regression test: each step of a trim makes the movie again. A new movie reports second 0 once, and the next step kept that.
+    func testThePlayheadStaysWhileATrimMakesTheMovieAgain() async throws {
+        let model = try await openModel(try await screenProject())
+        try await model.pictureSettled()
+        model.seek(500_000)
+        for gap in 0..<24 {
+            model.rebuild()
+            await model.renderTask?.value
+            // The saved change comes back while the new movie is not ready yet, and the frame is drawn again.
+            if gap.isMultiple(of: 2) { model.refreshFrame() }
+            try await Task.sleep(for: .milliseconds(gap))
+            XCTAssertEqual(Double(model.clock.outUs), 500_000, accuracy: 500, "\(gap) ms after a new movie")
+        }
+        try await model.pictureSettled()
+        XCTAssertEqual(Double(model.clock.outUs), 500_000, accuracy: 500)
+    }
+
+    func testARefusalNamesNoOp() {
+        XCTAssertEqual(EditorSession.plain("deleteClip refused, nothing was saved: the last clip cannot be deleted"), "Nothing changed: the last clip cannot be deleted")
+        XCTAssertEqual(EditorSession.plain("op 2 (zoom) refused, nothing was saved: no room"), "Nothing changed: no room")
+        XCTAssertEqual(EditorSession.plain("The movie is not there any more"), "The movie is not there any more")
+    }
+
+    // Regression test: a drawn frame (a text, a zoom, a join) had no word about its colours, so the window showed it in stronger
+    // colours than the frames beside it.
+    func testEveryFrameOfThePreviewSaysItsColours() async throws {
+        var project = try await screenProject()
+        project.texts = [EditProject.TextNote(id: "t1", startUs: 500_000, endUs: 1_500_000, text: "Hello")]
+        let model = try await openModel(project)
+        let item = try XCTUnwrap(model.player.currentItem), reader = try AVAssetReader(asset: item.asset)
+        let output = AVAssetReaderVideoCompositionOutput(videoTracks: try await item.asset.loadTracks(withMediaType: .video),
+                                                         videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        output.videoComposition = item.videoComposition
+        reader.add(output)
+        XCTAssertTrue(reader.startReading())
+        var words: [String: Int] = [:]
+        while let frame = output.copyNextSampleBuffer().flatMap(CMSampleBufferGetImageBuffer) {
+            words[CVBufferCopyAttachment(frame, kCVImageBufferColorPrimariesKey, nil) as? String ?? "nothing", default: 0] += 1
+        }
+        XCTAssertEqual(Array(words.keys), [AVVideoColorPrimaries_ITU_R_709_2], "\(words)")
+    }
+
     func testACursorOffRecordingStartsHiddenAndKeepsItsClickTrack() async throws {
         let project = try await screenProject()
         try Data(#"{"settings":{"cursor":"none"}}"#.utf8).write(to: folder.appendingPathComponent("recording.json"))

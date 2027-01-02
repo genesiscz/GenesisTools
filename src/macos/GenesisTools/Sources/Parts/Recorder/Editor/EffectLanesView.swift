@@ -128,6 +128,8 @@ struct EffectLaneView: View {
                 .contentShape(Rectangle())
                 .gesture(addGesture)
                 .contextMenu { laneMenu() }
+                // The ground of a lane with items says nothing, and the name of the lane has the same menu.
+                .accessibilityHidden(!lane.items.isEmpty)
                 .offset(x: scale.inset)
             if let dragStart, let dragNow {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -368,8 +370,10 @@ struct EffectSegment: View {
         if size.width > 24 {
             if let zoom {
                 KeyedDots(model: model, thing: zoom, id: id, scale: scale, from: from, size: size, choose: { model.selectEffect(item, seek: false) }) { change in model.updateZoom(id, change) }
+                    .contextMenu { menu() }
             } else if item.kind == .text, let note = model.project.texts?.first(where: { $0.id == id }) {
                 KeyedDots(model: model, thing: note, id: id, scale: scale, from: from, size: size, choose: { model.selectEffect(item, seek: false) }) { change in model.updateText(id, change) }
+                    .contextMenu { menu() }
             }
         }
     }
@@ -390,7 +394,7 @@ struct EffectSegment: View {
                           moveFrom = nil
                           model.endSnap()
                       }))
-                .overlay { if RecorderSkin.isCutout, let zoom { ZoomLaneCurve(zoom: zoom) } }
+                .overlay { if let zoom, hasCurve(look) { ZoomLaneCurve(zoom: zoom) } }
                 .contextMenu { menu() }
                 .instantTooltip(movable ? "\(item.label): click to edit, drag to move, drag an edge to trim, right-click for more"
                                         : "\(item.label): this clip plays at another speed; click to edit it")
@@ -401,8 +405,9 @@ struct EffectSegment: View {
                 // A tap gesture alone gives the element no AXPress, so VoiceOver and agents could not select it.
                 .accessibilityAction { model.selectEffect(item) }
                 .accessibilityAction(named: "Delete") { model.deleteEffect(item) }
-                // Outside the element above, which hides its children: each key stays a button of its own.
-                .overlay(alignment: .topLeading) { dots(look, from: scale.x(first.fromUs)).contextMenu { menu() } }
+                // Outside the element above, which hides its children: each key stays a button of its own. Its menu stands on the
+                // keys only: a menu on nothing is an element without a name and a place.
+                .overlay(alignment: .topLeading) { dots(look, from: scale.x(first.fromUs)) }
                 .liveRow(selected: selected)
                 // Last: the segment and its hit area move together (see EffectLaneView).
                 .offset(x: scale.x(first.fromUs))
@@ -427,13 +432,22 @@ struct EffectSegment: View {
         Button(item.kind == .speed ? "Play at Normal Speed" : "Delete", role: .destructive) { model.deleteEffect(item) }
     }
 
+    /// The curve of a zoom is drawn where its words have a place beside it. With keys of its own it is drawn behind them.
+    private func hasCurve(_ look: LaneBlock.Look) -> Bool {
+        RecorderSkin.isCutout && (look.wordsRoom != nil || zoom?.track != nil && ZoomLaneCurve.fits(CGSize(width: look.width, height: look.height)))
+    }
+
     private func look(width: CGFloat, selected: Bool) -> LaneBlock.Look {
         let isCutout = RecorderSkin.isCutout, label = isCutout ? item.plainLabel : item.label, isNote = isCutout && item.kind == .text && model.isNote(item.id)
         var look = LaneBlock.Look(width: width, height: height, kind: isNote ? .note : item.kind.skinKind, label: label,
                                   shortLabel: item.kind == .zoom ? label.replacingOccurrences(of: "Zoom ", with: "") : nil,
                                   isSelected: selected, rampIn: isCutout ? 0 : scale.width(Int64(item.easeInMs) * 1000),
                                   rampOut: isCutout ? 0 : scale.width(Int64(item.easeOutMs) * 1000))
-        look.symbol = isNote ? ToolNames[.notes].symbol : item.kind.symbol
+        if isCutout, let zoom, zoom.track == nil {
+            look.wordsRoom = ZoomLaneCurve.words(zoom, length: LaneBlock.length(look.shortLabel ?? label, size: look.letters), on: CGSize(width: width, height: height))
+        }
+        // The curve of a zoom says what it is, and the sign would stand on the line.
+        look.symbol = isNote ? ToolNames[.notes].symbol : hasCurve(look) ? nil : item.kind.symbol
         look.hasKeys = zoom?.track != nil || item.kind == .text && model.project.texts?.first { $0.id == item.id }?.track != nil
         return look
     }

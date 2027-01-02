@@ -78,7 +78,7 @@ struct LookSwatch: View {
 }
 
 /// The colours of the rainbow: the way to every other colour.
-private struct LookRainbow: View {
+struct LookRainbow: View {
     var size: CGFloat = 24
 
     var body: some View {

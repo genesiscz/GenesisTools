@@ -302,7 +302,7 @@ struct MusicSection: View {
         } catch {
             HubPerf.log("recorder.music.preview failed for \(music.file): \(error.localizedDescription)")
             model.notice = "The music file could not be played: \(error.localizedDescription)"
-            model.noticeIsError = true
+            model.noticeTone = .error
         }
     }
 

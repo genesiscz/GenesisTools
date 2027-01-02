@@ -13,7 +13,7 @@ extension EditorModel {
         let at = TimelineMap.sourceTime(atOutput: clock.outUs, in: project)
         guard TimelineMap.canSplit(project, atOutput: clock.outUs), let piece = TimelineMap.clip(atOutput: clock.outUs, in: project)?.clip,
               at - piece.fromUs >= Self.splitEdgeUs, piece.toUs - at >= Self.splitEdgeUs else {
-            show("The playhead is at the edge of a piece. Put it where the piece shall be split.", error: false)
+            hint("The playhead is at the edge of a piece. Put it where the piece shall be split.")
             return
         }
         edit([.split(EditOp.Split(at: playheadSourceSeconds))])
@@ -27,7 +27,7 @@ extension EditorModel {
         if let (id, span) = selectedSpan {
             // The playhead must be inside the selection, so [ and ] only ever shorten it.
             guard at > span.start, at < span.end else {
-                show("Put the playhead inside the selection to trim it there.", error: false)
+                hint("Put the playhead inside the selection to trim it there.")
                 return
             }
             let seconds = EditOpDiff.seconds(at)
@@ -35,7 +35,7 @@ extension EditorModel {
             return
         }
         guard TimelineMap.canSplit(project, atOutput: clock.outUs), let placed = TimelineMap.clip(atOutput: clock.outUs, in: project) else {
-            show("Nothing to trim here: the playhead is at the edge of a clip.", error: false)
+            hint("Nothing to trim here: the playhead is at the edge of a clip.")
             return
         }
         let range = side == .start ? (placed.clip.fromUs, at) : (at, placed.clip.toUs)
@@ -94,7 +94,7 @@ extension EditorModel {
     /// ⇧⌫: cuts the part between I and O out of the edit and puts the playhead where it was.
     func cutPart() {
         guard let part = exportPart else {
-            show("Set a part with I and O first; ⇧⌫ cuts what plays between them.", error: false)
+            hint("Set a part with I and O first; ⇧⌫ cuts what plays between them.")
             return
         }
         let op = EditOp.RangeAction(from: EditOpDiff.seconds(part.fromUs), to: EditOpDiff.seconds(part.toUs), action: "cut")
@@ -104,14 +104,14 @@ extension EditorModel {
             self.seek(part.fromUs)
             self.show("Cut \(formatClock(part.toUs - part.fromUs, tenths: true)); ⌘Z puts it back.", error: false)
         }, failed: { [weak self] reason in
-            self?.show("Nothing was cut: \(reason)", error: false)
+            self?.hint("Nothing was cut: \(reason)")
         })
     }
 
     /// Keeps only what plays between I and O.
     func keepPart() {
         guard let part = exportPart else {
-            show("Set a part with I and O first.", error: false)
+            hint("Set a part with I and O first.")
             return
         }
         let op = EditOp.RangeAction(from: EditOpDiff.seconds(part.fromUs), to: EditOpDiff.seconds(part.toUs), action: "keep")
@@ -188,7 +188,7 @@ extension EditorModel {
     func removeIdle(speed: Int? = nil) {
         guard !isRemovingIdle else { return }
         isRemovingIdle = true
-        show("Looking for parts where nothing moves and nothing is heard…", error: false)
+        hint("Looking for parts where nothing moves and nothing is heard…")
         let minSeconds = UserDefaults.standard.object(forKey: Self.idleMinKey) as? Double ?? 2
         let op = EditOp.RemoveIdle(minSeconds: minSeconds, speed: speed.map(Double.init))
         applyOps(EditOp.json([.removeIdle(op)])) { [weak self] result in

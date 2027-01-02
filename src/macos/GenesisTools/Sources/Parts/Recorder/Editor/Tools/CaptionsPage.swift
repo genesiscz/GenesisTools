@@ -30,10 +30,21 @@ struct CaptionsPage: View {
         return model.project.captions?.show != true ? "Off" : model.project.captionsLook.flatMap { model.project.looks?[$0]?.title } ?? "Whole lines"
     }
 
-
     static func tool(_ model: EditorModel) -> EditorTool {
         EditorTool(.captions, key: RecorderTools.key(.captions), says: { _ in
             [says(model), model.project.keys?.show == true ? "shortcuts" : nil, model.project.progress?.show == true ? "a bar" : nil].compactMap { $0 }.joined(separator: ", ")
-        }) { _ in AnyView(CaptionsPage(model)) }
+        }, list: { _ in AnyView(CaptionList(model: model)) }) { _ in AnyView(CaptionsPage(model)) }
+    }
+}
+
+/// The lines that the captions show: one can be corrected or hidden right where its look is chosen.
+private struct CaptionList: View {
+    let model: EditorModel
+
+    var body: some View {
+        let _ = RenderProbe.hit("recorder.captionList")
+        if model.hasTranscript, model.project.captions?.show == true {
+            ToolSection("The lines") { CaptionLineRows(model: model) } trailing: { Text(verbatim: CaptionLineRows.count(model)) }
+        }
     }
 }

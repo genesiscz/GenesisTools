@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { readProcessCommand } from "@genesiscz/utils/process-identity";
+import { analysisCachePath } from "@genesiscz/utils/recording-editor/analysis-cache";
 import { cameraMoviePath } from "@genesiscz/utils/recording-editor/camera";
 import * as denoise from "@genesiscz/utils/recording-editor/denoise";
 import {
@@ -49,14 +50,15 @@ import screenOpsFixture from "./__fixtures__/screen-hit-ops.json";
 import fixture from "./__fixtures__/service-protocol.json";
 import schemasFixture from "./__fixtures__/service-protocol.schemas.json";
 import * as edits from "./edit";
-import { editProject, type OwnedEdit, readUndoSteps, setEditOwner, withEditCancel } from "./edit";
+import { editProject, type OwnedEdit, readUndoSteps, setEditOwner } from "./edit";
 import { EditSession, EditSessions, type ProjectChanged, SAVE_DELAY_MS, withEditSession } from "./edit-session";
 import type { HeadlessDeps, RecorderHost } from "./host";
 import { EDITOR_TABS, editorWindowKeyOf, shortRecordingId } from "./library";
 import { chaptersOfPart } from "./moments";
 import { applyEdit, callerParams, redoLastEdit, sendOnce, serviceRoutedMovie, undoLastEdit } from "./movie-client";
 import { editorGolden, helloMethods, protocolJsonSchemas, screenHitOpsFixture } from "./protocol-fixtures";
-import { type RecorderService, type RecorderServiceOptions, startRecorderService } from "./service";
+import { readProgress, withRequest } from "./request-context";
+import { type RecorderService, type RecorderServiceOptions, readsForLong, startRecorderService } from "./service";
 import * as serviceClient from "./service-client";
 import { hostCloseEditor, hostStill, ServiceConnectionLost, ServiceHost, withServiceClient } from "./service-client";
 import { launchRecorderService } from "./service-launch";
@@ -150,9 +152,9 @@ async function sessionOfKind(kind: "resident" | "short-lived", path: string) {
     return <T>(work: (session: OwnedEdit) => Promise<T> | T) => withEditSession(path, work);
 }
 
-async function openSession(path: string, saveDelayMs = 10_000) {
+async function openSession(path: string, saveDelayMs = 10_000, read?: typeof edits.readRecordingFor) {
     const changes: ProjectChanged[] = [];
-    const session = await EditSession.open(path, { onChange: (change) => changes.push(change), saveDelayMs });
+    const session = await EditSession.open(path, { onChange: (change) => changes.push(change), saveDelayMs, read });
     closing.push(() => session.close());
     return { session, changes };
 }
@@ -181,6 +183,98 @@ describe("an edit session", () => {
         // The CLI's undo, after the session, reads the same history.
         session.close();
         expect((await undoEdit(path)).project.texts?.map((text) => text.text)).toEqual(["A"]);
+    });
+
+    test("a change lands while an edit before it still reads the recording", async () => {
+        const path = editFixture("gt-es-read-ahead-");
+        const read = Promise.withResolvers<void>();
+        const { session, changes } = await openSession(path, 10_000, () => read.promise);
+        const hidden = session.apply([{ op: "hideText", text: "inbox" }], { by: "editor" }).catch(String);
+        const box = await session.apply([{ op: "text", from: 1, to: 2, text: "A" }], { by: "editor" });
+
+        expect(box.revision).toBe(2);
+        read.resolve();
+        // The fixture has no movie to read, so the edit itself is refused, in its own turn and in its own words.
+        expect(await hidden).toContain("hideText refused, nothing was saved");
+        expect(changes).toHaveLength(1);
+    });
+
+    // Each of them measures the whole movie, and held every other change until it was done.
+    test("the loudness and the silent parts are measured once, and the edit takes them from the cache", async () => {
+        const path = editFixture("gt-es-measured-");
+        const { video } = readProject(path).source;
+        const bytes = Buffer.alloc(64 * 1024);
+        bytes.write(path, 0);
+        writeFileSync(video, bytes);
+        const keep = (name: string, of: unknown, data: unknown) => {
+            const cache = analysisCachePath(video, name);
+            mkdirSync(dirname(cache), { recursive: true });
+            writeFileSync(cache, SafeJSON.stringify({ key: SafeJSON.stringify(of), data }));
+        };
+        keep("loudness", { mutedTracks: [], clips: [{ fromUs: 0, toUs: 10_000_000, speed: 1 }] }, -22);
+        keep(
+            "idle",
+            {
+                durationUs: 10_000_000,
+                minUs: 2_000_000,
+                keepUs: 300_000,
+                include: true,
+                mutedTracks: [],
+                pointer: null,
+            },
+            [[4_000_000, 7_000_000]]
+        );
+        const { session } = await openSession(path);
+
+        // The movie is no movie, so a second measurement would fail.
+        const louder = await session.apply([{ op: "normalize", targetLufs: -16 }], { by: "editor" });
+        expect(louder.project.audio.volume).toBeCloseTo(2, 1);
+        const shorter = await session.apply([{ op: "removeIdle", minSeconds: 2, keepSeconds: 0.3 }], { by: "editor" });
+        expect(shorter.project.clips.map(({ fromUs, toUs }) => [fromUs, toUs])).toEqual([
+            [0, 4_000_000],
+            [7_000_000, 10_000_000],
+        ]);
+    });
+
+    test("only a call that reads the whole recording lets the later calls of its window pass", () => {
+        expect(readsForLong("edit.apply", { ops: [{ op: "text" }, { op: "hideText", text: "inbox" }] })).toBe(true);
+        expect(readsForLong("edit.apply", { ops: [{ op: "normalize" }] })).toBe(true);
+        expect(readsForLong("edit.apply", { ops: [{ op: "removeIdle" }] })).toBe(true);
+        expect(readsForLong("movie.findOnScreen", { text: "inbox" })).toBe(true);
+        expect(readsForLong("edit.apply", { ops: [{ op: "text" }, null] })).toBe(false);
+        expect(readsForLong("edit.apply", undefined)).toBe(false);
+        expect(readsForLong("edit.undo", {})).toBe(false);
+    });
+
+    test("an edit that is cancelled while it reads the recording never takes its turn", async () => {
+        const path = editFixture("gt-es-read-cancel-");
+        const read = Promise.withResolvers<void>();
+        const { session, changes } = await openSession(path, 10_000, () => read.promise);
+        const stop = new AbortController();
+        const hidden = withRequest({ signal: stop.signal }, () =>
+            session.apply([{ op: "hideText", text: "inbox" }], { by: "editor" })
+        ).catch(String);
+        stop.abort(new Error("stopped by the person"));
+        read.reject(new Error("the read ended"));
+
+        expect(await hidden).toBe("Error: stopped by the person");
+        expect(changes).toEqual([]);
+    });
+
+    test("a long read says each whole per cent one time, and only to the request it runs for", () => {
+        const heard: Array<{ fraction?: number; label?: string }> = [];
+        const read = () => {
+            const progress = readProgress("Reading the screen");
+
+            for (let done = 1; done <= 400; done++) {
+                progress(done, 400);
+            }
+        };
+        read();
+        withRequest({ progress: (update) => heard.push(update) }, read);
+
+        expect(heard).toHaveLength(101);
+        expect(heard.at(-1)).toEqual({ fraction: 1, label: "Reading the screen" });
     });
 
     test.each(["resident", "short-lived"] as const)(
@@ -492,7 +586,7 @@ describe("one undo and redo journal for the session and the file", () => {
         closing.push(() => spy.mockRestore());
         const revision = readProject(path).revision;
 
-        await expect(withEditCancel(controller.signal, () => undoEdit(path))).rejects.toThrow(
+        await expect(withRequest({ signal: controller.signal }, () => undoEdit(path))).rejects.toThrow(
             "cancelled by the caller"
         );
         // The undo's own debounced save would land by now.
@@ -2186,6 +2280,30 @@ describe("the window's REPL methods on the service", () => {
 
         expect(info.audio.volume).toBe(0.3);
         expect(readProject(path).audio.volume).toBe(0.3);
+    });
+
+    // Regression test: "Replace all" in the window came back as an agent's change, with a card about it.
+    test("a movie method that a window calls makes that window's change, and an agent's one stays an agent's", async () => {
+        const { service } = await serviceFixture({ saveDelayMs: 10_000 });
+        const path = editFixture("rs-writer-");
+        const window = await connect(service.entry);
+        const heard: RpcNotification[] = [];
+        window.onNotification((notification) => heard.push(notification));
+        await window.call<unknown>("hello", hello("host"));
+        await window.call<unknown>("session.open", { path, holder: "window-1" });
+        await window.call<unknown>("subscribe", { events: ["project.changed"] });
+        await window.call<unknown>("movie.marker", { recording: path, holder: "window-1", at: 2, label: "Mine" });
+        const agent = await connect(service.entry);
+        await agent.call<unknown>("hello", hello("client"));
+        await agent.call<unknown>("movie.marker", { recording: path, at: 3, label: "Its own" });
+        await waitUntil("both changes", () => heard.length === 2, 1_000);
+
+        expect(
+            heard.map(({ params }) => [Reflect.get(Object(params), "by"), Reflect.get(Object(params), "holder")])
+        ).toEqual([
+            ["editor", "window-1"],
+            ["agent", undefined],
+        ]);
     });
 
     // H1-112: zod drops an unknown key from a plain object, so fix({ dryRun: true }) ran the fix and saved an undo step.

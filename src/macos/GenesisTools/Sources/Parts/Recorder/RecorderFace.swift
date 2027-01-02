@@ -790,7 +790,7 @@ private func runSnapshot(_ request: RecorderRequest, to path: String) -> Never {
 func stillFrames(project: EditProject, atOutput times: [Int64], zoom: ZoomState, maxHeight: Int = 1080) async throws -> [CGImage] {
     let asset = AVURLAsset(url: URL(fileURLWithPath: project.source.video))
     let rendered = try await EditRenderer.render(project: project, asset: asset, zoom: zoom, maxHeight: maxHeight)
-    await EditRenderer.drawSDRIfHDR(rendered.videoComposition, source: asset)
+    await EditRenderer.drawAsSDR(rendered.videoComposition, source: asset)
     let generator = AVAssetImageGenerator(asset: rendered.composition)
     generator.videoComposition = rendered.videoComposition
     generator.requestedTimeToleranceBefore = .zero
@@ -809,7 +809,7 @@ func stillFrame(project: EditProject, atOutput outUs: Int64, zoom: ZoomState, ma
                 size: EditProject.OutputSize? = nil, asset opened: AVURLAsset? = nil) async throws -> CGImage {
     let asset = opened ?? AVURLAsset(url: URL(fileURLWithPath: project.source.video))
     let rendered = try await EditRenderer.render(project: project, asset: asset, zoom: zoom, maxHeight: maxHeight, size: size)
-    await EditRenderer.drawSDRIfHDR(rendered.videoComposition, source: asset)
+    await EditRenderer.drawAsSDR(rendered.videoComposition, source: asset)
     let generator = AVAssetImageGenerator(asset: rendered.composition)
     generator.videoComposition = rendered.videoComposition
     generator.requestedTimeToleranceBefore = .zero

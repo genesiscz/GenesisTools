@@ -95,10 +95,13 @@ struct EditorPicture: View {
             // On the preview's bottom edge: over the transport bar it covered the play buttons.
             .overlay(alignment: .bottom) {
                 if let notice = model.notice {
-                    NoticePill(text: notice, isError: model.noticeIsError,
+                    NoticePill(text: notice, tone: model.noticeTone,
                                fixes: model.noticeIsError
                                    ? [.details(FailureReport.unexpected(notice, outcome: notice, action: "Edit the recording", area: "recorder", app: .launch))] : [],
                                dismiss: { model.notice = nil })
+                        // The pill is clear glass for a panel: over a bright picture its white words could not be read.
+                        .background(Color(white: 0.1).opacity(0.92), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .environment(\.colorScheme, .dark)
                         .padding(.bottom, 12)
                         .id(notice)
                 }

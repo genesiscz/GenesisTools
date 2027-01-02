@@ -913,18 +913,17 @@ struct EditRenderer {
 
     static func us(_ value: Int64) -> CMTime { CMTime(value: value, timescale: 1_000_000) }
 
-    /// An HDR source (PQ or HLG) draws the composition as Rec. 709 SDR, for the preview and the still and sheet frames.
-    /// Left unset, the composition's output kept the source's PQ: the preview layer showed it dimmed and a still's
-    /// 8-bit picture came out at about 60% of its brightness (mean luma 18 against 31 at 30 s of a 100-nit iPhone screen
-    /// recording; 32 for a PQ to SDR map with 100 nits as white). The export keeps its own path: H.264 is SDR there
-    /// already, and an HEVC export keeps the HDR.
-    static func drawSDRIfHDR(_ composition: AVMutableVideoComposition, source asset: AVAsset) async {
-        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
-              let format = try? await track.load(.formatDescriptions).first,
-              let transfer = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String,
-              [kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String,
-               kCMFormatDescriptionTransferFunction_ITU_R_2100_HLG as String].contains(transfer) else { return }
-        composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+    /// The preview and the still and sheet frames are drawn as Rec. 709 SDR (with the wide colours of a P3 recording).
+    /// Left unset, a frame that the renderer draws (a text, a zoom, a join) says nothing about its colours, while the frames
+    /// beside it have the source's word: the window showed the red of a zoom as FF1900 and the same red beside it as EA3A24.
+    /// An HDR source (PQ or HLG) kept its PQ: the preview layer showed it dimmed and a still's 8-bit picture came out at
+    /// about 60% of its brightness (mean luma 18 against 31 at 30 s of a 100-nit iPhone screen recording; 32 for a PQ to SDR
+    /// map with 100 nits as white). The export keeps its own path: its encoder says the colours, H.264 is SDR there already,
+    /// and an HEVC export keeps the HDR.
+    static func drawAsSDR(_ composition: AVMutableVideoComposition, source asset: AVAsset) async {
+        let format = try? await asset.loadTracks(withMediaType: .video).first?.load(.formatDescriptions).first
+        let primaries = format.flatMap { CMFormatDescriptionGetExtension($0, extensionKey: kCMFormatDescriptionExtension_ColorPrimaries) as? String }
+        composition.colorPrimaries = primaries == AVVideoColorPrimaries_P3_D65 ? AVVideoColorPrimaries_P3_D65 : AVVideoColorPrimaries_ITU_R_709_2
         composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
         composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
     }

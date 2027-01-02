@@ -58,7 +58,7 @@ private struct ToolTile<Picture: View>: View {
                     .overlay { if isOn { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(skin.colors.text, lineWidth: 3).padding(-5.5) } }
                 if isNamed {
                     Text(verbatim: title).font(.system(size: 12, weight: isOn ? .bold : .semibold, design: .rounded)).foregroundStyle(isOn ? skin.colors.text : skin.colors.dim).lineLimit(2).multilineTextAlignment(.center)
-                        .lineSpacing(-1).minimumScaleFactor(0.8).padding(.horizontal, -4)
+                        .lineSpacing(-1).minimumScaleFactor(0.8).padding(.horizontal, -2)
                 }
             }
             .contentShape(Rectangle())

@@ -19,10 +19,10 @@ struct MarkdownNotice: Identifiable {
         /// Something failed and needs the reader ("The note could not be saved").
         case error
 
-        /// The shared pill has no info look of its own: an info note reads as a success.
         var pill: NoticePill.Tone {
             switch self {
-            case .success, .info: return .success
+            case .success: return .success
+            case .info: return .info
             case .warning: return .warning
             case .error: return .error
             }

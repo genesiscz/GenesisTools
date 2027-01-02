@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdtemp, rename, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -9,6 +8,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { fillerListsOf, MeetingsConfigStore } from "@genesiscz/utils/meetings/config";
 import { mapFields } from "@genesiscz/utils/object";
 import { isArbitrationBusy, withPathArbitrationSync } from "@genesiscz/utils/process/path-arbitration";
+import { cachedAnalysis } from "@genesiscz/utils/recording-editor/analysis-cache";
 import { type AudioFacts, audioLanesOf, movieTracksPlayed } from "@genesiscz/utils/recording-editor/audio-lanes";
 import { bubbleFromSidecar, cameraMoviePath, readCameraSidecar } from "@genesiscz/utils/recording-editor/camera";
 import { cutIssues, type EditIssue } from "@genesiscz/utils/recording-editor/check";
@@ -96,6 +96,7 @@ import {
     recordedMarkersOf,
 } from "./moments";
 import { PROXY_FILE, proxyAudioInputPaths, proxySoundSources } from "./proxy";
+import { requestSignal, requestWriter, throwIfRequestCancelled } from "./request-context";
 import { hostExport } from "./service-client";
 
 const { log } = logger.scoped("recorder-edit");
@@ -229,21 +230,28 @@ export function ownedEdit(editPath: string): OwnedEdit | undefined {
     return editOwner?.sessionOf(editPath);
 }
 
-const editCancel = new AsyncLocalStorage<AbortSignal>();
+/** Ops that read the whole recording once; the analysis cache keeps what they read. */
+const READS_RECORDING: ReadonlySet<string> = new Set<EditOp["op"]>([
+    "hideText",
+    "hidePrivate",
+    "speedUpWaits",
+    "removeIdle",
+    "normalize",
+]);
 
-/**
- * Runs `work` with `signal` as the cancel of every edit it makes: `editProject` and an open session check it right
- * before they change or save, so a request the caller cancelled (the recorder service's `$/cancel`) never saves after
- * its cancel was answered. The REPL's Movie methods reach these functions through layers that take no signal, so the
- * service sets it once around each request instead.
- */
-export function withEditCancel<T>(signal: AbortSignal, work: () => T): T {
-    return editCancel.run(signal, work);
+/** Takes the name of an op as it came, also before anything checked it. */
+export function readsRecording(name: unknown): boolean {
+    return typeof name === "string" && READS_RECORDING.has(name);
 }
 
-/** Throws the cancel of the request this runs for (an RpcError of code 1013 from the service), if it came. */
-export function throwIfEditCancelled(): void {
-    editCancel.getStore()?.throwIfAborted();
+/**
+ * Reads what `ops` need of the recording into the analysis cache, and changes nothing. An open session does it before
+ * the ops take their turn: a first read takes minutes, and every change behind it would wait and then be too late.
+ */
+export async function readRecordingFor(project: EditProject, ops: readonly EditOp[]): Promise<void> {
+    for (const op of ops.filter(({ op }) => readsRecording(op))) {
+        await probeFacts({ project, op });
+    }
 }
 
 /** The edit file of a recording argument, whether or not it exists yet. */
@@ -517,7 +525,7 @@ export async function editProject(
     const { baseRevision } = options;
 
     if (owned) {
-        const answer = await owned.apply(ops, { by: "agent", ...options });
+        const answer = await owned.apply(ops, { ...requestWriter(), ...options });
         owned.flush();
         return { path, fresh: false, ...answer };
     }
@@ -546,7 +554,7 @@ export async function editProject(
 
         const base = opened;
         const next = edit.project;
-        throwIfEditCancelled();
+        throwIfRequestCancelled();
         const attempt = saveIfAt(base.path, base.fresh ? null : base.project.revision, () => {
             const written = writeProject(base.path, next);
             pushUndo({
@@ -784,6 +792,31 @@ export async function transcriptWords(value: string, options: { at?: TimeValue }
     });
 }
 
+/**
+ * A measurement of the movie that the analysis cache keeps, so that an op that was read ahead finds it in its turn.
+ * `of` is all that the answer depends on besides the movie.
+ */
+async function measuredOnce<T>({
+    video,
+    name,
+    of,
+    schema,
+    measure,
+}: {
+    video: string;
+    name: string;
+    of: Record<string, unknown>;
+    schema: z.ZodType<T>;
+    measure: () => Promise<T>;
+}): Promise<T> {
+    // A movie that is not there has no content key; the measurement says so in its own words.
+    return existsSync(video)
+        ? cachedAnalysis({ video, name, key: SafeJSON.stringify(of), schema, compute: measure })
+        : measure();
+}
+
+const idleSchema = z.array(z.tuple([z.number(), z.number()]));
+
 /** What an op needs measured on the movie before it applies: idle stretches, the loudness, or the transcript. */
 async function probeFacts({
     project,
@@ -814,14 +847,18 @@ async function probeFacts({
     }
 
     if (op.op === "removeIdle") {
+        const { video, durationUs, cursor } = project.source;
+        const minUs = op.minSeconds * 1_000_000;
+        const keepUs = op.keepSeconds * 1_000_000;
+        const { include, mutedTracks } = project.audio;
+        const pointer = cursor && existsSync(cursor) ? [cursor, statSync(cursor).size, statSync(cursor).mtimeMs] : null;
         return {
-            idleUs: await findIdle({
-                video: project.source.video,
-                durationUs: project.source.durationUs,
-                minUs: op.minSeconds * 1_000_000,
-                keepUs: op.keepSeconds * 1_000_000,
-                audio: project.audio,
-                cursor: project.source.cursor,
+            idleUs: await measuredOnce({
+                video,
+                name: "idle",
+                of: { durationUs, minUs, keepUs, include, mutedTracks, pointer },
+                schema: idleSchema,
+                measure: () => findIdle({ video, durationUs, minUs, keepUs, audio: project.audio, cursor }),
             }),
         };
     }
@@ -839,10 +876,9 @@ async function probeFacts({
             video = clean.path;
             lanes = clean.lanes;
         }
-        const lufs = await integratedLoudness({
-            video,
+        const heard = {
             mutedTracks: project.audio.mutedTracks,
-            clips: project.clips,
+            clips: project.clips.map(({ fromUs, toUs, speed }) => ({ fromUs, toUs, speed })),
             ...(facts && lanes
                 ? {
                       mix: {
@@ -851,8 +887,16 @@ async function probeFacts({
                       },
                   }
                 : {}),
-        });
-        return { loudnessLufs: lufs ?? null };
+        };
+        return {
+            loudnessLufs: await measuredOnce({
+                video,
+                name: "loudness",
+                of: heard,
+                schema: z.number().nullable(),
+                measure: async () => (await integratedLoudness({ video, ...heard })) ?? null,
+            }),
+        };
     }
 
     if (op.op === "denoise" && op.enabled !== false && existsSync(project.source.video)) {
@@ -1528,7 +1572,7 @@ async function cleanRecordingAudio(options: {
 }): Promise<{ path: string; made: boolean; lanes: EditProject["audio"]["lanes"] }> {
     const { project, facts, settings } = options;
     const source = project.source.video;
-    const signal = editCancel.getStore();
+    const signal = requestSignal();
     const clean =
         facts.movieTracks > 0
             ? await ensureDenoisedSource({ source, settings, signal })

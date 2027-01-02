@@ -1,3 +1,4 @@
+import GenesisKitEditing
 import SwiftUI
 
 // fx B (round 4): the inspector controls of private data (Hide tab), the smooth cursor (Cursor tab) and the typing and
@@ -43,8 +44,10 @@ extension EditorModel {
     var fxRecordingPath: String { store.url.path }
 
     /// Lists `T` rows from a movie method (or its CLI); `done` gets them or the failure in words.
-    func fxList<T: Decodable>(_ method: String, argv: [String], done: @escaping @MainActor (Result<[T], FxListFailure>) -> Void) {
-        ask(method, [:], argv: argv, timeout: 30 * 60) { result in
+    @discardableResult
+    func fxList<T: Decodable>(_ method: String, argv: [String], onProgress: ((LiveRecordingRPCClient.CallProgress) -> Void)? = nil,
+                              done: @escaping @MainActor (Result<[T], FxListFailure>) -> Void) -> Int? {
+        ask(method, [:], argv: argv, timeout: 30 * 60, onProgress: onProgress) { result in
             switch result {
             case let .success(data):
                 guard let rows = try? HubPerf.measure("recorder.fx.decode", "\(data.count) bytes", { try JSONDecoder().decode([T].self, from: data) }) else {
@@ -68,7 +71,7 @@ extension EditorModel {
             TimelineMap.outputTime(ofSource: fromUs, in: project)
         }
         guard let out = firstShown else {
-            show("That moment was cut from the edit.", error: false)
+            hint("That moment was cut from the edit.")
             return
         }
         player.pause()
@@ -90,12 +93,14 @@ struct PrivateDataSection: View {
     @Bindable var model: EditorModel
     @State private var hits: [PrivateHitRow]?
     @State private var picked: Set<String> = []
-    @State private var busy = false
     @State private var failure: String?
     @State private var phrase = ""
     /// Off: the text is hidden in a fixed header too. A fixed area can hold a name or a contract number, so leaving
     /// it visible is the reader's explicit choice, never the default.
     @State private var keepFixedAreas = false
+
+    /// Both parts of the section read the same screen, and its answer is the same list of hidden parts.
+    private var busy: Bool { model.screenReads[.hideText] != nil || model.screenReads[.privateData] != nil }
 
     /// The op the Hide button sends. Fixed areas stay hidden unless the person chose to leave them visible.
     static func hideTextOp(_ text: String, leaveFixed: Bool) -> EditOp {
@@ -107,30 +112,27 @@ struct PrivateDataSection: View {
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: "Hide a text everywhere")
             HStack(spacing: 6) {
-                TextField("Words on the screen", text: $phrase)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { hideText() }
-                    .accessibilityIdentifier("recorder.hide.textField")
-                Button("Hide") { hideText() }
+                PageField("Words on the screen", text: $phrase, identifier: "recorder.hide.textField", onSubmit: { hideText() })
+                PageKey("Hide", tooltip: "Finds every place the words show (OCR on this Mac) and blurs each one while it shows; the blur follows a scroll",
+                        identifier: "recorder.hide.textButton") { hideText() }
                     .disabled(busy || phrase.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .buttonStyle(.genHoverPlain())
-                    .instantTooltip("Finds every place the words show (OCR on this Mac) and blurs each one while it shows; the blur follows a scroll")
-                    .accessibilityIdentifier("recorder.hide.textButton")
             }
-            Toggle("Leave fixed areas visible", isOn: $keepFixedAreas)
-                .toggleStyle(.checkbox)
-                .font(.system(size: 11.5))
+            ScreenReadRow(model: model, use: .hideText)
+            SwitchRow("Leave fixed areas visible", isOn: $keepFixedAreas)
                 .instantTooltip("On: a header or bar that stays still while the page scrolls keeps the text. Leave it off when such an area can show a name or a number")
                 .accessibilityIdentifier("recorder.hide.keepFixed")
-            SectionLabel(text: "Private data", value: hits.map { Plural.count($0.count, "hit") })
+            SectionLabel(text: "Private data", value: hits.map { Plural.count($0.count, "hit") }).padding(.top, 6)
             Text("Emails, tokens and keys, phone numbers, IBANs and card numbers on the screen. The text is read on this Mac with Vision; nothing leaves it.")
                 .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
                 .fixedSize(horizontal: false, vertical: true)
-            WideButton(title: busy ? "Reading the screen…" : (hits == nil ? "Find private data" : "Find again"),
-                       systemImage: "text.viewfinder") { find() }
-                .disabled(busy)
-                .instantTooltip("Reads the screen text (a movie: one frame a second, the first time can take minutes) and lists what looks private")
-                .accessibilityIdentifier("recorder.hide.findPrivate")
+            if model.screenReads[.privateData] != nil {
+                ScreenReadRow(model: model, use: .privateData)
+            } else {
+                WideButton(title: hits == nil ? "Find private data" : "Find again", systemImage: "text.viewfinder") { find() }
+                    .disabled(busy)
+                    .instantTooltip("Reads the screen text (a movie: one frame a second, the first time can take minutes) and lists what looks private")
+                    .accessibilityIdentifier("recorder.hide.findPrivate")
+            }
             if let failure {
                 FailureInline(message: failure, outcome: "The private parts could not be found", action: "Find private text on screen", area: "recorder", identifier: "recorder.hide.failure", retry: { find() })
             }
@@ -182,16 +184,17 @@ struct PrivateDataSection: View {
     }
 
     private func find() {
-        busy = true
         failure = nil
-        model.fxList("privateData", argv: ["recorder", "private-data", model.fxRecordingPath, "--json"]) { (result: Result<[PrivateHitRow], FxListFailure>) in
-            busy = false
-            switch result {
-            case let .success(rows):
-                hits = rows
-                picked = Set(rows.filter { !$0.hidden }.map(\.id))
-            case let .failure(problem):
-                failure = "The screen text was not read: \(problem.reason)"
+        model.readScreen(for: .privateData) { step in
+            model.fxList("privateData", argv: ["recorder", "private-data", model.fxRecordingPath, "--json"], onProgress: step) { (result: Result<[PrivateHitRow], FxListFailure>) in
+                let wasStopped = model.endScreenRead(for: .privateData)
+                switch result {
+                case let .success(rows):
+                    hits = rows
+                    picked = Set(rows.filter { !$0.hidden }.map(\.id))
+                case let .failure(problem):
+                    if !wasStopped { failure = "The screen text was not read: \(problem.reason)" }
+                }
             }
         }
     }
@@ -199,33 +202,35 @@ struct PrivateDataSection: View {
     private func hideText() {
         let text = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !busy else { return }
-        busy = true
         let leaveFixed = keepFixedAreas
-        model.applyOps(EditOp.json([Self.hideTextOp(text, leaveFixed: leaveFixed)])) { result in
-            busy = false
-            switch result {
-            case .success:
-                model.show(leaveFixed
-                    ? "Hid “\(text)” where it moves; a header or bar that stays still was left visible. ⌘Z brings it back."
-                    : "Hid every place “\(text)” shows. ⌘Z brings it back.", error: false)
-                phrase = ""
-            case let .failure(failure):
-                model.show("Nothing was hidden: \(failure.reason)", error: true)
+        model.readScreen(for: .hideText) { step in
+            model.applyOps(EditOp.json([Self.hideTextOp(text, leaveFixed: leaveFixed)]), onProgress: step) { result in
+                let wasStopped = model.endScreenRead(for: .hideText)
+                switch result {
+                case .success:
+                    model.show(leaveFixed
+                        ? "Hid “\(text)” where it moves; a header or bar that stays still was left visible. ⌘Z brings it back."
+                        : "Hid every place “\(text)” shows. ⌘Z brings it back.", error: false)
+                    phrase = ""
+                case let .failure(failure):
+                    if wasStopped { model.hint("Stopped. “\(text)” was not hidden.") } else { model.show("Nothing was hidden: \(failure.reason)", error: true) }
+                }
             }
         }
     }
 
     private func hide(_ ids: [String]) {
         guard !ids.isEmpty else { return }
-        busy = true
-        model.applyOps(EditOp.json([.hidePrivate(EditOp.HidePrivate(ids: ids))])) { result in
-            busy = false
-            switch result {
-            case .success:
-                model.show("Hid \(Plural.count(ids.count, "private hit")) while they show. ⌘Z brings them back.", error: false)
-                find()
-            case let .failure(failure):
-                model.show("Nothing was hidden: \(failure.reason)", error: true)
+        model.readScreen(for: .privateData) { step in
+            model.applyOps(EditOp.json([.hidePrivate(EditOp.HidePrivate(ids: ids))]), onProgress: step) { result in
+                let wasStopped = model.endScreenRead(for: .privateData)
+                switch result {
+                case .success:
+                    model.show("Hid \(Plural.count(ids.count, "private hit")) while they show. ⌘Z brings them back.", error: false)
+                    find()
+                case let .failure(failure):
+                    if wasStopped { model.hint("Stopped. Nothing was hidden.") } else { model.show("Nothing was hidden: \(failure.reason)", error: true) }
+                }
             }
         }
     }

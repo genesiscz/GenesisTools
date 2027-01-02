@@ -61,6 +61,7 @@ final class FakeServiceLink: RecorderServiceLink {
               completion: @escaping (Result<Any?, Error>) -> Void) -> Int? {
         calls.append((method, params))
         timeouts[method] = timeout
+        if let onProgress { steps[method] = onProgress }
         let result: Result<Any?, Error>
         do {
             result = .success(try answer(method, params))
@@ -76,6 +77,11 @@ final class FakeServiceLink: RecorderServiceLink {
         }
         return calls.count
     }
+
+    /// What each method's last call does at a step of the service.
+    private(set) var steps: [String: (LiveRecordingRPCClient.CallProgress) -> Void] = [:]
+    private(set) var cancelled: [Int] = []
+    func cancel(_ id: Int) { cancelled.append(id) }
 
     /// Delivers the held answers in the order of their calls.
     func deliver() {

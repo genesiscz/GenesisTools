@@ -24,18 +24,18 @@ struct WordCutTiles: View {
     private var calm: some View {
         // One column: the head of a page lays its parts over each other.
         VStack(alignment: .leading, spacing: 6) {
-            if hasSplit { WideButton(title: "Split at the playhead", systemImage: "scissors") { model.splitAtPlayhead() }.instantTooltip("Splits the piece under the playhead in two (S)") }
+            if hasSplit { WideSplitKey(model: model) }
             Label("Nothing to cut: no long pause, no filler, no slip", systemImage: "checkmark").font(.system(size: 12.5, weight: .semibold, design: .rounded)).foregroundStyle(.black.opacity(0.7))
                 .accessibilityIdentifier("recorder.words.nothing")
         }
     }
 
     private func row(_ tiles: [Tile]) -> some View {
-        ToolTiles(tiles, chosen: nil, columns: max(2, tiles.count), height: 50, title: \.title, pick: { tile in
+        ToolTiles(tiles, chosen: nil, columns: tiles.count, height: 50, title: \.title, pick: { tile in
             guard let kind = tile.kind else { return model.splitAtPlayhead() }
             guard let cuts else {
                 if model.lineWordsFailure != nil, !model.isReadingLineWords { return model.readLineWords() }
-                return model.show("The words are not read yet.", error: false)
+                return model.hint("The words are not read yet.")
             }
             model.cut(kind, of: cuts)
         }) { tile in

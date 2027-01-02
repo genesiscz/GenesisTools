@@ -135,6 +135,8 @@ package enum SnapshotViewTree {
         // The type ids were checked above, so these casts cannot fail.
         AXValueGetValue(positionValue as! AXValue, .cgPoint, &point)
         AXValueGetValue(sizeValue as! AXValue, .cgSize, &extent)
+        // SwiftUI gives an element that draws nothing a place without end.
+        guard point.x.isFinite, point.y.isFinite, extent.width.isFinite, extent.height.isFinite else { return nil }
         return CGRect(origin: point, size: extent)
     }
 }

@@ -9,7 +9,7 @@ import { RPC_ERRORS, RpcError } from "@genesiscz/utils/screen-recorder/control";
 import { callTimeoutFor } from "@genesiscz/utils/screen-recorder/live";
 import { RECORDING_EVENT, RECORDINGS_CHANGED } from "@genesiscz/utils/screen-recorder/service-link";
 import { z } from "zod";
-import { editPathOf, editProject, setEditOwner, withEditCancel } from "./edit";
+import { editPathOf, editProject, readsRecording, setEditOwner } from "./edit";
 import {
     type ChangeWriter,
     type EditSession,
@@ -20,6 +20,7 @@ import {
 import { ConnectedAppHost, type HeadlessDeps, HeadlessHost, type HostCallContext, type RecorderHost } from "./host";
 import { listLibrary, runFaceProcess } from "./library";
 import { searchLibrary } from "./moments";
+import { withRequest } from "./request-context";
 import { setRecorderHostResolver } from "./service-client";
 import {
     HOST_METHODS,
@@ -106,8 +107,24 @@ export type ServiceStart = { status: "started"; service: RecorderService } | { s
 
 const movieHandle = moviesApi.handles.find((handle) => handle.name === "Movie");
 const movieTable = { methods: movieHandle?.methods ?? [] };
+
+/** The reads of a movie that take minutes the first time; the analysis cache keeps what they read. */
+const LONG_READS: ReadonlySet<string> = new Set(
+    ["findOnScreen", "findText", "privateData", "verifyHidden", "waits"].map((name) => `movie.${name}`)
+);
+
+/** A call that first reads the whole recording, so the calls after it do not wait for it. */
+export function readsForLong(method: string, params: unknown): boolean {
+    if (method !== "edit.apply") {
+        return LONG_READS.has(method);
+    }
+
+    const ops = typeof params === "object" && params !== null ? Reflect.get(params, "ops") : undefined;
+    return Array.isArray(ops) && ops.some((op) => readsRecording(op?.op));
+}
 const libraryTable = { methods: moviesApi.methods.filter((method) => ["list", "search"].includes(method.name)) };
-const recordingParams = z.object({ recording: z.string().min(1) }).passthrough();
+/** `holder`: the editor window that calls, so it knows its own change again. */
+const recordingParams = z.object({ recording: z.string().min(1), holder: z.string().optional() }).passthrough();
 
 function byOf(connection: Connection): string {
     return connection.state.role === "host" ? "editor" : "agent";
@@ -561,10 +578,11 @@ export async function startRecorderService(options: RecorderServiceOptions = {})
         }
 
         if (movies.has(method)) {
-            const { recording, ...rest } = recordingParams.parse(params ?? {});
+            const { recording, holder, ...rest } = recordingParams.parse(params ?? {});
             // A REPL method reads the edit file: an open session's changes not saved yet reach it first.
             openSessionOf(recording)?.flush();
-            return movies.call(method, rest, { recording });
+            const call = () => movies.call(method, rest, { recording });
+            return holder ? withRequest({ writer: writerOf(connection, holder) }, call) : call();
         }
 
         if (library.has(method)) {
@@ -604,9 +622,13 @@ export async function startRecorderService(options: RecorderServiceOptions = {})
         logScope: "recorder-service",
         protocol: SERVICE_PROTOCOL,
         state: () => ({ id: ++lastConnectionId, holds: new Map(), gestures: new Map(), recordings: new Set() }),
+        // A person goes on with the edit while the screen of a long movie is read.
+        aside: readsForLong,
         // A cancelled request's edit never lands: every edit it makes checks this request's signal before it saves.
         call: ({ method, params, connection, context }) =>
-            withEditCancel(context.signal, () => answer(method, params, connection, context)),
+            withRequest({ signal: context.signal, progress: (update) => context.progress(update) }, () =>
+                answer(method, params, connection, context)
+            ),
         onClose: (connection) => {
             for (const [key, path] of connection.state.gestures) {
                 sessions.get(path)?.cancelGesture(key);

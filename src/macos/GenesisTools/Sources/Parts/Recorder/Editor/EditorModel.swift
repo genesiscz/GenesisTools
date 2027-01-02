@@ -55,6 +55,7 @@ final class EditorModel {
     @ObservationIgnored let zoom: ZoomState
     @ObservationIgnored var asset: AVURLAsset
     @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var playerWatch: NSKeyValueObservation?
     @ObservationIgnored var renderTask: Task<Void, Never>?
     @ObservationIgnored var renderID: UUID?
     @ObservationIgnored var rebuildSoon: DispatchWorkItem?
@@ -133,8 +134,11 @@ final class EditorModel {
     /// True while a continuous change is open (not one undo step yet).
     var edited = false
     var exportProgress: Double?
+    /// The reads of the recording's screen text that run now (EditorModel+ScreenRead.swift).
+    var screenReads: [ScreenRead.Use: ScreenRead] = [:]
     var notice: String?
-    var noticeIsError = false
+    var noticeTone = NoticePill.Tone.success
+    var noticeIsError: Bool { noticeTone == .error }
     /// Why the preview has no picture (the movie cannot be read, the edit keeps nothing); the preview shows it in place
     /// of the picture with Try again. Nil while the preview plays.
     var previewProblem: PreviewProblem?
@@ -180,6 +184,8 @@ final class EditorModel {
     var screenTextKnown: Bool?
     /// The moment last clicked in the Find tab.
     var selectedScreenHit: Int?
+    /// A text that was just added, or double-clicked in the picture: what is typed next are its words, not keys of the window.
+    var textToType: String?
     @ObservationIgnored var screenSearchRevision = 0
     /// Edit ops this window runs through `tools recorder apply`: their saved edit is this window's own change, so it is
     /// adopted without the banner of an outside edit.
@@ -192,6 +198,8 @@ final class EditorModel {
     var isDrawn = false
     /// Where the movie that is being built goes on; nil while none is built.
     @ObservationIgnored var keptUs: Int64?
+    /// The newest seek that the player has not finished.
+    @ObservationIgnored var seekID: UUID?
     /// How often the paused frame was drawn again.
     @ObservationIgnored var refreshes = 0
     /// The window around it says itself what changed: no banner, no flash and no jump for an edit from outside.
@@ -231,9 +239,14 @@ final class EditorModel {
         let interval = CMTime(value: 1, timescale: 30)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                // Until a seek is done the player tells where it was: a movie that it just got stands at 0.
+                guard let self, self.seekID == nil else { return }
                 self.playbackTick(outUs: Int64((time.seconds * 1_000_000).rounded()), playing: self.player.rate != 0)
             }
+        }
+        // The last tick of a movie can come before the player stops, and then only the player itself says that it did.
+        playerWatch = player.observe(\.rate) { [weak self] _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.followPlayer() } }
         }
         store.onExternalChange = { [weak self] next in self?.fileChanged(next) }
         store.watch()
@@ -338,7 +351,13 @@ final class EditorModel {
 
     func show(_ text: String, error: Bool) {
         notice = text
-        noticeIsError = error
+        noticeTone = error ? .error : .success
+    }
+
+    /// What is no success: a hint, work that began, or an answer as "Nothing to undo".
+    func hint(_ text: String) {
+        notice = text
+        noticeTone = .info
     }
 
     func close() {
@@ -358,6 +377,7 @@ final class EditorModel {
         player.pause()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
+        playerWatch = nil
     }
 }
 

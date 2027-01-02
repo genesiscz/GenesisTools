@@ -11,6 +11,33 @@ extension EditorModel {
         if let outUs = Self.look(into: span, from: clock.outUs, comesInUs: comesInUs, in: project) { seek(outUs) }
     }
 
+    /// The same for a new zoom: at its first picture nothing is closer yet.
+    func goInto(_ span: (startUs: Int64, endUs: Int64), zoom id: String, of project: EditProject) {
+        goInto(span, comesInUs: Int64(project.zooms.first { $0.id == id }?.easeInMs ?? 0) * 1000)
+    }
+
+    /// The first time in the movie as it plays at which an element stands there whole: a mark at its first picture is only a
+    /// dot, and a text is not there yet. Nil: nothing of it plays.
+    func wholeAt(_ selection: EditorSelection, _ span: (start: Int64, end: Int64)) -> Int64? {
+        guard let shown = TimelineMap.shown(fromUs: span.start, toUs: span.end, in: project) else { return nil }
+        let comesInUs: Int64 = switch selection {
+        case let .zoom(id): project.zooms.first { $0.id == id }.map { Int64($0.easeInMs) * 1000 } ?? 0
+        case let .shape(id):
+            switch project.shapes?.first(where: { $0.id == id })?.appear ?? .draw {
+            case .draw: ZoomState.shapeDrawUs(lengthUs: shown.playedUs)
+            case .fade: ZoomState.textFadeUs(lengthUs: shown.playedUs)
+            case .none: 0
+            }
+        case let .text(id):
+            project.texts?.first { $0.id == id }.map { note in
+                note.look.flatMap { project.looks?[$0] }.map { TextCardMotion.comesInUs($0, text: note.text) }
+                    ?? ZoomState.textFadeInUs(note, playedUs: shown.playedUs)
+            } ?? 0
+        default: 0
+        }
+        return min((shown.startOut + shown.endOut) / 2, shown.startOut + comesInUs)
+    }
+
     /// Where the playhead sees the item whole; nil: it does already. At the end of the movie the item ends with it, and the last
     /// picture shows nothing of it. At the first picture there is no time before it in which a text could fade in.
     nonisolated static func look(into span: (startUs: Int64, endUs: Int64), from outUs: Int64, comesInUs: Int64, in project: EditProject) -> Int64? {
@@ -29,7 +56,7 @@ extension EditorModel {
             guard let self, let id = Self.addedID(before, after, { $0.zooms.map(\.id) }) else { return }
             self.selection = .zoom(id)
             self.tool = .zoom
-            if outUs == nil { self.goInto(span) }
+            if outUs == nil { self.goInto(span, zoom: id, of: after) }
         }
     }
 
@@ -37,13 +64,29 @@ extension EditorModel {
     func addText(_ text: String = "Title", atOutput outUs: Int64? = nil, durationUs: Int64 = 3_000_000, lane: String? = nil,
                  lead: Bool = true) {
         let span = Self.textSpan(project: project, atOutput: outUs ?? clock.outUs, lengthUs: durationUs, lead: lead)
-        let op = EditOp.Text(from: EditOpDiff.seconds(span.startUs), to: EditOpDiff.seconds(span.endUs), text: text, lane: lane)
+        var op = EditOp.Text(from: EditOpDiff.seconds(span.startUs), to: EditOpDiff.seconds(span.endUs), text: text, lane: lane)
+        op.y = Self.freeTextY(in: project, during: span)
         edit([.text(op)]) { [weak self] before, after in
             guard let self, let id = Self.addedID(before, after, { ($0.texts ?? []).map(\.id) }) else { return }
             self.selectedText = id
+            self.textToType = id
             self.tool = .text
             if outUs == nil { self.goInto(span, comesInUs: lead ? ZoomState.textFadeUs(lengthUs: durationUs) : 0) }
         }
+    }
+
+    /// Where a new text stands when the usual place is taken at that time: under the texts that are there. Nil is the usual
+    /// place, also when there is no room under them.
+    nonisolated static func freeTextY(in project: EditProject, during span: (startUs: Int64, endUs: Int64)) -> Double? {
+        let usual = EditProject.TextNote.usualY
+        var y = usual
+        for text in (project.texts ?? []).filter({ $0.startUs < span.endUs && $0.endUs > span.startUs && abs($0.x - 0.5) < 0.3 }).sorted(by: { $0.y < $1.y }) {
+            let lines = Double(text.text.split(separator: "\n", omittingEmptySubsequences: false).count)
+            // Half of each of them, with their plates, and a little air.
+            let apart = (text.size * lines + EditProject.TextNote.usualSize) * 0.65 + 0.02
+            if abs(text.y - y) < apart { y = text.y + apart }
+        }
+        return y == usual || y > 0.9 ? nil : (y * 1000).rounded() / 1000
     }
 
     /// The source range of a text added at output time `outUs`: from `textStart`, or where `newSpan` puts an item that
@@ -58,21 +101,18 @@ extension EditorModel {
         ledSpan(project: project, atOutput: outUs, lengthUs: lengthUs, comesInUs: lead ? ZoomState.shapeDrawUs(lengthUs: lengthUs) : 0)
     }
 
-    private nonisolated static func ledSpan(project: EditProject, atOutput outUs: Int64, lengthUs: Int64, comesInUs: Int64) -> (startUs: Int64, endUs: Int64) {
+    /// An item that is seen whole at `outUs`: it starts by `comesInUs` earlier.
+    nonisolated static func ledSpan(project: EditProject, atOutput outUs: Int64, lengthUs: Int64, comesInUs: Int64) -> (startUs: Int64, endUs: Int64) {
         let at = TimelineMap.sourceTime(atOutput: outUs, in: project), span = TimelineMap.newSpan(atOutput: outUs, lengthUs: lengthUs, in: project)
         guard span.startUs == at, span.endUs == at + lengthUs else { return span }
         let start = ledStart(project: project, atOutput: outUs, comesInUs: comesInUs)
         return (start, start + lengthUs)
     }
 
-    /// Where a text added at output time `outUs` starts in source time. At the playhead (`lead`) it fades in from its
-    /// start (`ZoomState.texts`, in the movie as it plays), so it starts that much earlier in what plays and the paused
-    /// frame shows it whole in a sped-up part too; never before the clip that plays at the playhead, because the time
-    /// before it is cut. From a dragged range it starts where the range does, as every other kind the popover adds.
-    nonisolated static func textStart(project: EditProject, atOutput outUs: Int64, lengthUs: Int64, lead: Bool) -> Int64 {
-        ledStart(project: project, atOutput: outUs, comesInUs: lead ? ZoomState.textFadeUs(lengthUs: lengthUs) : 0)
-    }
-
+    /// Where an item added at output time `outUs` starts in source time. At the playhead it takes `comesInUs` to come in
+    /// (`ZoomState.texts`, in the movie as it plays), so it starts that much earlier in what plays and the paused frame
+    /// shows it whole in a sped-up part too; never before the clip that plays at the playhead, because the time before it
+    /// is cut. From a dragged range it starts where the range does, as every other kind the popover adds.
     private nonisolated static func ledStart(project: EditProject, atOutput outUs: Int64, comesInUs: Int64) -> Int64 {
         let at = TimelineMap.sourceTime(atOutput: outUs, in: project)
         guard comesInUs > 0 else { return at }
@@ -107,7 +147,7 @@ extension EditorModel {
         if !session.isOnline {
             let ops = Self.markerTitleTexts(markers.map { (us: $0.us, label: $0.label) }, in: project).map(EditOp.text)
             guard !ops.isEmpty else {
-                show("No new marker titles in the kept movie.", error: false)
+                hint("No new marker titles in the kept movie.")
                 return
             }
             edit(ops) { [weak self] _, _ in self?.tool = .text }

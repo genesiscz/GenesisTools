@@ -48,6 +48,8 @@ enum EditorSelection: Equatable {
     /// A stretch with colour of its own.
     case colour(String)
 
+    var pieceID: String? { if case let .clip(id) = self { id } else { nil } }
+
     /// The element for the tools (`ItemRef`). The kinds are the ones that src/clips/lib/made-item.ts writes, where it has one.
     var ref: ItemRef? {
         switch self {

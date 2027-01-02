@@ -27,6 +27,11 @@ public final class JSONRPCSocketClient: @unchecked Sendable {
     public struct CallProgress: Equatable, Sendable {
         public let fraction: Double?
         public let label: String?
+
+        public init(fraction: Double?, label: String?) {
+            self.fraction = fraction
+            self.label = label
+        }
     }
 
     /// A request the peer sent. The handler answers it once through its reply closure; `progress` reports a step,
@@ -179,6 +184,7 @@ public final class JSONRPCSocketClient: @unchecked Sendable {
     private struct Deadline {
         let method: String
         let timeout: TimeInterval
+        let cancelsWhenLate: Bool
         var generation = 0
     }
 
@@ -285,9 +291,11 @@ public final class JSONRPCSocketClient: @unchecked Sendable {
 
     /// `call` with the request id, which `cancel(_:)` takes, and the peer's `$/progress` for it on `onProgress`.
     /// `errorData: true` delivers a JSON-RPC error answer as `RemoteError`, with its `data`, instead of `Failure.remote`.
+    /// `cancelsWhenLate`: a call that passed its deadline is cancelled at the peer too. For a call that changes something:
+    /// the caller was told that nothing happened, so nothing may happen after it.
     @discardableResult
     public func request(_ method: String, params: [String: Any]? = nil, timeout: TimeInterval = 3,
-                        errorData: Bool = false,
+                        errorData: Bool = false, cancelsWhenLate: Bool = false,
                         onProgress: ((CallProgress) -> Void)? = nil,
                         completion: @escaping (Result<Any?, Error>) -> Void) -> Int {
         // The socket queue makes every error answer a `RemoteError`; a caller that did not ask for its data gets the
@@ -322,7 +330,7 @@ public final class JSONRPCSocketClient: @unchecked Sendable {
                 return
             }
 
-            self.deadlines[id] = Deadline(method: method, timeout: timeout)
+            self.deadlines[id] = Deadline(method: method, timeout: timeout, cancelsWhenLate: cancelsWhenLate)
             self.armDeadline(id)
         }
         return id
@@ -336,6 +344,7 @@ public final class JSONRPCSocketClient: @unchecked Sendable {
                   let waiting = self.pending.removeValue(forKey: id) else { return }
             self.deadlines[id] = nil
             self.progressHandlers[id] = nil
+            if deadline.cancelsWhenLate { self.sendCancel(id) }
             self.deliver(waiting, .failure(Failure.timeout(method: deadline.method)))
         }
         if let scheduleDeadline {
@@ -349,9 +358,11 @@ public final class JSONRPCSocketClient: @unchecked Sendable {
     public func cancel(_ id: Int) {
         queue.async {
             guard self.pending[id] != nil else { return }
-            self.send(["jsonrpc": "2.0", "method": "$/cancel", "params": ["id": id]])
+            self.sendCancel(id)
         }
     }
+
+    private func sendCancel(_ id: Int) { send(["jsonrpc": "2.0", "method": "$/cancel", "params": ["id": id]]) }
 
     /// Sends a notification (a message with no id); dropped while not connected.
     public func notify(_ method: String, params: [String: Any]? = nil) {

@@ -111,7 +111,7 @@ private struct CutoutKeys: View {
         let _ = RenderProbe.hit("recorder.cutoutKeys")
         HStack(spacing: 10) {
             HStack(spacing: 8) {
-                SplitKey(model: model, clock: model.clock)
+                SplitKey(model: model)
                 MenuButton(style: EditorKeyStyle(height: 32), items: {
                     [.action(EditorModel.addLayerTitle, run: { model.chooseLayerFile() }),
                      .action("Layer Drop Settings…", run: { dropSettings = true }), .divider]
@@ -139,7 +139,7 @@ private struct CutoutKeys: View {
     /// "0:16, 7 effects, 2 cuts take 1.1 s away"
     static func words(_ model: EditorModel) -> String {
         let effects = model.effectLanes.reduce(0) { $0 + $1.items.count }, cuts = model.cuts
-        return [shownClock(model.durationUs), effects > 0 ? Plural.count(effects, "effect") : nil,
+        return [formatClock(model.durationUs), effects > 0 ? Plural.count(effects, "effect") : nil,
                 cuts.count > 0 ? "\(Plural.count(cuts.count, "cut")) \(cuts.count == 1 ? "takes" : "take") \(EditorModel.seconds(cuts.awayUs)) away" : nil].compactMap { $0 }.joined(separator: ", ")
     }
 }
@@ -149,14 +149,47 @@ private struct CutoutClock: View {
     let model: EditorModel
 
     var body: some View {
-        TransportClock(clock: model.clock, durationUs: model.durationUs, identifier: "recorder.clock") { shownClock($0) }.fixedSize()
+        TransportClock(clock: model.clock, durationUs: model.durationUs, identifier: "recorder.clock") { formatClock($0) }.fixedSize()
     }
 }
 
-/// The key is drawn again when the playhead comes to a clip edge or leaves it, and not for each frame of a playing movie.
+/// The small key over the timeline.
 private struct SplitKey: View {
     let model: EditorModel
-    let clock: PlayheadClock
+
+    var body: some View {
+        let _ = RenderProbe.hit("recorder.splitKey")
+        Button { model.splitAtPlayhead() } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "scissors").foregroundStyle(EditorSkin.pair(0xFF5A36, 0xE0441F))
+                Text("Split")
+                Text("S").font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(RecorderPalette.dim)
+            }
+        }
+        .buttonStyle(EditorKeyStyle(height: 32))
+        .modifier(SplitGate(model: model, tip: "Split the clip at the playhead (S)"))
+        .accessibilityIdentifier("recorder.split")
+    }
+}
+
+/// "Split at the playhead" as a wide key: it is ready only where a split changes something, like the small key over the timeline.
+struct WideSplitKey: View {
+    let model: EditorModel
+    /// What the page calls a part of the movie.
+    var noun = "piece"
+
+    var body: some View {
+        let _ = RenderProbe.hit("recorder.wideSplitKey")
+        WideButton(title: "Split at the playhead", systemImage: "scissors") { model.splitAtPlayhead() }
+            .modifier(SplitGate(model: model, tip: "Splits the \(noun) under the playhead in two (S)"))
+    }
+}
+
+/// Turns a split key off at a clip edge. It is drawn again when the playhead comes to an edge or leaves it, and not for each
+/// frame of a playing movie.
+private struct SplitGate: ViewModifier {
+    let model: EditorModel
+    let tip: String
     @State private var canSplit = false
 
     /// Reads the clock and draws nothing.
@@ -172,19 +205,10 @@ private struct SplitKey: View {
         }
     }
 
-    var body: some View {
-        let _ = RenderProbe.hit("recorder.splitKey")
-        Button { model.splitAtPlayhead() } label: {
-            HStack(spacing: 7) {
-                Image(systemName: "scissors").foregroundStyle(EditorSkin.pair(0xFF5A36, 0xE0441F))
-                Text("Split")
-                Text("S").font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(RecorderPalette.dim)
-            }
-        }
-        .buttonStyle(EditorKeyStyle(height: 32))
-        .background { Watch(model: model, clock: clock, canSplit: $canSplit) }
-        .disabled(!canSplit)
-        .instantTooltip(canSplit ? "Split the clip at the playhead (S)" : "No cut here: the playhead is at a clip edge")
-        .accessibilityIdentifier("recorder.split")
+    func body(content: Content) -> some View {
+        content
+            .background { Watch(model: model, clock: model.clock, canSplit: $canSplit) }
+            .disabled(!canSplit)
+            .instantTooltip(canSplit ? tip : "No cut here: the playhead is at a clip edge")
     }
 }

@@ -67,13 +67,30 @@ const withFixture = (name: string, ...args: string[]) => [
 const movie = ["--movie", "{movie}", "--poster", "{poster}"];
 const editor = (...args: string[]) => wide("--clip", "the-bridge", ...movie, ...args);
 
-const recorder = (tool: string, ...args: string[]) => [
+/** An edit with something of each kind, at the words of the invented stream, so that a picture shows the tool at work. */
+const EDITED: Extra = {
+    ops: [
+        { op: "cut", from: 22.4, to: 24.2 },
+        { op: "cut", from: 34, to: 35.8 },
+        { op: "transition", look: "crossfade", ms: 500 },
+        { op: "zoom", from: 12.4, to: 17, scale: 1.5, focus: { x: 0.3, y: 0.55 } },
+        { op: "zoom", from: 30, to: 33.6, scale: 1.8, focus: { x: 0.85, y: 0.75 } },
+        { op: "text", from: 12.8, to: 17, text: "Right there!", y: 0.16 },
+        { op: "text", from: 30.4, to: 33.8, text: "We got it", y: 0.16 },
+        { op: "spotlight", from: 18.6, to: 22, rect: { x: 0.05, y: 0.35, width: 0.3, height: 0.4 } },
+        { op: "marker", at: 26, label: "One more try" },
+        { op: "captions", show: true },
+    ],
+};
+
+/** A tool of the recording editor, with the playhead at a second of the finished movie. */
+const recorder = (tool: string, at: number, ...args: string[]) => [
     "--recorder",
     "--edit",
     "{recording}",
     ...WIDE,
     "--at",
-    "14",
+    String(at),
     "--dark",
     "--tab",
     tool,
@@ -291,29 +308,26 @@ export const BOARD_STEPS: readonly BoardStep[] = [
         "Cut",
         "The tool Cut of the recording editor.",
         "Recorder/Editor/EditorView.swift",
-        recorder("cut")
+        recorder("cut", 14.6),
+        EDITED
     ),
     step(
         "recording-editor",
         "rec-transitions",
         "Transitions at the joins",
-        "Every transition, after two cuts.",
+        "Every transition, and the one at the first cut in the middle of its way.",
         "Recorder/Editor/EditorView.swift",
-        recorder("transitions", "-recorder.transitions.showsAll", "YES"),
-        {
-            ops: [
-                { op: "split", at: 20 },
-                { op: "split", at: 38 },
-            ],
-        }
+        recorder("transitions", 22.4, "-recorder.transitions.showsAll", "YES", "--choose", "{item:join:0}"),
+        EDITED
     ),
     step(
         "recording-editor",
         "rec-zoom",
         "Zoom",
-        "The tool Zoom.",
+        "A zoom with its frame, its times and its keys.",
         "Recorder/Editor/EditorView.swift",
-        recorder("zoom")
+        recorder("zoom", 14.6, "--select-zoom", "0"),
+        EDITED
     ),
     step(
         "recording-editor",
@@ -321,32 +335,44 @@ export const BOARD_STEPS: readonly BoardStep[] = [
         "Words",
         "Cuts by words of the transcript.",
         "Recorder/Editor/EditorView.swift",
-        recorder("words")
+        recorder("words", 14.6),
+        EDITED
     ),
     step(
         "recording-editor",
         "rec-captions",
         "Captions",
-        "The caption styles.",
+        "The caption styles, and the words of the stream on the picture.",
         "Recorder/Editor/EditorView.swift",
-        recorder("captions")
+        recorder("captions", 31),
+        EDITED
     ),
     step(
         "recording-editor",
         "rec-text",
         "Text",
-        "Texts on the picture.",
+        "A chosen text on the picture, with all that can be changed.",
         "Recorder/Editor/EditorView.swift",
-        recorder("text")
+        recorder("text", 14.6, "--choose", "{item:text:0}"),
+        EDITED
     ),
-    step("recording-editor", "rec-sound", "Sound", "The mixer.", "Recorder/Editor/EditorView.swift", recorder("sound")),
+    step(
+        "recording-editor",
+        "rec-sound",
+        "Sound",
+        "The mixer.",
+        "Recorder/Editor/EditorView.swift",
+        recorder("sound", 14.6),
+        EDITED
+    ),
     step(
         "recording-editor",
         "rec-export",
         "Export",
         "The export of the recording.",
         "Recorder/Editor/EditorView.swift",
-        recorder("export")
+        recorder("export", 14.6),
+        EDITED
     ),
 
     step(

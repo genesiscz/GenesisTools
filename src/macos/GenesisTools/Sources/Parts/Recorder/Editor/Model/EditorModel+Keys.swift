@@ -21,7 +21,7 @@ extension EditorModel {
             edit(change)
             finishGesture()
         }
-        return KeyHand(track: thing.motion, now: now, clock: { [self] us in shownClock(TimelineMap.outputTime(ofSource: us, in: project) ?? us, tenths: true) }, toggle: {
+        return KeyHand(track: thing.motion, now: now, clock: { [self] us in formatClock(TimelineMap.outputTime(ofSource: us, in: project) ?? us, tenths: true) }, toggle: {
             let at = now()
             step { $0.toggleKey(atSourceUs: at) }
         }, go: { [self] in goTo(key: $0) }, ease: { index, ease in
@@ -73,7 +73,7 @@ struct KeyedDots<Thing: KeyedThing>: View {
         if let motion = thing.motion {
             KeyDots(motion.keys.map { key in TimelineMap.outputTime(ofSource: key.atUs, in: model.project).map { scale.x($0) - from } }, size: size, edge: RecorderSkin.current.shapes.edge,
                     chosen: model.isPlaying ? nil : motion.index(at: model.restUs), tag: { index in
-                        motion.keys.indices.contains(index) ? shownClock(TimelineMap.outputTime(ofSource: motion.keys[index].atUs, in: model.project) ?? 0, tenths: true) : ""
+                        motion.keys.indices.contains(index) ? formatClock(TimelineMap.outputTime(ofSource: motion.keys[index].atUs, in: model.project) ?? 0, tenths: true) : ""
                     }, press: { index in
                         choose()
                         model.goTo(key: motion.keys[index].atUs)

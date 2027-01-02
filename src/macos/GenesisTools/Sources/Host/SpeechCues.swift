@@ -183,8 +183,6 @@ package struct CueBar: View {
         let _ = RenderProbe.hit("cueBar")
         shown
             .fixedSize(horizontal: false, vertical: true)
-            .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidUndoChange)) { follow($0.object as? UndoManager) }
-            .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidRedoChange)) { follow($0.object as? UndoManager) }
     }
 
     @ViewBuilder private var shown: some View {
@@ -197,14 +195,6 @@ package struct CueBar: View {
         case .cues: CueLines { menus }
         case .keys: HStack(spacing: 6) { keys }
         }
-    }
-
-    /// A field of SwiftUI shows what ⌘Z took back and tells nobody until the next key (macOS 27.2), so the voice would
-    /// still speak the cue that is gone.
-    private func follow(_ undo: UndoManager?) {
-        guard let undo, let view = NSApp.windows.lazy.compactMap({ $0.firstResponder as? NSTextView }).first(where: { $0.undoManager === undo }),
-              view.string != text else { return }
-        view.didChangeText()
     }
 
     private var menus: some View {

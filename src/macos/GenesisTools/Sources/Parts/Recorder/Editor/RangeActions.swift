@@ -87,7 +87,7 @@ extension EditorModel {
                 self?.selection = .none
                 self?.seek(range.fromUs)
             }, failed: { [weak self] reason in
-                self?.show("Nothing was cut: \(reason)", error: false)
+                self?.hint("Nothing was cut: \(reason)")
             })
         case .speed:
             speedRange(fromOut: range.fromUs, toOut: range.toUs, speed: speed)

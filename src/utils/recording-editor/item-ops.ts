@@ -23,7 +23,6 @@ const clamp = (value: number, low: number, high: number): number => Math.min(hig
 const SPOTLIGHT_DIM = 0.5;
 
 /** The shortest a hidden part, text, shape or camera part may last. */
-const MINIMUM_ITEM_US = 100_000;
 
 /** The smallest share of the picture a hidden part's rectangle, or one of its keyframes, is wide or high. */
 const MINIMUM_PART_SIDE = 0.01;
@@ -369,19 +368,42 @@ export function clipSpeed(project: EditProject, op: Op<"clipSpeed">): EditProjec
     return { ...project, clips: project.clips.map((clip, at) => (at === index ? { ...clip, speed } : clip)) };
 }
 
+/** A copy that would be seen for less than this is none (an item that is shorter itself needs only its own length). */
+const SEEN_COPY_US = 500_000;
+
+/** Where a copy of an item starts: the first moment after it that plays, because a copy in a cut part is never seen. */
+function startAfter(project: EditProject, item: { startUs: number; endUs: number }): number {
+    const needed = Math.min(item.endUs - item.startUs, SEEN_COPY_US);
+    const starts = project.clips
+        .map((clip) => ({ fromUs: Math.max(clip.fromUs, item.endUs), toUs: clip.toUs }))
+        .filter(({ fromUs, toUs }) => toUs - fromUs >= needed)
+        .map(({ fromUs }) => fromUs);
+
+    if (starts.length === 0) {
+        throw new RangeError("the movie plays nothing after it, so a copy would never be seen");
+    }
+
+    return Math.min(...starts);
+}
+
 /** A copy of an item right after it, with a new id; a zoom's copy goes after any zoom it would meet. */
 export function duplicateItem(project: EditProject, id: string): EditProject {
     const durationUs = project.source.durationUs;
     const after = <T extends { id: string; startUs: number; endUs: number }>(item: T, newItemId: string): T => {
-        const length = item.endUs - item.startUs;
-        const startUs = Math.min(item.endUs, durationUs - MINIMUM_ITEM_US);
-        return { ...item, id: newItemId, startUs, endUs: Math.min(durationUs, startUs + length) };
+        const startUs = startAfter(project, item);
+        return {
+            ...item,
+            id: newItemId,
+            startUs,
+            endUs: Math.min(durationUs, startUs + item.endUs - item.startUs),
+        };
     };
 
     const zoom = project.zooms.find((item) => item.id === id);
 
     if (zoom) {
-        const span = placeZoom(project, zoom.endUs, zoom.endUs + (zoom.endUs - zoom.startUs), zoom.target);
+        const startUs = startAfter(project, zoom);
+        const span = placeZoom(project, startUs, startUs + (zoom.endUs - zoom.startUs), zoom.target);
 
         if (!span) {
             throw new RangeError("no room after this zoom for a copy; zooms cannot overlap");

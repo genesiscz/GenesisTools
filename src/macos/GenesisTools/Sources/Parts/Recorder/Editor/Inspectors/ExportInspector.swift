@@ -1,4 +1,5 @@
 import AppKit
+import GenesisKitEditing
 import SwiftUI
 
 /// One click for a common destination: it sets every choice below (format, codec, size, subtitle file, chapters),
@@ -70,9 +71,9 @@ struct ExportIssues: View {
                          value: Plural.count(model.issues.count, "thing"))
             let fixable = model.issues.filter { $0.actionOps != nil }.count
             if fixable > 1 {
-                GhostButton("Fix all", symbol: "wand.and.stars",
-                            tooltip: "Run the \(fixable) fixes below in one step (⌘Z undoes them all)",
-                            identifier: "recorder.export.issue.fixAll") { model.fixAll() }
+                PageKey("Fix all", symbol: "wand.and.stars",
+                        tooltip: "Run the \(fixable) fixes below in one step (⌘Z undoes them all)",
+                        identifier: "recorder.export.issue.fixAll") { model.fixAll() }
             }
             ForEach(Array(model.issues.enumerated()), id: \.element.id) { index, issue in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -92,16 +93,16 @@ struct ExportIssues: View {
                         if shownAt != nil || removable || action != nil {
                             HStack(spacing: 6) {
                                 if let out = shownAt {
-                                    GhostButton("Show", symbol: "arrow.right.circle", tooltip: "Move the playhead there",
-                                                identifier: "recorder.export.issue.show.\(index + 1)") { model.seek(out) }
+                                    PageKey("Show", symbol: "arrow.right.circle", tooltip: "Move the playhead there",
+                                            identifier: "recorder.export.issue.show.\(index + 1)") { model.seek(out) }
                                 } else if removable {
-                                    GhostButton("Remove", symbol: "trash", tooltip: "Remove it: it never shows (⌘Z brings it back)",
-                                                identifier: "recorder.export.issue.remove.\(index + 1)") { model.remove(issue) }
+                                    PageKey("Remove", symbol: "trash", tooltip: "Remove it: it never shows (⌘Z brings it back)",
+                                            identifier: "recorder.export.issue.remove.\(index + 1)") { model.remove(issue) }
                                 }
                                 if let action {
-                                    GhostButton(action.label, symbol: action.label == "Remove" ? "trash" : "wand.and.stars",
-                                                tooltip: "\(issue.fix.map { "Runs \($0)" } ?? action.label) (⌘Z undoes it)",
-                                                identifier: "recorder.export.issue.action.\(index + 1)") { model.runAction(issue) }
+                                    PageKey(action.label, symbol: action.label == "Remove" ? "trash" : "wand.and.stars",
+                                            tooltip: "\(issue.fix.map { "Runs \($0)" } ?? action.label) (⌘Z undoes it)",
+                                            identifier: "recorder.export.issue.action.\(index + 1)") { model.runAction(issue) }
                                 }
                             }
                         }
@@ -177,6 +178,22 @@ struct ExportPresets: View {
     }
 }
 
+/// One choice of the file: beside its name in the colourful look, and under it over the whole width in the classic one.
+private struct FileChoice<Tabs: View>: View {
+    let title: String
+    @ViewBuilder let tabs: (_ fillsWidth: Bool) -> Tabs
+
+    var body: some View {
+        let _ = RenderProbe.hit("recorder.exportFileChoice")
+        if RecorderSkin.isCutout {
+            ToolLine(title) { tabs(false) }
+        } else {
+            SectionLabel(text: title)
+            tabs(true)
+        }
+    }
+}
+
 /// The file: its format, its codec, its size, and what goes with it.
 struct ExportFormatValues: View {
     @Bindable var model: EditorModel
@@ -185,10 +202,11 @@ struct ExportFormatValues: View {
     var body: some View {
         let _ = RenderProbe.hit("recorder.exportFormatValues")
         let settings = model.project.export, plan = model.plannedExport
-        SectionLabel(text: "Format")
-        GenSegmentedTabs("Format", items: EditProject.ExportFormat.allCases.map { .init($0, $0.title) },
-                         selection: Binding(get: { settings.format ?? .mp4 }, set: { format in model.setExport { $0.format = format == .mp4 ? nil : format } }),
-                         minSegmentWidth: 70, identifier: "recorder.export.format", fillsWidth: true)
+        FileChoice(title: "Format") { fills in
+            GenSegmentedTabs("Format", items: EditProject.ExportFormat.allCases.map { .init($0, $0.title) },
+                             selection: Binding(get: { settings.format ?? .mp4 }, set: { format in model.setExport { $0.format = format == .mp4 ? nil : format } }),
+                             minSegmentWidth: 70, identifier: "recorder.export.format", fillsWidth: fills)
+        }
         if let format = settings.format, format != .mp4 {
             Text(format == .gif ? "A GIF is 10 fps and at most 960 pixels wide, without sound." : "WebM is VP9 with Opus sound.")
                 .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
@@ -196,20 +214,27 @@ struct ExportFormatValues: View {
         }
         // A GIF has its own size and both converted formats their own codec, so those choices show for MP4 only.
         if (settings.format ?? .mp4) == .mp4 {
-            SectionLabel(text: "Codec")
-            GenSegmentedTabs("Codec", items: [.init(EditProject.Codec.h264, "H.264"), .init(.hevc, "HEVC")],
-                             selection: Binding(get: { settings.codec }, set: { codec in model.setExport { $0.codec = codec } }),
-                             minSegmentWidth: 110, identifier: "recorder.export.codec", fillsWidth: true)
+            FileChoice(title: "Codec") { fills in
+                GenSegmentedTabs("Codec", items: [.init(EditProject.Codec.h264, "H.264"), .init(.hevc, "HEVC")],
+                                 selection: Binding(get: { settings.codec }, set: { codec in model.setExport { $0.codec = codec } }),
+                                 minSegmentWidth: fills ? 110 : 70, identifier: "recorder.export.codec", fillsWidth: fills)
+            }
         }
         if settings.format != .gif {
-            SectionLabel(text: "Size")
             // A size at or above the recording's own is the same as Source, so it is not offered.
             let side = EditRenderer.canvasSide(source: CGSize(width: model.project.source.width, height: model.project.source.height),
                                                aspect: model.project.frame?.aspect)
             let offered = heights.filter { $0 == 0 || CGFloat($0) < side || $0 == settings.maxHeight }
-            GenSegmentedTabs("Size", items: offered.map { .init($0, $0 == 0 ? "Source" : ($0 == 2160 ? "4K" : "\($0)p")) },
-                             selection: Binding(get: { settings.maxHeight }, set: { value in model.setExport { $0.maxHeight = value } }),
-                             minSegmentWidth: 36, identifier: "recorder.export.size", fillsWidth: true)
+            if offered.count > 1 {
+                FileChoice(title: "Size") { fills in
+                    GenSegmentedTabs("Size", items: offered.map { .init($0, $0 == 0 ? "Source" : ($0 == 2160 ? "4K" : "\($0)p")) },
+                                     selection: Binding(get: { settings.maxHeight }, set: { value in model.setExport { $0.maxHeight = value } }),
+                                     minSegmentWidth: 36, identifier: "recorder.export.size", fillsWidth: fills)
+                }
+            } else {
+                // A small movie has no smaller size, and one key alone is no choice.
+                FileChoice(title: "Size") { _ in Text("As recorded").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(RecorderPalette.text) }
+            }
             // A fixed size (the exportSettings op) wins over Size and the presets, so it says so and can be cleared.
             if let fixed = settings.size, fixed.width != nil || fixed.height != nil {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -226,11 +251,12 @@ struct ExportFormatValues: View {
         }
         // A GIF has no sound and no player for subtitles or chapters; WebM players read WebVTT; only an MP4 carries chapters.
         if settings.format != .gif {
-            SectionLabel(text: "Subtitle file")
-            GenSegmentedTabs("Subtitle file", items: [.init(Optional<EditProject.SubtitleFormat>.none, "None"), .init(.srt, "SRT"), .init(.vtt, "WebVTT")],
-                             selection: Binding(get: { settings.subtitles }, set: { format in model.setExport { $0.subtitles = format } }),
-                             minSegmentWidth: 60, identifier: "recorder.export.subtitles", fillsWidth: true)
-                .instantTooltip("A subtitle file beside the movie, from the transcript with your fixes, in the movie's time")
+            FileChoice(title: "Subtitle file") { fills in
+                GenSegmentedTabs("Subtitle file", items: [.init(Optional<EditProject.SubtitleFormat>.none, "None"), .init(.srt, "SRT"), .init(.vtt, "WebVTT")],
+                                 selection: Binding(get: { settings.subtitles }, set: { format in model.setExport { $0.subtitles = format } }),
+                                 minSegmentWidth: 60, identifier: "recorder.export.subtitles", fillsWidth: fills)
+                    .instantTooltip("A subtitle file beside the movie, from the transcript with your fixes, in the movie's time")
+            }
         }
         if !model.markers.isEmpty && (settings.format ?? .mp4) == .mp4 {
             SwitchRow("Chapters from the markers", isOn: Binding(get: { settings.chapters != false }, set: { on in
@@ -263,8 +289,8 @@ struct ExportPartValues: View {
         let cards = part == nil ? CardSpans.cardsNote(model.project) : nil
         let fileLength = part == nil ? CardSpans.exportLengthUs(model.project) : length
         HStack {
-            SectionLabel(text: "Part", value: part.map { shownRange($0.fromUs, $0.toUs) }
-                ?? "Everything (\(shownClock(model.durationUs, tenths: true))\(cards == nil ? "" : " + cards"))")
+            SectionLabel(text: "Part", value: part.map { formatClockRange($0.fromUs, $0.toUs) }
+                ?? "Everything (\(formatClock(model.durationUs, tenths: true))\(cards == nil ? "" : " + cards"))")
             if part != nil {
                 IconButton(systemName: "xmark.circle.fill", tooltip: "Export the whole edit again", size: 12) { model.clearPart() }
                     .accessibilityIdentifier("recorder.export.clearPart")
@@ -281,8 +307,12 @@ struct ExportPartValues: View {
                 .font(.system(size: 11)).foregroundStyle(RecorderPalette.dim)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        let played = shownClock(fileLength, tenths: true) + (cards.map { " (\($0))" } ?? "")
-        SectionLabel(text: "Output", value: movie ? "\(Int(size.width)) × \(Int(size.height)) · \(played)" : played)
+        let played = formatClock(fileLength, tenths: true)
+        SectionLabel(text: "Output", value: movie ? "\(Int(size.width)) × \(Int(size.height)) · \(played)" : played).padding(.top, 6)
+        if let cards {
+            // On its own line: beside the size it broke the value in two.
+            Text(verbatim: "With \(cards)").font(.system(size: 11)).foregroundStyle(RecorderPalette.dim).frame(maxWidth: .infinity, alignment: .trailing)
+        }
         if movie {
             let bytes = EditExporter.estimatedBytes(size: size, lengthUs: length, codec: settings.codec, fps: plan.fps)
             SectionLabel(text: "File size", value: "about \(ByteFormat.file(bytes))")
@@ -319,8 +349,8 @@ struct ExportRun: View {
                 Text(verbatim: "Exporting… \(Int(progress * 100))%").font(.system(size: 12).monospacedDigit()).foregroundStyle(RecorderPalette.dim)
                 Spacer()
                 if model.canCancelExport {
-                    GhostButton("Cancel", symbol: "xmark.circle", tooltip: "Stop the export; no file is written (Esc)",
-                                identifier: "recorder.export.cancel") { model.cancelExport() }
+                    PageKey("Cancel", symbol: "xmark.circle", tooltip: "Stop the export; no file is written (Esc)",
+                            identifier: "recorder.export.cancel") { model.cancelExport() }
                         .keyboardShortcut(.cancelAction)
                 }
             }
@@ -357,10 +387,7 @@ private struct ExportFileRow: View {
             IconButton(systemName: "folder", tooltip: "Show the folder in Finder", size: 12) {
                 PathOpener.finder(url.deletingLastPathComponent().path)
             }
-            Button("Change…") { model.chooseExportFile() }
-                .buttonStyle(.genHoverPlain())
-                .font(.system(size: 12, weight: .medium))
-                .accessibilityIdentifier("recorder.export.change")
+            PageKey("Change…", tooltip: "Another name or another folder", identifier: "recorder.export.change") { model.chooseExportFile() }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Exports to \(url.path)")

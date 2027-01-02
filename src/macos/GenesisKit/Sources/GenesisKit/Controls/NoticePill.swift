@@ -86,17 +86,27 @@ public extension EnvironmentValues {
 /// stack decides how long it stays.
 public struct NoticePill: View {
     public enum Tone: Sendable {
-        case success, warning, error
+        /// `info` is for what is neither: a hint, work that began, or an answer as "Nothing to undo".
+        case success, info, warning, error
 
         var color: Color {
             switch self {
             case .success: return KitPalette.added
+            case .info: return .secondary
             case .warning: return KitPalette.modified
             case .error: return KitPalette.removed
             }
         }
 
-        var symbol: String { self == .success ? "checkmark.circle.fill" : "exclamationmark.triangle.fill" }
+        var symbol: String {
+            switch self {
+            case .success: return "checkmark.circle.fill"
+            case .info: return "info.circle.fill"
+            case .warning, .error: return "exclamationmark.triangle.fill"
+            }
+        }
+
+        var isQuiet: Bool { self == .success || self == .info }
     }
 
     let text: String
@@ -193,10 +203,10 @@ public struct NoticePill: View {
         }
     }
 
-    /// Only a plain success in the layout fades by itself. In a stack the stack owns the time: two timers for one
+    /// Only a plain success or hint in the layout fades by itself. In a stack the stack owns the time: two timers for one
     /// notice made it leave at the shorter of the two (ArchitectureReview A3, 2026-11-09).
     static func fadesByItself(placement: NoticePillPlacement, tone: Tone, hasFixes: Bool, canDismiss: Bool) -> Bool {
-        placement == .inline && tone == .success && !hasFixes && canDismiss
+        placement == .inline && tone.isQuiet && !hasFixes && canDismiss
     }
 
     @ViewBuilder
@@ -207,7 +217,7 @@ public struct NoticePill: View {
                 Button {
                     if confirm == nil { perform() } else { toggleConfirmation(fix.id) }
                 } label: {
-                    fixLabel(fix.label, symbol: fix.symbol ?? "wrench.and.screwdriver", tint: tone == .success ? KitPalette.renamed : tone.color)
+                    fixLabel(fix.label, symbol: fix.symbol ?? "wrench.and.screwdriver", tint: tone.isQuiet ? KitPalette.renamed : tone.color)
                 }
                 .buttonStyle(.genHoverPlain())
                 .disabled(confirming == fix.id)

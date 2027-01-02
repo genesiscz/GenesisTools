@@ -157,7 +157,8 @@ final class RecorderServiceHost {
             completion(.failure(LiveRecordingRPCClient.Failure.notConnected))
             return nil
         }
-        return client.request(method, params: params, timeout: timeout, onProgress: onProgress, completion: completion)
+        // A late edit was reported as not made, so it must not come into the movie afterwards.
+        return client.request(method, params: params, timeout: timeout, cancelsWhenLate: method.hasPrefix("edit."), onProgress: onProgress, completion: completion)
     }
 
     func cancel(_ id: Int) { client?.cancel(id) }

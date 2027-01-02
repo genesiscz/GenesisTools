@@ -61,6 +61,13 @@ final class RecorderOverlayTests: XCTestCase {
         XCTAssertTrue(MusicMix.speech(lines: lines, project: project).isEmpty)
     }
 
+    func testTheListOfTheCaptionsKnowsTheLineThatIsHeardNow() {
+        let lines = [CaptionTrack.Line(fromUs: 1_000_000, toUs: 2_000_000, text: "first"),
+                     CaptionTrack.Line(fromUs: 2_000_000, toUs: 3_000_000, text: "second")]
+        let now = [0, 1_000_000, 1_999_999, 2_000_000, 3_000_000].map { CaptionLineNow.index(in: lines, atSourceUs: $0) }
+        XCTAssertEqual(now, [nil, 0, 0, 1, nil], "a line ends where the next one starts, and a pause has none")
+    }
+
     // R4 6 animated captions and texts
     func testKaraokeColoursTheWordsSaidSoFar() {
         let timed = CaptionTrack.Line(fromUs: 1_000_000, toUs: 3_000_000, text: "one two three",

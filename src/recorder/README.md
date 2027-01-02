@@ -232,8 +232,9 @@ OCRs its frames every `--every` seconds and lists every output moment where a te
 (the default) is still readable; it exits 1 on a leak and removes its export unless `--keep-export`.
 
 `find-screen` answers where a text was on the screen, at source seconds until its frame's next one, with the lines'
-boxes over the proxy movie. The editor's Find tab (⌘F) lists them, a click goes there, and Hide this text (or a box's
-eye on the preview) blurs them, Mark it draws a box round them, Cut this moment cuts the frame's time. `--json` (and
+boxes over the proxy movie. In a movie, a line that stands still is one hit for its whole time. The editor's Find tab (⌘F)
+lists them, a click goes there, and Hide it (or a box's eye on the preview) blurs them, Mark it draws a box round them, Cut
+it out cuts that time. `--json` (and
 the REPL's `findOnScreen`) names those ops per hit for `apply`: `ops.hide[i]` and `ops.mark[i]` for `boxes[i]`,
 and `ops.cut`. A movie recording reads its screen text as `findText` does: the first search reads it once with
 Vision, which can take minutes.

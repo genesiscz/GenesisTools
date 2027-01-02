@@ -2,7 +2,7 @@ import { logger } from "@genesiscz/utils/logger";
 import type { Socket } from "bun";
 import { z } from "zod";
 import { JSON_RPC_ERRORS, RpcError } from "./errors";
-import { type RpcCallContext, RpcPeer, type RpcProgress, type RpcRequestOptions } from "./peer";
+import { type RpcCallContext, RpcPeer, type RpcPeerOptions, type RpcProgress, type RpcRequestOptions } from "./peer";
 import { unixSocketPeerPid } from "./peer-pid";
 
 /** One client of the server, with the state the service keeps for it (the role its `hello` named). */
@@ -49,6 +49,8 @@ export interface RpcSocketServerOptions<S> {
     supersedes?: (method: string) => string | undefined;
     /** A method that is answered beside the queue of its connection (`RpcPeerOptions.ahead`). */
     ahead?: (method: string) => boolean;
+    /** A long read that the later calls of its connection do not wait for (`RpcPeerOptions.aside`). */
+    aside?: RpcPeerOptions["aside"];
 }
 
 class Connection<S> implements RpcConnection<S> {
@@ -66,12 +68,14 @@ class Connection<S> implements RpcConnection<S> {
             call: (connection: Connection<S>, call: Omit<RpcCall<S>, "connection">) => Promise<unknown>;
             supersedes?: (method: string) => string | undefined;
             ahead?: (method: string) => boolean;
+            aside?: RpcPeerOptions["aside"];
         }
     ) {
         this.peerPid = unixSocketPeerPid(socket);
         this.peer = new RpcPeer({
             ...(options.supersedes ? { supersedes: options.supersedes } : {}),
             ...(options.ahead ? { ahead: options.ahead } : {}),
+            ...(options.aside ? { aside: options.aside } : {}),
             write: (bytes) => socket.write(bytes),
             // A subscriber that stopped reading is disconnected; the recording or service it watched goes on.
             onBacklogFull: () => socket.end(),
@@ -123,6 +127,7 @@ export class RpcSocketServer<S> {
             call: (connection: Connection<S>, call: Omit<RpcCall<S>, "connection">) => this.answer(connection, call),
             ...(options.supersedes ? { supersedes: options.supersedes } : {}),
             ...(options.ahead ? { ahead: options.ahead } : {}),
+            ...(options.aside ? { aside: options.aside } : {}),
         };
         this.listener = Bun.listen<Connection<S>>({
             unix: options.socket,

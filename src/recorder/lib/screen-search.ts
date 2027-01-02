@@ -289,14 +289,49 @@ export function findOnScreen(folder: string, query: string, { limit = 50 }: { li
     return extendBoxRuns(hits, limit);
 }
 
+/** The same line in the same place. OCR may jitter by 0.2% of the picture, which is inside the hide and mark padding. */
+function isSameLine(a: ScreenBox, b: ScreenBox): boolean {
+    return (
+        a.text === b.text &&
+        Math.abs(a.x - b.x) <= 0.002 &&
+        Math.abs(a.y - b.y) <= 0.002 &&
+        Math.abs(a.width - b.width) <= 0.002 &&
+        Math.abs(a.height - b.height) <= 0.002
+    );
+}
+
+/**
+ * A movie is read at every second or so, and a line that stands still is found in each of these samples. They are one
+ * hit, for as long as the same lines stand in the same places. Each sample is compared with the first one, so a slow
+ * drift ends the hit.
+ */
+export function joinStillHits(hits: readonly ScreenHit[]): ScreenHit[] {
+    const joined: ScreenHit[] = [];
+
+    for (const hit of hits) {
+        const last = joined.at(-1);
+
+        if (
+            last?.untilSec === hit.sec &&
+            last.boxes.length === hit.boxes.length &&
+            last.boxes.every((box) => hit.boxes.some((later) => isSameLine(box, later)))
+        ) {
+            last.untilSec = hit.untilSec;
+            continue;
+        }
+
+        joined.push({ ...hit });
+    }
+
+    return joined;
+}
+
 /**
  * The first `limit` hits (oldest first), each box running on while the same line stays in the same place in the
  * next hits: its untilSec is where that run ends, so hiding it covers the whole time the line shows.
  */
 export function extendBoxRuns(hits: ScreenHit[], limit: number): ScreenHit[] {
-    // Compare every later box to the starting box: no cumulative drift. OCR may jitter by 0.2% of the proxy
-    // picture in x, y, width or height (inside the hide/mark padding); the full line text must be identical.
-    // A missing line, an intervening frame or a proxy display switch ends the run, even if it returns later.
+    // Compare every later box to the starting box: no cumulative drift. A missing line, an intervening frame or a proxy display switch ends the run, even if it returns later.
     for (const [index, hit] of hits.slice(0, limit).entries()) {
         for (const box of hit.boxes) {
             let end = hit.untilSec;
@@ -305,18 +340,7 @@ export function extendBoxRuns(hits: ScreenHit[], limit: number): ScreenHit[] {
                     continue;
                 }
 
-                if (
-                    !later.shown ||
-                    later.sec !== end ||
-                    !later.boxes.some(
-                        (candidate) =>
-                            candidate.text === box.text &&
-                            Math.abs(candidate.x - box.x) <= 0.002 &&
-                            Math.abs(candidate.y - box.y) <= 0.002 &&
-                            Math.abs(candidate.width - box.width) <= 0.002 &&
-                            Math.abs(candidate.height - box.height) <= 0.002
-                    )
-                ) {
+                if (!later.shown || later.sec !== end || !later.boxes.some((candidate) => isSameLine(box, candidate))) {
                     break;
                 }
 

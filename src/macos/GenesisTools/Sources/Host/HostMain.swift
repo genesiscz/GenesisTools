@@ -14,6 +14,7 @@
 // its build links (hub, widget, Clicky, markdown, feature settings) and then calls `runHost`; their faces start through `AppParts`.
 
 import Foundation
+import GenesisKitBase
 
 @MainActor
 package func runHost() -> Never {
@@ -77,6 +78,7 @@ package func runHost() -> Never {
         // A face that macOS hands a link to, because it is older than the relay or no relay runs, forwards the link
         // and writes a line to link-relay.log instead of dropping it (LinkFallback in BrowserURL.swift).
         if !NativePreview.enabled, windowFace { LinkFallback.install() }
+        if windowFace { FieldUndo.install() }
         // Quitting the hub with "Quit All" quits the widget too: the next hub or settings window starts it again while
         // "Show the widget" is on (WidgetLaunch.swift).
         if !NativePreview.enabled, windowFace, WidgetLaunch.bootsWidget(arguments: arguments) {

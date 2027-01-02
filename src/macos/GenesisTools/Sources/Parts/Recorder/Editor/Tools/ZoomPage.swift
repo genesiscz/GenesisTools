@@ -29,7 +29,8 @@ struct ZoomPage: View {
                     InspectorNote(zooms.isEmpty ? "One of these draws a zoom from the playhead. Or draw it on its lane, or press Z." : "Choose a zoom below, on its lane, or take one of these for a new one.")
                     if model.cursor != nil { AutoZoomButton(model: model) }
                 }
-                ToolSection { MotionBlurSection(model: model) }
+                // Without a zoom nothing moves, so there is nothing to smear.
+                if !zooms.isEmpty { ToolSection { ZoomBlur(model: model) } }
                 ToolSection { TiltControls(model: model) }
                 ToolSection { LensControls(model: model) }
             }
@@ -130,9 +131,18 @@ private struct ZoomTimes: View {
             ], columns: 2)
             ToolSlider("Grows", Double(zoom.easeInMs), in: 0...5000, step: 10, id: "recorder.zoom.in", spoken: "How long it comes closer", words: NumberWords.ms) { value in model.updateZoom(id) { $0.easeInMs = Int(value) } }
             ToolSlider("Goes back", Double(zoom.easeOutMs), in: 0...5000, step: 10, id: "recorder.zoom.out", spoken: "How long it goes back", words: NumberWords.ms) { value in model.updateZoom(id) { $0.easeOutMs = Int(value) } }
-            ToolSlider("Motion blur", (model.project.motion ?? .init()).blur, in: 0...1, step: 0.01, id: "recorder.zoom.motionBlur", spoken: "Motion blur of all zooms", help: "All zooms smear by this much while they move, as a camera would", shownTimes: 100,
-                       words: NumberWords.percent) { value in model.setLooks { $0.motion = EditProject.Motion(blur: value) } }
+            ZoomBlur(model: model)
         }
+    }
+}
+
+private struct ZoomBlur: View {
+    let model: EditorModel
+
+    var body: some View {
+        let _ = RenderProbe.hit("recorder.zoomBlur")
+        ToolSlider("Motion blur", (model.project.motion ?? .init()).blur, in: 0...1, step: 0.01, id: "recorder.zoom.motionBlur", spoken: "Motion blur of all zooms", help: "All zooms smear by this much while they move, as a camera would", shownTimes: 100,
+                   words: NumberWords.percent) { value in model.setLooks { $0.motion = EditProject.Motion(blur: value) } }
     }
 }
 

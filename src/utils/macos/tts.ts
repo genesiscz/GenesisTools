@@ -2,6 +2,7 @@ import { existsSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rememberVoice } from "@genesiscz/utils/ai/media/voice-prints";
+import { withOwnTimes } from "@genesiscz/utils/ai/media/word-times";
 import type { SpokenWord } from "@genesiscz/utils/ai/types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -262,7 +263,7 @@ export async function renderWithWords(
 
 function wordsIn(said: string): SpokenWord[] | null {
     try {
-        return spokenSchema.parse(SafeJSON.parse(said, { strict: true })).words;
+        return withOwnTimes(spokenSchema.parse(SafeJSON.parse(said, { strict: true })).words);
     } catch (error) {
         logger.debug({ error }, "macOS voice: the answer of the app holds no words");
         return null;

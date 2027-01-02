@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import GenesisKit
+import GenesisKitEditing
 import GenesisKitTestSupport
 import SwiftUI
 import Vision
@@ -140,6 +141,46 @@ final class RecorderTranscriptCutViewTests: XCTestCase {
         XCTAssertTrue(model.noticeIsError)
     }
 
+    // Regression test: hiding a text read the screen for minutes without a word of how far it was, and nothing could stop it.
+    func testTheReadingOfTheScreenSaysHowFarItIsAndCanBeStopped() throws {
+        let project = EditProject.whole(video: folder.appendingPathComponent("talk.mp4").path, durationUs: 60_000_000,
+                                        width: 1920, height: 1080, cursor: nil, recording: nil)
+        let service = FakeServiceLink(project: project) { _, _ in throw LiveRecordingRPCClient.Failure.remote(code: 1013, message: "edit.apply was cancelled") }
+        let model = EditorModel.on(service, store: ProjectStore(url: folder.appendingPathComponent("edit.json")))
+        service.holdAnswers = true
+        var wasStopped: Bool?
+        model.readScreen(for: .hideText) { step in
+            model.applyOps(#"{"op":"hideText","text":"inbox"}"#, onProgress: step) { _ in wasStopped = model.endScreenRead(for: .hideText) }
+        }
+        XCTAssertEqual(model.screenReads[.hideText]?.words, "Reading the screen…")
+        try XCTUnwrap(service.steps["edit.apply"])(.init(fraction: 0.34, label: "Following the text"))
+        XCTAssertEqual(model.screenReads[.hideText]?.words, "Following the text, 34 %")
+
+        model.stopScreenRead(for: .hideText)
+        XCTAssertEqual(service.cancelled, [try XCTUnwrap(model.screenReads[.hideText]?.call)])
+        XCTAssertEqual(model.screenReads[.hideText]?.words, "Stopping…")
+        service.deliver()
+        XCTAssertEqual(wasStopped, true, "its failure is no news")
+        XCTAssertTrue(model.screenReads.isEmpty)
+    }
+
+    func testTheExportKeyOpensThePageBeforeItExports() {
+        let project = EditProject.whole(video: folder.appendingPathComponent("talk.mp4").path, durationUs: 60_000_000,
+                                        width: 1920, height: 1080, cursor: nil, recording: nil)
+        let service = FakeServiceLink(project: project) { project, _ in project }
+        let model = EditorModel.on(service, store: ProjectStore(url: folder.appendingPathComponent("edit.json")))
+        model.tool = .cut
+        model.openExportOrStart()
+        XCTAssertEqual(model.tool, .export)
+        XCTAssertNil(model.exportProgress)
+        XCTAssertFalse(model.exportWaiting)
+    }
+
+    func testAnAnswerThatComesTooLateSaysWhatBecameOfTheEdit() {
+        XCTAssertEqual(EditorSession.reason(LiveRecordingRPCClient.Failure.timeout(method: "edit.apply")),
+                       "Nothing changed: the recorder service did not answer in time. Try it again in a moment.")
+    }
+
     // Regression test: 2026-11-05 review of the editor gaps, R1.2. The scissors read the words only while none were
     // read, so a transcript written again (another transcription) or a line fix left the picker on the old words.
     func testTheScissorsReadTheWordsAgainOnlyWhenTheTranscriptOrItsFixesChanged() throws {
@@ -270,7 +311,7 @@ final class RecorderScreenFindViewTests: XCTestCase {
 
         let image = try EditorShots.write(ScreenFindInspector(model: model).padding(18), name: "find-on-screen", width: 300)
         let text = try EditorShots.text(image).lowercased()
-        for word in ["find on screen", "4 moments", "api token: sk-123", "studio, not shown then", "00:12.5", "tokén list"] {
+        for word in ["find on screen", "4 moments", "api token: sk-123", "studio, not shown then", "0:12.5", "tokén list"] {
             XCTAssertTrue(text.contains(word), "\(word) missing from: \(text)")
         }
 
@@ -281,7 +322,7 @@ final class RecorderScreenFindViewTests: XCTestCase {
         // The selected moment offers to hide its text, and the preview outlines the line where the movie shows it.
         let selected = try EditorShots.write(ScreenFindInspector(model: model).padding(18), name: "find-on-screen-selected", width: 300)
         let offers = try EditorShots.text(selected).lowercased()
-        for word in ["hide this text", "mark it", "cut this moment"] {
+        for word in ["hide it", "mark it", "cut it out"] {
             XCTAssertTrue(offers.contains(word), "\(word) missing from: \(offers)")
         }
         let preview = ZStack {
@@ -362,7 +403,7 @@ final class RecorderScreenFindViewTests: XCTestCase {
         model.selectedShape = "s1"
         let image = try EditorShots.write(ShapeRow(model: model, shape: shape).padding(18), name: "shape-selected", width: 300)
         let text = try EditorShots.text(image).lowercased()
-        for word in ["shows", "start at playhead", "draws on", "fades in", "at once"] {
+        for word in ["shows", "start at the playhead", "draws on", "fades in", "at once"] {
             XCTAssertTrue(text.contains(word), "\(word) missing from: \(text)")
         }
         XCTAssertFalse(text.contains("starts"), text)
@@ -543,9 +584,9 @@ final class RecorderEditTests: XCTestCase {
         var item = RecorderMenu.Recent(folder: folder, title: "Demo", started: .distantPast, thumbnail: nil, hasMovie: true)
         item.durationMs = 31_000
         let hit = LibraryModel.SpokenHit(at: 17, text: "marker one", marker: true, more: [21, 25])
-        XCTAssertEqual(LibraryCard.accessibilityLabel(item, spoken: nil), "Demo, 00:31, not edited")
+        XCTAssertEqual(LibraryCard.accessibilityLabel(item, spoken: nil), "Demo, 0:31, not edited")
         XCTAssertEqual(LibraryCard.accessibilityLabel(item, spoken: hit),
-                       "Demo, 00:31, not edited, marker at 00:17: marker one, 2 more matches")
+                       "Demo, 0:31, not edited, marker at 0:17: marker one, 2 more matches")
         item.failure = "cannot record the window"
         XCTAssertEqual(LibraryCard.accessibilityLabel(item, spoken: nil), "Demo, did not record: cannot record the window")
     }
@@ -1482,7 +1523,7 @@ final class RecorderEditTests: XCTestCase {
         request.usesLanguageCorrection = false
         try recognizeText(in: image, with: request)
         let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
-        XCTAssertTrue(text.contains("00:03.0"), text)
+        XCTAssertTrue(text.contains("0:03.0"), text)
         // OCR reads a small "s" as "S" at this size.
         XCTAssertTrue(text.lowercased().contains("1.5 s"), text)
     }
@@ -1526,6 +1567,32 @@ final class RecorderEditTests: XCTestCase {
         XCTAssertEqual(found.accessibilityLabel(), "Find words", "VoiceOver reads its placeholder as its name")
     }
 
+    // The box of a page is drawn around the same field, so an agent's write, the keys and the ring have to work there too.
+    func testTheFieldOfAPageSaysWhenItHasTheKeysAndTakesAnAccessibilityWrite() throws {
+        var text = "", typing: [Bool] = []
+        let host = NSHostingView(rootView: VStack {
+            PageField("Find words", text: Binding(get: { text }, set: { text = $0 }), identifier: "page")
+            AgentTextField("Plain", text: .constant(""), identifier: "plain", isPlain: true, onTyping: { typing.append($0) })
+        }.environment(\.editorSkin, .cutout))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 90), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        func field(_ id: String, in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.accessibilityIdentifier() == id { return field }
+            return view.subviews.lazy.compactMap { field(id, in: $0) }.first
+        }
+        let page = try XCTUnwrap(field("page", in: host)), plain = try XCTUnwrap(field("plain", in: host))
+        XCTAssertFalse(page.isBezeled, "the page draws the box")
+        page.setAccessibilityValue("misheard")
+        XCTAssertEqual(text, "misheard")
+        XCTAssertTrue(window.makeFirstResponder(plain))
+        XCTAssertEqual(typing, [true])
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertEqual(typing, [true, false])
+    }
+
     // Regression test: deep test 2026-11-07 R2-RE4 — an agent's write into Find on Screen never searched, because the
     // SwiftUI field's binding never saw it. Its AgentTextField also has to take the keyboard when the tab opens and clear
     // on Esc, as the SwiftUI field did.
@@ -1562,7 +1629,7 @@ final class RecorderEditTests: XCTestCase {
         after.updatedBy = "agent"
 
         let added = try XCTUnwrap(EditDiff.describe(old: before, new: after, by: "agent", at: Date()))
-        XCTAssertEqual(added.lines.map(\.text), ["Added the text “Hello”, 00:00.2 to 00:03.2", "Turned the frame on (gradient)"])
+        XCTAssertEqual(added.lines.map(\.text), ["Added the text “Hello”, 0:00.2 to 0:03.2", "Turned the frame on (gradient)"])
         XCTAssertEqual(added.itemIDs, ["t1"])
         XCTAssertEqual(added.startUs, 200_000)
         XCTAssertTrue(added.touchesPicture)
@@ -1572,12 +1639,12 @@ final class RecorderEditTests: XCTestCase {
         let move = try XCTUnwrap(EditDiff.describe(old: after, new: moved, by: "agent", at: Date()))
         // Regression test: deep test 2026-11-06 RE14 (live re-check) — "Trimmed a circle to 00:19.9 to 00:20.0" read as
         // two targets once a range said "to".
-        XCTAssertEqual(move.lines.map(\.text), ["Moved the text “Hello”, now 00:01.2 to 00:04.2"])
+        XCTAssertEqual(move.lines.map(\.text), ["Moved the text “Hello”, now 0:01.2 to 0:04.2"])
         XCTAssertFalse(move.touchesPicture)
         var trimmed = moved
         trimmed.texts = [EditProject.TextNote(id: "t1", startUs: 1_200_000, endUs: 2_000_000, text: "Hello")]
         XCTAssertEqual(EditDiff.describe(old: moved, new: trimmed, by: "agent", at: Date())?.lines.map(\.text),
-                       ["Trimmed the text “Hello”, now 00:01.2 to 00:02.0"])
+                       ["Trimmed the text “Hello”, now 0:01.2 to 0:02.0"])
 
         var removed = moved
         removed.texts = []
@@ -1604,7 +1671,7 @@ final class RecorderEditTests: XCTestCase {
 
         let undone = try XCTUnwrap(EditDiff.describe(old: before, new: after, by: "agent", at: Date(), action: "undo"))
         XCTAssertEqual(undone.lines.map(\.text),
-                       ["Added 2 spotlights", "Added the marker “Intro” at 00:05.0", "Showed the captions", "Showed the cursor"])
+                       ["Added 2 spotlights", "Added the marker “Intro” at 0:05.0", "Showed the captions", "Showed the cursor"])
         XCTAssertEqual(undone.title, "Undo by agent")
         XCTAssertEqual(undone.hint, "⇧⌘Z in this window does it again")
 
@@ -1656,7 +1723,7 @@ final class RecorderEditTests: XCTestCase {
     // Regression test: deep test 2026-11-06 RE14 — "WEBM" beside "WebVTT", and en dashes in the time ranges.
     func testFormatNamesAndTimeRangesReadAsWords() {
         XCTAssertEqual(EditProject.ExportFormat.allCases.map(\.title), ["MP4", "GIF", "WebM"])
-        XCTAssertEqual(formatClockRange(3_000_000, 8_000_000), "00:03.0 to 00:08.0")
+        XCTAssertEqual(formatClockRange(3_000_000, 8_000_000), "0:03.0 to 0:08.0")
     }
 
     func testSelectNextAndPreviousWalkTheItemsInTimeOrder() {

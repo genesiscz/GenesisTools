@@ -1,4 +1,5 @@
 import AppKit
+import GenesisKitEditing
 import SwiftUI
 
 /// A matching OCR line where the proxy movie shows it: fractions of the movie's picture from its top left, the same
@@ -102,29 +103,33 @@ extension EditorModel {
             screenHits = nil
             screenSearchFailure = nil
             isSearchingScreen = false
+            screenReads[.search] = nil
             selectedScreenHit = nil
             return
         }
         isSearchingScreen = true
         let target = Self.searched(recordingFolder: recordingFolder, movie: URL(fileURLWithPath: project.source.video))
         // A movie's first search reads its screen once with Vision, which can take minutes; later ones read the cache.
-        ask("findOnScreen", ["text": text], recording: target,
-            argv: ["recorder", "find-screen", target, text, "--json"], timeout: 1800) { [weak self] result in
-            guard let self, revision == self.screenSearchRevision else { return }
-            self.isSearchingScreen = false
-            self.selectedScreenHit = nil
-            switch result {
-            case let .success(data):
-                guard let hits = try? HubPerf.measure("recorder.screenFind.decode", "\(data.count) bytes", { try JSONDecoder().decode([ScreenHit].self, from: data) }) else {
+        readScreen(for: .search) { step in
+            ask("findOnScreen", ["text": text], recording: target,
+                argv: ["recorder", "find-screen", target, text, "--json"], timeout: 1800, onProgress: step) { [weak self] result in
+                guard let self, revision == self.screenSearchRevision else { return }
+                let wasStopped = self.endScreenRead(for: .search)
+                self.isSearchingScreen = false
+                self.selectedScreenHit = nil
+                switch result {
+                case let .success(data):
+                    guard let hits = try? HubPerf.measure("recorder.screenFind.decode", "\(data.count) bytes", { try JSONDecoder().decode([ScreenHit].self, from: data) }) else {
+                        self.screenHits = nil
+                        self.screenSearchFailure = "The search answered something this window does not read."
+                        return
+                    }
+                    self.screenSearchFailure = nil
+                    self.screenHits = hits
+                case let .failure(failure):
                     self.screenHits = nil
-                    self.screenSearchFailure = "The search answered something this window does not read."
-                    return
+                    self.screenSearchFailure = wasStopped ? nil : Self.screenSearchProblem(stderr: failure.reason, status: 1)
                 }
-                self.screenSearchFailure = nil
-                self.screenHits = hits
-            case let .failure(failure):
-                self.screenHits = nil
-                self.screenSearchFailure = Self.screenSearchProblem(stderr: failure.reason, status: 1)
             }
         }
     }
@@ -193,7 +198,7 @@ extension EditorModel {
         guard let hits = screenHits, hits.indices.contains(index) else { return }
         selectedScreenHit = index
         guard let out = hits[index].playsOut(in: project) else {
-            show("That moment was cut from the edit.", error: false)
+            hint("That moment was cut from the edit.")
             return
         }
         player.pause()
@@ -259,11 +264,10 @@ struct ScreenFindBox: View {
     private var searchBox: some View {
             HStack(spacing: 6) {
                 // An AppKit field: an agent's accessibility write reaches the query and searches, as typing does.
-                AgentTextField("A name, an error, a link…", text: $model.screenQuery, identifier: "recorder.find.query",
-                               focusOnAppear: true, onCancel: { model.screenQuery = "" }) {
+                PageField("A name, an error, a link…", text: $model.screenQuery, identifier: "recorder.find.query",
+                          focusOnAppear: true, onCancel: { model.screenQuery = "" }) {
                     model.goToScreenHit(0)
                 }
-                .frame(height: 22)
                 if !model.screenQuery.isEmpty {
                     IconButton(systemName: "xmark.circle.fill", tooltip: "Clear the search (Esc)", size: 11) { model.screenQuery = "" }
                 }
@@ -272,19 +276,20 @@ struct ScreenFindBox: View {
 
 }
 
+extension EditorModel {
+    /// A search runs or has answered; before the first one the page only says what to type.
+    var hasScreenAnswer: Bool { isSearchingScreen || screenSearchFailure != nil || screenHits != nil }
+}
+
 /// The moments that show the text, and what can be done with the chosen one.
 struct ScreenFindResults: View {
     @Bindable var model: EditorModel
+    @Environment(\.toolListPlace) private var place
 
     var body: some View {
         let _ = RenderProbe.hit("recorder.screenFindResults")
         if model.isSearchingScreen {
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text("Searching the screen text… A movie's first search reads its screen once, which can take minutes.")
-                    .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            ScreenReadRow(model: model, use: .search)
         } else if let failure = model.screenSearchFailure {
             FailureInline(message: failure, outcome: "The screen search failed", action: "Search the screen text", area: "recorder", identifier: "recorder.screen-find.failure")
         } else if let hits = model.screenHits {
@@ -292,38 +297,24 @@ struct ScreenFindResults: View {
                 Text(verbatim: "No frame shows “\(model.screenQuery.trimmingCharacters(in: .whitespaces))”.")
                     .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
             } else {
-                Text(verbatim: Plural.count(hits.count, "moment")).font(.system(size: 12.5, weight: .medium))
-                LazyVStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: Plural.count(hits.count, "moment")).font(.system(size: 13.5, weight: .bold, design: RecorderSkin.current.letters))
+                    .frame(minHeight: 22)
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(hits.enumerated()), id: \.element.id) { index, hit in
                         ScreenHitRow(model: model, hit: hit, selected: model.selectedScreenHit == index)
-                            .rowButton(cornerRadius: 5) { model.goToScreenHit(index) }
+                            .rowButton(cornerRadius: 10) { model.goToScreenHit(index) }
                             .accessibilityAction(named: "Hide the Text") { model.hideScreenText(hit) }
                             .accessibilityAction(named: "Mark the Text") { model.markScreenText(hit) }
                             .accessibilityAction(named: "Cut this moment") { model.cutScreenMoment(hit) }
                             .accessibilityAddTraits(model.selectedScreenHit == index ? .isSelected : [])
                             .accessibilityIdentifier("recorder.find.hit.\(index)")
                             .liveRow(selected: model.selectedScreenHit == index)
+                        // Under its own row: below the list they would stand off the screen.
+                        if model.selectedScreenHit == index { ScreenHitKeys(model: model, hit: hit) }
                     }
                 }
-                if let index = model.selectedScreenHit, let hit = hits.indices.contains(index) ? hits[index] : nil {
-                    if hit.boxes.isEmpty {
-                        Text(hit.shown ? "This frame has no line boxes to hide." : "The movie shows another display then, so there is nothing to hide.")
-                            .font(.system(size: 11)).foregroundStyle(RecorderPalette.dim)
-                    } else {
-                        let lines = hit.boxes.count == 1 ? "this line" : "these \(hit.boxes.count) lines"
-                        GhostButton("Hide this text", symbol: "eye.slash",
-                                    tooltip: "Blur \(lines) while the frame shows; the preview outlines them",
-                                    fullWidth: true, identifier: "recorder.find.hide") { model.hideScreenText(hit) }
-                        GhostButton("Mark it", symbol: "square.dashed",
-                                    tooltip: "Draw a box round \(lines) while the frame shows",
-                                    fullWidth: true, identifier: "recorder.find.mark") { model.markScreenText(hit) }
-                    }
-                    if !hit.ops.cut.isEmpty {
-                        GhostButton("Cut this moment", symbol: "scissors",
-                                    tooltip: "Cut the \(String(format: "%.1f s", hit.untilSec - hit.sec)) this frame shows from the movie",
-                                    fullWidth: true, identifier: "recorder.find.cut") { model.cutScreenMoment(hit) }
-                    }
-                }
+                // On a page the words of a row stand under the title. On the desk the row itself does, as in the other lists there.
+                .padding(.horizontal, place == .desk ? 0 : -9)
             }
         } else {
             Text("Type a word you saw on the screen. Accents and case do not matter.")
@@ -333,7 +324,45 @@ struct ScreenFindResults: View {
     }
 }
 
-/// One moment: where it plays (or that it was cut), its display, and the lines that hold the text.
+/// What can be done with the chosen moment.
+private struct ScreenHitKeys: View {
+    let model: EditorModel
+    let hit: ScreenHit
+
+    var body: some View {
+        let _ = RenderProbe.hit("recorder.screenHitKeys")
+        VStack(alignment: .leading, spacing: 6) {
+            if hit.boxes.isEmpty {
+                Text(hit.shown ? "This frame has no line boxes to hide." : "The movie shows another display then, so there is nothing to hide.")
+                    .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim).fixedSize(horizontal: false, vertical: true)
+            }
+            // Beside each other, and below each other where the list is narrow.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { keys(fullWidth: false) }
+                VStack(spacing: 6) { keys(fullWidth: true) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 9).padding(.top, 5).padding(.bottom, 10)
+    }
+
+    @ViewBuilder private func keys(fullWidth: Bool) -> some View {
+        if !hit.boxes.isEmpty {
+            let lines = hit.boxes.count == 1 ? "this line" : "these \(hit.boxes.count) lines"
+            PageKey("Hide it", symbol: "eye.slash", tooltip: "Blur \(lines) for as long as it stands there; the picture shows a frame around it",
+                    fullWidth: fullWidth, identifier: "recorder.find.hide") { model.hideScreenText(hit) }
+            PageKey("Mark it", symbol: "square.dashed", tooltip: "Draw a box round \(lines) for as long as it stands there",
+                    fullWidth: fullWidth, identifier: "recorder.find.mark") { model.markScreenText(hit) }
+        }
+        if !hit.ops.cut.isEmpty {
+            PageKey("Cut it out", symbol: "scissors", tooltip: "Cut the \(NumberWords.seconds(hit.untilSec - hit.sec)) that show it from the movie",
+                    fullWidth: fullWidth, identifier: "recorder.find.cut") { model.cutScreenMoment(hit) }
+        }
+    }
+}
+
+/// One moment as a row of the lists of the other pages: where it plays (or that it was cut), the lines that hold the text, its
+/// display, and how long it stands there.
 private struct ScreenHitRow: View {
     let model: EditorModel
     let hit: ScreenHit
@@ -342,26 +371,30 @@ private struct ScreenHitRow: View {
     var body: some View {
         let _ = RenderProbe.hit("recorder.screenHitRow")
         let out = hit.playsOut(in: model.project)
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                Text(verbatim: out.map { formatClock($0, tenths: true) } ?? "cut")
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(out == nil ? RecorderPalette.dim : RecorderPalette.text)
+        let letters = RecorderSkin.current.letters
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(verbatim: out.map { formatClock($0, tenths: true) } ?? "cut")
+                .font(.system(size: 12.5, weight: .semibold, design: letters).monospacedDigit()).foregroundStyle(RecorderPalette.dim)
+                .frame(minWidth: 40, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: hit.lines.joined(separator: "\n"))
+                    .font(.system(size: 13, weight: .semibold, design: letters))
+                    .foregroundStyle(hit.shown ? RecorderPalette.text : RecorderPalette.dim)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
                 if let id = hit.displayId, let plan = model.displayPlan, plan.displays.count > 1 {
                     Text(verbatim: hit.shown ? plan.name(of: id) : "\(plan.name(of: id)), not shown then")
-                        .font(.system(size: 10.5)).foregroundStyle(RecorderPalette.dim)
+                        .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
                         .lineLimit(1)
                 }
             }
-            Text(verbatim: hit.lines.joined(separator: "\n"))
-                .font(.system(size: 12))
-                .foregroundStyle(hit.shown ? RecorderPalette.text : RecorderPalette.dim)
-                .lineLimit(2)
-                .truncationMode(.tail)
+            Spacer(minLength: 6)
+            Text(verbatim: NumberWords.seconds(hit.untilSec - hit.sec))
+                .font(.system(size: 12, weight: .semibold, design: letters).monospacedDigit()).foregroundStyle(RecorderPalette.dim).fixedSize()
         }
-        .padding(.horizontal, 6).padding(.vertical, 4)
+        .padding(.horizontal, 9).padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 5).fill(selected ? RecorderPalette.zoom.opacity(0.25) : Color.clear))
+        .background(selected ? RecorderSkin.current.colors.well : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

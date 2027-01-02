@@ -21,7 +21,7 @@ struct TransitionsPage: View {
         let shown = chosen ?? joins.first { $0.id == nearest } ?? seen.first ?? joins.first
         let scope = chosen.map { JoinScope.one($0.id) } ?? .all, transition = chosen?.transition ?? Self.common(seen, model.project)
         let shape = transition.flatMap { model.project.transitions?.shape(of: $0) }
-        ToolPage(.transitions, says: chosen.map { shownClock($0.atUs) } ?? (seen.isEmpty ? nil : EditorModel.all(seen.count, "join"))) {
+        ToolPage(.transitions, says: chosen.map { formatClock($0.atUs) } ?? (seen.isEmpty ? nil : EditorModel.all(seen.count, "join"))) {
             TransitionTiles(model: model, library: library, pictures: pictures, scope: scope, transition: transition, shape: shape, isUpright: isUpright, showsAll: showsAll)
         } chosen: {
             if let shown { ToolSection { JoinPictures(model: model, join: shown, pictures: pictures) } }
@@ -105,7 +105,7 @@ struct TransitionsPage: View {
         }, list: { context in
             let joins = model.seenJoins
             return AnyView(ToolItems(.transitions, title: EditorModel.all(joins.count, "join"), items: joins.map { join in
-                ToolItem(ItemRef(kind: "join", id: join.id), title: TransitionLibrary.shared.name(of: join.transition, model.shape(of: join)), time: shownClock(join.atUs), note: model.neighbours(join))
+                ToolItem(ItemRef(kind: "join", id: join.id), title: TransitionLibrary.shared.name(of: join.transition, model.shape(of: join)), time: formatClock(join.atUs), note: model.neighbours(join))
             }, context: context))
         }) { AnyView(TransitionsPage(model: model, context: $0)) }
     }

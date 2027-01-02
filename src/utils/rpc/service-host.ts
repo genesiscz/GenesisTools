@@ -11,6 +11,7 @@ import { awaitStart, startGatePath, stopPassedChild, sweepStartGates } from "@ge
 import { classifyPid, readProcessCommand } from "@genesiscz/utils/process-identity";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { z } from "zod";
+import type { RpcPeerOptions } from "./peer";
 import {
     readLiveServiceEntry,
     type ServiceEntry,
@@ -89,6 +90,8 @@ export interface ServiceHostOptions<S> {
     supersedes?: (method: string) => string | undefined;
     /** A method that is answered beside the queue of its connection (`RpcPeerOptions.ahead`). */
     ahead?: (method: string) => boolean;
+    /** A long read that the later calls of its connection do not wait for (`RpcPeerOptions.aside`). */
+    aside?: RpcPeerOptions["aside"];
 }
 
 export interface ServiceHost<S> {
@@ -265,6 +268,7 @@ function listen<S>(options: ServiceHostOptions<S>): ServiceHost<S> {
             label,
             ...(options.supersedes ? { supersedes: options.supersedes } : {}),
             ...(options.ahead ? { ahead: options.ahead } : {}),
+            ...(options.aside ? { aside: options.aside } : {}),
         });
         try {
             chmodSync(socket, 0o600);

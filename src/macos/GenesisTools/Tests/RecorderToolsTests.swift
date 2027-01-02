@@ -260,12 +260,22 @@ final class RecorderToolsTests: XCTestCase {
             XCTAssertEqual(ref.flatMap(EditorSelection.init), choice)
         }
         model.choose(ItemRef(kind: "zoom", id: "z"))
-        XCTAssertEqual(model.clock.outUs, 5_000_000, "the playhead goes to a zoom that does not play now, behind the cut")
-        model.seek(5_500_000)
+        XCTAssertEqual(model.clock.outUs, 5_000_000 + Int64(model.project.zooms[0].easeInMs) * 1000, "the playhead goes to a zoom that does not play now, where it is as large as it gets")
+        model.seek(6_500_000)
         model.choose(ItemRef(kind: "zoom", id: "z"))
-        XCTAssertEqual(model.clock.outUs, 5_500_000, "and stays when it plays")
+        XCTAssertEqual(model.clock.outUs, 6_500_000, "and stays when it plays")
         model.selection = .marker(id: nil, atUs: 0)
         XCTAssertEqual(model.tool, .zoom, "a marker has no tool")
+    }
+
+    // Regression test: a mark that was chosen in the list stood at its first picture, where only a dot of it is drawn.
+    func testAnElementChosenInAListIsSeenWhole() {
+        let model = model()
+        for from in [0, 1_050_000] as [Int64] {
+            model.seek(from)
+            model.choose(ItemRef(kind: "shape", id: "s"))
+            XCTAssertEqual(model.clock.outUs, 1_300_000)
+        }
     }
 
     func testEscapeChoosesNothingAndThenShowsAllTools() {

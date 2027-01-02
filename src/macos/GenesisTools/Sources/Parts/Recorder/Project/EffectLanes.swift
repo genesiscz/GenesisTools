@@ -125,8 +125,9 @@ enum EffectLanes {
     /// Every item of the edit as a lane item, in time order.
     static func items(_ project: EditProject) -> [EffectItem] {
         var items: [EffectItem] = project.zooms.map {
+            // With keys it has no one size: the block names the closest that it gets.
             EffectItem(id: $0.id, kind: .zoom, startUs: $0.startUs, endUs: $0.endUs,
-                       label: "Zoom \(Int(($0.scale * 100).rounded()))%", lane: $0.lane,
+                       label: "Zoom \(Int((($0.motion?.keys.map(\.place.size).max() ?? $0.scale) * 100).rounded()))%", lane: $0.lane,
                        easeInMs: $0.easeInMs, easeOutMs: $0.easeOutMs)
         }
         items += (project.redactions ?? []).map {

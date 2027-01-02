@@ -261,7 +261,7 @@ final class RecorderTimelineTests: XCTestCase {
         XCTAssertEqual(model.selection, .marker(id: nil, atUs: 3_000_000))
         XCTAssertEqual(service.sentOps.count, count, "a recording marker sends no delete op")
         XCTAssertTrue(model.notice?.contains("belongs to the recording") == true)
-        XCTAssertFalse(model.noticeIsError)
+        XCTAssertEqual(model.noticeTone, .info, "a hint carries no green check")
     }
 
     // Regression test: deep test 2026-11-06 RE15 — a marker answered only on a 14 pt strip at its flag; a click on its
@@ -503,7 +503,7 @@ final class RecorderTimelineTests: XCTestCase {
         try recognizeText(in: image, with: request)
         let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " | ")
         // OCR reads a small "s" as "S" at this size, so the words compare without case.
-        for word in ["00:01.5", "00:04.0", "2.5 s", "Cut", "Speed", "Zoom", "Hide a part", "Spotlight", "Text", "Add a marker", "Comment", "Export this part"] {
+        for word in ["0:01.5", "0:04.0", "2.5 s", "Cut", "Speed", "Zoom", "Hide a part", "Spotlight", "Text", "Add a marker", "Comment", "Export this part"] {
             XCTAssertTrue(text.lowercased().contains(word.lowercased()), "\(word) missing from: \(text)")
         }
     }
@@ -826,6 +826,19 @@ final class RecorderTimelineTests: XCTestCase {
         let note = try XCTUnwrap(model.project.texts?.first)
         XCTAssertEqual(ZoomState.texts(atSourceUs: 2_000_000, project: model.project).first?.opacity, 1)
         XCTAssertEqual(note.endUs - note.startUs, 3_000_000, "it keeps its 3 s")
+        // Regression test: the first word typed after it went to the keys of the window, and "A" drew an arrow.
+        XCTAssertEqual(model.textToType, note.id, "its field takes the keys")
+    }
+
+    // Regression test: a second text at the same time was drawn over the first one, and nobody could read either.
+    func testASecondTextStandsUnderTheFirst() {
+        var project = EditProject.whole(video: "/none.mp4", durationUs: 20_000_000, width: 1920, height: 1080, cursor: nil, recording: nil)
+        XCTAssertNil(EditorModel.freeTextY(in: project, during: (0, 3_000_000)), "the usual place is free")
+        project.texts = [EditProject.TextNote(id: "a", startUs: 0, endUs: 4_000_000, text: "Title")]
+        XCTAssertEqual(EditorModel.freeTextY(in: project, during: (0, 3_000_000)) ?? 0, 0.212, accuracy: 0.002)
+        XCTAssertNil(EditorModel.freeTextY(in: project, during: (4_000_000, 7_000_000)), "the first one is gone then")
+        project.texts?[0].y = 0.5
+        XCTAssertNil(EditorModel.freeTextY(in: project, during: (0, 3_000_000)), "it stands somewhere else")
     }
 
     // Regression test: deep test 2026-11-06 RE2 and RE3 — ⌥← stepped the playhead instead of moving the selection, B

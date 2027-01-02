@@ -323,7 +323,7 @@ extension EditorModel {
         // Without the service each change is its own `tools` process: an undo started beside a running apply could
         // reach the file first.
         guard ownOpsRunning == 0 else {
-            show("The last change is still saving; press ⌘Z again in a moment.", error: false)
+            hint("The last change is still saving; press ⌘Z again in a moment.")
             return
         }
         guard let move = beginMove(undoing: true, counterpart: .edit(project)) else { return }
@@ -349,7 +349,7 @@ extension EditorModel {
     /// that redoes it goes onto the redo list at once, as `beginMove` does, and comes off again if the service refuses.
     private func undoEarlierStep() {
         guard earlierSteps > 0, session.isOnline else {
-            show("Nothing to undo.", error: false)
+            hint("Nothing to undo.")
             return
         }
         let counterpart = UndoStep.edit(project)
@@ -423,16 +423,19 @@ extension EditorModel {
 
     /// Edit ops (a JSON op or list) on the service, or through `tools recorder apply` while none answers; the saved
     /// edit is this window's own change. `done` gets how much shorter the edit got, or the reason it was refused.
-    func applyOps(_ ops: String, done: @escaping @MainActor (Result<Int64, ApplyFailure>) -> Void) {
+    /// The answer is the call's id while the service makes the edit.
+    @discardableResult
+    func applyOps(_ ops: String, onProgress: ((LiveRecordingRPCClient.CallProgress) -> Void)? = nil,
+                  done: @escaping @MainActor (Result<Int64, ApplyFailure>) -> Void) -> Int? {
         finishGesture()
         let before = durationUs
         guard let parsed = try? JSONSerialization.jsonObject(with: Data(ops.utf8)) else {
             done(.failure(ApplyFailure(reason: "the ops are not JSON")))
-            return
+            return nil
         }
         let list = (parsed as? [Any]) ?? [parsed]
         if session.isOnline {
-            session.edit("edit.apply", ["ops": list], timeout: 15 * 60) { [weak self] result in
+            return session.edit("edit.apply", ["ops": list], timeout: 15 * 60, onProgress: onProgress) { [weak self] result in
                 guard let self else { return }
                 switch result {
                 case let .success(answer):
@@ -442,7 +445,6 @@ extension EditorModel {
                 case let .failure(error): done(.failure(ApplyFailure(reason: EditorSession.reason(error))))
                 }
             }
-            return
         }
         let start = project
         runOps(ops) { [weak self] result in
@@ -454,6 +456,7 @@ extension EditorModel {
             case let .failure(failure): done(.failure(failure))
             }
         }
+        return nil
     }
 
     private func runOps(_ ops: String, done: @escaping @MainActor (Result<EditProject, ApplyFailure>) -> Void) {
@@ -486,16 +489,17 @@ extension EditorModel {
         ownOpsRunning += 1
         let target = recording ?? store.url.path
         if session.isOnline, session.offers("movie.\(name)") {
-            session.call("movie.\(name)", params.merging(["recording": target]) { $1 }, timeout: timeout) { [weak self] result in
+            session.call("movie.\(name)", params.merging(["recording": target, "holder": session.holder]) { $1 }, timeout: timeout) { [weak self] result in
                 guard let self else { return }
                 defer { self.ownOpsRunning -= 1 }
+                // The method changed the edit through the service, and a failed one maybe a part of it: the window takes it
+                // here, because the news of a change with its own holder is no news.
+                self.session.refetch { [weak self] next in
+                    guard let self, next != self.project else { return }
+                    self.took(next, before: self.project)
+                }
                 switch result {
                 case let .success(value):
-                    // The method changed the edit through the service: take it as this window's own change.
-                    self.session.refetch { [weak self] next in
-                        guard let self else { return }
-                        if next != self.project { self.took(next, before: self.project) }
-                    }
                     done(.success(value), "")
                 case let .failure(error): done(.failure(ApplyFailure(reason: EditorSession.reason(error))), "")
                 }
@@ -519,10 +523,12 @@ extension EditorModel {
 
     /// A REPL method of the recorder that only reads (`movie.lineWords`, `movie.findOnScreen`) on the service, else the
     /// same command through `tools`; `done` gets the answer as JSON, or the failure's last line.
+    @discardableResult
     func ask(_ name: String, _ params: [String: Any] = [:], recording: String? = nil, argv: [String], timeout: TimeInterval = 120,
-             done: @escaping @MainActor (Result<Data, ApplyFailure>) -> Void) {
+             onProgress: ((LiveRecordingRPCClient.CallProgress) -> Void)? = nil,
+             done: @escaping @MainActor (Result<Data, ApplyFailure>) -> Void) -> Int? {
         if session.isOnline, session.offers("movie.\(name)") {
-            session.call("movie.\(name)", params.merging(["recording": recording ?? store.url.path]) { $1 }, timeout: timeout) { result in
+            return session.call("movie.\(name)", params.merging(["recording": recording ?? store.url.path]) { $1 }, timeout: timeout, onProgress: onProgress) { result in
                 switch result {
                 case let .success(value):
                     let wrapped: Any = value ?? NSNull()
@@ -531,7 +537,6 @@ extension EditorModel {
                 case let .failure(error): done(.failure(ApplyFailure(reason: EditorSession.reason(error))))
                 }
             }
-            return
         }
         // The CLI gets the call's deadline too (a first screen read of a long movie takes minutes), never less than a
         // short command's own, since its process start and file reads cost more than the service's call.
@@ -542,6 +547,7 @@ extension EditorModel {
             }
             done(.success(Data(stdout.utf8)))
         }
+        return nil
     }
 
     // MARK: Writers outside the window

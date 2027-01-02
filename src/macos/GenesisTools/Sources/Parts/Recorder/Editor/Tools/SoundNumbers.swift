@@ -116,7 +116,7 @@ extension EditorModel {
         if let count = row.lane.mutedRanges?.count, count > 0 { return "\(Plural.count(count, "part")) of it silent" }
         if let voice = row.voiceover {
             guard voice.card == nil else { return "over the \(voice.card?.rawValue ?? "") card" }
-            return TimelineMap.outputTime(ofSource: voice.atUs, in: project).map { "from \(shownClock($0)), \(Self.seconds(voice.durationUs))" } ?? "its start is cut out"
+            return TimelineMap.outputTime(ofSource: voice.atUs, in: project).map { "from \(formatClock($0)), \(Self.seconds(voice.durationUs))" } ?? "its start is cut out"
         }
         if let music = row.music { return music.loop == false ? "plays once" : "to the end of the movie" }
         return row.lane.source == .movie ? "from the movie" : "from the recording"

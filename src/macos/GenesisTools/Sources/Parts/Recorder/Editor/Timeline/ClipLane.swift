@@ -62,6 +62,8 @@ private struct RangeBand: View {
         TimelineRangeBand(width: scale.width(range.lengthUs), height: TimelineView.clipLaneHeight)
             .popover(isPresented: presented, arrowEdge: .top) {
                 RangeActionsView(model: model, range: range)
+                    // It opens over the picture, and a bright one shone through its words. The ground reaches into the arrow.
+                    .background { Color(nsColor: .windowBackgroundColor).opacity(0.88).padding(-80) }
             }
             .accessibilityLabel("Selected range from \(formatClock(range.fromUs, tenths: true)) to \(formatClock(range.toUs, tenths: true))")
             .offset(x: scale.x(range.fromUs))

@@ -86,7 +86,7 @@ extension EditorModel {
     /// What plays from `fromOut` to `toOut` at `speed` (the range op's speed, over output times).
     func speedRange(fromOut: Int64, toOut: Int64, speed: Double) {
         let op = EditOp.RangeAction(from: EditOpDiff.seconds(fromOut), to: EditOpDiff.seconds(toOut), action: "speed", factor: speed)
-        edit([.range(op)], failed: { [weak self] reason in self?.show("Nothing plays there to speed up: \(reason)", error: false) })
+        edit([.range(op)], failed: { [weak self] reason in self?.hint("Nothing plays there to speed up: \(reason)") })
     }
 
     func moveEffect(_ item: EffectItem, toLane lane: String) {

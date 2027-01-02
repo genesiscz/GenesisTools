@@ -123,15 +123,8 @@ struct ColourNumbers: View {
         guard isStretch else { return model.selection = .none }
         let now = TimelineMap.sourceTime(atOutput: model.clock.outUs, in: model.project)
         if let here = model.project.grade?.stretches?.last(where: { now >= $0.startUs && now < $0.endUs }) { return model.selection = .colour(here.id) }
-        let span: (Int64, Int64)
-        if let range = model.timelineRange {
-            span = (TimelineMap.sourceTime(atOutput: range.fromUs, in: model.project), TimelineMap.sourceTime(atOutput: range.toUs, in: model.project))
-        } else if let clip = model.project.clips.first(where: { now >= $0.fromUs && now < $0.toUs }) {
-            span = (clip.fromUs, clip.toUs)
-        } else {
-            span = (now, min(model.project.source.durationUs, now + 3_000_000))
-        }
-        model.edit([.grade(EditOp.Grade(from: EditOpDiff.seconds(span.0), to: EditOpDiff.seconds(span.1)))]) { before, after in
+        let span = model.newStretch(at: now)
+        model.edit([.grade(EditOp.Grade(from: EditOpDiff.seconds(span.fromUs), to: EditOpDiff.seconds(span.toUs)))]) { before, after in
             let old = Set((before.grade?.stretches ?? []).map(\.id))
             if let made = after.grade?.stretches?.first(where: { !old.contains($0.id) }) { model.selection = .colour(made.id) }
         }
@@ -142,6 +135,17 @@ struct ColourNumbers: View {
 extension EditorModel {
     /// What the page shows: the numbers of the stretch, else the ones of the whole movie.
     func colour(of stretch: EditProject.Grade.Stretch?) -> GradeValues { stretch?.values ?? project.grade?.all ?? .neutral }
+
+    /// What a new stretch of colour takes: the range on the ruler, else the piece at the playhead. A movie in one piece is not a
+    /// stretch of itself, so there it is three seconds from the playhead.
+    func newStretch(at now: Int64) -> (fromUs: Int64, toUs: Int64) {
+        if let range = timelineRange {
+            return (TimelineMap.sourceTime(atOutput: range.fromUs, in: project), TimelineMap.sourceTime(atOutput: range.toUs, in: project))
+        }
+        if project.clips.count > 1, let clip = project.clips.first(where: { now >= $0.fromUs && now < $0.toUs }) { return (clip.fromUs, clip.toUs) }
+        let new = TimelineMap.newSpan(atOutput: clock.outUs, lengthUs: 3_000_000, in: project)
+        return (new.startUs, min(new.endUs, project.source.durationUs))
+    }
 
     var colourStretch: EditProject.Grade.Stretch? {
         guard case let .colour(id) = selection else { return nil }

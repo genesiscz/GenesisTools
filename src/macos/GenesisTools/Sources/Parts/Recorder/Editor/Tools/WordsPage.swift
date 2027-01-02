@@ -104,6 +104,6 @@ private struct PickedWords: View {
 extension EditorModel {
     /// "0:12.4", where a part of the movie starts to play.
     func shownStart(_ span: Range<Int64>) -> String {
-        TimelineMap.outputSpans(fromUs: span.lowerBound, toUs: span.upperBound, in: project).first.map { shownClock($0.fromUs, tenths: true) } ?? "cut out"
+        TimelineMap.outputSpans(fromUs: span.lowerBound, toUs: span.upperBound, in: project).first.map { formatClock($0.fromUs, tenths: true) } ?? "cut out"
     }
 }
