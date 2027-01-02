@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { defineFact, type Moment, type Scene } from "../conditions";
-import { type FactOf, factsOf } from "../facts";
+import { type FactOf, type FactsFile, factsOf } from "../facts";
 import { defineParams, type ValuesOf } from "../params";
 import { gameSoundHint, hasMusic, musicSpans, secondsOf } from "../voice";
 
@@ -28,6 +28,23 @@ const PARAMS = defineParams([
     },
 ]);
 
+/** The voice alone, when music plays and the voice came out of it without harm. */
+export function voiceWithoutMusic(facts: FactsFile): FactOf<"voice"> | null {
+    const [voice] = factsOf(facts, "voice");
+    const isGood =
+        voice &&
+        hasMusic(facts) &&
+        voice.music.after <= voice.music.before * MUSIC_LEFT &&
+        voice.speech.after >= voice.speech.before * SPEECH_KEPT;
+    return isGood ? voice : null;
+}
+
+/** Plays the voice in the place of the movie's own sound. */
+export const voiceLane = ({ file }: Pick<FactOf<"voice">, "file">, loud = 1) => ({
+    ...{ op: "audioLane" as const, id: MOVIE_SOUND, file: basename(file), name: "Voice only" },
+    ...(loud === 1 ? {} : { volume: loud }),
+});
+
 const separated = defineFact<FactOf<"voice">>({
     id: "voice-without-music",
     phrase: "music plays, and the voice could be taken out of it without harm",
@@ -40,14 +57,9 @@ const separated = defineFact<FactOf<"voice">>({
               : "nobody has taken the voice out of the sound yet";
     },
     find({ facts }) {
-        const [voice] = factsOf(facts, "voice");
-        const isGood =
-            voice &&
-            hasMusic(facts) &&
-            voice.music.after <= voice.music.before * MUSIC_LEFT &&
-            voice.speech.after >= voice.speech.before * SPEECH_KEPT;
+        const voice = voiceWithoutMusic(facts);
 
-        if (!isGood) {
+        if (!voice) {
             return [];
         }
 
@@ -87,15 +99,7 @@ export class MusicOut extends ClipEffect<typeof PARAMS> {
             ? ` The parts without speech are ${Math.round(voice.restDb.before - voice.restDb.after)} dB quieter.`
             : "";
         return {
-            ops: [
-                {
-                    op: "audioLane",
-                    id: MOVIE_SOUND,
-                    file: basename(voice.file),
-                    name: "Voice only",
-                    ...(own.loud === 1 ? {} : { volume: own.loud }),
-                },
-            ],
+            ops: [voiceLane(voice, own.loud)],
             does: "Play only the voice",
             note: `The sound classifier hears music with ${percent(voice.music.before)} before and ${percent(voice.music.after)} after, and speech with ${percent(voice.speech.before)} and ${percent(voice.speech.after)}.${quieter} Game sounds and laughter get weaker too, so listen to it once.${gameSoundHint(facts)}`,
             fromSec: 0,

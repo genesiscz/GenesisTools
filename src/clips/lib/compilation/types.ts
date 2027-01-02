@@ -56,6 +56,10 @@ export const NO_CAPTIONS = "none";
 export const videoCaptionsSchema = z.object({ style: z.string().min(1).max(80) });
 export type VideoCaptions = z.infer<typeof videoCaptionsSchema>;
 
+/** The music that plays in the clips themselves: as each clip has it, or out of every clip whose voice can stand alone. */
+export const CLIP_MUSIC = ["keep", "out"] as const;
+export type ClipMusic = (typeof CLIP_MUSIC)[number];
+
 /** Seconds of the clip's own movie, so a later cut inside the clip leaves the ends on the same pictures. */
 export const trimSchema = z.object({ fromSec: sec, toSec: z.number().positive() });
 export type Trim = z.infer<typeof trimSchema>;
@@ -173,6 +177,7 @@ export const planSchema = z.object({
     post: postSchema.nullable().default(null),
     /** Who may watch it: one level for all of its clips. Null: each clip keeps its own. */
     audience: z.enum(AUDIENCES).nullable().default(null),
+    clipMusic: z.enum(CLIP_MUSIC).default("keep"),
 });
 export type Plan = z.infer<typeof planSchema>;
 

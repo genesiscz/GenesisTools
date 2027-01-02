@@ -328,6 +328,7 @@ tools clips compilation note <video> --style strip --line "{streamer}" "clipped 
 tools clips compilation transition <video> whip 3             # how the third clip comes in; without the 3 every one
 tools clips compilation move <video> 3 1                      # and trim, add, remove, undo, redo
 tools clips compilation captions <video> comic                 # one caption style for every clip; "own" is as each clip has them
+tools clips compilation clip-music <video> out                 # only the voices in every clip with music; "keep" goes back, without a choice it lists the clips
 tools clips compilation intro <video> --words "Best of the week" --line "Alice and Bob" --color "#66DDD0"   # and end
 tools clips compilation set <video> --music song.mp3 --lufs -14
 tools clips compilation build <video>                         # a draft for the editor; only clips that changed are rendered

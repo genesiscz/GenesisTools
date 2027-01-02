@@ -54,7 +54,9 @@ struct WholeBar: View {
         if video.compilation.defaults.captions != nil { part("Captions") { choice("Captions", captionsTitle, items: captionItems) } }
     }
     private var joins: some View { part("Joins") { choice("Joins", joinsTitle, items: joinItems) } }
-    private var music: some View { part("Music") { choice("Music", musicTitle, symbol: "music.note", items: musicItems) } }
+    private var music: some View {
+        part("Music") { choice("Music", Self.musicTitle(video), symbol: "music.note", items: musicItems).modifier(TooltipWhen(text: musicWarning)) }
+    }
     private var loudness: some View {
         part("Same loudness") { choice("Loudness of every clip", Self.loudness(video.compilation.loudness.lufs).title, items: loudnessItems) }
     }
@@ -127,7 +129,37 @@ struct WholeBar: View {
     // MARK: Sound
 
     private static let volumes: [(title: String, value: Double)] = [("Quiet, under the voices", 0.12), ("Beside the voices", 0.25), ("Loud", 0.5)]
-    private var musicTitle: String { video.compilation.music.map { URL(fileURLWithPath: $0.file).lastPathComponent } ?? "None" }
+
+    private static func clips(_ video: ClipsCompilation, _ music: ClipsCompilation.Entry.OwnMusic) -> Int { video.entries.count { $0.shows.music == music } }
+
+    /// The music under the whole, or what the clips bring with them.
+    static func musicTitle(_ video: ClipsCompilation) -> String {
+        if let music = video.compilation.music { return URL(fileURLWithPath: music.file).lastPathComponent }
+        let heard = clips(video, .plays) + clips(video, .stays)
+        return heard > 0 ? "In \(Plural.count(heard, "clip"))" : clips(video, .out) > 0 ? "Voices only" : "None"
+    }
+
+    private var musicWarning: String? {
+        let plays = Self.clips(video, .plays)
+        return plays == 0 ? nil : "Music plays in \(Plural.count(plays, "clip")). A site can mute or block the whole video for it. The menu takes it out."
+    }
+
+    /// One press for all clips; what the clips themselves are stays as it is.
+    static func clipMusicItems(_ video: ClipsCompilation, set: @escaping (_ isOut: Bool) -> Void) -> [MenuButtonItem] {
+        guard let now = video.compilation.clipMusic else { return [] }
+        let plays = clips(video, .plays), stays = clips(video, .stays), unknown = clips(video, .unknown)
+        var items: [MenuButtonItem] = [.divider]
+        if now == "out" {
+            items.append(.action("Only the Voices in the Clips", checked: true) { set(false) })
+        } else if plays > 0 {
+            items.append(.action("Take the Music out of \(Plural.count(plays, "Clip"))", systemImage: "waveform.badge.minus") { set(true) })
+        } else if stays + unknown == 0 {
+            items.append(.note("No music plays in the clips"))
+        }
+        if stays > 0 { items.append(.note("In \(Plural.count(stays, "clip")) the voice cannot stand alone, so the music stays")) }
+        if unknown > 0 { items.append(.note("Nobody listened to \(Plural.count(unknown, "clip")) yet")) }
+        return items
+    }
 
     private func musicItems() -> [MenuButtonItem] {
         let music = video.compilation.music
@@ -137,7 +169,7 @@ struct WholeBar: View {
             for volume in Self.volumes { items.append(.action(volume.title, checked: abs(volume.value - music.volume) < 0.02) { model.change(.music(.init(file: music.file, volume: volume.value))) }) }
             items += [.divider, .action("Show the File") { PathOpener.reveal(music.file) }, .action("No Music") { model.change(.music(nil)) }]
         }
-        return items
+        return items + Self.clipMusicItems(video) { model.change(.clipMusic(isOut: $0)) }
     }
 
     private func chooseMusic() {

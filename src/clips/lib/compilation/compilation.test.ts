@@ -136,6 +136,14 @@ describe("the plan of a compilation", () => {
         expect(changed(id, { op: "intro", intro: null }).intro).toBeNull();
     });
 
+    test("the music of the clips goes out of the whole video in one step, and comes back with Undo", () => {
+        const { id, clipMusic } = newCompilation({ title: "With songs", format: "16x9", clipIds: ["a", "b"] });
+        expect(clipMusic).toBe("keep");
+        const out = changed(id, { op: "clip-music", clipMusic: "out" });
+        expect([out.clipMusic, stepNames(out).undo]).toEqual(["out", "Music out of the clips"]);
+        expect(undoPlan(id).clipMusic).toBe("keep");
+    });
+
     test("refuses what the video could not show", () => {
         const { id, entries } = newCompilation({ format: "16x9", clipIds: ["a"] });
         const entry = entries[0].id;

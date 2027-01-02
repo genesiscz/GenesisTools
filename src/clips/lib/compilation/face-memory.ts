@@ -4,6 +4,7 @@ import type { Clip } from "../clip";
 import { fileMemory } from "../file-memory";
 import { clipDir, clipsDir, stepsPathFor } from "../paths";
 import { captionsOf } from "./captions";
+import { type ClipMusicState, withClipMusic } from "./clip-music";
 import { type Dress, type FaceNow, faceFilesOf, faceNow } from "./face-now";
 
 /**
@@ -11,10 +12,12 @@ import { type Dress, type FaceNow, faceFilesOf, faceNow } from "./face-now";
  * video asks for every clip in it, and sixty clips took 1.6 s again after every change of one word.
  */
 
-type Asked = Pick<FaceNow, "kind" | "edit" | "captions">;
+interface Asked extends Pick<FaceNow, "kind" | "edit" | "captions"> {
+    music: ClipMusicState;
+}
 
 const MOST_CLIPS = 400;
-/** One memory for each shape and each choice of captions, because both change what a clip looks like. */
+/** One memory for each shape and each choice of the video, because all of them change the clip in it. */
 const memories = new Map<string, ReturnType<typeof fileMemory<Promise<Asked>>>>();
 
 function filesOf(clip: Clip, format: string): string[] {
@@ -31,11 +34,15 @@ function filesOf(clip: Clip, format: string): string[] {
 export function faceForPart(clip: Clip, format: FrameFormat, dress: Dress): Promise<Asked> {
     const { style } = captionsOf(dress.plan, dress.entry);
     const level = `${dress.plan.audience ?? ""} ${dress.atLeast ?? ""}`;
-    const name = `${format.id} ${style} ${dress.entry.captions !== null} ${level}`;
+    const { clipMusic } = dress.plan;
+    const name = `${format.id} ${style} ${dress.entry.captions !== null} ${level} ${clipMusic}`;
     const memory = memories.get(name) ?? fileMemory<Promise<Asked>>(MOST_CLIPS);
     memories.set(name, memory);
     const made = () => {
-        const face = faceNow(clip, format, dress);
+        const face = faceNow(clip, format, dress).then(async ({ kind, captions, edit }) => ({
+            ...{ kind, captions },
+            ...(await withClipMusic(clip, edit, clipMusic)),
+        }));
         // What failed once is tried again the next time.
         face.catch(() => memories.delete(name));
         return face;

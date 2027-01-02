@@ -151,6 +151,7 @@ function entryView(whole: Whole, plan: PartPlan, index: number, chapters: Chapte
                     ? null
                     : { look: chosen.look, ms: chosen.ms ?? look?.ms ?? 0, byHand: isHis(ITEMS.join(entry.id).id) },
             captions: { ...captionsOf(compilation, entry), state: plan.captions },
+            music: plan.music,
         },
         chapter: chapter ? { atSec: chapter.atSec, title: chapter.title } : null,
     };
