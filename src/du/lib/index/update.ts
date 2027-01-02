@@ -4,7 +4,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
-import { assertDiskFree, defaultMinFreeBytes, defaultWalkThreads, INDEX_DEFAULTS, progressEvent } from "./build";
+import {
+    assertDiskFree,
+    defaultMinFreeBytes,
+    defaultWalkThreads,
+    INDEX_DEFAULTS,
+    progressEvent,
+    statePathFor,
+} from "./build";
 import { dbBytes, getMeta, openIndexDbForWrite, setMeta, sweepDeadScans } from "./db";
 import { DIR_FLAGS, SCHEMA_VERSION } from "./schema";
 import {
@@ -606,6 +613,12 @@ async function runUpdate(opts: UpdateOptions, targets: Target[], startedAt: numb
                 read_errors: walks.reduce((s, w) => s + w.walk.end.errors, 0),
                 walk_ms: walks.reduce((s, w) => s + w.walk.end.walk_ms, 0),
             });
+            // The rows now come from these walks, and the state still holds the sums of the last build: the next
+            // incremental build lists everything.
+            if (walks.length > 0) {
+                rmSync(statePathFor(opts.db), { force: true });
+            }
+
             db.run("COMMIT");
         } catch (err) {
             db.run("ROLLBACK");

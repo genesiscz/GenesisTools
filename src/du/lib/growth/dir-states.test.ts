@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listBigFiles } from "../engine";
 import { buildIndex, statePathFor } from "../index/build";
+import { updateIndex } from "../index/update";
 import { runIndexWalk, type WalkOptions } from "../index/walk";
 import { dirStatesCovering } from "./dir-states";
 import { FULL_WALK_OVERDUE_MS } from "./quiet";
@@ -145,6 +146,14 @@ describe.if(process.platform === "darwin")("a listing that skips what a growth w
         await expect(
             listBigFiles({ roots: [tree], minBytes: FLOOR, keepPrefixes: [".cold-"], dirStates })
         ).rejects.toThrow("exited with 2");
+    });
+
+    it("drops the folder state when an update re-walks a folder, so the next build lists everything", async () => {
+        oldFile(join(tree, "small/added"), 40 * KB);
+
+        await updateIndex({ db: root.db, paths: [join(tree, "small")], minFreeBytes: 0 });
+
+        expect(existsSync(statePathFor(root.db))).toBe(false);
     });
 
     const walk = (extra: Partial<WalkOptions>) =>
