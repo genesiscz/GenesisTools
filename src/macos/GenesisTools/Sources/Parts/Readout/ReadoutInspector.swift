@@ -333,7 +333,7 @@ private struct QuestionsPart: View {
                 ForEach(moment.questions) { question in
                     VStack(alignment: .leading, spacing: 5) {
                         Words(text: question.asks)
-                        Words(text: question.because, isQuiet: true).font(.caption)
+                        if question.answer != .yes { Words(text: question.because, isQuiet: true).font(.caption) }
                         HStack(spacing: 8) {
                             key("Yes", .yes, question)
                             key("No", .no, question)

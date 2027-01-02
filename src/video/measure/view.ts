@@ -153,6 +153,8 @@ export const viewSchema = z.object({
         state: z.enum(["there", "changed", "gone"]),
     }),
     speakers: z.number().nullable(),
+    /** The names that a person gave, by the letter of the voice. */
+    people: z.record(z.string(), z.string()),
     /** False before the first run: then the lists are empty, and that says nothing about the movie. */
     isMeasured: z.boolean(),
     lanes: z.array(laneSchema),
@@ -324,6 +326,9 @@ export function viewFrom({
         id: analysis.id,
         movie: { path: movie.path, name: basename(movie.path), seconds: movie.durationSec, ...range, state },
         speakers: analysis.speakers,
+        people: Object.fromEntries(
+            Object.entries(analysis.people).flatMap(([id, { name }]) => (name ? [[id, name]] : []))
+        ),
         isMeasured: file !== null,
         judgedBy: by,
         refused: last?.refused ?? [],

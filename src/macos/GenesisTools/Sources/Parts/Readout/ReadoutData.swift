@@ -198,6 +198,8 @@ struct ReadoutData: Decodable, Equatable {
     let id: String
     let movie: Movie
     let speakers: Int?
+    /// The names that a person gave, by the letter of the voice.
+    let people: [String: String]
     let isMeasured: Bool
     let lanes: [Lane]
     let moments: [Moment]

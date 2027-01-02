@@ -9,6 +9,9 @@
   "state": "there"
  },
  "speakers": 2,
+ "people": {
+  "B": "Guest"
+ },
  "isMeasured": true,
  "judgedBy": "made-model",
  "refused": [

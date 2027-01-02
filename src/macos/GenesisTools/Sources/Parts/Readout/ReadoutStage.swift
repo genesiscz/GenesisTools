@@ -260,16 +260,18 @@ struct VoiceButton: View {
     var body: some View {
         Button { asksForName = true } label: { Text(verbatim: title).lineLimit(1) }
             .buttonStyle(.genHoverPlain())
-            .instantTooltip("Give this voice a name")
-            .popover(isPresented: $asksForName) { VoiceName(model: model, voice: voice) { asksForName = false } }
+            .instantTooltip(name == nil ? "Give this voice a name" : "Change the name of this voice")
+            .popover(isPresented: $asksForName) { VoiceName(model: model, voice: voice, name: name ?? "") { asksForName = false } }
     }
+
+    private var name: String? { model.data?.people[voice] }
 }
 
 private struct VoiceName: View {
     let model: ReadoutModel
     let voice: String
+    @State var name: String
     let close: () -> Void
-    @State private var name = ""
     @FocusState private var isTyping: Bool
 
     var body: some View {

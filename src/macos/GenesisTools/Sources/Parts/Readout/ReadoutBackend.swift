@@ -97,8 +97,7 @@ final class LiveReadout: ReadoutBackend {
     func stop(_ analysis: String) async throws { _ = try await link.call("stop", ["analysis": analysis], as: Nothing.self) }
 
     func answer(_ question: String, _ answer: String, voice: String, in analysis: String) async throws {
-        _ = try await link.call("readout_fair", ["target": analysis, "speaker": voice, "question": question, "answer": answer,
-                                                 "because": "answered in the Readout window"], as: Nothing.self)
+        _ = try await link.call("readout_fair", ["target": analysis, "speaker": voice, "question": question, "answer": answer], as: Nothing.self)
     }
 
     func agreeWithAnswers(of voice: String, in analysis: String) async throws {
