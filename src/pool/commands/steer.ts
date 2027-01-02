@@ -2,12 +2,13 @@ import { existsSync } from "node:fs";
 import { suggestCommand } from "@genesiscz/utils/cli";
 import { agentHere, refuseWithoutPerson } from "@genesiscz/utils/cli/person";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
-import { formatClock, parseDuration } from "@genesiscz/utils/format";
+import { formatClock, formatCount, parseDuration } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
 import { isPoolSupported, type PoolState, readPoolConfig } from "@genesiscz/utils/pool";
+import { AWAY_AFTER_MINUTES, awayAfterMinutes } from "@genesiscz/utils/pool/policy";
 import type { Command } from "commander";
 import { frontPath } from "../lib/install";
-import { chooseMode, forgetChoice, setPoolState } from "../lib/state-change";
+import { chooseMode, forgetChoice, setAwayAfter, setPoolState } from "../lib/state-change";
 
 const STATES: Readonly<Record<PoolState, { does: string; saved: string }>> = {
     off: {
@@ -114,6 +115,35 @@ export function registerSteerCommands(program: Command): void {
             await chooseMode({ mode: "away", until, by: "owner" });
             out.log.success(`The big numbers until ${formatClock(until)}.`);
             warnWhenItDoesNothing();
+        });
+
+    program
+        .command("away-after")
+        .description(
+            "Show or set the minutes without a key or the pointer after which the big numbers come by themselves"
+        )
+        .argument("[minutes]", "1 to 240")
+        .action(async (text: string | undefined) => {
+            if (text === undefined) {
+                const minutes = readPoolConfig().policy.awayAfterMinutes ?? AWAY_AFTER_MINUTES;
+                out.println(`Away after ${formatCount(minutes, "minute")} without a key or the pointer.`);
+                return;
+            }
+
+            const parsed = awayAfterMinutes.safeParse(Number(text));
+
+            if (!parsed.success) {
+                out.log.error(`"${text}" is no number of minutes from 1 to 240.`);
+                process.exitCode = 1;
+                return;
+            }
+
+            if (refuseWithoutPerson("Setting when nobody counts as at the Mac")) {
+                return;
+            }
+
+            await setAwayAfter(parsed.data);
+            out.log.success(`Away after ${formatCount(parsed.data, "minute")} without a key or the pointer.`);
         });
 
     program

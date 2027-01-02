@@ -3255,6 +3255,88 @@ describe("Codex wiring", () => {
     });
 });
 
+describe("the pool's folder on the PATH of a session", () => {
+    const call = (mode: string, command = "swift build") => ({
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        permission_mode: mode,
+        session_id: "s-pool",
+        tool_input: { command, timeout: 5 },
+    });
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "gt-pool-path-")));
+    const pool = join(home, ".genesis-tools", "pool");
+    const install = (): void => {
+        mkdirSync(join(pool, "bin"), { recursive: true });
+        mkdirSync(join(home, ".genesis-tools", "agents"), { recursive: true });
+        writeFileSync(join(home, ".genesis-tools", "agents", "hooks.json"), SafeJSON.stringify({ shadow: false }));
+        writeFileSync(join(pool, "bin", "bun"), "");
+        writeFileSync(join(pool, "front.js"), "");
+        writeFileSync(join(pool, "installed"), "");
+    };
+    const run = async (script: string, payload: Record<string, unknown>, variables = {}): Promise<string> => {
+        const proc = Bun.spawn(["bun", join(import.meta.dir, "..", "..", "bin", script)], {
+            env: { ...process.env, GENESIS_TOOLS_HOME: home, AGENTS_HOOKS_DISABLE: "", ...variables },
+            stdin: new Blob([SafeJSON.stringify({ cwd: home, ...payload })]),
+            stdout: "pipe",
+        });
+        const printed = await new Response(proc.stdout).text();
+        expect(await proc.exited).toBe(0);
+        return printed;
+    };
+
+    it("a session that runs already gets it with its next command, only while the pool is on and nobody is asked", async () => {
+        const changed = async (mode: string): Promise<unknown> => {
+            const printed = await run("hook-pre.ts", call(mode));
+            return printed ? SafeJSON.parse(printed, { strict: true }).hookSpecificOutput.updatedInput : null;
+        };
+
+        expect(await changed("bypassPermissions")).toBeNull();
+        install();
+        expect(await changed("bypassPermissions")).toEqual({
+            command: `PATH=${join(pool, "bin")}:"$PATH"\nswift build`,
+            timeout: 5,
+        });
+        // Claude Code checks its permission rules against the changed command, so the user would be asked.
+        expect(await changed("default")).toBeNull();
+        writeFileSync(join(pool, "off"), "");
+        expect(await changed("bypassPermissions")).toBeNull();
+        mkdirSync(join(pool, "trial"));
+        writeFileSync(join(pool, "trial", "s-pool"), "{}");
+        expect(await changed("bypassPermissions")).not.toBeNull();
+    });
+
+    it("the other hooks read the command as the agent wrote it", () => {
+        install();
+        env.testing.set("GENESIS_TOOLS_HOME", home);
+
+        try {
+            const command = `PATH=${join(pool, "bin")}:"$PATH"\nswift build`;
+            expect(parseHookPayload(SafeJSON.stringify(call("default", command)))?.command).toBe("swift build");
+        } finally {
+            env.testing.unset("GENESIS_TOOLS_HOME");
+        }
+    });
+
+    it("a new session gets it once, from the file that Claude Code runs before each command", async () => {
+        install();
+        const file = join(home, "env.sh");
+        const start = { hook_event_name: "SessionStart", source: "startup", session_id: "s-pool" };
+        writeFileSync(file, "export OTHER=1\n");
+        // A trial of another session wrote the shims, and nobody installed the pool.
+        rmSync(join(pool, "installed"));
+        await run("hook-session-start.ts", { ...start, session_id: "s-other" }, { CLAUDE_ENV_FILE: file });
+        expect(readFileSync(file, "utf8")).toBe("export OTHER=1\n");
+        writeFileSync(join(pool, "installed"), "");
+        await run("hook-session-start.ts", start, { CLAUDE_ENV_FILE: file });
+        await run("hook-session-start.ts", start, { CLAUDE_ENV_FILE: file });
+        const shell = Bun.spawnSync(["/bin/sh", "-c", `PATH=/usr/bin:/bin; . '${file}'; . '${file}'; echo "$PATH"`], {
+            env: process.env,
+        });
+        expect(shell.stdout.toString().trim()).toBe(`${join(pool, "bin")}:/usr/bin:/bin`);
+        expect(readFileSync(file, "utf8").split("\n")).toHaveLength(3);
+    });
+});
+
 describe("lastSeenPerHarness", () => {
     it("takes the newest record per harness, and reads the rotated generation for a harness the current one lacks", () => {
         const dir = mkdtempSync(join(tmpdir(), "gt-seen-"));
@@ -3284,6 +3366,7 @@ describe("HARNESS_HOOK_FACTS", () => {
             settingsModel: true,
             currentModel: claudeCurrentModel,
             subagentTranscript: expect.any(Function),
+            pathFromSnapshot: true,
             honoursBareGlobQualifier: false,
             shellMarkers: ["CLAUDECODE"],
             rendersAnsiDiffs: true,
@@ -3308,6 +3391,7 @@ describe("HARNESS_HOOK_FACTS", () => {
             settingsModel: false,
             currentModel: grokCurrentModel,
             subagentTranscript: expect.any(Function),
+            pathFromSnapshot: false,
             honoursBareGlobQualifier: true,
             shellMarkers: [],
             rendersAnsiDiffs: false,
@@ -3332,6 +3416,7 @@ describe("HARNESS_HOOK_FACTS", () => {
             settingsModel: false,
             currentModel: codexCurrentModel,
             subagentTranscript: expect.any(Function),
+            pathFromSnapshot: false,
             honoursBareGlobQualifier: true,
             shellMarkers: ["CODEX_SHELL", "CODEX_CI"],
             rendersAnsiDiffs: true,

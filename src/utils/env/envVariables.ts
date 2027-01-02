@@ -530,6 +530,8 @@ export const env = {
         areHooksDisabled: () => getRaw("AGENTS_HOOKS_DISABLE") === "1",
         /** GENESIS_TOOLS_AGENT names the agent of this session (for example `Fable`, `Codex`), for tools that sign its work. */
         getName: () => getTrimmed("GENESIS_TOOLS_AGENT"),
+        /** CLAUDE_ENV_FILE: Claude Code runs its lines before each later shell command of the session. SessionStart only. */
+        getClaudeEnvFile: () => getTrimmed("CLAUDE_ENV_FILE"),
     },
 
     task: {

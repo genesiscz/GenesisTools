@@ -6,6 +6,7 @@ import { loadHooksConfig, megabytes } from "../lib/hooks/config";
 import { hookDiag, logDecision, setDiagLogPath, setMaxLogBytes } from "../lib/hooks/log";
 import { allOrders } from "../lib/hooks/orders";
 import { normalizeEvent, parseHookPayload } from "../lib/hooks/payload";
+import { addPoolPath } from "../lib/hooks/pool-path";
 import { readHookState, safeSessionId, updateHookState } from "../lib/hooks/state";
 
 if (env.agents.areHooksDisabled()) {
@@ -19,6 +20,11 @@ setMaxLogBytes(megabytes(config.maxLogMB));
 
 const payload = parseHookPayload(await Bun.stdin.text());
 const session = safeSessionId(payload?.sessionId);
+
+// Before the orders below, which can end this hook.
+if (session && normalizeEvent(payload?.event) === "sessionstart") {
+    addPoolPath(session);
+}
 
 if (!payload || !session || normalizeEvent(payload.event) !== "sessionstart" || !config.orders.deliver) {
     process.exit(0);

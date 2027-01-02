@@ -10,9 +10,10 @@ const REGISTRARS: LazyRegistrar[] = [
     { names: ["missed", "look"], load: async () => (await import("./commands/show")).registerShowCommands },
     { names: ["times"], load: async () => (await import("./commands/times")).registerTimesCommand },
     {
-        names: ["off", "yield", "on", "quiet", "away", "auto"],
+        names: ["off", "yield", "on", "quiet", "away", "away-after", "auto"],
         load: async () => (await import("./commands/steer")).registerSteerCommands,
     },
+    { names: ["skip"], load: async () => (await import("./commands/skip")).registerSkipCommand },
     { names: ["trial"], load: async () => (await import("./commands/trial")).registerTrialCommands },
     {
         names: ["install", "uninstall", "doctor", "sampler"],

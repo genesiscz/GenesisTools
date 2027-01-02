@@ -22,6 +22,7 @@ import {
     POOL_KINDS,
     type PoolState,
     poolDir,
+    readPoolConfig,
     readTrials,
     sessionVariables,
     shimPrograms,
@@ -45,7 +46,8 @@ import { examine } from "./lib/doctor";
 import { binDir, buildFront, frontPath, installPool, SHELL_FILES, uninstallPool, writeShims } from "./lib/install";
 import { type JobSeen, keepLook, measuredState, readMemory, remember } from "./lib/look";
 import { BLOCK_START, renderBlock, renderPassThrough, withBlock } from "./lib/shim";
-import { chooseMode, forgetChoice, setPoolState } from "./lib/state-change";
+import { readSkips, runExact } from "./lib/skip";
+import { chooseMode, forgetChoice, setAwayAfter, setPoolState } from "./lib/state-change";
 import { statusText, trialLines } from "./lib/status-text";
 import { allRowsArgs, everyEvent, jobOfCheck, jobOfPool, timesRows } from "./lib/times";
 import { agentRefusal, startTrial } from "./lib/trial-start";
@@ -684,6 +686,25 @@ test.skipIf(!isMac)(
     },
     30_000
 );
+
+describe("a run whose numbers must be exact", () => {
+    test("is the command itself with its exit code, asks for no turn below it, and leaves the order behind", async () => {
+        const why = "measure the clips tests before and after";
+        const inside = '[ "${GT_POOL_JOB%%.*}" = "$PPID" ] && [ -z "$GT_POOL_CORES" ] && exit 3';
+        expect(await runExact(["/bin/sh", "-c", inside], why)).toBe(3);
+        expect(await runExact(["/bin/sh", "-c", "kill -TERM $$"], why)).toBe(143);
+        expect(readSkips()).toMatchObject([
+            { why, code: 3 },
+            { why, code: 143 },
+        ]);
+    });
+
+    test("the time after which nobody counts as at the Mac is saved beside the state", async () => {
+        await setAwayAfter(5);
+        expect(readPoolConfig().policy).toMatchObject({ awayAfterMinutes: 5 });
+        await setAwayAfter(1);
+    });
+});
 
 describe("a trial that an agent starts", () => {
     const wish = {

@@ -12,6 +12,7 @@ import {
 import { createBoxTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 import { look, readMemory } from "../lib/look";
+import { readSkips } from "../lib/skip";
 import { statusText } from "../lib/status-text";
 
 interface JsonFlag {
@@ -42,15 +43,28 @@ export function registerShowCommands(program: Command): void {
 
     program
         .command("missed")
-        .description("Programs of agents that kept over 2 cores busy for over 20 s without a turn")
+        .description(
+            'Programs of agents that kept over 2 cores busy for over 20 s without a turn, and the runs of "skip"'
+        )
         .option("--json", "the list as JSON")
         .action((options: JsonFlag) => {
             const { missed } = readMemory();
+            const skips = readSkips();
             const rows = Object.entries(missed).sort(([, a], [, b]) => b.times * b.cores - a.times * a.cores);
 
             if (options.json) {
-                out.result(rows.map(([command, seen]) => ({ command, ...seen })));
+                out.result({ missed: rows.map(([command, seen]) => ({ command, ...seen })), skips });
                 return;
+            }
+
+            if (skips.length > 0) {
+                out.println("Runs that shared with nobody, in the last 30 days:");
+
+                for (const { at, why, shown, ms } of skips.slice(-20)) {
+                    out.println(`  ${formatClock(at, { date: "short" })}  ${shown}, ${formatDuration(ms)}: ${why}`);
+                }
+
+                out.println("");
             }
 
             if (rows.length === 0) {

@@ -1,6 +1,15 @@
 import { basename } from "node:path";
 import { formatClock, formatCount, formatDuration } from "@genesiscz/utils/format";
-import { given, type Line, type PoolConfig, type PoolTrial, type RoomNow, type Ticket } from "@genesiscz/utils/pool";
+import {
+    given,
+    isFeltIn,
+    type Line,
+    type PoolConfig,
+    type PoolTrial,
+    type RoomNow,
+    roomBeside,
+    type Ticket,
+} from "@genesiscz/utils/pool";
 import { formatTable } from "@genesiscz/utils/table";
 import type { LookMemory } from "./look";
 
@@ -36,7 +45,7 @@ function headline({ config, isOff, room, line, trials }: StatusInput): string {
             : "Pool off. Every command runs as without it.";
     }
 
-    const felt = given(line.running.filter((job) => job.felt));
+    const felt = given(line.running.filter((job) => isFeltIn(job, room.room)));
     const mode = `Mode ${room.mode.name}: ${room.because}.`;
     const counts =
         `${given(line.running)} of ${room.room.cores} cores given, ` +
@@ -49,13 +58,17 @@ function headline({ config, isOff, room, line, trials }: StatusInput): string {
 const folderOf = (job: Ticket): string =>
     basename(job.folder.replace(/\/(\.build|src\/macos\/Genesis(Tools|Kit))$/, ""));
 
-function runs(line: Line, now: number): string {
+/** "stepped back": it started while nobody was there, and the person is back. */
+const classOf = (job: Ticket, room: RoomNow["room"]): string =>
+    job.exact ? "exact numbers" : job.felt && !isFeltIn(job, room) ? "stepped back" : job.class;
+
+function runs(line: Line, room: RoomNow["room"], now: number): string {
     const rows = line.running.map((job) => [
         String(job.owner.pid),
         job.shown,
         `${job.cores} of ${job.wanted}`,
         formatDuration(now - (job.startedAt ?? now)),
-        job.class,
+        classOf(job, room),
         folderOf(job),
     ]);
     return rows.length > 0
@@ -88,7 +101,7 @@ export function statusText(input: StatusInput): string {
     const parts = [headline(input)];
 
     if (line.running.length + line.waiting.length > 0 || !headline(input).startsWith("Pool off.")) {
-        parts.push(runs(line, now), waits(line, now));
+        parts.push(runs(line, roomBeside(input.room.room, line.running), now), waits(line, now));
     }
 
     if (last) {

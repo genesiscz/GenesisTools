@@ -5,6 +5,7 @@ import { byHarness, isAccountProviderAlias, type PerHarness } from "@genesiscz/u
 import { harnessHooks } from "@genesiscz/utils/ai/providers/harness-hooks";
 import type { HookFacts } from "@genesiscz/utils/harness/parts";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { withoutShims } from "@genesiscz/utils/pool/shell-path";
 import { shellCommandLine } from "@genesiscz/utils/shell/quote";
 import { HARNESS_NAMES, type HarnessName } from "./config";
 
@@ -58,6 +59,8 @@ export interface HookPayload {
     agentId?: string;
     /** The subagent's type (`general-purpose`, `Explore`, a custom agent's name), when the harness sends it. */
     agentType?: string;
+    /** The session runs every call without a question (Claude's `permission_mode: bypassPermissions`). */
+    asksNoPermission?: boolean;
     raw: Record<string, unknown>;
 }
 
@@ -411,7 +414,7 @@ export function parseHookPayload(text: string): HookPayload | null {
         cwd: str(raw.cwd) ?? process.cwd(),
         sessionId: str(raw.sessionId) ?? str(raw.session_id),
         toolUseId: str(raw.toolUseId) ?? str(raw.tool_use_id),
-        command: str(input?.command) ?? (isReplaceTool(tool) ? replaceToolCommand(input) : ""),
+        command: withoutShims(str(input?.command) ?? (isReplaceTool(tool) ? replaceToolCommand(input) : "")),
         model: str(raw.model) ?? "",
         harness,
         caller,
@@ -429,6 +432,7 @@ export function parseHookPayload(text: string): HookPayload | null {
         // An empty id is the main agent's, as no id is.
         agentId: subagentFields.map((field) => str(raw[field])).find(Boolean) || undefined,
         agentType: str(raw.agentType) ?? str(raw.agent_type),
+        asksNoPermission: str(raw.permission_mode) === "bypassPermissions",
         raw,
     };
 }

@@ -56,6 +56,7 @@ export const claudeHooks: HookFacts = {
     settingsModel: true,
     currentModel: claudeCurrentModel,
     subagentTranscript: claudeSubagentTranscript,
+    pathFromSnapshot: true,
     // Claude Code sets NO_BARE_GLOB_QUAL, so `(N)` misfires in its shell.
     honoursBareGlobQualifier: false,
     // lint-rules-ignore: names looked for in the text of ~/.zshenv, never read from the environment

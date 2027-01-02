@@ -141,6 +141,14 @@ function spawnedCommands(run: () => void): string[][] {
     );
 }
 
+describe("the check of our own row", () => {
+    test("holds when the parent ends while the row is read, and fails for a row of a wrong layout", () => {
+        expect(kernel.isOurs({ ppid: 400, uid: 501 }, [400, 1], 501)).toBe(true);
+        expect(kernel.isOurs({ ppid: 7, uid: 501 }, [400, 1], 501)).toBe(false);
+        expect(kernel.isOurs({ ppid: 400, uid: 0 }, [400, 400], 501)).toBe(false);
+    });
+});
+
 describe("bounded process hydration", () => {
     test("Linux reads each requested owner once and omits a vanished owner", () => {
         const platform = spyOn(os, "processPlatform").mockReturnValue("linux");

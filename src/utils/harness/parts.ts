@@ -334,6 +334,11 @@ export interface HookFacts {
      * options for agents only. Empty when none is established.
      */
     readonly shellMarkers: readonly string[];
+    /**
+     * Its shell commands get their PATH from a snapshot that it took at its own start, so a change of the shell files
+     * reaches no session that runs already. Its PreToolUse hook may hand back a changed command (`updatedInput`).
+     */
+    readonly pathFromSnapshot: boolean;
     /** It renders a hook message with ANSI colour and in full, so the diff hook shows its diffs there. */
     readonly rendersAnsiDiffs: boolean;
     /** Its change-log turn is the id of the prompt row that started it, so a blame line can show the prompt. */

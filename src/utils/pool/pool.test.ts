@@ -11,6 +11,7 @@ import { recordCheckRun } from "@genesiscz/utils/power/gate";
 import { emptyPolicy } from "@genesiscz/utils/power/policy";
 import { readSharedSnapshot } from "@genesiscz/utils/power/reading";
 import type { PowerSnapshot } from "@genesiscz/utils/power/snapshot";
+import { setBackground } from "@genesiscz/utils/process/priority";
 import { isMac } from "@genesiscz/utils/test/skip";
 import { COMMAND_LINES } from "./__fixtures__/command-lines";
 import { agentVariables, sessionVariables } from "./agent";
@@ -18,12 +19,13 @@ import { type AskDeps, settle, type TurnRequest, waitForTurn } from "./ask";
 import { type BusyProcess, busyJobs } from "./busy";
 import { JOB_RUN_METRIC, outcomeOfStatus, placeOf } from "./job-run";
 import { callersWorkers, kindOf, POOL_KINDS, shimPrograms } from "./kinds";
-import { kindsOf, modesOf, readPoolPolicy, SHIPPED_MODES } from "./policy";
+import { kindsOf, modesOf, readPoolPolicy, shippedModes } from "./policy";
 import { roomNow } from "./room";
-import { isSwitchedOff, offFile, readPoolConfig, stateFor, ticketsDir } from "./state";
+import { isSwitchedOff, offFile, poolDir, readPoolConfig, stateFor, ticketsDir } from "./state";
+import { endStepBack, type Held, runStepBack, type StepBackDeps, stepBackOnce } from "./step-back";
 import { countedNow, endFile, ownerRecord, readLine, type Ticket, writeTicket } from "./tickets";
 import { dropTrials, isTrialSession, type PoolTrial, readTrials, trialDir, trialFile } from "./trial";
-import { type Ask, turnOf } from "./turns";
+import { type Ask, classIn, isFeltIn, roomBeside, turnOf } from "./turns";
 import { withTurn } from "./with-turn";
 
 /** What the metrics hear of ended jobs, oldest first, since the test began. */
@@ -67,6 +69,21 @@ describe("the rule for cores", () => {
     test("a job of one process stays at one, and a job that takes no number is only counted", () => {
         expect(turnOf(ask({ cores: 1 }), [], [ask({ cores: 16 })], HERE)).toEqual({ cores: 1 });
         expect(turnOf(ask({ cores: 14, sized: false }), [], [ask({ cores: 16 })], HERE)).toEqual({ cores: 14 });
+    });
+});
+
+describe("beside a run whose numbers must be exact", () => {
+    test("a build steps back and a new suite gets two workers, also while nobody is there", () => {
+        const exact = ask({ cores: 16, sized: false, exact: true });
+        expect(roomBeside(AWAY, [ask()])).toEqual(AWAY);
+        const room = roomBeside(AWAY, [exact]);
+        expect(classIn("utility", room)).toBe("utility");
+        expect(turnOf(ask(), [], [exact], room)).toEqual({ cores: 2 });
+    });
+
+    test("a build that stepped back takes nothing from the limit of what one feels", () => {
+        const build = ask({ stepsBack: true });
+        expect([isFeltIn(build, AWAY), isFeltIn(build, HERE), isFeltIn(ask(), HERE)]).toEqual([true, false, true]);
     });
 });
 
@@ -155,7 +172,7 @@ describe("the config", () => {
             },
         });
         const modes = modesOf(policy);
-        expect(modes.map(({ name }) => name)).toEqual(["call", ...SHIPPED_MODES.map(({ name }) => name)]);
+        expect(modes.map(({ name }) => name)).toEqual(["call", ...shippedModes().map(({ name }) => name)]);
         expect(modes[2]).toMatchObject({ name: "here", cores: 16, felt: 4 });
     });
 });
@@ -187,9 +204,20 @@ describe("the mode", () => {
     ): string =>
         roomNow({ policy: { state: "on" }, power: emptyPolicy(), mac: { at: now, signals }, chosen, now }).mode.name;
 
-    test("a person at the Mac is here, a Mac that nobody used for 11 minutes is away", () => {
-        expect(modeOf({ ...calm, presence: presence(12) })).toBe("here");
-        expect(modeOf({ ...calm, presence: presence(11 * 60) })).toBe("away");
+    test("a person at the Mac is here, and after a minute without a key or the pointer, or after their own number, away", () => {
+        expect(modeOf({ ...calm, presence: presence(59) })).toBe("here");
+        expect(modeOf({ ...calm, presence: presence(61) })).toBe("away");
+        const { policy } = readPoolPolicy({ state: "on", awayAfterMinutes: 10 });
+        const own = (idle: number): string =>
+            roomNow({
+                policy,
+                power: emptyPolicy(),
+                mac: { at: now, signals: { ...calm, presence: presence(idle) } },
+                chosen: null,
+                now,
+            }).mode.name;
+        expect([own(9 * 60), own(11 * 60)]).toEqual(["here", "away"]);
+        expect(readPoolPolicy({ awayAfterMinutes: 0 }).problem).toContain("awayAfterMinutes");
     });
 
     test("a Mac that does not say who is there counts as used, and a battery is low", () => {
@@ -338,7 +366,7 @@ describe("tickets and waiting", () => {
         state,
         dir,
         say: (line) => lines.push(line),
-        readRoom: async () => ({ mode: SHIPPED_MODES[1], because: "a test", room: HERE }),
+        readRoom: async () => ({ mode: shippedModes()[1], because: "a test", room: HERE }),
     });
 
     afterEach(async () => {
@@ -403,13 +431,93 @@ describe("tickets and waiting", () => {
 
     test("nothing steps back while nobody is at the Mac", async () => {
         const dir = freshDir();
-        const away = async () => ({ mode: SHIPPED_MODES[2], because: "a test", room: AWAY });
+        const away = async () => ({ mode: shippedModes()[2], because: "a test", room: AWAY });
         const free = await waitForTurn(request(sleeper().pid), { ...deps(dir, "yield"), readRoom: away });
         expect(free).toMatchObject({ class: "normal" });
         expect(readLine(Date.now(), dir).running).toMatchObject([{ class: "normal", felt: true }]);
 
         const other = request(sleeper().pid, { row: { ...POOL_KINDS["app-build"], key: undefined } });
         expect(await waitForTurn(other, deps(dir, "yield"))).toMatchObject({ class: "utility" });
+    });
+
+    test("a running build steps back with all it started when the person returns, and goes on when they leave", async () => {
+        const dir = freshDir();
+        const build = sleeper().pid;
+        const suite = sleeper().pid;
+        const row = { ...POOL_KINDS["app-build"], key: undefined };
+        const mac = { room: AWAY, isOff: false };
+        const calls: [number, boolean][] = [];
+        const watched: string[] = [];
+        const readMac = async () => ({ mode: shippedModes()[1], because: "a test", room: mac.room });
+        const turn = { ...deps(dir, "on"), readRoom: readMac, watchStepBack: () => watched.push("build") };
+        await waitForTurn(request(build, { row }), turn);
+        await waitForTurn(request(suite, { kind: "test-suite", row: POOL_KINDS["test-suite"] }), turn);
+        expect(watched).toEqual(["build"]);
+
+        const back: StepBackDeps = {
+            dir,
+            readRoom: readMac,
+            isOff: () => mac.isOff,
+            treeOf: (pid) => [pid, process.pid],
+            setBackground: (pid, on) => calls.push([pid, on]) > 0,
+        };
+        const held: Held = new Map();
+        const look = async (): Promise<unknown> => [await stepBackOnce(held, back), calls.splice(0)];
+        expect(await look()).toEqual([true, []]);
+        mac.room = HERE;
+        expect(await look()).toEqual([
+            true,
+            [
+                [build, true],
+                [process.pid, true],
+            ],
+        ]);
+        expect(await look()).toEqual([true, []]);
+        mac.room = AWAY;
+        expect(await look()).toEqual([
+            true,
+            [
+                [build, false],
+                [process.pid, false],
+            ],
+        ]);
+
+        // The pool is switched off: nobody is held, and nobody watches any more.
+        mac.room = HERE;
+        await look();
+        mac.isOff = true;
+        expect(await look()).toEqual([
+            false,
+            [
+                [build, false],
+                [process.pid, false],
+            ],
+        ]);
+        await runStepBack(back);
+        expect(calls).toEqual([]);
+    });
+
+    test("a process that a killed watcher still held goes free with the pool, and never one that has its pid now", () => {
+        const kept = ownerRecord(sleeper().pid);
+        const reused = { ...ownerRecord(sleeper().pid), startedAt: 1_000_000 };
+        writeFileSync(poolDir("stepped-back.json"), SafeJSON.stringify([kept, reused]));
+        const calls: [number, boolean][] = [];
+        const setBackground = (pid: number, on: boolean): boolean => calls.push([pid, on]) > 0;
+        expect(endStepBack({ setBackground })).toBe(2);
+        expect(calls).toEqual([[kept.pid, false]]);
+        expect(endStepBack({ setBackground })).toBe(0);
+    });
+
+    test.skipIf(!isMac)("macOS holds a running process in the background class and lets it go", () => {
+        const { pid } = sleeper();
+        // lint-rules-ignore: the priority of the kernel is in no reader of ours, and this test is the only one to ask
+        const priority = (): number => Number(Bun.spawnSync(["/bin/ps", "-o", "pri=", "-p", String(pid)]).stdout);
+        const before = priority();
+        expect(setBackground(pid, true)).toBe(true);
+        expect(priority()).toBeLessThan(10);
+        expect(setBackground(pid, false)).toBe(true);
+        expect(priority()).toBe(before);
+        expect(setBackground(999_999, true)).toBe(false);
     });
 
     test("a waiter with a trial keeps its place while the pool is off for all others", async () => {

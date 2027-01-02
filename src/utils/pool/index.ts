@@ -63,5 +63,5 @@ export {
     trialDir,
     trialFile,
 } from "./trial";
-export { type Ask, FEWEST, given, type Room, type Turn, turnOf } from "./turns";
+export { type Ask, FEWEST, given, isFeltIn, type Room, roomBeside, type Turn, turnOf } from "./turns";
 export { type TurnWork, turnCores, withTurn } from "./with-turn";

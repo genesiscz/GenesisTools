@@ -130,6 +130,10 @@ let argsBuffer: Buffer | null = null;
 let nsPerMachUnit: number | null = null;
 const ttyNames = new Map<number, string | null>();
 
+/** Whether a row read for our own pid says what this process knows of itself. */
+export const isOurs = (own: Pick<ProcessTableRow, "ppid" | "uid">, parents: readonly number[], euid: number): boolean =>
+    parents.includes(own.ppid) && own.uid === euid;
+
 /** The libSystem calls, or null when unavailable or when the self-check found the layout wrong. */
 function calls(): LibSystem | null {
     const symbols = libSystem();
@@ -140,10 +144,12 @@ function calls(): LibSystem | null {
 
     if (selfCheck === "pending") {
         selfCheck = "ok";
+        // Before and after the row: a parent can end in between, and launchd is our parent then.
+        const before = process.ppid;
         const own = readRowWith(symbols, process.pid);
         const euid = process.geteuid?.() ?? -1;
 
-        if (!own || own.ppid !== process.ppid || own.uid !== euid) {
+        if (!own || !isOurs(own, [before, process.ppid], euid)) {
             selfCheck = "failed";
             log.warn(
                 { own, ppid: process.ppid, euid },

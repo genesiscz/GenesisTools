@@ -12,6 +12,10 @@ export interface Ask {
     /** Two jobs with one key never run side by side: the tool would stop the second one in a lock of its own. */
     key: string | null;
     askedAt: number;
+    /** Its kind runs at `utility` beside a person. One that started in the normal class is stepped back (`step-back.ts`). */
+    stepsBack?: boolean;
+    /** The user wants exact numbers from this run (`tools pool skip`): all others make room for it. */
+    exact?: boolean;
 }
 
 /** What the mode gives away now. */
@@ -28,6 +32,15 @@ export interface Room {
  * video job starved there until its caller gave up after 4 minutes.
  */
 export const classIn = (wanted: JobClass, { cores, felt }: Room): JobClass => (felt >= cores ? "normal" : wanted);
+
+/** The room for everybody else: beside an exact run, builds step back and a new suite gets two workers. */
+export function roomBeside(room: Room, running: readonly Ask[]): Room {
+    return running.some((job) => job.exact) ? { ...room, felt: Math.min(room.felt, room.cores - 1) } : room;
+}
+
+/** Whether the person can feel this running job in the room of now: not when it was stepped back. */
+export const isFeltIn = (job: Ask, room: Room): boolean =>
+    job.felt && !(job.stepsBack === true && classIn("utility", room) === "utility");
 
 /** It starts now with so many cores, or it waits for the job that has its key. Nothing ever waits for cores. */
 export type Turn = { cores: number } | { key: string; by: string };

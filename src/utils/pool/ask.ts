@@ -20,7 +20,7 @@ import {
     type Ticket,
     writeTicket,
 } from "./tickets";
-import { classIn, FEWEST, turnOf } from "./turns";
+import { classIn, FEWEST, isFeltIn, roomBeside, turnOf } from "./turns";
 
 export interface TurnRequest {
     kind: string;
@@ -35,6 +35,8 @@ export interface TurnRequest {
     place: JobPlace;
     session: string;
     shown: string;
+    /** `tools pool skip`: the user wants exact numbers from this run. */
+    exact?: boolean;
 }
 
 export interface Grant {
@@ -51,6 +53,8 @@ export interface AskDeps {
     say(line: string): void;
     signal?: AbortSignal;
     dir?: string;
+    /** Starts who steps this job back when the person returns (`startStepBack`). Called with the ticket written. */
+    watchStepBack?(): void;
 }
 
 const LOOK_MS = 1_000;
@@ -106,12 +110,14 @@ export async function waitForTurn(request: TurnRequest, deps: AskDeps): Promise<
         mode: null,
         ...request.place,
         state: deps.state,
+        ...(row.class === "utility" ? { stepsBack: true } : {}),
+        ...(request.exact ? { exact: true } : {}),
     };
     let hasSaid = false;
 
     /** One look, under the lock: jobs that start together see each other. */
     const look = async (): Promise<Grant | { behind: Ticket | undefined }> => {
-        const { mode, room } = await deps.readRoom();
+        const { mode, room: whole } = await deps.readRoom();
         return await withFileLock(
             `${dir}.lock`,
             async () => {
@@ -119,7 +125,7 @@ export async function waitForTurn(request: TurnRequest, deps: AskDeps): Promise<
                 // A step is never longer than three looks: more than that was the sleep of the Mac.
                 ticket.waitedMs += Math.min(at - ticket.seenAt, 3 * LOOK_MS);
                 ticket.seenAt = at;
-                ticket.class = classIn(row.class, room);
+                ticket.class = classIn(row.class, whole);
                 ticket.felt = ticket.class === "normal";
                 writeTicket(ticket, dir);
                 const line = readLine(at, dir);
@@ -130,7 +136,11 @@ export async function waitForTurn(request: TurnRequest, deps: AskDeps): Promise<
                     return { id, class: ticket.class, cores: null, waitedMs: 0 };
                 }
 
-                const others = line.running.filter((job) => job.id !== id);
+                const beside = line.running.filter((job) => job.id !== id);
+                const room = request.exact ? whole : roomBeside(whole, beside);
+                const others = beside.map((job) => ({ ...job, felt: isFeltIn(job, room) }));
+                ticket.class = classIn(row.class, room);
+                ticket.felt = ticket.class === "normal";
                 const turn = turnOf(ticket, line.waiting, others, room);
 
                 if ("key" in turn) {
@@ -140,7 +150,8 @@ export async function waitForTurn(request: TurnRequest, deps: AskDeps): Promise<
                         hasSaid = true;
                         deps.say(
                             `pool: this waits: ${shownJob(behind)} has the turn ${turn.key}. ` +
-                                `It starts by itself when that ends; do not start it again. (${poolCommand()})`
+                                `It starts by itself when that ends; do not start it again. (${poolCommand()}. ` +
+                                `The user ordered this run and its numbers must be exact: ${poolCommand()} skip --help)`
                         );
                     }
 
@@ -151,6 +162,11 @@ export async function waitForTurn(request: TurnRequest, deps: AskDeps): Promise<
                 // A number that nobody passes on is not what the program runs with: the ticket keeps its estimate.
                 Object.assign(ticket, { cores: isGiven ? turn.cores : wanted, startedAt: at, mode: mode.name });
                 writeTicket(ticket, dir);
+
+                if (ticket.stepsBack && ticket.class === "normal") {
+                    deps.watchStepBack?.();
+                }
+
                 metrics.record(POOL_METRICS_PROJECT, "pool.ask", ticket.waitedMs, {
                     kind,
                     mode: mode.name,
