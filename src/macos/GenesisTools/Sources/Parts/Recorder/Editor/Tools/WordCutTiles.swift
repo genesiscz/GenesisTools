@@ -35,7 +35,7 @@ struct WordCutTiles: View {
             guard let kind = tile.kind else { return model.splitAtPlayhead() }
             guard let cuts else {
                 if model.lineWordsFailure != nil, !model.isReadingLineWords { return model.readLineWords() }
-                return model.show("The words are not read yet.", error: false)
+                return model.hint("The words are not read yet.")
             }
             model.cut(kind, of: cuts)
         }) { tile in

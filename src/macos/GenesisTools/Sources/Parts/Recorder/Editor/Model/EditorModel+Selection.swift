@@ -32,7 +32,7 @@ extension EditorModel {
         switch selection {
         case let .zoom(item), let .redaction(item), let .text(item), let .shape(item), let .cameraHide(item): id = item
         case .clip, .join, .sound, .colour, .marker, .layer, .none:
-            show("Select a zoom, hidden part, text or shape to move it in time.", error: false)
+            hint("Select a zoom, hidden part, text or shape to move it in time.")
             return
         }
         let key = "move:\(id)"
@@ -84,7 +84,7 @@ extension EditorModel {
         }
         let items = timelineItems
         guard !items.isEmpty else {
-            show("There is no zoom, hidden part, text or shape to select.", error: false)
+            hint("There is no zoom, hidden part, text or shape to select.")
             return
         }
         guard let item = Self.adjacent(in: items, current: selection, playheadUs: clock.outUs, forward: forward) else {
@@ -153,7 +153,7 @@ extension EditorModel {
         case let .colour(id): op = .ungrade(EditOp.Ungrade(id: id))
         case let .marker(id, _):
             guard let id else {
-                show("This marker belongs to the recording and cannot be deleted here.", error: false)
+                hint("This marker belongs to the recording and cannot be deleted here.")
                 return
             }
             deleteMarker(id)
@@ -177,7 +177,7 @@ extension EditorModel {
         switch selection {
         case let .zoom(item), let .redaction(item), let .text(item), let .shape(item), let .cameraHide(item): id = item
         case .clip, .join, .sound, .colour, .marker, .layer, .none:
-            show("Select a zoom, a hidden part or a text to duplicate it.", error: false)
+            hint("Select a zoom, a hidden part or a text to duplicate it.")
             return
         }
         let kind = selection

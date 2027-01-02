@@ -91,7 +91,7 @@ extension EditorModel {
     func cut(_ kind: WordCuts.Kind, of cuts: WordCuts) {
         let spans = cuts.spans[kind] ?? []
         guard !spans.isEmpty else {
-            show("There is nothing to cut: no \(kind.title.lowercased()) in what plays now.", error: false)
+            hint("There is nothing to cut: no \(kind.title.lowercased()) in what plays now.")
             return
         }
         // The engine finds the fillers itself, with the lists and the air of its command.

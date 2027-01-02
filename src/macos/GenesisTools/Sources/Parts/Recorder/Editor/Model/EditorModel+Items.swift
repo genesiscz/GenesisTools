@@ -147,7 +147,7 @@ extension EditorModel {
         if !session.isOnline {
             let ops = Self.markerTitleTexts(markers.map { (us: $0.us, label: $0.label) }, in: project).map(EditOp.text)
             guard !ops.isEmpty else {
-                show("No new marker titles in the kept movie.", error: false)
+                hint("No new marker titles in the kept movie.")
                 return
             }
             edit(ops) { [weak self] _, _ in self?.tool = .text }

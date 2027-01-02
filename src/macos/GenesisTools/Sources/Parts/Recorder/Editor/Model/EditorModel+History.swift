@@ -90,7 +90,7 @@ extension EditorModel {
     /// once, so an edit made while the movie is made lands above it; a failed remake moves it back.
     func undoDisplaySwitch(_ step: UndoStep, change: (name: String, tool: EditorToolID?)) {
         guard !isSwitchingDisplay else {
-            show("The movie is still being made; undo again once it is ready.", error: false)
+            hint("The movie is still being made; undo again once it is ready.")
             return
         }
         guard let move = beginMove(undoing: true, counterpart: step) else { return }
@@ -102,7 +102,7 @@ extension EditorModel {
 
     func redoDisplaySwitch(_ step: UndoStep, change: (name: String, tool: EditorToolID?)) {
         guard !isSwitchingDisplay else {
-            show("The movie is still being made; redo again once it is ready.", error: false)
+            hint("The movie is still being made; redo again once it is ready.")
             return
         }
         guard let move = beginMove(undoing: false, counterpart: step) else { return }

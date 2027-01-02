@@ -181,7 +181,7 @@ extension EditorModel {
             case let .success(saved) where saved > 0:
                 self.show("Cut \(String(format: "%.1f s", Double(saved) / 1_000_000)) of \(level.noun). ⌘Z brings them back.", error: false)
             case .success:
-                self.show("No \(level.noun) were found in the kept movie.", error: false)
+                self.hint("No \(level.noun) were found in the kept movie.")
             case let .failure(failure):
                 self.show("No fillers were cut: \(failure.reason)", error: true)
             }

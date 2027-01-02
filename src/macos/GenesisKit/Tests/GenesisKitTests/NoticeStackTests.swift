@@ -285,6 +285,7 @@ final class NoticeStackTests: XCTestCase {
 
     func testOnlyAPlainSuccessInTheLayoutFadesByItself() {
         XCTAssertTrue(NoticePill.fadesByItself(placement: .inline, tone: .success, hasFixes: false, canDismiss: true))
+        XCTAssertTrue(NoticePill.fadesByItself(placement: .inline, tone: .info, hasFixes: false, canDismiss: true), "a hint too")
         XCTAssertFalse(NoticePill.fadesByItself(placement: .stacked, tone: .success, hasFixes: false, canDismiss: true),
                        "in a stack the stack owns the time: one notice, one timer")
         XCTAssertFalse(NoticePill.fadesByItself(placement: .inline, tone: .error, hasFixes: false, canDismiss: true))

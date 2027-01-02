@@ -137,7 +137,8 @@ final class EditorModel {
     /// The reads of the recording's screen text that run now (EditorModel+ScreenRead.swift).
     var screenReads: [ScreenRead.Use: ScreenRead] = [:]
     var notice: String?
-    var noticeIsError = false
+    var noticeTone = NoticePill.Tone.success
+    var noticeIsError: Bool { noticeTone == .error }
     /// Why the preview has no picture (the movie cannot be read, the edit keeps nothing); the preview shows it in place
     /// of the picture with Try again. Nil while the preview plays.
     var previewProblem: PreviewProblem?
@@ -350,7 +351,13 @@ final class EditorModel {
 
     func show(_ text: String, error: Bool) {
         notice = text
-        noticeIsError = error
+        noticeTone = error ? .error : .success
+    }
+
+    /// What is no success: a hint, work that began, or an answer as "Nothing to undo".
+    func hint(_ text: String) {
+        notice = text
+        noticeTone = .info
     }
 
     func close() {

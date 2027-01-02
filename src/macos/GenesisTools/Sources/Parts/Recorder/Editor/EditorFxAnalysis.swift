@@ -71,7 +71,7 @@ extension EditorModel {
             TimelineMap.outputTime(ofSource: fromUs, in: project)
         }
         guard let out = firstShown else {
-            show("That moment was cut from the edit.", error: false)
+            hint("That moment was cut from the edit.")
             return
         }
         player.pause()
@@ -213,7 +213,7 @@ struct PrivateDataSection: View {
                         : "Hid every place “\(text)” shows. ⌘Z brings it back.", error: false)
                     phrase = ""
                 case let .failure(failure):
-                    model.show(wasStopped ? "Stopped. “\(text)” was not hidden." : "Nothing was hidden: \(failure.reason)", error: !wasStopped)
+                    if wasStopped { model.hint("Stopped. “\(text)” was not hidden.") } else { model.show("Nothing was hidden: \(failure.reason)", error: true) }
                 }
             }
         }
@@ -229,7 +229,7 @@ struct PrivateDataSection: View {
                     model.show("Hid \(Plural.count(ids.count, "private hit")) while they show. ⌘Z brings them back.", error: false)
                     find()
                 case let .failure(failure):
-                    model.show(wasStopped ? "Stopped. Nothing was hidden." : "Nothing was hidden: \(failure.reason)", error: !wasStopped)
+                    if wasStopped { model.hint("Stopped. Nothing was hidden.") } else { model.show("Nothing was hidden: \(failure.reason)", error: true) }
                 }
             }
         }

@@ -140,7 +140,7 @@ extension EditorModel {
             } catch is CancellationError {
                 self?.exportProgress = nil
                 HubPerf.log("recorder.export cancelled: \(url.path)")
-                self?.show("Export cancelled; no file was written.", error: false)
+                self?.hint("Export cancelled; no file was written.")
             } catch {
                 self?.exportProgress = nil
                 HubPerf.log("recorder.export failed: \(error.localizedDescription)")

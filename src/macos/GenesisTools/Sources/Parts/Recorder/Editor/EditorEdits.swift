@@ -323,7 +323,7 @@ extension EditorModel {
         // Without the service each change is its own `tools` process: an undo started beside a running apply could
         // reach the file first.
         guard ownOpsRunning == 0 else {
-            show("The last change is still saving; press ⌘Z again in a moment.", error: false)
+            hint("The last change is still saving; press ⌘Z again in a moment.")
             return
         }
         guard let move = beginMove(undoing: true, counterpart: .edit(project)) else { return }
@@ -349,7 +349,7 @@ extension EditorModel {
     /// that redoes it goes onto the redo list at once, as `beginMove` does, and comes off again if the service refuses.
     private func undoEarlierStep() {
         guard earlierSteps > 0, session.isOnline else {
-            show("Nothing to undo.", error: false)
+            hint("Nothing to undo.")
             return
         }
         let counterpart = UndoStep.edit(project)

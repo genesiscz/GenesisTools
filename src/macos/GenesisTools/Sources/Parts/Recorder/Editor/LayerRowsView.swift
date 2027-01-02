@@ -340,7 +340,7 @@ extension EditorModel {
         }
         let folder = URL(fileURLWithPath: project.source.video).deletingLastPathComponent()
         let defaults = DropDefaults()
-        show("Importing \(url.lastPathComponent)…", error: false)
+        hint("Importing \(url.lastPathComponent)…")
         Task {
             do {
                 let copied = try await Task.detached(priority: .userInitiated) {

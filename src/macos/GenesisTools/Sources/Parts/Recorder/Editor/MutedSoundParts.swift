@@ -18,7 +18,7 @@ extension EditorModel {
     /// Mutes what plays over the selected range on `row`'s lane, as a muted part of its own.
     func muteSelection(_ row: EditorSoundRow) {
         guard let range = soundSelection else {
-            show("Drag a range on the frames lane, or set a part with I and O, then mute it on a sound lane.", error: false)
+            hint("Drag a range on the frames lane, or set a part with I and O, then mute it on a sound lane.")
             return
         }
         let from = TimelineMap.sourceTime(atOutput: range.fromUs, in: project)
@@ -29,7 +29,7 @@ extension EditorModel {
         edit([.audioMute(.init(id: row.id, from: EditOpDiff.seconds(from), to: EditOpDiff.seconds(to)))], then: { [weak self] _, _ in
             self?.show("Muted \(name) from \(formatClockRange(range.fromUs, range.toUs)); ⌘Z plays it again.", error: false)
         }, failed: { [weak self] reason in
-            self?.show("Nothing was muted: \(reason)", error: false)
+            self?.hint("Nothing was muted: \(reason)")
         })
     }
 

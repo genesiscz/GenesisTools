@@ -40,7 +40,7 @@ final class MarkdownWindowUxTests: XCTestCase {
         XCTAssertEqual(success.lifetime, 3, "a short success reads in the minimum 3 s")
         let undo = MarkdownNotice("Closed 4 tabs.", tone: .info, actions: [.button("Reopen 4 Tabs") {}])
         XCTAssertEqual(undo.lifetime, 8, "a note with a button stays long enough to reach it")
-        XCTAssertEqual(MarkdownNotice("x", tone: .info).tone.pill, .success)
+        XCTAssertEqual(MarkdownNotice("x", tone: .info).tone.pill, .info)
         XCTAssertEqual(MarkdownNotice("x", tone: .warning).tone.pill, .warning)
     }
 

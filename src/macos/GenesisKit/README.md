@@ -1600,16 +1600,16 @@ InfoStrip(
 
 #### `NoticePill`
 
-A status line: an icon, a message, an optional dim detail line, the ways to fix what it reports, and the full message behind "Details". A success notice without fixes calls `dismiss` six seconds after it appears (the timer restarts when `text` changes); an error, a warning, or a notice with a fix stays until the person dismisses it or it no longer applies. The text wraps rather than ending in an ellipsis, and it can be selected and copied. Inside a `NoticeStack` (the environment's `noticePillPlacement` is `.stacked`) the pill fills the stack's width and has no timer of its own: the stack decides how long it stays. Several notices at once, or a notice that must not push the content, belong in a `NoticeStack`.
+A status line: an icon, a message, an optional dim detail line, the ways to fix what it reports, and the full message behind "Details". A success or a hint without fixes calls `dismiss` six seconds after it appears (the timer restarts when `text` changes); an error, a warning, or a notice with a fix stays until the person dismisses it or it no longer applies. The text wraps rather than ending in an ellipsis, and it can be selected and copied. Inside a `NoticeStack` (the environment's `noticePillPlacement` is `.stacked`) the pill fills the stack's width and has no timer of its own: the stack decides how long it stays. Several notices at once, or a notice that must not push the content, belong in a `NoticeStack`.
 
 - `text: String`: the message.
 - `detail: String? = nil`: a dimmer second line.
 - `more: String? = nil`: the full message (stderr, a stack, a path list), shown behind a "Details" disclosure.
-- `tone: NoticePill.Tone`: `.success` (green check), `.warning` (amber) or `.error` (red). The older `isError: Bool` initializer maps to `.error` or `.success`.
+- `tone: NoticePill.Tone`: `.success` (green check), `.info` (a grey i, for a hint, work that began or an answer as "Nothing to undo"), `.warning` (amber) or `.error` (red). The older `isError: Bool` initializer maps to `.error` or `.success`.
 - `fixes: [NoticeFix] = []`: one row per fix.
   - `NoticeFix.button(_ label:symbol:confirm:perform:)`: the label says what a press does ("Quit the older Genesis (pid 1234)"). With `confirm:` (a `NoticeFix.Confirmation` with the question, an optional consequence and the confirming label) the notice asks inside itself before it acts, so the question also works in a panel that never becomes key.
   - `NoticeFix.command(_ label:, _ command:)`: a command for the person's terminal; the notice shows it and copies it.
-- `dismiss: (() -> Void)? = nil`: called by the close icon, and by the timer for a success notice. The host removes the pill in it.
+- `dismiss: (() -> Void)? = nil`: called by the close icon, and by the timer for a success or a hint. The host removes the pill in it.
 
 ```swift
 if let notice {

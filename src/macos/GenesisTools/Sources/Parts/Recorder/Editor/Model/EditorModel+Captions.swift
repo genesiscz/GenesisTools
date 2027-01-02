@@ -61,7 +61,7 @@ extension EditorModel {
         guard !isTranscribing else { return }
         HubMainBusy.measure("recorder.captions.transcribe")
         isTranscribing = true
-        show("Transcribing the movie…", error: false)
+        hint("Transcribing the movie…")
         // `tools recorder transcribe` is movie.transcript(): it hears the tracks the export plays, on the movie's clock.
         movie("transcript", argv: ["recorder", "transcribe", store.url.path], timeout: 60 * 60) { [weak self] result, _ in
             guard let self else { return }

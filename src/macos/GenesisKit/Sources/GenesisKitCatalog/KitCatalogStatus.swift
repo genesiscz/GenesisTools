@@ -88,6 +88,7 @@ extension KitCatalog {
             source: "GenesisKit/Controls/NoticePill.swift", critique: ["Keep actions beside the result they change.", "Warnings and errors need their own words and symbol, not only a different colour."],
             sections: [CatalogSection("Results", flow: .column, [
                 CatalogVariant("Success") { NoticePill(text: "Saved", fixes: [.button("Undo", perform: {})], dismiss: {}).frame(width: 420) },
+                CatalogVariant("Hint") { NoticePill(text: "Nothing to undo.", tone: .info, dismiss: {}).frame(width: 420) },
                 CatalogVariant("Warning") { NoticePill(text: "Using a beep because the selected tone could not be read.", tone: .warning, dismiss: {}).frame(width: 420) },
                 CatalogVariant("Error and recovery") { NoticePill(text: "The transcript could not be read.", detail: "Your saved recording is still available.", more: "The source file is unavailable.", tone: .error, fixes: [.button("Retry", perform: {})], dismiss: {}).frame(width: 420) },
             ])])

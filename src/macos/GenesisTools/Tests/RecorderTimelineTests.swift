@@ -261,7 +261,7 @@ final class RecorderTimelineTests: XCTestCase {
         XCTAssertEqual(model.selection, .marker(id: nil, atUs: 3_000_000))
         XCTAssertEqual(service.sentOps.count, count, "a recording marker sends no delete op")
         XCTAssertTrue(model.notice?.contains("belongs to the recording") == true)
-        XCTAssertFalse(model.noticeIsError)
+        XCTAssertEqual(model.noticeTone, .info, "a hint carries no green check")
     }
 
     // Regression test: deep test 2026-11-06 RE15 — a marker answered only on a 14 pt strip at its flag; a click on its

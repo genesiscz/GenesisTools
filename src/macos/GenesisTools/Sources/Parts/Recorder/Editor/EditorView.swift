@@ -95,7 +95,7 @@ struct EditorPicture: View {
             // On the preview's bottom edge: over the transport bar it covered the play buttons.
             .overlay(alignment: .bottom) {
                 if let notice = model.notice {
-                    NoticePill(text: notice, isError: model.noticeIsError,
+                    NoticePill(text: notice, tone: model.noticeTone,
                                fixes: model.noticeIsError
                                    ? [.details(FailureReport.unexpected(notice, outcome: notice, action: "Edit the recording", area: "recorder", app: .launch))] : [],
                                dismiss: { model.notice = nil })

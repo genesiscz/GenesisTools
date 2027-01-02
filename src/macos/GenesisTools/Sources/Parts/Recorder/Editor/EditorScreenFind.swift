@@ -198,7 +198,7 @@ extension EditorModel {
         guard let hits = screenHits, hits.indices.contains(index) else { return }
         selectedScreenHit = index
         guard let out = hits[index].playsOut(in: project) else {
-            show("That moment was cut from the edit.", error: false)
+            hint("That moment was cut from the edit.")
             return
         }
         player.pause()
