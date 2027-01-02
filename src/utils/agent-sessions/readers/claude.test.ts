@@ -681,8 +681,12 @@ test("readBackward reads a message typed while the agent worked as the user's, a
             queued(1, { prompt: "D1 b)", commandMode: "prompt", origin: { kind: "human" } }),
             queued(2, { prompt: [{ type: "text", text: "and D2 a)" }], humanTurn: true }),
             queued(3, { prompt: "D3 a)", commandMode: "task-notification", origin: { kind: "task-notification" } }),
-            queued(4, { prompt: "D4 a)", origin: { kind: "peer" } }),
-            queued(5, { prompt: "D5 a)", origin: { kind: "human" } }, { isSidechain: true })
+            queued(4, { prompt: "D4 a)", commandMode: "prompt", origin: { kind: "peer" } }),
+            queued(5, { prompt: "D5 a)", origin: { kind: "human" } }, { isSidechain: true }),
+            // T3 Code drives Claude Code through its SDK: a typed prompt has no origin there.
+            queued(6, { prompt: "D6 b)", commandMode: "prompt", rowSource: "local" }),
+            queued(7, { prompt: "a task ended", commandMode: "task-notification" }),
+            queued(8, { prompt: "D8 a)", commandMode: "prompt" }, { isMeta: true })
         )
     );
 
@@ -693,6 +697,7 @@ test("readBackward reads a message typed while the agent worked as the user's, a
             ["start", undefined],
             ["D1 b)", "2026-09-01T11:01:00.000Z"],
             ["and D2 a)", "2026-09-01T11:02:00.000Z"],
+            ["D6 b)", "2026-09-01T11:06:00.000Z"],
         ]
     );
 });

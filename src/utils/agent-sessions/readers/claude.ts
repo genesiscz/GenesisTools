@@ -721,11 +721,14 @@ async function readClaudeForward(
 /**
  * A message the user typed while the agent worked: Claude Code hands it to the running turn as a `queued_command`
  * attachment and writes no user row for it. The same attachment carries task results and peer mail, whose origin is not
- * a human. Null for every other row.
+ * a human. T3 Code runs Claude Code through its SDK, and a prompt from there has no origin at all: in 14 days 2,423 typed
+ * ones, and 3,591 that T3 or another agent sent, which open with a label or a header that `ownPromptText` knows. Null for
+ * every other row.
  */
 function midTurnUserRow(row: JsonRecord): JsonRecord | null {
     const attachment = row.type === "attachment" ? asRecord(row.attachment) : {};
-    const typed = asRecord(attachment.origin).kind === "human" || attachment.humanTurn === true;
+    const fromSdk = attachment.commandMode === "prompt" && attachment.origin === undefined && row.isMeta !== true;
+    const typed = asRecord(attachment.origin).kind === "human" || attachment.humanTurn === true || fromSdk;
 
     return attachment.type === "queued_command" && typed && row.isSidechain !== true
         ? { ...row, type: "user", message: { role: "user", content: attachment.prompt ?? null } }
