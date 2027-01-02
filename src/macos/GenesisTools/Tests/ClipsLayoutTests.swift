@@ -28,6 +28,40 @@ final class ClipsLayoutTests: ClipsWindowCase {
         try await until("the old layout") { model.scene?.layout == "split" }
     }
 
+    /// A scene with a layout of its own has its own height. The line wrote the height of the whole clip once, and jumped back.
+    func testTheLineOnThePictureWritesTheHeightOfItsScene() async throws {
+        let backend = try fixture()
+        let model = try await openWindow(backend, clip: "the-bridge")
+        model.openLayouts(at: 13)
+        try await until("the layouts") { !model.layout.layouts.isEmpty && model.player.second > 12 }
+        let layout = try XCTUnwrap(model.layoutInHand), parts = try XCTUnwrap(model.partsInHand(of: layout))
+        let camera = try XCTUnwrap(model.layoutShown?.parts.first { $0.id == "camera" && !$0.soft })
+        XCTAssertEqual(parts.seam, camera.canvas.height, accuracy: 1e-9, "the line stands where the scene has it")
+        model.settle(parts.seam(at: 0.5, webcam: nil, source: 16.0 / 9), of: layout, name: "Face Larger")
+        XCTAssertEqual(try XCTUnwrap(model.partsInHand(of: layout)).seam, 0.5, accuracy: 1e-9, "and stays where the hand left it")
+        await model.changing?.value
+        XCTAssertEqual(backend.asked["layout.set"]?["span"] as? String, "s116")
+        XCTAssertEqual((backend.asked["layout.set"]?["values"] as? [String: Any])?["height"] as? Double ?? 0, 0.5, accuracy: 1e-9)
+        XCTAssertFalse(backend.calls.contains("proposal.tune"), "the clip has no new height")
+        XCTAssertEqual(model.undoTitle, "Undo Face Larger")
+    }
+
+    func testADragInTheGameGoesToTheFrameThatAPersonDrewThere() async throws {
+        let backend = try fixture()
+        let model = try await openWindow(backend, clip: "the-bridge")
+        model.openLayouts(at: 13)
+        try await until("the layouts") { !model.layout.layouts.isEmpty && model.player.second > 12 }
+        model.layout.hold("game", ClipsBox(x: 0.2, y: 0.1, width: 0.4, height: 0.8))
+        model.settle(box: "game")
+        await model.changing?.value
+        XCTAssertEqual(model.scene?.byHand.contains("game"), true)
+        let layout = try XCTUnwrap(model.layoutInHand), parts = try XCTUnwrap(model.partsInHand(of: layout))
+        model.settle(parts.dragged(.below, 0.1, 0), of: layout, name: "Game Left")
+        await model.changing?.value
+        XCTAssertNotNil((backend.asked["layout.set"]?["boxes"] as? [String: Any])?["game"])
+        XCTAssertFalse(backend.calls.contains("proposal.tune"))
+    }
+
     func testAPersonSaysYesToThePlaceOfTheCamera() async throws {
         let model = try await openLayouts()
         let unsure = try XCTUnwrap(model.scenes.first(where: \.isUnsure))

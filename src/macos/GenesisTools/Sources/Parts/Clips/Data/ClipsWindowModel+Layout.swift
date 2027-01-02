@@ -200,6 +200,12 @@ extension ClipsWindowModel {
         set("\(param.label) \(words)") { .init(clipId: $0, span: $1, values: [param.id: value]) }
     }
 
+    /// A hand on the picture itself changed the parts of this scene.
+    func settle(_ name: String, values: [String: ClipsValue]? = nil, boxes: [String: ClipsBox]? = nil) {
+        layout.hold(values ?? [:])
+        set(name) { .init(clipId: $0, span: $1, boxes: boxes, values: values) }
+    }
+
     func resetLayout() { change("Reset the Layout", then: release) { [backend, scene] id in try await backend.call(ClipsAPI.ResetLayout.self, .init(clipId: id, span: scene?.id ?? ClipsAPI.SetLayout.all)) } }
 
     private func release() async {
