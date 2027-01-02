@@ -83,6 +83,7 @@ extension EditorModel {
         let comesInUs = TextCardMotion.comesInUs(look, text: words)
         let span = Self.ledSpan(project: project, atOutput: clock.outUs, lengthUs: 4_000_000, comesInUs: comesInUs)
         var text = EditOp.Text(from: EditOpDiff.seconds(span.startUs), to: EditOpDiff.seconds(span.endUs), text: words, look: id)
+        text.y = Self.freeTextY(in: project, during: span)
         if look.rows != nil {
             // Low at the left, where noteAt of the frame formats puts a note (src/utils/recording-editor/formats/).
             let canvas = layerCanvasSize, isUpright = canvas.height > canvas.width, width = isUpright ? 0.8 : 0.6

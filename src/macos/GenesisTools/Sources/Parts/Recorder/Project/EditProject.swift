@@ -472,8 +472,9 @@ struct EditProject: Codable, Equatable {
         var endUs: Int64
         var text: String
         var x = 0.5
-        var y = 0.12
-        var size = 0.055
+        var y = Self.usualY
+        var size = Self.usualSize
+        static let usualY = 0.12, usualSize = 0.055
         var style: TextStyle = .plate
         /// The effect lane it sits on (EffectLanes.swift); nil is the first lane that holds its kind.
         var lane: String?

@@ -830,6 +830,17 @@ final class RecorderTimelineTests: XCTestCase {
         XCTAssertEqual(model.textToType, note.id, "its field takes the keys")
     }
 
+    // Regression test: a second text at the same time was drawn over the first one, and nobody could read either.
+    func testASecondTextStandsUnderTheFirst() {
+        var project = EditProject.whole(video: "/none.mp4", durationUs: 20_000_000, width: 1920, height: 1080, cursor: nil, recording: nil)
+        XCTAssertNil(EditorModel.freeTextY(in: project, during: (0, 3_000_000)), "the usual place is free")
+        project.texts = [EditProject.TextNote(id: "a", startUs: 0, endUs: 4_000_000, text: "Title")]
+        XCTAssertEqual(EditorModel.freeTextY(in: project, during: (0, 3_000_000)) ?? 0, 0.212, accuracy: 0.002)
+        XCTAssertNil(EditorModel.freeTextY(in: project, during: (4_000_000, 7_000_000)), "the first one is gone then")
+        project.texts?[0].y = 0.5
+        XCTAssertNil(EditorModel.freeTextY(in: project, during: (0, 3_000_000)), "it stands somewhere else")
+    }
+
     // Regression test: deep test 2026-11-06 RE2 and RE3 — ⌥← stepped the playhead instead of moving the selection, B
     // and C did nothing, and with Single-Key Shortcuts off S still split the clip: the key monitor kept its own copy
     // of the menu's keys.

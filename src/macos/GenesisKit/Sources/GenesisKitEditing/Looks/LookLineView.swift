@@ -300,7 +300,9 @@ private struct LookWords: View {
                 .font(.system(size: 13.5, weight: .semibold, design: .rounded)).foregroundStyle(skin.colors.text)
                 .focused($types)
                 .endsTyping(atAClickElsewhereWhile: types, selectsAll: choosesAll, write)
-                .onSubmit(write)
+                // Return and Esc give the keys back to the window, so that Space plays again.
+                .onSubmit { types = false }
+                .onExitCommand { types = false }
                 .accessibilityLabel(row.spoken ?? row.title)
                 .accessibilityIdentifier(row.id)
         }
@@ -309,6 +311,7 @@ private struct LookWords: View {
         .overlay { if types { RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(skin.colors.accent, lineWidth: 1.5) } }
         .contentShape(Rectangle())
         .onTapGesture { types = true }
+        .lookTip(row.help)
         .padding(.vertical, 2)
         .onChange(of: value, initial: true) { words.arrived(value, isTyping: types) }
         .onChange(of: words.text) { if types { move(words.text) } }

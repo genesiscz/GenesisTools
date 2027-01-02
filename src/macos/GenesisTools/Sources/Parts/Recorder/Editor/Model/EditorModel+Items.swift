@@ -64,7 +64,8 @@ extension EditorModel {
     func addText(_ text: String = "Title", atOutput outUs: Int64? = nil, durationUs: Int64 = 3_000_000, lane: String? = nil,
                  lead: Bool = true) {
         let span = Self.textSpan(project: project, atOutput: outUs ?? clock.outUs, lengthUs: durationUs, lead: lead)
-        let op = EditOp.Text(from: EditOpDiff.seconds(span.startUs), to: EditOpDiff.seconds(span.endUs), text: text, lane: lane)
+        var op = EditOp.Text(from: EditOpDiff.seconds(span.startUs), to: EditOpDiff.seconds(span.endUs), text: text, lane: lane)
+        op.y = Self.freeTextY(in: project, during: span)
         edit([.text(op)]) { [weak self] before, after in
             guard let self, let id = Self.addedID(before, after, { ($0.texts ?? []).map(\.id) }) else { return }
             self.selectedText = id
@@ -72,6 +73,20 @@ extension EditorModel {
             self.tool = .text
             if outUs == nil { self.goInto(span, comesInUs: lead ? ZoomState.textFadeUs(lengthUs: durationUs) : 0) }
         }
+    }
+
+    /// Where a new text stands when the usual place is taken at that time: under the texts that are there. Nil is the usual
+    /// place, also when there is no room under them.
+    nonisolated static func freeTextY(in project: EditProject, during span: (startUs: Int64, endUs: Int64)) -> Double? {
+        let usual = EditProject.TextNote.usualY
+        var y = usual
+        for text in (project.texts ?? []).filter({ $0.startUs < span.endUs && $0.endUs > span.startUs && abs($0.x - 0.5) < 0.3 }).sorted(by: { $0.y < $1.y }) {
+            let lines = Double(text.text.split(separator: "\n", omittingEmptySubsequences: false).count)
+            // Half of each of them, with their plates, and a little air.
+            let apart = (text.size * lines + EditProject.TextNote.usualSize) * 0.65 + 0.02
+            if abs(text.y - y) < apart { y = text.y + apart }
+        }
+        return y == usual || y > 0.9 ? nil : (y * 1000).rounded() / 1000
     }
 
     /// The source range of a text added at output time `outUs`: from `textStart`, or where `newSpan` puts an item that

@@ -230,7 +230,7 @@ private struct TextRows {
     func rows(_ place: LookPlace) -> [InspectorRow] {
         switch place {
         case .words:
-            isNote ? lines : [InspectorRow("recorder.text.words", "", .text(note.text, move: { _ in }, settle: keep), spoken: "Text", wantsKeys: wantsKeys)]
+            isNote ? lines : [InspectorRow("recorder.text.words", "", .text(note.text, move: { _ in }, settle: keep), spoken: "Text", help: "Return ends the typing, ⌥Return starts a new line", wantsKeys: wantsKeys)]
         case .size: [InspectorRow("recorder.text.size", "Size", .number(size), spoken: "Text size")]
         case .letters:
             [InspectorRow("recorder.text.width", "Wide", .number(percent(note.block?.width ?? 0.8, 0.15...0.95) { value in set { $0.block = .init(width: value, align: $0.block?.align) } }), spoken: "Where the lines break"),
