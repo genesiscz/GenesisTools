@@ -131,6 +131,9 @@ describe("the CLI takes what the MCP tool takes", () => {
             stdin: JSON.stringify(edits),
         });
         expect(reportOf(dry)).toMatchObject({ dryRun: true, ok: false });
+        // Behind --find the same text is a pattern, not the flag.
+        const found = await cli(["--find", "--dry-run", "--json", "--cwd", dir], { cwd: base });
+        expect(found.stdout).toContain('"--dry-run"');
         const miss = reportOf(
             await cli(["--edits", "-", "--json", "--cwd", dir], { cwd: base, stdin: JSON.stringify(edits) })
         );

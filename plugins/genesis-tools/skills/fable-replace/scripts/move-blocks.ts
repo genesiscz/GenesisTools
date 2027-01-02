@@ -356,7 +356,8 @@ const ATTRIBUTE_LINE = /^(?:#\[|@[A-Za-z_])/;
  * declaration: a cut that left `#[Attr]` behind broke the source file and stripped the class.
  * An attribute over several lines counts from its opening line down to its closing `)` or `]`.
  */
-const OPENS_TYPE = /\b(?:class|struct|enum|actor|protocol|extension|interface|namespace)\b[^(){}]*\{$/;
+const OPENS_TYPE =
+    /\b(?:class|struct|enum|actor|protocol|extension|interface|namespace)\b[^(){}]*\{[ \t]*(?:(?:\/\*.*?\*\/[ \t]*)*(?:(?:\/\/|#).*)?)$/;
 
 export function attributesStart(lines: string[], line: number): number {
     let first = line;
@@ -1062,7 +1063,19 @@ function memberOf({
     edits: FileEdit[];
     warn?: (message: string) => void;
 }): SwiftMemberMove | null {
-    if (!fromAbs.endsWith(".swift") || !toAbs.endsWith(".swift") || anchor !== "end") {
+    if (!fromAbs.endsWith(".swift") || !toAbs.endsWith(".swift")) {
+        return null;
+    }
+
+    if (anchor !== "end") {
+        // The text goes to the named line, which may stand inside of the type or not. A reorder in one file is no news.
+        const home = fromAbs === toAbs ? null : swiftTypeAt(source, block.start);
+        if (home !== null) {
+            warn?.(
+                `${label}: it is a member of ${home}, and with "at" other than the end it goes to that line as it is, without an extension and without the member checks; see that the place in ${move.to} is inside of ${home}, or move it to the end`
+            );
+        }
+
         return null;
     }
 

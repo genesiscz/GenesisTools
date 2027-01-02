@@ -114,6 +114,16 @@ describe("imports: what a file takes from which module", () => {
         expect(merged([{ from: "os" }], "x = 1\n", "/repo/a.py").reason).toContain("write the line yourself");
     });
 
+    test("one local name as a namespace and as a name is a miss, and a declaration in Unicode binds it", () => {
+        expect(merged([{ from: "pkg", namespace: "ns", names: ["ns"] }]).reason).toBe(
+            "ns is asked for as a namespace and as a name"
+        );
+        expect(merged([{ from: "pkg", default: "d", names: ["default as d"] }]).status).toBe("OK");
+        expect(merged([{ from: "pkg", names: ["foo as ž"] }], "const ž = 1;\n").reason).toBe(
+            "ž is declared in this file already"
+        );
+    });
+
     test("in Swift a module goes in by its name, and one under #if does not count", () => {
         const swift = "import AppKit\nimport SwiftUI\n#if DEBUG\nimport Foundation\n#endif\n\nstruct M {}\n";
         const { after } = merged(
@@ -269,6 +279,12 @@ describe("move: a block that goes to another file", () => {
             "[1].at must name one place"
         );
         expect(() => editsFromJson({ move: { from: "a.ts", symbol: "x" }, to: "b.ts" })).toThrow("[0] is a move");
+        const beside =
+            (more: object): (() => unknown) =>
+            () =>
+                editsFromJson({ file: "a.ts", insertBefore: { symbol: "second" }, text: "added()", ...more });
+        expect(beside({ symbol: "first" })).toThrow("has symbol beside insertBefore too");
+        expect(beside({})).not.toThrow();
     });
 
     test("a private helper that would stay behind is refused, and the refusal shows the JSON form", async () => {
@@ -404,6 +420,44 @@ describe("move: a member of a Swift type", () => {
         expect(() => expandMoves(both, { cwd: dir })).toThrow("helper: private through its extension");
         await send(dir, [move("draw")]);
         expect(read(dir, "Extra.swift")).toContain("@MainActor extension Model {\n    func draw() {}\n}");
+    });
+
+    test("private(set) in a private extension hides the reads too", async () => {
+        const dir = project({
+            "Model.swift": [
+                "struct Model {}",
+                "",
+                "private extension Model {",
+                "    private(set) var size: Int {",
+                "        get { 1 }",
+                "        set {}",
+                "    }",
+                "}",
+                "",
+                "extension Model {",
+                "    func read() -> Int {",
+                "        size",
+                "    }",
+                "}",
+                "",
+            ].join("\n"),
+        });
+        expect(await refusal(dir, [{ move: { from: "Model.swift", symbol: "read" }, to: "R.swift" }])).toContain(
+            "size: private through its extension"
+        );
+    });
+
+    test("a member that goes to a named line is warned about, and a comment behind the brace is no attribute", async () => {
+        const dir = project({
+            "Model.swift": "@MainActor extension Model { // helpers\n    func a() {}\n\n    func b() {}\n}\n",
+            "New.swift": "func top() {}\n",
+        });
+        const warnings = await send(dir, [
+            { move: { from: "Model.swift", symbol: "a" }, to: "New.swift", at: { after: "func top() {}" } },
+        ]);
+        expect(warnings.join("\n")).toContain("it is a member of Model");
+        expect(read(dir, "Model.swift")).toStartWith("@MainActor extension Model { // helpers\n");
+        expect(read(dir, "New.swift")).toContain("func a() {}");
     });
 
     test("two members go into a CRLF file one after the other", async () => {

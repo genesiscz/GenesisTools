@@ -534,7 +534,7 @@ const splitTopLevel = (text: string, separator: string): string[] => {
 const patternNames = (pattern: string): string[] => {
     const trimmed = pattern.trim();
     if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
-        return /^[\w$]+$/.test(trimmed) ? [trimmed] : [];
+        return /^[\p{ID_Continue}$]+$/u.test(trimmed) ? [trimmed] : [];
     }
 
     const object = trimmed.startsWith("{");
@@ -565,7 +565,7 @@ const closingBracket = (masked: string, open: number): number => {
 
 const DESTRUCTURING_LINE = /^(export[ \t]+)?(?:declare[ \t]+)?(?:const|let|var)[ \t]*[{[]/gm;
 const DECLARATION_LINE =
-    /^(export[ \t]+)?(default[ \t]+)?(?:declare[ \t]+)?(?:abstract[ \t]+)?(?:async[ \t]+)?(const[ \t]+enum|function\*?|class|interface|type|enum|const|let|var|namespace)[ \t]+([\w$]+)/gm;
+    /^(export[ \t]+)?(default[ \t]+)?(?:declare[ \t]+)?(?:abstract[ \t]+)?(?:async[ \t]+)?(const[ \t]+enum|function\*?|class|interface|type|enum|const|let|var|namespace)[ \t]+([\p{ID_Continue}$]+)/gmu;
 const LOCAL_EXPORT_LIST = /^export[ \t]+(?:type[ \t]+)?\{([^}]*)\}(?!\s*from\b)/gm;
 
 /** Declarations that start at column 0 of `masked`: a split's unit is a top-level declaration. */

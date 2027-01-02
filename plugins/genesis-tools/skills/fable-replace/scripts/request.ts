@@ -130,9 +130,16 @@ const expandPlace = (op: JsonObject, path: string): JsonObject | null => {
         refuse(`${path}.${side}`, "takes the text of a line, { symbol } or { heading }");
     }
 
+    const key = side === "insertBefore" ? "before" : "after";
+    // The spread below would drop the one that is outside, and the text would go to another place than was said.
+    const twice = ["symbol", "heading"].find((one) => place[one] !== undefined);
+    if (twice !== undefined || (at !== undefined && place.atLine !== undefined && place.atLine !== at)) {
+        refuse(path, `has ${twice ?? "at"} beside ${side} too: name the place and the text once`);
+    }
+
     delete place[side];
     delete place.text;
-    return { ...place, symbol, heading, atLine: at, [side === "insertBefore" ? "before" : "after"]: op.text };
+    return { ...place, symbol, heading, atLine: at ?? place.atLine, [key]: op.text };
 };
 /** One op in the short form, as the op object with a `kind` that the strict reader knows. */
 const expandOp = (value: unknown, path: string): unknown => {

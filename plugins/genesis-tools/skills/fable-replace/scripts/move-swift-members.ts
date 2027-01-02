@@ -335,13 +335,11 @@ export const planSwiftMember = ({
             !together.some((span) => within(member.line, span)) &&
             swiftHomeOf(masked, member.line)?.name === home.name
     );
-    const reached = staying.filter(({ name, setterOnly }) =>
-        setterOnly ? writes(blockMasked, name) : names(blockMasked, name)
-    );
-    const leaving = moving.filter(
-        (member) =>
-            isHidden(member) && (member.setterOnly ? writes(restMasked, member.name) : names(restMasked, member.name))
-    );
+    // `private(set)` in a private extension hides the reads too: the getter has the access of the extension.
+    const usedIn = (code: string, member: Member): boolean =>
+        member.setterOnly && !byExtension(member) ? writes(code, member.name) : names(code, member.name);
+    const reached = staying.filter((member) => usedIn(blockMasked, member));
+    const leaving = moving.filter((member) => isHidden(member) && usedIn(restMasked, member));
     const fromExtension = [...reached, ...leaving].filter(byExtension).map(({ name }) => name);
     if (fromExtension.length > 0) {
         // The word stands on the extension and holds for all its members, so no one line can widen them.

@@ -1376,6 +1376,8 @@ export const mergeImports = ({
                 additions.push({ name: local, imported, kind, module, specifier: from, typeOnly });
             } else if (twin.module !== module || twin.imported !== imported) {
                 return { problem: `${local} is asked for from two modules` };
+            } else if ((twin.kind === "namespace") !== (kind === "namespace")) {
+                return { problem: `${local} is asked for as a namespace and as a name` };
             } else if (!typeOnly) {
                 twin.typeOnly = false;
             }
