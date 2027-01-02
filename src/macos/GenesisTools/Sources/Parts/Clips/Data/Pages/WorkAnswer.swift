@@ -12,7 +12,7 @@ struct ClipsWorkList: Decodable, Equatable {
         var says: String? {
             switch kind {
             case "app": "By itself."
-            case "agent": name.map { "By an agent, \($0.prefix(1).uppercased())\($0.dropFirst())." } ?? "By an agent."
+            case "agent": name.map { "By an agent, \($0.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " "))." } ?? "By an agent."
             default: nil
             }
         }

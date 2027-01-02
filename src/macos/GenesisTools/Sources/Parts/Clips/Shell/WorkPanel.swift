@@ -81,7 +81,7 @@ struct WorkPanel: View {
             if runs.isEmpty, waits.isEmpty, list.asks.isEmpty {
                 HStack(spacing: 14) {
                     Snip(size: 34, mood: .sleeps)
-                    Text("Nothing to do. The next stream wakes me.").font(ClipsFont.label(14)).foregroundStyle(skin(.second))
+                    Text(list.stopSays == nil ? "Nothing to do. The next stream wakes me." : "Nothing waits.").font(ClipsFont.label(14)).foregroundStyle(skin(.second))
                 }
                 .padding(20)
             }
