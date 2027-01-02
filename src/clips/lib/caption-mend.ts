@@ -37,7 +37,7 @@ function isLeftOf(short: string, long: string): boolean {
 
 function costOf(site: string, heard: string): number {
     const apart = distance(site, heard);
-    return isLeftOf(site, heard) ? Math.min(apart, ALIKE / 2) : apart;
+    return isLeftOf(site, heard) ? apart / 2 : apart;
 }
 
 /** For each word of the site the place of the word that the model heard there, or null. */
@@ -115,10 +115,11 @@ export function mendedWords(site: readonly string[], heard: readonly string[]): 
         counts.set(word, (counts.get(word) ?? 0) + 1);
     }
 
-    // A word that stands there twice is a word. A long one that only the model wrote, and once, can be invented.
-    const isKnown = (word: string) => word.length <= SHORT || (counts.get(word) ?? 0) > 1;
+    // A word that stands there twice is a word, and one of which the site kept half. Another long one can be invented.
+    const isKnown = (word: string, left: string) =>
+        word.length <= SHORT || (counts.get(word) ?? 0) > 1 || left.length * 2 >= word.length;
     const isRepair = (i: number, own: string, other: string) =>
-        broken.has(i) ? isLeftOf(own, other) && isKnown(other) : lostInside(own, other) && counts.get(own) === 1;
+        broken.has(i) ? isLeftOf(own, other) && isKnown(other, own) : lostInside(own, other) && counts.get(own) === 1;
     return site.map((word, i) => {
         const place = places[i];
 

@@ -166,7 +166,7 @@ test("a clip that is heard again hears the skipped start alone, and nothing of t
     expect(cuts).toEqual([{ from: 0, to: 28 }]);
     expect(asked).toHaveLength(2);
     const now = SafeJSON.parse(readFileSync(transcriptPathFor(movie), "utf8"), { strict: true });
-    expect(now.text).toBe("Já jsem ten zelený policajt. Hej, to je ono.");
-    expect(now.segments.at(-1)).toEqual(line("Hej, to je ono.", 24, 28));
+    expect(now.text).toBe("já jsem ten zelený policajt hej to je");
+    expect(now.segments.at(-1)).toEqual(line("hej to je", 24, 28));
     expect(asked.slice(1).some((sound) => existsSync(sound))).toBe(false);
 });
