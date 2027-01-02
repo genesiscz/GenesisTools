@@ -2,8 +2,15 @@
 import { InlineError, ReadError } from "@app/work/ui/components/Failure";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { DaemonTask, type DaemonTaskText } from "@app/work/ui/features/settings/DaemonTask";
-import { DAYS, routineWords, untouchedReads, withUntouched } from "@app/work/ui/features/settings/outside-model";
-import { CONTROL_CLASS, NumberField, Setting } from "@app/work/ui/features/settings/parts";
+import {
+    DAYS,
+    routineLine,
+    routineWords,
+    TARGET_LABEL,
+    untouchedReads,
+    withUntouched,
+} from "@app/work/ui/features/settings/outside-model";
+import { CONTROL_CLASS, FoldSetting, NumberField } from "@app/work/ui/features/settings/parts";
 import { workQuery, writeWork } from "@app/work/ui/lib/hooks";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { SafeJSON } from "@genesiscz/utils/json";
@@ -28,14 +35,6 @@ const TASK: DaemonTaskText = {
     failed: "The task could not be uninstalled",
 };
 const READ = workQuery("routines", {});
-const TARGET_LABEL: Record<RoutineTarget, string> = {
-    inbox: "Widget inbox",
-    note: "Vault note",
-    system: "Banner",
-    phone: "Phone",
-    telegram: "Telegram",
-    say: "Voice",
-};
 
 export function RoutinesSettings() {
     const read = useQuery(READ);
@@ -105,15 +104,25 @@ function RoutineSetting({ row }: { row: RoutineRow }) {
     const untouched = untouchedReads(chosen.reads);
 
     return (
-        <Setting name="routines" label={row.label} detail={routineWords(row)} keywords={row.id} wide>
-            <div className="flex flex-col gap-2" data-routine={row.id}>
+        <FoldSetting
+            name="routines"
+            label={row.label}
+            detail={routineLine(chosen)}
+            keywords={`${row.id} ${routineWords(row)}`}
+            control={() => (
+                <Switch
+                    aria-label={`Tell ${row.label}`}
+                    checked={chosen.enabled}
+                    disabled={change.isPending}
+                    onCheckedChange={(enabled) => change.mutate({ enabled })}
+                />
+            )}
+            status={<InlineError error={change.error ?? run.error} typed={false} />}
+        >
+            <div className="flex flex-col gap-3" data-routine={row.id}>
+                {/* The line above says the problem already. */}
+                <p className="m-0 text-[0.75rem] text-muted-foreground">{routineWords({ ...row, problem: null })}</p>
                 <div className="flex flex-wrap items-center gap-3">
-                    <Switch
-                        aria-label={`Tell ${row.label}`}
-                        checked={chosen.enabled}
-                        disabled={change.isPending}
-                        onCheckedChange={(enabled) => change.mutate({ enabled })}
-                    />
                     {chosen.at !== null && (
                         <ClockField
                             label={`Time of ${row.label}`}
@@ -142,13 +151,7 @@ function RoutineSetting({ row }: { row: RoutineRow }) {
                             onCommit={(count) => change.mutate({ reads: withUntouched(chosen.reads, read, count) })}
                         />
                     ))}
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-busy={run.isPending}
-                        onClick={() => start(true)}
-                        data-routine-show=""
-                    >
+                    <Button size="sm" aria-busy={run.isPending} onClick={() => start(true)} data-routine-show="">
                         Show the text
                     </Button>
                     <Button
@@ -199,9 +202,8 @@ function RoutineSetting({ row }: { row: RoutineRow }) {
                                   : `Told: ${shown.report.to.map((target) => TARGET_LABEL[target]).join(", ")}.`)}
                     </p>
                 )}
-                <InlineError error={change.error ?? run.error} typed={false} />
             </div>
-        </Setting>
+        </FoldSetting>
     );
 }
 

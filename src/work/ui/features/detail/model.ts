@@ -21,7 +21,7 @@ import {
     type RefKind,
 } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
-import { isEventProof } from "@genesiscz/utils/work/triggers/types";
+import { isEventProof, proofWords } from "@genesiscz/utils/work/triggers/types";
 import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
 
 export { allowedVerbs, VERB_ORDER } from "@app/work/ui/lib/verbs";
@@ -302,7 +302,7 @@ export function describeChange(change: { kind: string; payload: unknown }, conte
         case "moved":
             return {
                 title: moveWords(text(p.from), to),
-                meta: joined(text(p.why), text(record(p.proof).text)),
+                meta: joined(text(p.why), proofWords(text(record(p.proof).text) ?? "") || undefined),
                 tone: to === "done" ? "success" : to === "dropped" ? "danger" : undefined,
             };
         case "claimed":

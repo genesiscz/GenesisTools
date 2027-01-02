@@ -205,7 +205,7 @@ export function Properties({
                         <Combobox
                             label="In production"
                             trigger="quiet"
-                            className={chip ? CHIP : COMBO_CELL}
+                            className={chip ? `${CHIP} h-auto text-xs! leading-5!` : COMBO_CELL}
                             placeholder="Not known"
                             renderValue={chip ? () => <ChipWords name="In production" /> : undefined}
                             value={fields.production === true ? "yes" : fields.production === false ? "no" : ""}

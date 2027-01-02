@@ -4,6 +4,7 @@
  * choice, a list choice, a number with its unit, and the page search that hides the rows that do not match. A row
  * drawn anywhere else would miss the next change to the look of a row, and the search would not find it.
  */
+import { Fold } from "@app/work/ui/components/Fold";
 import type { WebSettings } from "@app/work/ui/lib/settings";
 import SegmentedControl from "@genesiscz/utils/ui/arc/segmented-control/segmented-control";
 import { isOneOf } from "@genesiscz/utils/work/model/vocab";
@@ -150,6 +151,47 @@ export function Setting({ name, id, label, detail, keywords, wide = false, off, 
     );
 }
 
+interface FoldSettingProps {
+    name: SettingName;
+    label: string;
+    /** What it does now: the line a person reads without opening it. */
+    detail: string;
+    keywords?: string;
+    /** The control of the line; it may open the form (a setup that is not made yet has nothing to turn on). */
+    control: (form: { open: boolean; show: () => void }) => ReactNode;
+    status?: ReactNode;
+    children: ReactNode;
+}
+
+/**
+ * A setting with a form of its own (an integration, a routine): one line with its name, what it does now and its switch,
+ * and the form under it after a press. A search that finds it opens it, because what it found can be in the form.
+ */
+export function FoldSetting({ name, label, detail, keywords, control, status, children }: FoldSettingProps) {
+    const words = useSettingsSearch();
+    const [chosen, setChosen] = useState<boolean>();
+    const open = chosen ?? words.length > 0;
+
+    if (!matchesSearch(words, label, detail, keywords)) {
+        return null;
+    }
+
+    return (
+        <div className="border-b border-[var(--work-hairline)]" data-setting={name}>
+            <Fold
+                title={label}
+                summary={detail}
+                open={open}
+                onOpenChange={setChosen}
+                control={control({ open, show: () => setChosen(true) })}
+                status={status}
+            >
+                {children}
+            </Fold>
+        </div>
+    );
+}
+
 interface ChoiceProps<T extends string> {
     label: string;
     list: readonly T[];
@@ -205,7 +247,8 @@ function useChoiceFits(): {
     const [fits, setFits] = useState(true);
 
     useLayoutEffect(() => {
-        const row = slot.current?.closest<HTMLElement>("[data-setting]") ?? slot.current?.parentElement;
+        const row =
+            slot.current?.closest<HTMLElement>("[data-fold-body], [data-setting]") ?? slot.current?.parentElement;
 
         if (row === null || row === undefined || typeof ResizeObserver === "undefined") {
             return;

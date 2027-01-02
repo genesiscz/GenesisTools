@@ -13,12 +13,13 @@ import {
     namesToChoose,
     namesWith,
     projectsToOffer,
+    readerWords,
     switchChange,
     switchesOf,
     switchWords,
     withScope,
 } from "@app/work/ui/features/settings/outside-model";
-import { Choice, CONTROL_CLASS, Setting } from "@app/work/ui/features/settings/parts";
+import { Choice, CONTROL_CLASS, FoldSetting } from "@app/work/ui/features/settings/parts";
 import { type AiChange, ReaderSetting } from "@app/work/ui/features/settings/ReaderSetting";
 import { workQuery, writeWork } from "@app/work/ui/lib/hooks";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -144,23 +145,33 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
     const shown = namesWith(names, filter);
 
     return (
-        <Setting
+        <FoldSetting
             name="integrations"
             label={row.label}
             detail={integrationWords(row)}
             keywords={[row.id, ...switchWords(row.id)].join(" ")}
-            wide
-        >
-            <div className="flex flex-col gap-2" data-integration={row.id}>
-                <div className="flex flex-wrap items-center gap-3">
+            control={({ open, show }) =>
+                named === 0 && !row.enabled ? (
+                    // Nothing is named, so there is nothing to turn on: the way there stands in the switch's place.
+                    !open && (
+                        <Button size="sm" onClick={show} data-integration-setup={row.id}>
+                            Set up
+                        </Button>
+                    )
+                ) : (
                     <Switch
                         aria-label={`Read ${row.label}`}
                         checked={row.enabled}
-                        disabled={(named === 0 && !row.enabled) || change.isPending}
+                        disabled={change.isPending}
                         onCheckedChange={(enabled) => change.mutate({ enabled })}
                     />
+                )
+            }
+            status={<InlineError error={change.error ?? look.error} typed={false} />}
+        >
+            <div className="flex flex-col gap-3" data-integration={row.id}>
+                <div className="flex flex-wrap items-center gap-3">
                     <Button
-                        variant="ghost"
                         size="sm"
                         aria-busy={look.isPending}
                         aria-disabled={look.isPending}
@@ -242,12 +253,15 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
                         ))}
                     </ul>
                 )}
-                {/* A setup without a project holds nothing yet, so there is nowhere to keep a choice. */}
-                {row.ai !== null && (
+                {/* A setup without a project holds nothing yet, so there is no choice to keep: only how it would read. */}
+                {row.ai !== null && row.project === null && (
+                    <p className="text-[0.75rem] text-muted-foreground">{readerWords(row.ai)}</p>
+                )}
+                {row.ai !== null && row.project !== null && (
                     <ReaderSetting
                         label={row.label}
                         ai={row.ai}
-                        disabled={row.project === null || change.isPending}
+                        disabled={change.isPending}
                         onChange={(ai) => change.mutateAsync({ ai })}
                     />
                 )}
@@ -288,8 +302,7 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
                 {preview !== undefined && (named > 0 || names.length === 0 || !preview.nothingNamed) && (
                     <LookResult report={preview} />
                 )}
-                <InlineError error={change.error ?? look.error} typed={false} />
-                {row.ai !== null && (
+                {row.ai !== null && row.project !== null && (
                     <Link
                         to="/ai"
                         search={{ source: `integration:${row.id}` }}
@@ -299,7 +312,7 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
                     </Link>
                 )}
             </div>
-        </Setting>
+        </FoldSetting>
     );
 }
 

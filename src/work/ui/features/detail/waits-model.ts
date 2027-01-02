@@ -23,6 +23,21 @@ export const WAIT_KIND_LABEL: Record<WaitKind, string> = {
     other: "Something else",
 };
 
+/** One wait in the list of a person: "A review since Dec 28, 5 days". */
+export function waitLine(
+    { what, since, days, unaccepted }: { what: WaitKind; since: string; days: number; unaccepted?: boolean },
+    now: Date = new Date()
+): string {
+    const begun = `since ${formatDate(since, "day", now)}`;
+    return [
+        what === "other" ? begun : `${WAIT_KIND_LABEL[what]} ${begun}`,
+        days === 0 ? null : days === 1 ? "1 day" : `${days} days`,
+        unaccepted ? "not accepted yet" : null,
+    ]
+        .filter((part) => part !== null)
+        .join(", ");
+}
+
 export const WAIT_KIND_OPTIONS = WAIT_KINDS.map((kind) => ({ value: kind, label: WAIT_KIND_LABEL[kind] }));
 
 export function waitKindOf(value: string): WaitKind | undefined {

@@ -76,6 +76,7 @@ import {
     triggerEventWords,
     waitAge,
     waitKindOf,
+    waitLine,
     waitSaid,
     waitShort,
 } from "./waits-model";
@@ -390,6 +391,16 @@ describe("waits, triggers and close checks (spec WorkWaitsTriggers P6)", () => {
             events: [{ id: "state-is", label: "reaches the state", arg: "state" as const }],
         },
     ];
+
+    test("a wait in the list of a person names its kind, and nothing for a kind without a name", () => {
+        const since = "2026-12-04T12:00:00.000Z";
+        const now = new Date("2026-12-09T12:00:00.000Z");
+        expect(waitLine({ what: "review", since, days: 5 }, now)).toBe("A review since Dec 4, 5 days");
+        expect(waitLine({ what: "other", since, days: 1, unaccepted: true }, now)).toBe(
+            "since Dec 4, 1 day, not accepted yet"
+        );
+        expect(waitLine({ what: "deploy", since, days: 0 }, now)).toBe("A deploy since Dec 4");
+    });
 
     test("a wait reads as who and what, with its age in days", () => {
         const now = new Date("2026-12-09T12:00:00.000Z");

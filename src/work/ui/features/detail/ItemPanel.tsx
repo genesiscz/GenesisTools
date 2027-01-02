@@ -281,7 +281,7 @@ function useDrawerWidth(on: boolean): DrawerSizing {
     };
 }
 
-export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps) {
+export function ItemPanel({ itemRef, host, lead, onClose, onOpenItem }: ItemPanelProps) {
     const shown = useItem(itemRef);
     // The levels below the item are read as soon as the item's read says something hangs below it, before its deferred
     // body draws; a leaf reads no tree.
@@ -342,6 +342,7 @@ export function ItemPanel({ itemRef, host, onClose, onOpenItem }: ItemPanelProps
                     itemRef={itemRef}
                     data={data}
                     host={host}
+                    lead={lead}
                     closable={onClose !== undefined}
                     titled={!(detailShown && headInView)}
                 />
@@ -439,12 +440,14 @@ function PanelBar({
     itemRef,
     data,
     host,
+    lead,
     closable,
     titled,
 }: {
     itemRef: string;
     data: ShowResult | undefined;
     host: ItemPanelProps["host"];
+    lead: ReactNode;
     closable: boolean;
     /** The bar shows the type and the title: while the item loads, and once the head's title has scrolled away. */
     titled: boolean;
@@ -456,33 +459,36 @@ function PanelBar({
 
     return (
         <div className="work-bar min-w-0 flex-nowrap">
+            {lead}
             {/* The title comes into the bar once the head's title scrolls away, so a comment is never written to an unseen
                 item and the page never reads the title twice. A fade only, so it holds under reduced motion. */}
-            <span
-                className={cn(
-                    "flex min-w-0 flex-1 items-center gap-2 transition-opacity duration-150 motion-reduce:transition-none",
-                    !titled && "opacity-0"
-                )}
-                aria-hidden={titled ? undefined : true}
-                data-bar-title={titled ? "shown" : "hidden"}
-            >
-                {data !== undefined && face !== undefined && (
-                    <span className="work-glyph flex-none" title={face.label}>
-                        <LabelIcon kind="type" value={data.item.type} />
+            {lead === undefined && (
+                <span
+                    className={cn(
+                        "flex min-w-0 flex-1 items-center gap-2 transition-opacity duration-150 motion-reduce:transition-none",
+                        !titled && "opacity-0"
+                    )}
+                    aria-hidden={titled ? undefined : true}
+                    data-bar-title={titled ? "shown" : "hidden"}
+                >
+                    {data !== undefined && face !== undefined && (
+                        <span className="work-glyph flex-none" title={face.label}>
+                            <LabelIcon kind="type" value={data.item.type} />
+                        </span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium" title={data?.item.title}>
+                        {data?.item.title ?? itemRef}
                     </span>
-                )}
-                <span className="min-w-0 flex-1 truncate text-[0.8125rem] font-medium" title={data?.item.title}>
-                    {data?.item.title ?? itemRef}
                 </span>
-            </span>
-            <span className="work-ref flex-none">{itemRef}</span>
+            )}
+            {lead === undefined && <span className="work-ref flex-none">{itemRef}</span>}
             {data !== undefined && (
                 <WatchButton itemRef={itemRef} project={data.item.project} watching={data.watching} compact />
             )}
             <PinButton kind="item" pinRef={itemRef} label={data?.item.title ?? itemRef} />
             <ItemCopyMenu itemRef={itemRef} title={data?.item.title} project={project} />
             {/* The project's own workspace names it in the header already; the bar keeps the room for the title. */}
-            {project !== undefined && (elsewhere || routeProject === undefined) && (
+            {project !== undefined && lead === undefined && (elsewhere || routeProject === undefined) && (
                 <Link
                     to="/p/$project"
                     params={{ project }}

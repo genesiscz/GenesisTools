@@ -23,9 +23,22 @@ export interface ActorIdentity {
 /** How the actor of an integration is stamped: "intake:meetings". */
 export const INTAKE_ACTOR = "intake:";
 
-/** An actor with no session by its name: "Integration meetings", else the harness word as it is ("tracker"). */
+/** Only the names that a capital first letter does not make right. */
+const SPELLED: Readonly<Record<string, string>> = {
+    "azure-devops": "Azure DevOps",
+    github: "GitHub",
+    gitlab: "GitLab",
+    imessage: "iMessage",
+};
+
+/** An actor with no session by its name: "GitHub" or "Meetings" for an integration, else the harness word as it is ("tracker"). */
 export function actorName(harness: string): string {
-    return harness.startsWith(INTAKE_ACTOR) ? `Integration ${harness.slice(INTAKE_ACTOR.length)}` : harness;
+    if (!harness.startsWith(INTAKE_ACTOR)) {
+        return harness;
+    }
+
+    const id = harness.slice(INTAKE_ACTOR.length);
+    return SPELLED[id] ?? `${id.charAt(0).toUpperCase()}${id.slice(1).replaceAll("-", " ")}`;
 }
 
 /** Invariant, held by a test: for an actor without person every key equals the value the code computed before people. */

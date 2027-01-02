@@ -42,7 +42,7 @@ struct AiRunsOptions: Equatable {
     var sources: [AiFilterOption] = []
     var accounts: [AiFilterOption] = []
     var models: [AiFilterOption] = []
-    let outcomes = [AiFilterOption(id: "failed", title: "Failed"), AiFilterOption(id: "waits", title: "Waits")]
+    let outcomes = [AiFilterOption(id: "failed", title: "Failed"), AiFilterOption(id: "waits", title: "Waiting")]
 }
 
 /// What the AI runs section shows. Everything a view reads is computed here, once for each change of data, filter or

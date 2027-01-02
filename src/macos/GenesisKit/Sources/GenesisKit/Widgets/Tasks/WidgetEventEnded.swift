@@ -115,7 +115,7 @@ struct WidgetEventEndedList: View {
                 }
             }
             if !shown.isEmpty {
-                Text("Done by an event").kicker()
+                Text("Done by an event").font(.system(size: 12, weight: .semibold))
                 // A few rows, and the rest is in Work: this section sits above the to-dos.
                 ForEach(shown.prefix(5)) { row in self.row(row) }
                 if shown.count > 5 {

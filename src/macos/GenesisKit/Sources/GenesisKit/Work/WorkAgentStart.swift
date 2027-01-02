@@ -171,9 +171,9 @@ struct WorkAgentStartSection: View {
     }
 
     private var noteRow: some View {
-        TextField("Add a word (optional)", text: drafts.binding(noteKey), axis: .vertical)
+        TextField("A note for the agent (optional)", text: drafts.binding(noteKey), axis: .vertical)
             .textFieldStyle(.roundedBorder).lineLimit(2...5).disabled(starting)
-            .accessibilityLabel("A word for the agent").accessibilityIdentifier("work.detail.agent.note")
+            .accessibilityLabel("A note for the agent").accessibilityIdentifier("work.detail.agent.note")
     }
 
     @ViewBuilder private func last(_ choices: WorkAgentChoices) -> some View {

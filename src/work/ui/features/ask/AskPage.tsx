@@ -4,6 +4,7 @@
  */
 import { BackendMarkdown } from "@app/work/ui/components/BackendLink";
 import { InlineError } from "@app/work/ui/components/Failure";
+import { Fold } from "@app/work/ui/components/Fold";
 import { Marked } from "@app/work/ui/components/MarkedText";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { MARKDOWN_CLASS, MARKDOWN_HEADING_OFFSET } from "@app/work/ui/features/detail/parts";
@@ -73,7 +74,7 @@ export function AskPage({ question, onAsk }: { question: string | undefined; onA
         <div className="work-page">
             <h1 className="sr-only">Ask everything on this Mac</h1>
             <form
-                className="work-bar"
+                className="work-bar py-3"
                 onSubmit={(event) => {
                     event.preventDefault();
                     const next = typed.trim();
@@ -163,7 +164,7 @@ function Written(props: {
     if (result === undefined) {
         return (
             <div className="flex flex-wrap items-center gap-3" data-ask-write="">
-                <Button size="sm" variant="ghost" aria-busy={busy} disabled={busy} onClick={onWrite}>
+                <Button size="sm" aria-busy={busy} disabled={busy} onClick={onWrite}>
                     {busy ? "Writing…" : "Write an answer"}
                 </Button>
                 <p className={QUIET}>
@@ -269,6 +270,42 @@ function LookedAt({ sources }: { sources: Found["sources"] }) {
     );
 }
 
+/** The line of the notes while they are closed. */
+function notesWords({ data, error }: { data: BrainResults["notes"] | undefined; error: Error | null }): string {
+    if (data === undefined) {
+        return error === null ? "Reading them…" : "They cannot be read now.";
+    }
+
+    if (data.off) {
+        return "Your notes are off.";
+    }
+
+    if (data.folder === null) {
+        return "What you work for, what is yours and who the people are. Not made yet.";
+    }
+
+    const { length } = data.notes;
+    return length === 0
+        ? "Nothing is written yet."
+        : `${length === 1 ? "1 note" : `${length} notes`}, and a question reads them too.`;
+}
+
+/** The line of the places while they are closed: how many a question reads, and how many of them a model. */
+function placesWords(sources: readonly Source[] | undefined): string {
+    if (sources === undefined) {
+        return "Reading the places…";
+    }
+
+    const on = sources.filter((source) => source.on);
+
+    if (on.length === 0) {
+        return "No place is on, so a question finds nothing.";
+    }
+
+    const open = on.filter((source) => source.models);
+    return `${on.length} of ${sources.length} places. A model that writes an answer may read ${open.length === on.length ? "all of them" : `${open.length} of them`}.`;
+}
+
 /** The page before a question: the owner's notes, and what may be read. */
 function Start() {
     const client = useQueryClient();
@@ -277,6 +314,12 @@ function Start() {
         mutationFn: () => callBrain("start", {}),
         onSuccess: () => client.invalidateQueries({ queryKey: ["brain"] }),
     });
+    const turn = useMutation({
+        mutationFn: (on: boolean) => callBrain("use", { source: "notes", on }),
+        onSuccess: () => client.invalidateQueries({ queryKey: ["brain"] }),
+    });
+    const [open, setOpen] = useState(false);
+    const off = notes.data?.off === true;
 
     return (
         <>
@@ -284,80 +327,86 @@ function Start() {
                 Ask in Czech or English. Fixed rules find the passages with the words of your question, and nothing
                 leaves this Mac until you want an answer in words.
             </p>
-            <Places />
-            <section aria-label="Your notes" className="flex flex-col gap-3">
-                <h2 className={HEADING}>Your notes</h2>
-                {notes.error !== null && <InlineError error={notes.error} verb="read" typed={false} />}
-                {notes.data?.off && <NotesOff />}
-                {!notes.data?.off && notes.data?.folder === null && (
-                    <div className="flex flex-col items-start gap-2">
-                        <p className={QUIET}>
-                            Four notes in your vault say what you work for, what is yours, who the people are and how
-                            you write. A question reads them too, and an agent that starts on an item is told to read
-                            them.
-                        </p>
-                        <Button size="sm" variant="ghost" disabled={start.isPending} onClick={() => start.mutate()}>
-                            Make the notes
-                        </Button>
-                        {start.error !== null && <InlineError error={start.error} typed={false} />}
+            <div className="divide-y divide-[var(--work-hairline)] border-y border-[var(--work-hairline)]">
+                <Places />
+                <Fold
+                    title="Your notes"
+                    summary={notesWords(notes)}
+                    heading
+                    open={open}
+                    onOpenChange={setOpen}
+                    // Notes that are not made yet have nothing to turn on or off.
+                    control={
+                        (off || notes.data?.folder != null) && (
+                            <Switch
+                                checked={!off}
+                                disabled={turn.isPending}
+                                onCheckedChange={(on) => turn.mutate(on)}
+                                aria-label={off ? "Turn your notes on" : "Turn your notes off"}
+                            />
+                        )
+                    }
+                    status={turn.error !== null && <InlineError error={turn.error} typed={false} />}
+                >
+                    <div className="flex flex-col gap-3">
+                        {notes.error !== null && <InlineError error={notes.error} verb="read" typed={false} />}
+                        {off && <p className={QUIET}>Turn them on, and they show here and a question reads them.</p>}
+                        {!notes.data?.off && notes.data?.folder === null && (
+                            <div className="flex flex-col items-start gap-2">
+                                <p className={QUIET}>
+                                    Four notes in your vault say what you work for, what is yours, who the people are
+                                    and how you write. A question reads them too, and an agent that starts on an item is
+                                    told to read them.
+                                </p>
+                                <Button size="sm" disabled={start.isPending} onClick={() => start.mutate()}>
+                                    Make the notes
+                                </Button>
+                                {start.error !== null && <InlineError error={start.error} typed={false} />}
+                            </div>
+                        )}
+                        {!notes.data?.off && notes.data?.folder != null && notes.data.notes.length === 0 && (
+                            <p className={QUIET}>Nothing is written yet in {notes.data.folder}.</p>
+                        )}
+                        {notes.data?.notes.map(({ path, text }) => (
+                            <BackendMarkdown
+                                key={path}
+                                md={text}
+                                className={MARKDOWN_CLASS}
+                                headingOffset={MARKDOWN_HEADING_OFFSET}
+                            />
+                        ))}
+                        {notes.data !== undefined && notes.data.notes.length > 0 && notes.data.empty.length > 0 && (
+                            <p className={QUIET}>Still empty: {notes.data.empty.join(", ")}.</p>
+                        )}
                     </div>
-                )}
-                {!notes.data?.off && notes.data?.folder != null && notes.data.notes.length === 0 && (
-                    <p className={QUIET}>Nothing is written yet in {notes.data.folder}.</p>
-                )}
-                {notes.data?.notes.map(({ path, text }) => (
-                    <BackendMarkdown
-                        key={path}
-                        md={text}
-                        className={MARKDOWN_CLASS}
-                        headingOffset={MARKDOWN_HEADING_OFFSET}
-                    />
-                ))}
-                {notes.data !== undefined && notes.data.notes.length > 0 && notes.data.empty.length > 0 && (
-                    <p className={QUIET}>Still empty: {notes.data.empty.join(", ")}.</p>
-                )}
-            </section>
+                </Fold>
+            </div>
         </>
-    );
-}
-
-function NotesOff() {
-    const client = useQueryClient();
-    const turnOn = useMutation({
-        mutationFn: () => callBrain("use", { source: "notes", on: true }),
-        onSuccess: () => client.invalidateQueries({ queryKey: ["brain"] }),
-    });
-
-    return (
-        <div className="flex flex-wrap items-center gap-3" data-notes-off="">
-            <p className="m-0 text-[0.8125rem]">Your notes are off.</p>
-            <Switch
-                checked={false}
-                disabled={turnOn.isPending}
-                onCheckedChange={() => turnOn.mutate()}
-                aria-label="Turn your notes on"
-            />
-            {turnOn.error !== null && <InlineError error={turnOn.error} typed={false} />}
-        </div>
     );
 }
 
 function Places() {
     const sources = useQuery({ queryKey: SOURCES, queryFn: () => callBrain("sources", {}), retry: false });
+    const [open, setOpen] = useState(false);
 
     if (sources.error !== null) {
         return <InlineError error={sources.error} verb="read" typed={false} />;
     }
 
     return (
-        <section aria-label="What a question reads">
-            <h2 className={HEADING}>What a question reads</h2>
+        <Fold
+            title="What a question reads"
+            summary={placesWords(sources.data)}
+            heading
+            open={open}
+            onOpenChange={setOpen}
+        >
             <ul className="m-0 list-none p-0">
                 {sources.data?.map((source) => (
                     <PlaceRow key={source.id} source={source} />
                 ))}
             </ul>
-        </section>
+        </Fold>
     );
 }
 
@@ -376,7 +425,7 @@ function PlaceRow({ source }: { source: Source }) {
 
     return (
         <li
-            className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-[var(--work-hairline)] py-2"
+            className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-[var(--work-hairline)] py-2 last:border-b-0"
             data-place={source.id}
         >
             <div className="min-w-0 flex-1 basis-72">

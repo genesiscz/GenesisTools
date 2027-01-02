@@ -252,7 +252,7 @@ public struct WorkFindBar: View {
             Text(verbatim: Self.snoozedWords(snoozedCount, shown: filter.showsSnoozed))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("work.find.snoozed.words")
-            Button(filter.showsSnoozed ? "Hide them" : "Show them") { filter.showsSnoozed.toggle() }
+            Button("\(filter.showsSnoozed ? "Hide" : "Show") \(snoozedCount == 1 ? "it" : "them")") { filter.showsSnoozed.toggle() }
                 .buttonStyle(.genHoverPlain())
                 .foregroundStyle(Color.accentColor)
                 .instantTooltip(filter.showsSnoozed ? "Leave the snoozed items out until their day"

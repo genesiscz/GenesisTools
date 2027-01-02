@@ -87,11 +87,19 @@ public struct WorkSessionFace: Equatable, Sendable {
         }
         guard actor.kind == "agent", let id = actor.sessionId, !id.isEmpty else {
             // "intake:meetings" is the stamp of an integration (`actorName` in src/utils/work/model/identity.ts).
-            let name = harness.hasPrefix("intake:") ? "Integration \(harness.dropFirst("intake:".count))" : harness
-            return named(actor.sessionTitle ?? name, kind: .name)
+            return named(actor.sessionTitle ?? integration(harness) ?? harness, kind: .name)
         }
         return session(harness: actor.harness, id: id, title: actor.sessionTitle, model: actor.model,
                        row: sessions.first { $0.sessionId == id }, whole: true)
+    }
+
+    /// Only the names that a capital first letter does not make right.
+    private static let spelled = ["azure-devops": "Azure DevOps", "github": "GitHub", "gitlab": "GitLab", "imessage": "iMessage"]
+
+    private static func integration(_ harness: String) -> String? {
+        guard harness.hasPrefix("intake:") else { return nil }
+        let id = String(harness.dropFirst("intake:".count))
+        return spelled[id] ?? id.prefix(1).uppercased() + id.dropFirst().replacingOccurrences(of: "-", with: " ")
     }
 
     private static func words(_ value: String, _ sessions: [WorkSessionValue]) -> Self {
