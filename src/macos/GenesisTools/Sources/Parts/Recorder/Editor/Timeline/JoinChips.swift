@@ -10,8 +10,8 @@ struct JoinChips: View {
 
     var body: some View {
         let _ = RenderProbe.hit("recorder.joinChips")
-        let trimmed: String? = if case let .clip(id) = model.selection { id } else { nil }
-        let joins = model.joins, sizes = Self.sizes(joins, chosen: model.selection.ref?.id, trimmed: trimmed, scale: scale)
+        let trimmed = model.selection.pieceID
+        let joins = model.joins, sizes = Self.sizes(joins, selection: model.selection, scale: scale)
         let library = TransitionLibrary.shared
         ForEach(joins) { join in
             if let size = sizes[join.id] {
@@ -29,12 +29,13 @@ struct JoinChips: View {
     }
 
     /// The room of a join is the way to its nearer neighbour. A split is always small: nobody sees it in the movie. At the edges of
-    /// the chosen piece a join is small too and stands at the top, because there the hand takes the edge to trim it.
-    static func sizes(_ joins: [EditJoin], chosen: String?, trimmed: String? = nil, scale: TimelineScale) -> [String: Size] {
-        let places = joins.map { scale.x($0.atUs) }
+    /// the chosen piece a join is small too and stands at the top, because there the hand takes the edge to trim it. A join has
+    /// the id of the piece after it, so the selection says which of the two is chosen.
+    static func sizes(_ joins: [EditJoin], selection: EditorSelection, scale: TimelineScale) -> [String: Size] {
+        let places = joins.map { scale.x($0.atUs) }, trimmed = selection.pieceID
         return joins.indices.reduce(into: [:]) { sizes, at in
             let left = at == 0 ? CGFloat.infinity : places[at] - places[at - 1], right = at + 1 == places.count ? .infinity : places[at + 1] - places[at], room = min(left, right)
-            if joins[at].id == chosen {
+            if selection == .join(joins[at].id) {
                 sizes[joins[at].id] = .sign
             } else if joins[at].isEdge(of: trimmed) {
                 sizes[joins[at].id] = .dot

@@ -15,6 +15,11 @@ extension EditorModel {
         isPlaying = playing
     }
 
+    func followPlayer() {
+        let plays = player.rate != 0
+        if isPlaying != plays { isPlaying = plays }
+    }
+
     /// True when the clock label (tenths of a second, rounded down) or the playhead (a point at `pointsPerSecond`) moves.
     nonisolated static func tickShows(from old: Int64, to new: Int64, pointsPerSecond: Double) -> Bool {
         if max(0, old) / 100_000 != max(0, new) / 100_000 { return true }

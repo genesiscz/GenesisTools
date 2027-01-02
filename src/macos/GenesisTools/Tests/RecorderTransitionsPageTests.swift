@@ -202,7 +202,7 @@ final class RecorderTransitionsPageTests: XCTestCase {
     // MARK: The timeline
 
     func testASignIsSmallerWhereThePiecesAreShort() {
-        let joins = EditJoin.all(project()), sizes = { (pointsPerSecond: Double, chosen: String?) in JoinChips.sizes(joins, chosen: chosen, scale: TimelineScale(pointsPerSecond: pointsPerSecond)) }
+        let joins = EditJoin.all(project()), sizes = { (pointsPerSecond: Double, chosen: String?) in JoinChips.sizes(joins, selection: chosen.map { .join($0) } ?? .none, scale: TimelineScale(pointsPerSecond: pointsPerSecond)) }
         XCTAssertEqual(sizes(40, nil), ["b": .sign, "c": .dot, "d": .sign])
         XCTAssertEqual(sizes(6, nil), ["b": .dot, "c": .dot, "d": .dot])
         XCTAssertEqual(sizes(2, "c"), ["c": .sign], "no room, and only the chosen one is seen")
@@ -211,7 +211,8 @@ final class RecorderTransitionsPageTests: XCTestCase {
     // Regression test: the sign lay over the grip of a chosen piece, so a hand that wanted to trim opened the transitions.
     func testAtTheEdgesOfTheChosenPieceASignLeavesTheGripFree() {
         let joins = EditJoin.all(project())
-        XCTAssertEqual(JoinChips.sizes(joins, chosen: nil, trimmed: "c", scale: TimelineScale(pointsPerSecond: 40)), ["b": .sign, "c": .dot, "d": .dot])
+        XCTAssertEqual(JoinChips.sizes(joins, selection: .clip("b"), scale: TimelineScale(pointsPerSecond: 40)), ["b": .dot, "c": .dot, "d": .sign], "the join before a piece has the id of the piece")
+        XCTAssertEqual(JoinChips.sizes(joins, selection: .clip("c"), scale: TimelineScale(pointsPerSecond: 40)), ["b": .sign, "c": .dot, "d": .dot])
         XCTAssertEqual(joins.filter { $0.isEdge(of: "c") }.map(\.id), ["c", "d"])
         XCTAssertEqual(joins.filter { $0.isEdge(of: nil) }, [])
     }

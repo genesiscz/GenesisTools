@@ -55,6 +55,7 @@ final class EditorModel {
     @ObservationIgnored let zoom: ZoomState
     @ObservationIgnored var asset: AVURLAsset
     @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var playerWatch: NSKeyValueObservation?
     @ObservationIgnored var renderTask: Task<Void, Never>?
     @ObservationIgnored var renderID: UUID?
     @ObservationIgnored var rebuildSoon: DispatchWorkItem?
@@ -235,6 +236,10 @@ final class EditorModel {
                 self.playbackTick(outUs: Int64((time.seconds * 1_000_000).rounded()), playing: self.player.rate != 0)
             }
         }
+        // The last tick of a movie can come before the player stops, and then only the player itself says that it did.
+        playerWatch = player.observe(\.rate) { [weak self] _, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.followPlayer() } }
+        }
         store.onExternalChange = { [weak self] next in self?.fileChanged(next) }
         store.watch()
         updateLayerRows()
@@ -358,6 +363,7 @@ final class EditorModel {
         player.pause()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
+        playerWatch = nil
     }
 }
 
