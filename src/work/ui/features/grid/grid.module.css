@@ -101,6 +101,14 @@
     .grid :global(.work-row-badges > :not([data-checks])) {
         font-size: 0;
     }
+    /* The name of a wait has a width of its own beside its words, which left an empty end in the badge. */
+    .grid :global(.work-row-badges > [data-wait-badge] > :not(svg)) {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
 }
 
 /* The cells are one line each and never wrap; the mono columns read quiet. */
@@ -130,9 +138,30 @@
     display: none;
 }
 
+/* In the tree the tags end at one edge: a second tag that finds no room drops out of sight, and its place would stand
+   between the first one and the age. */
+.grid :global(.work-cell[data-tight][data-cell="tags"] > span > span:first-child) {
+    justify-content: flex-end;
+}
+
 /* The agent chips (the newest pointer, the spotter) give way to the title in a narrow pane. */
 @container work-grid (max-width: 1099px) {
     .grid :global(.work-row-agent) {
+        display: none;
+    }
+}
+
+/* Half a screen: the title is what a row is read by, so the worker keeps the name of the session and the tags keep two
+   short ones. Both have their whole words on hover. */
+@container work-grid (max-width: 900px) {
+    .grid :global([data-cell="worker"]) {
+        max-width: 8rem;
+    }
+    .grid :global([data-cell="tags"]) {
+        max-width: 7rem;
+    }
+    /* Title, harness and short id: the harness goes too. A session with no title has two words, and keeps both. */
+    .grid :global(.work-cell[data-cell="worker"] [data-worker-name] > .flex-wrap > :nth-child(2):nth-last-child(2)) {
         display: none;
     }
 }
@@ -226,6 +255,9 @@
     .grid :global(.work-row-ref),
     .grid :global(.work-cell),
     .grid :global(.work-row-agent),
+    /* A finger drags no row by its grip, so its place goes to the title. */
+    .grid :global(.work-row-grip),
+    .grid :global(.work-row-grip-slot),
     .grid :global(.work-col-edge),
     /* The heads go with their cells: a head with no cell under it was cut at the screen's edge. */
     .grid :global(.work-grid-head [data-cell]) { display: none; }

@@ -591,7 +591,7 @@ export const ItemRow = memo(function ItemRow({
                         <GripVertical className="size-3.5" />
                     </span>
                 ) : (
-                    mode === "tree" && <span aria-hidden="true" className="size-4 shrink-0" />
+                    mode === "tree" && <span aria-hidden="true" className="work-row-grip-slot size-4 shrink-0" />
                 )}
                 {mode === "tree" &&
                     (canExpand ? (
@@ -684,6 +684,7 @@ export const ItemRow = memo(function ItemRow({
                         )}
                         style={cellStyle(column, mode)}
                         data-cell={column}
+                        data-tight={mode === "tree" || undefined}
                     >
                         {cell.node}
                     </span>

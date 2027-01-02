@@ -71,13 +71,13 @@
 .tracks {
     grid-template-columns: var(--board-tracks) !important;
 }
-@media (max-width: 40rem) {
+@media (max-width: 64rem) {
     .frame {
         --board-lane-min: 200px;
     }
 }
 
-/* A narrow lane: smaller gaps, and the count never gives way; the name does. */
+/* A narrow lane: smaller gaps, and the words after the name are cut first: a lane is found by its name. */
 .lanes :global(.kit-lane-head .kit-section-head),
 .lanes :global(.kit-lane-head h2),
 .lanes :global(.kit-lane-head .kit-section-fold) {
@@ -87,12 +87,16 @@
     display: flex;
 }
 .lanes :global(.kit-lane-head .kit-section-fold > span.truncate > span:first-child) {
-    min-width: 0;
+    flex: none;
+    max-width: 80%;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 .lanes :global(.kit-lane-head .kit-section-fold > span.truncate > .kit-count) {
-    flex: none;
+    min-width: 0;
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 /* With no gutter the chevron the kit hangs into it lands on the previous lane's +. */
