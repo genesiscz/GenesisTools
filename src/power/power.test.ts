@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { existsSync, rmSync } from "node:fs";
 import { env } from "@genesiscz/utils/env";
 import {
     createPowerStore,
@@ -19,6 +20,7 @@ import { setBackend } from "@genesiscz/utils/prompts/p";
 import { makeTestBackend } from "@genesiscz/utils/prompts/p/__tests__/test-backend";
 import { getBackend } from "@genesiscz/utils/prompts/p/backend";
 import { Storage } from "@genesiscz/utils/storage";
+import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { stripAnsi } from "@genesiscz/utils/string";
 import { captureOutput } from "@genesiscz/utils/test/capture-out";
 import { Command } from "commander";
@@ -531,4 +533,12 @@ describe("tools macos battery gate, which scripts outside this repository call",
         expect(await exitCodeOf("daemon.disk-build-purge", 40)).toBe(2);
         expect(await exitCodeOf("nonsense", 40)).toBe(2);
     });
+});
+
+test.skipIf(process.platform !== "darwin")("a command that shows the power writes no last input", async () => {
+    const lastInput = toolDataDir("power", "last-input.json");
+    rmSync(lastInput, { force: true });
+    const { signals } = await context.readSignals(["presence"]);
+    expect(signals.presence?.ok).toBe(true);
+    expect(existsSync(lastInput)).toBe(false);
 });

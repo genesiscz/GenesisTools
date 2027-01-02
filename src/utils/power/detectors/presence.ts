@@ -43,11 +43,11 @@ class PresenceDetector extends PowerDetector<DeskPresence, typeof shape> {
         return { ok: true as const, value: await readDeskPresence() };
     }
 
-    rows({ idleSeconds, locked }: DeskPresence): StatusRow[] {
+    rows({ idleSeconds, isAtLeast, locked }: DeskPresence): StatusRow[] {
         const last =
             idleSeconds === null
                 ? "last input unknown"
-                : `last input ${formatDuration(idleSeconds, "s", "hm-smart")} ago`;
+                : `last input ${formatDuration(idleSeconds, "s", "hm-smart")} ago${isAtLeast ? " or earlier" : ""}`;
         return [["In use", locked === true ? "no, the screen is locked" : last]];
     }
 }
