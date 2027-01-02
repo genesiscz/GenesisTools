@@ -28,6 +28,8 @@ export interface Built {
     does: string;
     /** One more sentence that the person has to know. */
     note?: string;
+    /** It never comes by itself; a person can still take it. */
+    held?: Proposal["held"];
     /** Set when the reason is no "because". */
     reason?: string;
     /** When it shows. Absent: the time of the moment. */
@@ -298,6 +300,7 @@ export abstract class ClipEffect<P extends readonly EffectParam[] = readonly Eff
             score: this.worth * (0.4 + 0.6 * moment.score) * (0.6 + 0.4 * moment.sure) * (built.quality ?? 1),
             reason: `${built.reason ?? `${built.does}, because ${moment.say}.`}${built.note ? ` ${built.note}` : ""}`,
             ops: this.clean(built.ops, context),
+            ...(built.held ? { held: built.held } : {}),
             ...(built.values ? { values: built.values } : {}),
             ...(built.options
                 ? { options: Object.fromEntries(Object.entries(built.options).map(([id, list]) => [id, [...list]])) }

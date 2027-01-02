@@ -1,3 +1,4 @@
+import { SafeJSON } from "@genesiscz/utils/json";
 import { TEXT_SIZE_MAX } from "@genesiscz/utils/recording-editor/behind";
 import { twoInPicture } from "./caption-text";
 import type { Box, FactsFile } from "./facts";
@@ -9,6 +10,7 @@ import {
     downFrom,
     downThenUp,
     type Looks,
+    overlap,
     type Place,
     type Span,
     type TextOp,
@@ -50,7 +52,12 @@ export interface FollowInput {
     looks: Looks;
     /** The height that this streamer's captions usually have, or that the layout asks for. */
     wantedY(atSec: number): number;
+    /** One place for as long as the layout stays; only a face that stays under the words moves them. */
+    steady: boolean;
 }
+
+/** A face under the words for so long moves all the cards of that time to one other place. */
+const LONG_COVER_SEC = 2.5;
 
 const round = (value: number) => Math.round(value * 10_000) / 10_000;
 const shapeOf = ({ op }: UnplacedCard): TextShape => op;
@@ -118,12 +125,100 @@ function inZone(scene: readonly UnplacedCard[], { room, context, looks }: Follow
 /** A place nearer to the wanted one is good enough when this share of the cards can stand there. */
 const ENOUGH = 0.85;
 
+/** Two stretches of one layout are one scene: the words do not move where the picture does not change. */
+const shapeOfLayout = (span: LayoutSpan | undefined) =>
+    span ? SafeJSON.stringify({ ...span, fromSec: 0, toSec: 0, path: undefined, paused: undefined }) : "";
+
+function scenesOf(cards: readonly UnplacedCard[], { context, steady }: FollowInput): UnplacedCard[][] {
+    const groups = Map.groupBy(cards, (card) => {
+        const span = layoutAt(context.layout, card.fromSec);
+        return steady ? shapeOfLayout(span) : span;
+    });
+    return [...groups.values()];
+}
+
+/** The places that never stand on a title or another text while a card of the scene is shown; all when none does. */
+function offTexts(scene: readonly UnplacedCard[], places: readonly Place[], input: FollowInput): readonly Place[] {
+    const { standing = [], canvas } = input.context;
+    const free = places.filter((place) =>
+        scene.every((card) => {
+            const box = textBox(shapeOf(card), place, canvas, input.looks);
+            return standing.every(
+                (text) => text.toSec <= card.fromSec || text.fromSec >= card.toSec || !overlap(text.box, box)
+            );
+        })
+    );
+    return free.length > 0 ? free : places;
+}
+
+function coversFace(card: UnplacedCard, place: Place, { room, context, looks }: FollowInput): boolean {
+    const box = textBox(shapeOf(card), place, context.canvas, looks);
+    return room.heads.some((head) => head.atSec >= card.fromSec && head.atSec <= card.toSec && overlap(head.box, box));
+}
+
+function onAText(card: UnplacedCard, place: Place, { context, looks }: FollowInput): boolean {
+    const box = textBox(shapeOf(card), place, context.canvas, looks);
+    return (context.standing ?? []).some(
+        (text) => text.fromSec < card.toSec && card.fromSec < text.toSec && overlap(text.box, box)
+    );
+}
+
+/**
+ * The cards stay at the common place. One that would stand on another text moves. Where the place is not free for a
+ * long time, over two cards or more (a face is under it), that whole stretch stands at one other place; one card alone
+ * stays. A card for which the picture has no room at all is left out.
+ */
+function stayingPut(
+    scene: readonly UnplacedCard[],
+    common: Place,
+    places: readonly Place[],
+    input: FollowInput
+): Array<PlacedText | null> {
+    const isFree = (card: UnplacedCard, place: Place) => input.room.free(shapeOf(card), place, card);
+    const near = downThenUp(common);
+    const placed = scene.map((card): PlacedText | null => input.room.put(shapeOf(card), common));
+    let run: number[] = [];
+    const move = () => {
+        const long = run.length > 1 && scene[run[run.length - 1]].toSec - scene[run[0]].fromSec >= LONG_COVER_SEC;
+
+        const freeAt = (place: Place) => run.filter((index) => isFree(scene[index], place)).length;
+        const [best] = long ? [...places].sort((a, b) => freeAt(b) - freeAt(a)) : [];
+
+        for (const index of run) {
+            const card = scene[index];
+
+            if (best && isFree(card, best)) {
+                placed[index] = input.room.put(shapeOf(card), best);
+            } else if (long || !fitted(card, near, input)) {
+                placed[index] = fitted(card, near, input);
+            }
+        }
+
+        run = [];
+    };
+
+    for (const [index, card] of scene.entries()) {
+        if (!onAText(card, common, input) && isFree(card, common)) {
+            move();
+        } else if (!onAText(card, common, input) && coversFace(card, common, input)) {
+            run.push(index);
+        } else {
+            // A title is under it, or it is too wide here: the nearest place for this one card.
+            move();
+            placed[index] = fitted(card, near, input);
+        }
+    }
+
+    move();
+    return placed;
+}
+
 /** One height for a whole scene, so the captions do not jump; where a face comes down to it, a card gets its own. */
 function still(cards: readonly UnplacedCard[], input: FollowInput): Array<PlacedText | null> {
-    const scenes = Map.groupBy(cards, (card) => layoutAt(input.context.layout, card.fromSec));
+    const scenes = scenesOf(cards, input);
     const placed = new Map<UnplacedCard, PlacedText | null>();
 
-    for (const scene of scenes.values()) {
+    for (const scene of scenes) {
         const outside = inZone(scene, input);
 
         if (outside) {
@@ -134,13 +229,16 @@ function still(cards: readonly UnplacedCard[], input: FollowInput): Array<Placed
             continue;
         }
 
-        const places = downThenUp({ x: 0.5, y: input.wantedY(scene[0].fromSec) });
+        const all = downThenUp({ x: 0.5, y: input.wantedY(scene[0].fromSec) });
+        const places = input.steady ? offTexts(scene, all, input) : all;
         const isFree = (card: UnplacedCard, place: Place) => input.room.free(shapeOf(card), place, card);
         // The place where most cards can stand. In a scene where the head goes everywhere no place is free for all.
         let common = places[0];
         let most = 0;
 
-        for (const place of [...downFrom(places[0]), ...places]) {
+        const lower = input.steady ? offTexts(scene, downFrom(places[0]), input) : downFrom(places[0]);
+
+        for (const place of [...lower, ...places]) {
             if (most >= ENOUGH * scene.length) {
                 break;
             }
@@ -150,6 +248,16 @@ function still(cards: readonly UnplacedCard[], input: FollowInput): Array<Placed
             if (count > most) {
                 [common, most] = [place, count];
             }
+        }
+
+        if (input.steady) {
+            const held = stayingPut(scene, common, places, input);
+
+            for (const [index, card] of scene.entries()) {
+                placed.set(card, held[index]);
+            }
+
+            continue;
         }
 
         const near = downThenUp(common);

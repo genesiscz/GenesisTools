@@ -229,6 +229,8 @@ export const CASES: Readonly<Record<string, EffectCase>> = {
             loud(1, 0),
             loud(20, 0),
         ],
+        // captions-repair.test.ts: it needs a face that comes under the captions for a moment.
+        elsewhere: ["steady"],
     },
     "punch-in": { facts: [...alone, sound("laugh", 12, 13.4)] },
     "slow-push": { facts: [...alone, ...speech(8, "a tak to celý skončilo no.")] },

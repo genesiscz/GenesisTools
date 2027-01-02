@@ -14,7 +14,7 @@ const TWO_LETTERS = new Set(
         "op os ou pa pá po pí se sé si so su sú ta tá te té tě ti tí to tó tu tú ty tý už uf úd ve vi ví vo vy vý " +
         "za zá ze že že " +
         "jo eh ah uh au aa ee oj am um mm em óu aj ej uš já " +
-        "am at by go he hi if in is it me my of on or so to up us we ez gg pc tv xd ok lp rp vs dj pr dm ex mc op"
+        "am at by go he hi if in is it me my of on or so to up us we ez gg pc tv xd ok lp rp vs dj pr dm ex mc op pm"
     ).split(" ")
 );
 // "ky" is a word nowhere, and it is what captions leave of "jsi-ky" or "taky".
@@ -42,7 +42,7 @@ function isBroken(word: string, before: string, next: string): boolean {
     const low = own.toLocaleLowerCase("cs");
 
     // Numbers, hidden words, names in capitals and laughter are no words to judge.
-    if (own.length === 0 || /[\p{N}•*[\]]/u.test(word) || REPEATED.test(low) || /^[hm]+$/u.test(low)) {
+    if (own.length === 0 || /[\p{N}•*[\]]/u.test(word) || REPEATED.test(low) || /^[hm]{2,}$/u.test(low)) {
         return false;
     }
 

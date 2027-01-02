@@ -2,7 +2,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { libraryLook } from "@genesiscz/utils/recording-editor/looks";
 import { gapsBetween, splitAtGaps } from "@genesiscz/utils/recording-editor/split-text";
 import { textFont } from "@genesiscz/utils/recording-editor/text-fonts";
-import { casedText, layoutCard } from "@genesiscz/utils/recording-editor/text-layout";
+import { casedText, layoutCard, wordsOfText } from "@genesiscz/utils/recording-editor/text-layout";
 import type { TextLook } from "@genesiscz/utils/recording-editor/text-look";
 import { accentOf } from "../accent-word";
 import { burnedCaptions } from "../burned-captions";
@@ -18,6 +18,8 @@ import {
     placeCards,
     type UnplacedCard,
 } from "../caption-follow";
+import { heldBack } from "../caption-hear";
+import { glueNumbers } from "../caption-numbers";
 import {
     type CaptionStyle,
     captionStyles,
@@ -37,6 +39,7 @@ import {
     withSpeakers,
     withTyped,
 } from "../caption-text";
+import { clipOfMovie } from "../clip";
 import { type Built, ClipEffect, type Refused, refuse } from "../clip-effect";
 import { defineFact, type Moment, type Scene } from "../conditions";
 import type { FactsFile } from "../facts";
@@ -74,6 +77,7 @@ const PARAMS = defineParams([
         default: null,
         main: true,
     },
+    { id: "steady", label: "Captions stay in one place", kind: "switch", default: true },
     {
         id: "size",
         label: "Size",
@@ -258,7 +262,7 @@ function followOf(own: Look, facts: FactsFile, context: ClipContext): FollowId {
 /** When each word of a card is said. A typed line keeps the times of the words that it stands for. */
 function timesOf(card: CaptionCard<SpokenWord>): Array<{ from: number; to: number }> | undefined {
     const parts = card.words.map((word) => ({
-        count: word.text.split(/\s+/u).filter(Boolean).length,
+        count: wordsOfText(word.text).length,
         heard: word.typed ? (word.heard ?? []) : [word],
     }));
     return parts.every(({ count, heard }) => heard.length === count)
@@ -332,7 +336,14 @@ export class ActingCaptions extends ClipEffect<typeof PARAMS> {
             })
         );
         const follow = followOf(own, facts, context);
-        const input = { facts, context, room, looks, wantedY: (atSec: number) => wantedY(context, atSec) };
+        const input = {
+            facts,
+            context,
+            room,
+            looks,
+            wantedY: (atSec: number) => wantedY(context, atSec),
+            steady: own.steady,
+        };
         const chosen = own.place;
         const lay = (items: readonly UnplacedCard[]): Array<PlacedText | null> =>
             chosen ? items.map((item) => room.put(item.op, chosen)) : placeCards(follow, items, input);
@@ -366,6 +377,12 @@ export class ActingCaptions extends ClipEffect<typeof PARAMS> {
         );
         const loud = cards.filter((item) => isLoud(item)).length;
         const left = unplaced.length - texts.length;
+        const held = heldBack({
+            movie: facts.movie,
+            clip: clipOfMovie(facts.movie),
+            words: heard.map((word) => word.text),
+            durationSec: facts.durationSec,
+        });
         return {
             ops: [
                 ...(context.editorCaptions ? [{ op: "captions", show: false } as const] : []),
@@ -378,7 +395,14 @@ export class ActingCaptions extends ClipEffect<typeof PARAMS> {
             does: `Add captions, ${words.length} words in ${cards.length} short groups${
                 loud > 0 ? ` with ${loud} loud ${loud === 1 ? "one" : "ones"}` : ""
             }`,
-            note: notesOf({ words, left, dropped, fast, double: burnedCaptions(facts).length > 0 }) || undefined,
+            note:
+                [
+                    notesOf({ words, left, dropped, fast, double: burnedCaptions(facts).length > 0 }),
+                    ...(held ? [`${held.reason} ${held.question}: ${held.command}`] : []),
+                ]
+                    .filter(Boolean)
+                    .join(" ") || undefined,
+            ...(held ? { held } : {}),
             quality: texts.length / unplaced.length,
             fromSec: words[0].fromSec,
             toSec: Math.max(words.at(-1)?.toSec ?? 0, words[0].fromSec + 0.1),
@@ -510,7 +534,7 @@ function captionOf({
     const { typed, speaker } = words[0];
     const loud = (own.capitals ?? "loud") === "loud" && look.type.loud !== false;
     const large = loud && look.type.case === "typed" && z >= LOUD_Z && !typed;
-    const said = words.map((word) => word.text).join(" ");
+    const said = words.map((word) => (word.typed ? glueNumbers(word.text) : word.text)).join(" ");
     const shown = typed ? said : said.replace(/[.,:;]+$/u, "");
     const usual = clamp(SIZE.usual + (own["loud-larger"] ? SIZE.perZ * z : 0), SIZE.min, SIZE.max);
     const accent = own.mark && look.accent && !typed ? accentOf(words, before) : null;
