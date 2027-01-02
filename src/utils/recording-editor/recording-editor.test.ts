@@ -137,6 +137,7 @@ import * as projectOps from "./project";
 import { locateSource } from "./source";
 import { splitAround, splitAtGaps } from "./split-text";
 import { formatSubtitles, subtitleCues } from "./subtitles";
+import { textLookSchema } from "./text-look";
 import { layoutText } from "./text-metrics";
 import textCases from "./text-metrics.cases.json";
 import {
@@ -3588,6 +3589,20 @@ describe("a cursor track with a torn line", () => {
             { ms: 0, x: 1, y: 2 },
             { ms: 40, x: 3, y: 4, click: "left" },
         ]);
+    });
+});
+
+describe("a font that is not on this Mac", () => {
+    test("is named only when a text or the captions use its look", () => {
+        const source = { video: "/movies/screen.mp4", durationUs: 10_000_000, width: 1920, height: 1080 };
+        const facts = { hasTranscript: true, hasCursorTrack: true, musicFileExists: true };
+        const looks = { spare: textLookSchema.parse({ type: { font: "own-gone" } }) };
+        const project = { ...wholeProject(source), looks };
+        const missing = (checked: typeof project) =>
+            checkProject(checked, facts).filter((issue) => issue.kind === "font-missing").length;
+
+        expect(missing(project)).toBe(0);
+        expect(missing({ ...project, captionsLook: "spare" })).toBe(1);
     });
 });
 

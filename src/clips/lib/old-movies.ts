@@ -2,11 +2,11 @@ import { lstatSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { logger } from "@genesiscz/utils/logger";
 import { type Auto, changeAuto, readAuto } from "./auto";
-import { type Clip, listClips } from "./clip";
+import { type Clip, listClips, readClip } from "./clip";
 import { decisionOf } from "./clip-decision";
 import { compilationRows } from "./compilation/store";
 import { stageOf } from "./decision";
-import { canLoadLater } from "./movie-back";
+import { canLoadLater, siteStillHas } from "./movie-back";
 import { clipDir } from "./paths";
 import { type PostRecord, postRows } from "./publishers/post-record";
 import { toTrash } from "./trash";
@@ -117,27 +117,63 @@ export function oldMovies({ dropDays, outDays }: Pick<Auto, "dropDays" | "outDay
 }
 
 /**
- * Removes the old movies when the person switched that on, once a day, and not while "Stop all" holds the work. The
- * edit, the words, the card and the finished export of each clip stay. Answers the clips whose movie went.
+ * Removes the old movies when the person switched that on, once a day, and not while "Stop all" holds the work. A movie
+ * goes only after its site said now that it still has the recording. The edit, the words, the card and the finished
+ * export of each clip stay. Answers the clips whose movie went.
  */
 export async function removeOldMovies({
     now = new Date(),
     trash = toTrash,
+    ask = siteStillHas,
+    signal,
 }: {
     now?: Date;
     trash?: typeof toTrash;
+    ask?: typeof siteStillHas;
+    signal?: AbortSignal;
 } = {}): Promise<string[]> {
-    const auto = await readAuto();
-    const isDue = !auto.cleanedAt || now.getTime() - Date.parse(auto.cleanedAt) >= EVERY_MS;
+    const before = await readAuto();
 
-    if (!auto.cleanMovies || auto.paused || !isDue) {
+    if (!before.cleanMovies || before.paused) {
         return [];
     }
 
-    await changeAuto(() => ({ cleanedAt: now.toISOString() }));
+    let isDue = false;
+    // One locked step, so that the clock and the service never both take the same day.
+    const auto = await changeAuto((saved) => {
+        isDue =
+            saved.cleanMovies &&
+            !saved.paused &&
+            (!saved.cleanedAt || now.getTime() - Date.parse(saved.cleanedAt) >= EVERY_MS);
+        return isDue ? { cleanedAt: now.toISOString() } : {};
+    });
+
+    if (!isDue) {
+        return [];
+    }
+
     const gone: string[] = [];
 
     for (const movie of oldMovies(auto, now)) {
+        if (!(await ask(readClip(movie.clipId), { now, signal }))) {
+            logger.info(
+                { clip: movie.clipId },
+                "[clips] an old movie stays: its site did not say that it has it still"
+            );
+            continue;
+        }
+
+        // The answer takes a while, and he can switch it off, keep the clip or plan a post meanwhile.
+        const latest = await readAuto();
+
+        if (!latest.cleanMovies || latest.paused) {
+            break;
+        }
+
+        if (!oldMovies(latest, now).some(({ clipId }) => clipId === movie.clipId)) {
+            continue;
+        }
+
         try {
             trash([movie.path], "clips-old-movie");
         } catch (error) {

@@ -198,6 +198,7 @@ final class ClipsKeysTests: ClipsWindowCase {
         let (model, _, first) = try await openText()
         model.add(.text)
         await model.changing?.value
+        try await until("the second text") { model.textItems(notes: false).last?.id != first.id }
         let second = try XCTUnwrap(model.textItems(notes: false).last), at = second.fromSec + 0.5, box = try XCTUnwrap(second.box(at: at)), size = CGSize(width: 270, height: 480)
         model.player.seek(at)
         model.letGo()

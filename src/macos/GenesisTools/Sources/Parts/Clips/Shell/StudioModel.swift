@@ -106,7 +106,10 @@ final class StudioModel {
     @ObservationIgnored private var unsaved: [(id: Int, edit: Edit)] = []
     @ObservationIgnored private var saves = 0
     @ObservationIgnored private var line: Task<Void, Never>?
-    private var steps: [Step] = []
+    /// What gives back a price that was not ordered, and how many of them are still on their way.
+    @ObservationIgnored var takingBack: Task<Void, Never>?
+    @ObservationIgnored var takeBacksLeft = 0
+    private(set) var steps: [Step] = []
     private var undone: [Step] = []
     @ObservationIgnored private var turn = 0
     /// Sentences that a hand changed and that nobody has said yes to: their new words by video and sentence. It outlives the
@@ -216,6 +219,8 @@ final class StudioModel {
 
     func close() {
         guard openId != nil else { return }
+        // Before anything of the video goes: its price sheet closes with it.
+        if case .make(let order) = sheet { takeBack(order, isClosing: true) }
         drawing?.cancel()
         drawing = nil
         left()
@@ -413,6 +418,7 @@ final class StudioModel {
     var redoTitle: String? { undone.last.map { "Redo \($0.title)" } }
 
     func undo() {
+        guard writing?.kind != .write else { return tell(.init(text: "Claude is writing this video. Stop it to undo a change.")) }
         guard let step = steps.popLast() else { return }
         HubMainBusy.measure("clips.studio.undo")
         undone.append(step)
@@ -420,6 +426,7 @@ final class StudioModel {
     }
 
     func redo() {
+        guard writing?.kind != .write else { return tell(.init(text: "Claude is writing this video. Stop it to redo a change.")) }
         guard let step = undone.popLast() else { return }
         HubMainBusy.measure("clips.studio.redo")
         steps.append(step)

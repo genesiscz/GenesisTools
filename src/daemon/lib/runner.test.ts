@@ -196,6 +196,20 @@ describe("runTask", () => {
         expect(stdoutOf(result.logFile)).toEqual(["daemon.env-task@1765000000000"]);
     });
 
+    it.skipIf(skip.onWindows)("tells a task its name and how often it runs", async () => {
+        const task: DaemonTask = {
+            name: "work-intake",
+            command: 'echo "$GENESIS_TOOLS_TASK, $GENESIS_TOOLS_TASK_EVERY"',
+            every: "every 30 minutes",
+            retries: 0,
+            enabled: true,
+        };
+
+        const result = await runTask(task, 1, makeTempDir());
+
+        expect(stdoutOf(result.logFile)).toEqual(["work-intake, every 30 minutes"]);
+    });
+
     it.skipIf(skip.onWindows)("starts every task in the daemon's own empty working folder", async () => {
         const logsDir = makeTempDir();
         const task: DaemonTask = {

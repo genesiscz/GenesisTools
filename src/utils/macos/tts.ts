@@ -231,17 +231,28 @@ export async function renderWithWords(
     }
 
     const path = soundFile();
-    const proc = Bun.spawn([...face, "--voice", name, "--text", text, "--into", path], {
-        stdout: "pipe",
-        stderr: "ignore",
-        timeout: SPEAK_FILE_DEADLINE_MS,
-    });
-    const said = await new Response(proc.stdout).text();
-    await proc.exited;
-    const words = proc.exitCode === 0 && existsSync(path) ? wordsIn(said) : null;
+    let said: string;
+    let exitCode: number;
+
+    try {
+        const proc = Bun.spawn([...face, "--voice", name, "--text", text, "--into", path], {
+            stdout: "pipe",
+            stderr: "ignore",
+            timeout: SPEAK_FILE_DEADLINE_MS,
+        });
+        said = await new Response(proc.stdout).text();
+        exitCode = await proc.exited;
+    } catch (error) {
+        // A rebuild moves the installed app away for a moment. `say` still speaks, without the times.
+        logger.warn({ error, voice: name }, "macOS voice: the app did not start, so there are no word times");
+        cleanupTmpFile(path);
+        return null;
+    }
+
+    const words = exitCode === 0 && existsSync(path) ? wordsIn(said) : null;
 
     if (!words) {
-        logger.warn({ voice: name, exitCode: proc.exitCode, said: said.slice(0, 300) }, "macOS voice: no word times");
+        logger.warn({ voice: name, exitCode, said: said.slice(0, 300) }, "macOS voice: no word times");
         cleanupTmpFile(path);
         return null;
     }

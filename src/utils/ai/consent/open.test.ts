@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
 import type { ResolvedBinding, ResolvedTarget } from "@genesiscz/utils/ai/core/types";
@@ -10,14 +10,19 @@ import { recordUsage } from "@genesiscz/utils/ai/usage";
 import type { UsageTag } from "@genesiscz/utils/ai/usage/types";
 import { writeSnapshotsCache } from "@genesiscz/utils/ai/usage-poll/legacy-cache";
 import { gatesAuditPath } from "@genesiscz/utils/audit/gates";
+import * as person from "@genesiscz/utils/cli/person";
 import { env } from "@genesiscz/utils/env";
 import { createRequestJournal } from "@genesiscz/utils/genesis-tools/areas/person/journal";
+import { requestPlainText } from "@genesiscz/utils/genesis-tools/areas/person/request";
+import { SafeJSON } from "@genesiscz/utils/json";
 import type { NotificationEvent } from "@genesiscz/utils/notifications/types";
 import { APICallError } from "ai";
-import { consentNotice } from "./notice";
+import { clockTime, consentNotice } from "./notice";
 import { type AiUseDeps, AiUseStopped, openAiUse } from "./open";
-import { readConsent, saveAnswer, saveOpen, setPool, takeBack } from "./store";
-import type { AiUse, Asker, ConsentAsk, ConsentRequest } from "./types";
+import { removeSendsFile, sendsFolder, sendsKeyOf, sweepSendsFiles, writeSendsFile } from "./sends-file";
+import { startedHere } from "./started-here";
+import { consentPath, readConsent, saveAnswer, saveOpen, setPool, takeBack } from "./store";
+import type { AiUse, Asker, ConsentAsk, ConsentRequest, ModelChoice, StartedBy } from "./types";
 
 let home: string;
 beforeEach(() => {
@@ -31,6 +36,8 @@ const use: AiUse = {
     toolTitle: "Clips",
     use: "script",
     title: "Write and check a script",
+    covers: "scripts of your videos",
+    notCovered: [],
     offers: [
         { provider: "anthropic-sub", model: "sonnet", modelTitle: "Claude Sonnet 5.6, low effort" },
         { provider: "anthropic", model: "sonnet", modelTitle: "Claude Sonnet 5.6, low effort" },
@@ -55,6 +62,8 @@ interface World {
     /** What the next question answers. Absent leaves it open. */
     answers: { status: "done" | "declined"; picked?: string[]; chosen?: Record<string, string>; remember?: string }[];
     accounts: AccountEntry[];
+    /** What the model catalog offers beside the models of the use. */
+    catalog: ModelChoice[];
     now: Date;
     limits: AccountUsageSnapshot[];
 }
@@ -68,6 +77,7 @@ function world(accounts: AccountEntry[] = [entry("work"), entry("personal")]): W
         journal,
         answers: [],
         accounts,
+        catalog: [],
         now: new Date(),
         limits: [],
         deps: undefined as never,
@@ -115,6 +125,7 @@ function world(accounts: AccountEntry[] = [entry("work"), entry("personal")]): W
                 : { id: request.id, status: "pending", reason: null };
         },
         journal: () => journal,
+        otherModels: () => state.catalog,
         notify: async (event) => {
             state.notices.push(event);
         },
@@ -123,13 +134,26 @@ function world(accounts: AccountEntry[] = [entry("work"), entry("personal")]): W
     return state;
 }
 
+const STARTED: Record<Asker, StartedBy> = {
+    person: { kind: "command", command: "tools clips script" },
+    agent: { kind: "agent", harness: "claude", session: null, title: null, command: "tools clips script" },
+    background: { kind: "schedule", task: "clips-prepare", every: "30 minutes" },
+};
+
 const asking = (asker: Asker, extra: Partial<ConsentAsk> = {}): ConsentAsk => ({
     use,
-    about: "It writes a script.",
+    purpose: "It writes a script.",
+    startedBy: STARTED[asker],
+    sends: { sources: [{ count: 1, one: "video", many: "videos" }], text: "The whole text." },
     counted: 26_000,
-    asker,
     ...extra,
 });
+
+/** A "just this once" that answers a question of `asking`, which its run did not wait for. */
+async function saveOnce(accounts: string[], capUsd: number | null = null): Promise<void> {
+    await saveOpen(use, "asked-before", sendsKeyOf(asking("person")));
+    await saveAnswer(use, { yes: { accounts, howLong: "once", capUsd, via: "dialog" } }, "asked-before");
+}
 
 /** What the shared core does for a call: one row in the log with the run's tag. */
 async function spend(resolved: ResolvedBinding, tag: UsageTag, costUsd = 0.01): Promise<string> {
@@ -195,6 +219,60 @@ describe("asking before the first bind", () => {
         expect(w.asked).toHaveLength(1);
     });
 
+    const lateOnce = (w: World, question: number) =>
+        w.journal.settle(w.asked[question].request.id, "done", null, {
+            via: "app-window",
+            picked: ["acc_work"],
+            remember: "once",
+        });
+    const text = (words: string | { later: string }) => ({ sends: { sources: [], text: words } });
+
+    test("a late 'just this once' goes only to a run that sends the text it was given for", async () => {
+        const w = world();
+        const run = (words: string) => openAiUse(asking("agent", text(words)), { deps: w.deps });
+        await stopOf(run("Text A."));
+        await lateOnce(w, 0);
+
+        expect((await stopOf(run("Text B."))).code).toBe("waiting");
+        expect((await stopOf(run("Text B."))).code).toBe("waiting");
+        expect(w.asked.map((asked) => asked.request.why.kind)).toEqual(["first", "first"]);
+        expect(w.log).toEqual(["ask", "ask"]);
+
+        const session = await run("Text A.");
+        expect(await session.call((resolved, tag) => spend(resolved, tag))).toBe("work");
+        expect(readFileSync(consentPath(), "utf8")).not.toContain("Text A.");
+    });
+
+    test("a question without a text yet is told apart by the case at hand", async () => {
+        const w = world();
+        const later = text({ later: "The text is written when the video is read." });
+        const run = (purpose: string) => openAiUse(asking("agent", { ...later, purpose }), { deps: w.deps });
+        await stopOf(run("It measures the first video."));
+        await lateOnce(w, 0);
+        expect((await stopOf(run("It measures the second video."))).code).toBe("waiting");
+        await run("It measures the first video.");
+        expect(w.asked).toHaveLength(2);
+    });
+
+    test("a 'just this once' that an older program saved without its text is asked again", async () => {
+        const w = world();
+        await saveAnswer(use, { yes: { accounts: ["acc_work"], howLong: "once", capUsd: null, via: "dialog" } });
+        expect((await stopOf(openAiUse(asking("agent"), { deps: w.deps }))).code).toBe("waiting");
+        expect(w.log).toEqual(["ask"]);
+    });
+
+    test("a late yes with a length is for every text", async () => {
+        const w = world();
+        await stopOf(openAiUse(asking("agent", text("Text A.")), { deps: w.deps }));
+        await w.journal.settle(w.asked[0].request.id, "done", null, {
+            via: "app-window",
+            picked: ["acc_work"],
+            remember: "7d",
+        });
+        await openAiUse(asking("agent", text("Text B.")), { deps: w.deps });
+        expect(w.asked).toHaveLength(1);
+    });
+
     const twoModels: AiUse = {
         ...use,
         offers: [
@@ -215,6 +293,61 @@ describe("asking before the first bind", () => {
         expect(w.asked[0].request.accounts[0].models.map((model) => model.id)).toEqual(["sonnet", "opus"]);
         expect(await session.call(async (resolved) => resolved.model.id)).toBe("opus");
         expect(readConsent().tools.clips.uses.script.yes?.models).toEqual({ acc_work: "opus" });
+    });
+
+    /** One account whose week of each named model is used up, until so many hours from now. */
+    const modelsFull = (w: World, full: Record<string, number>): AccountUsageSnapshot => ({
+        accountId: "acc_work",
+        accountName: "work",
+        provider: "anthropic-sub",
+        fetchedAt: w.now.toISOString(),
+        limits: Object.entries(full).map(([model, hours]) => ({
+            key: `week_${model}`,
+            label: model,
+            kind: "weekly" as const,
+            scopeModel: model,
+            percentUsed: 100,
+            resetsAt: new Date(w.now.getTime() + hours * 3_600_000).toISOString(),
+        })),
+    });
+    const atLimit = (w: World, title: string, hours: number) =>
+        `${title}, at its limit until ${clockTime(new Date(w.now.getTime() + hours * 3_600_000).toISOString(), w.now)}`;
+
+    test("a full default model gives way: the free one is shown first and a yes without a pick takes it", async () => {
+        const w = world([entry("work")]);
+        w.limits = [modelsFull(w, { sonnet: 2 })];
+        w.answers.push({ status: "done", picked: ["acc_work"], remember: "1h" });
+        const session = await openAiUse(asking("person", { use: twoModels }), { deps: w.deps });
+        const [account] = w.asked[0].request.accounts;
+        expect(account.stopped).toBeNull();
+        expect(account.room).not.toContain("Sonnet");
+        expect(account.models).toEqual([
+            { id: "opus", title: "Claude Opus 5.5" },
+            { id: "sonnet", title: atLimit(w, "Claude Sonnet 5.6, recommended", 2) },
+        ]);
+        expect(await session.call(async (resolved) => resolved.model.id)).toBe("opus");
+        expect(readConsent().tools.clips.uses.script.yes?.models).toEqual({ acc_work: "opus" });
+    });
+
+    test("an account with all its models full is at its limit until the first of them is free", async () => {
+        const w = world([entry("work")]);
+        w.limits = [modelsFull(w, { sonnet: 5, opus: 2 })];
+        await stopOf(openAiUse(asking("person", { use: twoModels }), { deps: w.deps }));
+        const [account] = w.asked[0].request.accounts;
+        expect(account.stopped).toMatchObject({ why: "limit", until: w.limits[0].limits[1].resetsAt });
+        expect(account.models).toEqual([
+            { id: "opus", title: atLimit(w, "Claude Opus 5.5", 2) },
+            { id: "sonnet", title: atLimit(w, "Claude Sonnet 5.6, recommended", 5) },
+        ]);
+    });
+
+    test("an account with one model says its limit in the row, never in the model's name", async () => {
+        const w = world([entry("work")]);
+        w.limits = [modelsFull(w, { sonnet: 2 })];
+        await stopOf(openAiUse(asking("person"), { deps: w.deps }));
+        const [account] = w.asked[0].request.accounts;
+        expect(account.stopped).toMatchObject({ why: "limit" });
+        expect(account.models).toEqual([{ id: "sonnet", title: "Claude Sonnet 5.6, low effort" }]);
     });
 
     test("a model nobody offers, and a yes from before the menus, use today's choice", async () => {
@@ -582,12 +715,10 @@ describe("accounts in turn", () => {
 
     test("a spent money cap leaves the newer yes of another run", async () => {
         const w = world([entry("api", "anthropic"), entry("work")]);
-        const once = (account: string, capUsd: number | null) =>
-            saveAnswer(use, { yes: { accounts: [account], howLong: "once", capUsd, via: "dialog" } });
-        await once("acc_api", 1);
+        await saveOnce(["acc_api"], 1);
         const paid = await openAiUse(asking("background"), { deps: w.deps });
         await paid.call((resolved, tag) => spend(resolved, tag, 0.99));
-        await once("acc_work", null);
+        await saveOnce(["acc_work"]);
         const other = await openAiUse(asking("background"), { deps: w.deps });
         expect((await stopOf(paid.call((resolved, tag) => spend(resolved, tag)))).code).toBe("waiting");
         await other.call((resolved, tag) => spend(resolved, tag));
@@ -611,18 +742,16 @@ describe("a yes that ends while the session is open", () => {
 
     test("two runs with a yes for one run each work side by side, and a take back stops both", async () => {
         const w = world();
-        const once = () =>
-            saveAnswer(use, { yes: { accounts: ["acc_work"], howLong: "once", capUsd: null, via: "dialog" } });
-        await once();
+        await saveOnce(["acc_work"]);
         const first = await openAiUse(asking("background"), { deps: w.deps });
-        await once();
+        await saveOnce(["acc_work"]);
         const second = await openAiUse(asking("background"), { deps: w.deps });
         await first.call((resolved, tag) => spend(resolved, tag));
         await second.call((resolved, tag) => spend(resolved, tag));
         expect(w.log).toEqual(["bind work", "bind work"]);
 
         await takeBack("clips");
-        await once();
+        await saveOnce(["acc_work"]);
         const third = await openAiUse(asking("background"), { deps: w.deps });
         expect((await stopOf(first.call((resolved, tag) => spend(resolved, tag)))).code).toBe("waiting");
         await third.call((resolved, tag) => spend(resolved, tag));
@@ -686,6 +815,113 @@ describe("a yes that ends while the session is open", () => {
         expect(stop.code).toBe("no-account");
         expect(stop.message).toContain('"personal"');
         expect(w.log).toEqual([]);
+    });
+});
+
+describe("what the question shows", () => {
+    test("offers the recommended model first and says so, then the other current models of the provider", async () => {
+        const w = world([entry("work")]);
+        w.catalog = [
+            { id: "sonnet", title: "Claude Sonnet 5.6" },
+            { id: "other-model", title: "Claude Opus 5.5" },
+        ];
+
+        await stopOf(openAiUse(asking("agent"), { deps: w.deps }));
+
+        expect(w.asked[0].request.accounts[0].models.map((model) => model.title)).toEqual([
+            "Claude Sonnet 5.6, low effort, recommended",
+            "Claude Opus 5.5",
+        ]);
+    });
+
+    test("the text lies in a file of the sends folder while the question is open, and never in the journal", async () => {
+        const w = world();
+        await stopOf(openAiUse(asking("agent"), { deps: w.deps }));
+
+        const sent = w.asked[0].request.sends.text;
+        if ("later" in sent) {
+            throw new Error("expected a file");
+        }
+
+        expect(readFileSync(sent.file, "utf8")).toBe("The whole text.");
+        expect(statSync(sent.file).mode & 0o777).toBe(0o600);
+        expect(dirname(sent.file)).toBe(sendsFolder());
+        const stored = w.journal.get(w.asked[0].request.id);
+        expect(stored?.request.textFile?.file).toBe(sent.file);
+        expect(SafeJSON.stringify(stored)).not.toContain("The whole text.");
+        expect(requestPlainText(consentNotice(w.asked[0].request, w.now))).toContain(
+            `The text that is sent: ${sent.file}`
+        );
+    });
+
+    test.each([
+        ["withdrawn", (w: World, id: string) => w.journal.withdraw(id)],
+        ["declined", (w: World, id: string) => w.journal.settle(id, "declined")],
+    ])("the text goes when the question is %s", async (_how, end) => {
+        const w = world();
+        await stopOf(openAiUse(asking("agent"), { deps: w.deps }));
+        const { id, sends } = w.asked[0].request;
+        const file = "file" in sends.text ? sends.text.file : "";
+
+        expect(existsSync(file)).toBe(true);
+        await end(w, id);
+        expect(existsSync(file)).toBe(false);
+    });
+
+    test("a take back and a replaced question remove the text", async () => {
+        const first = writeSendsFile("first-question", "one");
+        const second = writeSendsFile("second-question", "two");
+
+        await saveOpen(use, "first-question");
+        await saveOpen(use, "second-question");
+        expect([existsSync(first.file), existsSync(second.file)]).toEqual([false, true]);
+        await takeBack("clips");
+        expect(existsSync(second.file)).toBe(false);
+    });
+
+    test("a later start removes what no open question names, and only inside the folder", () => {
+        const kept = writeSendsFile("kept", "text");
+        const left = writeSendsFile("left-by-a-crash", "text");
+        const outside = join(home, "outside.txt");
+        writeFileSync(outside, "a file of the person");
+
+        sweepSendsFiles({ open: new Set([kept.file]) });
+        expect(existsSync(left.file)).toBe(true);
+        sweepSendsFiles({ open: new Set([kept.file]), now: Date.now() + 60 * 60_000 });
+        removeSendsFile(outside);
+        removeSendsFile(join(sendsFolder(), "..", "..", "..", "outside.txt"));
+
+        expect([existsSync(kept.file), existsSync(left.file), existsSync(outside)]).toEqual([true, false, true]);
+    });
+});
+
+describe("who started the work", () => {
+    test("a scheduled task is told by what the daemon gives its children", () => {
+        const agent = spyOn(person, "agentHere").mockReturnValue(null);
+        env.testing.set("GENESIS_TOOLS_TASK", "work-intake");
+        env.testing.set("GENESIS_TOOLS_TASK_EVERY", "every 30 minutes");
+
+        try {
+            expect(startedHere()).toEqual({ kind: "schedule", task: "work-intake", every: "30 minutes" });
+        } finally {
+            env.testing.unset("GENESIS_TOOLS_TASK");
+            env.testing.unset("GENESIS_TOOLS_TASK_EVERY");
+            agent.mockRestore();
+        }
+    });
+
+    test("an agent is named with its harness, and a command without what the person typed", () => {
+        const agent = spyOn(person, "agentHere").mockReturnValue("claude-code");
+
+        try {
+            expect(startedHere()).toMatchObject({ kind: "agent", harness: "claude" });
+            agent.mockReturnValue(null);
+            const started = startedHere();
+            expect(started.kind).toBe("command");
+            expect(started).toEqual({ kind: "command", command: expect.stringMatching(/^tools [a-z0-9.-]+$/i) });
+        } finally {
+            agent.mockRestore();
+        }
     });
 });
 

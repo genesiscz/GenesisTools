@@ -599,6 +599,7 @@ final class VoicesWindowTests: XCTestCase {
             model.go(place)
             let content = try XCTUnwrap(window.contentView)
             try await until("the list and the page") { lists(in: content).count >= 2 }
+            let size = window.frame.size
             if place == .settings {
                 client.refusal = .init(message: "It is 2.2 GB, and only 1.0 GB are free on this disk.")
                 let owner = try XCTUnwrap(model.state?.models.first), part = try XCTUnwrap(owner.parts.first { $0.missing != nil })
@@ -609,7 +610,12 @@ final class VoicesWindowTests: XCTestCase {
                 XCTAssertNotNil(model.newNote?.failure)
             }
             try await Task.sleep(for: .milliseconds(600))
-            for list in lists(in: content) { XCTAssertLessThanOrEqual(list.frame.height, content.bounds.height, "\(place)") }
+            XCTAssertEqual(window.frame.size, size, "\(place)")
+            // A scroll view inside another one moves with its page; the outer ones stand in the window.
+            for list in lists(in: content) where list.enclosingScrollView == nil {
+                let stands = list.convert(list.bounds, to: content)
+                XCTAssertTrue(content.bounds.insetBy(dx: -1, dy: -1).contains(stands), "\(place): \(stands) in \(content.bounds)")
+            }
         }
     }
 

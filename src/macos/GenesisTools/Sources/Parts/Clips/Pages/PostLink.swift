@@ -14,8 +14,10 @@ enum PostLink {
 /// The field for that link, with its key.
 struct PostLinkField: View {
     var isOff = false
-    let save: (String) -> Void
+    /// Answers whether the link was saved. The field keeps its text until then, so a failed save costs no second paste.
+    let save: (String) -> Task<Bool, Never>
     @State private var text = ""
+    @State private var isSaving = false
 
     var body: some View {
         let _ = RenderProbe.hit("clips.postLinkField")
@@ -23,10 +25,14 @@ struct PostLinkField: View {
             WrappingField(title: "Link of the post", prompt: "https://…", text: $text)
             Button("Save") {
                 guard let address = PostLink.address(text) else { return }
-                save(address)
-                text = ""
+                let sent = text
+                isSaving = true
+                Task {
+                    if await save(address).value, text == sent { text = "" }
+                    isSaving = false
+                }
             }
-            .buttonStyle(.clipsKey()).disabled(isOff || PostLink.address(text) == nil)
+            .buttonStyle(.clipsKey()).disabled(isOff || isSaving || PostLink.address(text) == nil)
         }
     }
 }
@@ -35,14 +41,22 @@ struct PostLinkField: View {
 struct PostLinkBand: View {
     let model: PostingModel
     let row: ClipsPlanRow
+    /// The title of the clip. Two posts of one site can wait, and a link must not land on the other one.
+    let clip: String?
     @Environment(\.clipsSkin) private var skin
+
+    static func headline(clip: String?, platform: String) -> String {
+        let site = ClipsWords.site(platform)
+        guard let clip, !clip.isEmpty else { return "It is out on \(site)" }
+        return "\(clip) is out on \(site)"
+    }
 
     var body: some View {
         let _ = RenderProbe.hit("clips.postLinkBand")
         HStack(spacing: 14) {
             SiteSign(platform: row.platform, size: 30)
             VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: "It is out on \(ClipsWords.site(row.platform))").font(ClipsFont.part(16)).foregroundStyle(skin(.text)).lineLimit(1)
+                Text(verbatim: Self.headline(clip: clip, platform: row.platform)).font(ClipsFont.part(16)).foregroundStyle(skin(.text)).lineLimit(1).truncationMode(.middle)
                 Text("Paste its link, and the app counts the views.").font(ClipsFont.read(13)).foregroundStyle(skin(.second)).lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

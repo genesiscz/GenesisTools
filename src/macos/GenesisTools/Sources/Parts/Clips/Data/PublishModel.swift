@@ -404,13 +404,16 @@ final class PublishModel: Identifiable {
         look()
     }
 
-    func finish(_ platform: String, url: String?) {
+    @discardableResult
+    func finish(_ platform: String, url: String?) -> Task<Bool, Never> {
         Task {
             do {
                 let post = try await backend.call(ClipsAPI.FinishPost.self, .init(clipId: clip, platform: platform, url: url)).post
                 change(platform) { $0.record = post }
+                return true
             } catch {
                 failure = ClipsService.failure(error, of: "post.finish")
+                return false
             }
         }
     }

@@ -247,6 +247,11 @@ export const env = {
         // builds migrate the user's real config. Use hasExplicitHome() for that
         // question.
         getHome: () => getTrimmed("GENESIS_TOOLS_HOME") ?? userHome(),
+        /** The task of the daemon that started this process, as the daemon tells its children; null outside one. */
+        getScheduledTask: () => {
+            const task = getTrimmed("GENESIS_TOOLS_TASK");
+            return task ? { task, every: getTrimmed("GENESIS_TOOLS_TASK_EVERY") ?? null } : null;
+        },
         /** True only when GENESIS_TOOLS_HOME is actually set (a sandboxed root). */
         hasExplicitHome: () => isNonEmpty("GENESIS_TOOLS_HOME"),
         /**

@@ -7,7 +7,7 @@ import { clipsDir } from "../paths";
 import { plainLength } from "../plain-length";
 import { readRecording } from "../recording";
 import { vodSourceOf } from "../sites";
-import { type TitleDoor, withoutViewers } from "../titles";
+import { type FirstRequest, type TitleDoor, withoutViewers } from "../titles";
 import { planOf, type Reading, readRecordingWords, savedReading } from "./reader";
 import { type NoTrack, type RecordingTrack, savedTrack, trackOf } from "./recording-track";
 
@@ -80,7 +80,7 @@ export function planReading(vodId: string, track: RecordingTrack): ReadingPlan {
 export interface ReadMomentsInput {
     vodId: string;
     track: RecordingTrack;
-    door(): Promise<TitleDoor>;
+    door(first: FirstRequest): Promise<TitleDoor>;
     onProgress?(share: number, say: string): void;
     signal?: AbortSignal;
 }

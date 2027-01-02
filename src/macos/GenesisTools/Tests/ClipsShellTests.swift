@@ -249,6 +249,32 @@ final class ClipsShellTests: ClipsWindowCase {
         XCTAssertTrue(model.linkless.isEmpty, "not now")
     }
 
+    func testASavedLinkReachesAnOlderWeekAndARefusedOneKeepsTheQuestion() async throws {
+        let backend = LinkBackend(), model = PostingModel(backend: backend)
+        backend.methods = [ClipsAPI.Plan.name]
+        var row: [String: Any] = ["clipId": "a", "channelId": "c", "platform": "tiktok", "state": "needs-person", "group": "you", "title": "", "ai": false, "stopped": false, "acts": ["done"]]
+        row["at"] = "2026-12-28T18:00:00.000Z"
+        let card = try JSONDecoder().decode(ClipsPlan.Card.self, from: JSONSerialization.data(withJSONObject: ["clipId": "a", "at": "2026-12-28T18:00:00.000Z", "group": "you", "usd": 0, "rows": [row]]))
+        model.act(.done, on: card)
+        try await wait { model.linkless.count == 1 }
+        model.walk(-1)
+        try await wait { backend.olderPlans == 1 }
+        backend.isRefusing = true
+        let refused = await model.give(link: "https://youtu.be/abc", to: card.rows[0]).value
+        XCTAssertFalse(refused, "the field keeps the link")
+        XCTAssertEqual(model.linkless.count, 1)
+        backend.isRefusing = false
+        let before = backend.olderPlans
+        let saved = await model.give(link: "https://youtu.be/abc", to: card.rows[0]).value
+        XCTAssertTrue(saved)
+        XCTAssertEqual(backend.olderPlans, before + 1, "the older week on the stage is read again")
+    }
+
+    func testTheLinkQuestionNamesItsClip() {
+        XCTAssertEqual(PostLinkBand.headline(clip: "The bridge", platform: "tiktok"), "The bridge is out on TikTok")
+        XCTAssertEqual(PostLinkBand.headline(clip: nil, platform: "tiktok"), "It is out on TikTok")
+    }
+
     private func wait(_ what: String = "the answer", until isTrue: () -> Bool) async throws {
         for _ in 0..<200 where !isTrue() { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(isTrue(), what)
@@ -597,10 +623,14 @@ private final class LinkBackend: ClipsBackend {
     var onSignal: ((ClipsSignal) -> Void)?
     var methods: Set<String> = []
     private(set) var links: [String?] = []
+    /// How often a week that is not the one of now was read.
+    private(set) var olderPlans = 0
+    var isRefusing = false
     func start() {}
     func run(_ method: String, _ params: [String: ClipsJSON]) async throws {}
     func call<M: ClipsMethod>(_ method: M.Type, _ params: M.Params) async throws -> M.Result {
-        guard let asked = params as? ClipsAPI.FinishPost.Params else { throw ClipsFailure(sentence: "No service.") }
+        if let asked = params as? ClipsAPI.Plan.Params, asked.from != nil { olderPlans += 1 }
+        guard !isRefusing, let asked = params as? ClipsAPI.FinishPost.Params else { throw ClipsFailure(sentence: "No service.") }
         links.append(asked.url)
         let post: [String: Any] = ["clipId": asked.clipId, "channelId": "c", "platform": asked.platform, "state": "published", "url": asked.url ?? NSNull(), "afterwards": [String]()]
         return try JSONDecoder().decode(M.Result.self, from: JSONSerialization.data(withJSONObject: ["post": post]))

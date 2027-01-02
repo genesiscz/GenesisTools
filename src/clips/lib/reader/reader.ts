@@ -4,7 +4,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import { readJsonFile, writeJsonFile } from "../json-file";
 import { clipsDir } from "../paths";
-import { BadAnswerError, type TitleDoor } from "../titles";
+import { BadAnswerError, type FirstRequest, type TitleDoor } from "../titles";
 import { type Piece, piecesOf, readPlan } from "./pieces";
 import {
     checkPiece,
@@ -79,10 +79,13 @@ export interface ReadInput {
     toSec: number;
     isForbidden(text: string): boolean;
     /** Opened only when a piece is asked, so a saved reading needs no account. */
-    door(): Promise<TitleDoor>;
+    door(first: FirstRequest): Promise<TitleDoor>;
     onPiece?(done: number, all: number): void;
     signal?: AbortSignal;
 }
+
+/** Opens the door once, for the first request that is asked. */
+type Open = (first: { system: string; prompt: string }) => Promise<TitleDoor>;
 
 const markOf = (system: string, prompt: string) =>
     createHash("sha256").update(system).update("\0").update(prompt).digest("hex").slice(0, 16);
@@ -124,8 +127,9 @@ const MOST_COMPARED = 40;
  */
 export async function readRecordingWords(input: ReadInput): Promise<Reading> {
     const opened: TitleDoor[] = [];
-    const open = async () => {
-        opened[0] ??= await input.door();
+    const open: Open = async ({ system, prompt }) => {
+        const sources = [{ count: 1, one: "stream transcript", many: "stream transcripts" }];
+        opened[0] ??= await input.door({ system, prompt, sources });
         return opened[0];
     };
 
@@ -136,7 +140,7 @@ export async function readRecordingWords(input: ReadInput): Promise<Reading> {
     }
 }
 
-async function readWith(input: ReadInput, open: () => Promise<TitleDoor>): Promise<Reading> {
+async function readWith(input: ReadInput, open: Open): Promise<Reading> {
     const { vodId, lines, signal } = input;
     const system = readSystem(input.language);
     const pieces = piecesOf(lines, input);
@@ -184,7 +188,7 @@ async function readWith(input: ReadInput, open: () => Promise<TitleDoor>): Promi
             state = { ...state, pieces: [...state.pieces, before] };
         } else {
             const started = performance.now();
-            const asked = await open();
+            const asked = await open({ system, prompt });
             const { answer, costs } = await ask(asked, { system, prompt, schema: pieceAnswerSchema, signal });
             count(started, costs, asked);
             const checked = answer
@@ -216,8 +220,8 @@ async function readWith(input: ReadInput, open: () => Promise<TitleDoor>): Promi
 
     if (best.length > 1) {
         const started = performance.now();
-        const asked = await open();
         const prompt = rankPrompt(best, lines);
+        const asked = await open({ system: RANK_SYSTEM, prompt });
         const { answer, costs } = await ask(asked, { system: RANK_SYSTEM, prompt, schema: rankAnswerSchema, signal });
         count(started, costs, asked);
         state = { ...state, moments: inRankedOrder(best, answer ?? { order: [] }) };
