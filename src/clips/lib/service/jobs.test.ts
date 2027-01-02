@@ -32,6 +32,7 @@ import { exportAfterKeep } from "./job-rules";
 import { ASK_AGAIN, isOpen, JobStore, type SavedJob, type JobRequest as SavedRequest } from "./job-store";
 import { workLine, workRows } from "./job-work";
 import { JobQueue } from "./jobs";
+import { pageWork } from "./page-work";
 import type { Job } from "./protocol";
 import type { MacNow } from "./queue-rules";
 import { clipsServiceDir } from "./service";
@@ -366,6 +367,31 @@ describe("Stop all", () => {
         queue.look();
         await Bun.sleep(20);
         expect(said).toHaveLength(told);
+        queue.close();
+    });
+
+    test("a page that asks before the first look of a service gets its answer, when all work was stopped long before", async () => {
+        const first = Promise.withResolvers<void>();
+        const queue = new JobQueue({
+            store: newStore(),
+            mac: async () => {
+                await first.promise;
+                return { ...(await quietMac.read()), paused: true };
+            },
+        });
+        queue.open();
+        queue.look();
+        const asked = queue.register.run(
+            pageWork("recording.activity", new AbortController().signal),
+            async (signal) => {
+                first.resolve();
+                await until("the first look", () => workLine(queue).paused);
+                await Bun.sleep(20);
+                signal.throwIfAborted();
+                return "answered";
+            }
+        );
+        expect(await asked).toBe("answered");
         queue.close();
     });
 

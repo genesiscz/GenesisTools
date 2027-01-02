@@ -348,7 +348,8 @@ export class JobQueue extends JobDesk {
 
         const mac = { ...facts, paused: this.pause ?? facts.paused };
         const { store, siteOf } = this.parts;
-        const wasPaused = this.seen?.paused ?? false;
+        // A service that starts while all work is stopped finds an old stop, which no call of a page asked for.
+        const wasPaused = this.seen?.paused ?? mac.paused;
         this.seen = mac;
 
         // Also when somebody stopped it from outside: a command, an agent, another window.
