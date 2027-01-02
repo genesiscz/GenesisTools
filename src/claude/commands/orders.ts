@@ -14,6 +14,7 @@ import {
     type OrderWords,
     orderDate,
     orderEnd,
+    orderStatus,
     type StandingOrder,
     scopeWords,
 } from "@genesiscz/utils/agents/orders/orders";
@@ -72,9 +73,9 @@ function scopeFor(name: OrderScopeName, sessionId: string | null): OrderScope {
 }
 
 function printOrder(order: StandingOrder): void {
-    const over = order.state !== "ended" && Date.parse(order.until) <= Date.now();
-    const state = over ? "expired" : order.state === "active" ? "in force" : order.state;
-    out.println(`${order.id}  ${state}, until ${orderDate(order.until)}, for ${scopeWords(order.scope)}`);
+    out.println(
+        `${order.id}  ${orderStatus(order, new Date())}, until ${orderDate(order.until)}, for ${scopeWords(order.scope)}`
+    );
     out.println(`    ${order.text}`);
 }
 

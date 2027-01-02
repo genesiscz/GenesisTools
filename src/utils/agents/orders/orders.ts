@@ -119,6 +119,19 @@ export function orderEnd(value: string | undefined, now: Date): Date {
     return end;
 }
 
+/** The state as a list shows it: one that ran out is no longer in force, whatever is stored. */
+export function orderStatus(order: StandingOrder, now: Date): "in force" | "proposed" | "expired" | "ended" {
+    if (order.state === "ended") {
+        return "ended";
+    }
+
+    if (Date.parse(order.until) <= now.getTime()) {
+        return "expired";
+    }
+
+    return order.state === "active" ? "in force" : "proposed";
+}
+
 /** "Fri 9 Jan 23:59" in the machine's own time. */
 export function orderDate(iso: string): string {
     const at = new Date(iso);

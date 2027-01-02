@@ -6,7 +6,7 @@ import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { namesOthers, orderHints } from "./detect";
 import { confirmOrder, endOrders, issueOrder, noticeLine, type OrderIssuer, orderReach } from "./issue";
-import { deliveryText, orderEnd, ordersFor, type StandingOrder } from "./orders";
+import { deliveryText, orderEnd, orderStatus, ordersFor, type StandingOrder } from "./orders";
 import { decodeOrders, ordersPath, readOrders } from "./store";
 import { findUserWords } from "./words";
 
@@ -58,6 +58,27 @@ describe("who an order reaches", () => {
         );
         expect(deliveryText(many, { fresh: false })).toContain("- and 2 older ones: tools claude orders");
         expect(deliveryText(many, { fresh: false })).not.toContain("Rule 1.");
+    });
+});
+
+describe("the state a list shows", () => {
+    it("calls an order that ran out expired, and an ended one ended", () => {
+        const past = new Date(2030, 0, 9, 11).toISOString();
+        const rows = [
+            order({}),
+            order({ state: "proposed" }),
+            order({ until: past }),
+            order({ state: "proposed", until: past }),
+            order({ state: "ended", until: past }),
+        ];
+
+        expect(rows.map((row) => orderStatus(row, now))).toEqual([
+            "in force",
+            "proposed",
+            "expired",
+            "expired",
+            "ended",
+        ]);
     });
 });
 
