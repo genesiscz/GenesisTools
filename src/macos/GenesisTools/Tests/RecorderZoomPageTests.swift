@@ -53,11 +53,12 @@ final class RecorderZoomPageTests: XCTestCase {
     // Regression test: the picture beside a new zoom stood at its first frame, where nothing is closer yet.
     func testANewZoomIsSeenAtOnce() async throws {
         let (model, _) = link([], rules: FakeRules.basic)
-        let punch = ZoomPreset.all(hasCursor: false)[0], inMs = try XCTUnwrap(punch.inMs)
         model.seek(5_000_000)
-        model.takeZoom(punch, for: nil)
+        model.takeZoom(ZoomPreset.all(hasCursor: false)[0], for: nil)
         await model.saved()
-        XCTAssertEqual(model.clock.outUs, 5_000_000 + Int64(inMs) * 1000)
+        let added = try XCTUnwrap(model.project.zooms.first)
+        XCTAssertGreaterThan(added.easeInMs, 0)
+        XCTAssertEqual(model.clock.outUs, 5_000_000 + Int64(added.easeInMs) * 1000)
     }
 
     func testAStretchOfColourIsAPartOfTheMovie() {

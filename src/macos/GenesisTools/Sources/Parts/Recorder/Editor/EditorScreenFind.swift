@@ -330,21 +330,28 @@ private struct ScreenHitKeys: View {
                 Text(hit.shown ? "This frame has no line boxes to hide." : "The movie shows another display then, so there is nothing to hide.")
                     .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim).fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 8) {
-                if !hit.boxes.isEmpty {
-                    let lines = hit.boxes.count == 1 ? "this line" : "these \(hit.boxes.count) lines"
-                    PageKey("Hide it", symbol: "eye.slash", tooltip: "Blur \(lines) for as long as it stands there; the picture shows a frame around it",
-                            fullWidth: true, identifier: "recorder.find.hide") { model.hideScreenText(hit) }
-                    PageKey("Mark it", symbol: "square.dashed", tooltip: "Draw a box round \(lines) for as long as it stands there",
-                            fullWidth: true, identifier: "recorder.find.mark") { model.markScreenText(hit) }
-                }
-                if !hit.ops.cut.isEmpty {
-                    PageKey("Cut it out", symbol: "scissors", tooltip: "Cut the \(NumberWords.seconds(hit.untilSec - hit.sec)) that show it from the movie",
-                            fullWidth: true, identifier: "recorder.find.cut") { model.cutScreenMoment(hit) }
-                }
+            // Beside each other, and below each other where the list is narrow.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { keys(fullWidth: false) }
+                VStack(spacing: 6) { keys(fullWidth: true) }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 9).padding(.top, 5).padding(.bottom, 10)
+    }
+
+    @ViewBuilder private func keys(fullWidth: Bool) -> some View {
+        if !hit.boxes.isEmpty {
+            let lines = hit.boxes.count == 1 ? "this line" : "these \(hit.boxes.count) lines"
+            PageKey("Hide it", symbol: "eye.slash", tooltip: "Blur \(lines) for as long as it stands there; the picture shows a frame around it",
+                    fullWidth: fullWidth, identifier: "recorder.find.hide") { model.hideScreenText(hit) }
+            PageKey("Mark it", symbol: "square.dashed", tooltip: "Draw a box round \(lines) for as long as it stands there",
+                    fullWidth: fullWidth, identifier: "recorder.find.mark") { model.markScreenText(hit) }
+        }
+        if !hit.ops.cut.isEmpty {
+            PageKey("Cut it out", symbol: "scissors", tooltip: "Cut the \(NumberWords.seconds(hit.untilSec - hit.sec)) that show it from the movie",
+                    fullWidth: fullWidth, identifier: "recorder.find.cut") { model.cutScreenMoment(hit) }
+        }
     }
 }
 
