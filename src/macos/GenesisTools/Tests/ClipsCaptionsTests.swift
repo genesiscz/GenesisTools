@@ -1,3 +1,5 @@
+import GenesisKitEditing
+import SwiftUI
 import XCTest
 @testable import GenesisToolsClips
 
@@ -167,5 +169,32 @@ final class ClipsCaptionsTests: ClipsWindowCase {
         let proposal = try XCTUnwrap(model.proposals.first { $0.effect == "punch-in" }), best = try XCTUnwrap(proposal.seenAtSec)
         model.pick(proposal: proposal.id)
         XCTAssertEqual(model.player.second, best, accuracy: 0.01)
+    }
+
+    // Regression test: "Save this look as your style" opened from the light head of the page with dark letters on a dark ground.
+    func testAPopoverOfALightFieldHasTheFaceOfTheWindow() {
+        let seen = SeenSchemes()
+        let view = VStack {
+            SchemeProbe(name: "field", seen: seen)
+            SchemeProbe(name: "popover", seen: seen).popoverFace()
+            SchemeProbe(name: "a field in a field", seen: seen).popoverFace().lightField()
+        }
+        .lightField().environment(\.colorScheme, .dark)
+        let host = NSHostingView(rootView: view.frame(width: 60, height: 60))
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(seen.schemes, ["field": .light, "popover": .dark, "a field in a field": .dark])
+    }
+}
+
+private final class SeenSchemes { var schemes: [String: ColorScheme] = [:] }
+
+private struct SchemeProbe: View {
+    let name: String
+    let seen: SeenSchemes
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let _ = seen.schemes[name] = scheme
+        Color.clear
     }
 }

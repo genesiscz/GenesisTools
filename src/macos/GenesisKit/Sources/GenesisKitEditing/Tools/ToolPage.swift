@@ -88,9 +88,9 @@ public struct ToolPage<Ready: View, Chosen: View>: View {
         .padding(.vertical, 13)
         // The field is light on a dark Mac too, so what stands on it is drawn as on a light one.
         .environment(\.editorSkin, skin.onPanel(of: id))
-        .environment(\.colorScheme, .light)
         .kitLook(.paper)
         .tint(ToolInk.ink)
+        .lightField()
         .background {
             let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
             // The line shows a white field on the pale page of a light window.

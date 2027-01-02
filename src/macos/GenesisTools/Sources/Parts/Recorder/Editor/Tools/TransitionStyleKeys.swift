@@ -21,7 +21,7 @@ struct TransitionStyleKeys: View {
             .instantTooltip("Save, rename and forget transitions")
             .accessibilityLabel("More for transitions")
             .accessibilityIdentifier("recorder.transitions.more")
-            .popover(isPresented: Binding(get: { asks != nil }, set: { if !$0 { asks = nil } }), arrowEdge: .bottom) { question }
+            .popover(isPresented: Binding(get: { asks != nil }, set: { if !$0 { asks = nil } }), arrowEdge: .bottom) { question.popoverFace() }
     }
 
     private var question: some View {

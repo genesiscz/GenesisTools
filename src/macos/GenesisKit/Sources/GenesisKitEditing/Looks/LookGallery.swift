@@ -118,7 +118,7 @@ struct LookGalleryKeys: View {
             MenuButton(items: items) { Image(systemName: "ellipsis").font(.system(size: 13, weight: .bold)).foregroundStyle(ToolInk.ink).frame(width: 24, height: 27) }
                 .instantTooltip("Save, copy and bring back styles")
                 .accessibilityLabel("More for styles")
-                .popover(isPresented: Binding(get: { asks != nil }, set: { if !$0 { asks = nil } }), arrowEdge: .bottom) { question }
+                .popover(isPresented: Binding(get: { asks != nil }, set: { if !$0 { asks = nil } }), arrowEdge: .bottom) { question.popoverFace() }
         }
     }
 

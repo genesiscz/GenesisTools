@@ -62,7 +62,7 @@ struct QuickPlate<Content: View>: View {
             .padding(.horizontal, 5)
             .frame(height: 38)
             .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(.white).shadow(color: .black.opacity(0.42), radius: 9, y: 5))
-            .environment(\.colorScheme, .light)
+            .lightField()
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Quick values")
     }
@@ -116,7 +116,7 @@ private struct QuickCopy: View {
             HubMainBusy.measure("clips.quick.copySheet")
             isOpen = true
         }
-            .popover(isPresented: $isOpen, arrowEdge: .bottom) { model.copyPanel(for: item) { isOpen = false } }
+            .popover(isPresented: $isOpen, arrowEdge: .bottom) { model.copyPanel(for: item) { isOpen = false }.popoverFace() }
     }
 }
 
@@ -164,6 +164,7 @@ private struct QuickColor: View {
                     }
                 }
                 .padding(12)
+                .popoverFace()
             }
     }
 
