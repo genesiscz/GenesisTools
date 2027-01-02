@@ -59,9 +59,7 @@ struct MusicLaneView: View {
     var body: some View {
         let _ = RenderProbe.hit("recorder.musicLaneView")
         let lengthUs = model.durationUs
-        let playedUs = music.loop == false
-            ? min(lengthUs, max(0, (fileUs ?? lengthUs) - Int64(music.startMs ?? 0) * 1000))
-            : lengthUs
+        let playedUs = MusicMix.stopsUs(music, fileUs: fileUs, lengthUs: lengthUs)
         let speech = MusicMix.speech(lines: model.zoom.captionLines, project: model.project)
         let frames = MusicMix.keyframes(music: music, speech: speech, lengthUs: playedUs, duck: .of(model.project),
                                          silent: MusicMix.silent(model.project))

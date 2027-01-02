@@ -654,6 +654,13 @@ enum MusicMix {
         return min(wholeUs, laidEndUs + (music.inWhole?.atUs ?? 0))
     }
 
+    /// Where the music stops in the movie: at its end, or with the file when it plays once and is shorter. `fileUs` nil: the
+    /// length of the file is not read yet.
+    static func stopsUs(_ music: EditProject.Music, fileUs: Int64?, lengthUs: Int64) -> Int64 {
+        guard music.loop == false, let fileUs, fileUs > 0 else { return lengthUs }
+        return min(lengthUs, fileUs - min(Int64(music.startMs ?? 0) * 1000, max(0, fileUs - 500_000)))
+    }
+
     /// Lays the music under the movie and returns its mix parameters; nil (logged) when the file has no sound.
     /// `offsetUs`: where the movie starts in the composition (after an intro card); the speech moves by it.
     /// `lines`: the transcript the captions are drawn from (the render's ZoomState), so the preview ducks under the

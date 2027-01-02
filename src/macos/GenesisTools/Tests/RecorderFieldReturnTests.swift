@@ -1,12 +1,12 @@
 import AppKit
 import SwiftUI
 import XCTest
-@testable import GenesisKitEditing
+import GenesisKitEditing
 
 /// Return in a field of the shared editor writes once and gives the keys back: the next plain letter is a key of the
 /// window and no text of the field.
 @MainActor
-final class InspectorFieldReturnTests: XCTestCase {
+final class RecorderFieldReturnTests: XCTestCase {
     @MainActor
     private final class Box: ObservableObject {
         @Published var seconds = 12.0
