@@ -16,5 +16,5 @@ process.exitCode = await withAppBuildSlot(
         return await waitForSwift(child, cmd);
     },
     command === "build" ? "app-build" : "app-test",
-    packageOf(args, process.cwd())
+    { folder: packageOf(args, process.cwd()), args }
 );

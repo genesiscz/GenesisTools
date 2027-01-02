@@ -1,11 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { cpus } from "node:os";
 import { env } from "@genesiscz/utils/env";
 import { logger } from "@genesiscz/utils/logger";
-import { readProcess } from "@genesiscz/utils/process/processes";
 import { isAgentShell, poolSession } from "./agent";
 import { type Grant, waitForTurn } from "./ask";
+import { isInsideJob } from "./inside-job";
 import { type JobOutcome, type JobPlace, placeOf, recordJobRun } from "./job-run";
-import type { PoolKind } from "./kinds";
+import { callersWorkers, type PoolKind } from "./kinds";
 import { kindsOf, type PoolState } from "./policy";
 import { isPoolSupported, isSwitchedOff, readPoolConfig, readRoom, stateFor, ticketsDir } from "./state";
 import { dropTicket } from "./tickets";
@@ -15,6 +16,8 @@ export interface TurnWork {
     /** What the list and the line of a waiter call it. */
     shown: string;
     folder?: string;
+    /** The arguments of the work: a number of workers that the caller wrote there counts instead of the row's. */
+    args?: readonly string[];
     signal?: AbortSignal;
     /** Where the lines for the caller go. Default: the log. */
     say?: (line: string) => void;
@@ -25,18 +28,6 @@ const inside = new AsyncLocalStorage<{ cores: number | null }>();
 /** The workers that the pool gave to the job that this code runs in, or null: use your own number. */
 export function turnCores(): number | null {
     return inside.getStore()?.cores ?? env.pool.getCores();
-}
-
-/** The same test as in the shim: `GT_POOL_JOB` is `<pid>.<session>`, of this session, and that process lives. */
-function isInsideJob(): boolean {
-    const job = env.pool.getJob();
-
-    if (!job || job.session !== poolSession()) {
-        return false;
-    }
-
-    const holder = readProcess(job.pid);
-    return holder !== null && !holder.zombie;
 }
 
 /** The turn of this work, or null: the pool is off for this session, or nobody here is an agent. */
@@ -54,11 +45,12 @@ async function turnFor(turn: TurnWork, place: JobPlace): Promise<{ grant: Grant 
         return { grant: null, state };
     }
 
+    const row = kindsOf(config.policy)[turn.kind];
     const grant = await waitForTurn(
         {
             kind: turn.kind,
-            row: kindsOf(config.policy)[turn.kind],
-            callers: null,
+            row,
+            callers: row.workers ? callersWorkers(row.workers, turn.args ?? [], cpus().length) : null,
             ownerPid: process.pid,
             folder: turn.folder ?? process.cwd(),
             place,
@@ -88,6 +80,7 @@ const outcomeOf = (result: unknown): JobOutcome => (typeof result === "number" &
  */
 export async function withTurn<T>(turn: TurnWork, work: (begin: () => void) => Promise<T>): Promise<T> {
     if (inside.getStore() || isInsideJob()) {
+        turn.signal?.throwIfAborted();
         return await work(() => {});
     }
 
@@ -98,6 +91,8 @@ export async function withTurn<T>(turn: TurnWork, work: (begin: () => void) => P
     let outcome: JobOutcome = "failed";
 
     try {
+        // Also a turn that was given at once, or no turn at all: work that somebody already gave up on never starts.
+        turn.signal?.throwIfAborted();
         const result = await inside.run({ cores: grant?.cores ?? null }, () =>
             work(() => {
                 startedAt = Date.now();

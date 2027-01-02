@@ -27,7 +27,7 @@ const SHELLS: ReadonlySet<string> = new Set([
     "sudo",
     "taskpolicy",
 ]);
-/** Below this a process cannot matter, and its parents are not looked up. */
+/** Below this a job cannot matter. Asked of the sum: 64 workers of one command can each stay under it. */
 const LEAST_CORES = 0.05;
 
 /**
@@ -49,7 +49,7 @@ export function busyJobs(input: {
     for (const process of input.processes) {
         const cores = process.usedMs / input.sampleMs;
 
-        if (cores < LEAST_CORES) {
+        if (cores <= 0) {
             continue;
         }
 
@@ -70,7 +70,7 @@ export function busyJobs(input: {
         jobs.set(top.process.pid, job);
     }
 
-    return [...jobs.values()].sort((a, b) => b.cores - a.cores);
+    return [...jobs.values()].filter(({ cores }) => cores >= LEAST_CORES).sort((a, b) => b.cores - a.cores);
 }
 
 function topOf(

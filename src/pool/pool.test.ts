@@ -529,6 +529,7 @@ describe("a trial that an agent starts", () => {
             row(1, "user", "please turn it on for all sessions", ago(60)),
             row(2, "user", "maybe turn it on and test it on two sessions", ago(2)),
             row(3, "assistant", [{ type: "text", text: "turn it on for every session now" }], ago(1)),
+            row(4, "user", "try the pool on those other two sessions", "not a time"),
         ];
 
         for (const id of ids) {
@@ -543,6 +544,7 @@ describe("a trial that an agent starts", () => {
                 await expect(start("yes please", [ids[0]])).rejects.toThrow("under 5 words");
                 await expect(start("turn it on for every session now", [ids[0]])).rejects.toThrow("in no message");
                 await expect(start("please turn it on for all sessions", [ids[0]])).rejects.toThrow("48 hours");
+                await expect(start("try the pool on those other two sessions", [ids[0]])).rejects.toThrow("48 hours");
                 expect(readTrials(now)).toEqual([]);
 
                 const words = "turn it on and test it on two sessions";

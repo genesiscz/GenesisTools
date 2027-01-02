@@ -7,6 +7,7 @@ import { getGenesisToolsConfigPath } from "@genesiscz/utils/GenesisTools/config"
 import { SafeJSON } from "@genesiscz/utils/json";
 import { metrics, spoolDir } from "@genesiscz/utils/metrics";
 import { decide } from "@genesiscz/utils/power/decide";
+import { recordCheckRun } from "@genesiscz/utils/power/gate";
 import { emptyPolicy } from "@genesiscz/utils/power/policy";
 import { readSharedSnapshot } from "@genesiscz/utils/power/reading";
 import type { PowerSnapshot } from "@genesiscz/utils/power/snapshot";
@@ -509,6 +510,59 @@ describe("work inside our own process", () => {
         expect(existsSync(ticketsDir())).toBe(true);
     });
 
+    test("work that somebody already gave up on does not start, also when it needs no turn", async () => {
+        const before = env.testing.snapshot();
+        let started = false;
+
+        try {
+            asAgent("off");
+            const signal = AbortSignal.abort(new Error("given up"));
+            const work = async (): Promise<void> => {
+                started = true;
+            };
+            await expect(withTurn({ ...turn, signal }, work)).rejects.toThrow("given up");
+            expect(started).toBe(false);
+        } finally {
+            env.testing.restore(before);
+        }
+    });
+
+    test.skipIf(!isMac)("counts the workers that the caller wrote in the arguments", async () => {
+        const before = env.testing.snapshot();
+
+        try {
+            asAgent("yield");
+            await withTurn({ kind: "app-test", shown: "the app tests", args: ["--jobs", "14"] }, async () => {
+                expect(running()).toMatchObject([{ cores: 14, wanted: 14 }]);
+            });
+        } finally {
+            env.testing.restore(before);
+        }
+    });
+
+    test("a check below a marker whose process is gone counts as one without a turn", () => {
+        const before = env.testing.snapshot();
+        const turnOfCheck = (marker: string): unknown => {
+            env.testing.set("GT_POOL_JOB", marker);
+            recordCheckRun({ gate: "test", outcome: "pass", durationMs: 1, trigger: marker, snapshot: null });
+            metrics.flush();
+            const events = readdirSync(spoolDir())
+                .flatMap((name) => readFileSync(join(spoolDir(), name), "utf8").split("\n"))
+                .filter((line) => line.includes('"metric":"check.run"'))
+                .map((line) => SafeJSON.parse(line, { strict: true }));
+            return events.find(({ dims }) => dims.trigger === marker)?.dims.turn;
+        };
+
+        try {
+            asAgent("yield");
+            const gone = Bun.spawnSync(["/usr/bin/true"]).pid;
+            expect(turnOfCheck(`${process.pid}.session-a`)).toBe(true);
+            expect(turnOfCheck(`${gone}.session-a`)).toBeUndefined();
+        } finally {
+            env.testing.restore(before);
+        }
+    });
+
     test("is measured also while the pool is off, without the time in which it waited for its own lock", async () => {
         const before = env.testing.snapshot();
         const named = (shown: string) => ({ kind: "app-build", shown }) as const;
@@ -616,6 +670,20 @@ describe("the busy cores of a job", () => {
         name,
         startMs: 1_000,
         usedMs,
+    });
+
+    test("count a command whose many workers are each small", () => {
+        const workers = Array.from({ length: 64 }, (_, at) => process(100 + at, 12, "node", 40));
+        const jobs = busyJobs({
+            processes: [process(11, 1, "zsh"), process(12, 11, "node"), ...workers, process(200, 11, "bun", 10)],
+            tickets: new Map(),
+            isAgents: () => true,
+            isAlone: () => false,
+            now: 61_000,
+            sampleMs: 1_000,
+        });
+        expect(jobs.map(({ pid }) => pid)).toEqual([11 + 1]);
+        expect(jobs[0].cores).toBeCloseTo(2.56);
     });
 
     test("belong to the ticket above, else to the first program below the shell of an agent, never to a person", () => {

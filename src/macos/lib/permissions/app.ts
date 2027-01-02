@@ -665,8 +665,11 @@ export function appBuildSlotWait(report: (line: string) => void = (line) => p.lo
 export function withAppBuildSlot<T>(
     run: () => Promise<T>,
     kind?: "app-build" | "app-test",
-    /** The package, for the metrics. Default: the folder in which this runs. */
-    folder?: string
+    /**
+     * `folder`: the package, for the metrics (default: the folder in which this runs). `args`: those of SwiftPM, so that
+     * the pool counts the workers that the caller asked for.
+     */
+    { folder, args }: { folder?: string; args?: readonly string[] } = {}
 ): Promise<T> {
     const locked = (begin: () => void) =>
         withQueuedFileLock(
@@ -678,7 +681,7 @@ export function withAppBuildSlot<T>(
             appBuildSlotWait()
         );
     return kind
-        ? withTurn({ kind, shown: shownAppJob(kind), folder, say: (line) => p.log.info(line) }, locked)
+        ? withTurn({ kind, shown: shownAppJob(kind), folder, args, say: (line) => p.log.info(line) }, locked)
         : locked(() => {});
 }
 
@@ -870,7 +873,7 @@ function appSwiftEnvironment(
  * (`--filter HubUsageTests`). Returns its exit code.
  */
 export async function testApp(args: readonly string[], timeoutMs = APP_TEST_TIMEOUT_MS): Promise<number> {
-    return withAppBuildSlot(() => testAppLocked(args, timeoutMs), "app-test");
+    return withAppBuildSlot(() => testAppLocked(args, timeoutMs), "app-test", { args });
 }
 
 async function testAppLocked(args: readonly string[], timeoutMs: number): Promise<number> {

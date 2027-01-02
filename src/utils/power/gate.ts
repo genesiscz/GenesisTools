@@ -4,6 +4,7 @@ import { powerRulesCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import { logger } from "@genesiscz/utils/logger";
 import type { Dims } from "@genesiscz/utils/metrics";
 import { metrics } from "@genesiscz/utils/metrics";
+import { isInsideJob } from "@genesiscz/utils/pool/inside-job";
 import { type GateId, gateInfo, type RunnableGateId } from "./catalog";
 import { conditionText } from "./conditions";
 import { decide, describeHold, neededSignals } from "./decide";
@@ -313,7 +314,7 @@ export function recordCheckRun(input: {
         source,
         percent,
         // The pool measures the command that started this check (`pool.run`), so `tools pool times` counts it once.
-        ...(env.pool.getJob() ? { turn: true } : {}),
+        ...(isInsideJob() ? { turn: true } : {}),
     };
     metrics.record(POWER_METRICS_PROJECT, "check.run", input.durationMs, dims, {
         where: input.caller?.where,
