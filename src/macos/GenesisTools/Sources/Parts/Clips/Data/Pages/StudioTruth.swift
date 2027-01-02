@@ -228,9 +228,11 @@ extension StudioRow {
     }
 
     private static func trouble(_ needs: [ClipsStudio.Need]) -> Trouble? {
-        guard let need = needs.first(where: { ["asks", "no-maker"].contains($0.state) }) else { return nil }
+        guard let need = needs.first(where: { ["asks", "no-maker"].contains($0.state) && $0.waitsForModel != true }) else { return nil }
         let what = need.part == "voice" ? "voice" : need.isMotion ? "moving picture" : "picture"
         if need.state == "no-maker" { return Trouble(part: need.part, words: "Nobody makes this \(what) yet. Choose a photo for it.", canRepeat: false) }
+        // Nothing was tried yet, so there is nothing to try again: the reason says what is in the way.
+        if need.state == "asks", need.orderId == nil, let why = need.why { return Trouble(part: need.part, words: why, canRepeat: false) }
         return Trouble(part: need.part, words: "The \(what) did not work. \(need.why ?? "")".trimmingCharacters(in: .whitespaces), canRepeat: need.isFree)
     }
 

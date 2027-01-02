@@ -61,6 +61,18 @@ function candidatesFor(id: string, url: string, site: "twitch" | "youtube", cand
     });
 }
 
+/** The model of a voice: it is not here until it was loaded, and nothing is fetched. */
+function fakeVoiceModel() {
+    let isHere = false;
+    return {
+        present: () => isHere,
+        async load({ onBytes }: { onBytes?: (done: number, total: number) => void }) {
+            onBytes?.(1, 2);
+            isHere = true;
+        },
+    };
+}
+
 export const YOUTUBE = "https://www.youtube.com/watch?v=abcdefghijk";
 
 const TWITCH = "https://www.twitch.tv/videos/1000001";
@@ -164,6 +176,7 @@ export async function openClipsWorld() {
         shape: {},
         readAt: "",
     } as const;
+    const voiceModel = fakeVoiceModel();
     const fakeDoorOnce = fakeDoor(join(folder, "voices"), [
         VOICE_ROW,
         { ...studioPicture, price: [{ per: "picture", usd: 0.02 }] },
@@ -209,6 +222,7 @@ export async function openClipsWorld() {
             studio: {
                 openDoor: async () => fakeDoorOnce,
                 loadPage: async (url) => ({ html: PAGE_ONE, url }),
+                download: () => voiceModel,
             },
             writer: {
                 openModel: async () => ({

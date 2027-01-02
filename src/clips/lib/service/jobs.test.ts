@@ -32,6 +32,7 @@ import { exportAfterKeep } from "./job-rules";
 import { ASK_AGAIN, isOpen, JobStore, type SavedJob, type JobRequest as SavedRequest } from "./job-store";
 import { workLine, workRows } from "./job-work";
 import { JobQueue } from "./jobs";
+import { pageWork } from "./page-work";
 import type { Job } from "./protocol";
 import type { MacNow } from "./queue-rules";
 import { clipsServiceDir } from "./service";
@@ -369,6 +370,31 @@ describe("Stop all", () => {
         queue.close();
     });
 
+    test("a page that asks before the first look of a service gets its answer, when all work was stopped long before", async () => {
+        const first = Promise.withResolvers<void>();
+        const queue = new JobQueue({
+            store: newStore(),
+            mac: async () => {
+                await first.promise;
+                return { ...(await quietMac.read()), paused: true };
+            },
+        });
+        queue.open();
+        queue.look();
+        const asked = queue.register.run(
+            pageWork("recording.activity", new AbortController().signal),
+            async (signal) => {
+                first.resolve();
+                await until("the first look", () => workLine(queue).paused);
+                await Bun.sleep(20);
+                signal.throwIfAborted();
+                return "answered";
+            }
+        );
+        expect(await asked).toBe("answered");
+        queue.close();
+    });
+
     test("a program of a job that waits again is ended by the next service, and one with its number is not", async () => {
         const child = Bun.spawn(["/bin/sleep", "300"], { env: process.env });
         const other = Bun.spawn(["/bin/sleep", "300"], { env: process.env });
@@ -415,7 +441,8 @@ describe("Stop all", () => {
         await until("the renderer", () => calls().some((line) => line.startsWith("renderer")));
         await stopAll();
         await until("the renderer is ended", () => !descendantPids(child.pid).some(lives), 10_000);
-        expect(readdirSync(join(clipDir("v-1"), "exports"))).toEqual([]);
+        // The service removes it after it heard of the end, which is a moment later.
+        await until("the half movie is gone", () => readdirSync(join(clipDir("v-1"), "exports")).length === 0);
         writeFileSync(clipsDir("finish"), "");
         await goOn();
         await until("the export", () => !jobsNow().some(isOpen));
@@ -555,7 +582,8 @@ describe("the parts of a video", () => {
     async function studio(change: Partial<OrderDoor> = {}) {
         const { queue } = queueWith();
         const door = { ...fakeDoor(join(folder, "made")), ...change };
-        const deps = { openDoor: async () => door, loadPage: () => Promise.reject(new Error("no page")) };
+        const loadPage = () => Promise.reject(new Error("no page"));
+        const deps = { openDoor: async () => door, loadPage, download: () => undefined };
         const handlers = studioHandlers({ jobs: queue, changed: () => undefined, deps });
         return { queue, door, handlers };
     }

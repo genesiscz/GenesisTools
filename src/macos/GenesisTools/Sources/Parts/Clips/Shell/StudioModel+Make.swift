@@ -188,10 +188,12 @@ extension StudioModel {
     /// A new connection heard nothing in between, so what is still made is asked for again.
     func lost() {
         (jobs, waiting, wantsMovie) = ([:], [], false)
+        (voiceLoads, voiceAsked) = ([:], nil)
     }
 
     func hear(_ job: ClipsJob) {
         if job.kind == ClipPreview.jobKind { return preview.heard(job) }
+        if job.kind == "voice.load" { return heardVoice(job) }
         guard job.kind.hasPrefix("studio."), let studio, job.target.clipId == studio.clipId else { return }
         if job.isOpen {
             jobs[job.id] = job

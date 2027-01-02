@@ -1,5 +1,6 @@
 import { mkdirSync, realpathSync } from "node:fs";
 import { isAbsolute, relative } from "node:path";
+import { withTimeout } from "@genesiscz/utils/async";
 import { createWatcher, type WatcherOptions, type WatcherSubscription } from "@genesiscz/utils/fs/watcher";
 import { logger } from "@genesiscz/utils/logger";
 import { isOwnWrite } from "../json-file";
@@ -10,6 +11,8 @@ const { log } = logger.scoped("clips-service");
 
 /** Writes this close together are one change: a command writes three files of a clip. */
 const COALESCE_MS = 300;
+/** The service ends without the answer of the system after this. */
+const LET_GO_MS = 3_000;
 
 /** What a write in the clips folder changes, in the words of the event "changed". Undefined: nothing that a window shows. */
 export function changeOfPath(path: string): Changed | undefined {
@@ -63,7 +66,8 @@ export class FolderWatch {
     constructor(
         private readonly heard: (changes: Changed[]) => void,
         /** The event source; a test brings its own, because the system delivers late on a loaded Mac. */
-        private readonly subscribe?: WatcherOptions["subscribe"]
+        private readonly subscribe?: WatcherOptions["subscribe"],
+        private readonly letGoMs = LET_GO_MS
     ) {}
 
     async start(): Promise<void> {
@@ -84,7 +88,11 @@ export class FolderWatch {
     }
 
     async stop(): Promise<void> {
-        await this.subscription?.unsubscribe();
+        try {
+            await withTimeout(Promise.resolve(this.subscription?.unsubscribe()), this.letGoMs);
+        } catch (error) {
+            log.warn({ error }, "the watch of the clips folder did not end, most likely because the folder is gone");
+        }
     }
 
     private changeOf(path: string): Changed | undefined {

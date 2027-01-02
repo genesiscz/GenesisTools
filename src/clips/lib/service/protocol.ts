@@ -102,6 +102,8 @@ export const JOB_KINDS = [
     /** The writer and the reading judge of a video that is made from a script. Both ask the model of the subscription. */
     "studio.write",
     "studio.judge",
+    /** Loads the model of a voice to this Mac. Its `target.url` is `<provider>/<model>`. */
+    "voice.load",
     /** Renders the clips of a compilation that changed and joins all of them. Its `target.url` is the compilation. */
     "compilation.build",
     /** The finished file of a compilation. */

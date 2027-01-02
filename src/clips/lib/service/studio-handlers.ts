@@ -21,6 +21,8 @@ import { addFact, addSource, type LoadPage, loadPage } from "../studio/sources";
 import { stillOfShot } from "../studio/stills";
 import { listSeries, listVideos, newVideo, readVideo } from "../studio/store";
 import type { StudioVideo } from "../studio/types";
+import { downloadOf, offersWithModel } from "../studio/voice-model";
+import { studioVoices } from "../studio/voices";
 import type { HandlerContext } from "./handlers";
 import type { SavedJob } from "./job-store";
 import type { JobQueue } from "./jobs";
@@ -32,8 +34,10 @@ const { log } = logger.scoped("clips-service");
 export interface StudioDeps {
     openDoor(): Promise<OrderDoor>;
     loadPage: LoadPage;
+    /** The model of a voice that has to be on this Mac first. */
+    download: typeof downloadOf;
 }
-export const LIVE_STUDIO: StudioDeps = { openDoor, loadPage };
+export const LIVE_STUDIO: StudioDeps = { openDoor, loadPage, download: downloadOf };
 
 async function answered<T>(work: () => Promise<T>): Promise<T> {
     try {
@@ -65,6 +69,7 @@ const partParams = z
 /** An order that was sent and that a stop left open. */
 const orderParams = z.object({ videoId: z.string(), orderId: z.string(), beside: z.literal(true) }).strict();
 const buildParams = z.object({ videoId: z.string(), confirmed: z.boolean(), reviewed: z.string().optional() }).strict();
+const voiceParams = z.object({ provider: z.string(), model: z.string() }).strict();
 
 async function makePart(
     asked: z.infer<typeof partParams> | z.infer<typeof orderParams>,
@@ -170,6 +175,30 @@ export function studioHandlers({
         changed({ what: "studio", id: videoId });
         changed({ what: "clip", id: clip.id });
         return { clipId: clip.id, path: clip.movie };
+    });
+
+    jobs.handle("voice.load", voiceParams, async ({ provider, model }, { signal, progress }) => {
+        const download = deps.download(provider);
+
+        if (!download) {
+            throw new Error(`The voice model ${provider}/${model} has nothing to load`);
+        }
+
+        // One line for each percent is enough: the file arrives in many thousands of pieces.
+        let shown = -1;
+        await download.load({
+            signal,
+            onBytes: (done, total) => {
+                const percent = Math.floor((done / total) * 100);
+
+                if (percent !== shown) {
+                    shown = percent;
+                    progress(done / total);
+                }
+            },
+        });
+        changed({ what: "studio", id: null });
+        return {};
     });
 
     /** One job for each part. A voice of this Mac waits in the one heavy lane, an order at a service beside it. */
@@ -294,6 +323,29 @@ export function studioHandlers({
                         door
                     ),
                 };
+            }),
+        "studio.voices": ({ language }: { language: string }) =>
+            answered(async () => ({ voices: await studioVoices({ language, find: deps.download }) })),
+        "studio.loadVoice": (
+            { provider, model }: { provider: string; model: string; confirmed: true },
+            { by }: HandlerContext
+        ) =>
+            answered(async () => {
+                const offer = offersWithModel().find((row) => row.provider === provider && row.model === model);
+
+                if (!offer) {
+                    throw new Error(`No voice needs a model of ${provider}/${model}`);
+                }
+
+                const job = jobs.add({
+                    kind: "voice.load",
+                    key: `voice.load:${provider}/${model}`,
+                    label: `Loading the voice model ${offer.title}`,
+                    target: { url: `${provider}/${model}` },
+                    params: { provider, model } satisfies z.infer<typeof voiceParams>,
+                    by: by(),
+                });
+                return { jobId: job.id };
             }),
         "studio.again": (
             { videoId, scene, part }: { videoId: string; scene: string; part: string },

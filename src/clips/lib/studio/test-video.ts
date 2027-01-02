@@ -68,6 +68,7 @@ export function fakeDoor(
         costsOf: ({ accountId }) => (accountId === "this-mac" ? "free" : "money"),
         refusal: () => null,
         hasFile: () => true,
+        missing: () => null,
         make: async (wish) => {
             asked.push(wish);
             const seconds = 0.5 + wish.ask.prompt.split(" ").length * 0.12;

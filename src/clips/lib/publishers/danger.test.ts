@@ -300,6 +300,7 @@ describe("who can send", () => {
             { method: "publisher.disconnect", params: { channelId: CHANNEL_ID, platform: "x" } },
             { method: "studio.build", params: { videoId: "cloud", confirmed: true } },
             { method: "studio.yes", params: { videoId: "cloud", fingerprint: "seen", confirmed: true } },
+            { method: "studio.loadVoice", params: { provider: "supertonic", model: "supertonic-3", confirmed: true } },
             { method: "studio.verdict", params: { videoId: "cloud", scene: "s1", holds: true, confirmed: true } },
             { method: "who.set", params: { job: "pictures", choice: "acc_a/xai/a", confirmed: true } },
             { method: "who.limit", params: { usd: 100, confirmed: true } },

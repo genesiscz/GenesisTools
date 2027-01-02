@@ -23,10 +23,12 @@ export const needRowSchema = z.object({
     /** The made file and how long it is. */
     path: z.string().nullable(),
     seconds: z.number().nullable(),
+    /** It waits for nothing but a model that is not on this Mac: said once for the video, not on each sentence. */
+    waitsForModel: z.literal(true).optional(),
 });
 export type NeedRow = z.infer<typeof needRowSchema>;
 
-export const needRow = ({ scene, part, state, why, wish, order }: Need): NeedRow => ({
+export const needRow = ({ scene, part, state, why, wish, order, waitsForModel }: Need): NeedRow => ({
     scene,
     part,
     state,
@@ -38,6 +40,7 @@ export const needRow = ({ scene, part, state, why, wish, order }: Need): NeedRow
     take: order?.take ?? null,
     path: order?.file?.path ?? null,
     seconds: order?.file?.seconds ?? null,
+    ...(waitsForModel ? { waitsForModel } : {}),
 });
 
 export const studioDetailSchema = z.object({

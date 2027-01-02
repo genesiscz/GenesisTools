@@ -39,6 +39,8 @@ const CONFIRMED_BY_PERSON: Partial<Record<ClipsMethod, (params: Record<string, u
     "night.set": () => true,
     // Money, and the word of a person that what a video claims is true.
     "studio.yes": () => true,
+    // Some hundred megabytes on his disk and his network.
+    "studio.loadVoice": (params) => params.confirmed === true,
     "studio.verdict": () => true,
     "studio.accept": () => true,
     // Who does a kind of work when that costs something, and how much the app may spend.
@@ -59,6 +61,7 @@ const ONLY_THE_WINDOW: ReadonlySet<string> = new Set<ClipsMethod>([
     "publisher.connect",
     "recording.read",
     "studio.yes",
+    "studio.loadVoice",
     "studio.build",
     "who.set",
     "who.limit",

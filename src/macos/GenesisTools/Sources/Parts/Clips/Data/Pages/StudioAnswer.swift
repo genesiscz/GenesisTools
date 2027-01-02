@@ -45,6 +45,21 @@ struct ClipsStudio: Decodable, Equatable {
         var short: String { name.split(separator: " (").first.map(String.init) ?? name }
     }
 
+    /// A voice of this Mac that a post may use, or one that was made from a recording: a row of studio.voices.
+    struct VoiceChoice: Decodable, Equatable {
+        struct Missing: Decodable, Equatable { let bytes: Double; let size: String; let model: String }
+        let voice: Voice
+        /// "Woman, Supertonic 3"
+        let title: String
+        /// "post": a post may use it. "own": made from a recording.
+        let group: String
+        let note: String?
+        /// The model that is not on this Mac yet.
+        let missing: Missing?
+
+        func names(_ other: Voice) -> Bool { voice.provider == other.provider && voice.model == other.model && voice.name == other.name }
+    }
+
     struct Series: Decodable, Equatable { let id: String; let title: String; let language: String; var voice: Voice }
     struct Source: Decodable, Equatable, Identifiable { let id: String; let url: String; let title: String; let site: String }
     struct Fact: Decodable, Equatable, Identifiable { let id: String; let says: String; let source: String; let quote: String }
@@ -114,6 +129,8 @@ struct ClipsStudio: Decodable, Equatable {
         let orderId: String?
         let path: String?
         let seconds: Double?
+        /// It waits for nothing but a voice model that is not on this Mac. The line under the voice says it once for all sentences.
+        let waitsForModel: Bool?
 
         var isFree: Bool { costs == "free" }
         var isThere: Bool { state == "have" }
@@ -319,6 +336,19 @@ extension ClipsAPI {
         static let name = "studio.yes"
         struct Params: Encodable { let videoId: String; let fingerprint: String; let confirmed = true }
         struct Result: Decodable { let jobs: [String] }
+    }
+
+    enum StudioVoiceList: ClipsMethod {
+        static let name = "studio.voices"
+        struct Params: Encodable { let language: String }
+        struct Result: Decodable { let voices: [ClipsStudio.VoiceChoice] }
+    }
+
+    /// The yes of a person to a download. Only the key beside the size sends it.
+    enum StudioLoadVoice: ClipsMethod {
+        static let name = "studio.loadVoice"
+        struct Params: Encodable { let provider: String; let model: String; let confirmed = true }
+        struct Result: Decodable { let jobId: String }
     }
 
     enum StudioAgain: ClipsMethod {

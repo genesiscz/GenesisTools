@@ -158,6 +158,7 @@ export async function startClipsService(options: ClipsServiceOptions = {}): Prom
     const deps = { ...LIVE_DEPS, ...options.deps };
     const runs = new PrepareRuns({ jobs, deps: deps.prepare, changed, moved: (run) => host?.emit("prepare", run) });
     const table = clipsHandlers({ jobs, runs, changed, deps, version: () => version, mac });
+    let unwatched: Promise<void> | undefined;
     const start = await startServiceHost<object>({
         dir: options.dir ?? clipsServiceDir(),
         label: "clips service",
@@ -206,7 +207,7 @@ export async function startClipsService(options: ClipsServiceOptions = {}): Prom
         sourceRoot: options.sourceRoot,
         onStopping: () => {
             jobs.close();
-            void outside.stop();
+            unwatched = outside.stop();
         },
     });
 
@@ -229,9 +230,14 @@ export async function startClipsService(options: ClipsServiceOptions = {}): Prom
     );
     await outside.start();
     log.info({ methods: table.methods.length }, "clips service methods");
+    // Who waits for the end may delete the folder then, and Linux cannot let go of a folder that is gone.
+    const stopped = host.stopped.then(async (reason) => {
+        await unwatched;
+        return reason;
+    });
     return {
         status: "started",
-        service: { entry: host.entry, jobs, stop: host.stop, stopped: host.stopped },
+        service: { entry: host.entry, jobs, stop: host.stop, stopped },
     };
 }
 

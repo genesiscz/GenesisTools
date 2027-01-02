@@ -109,6 +109,15 @@ describe("who does what", () => {
     });
 });
 
+test("a voice that has to be loaded says so with its size, and choosing it saves nothing", async () => {
+    accounts();
+    const { choices } = await rowOf("voice");
+    const supertonic = choices.find(({ title }) => title === "Supertonic 3");
+    expect(supertonic).toMatchObject({ price: expect.stringMatching(/^free, 380.* to load$/) });
+    expect(supertonic?.note).toContain("Supertonic 3 is not on this Mac yet");
+    await expect(chooseWho("voice", supertonic?.id ?? "", yes)).rejects.toThrow("from its series");
+});
+
 test("the disk is counted for each streamer: his clips, his recordings and the pictures that prove a change", async () => {
     const put = (path: string, kilobytes: number) => {
         mkdirSync(dirname(path), { recursive: true });
