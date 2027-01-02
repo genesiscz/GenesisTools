@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
 import type { GateId } from "./catalog";
 import { enforceGate, runGated } from "./gate";
 import {
@@ -114,10 +115,12 @@ describe("the change log of the power rules", () => {
             "daemon.notes": {
                 held: null,
                 last: { from: NOON + MINUTE, to: NOON + 3 * MINUTE, because: "the Mac is on battery" },
+                at: NOON + 3 * MINUTE,
             },
             "daemon.build": {
                 held: { since: NOON + MINUTE, because: "the battery is at 40% (under 50%)" },
                 last: null,
+                at: NOON + MINUTE,
             },
         });
     });
@@ -197,6 +200,52 @@ describe("the change log of the power rules", () => {
         expect(
             await noteAnswers({ verdicts: [waits("daemon.notes")], snapshot: mac("battery", 40), now: NOON }, broken)
         ).toBeNull();
+    });
+
+    test("a line that the day log refused is written by the next answer, once", async () => {
+        const blocked = join(paths.logs, "..", "blocked");
+        writeFileSync(blocked, "");
+        const input = { verdicts: [waits("daemon.notes")], snapshot: mac("battery", 40), now: NOON };
+        await noteAnswers(input, { logs: blocked, memory: paths.memory });
+        expect(waitingGates(readPowerMemory(paths))).toEqual(["daemon.notes"]);
+
+        await noteAnswers(input, paths);
+        await noteAnswers(input, paths);
+        expect(readPowerLog({ since: 0, paths })).toHaveLength(1);
+        expect(readPowerMemory(paths).pending).toBeUndefined();
+    });
+
+    test("a line that reached the day log before the memory failed is not written again", async () => {
+        const input = { verdicts: [waits("daemon.notes")], snapshot: mac("battery", 40), now: NOON };
+        const entry = await noteAnswers(input, paths);
+        if (!entry) {
+            throw new Error("expected a line");
+        }
+
+        writeFileSync(paths.memory, SafeJSON.stringify({ ...readPowerMemory(paths), pending: entry }));
+        await noteAnswers(input, paths);
+
+        expect(readPowerLog({ since: 0, paths })).toHaveLength(1);
+        expect(readPowerMemory(paths).pending).toBeUndefined();
+    });
+
+    test("a wait keeps its start and takes the newest reason, without a line", async () => {
+        const snapshot = mac("battery", 40);
+        await noteAnswers({ verdicts: [waits("job.x")], snapshot, now: NOON }, paths);
+        const hot = [waits("job.x", "the Mac is hot")];
+        expect(await noteAnswers({ verdicts: hot, snapshot, now: NOON + MINUTE }, paths)).toBeNull();
+
+        expect(readPowerMemory(paths).gates["job.x"]?.held).toEqual({ since: NOON, because: "the Mac is hot" });
+        expect(readPowerLog({ since: 0, paths })).toHaveLength(1);
+    });
+
+    test("an answer that is older than the one on disk changes nothing", async () => {
+        const snapshot = mac("battery", 40);
+        await noteAnswers({ verdicts: [waits("job.x")], snapshot, now: NOON }, paths);
+        await noteAnswers({ verdicts: [clear("job.x")], snapshot, now: NOON + 2 * MINUTE }, paths);
+        const memory = readPowerMemory(paths);
+
+        expect(changeOf({ memory, verdicts: [waits("job.x")], snapshot, now: NOON + MINUTE })).toBeNull();
     });
 
     test("a line of another shape is left out, and only the asked days are read", async () => {

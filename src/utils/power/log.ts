@@ -58,8 +58,12 @@ const memorySchema = z.object({
             held: z.object({ since: z.number(), because: z.string() }).nullable(),
             /** The last wait that ended. */
             last: z.object({ from: z.number(), to: z.number(), because: z.string() }).nullable(),
+            /** When the answer that last changed the gate was asked. */
+            at: z.number().optional(),
         })
     ),
+    /** The line of the last change, from before it reaches the day log until it is in it. */
+    pending: entrySchema.optional(),
 });
 
 /** The last answer of each gate that ever waited: what the next answer is compared with. */
@@ -153,6 +157,7 @@ export function changeOf(
     const ended = (held: { since: number; because: string }) => ({
         held: null,
         last: { from: held.since, to: input.now, because: held.because },
+        at: input.now,
     });
     const gone = waitingGates(input.memory).filter(
         (gate) => gate.startsWith("daemon.") && input.tasks?.has(gate) === false
@@ -167,14 +172,24 @@ export function changeOf(
     const free: string[] = [];
     const held: PowerWaiting[] = [];
     const still: PowerWaiting[] = [];
+    let reworded = false;
 
     for (const verdict of input.verdicts.filter(isAnswer)) {
         const before = gates[verdict.gate] ?? { held: null, last: null };
+        // Reading the Mac takes a moment, so an older question can be written after a newer one.
+        if (before.at !== undefined && input.now < before.at) {
+            continue;
+        }
 
         if (!verdict.run) {
             const because = becauseOf(verdict);
             (before.held ? still : held).push({ gate: verdict.gate, because });
-            gates[verdict.gate] = { ...before, held: before.held ?? { since: input.now, because } };
+            if (before.held?.because !== because) {
+                reworded ||= before.held !== null;
+                const since = before.held?.since ?? input.now;
+                gates[verdict.gate] = { ...before, held: { since, because }, at: input.now };
+            }
+
             continue;
         }
 
@@ -185,7 +200,9 @@ export function changeOf(
     }
 
     if (free.length === 0 && held.length === 0) {
-        return gone.length === 0 ? null : { entry: null, memory: { source: input.memory.source, gates } };
+        // A new reason for the same wait is what `explain` shows, and no line: a wait began or ended nowhere.
+        const silent = gone.length === 0 && !reworded;
+        return silent ? null : { entry: null, memory: { source: input.memory.source, gates } };
     }
 
     const mac = macWords(input.memory.source, input.snapshot);
@@ -197,20 +214,64 @@ export function changeOf(
     };
 }
 
-function append(entry: PowerLogEntry, paths: PowerLogPaths): void {
+function dayFile(at: number, paths: PowerLogPaths): string {
     const dir = paths.logs ?? dayLogsDir();
     mkdirSync(dir, { recursive: true });
-    const name = dayLogName(formatLocalDate(new Date(entry.at)), "power");
-    appendFileSync(join(dir, name), `${SafeJSON.stringify(entry)}\n`);
+    return join(dir, dayLogName(formatLocalDate(new Date(at)), "power"));
+}
+
+function append(entry: PowerLogEntry, paths: PowerLogPaths): void {
+    appendFileSync(dayFile(entry.at, paths), `${SafeJSON.stringify(entry)}\n`);
+}
+
+function textOf(path: string): string {
+    try {
+        return readFileSync(path, "utf8");
+    } catch (error) {
+        if (isMissingFileError(error)) {
+            return "";
+        }
+
+        throw error;
+    }
+}
+
+function save(memory: PowerMemory, paths: PowerLogPaths): void {
+    atomicWriteFileSync(memoryPath(paths), `${SafeJSON.stringify(memory, null, 2)}\n`);
+}
+
+/**
+ * Writes the line that the memory still owes the day log, then takes it out of the memory. An earlier try may have
+ * written the line and failed after that, so a line that is there is not written again.
+ */
+function deliver(memory: PowerMemory, paths: PowerLogPaths): PowerMemory {
+    const { pending, ...delivered } = memory;
+    if (!pending) {
+        return memory;
+    }
+
+    const path = dayFile(pending.at, paths);
+    const text = textOf(path);
+    const line = SafeJSON.stringify(pending);
+    if (!text.split("\n").includes(line)) {
+        // A write that a full disk cut short left no end of line.
+        const start = text === "" || text.endsWith("\n") ? "" : "\n";
+        appendFileSync(path, `${start}${line}\n`);
+    }
+
+    save(delivered, paths);
+    return delivered;
 }
 
 /**
  * Compares the answers with the last ones and writes a line when one changed. The file of the last answers is written
- * only then, so a minute without a change costs one small read. A failure is logged: the log never stops a job.
+ * only then, so a minute without a change costs one small read. The line waits in that file until the day log has it,
+ * so a failed write loses none and writes none twice. A failure is logged: the log never stops a job.
  */
 export async function noteAnswers(input: PowerAnswers, paths: PowerLogPaths = {}): Promise<PowerLogEntry | null> {
     try {
-        if (changeOf({ ...input, memory: readPowerMemory(paths) }) === null) {
+        const seen = readPowerMemory(paths);
+        if (!seen.pending && changeOf({ ...input, memory: seen }) === null) {
             return null;
         }
 
@@ -218,16 +279,15 @@ export async function noteAnswers(input: PowerAnswers, paths: PowerLogPaths = {}
         mkdirSync(dirname(path), { recursive: true });
         return await withFileLock(`${path}.lock`, async () => {
             // Another process may have written the same change in between.
-            const change = changeOf({ ...input, memory: readPowerMemory(paths) });
+            const memory = deliver(readPowerMemory(paths), paths);
+            const change = changeOf({ ...input, memory });
             if (change === null) {
                 return null;
             }
 
-            atomicWriteFileSync(path, `${SafeJSON.stringify(change.memory, null, 2)}\n`);
-            if (change.entry) {
-                append(change.entry, paths);
-            }
-
+            const next = change.entry ? { ...change.memory, pending: change.entry } : change.memory;
+            save(next, paths);
+            deliver(next, paths);
             return change.entry;
         });
     } catch (error) {
