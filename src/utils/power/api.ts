@@ -248,6 +248,8 @@ export function createPowerMethods(deps: {
     store: PowerStore;
     readSignals: (names: PowerSignalName[]) => Promise<PowerSnapshot>;
     daemonTasks: () => readonly string[];
+    /** Jobs to list beside the named ones, without "job.". */
+    jobs?: readonly string[];
     /** The names that the tools gave their work (`definePowerGate`). */
     names?: readonly PowerGateName[];
     now: () => number;
@@ -261,7 +263,7 @@ export function createPowerMethods(deps: {
         return buildPowerView({
             inputs: deps.store.read(),
             snapshot,
-            gates: listGates({ daemonTasks: deps.daemonTasks(), names: deps.names }),
+            gates: listGates({ daemonTasks: deps.daemonTasks(), jobs: deps.jobs, names: deps.names }),
             overrides,
             now,
             assumed: assume !== undefined,

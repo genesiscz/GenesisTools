@@ -18,7 +18,7 @@ export function registerExplain(power: Command): void {
         .argument("[name]", 'a name ("Published notes"), a gate id or a family')
         .option("--json", "the same as JSON")
         .action(async (name: string | undefined, opts: { json?: boolean }) => {
-            const cli = await openPower();
+            const cli = await openPower(name);
             if (name === undefined) {
                 const named = cli.gates.filter(({ info }) => info.explain !== null).map(({ info }) => info);
                 if (opts.json) {

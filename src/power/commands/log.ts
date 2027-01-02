@@ -42,7 +42,7 @@ export function registerLog(power: Command): void {
                 return;
             }
 
-            const gates = opts.job === undefined ? undefined : findWork((await openPower()).gates, opts.job);
+            const gates = opts.job === undefined ? undefined : findWork((await openPower(opts.job)).gates, opts.job);
             if (gates?.length === 0) {
                 fail(`"${opts.job}" is no work that the rules know. ${toolCommand("power explain")} lists the names.`);
                 return;

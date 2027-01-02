@@ -253,6 +253,14 @@ describe("names", () => {
         expect(gateTitle("daemon.nobody-named-it")).toBe("daemon.nobody-named-it");
     });
 
+    test("a job that only its own script knows is found by its id, and no other one is listed for it", async () => {
+        const { gates: known } = await context.openPower("job.nobody-named-this");
+
+        expect(findWork(known, "job.nobody-named-this").map(({ info }) => info.id)).toEqual(["job.nobody-named-this"]);
+        expect((await context.openPower("job.")).gates).toHaveLength(known.length - 1);
+        expect((await context.openPower("nonsense")).gates).toHaveLength(known.length - 1);
+    });
+
     test("rules set takes a name, and one name sets the task and the job behind it", () => {
         const set = (target: string) => ruleSetOps({ target, value: "off", gates });
 

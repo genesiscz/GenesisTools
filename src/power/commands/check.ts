@@ -35,7 +35,7 @@ export function registerCheck(power: Command): void {
                 assume = parsed.assume;
             }
 
-            const { methods } = await openPower();
+            const { methods } = await openPower(gate);
             const view = await methods.view({ assume });
             const gates = gate === undefined ? view.gates : findWork(view.gates, gate);
             if (gates.length === 0) {
