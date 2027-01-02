@@ -8,7 +8,8 @@ final class ClipsEditTests: ClipsWindowCase {
     /// An agent put a picture into the clip on screen, and Undo was grey. A stage without the live picture kept the old one.
     func testAChangeOfAnAgentIsDrawnAgainAndUndoTakesItBackFirst() async throws {
         let backend = try fixture(), model = try await openWindow(backend, clip: "the-bridge")
-        try await until("the first still") { model.edit.picture != nil || backend.stills > 0 }
+        // On opening the stage shows the movie and asks for no still, so the change is the first thing that is drawn.
+        try await until("the clip") { model.clip.value != nil && !model.edit.isBusy }
         var clip = try XCTUnwrap(backend.entry("clips", "the-bridge") as? [String: Any])
         (clip["revision"], clip["undo"]) = (8, "Picture")
         backend.put(whole: clip, clip: "the-bridge")
