@@ -60,6 +60,7 @@ public struct EditorSlider: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.sliderNumber) private var number
     @State private var isHeld = false
+    @FocusState private var isFocused: Bool
 
     public init(value: Binding<Double>, in range: ClosedRange<Double>, step: Double? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
         _value = value
@@ -96,7 +97,9 @@ public struct EditorSlider: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(skin.colors.text.opacity(0.16)).frame(height: 5)
                 Capsule().fill(skin.colors.accent).frame(width: x + knob / 2, height: 5)
-                Circle().fill(.white).frame(width: knob, height: knob).shadow(color: .black.opacity(0.45), radius: 1.5, y: 1).offset(x: x)
+                Circle().fill(.white).frame(width: knob, height: knob).shadow(color: .black.opacity(0.45), radius: 1.5, y: 1)
+                    .overlay { if isFocused { Circle().strokeBorder(skin.colors.accent, lineWidth: 2).padding(-4) } }
+                    .offset(x: x)
             }
             .frame(height: 24)
             .contentShape(Rectangle())
@@ -118,7 +121,11 @@ public struct EditorSlider: View {
         .opacity(isEnabled ? 1 : 0.45)
         // VoiceOver and the arrow keys have the slider that they know.
         .accessibilityRepresentation { system }
+        // A drag takes the focus too, so that the arrow keys go on from there. The ring stands around the knob: the one of the
+        // system draws a box around the whole row after every drag.
         .focusable(isEnabled)
+        .focused($isFocused)
+        .focusEffectDisabled()
         .onMoveCommand { direction in
             guard direction == .left || direction == .right else { return }
             let by = Self.arrowStep(step, length: length)
