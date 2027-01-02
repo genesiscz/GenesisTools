@@ -276,9 +276,15 @@ struct ScreenFindBox: View {
 
 }
 
+extension EditorModel {
+    /// A search runs or has answered; before the first one the page only says what to type.
+    var hasScreenAnswer: Bool { isSearchingScreen || screenSearchFailure != nil || screenHits != nil }
+}
+
 /// The moments that show the text, and what can be done with the chosen one.
 struct ScreenFindResults: View {
     @Bindable var model: EditorModel
+    @Environment(\.toolListPlace) private var place
 
     var body: some View {
         let _ = RenderProbe.hit("recorder.screenFindResults")
@@ -307,8 +313,8 @@ struct ScreenFindResults: View {
                         if model.selectedScreenHit == index { ScreenHitKeys(model: model, hit: hit) }
                     }
                 }
-                // The words of a row stand under the title.
-                .padding(.horizontal, -9)
+                // On a page the words of a row stand under the title. On the desk the row itself does, as in the other lists there.
+                .padding(.horizontal, place == .desk ? 0 : -9)
             }
         } else {
             Text("Type a word you saw on the screen. Accents and case do not matter.")
