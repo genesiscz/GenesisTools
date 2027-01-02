@@ -17,6 +17,8 @@ export const grokHooks: HookFacts = {
     currentModel: grokCurrentModel,
     // No Grok subagent id was established (2026-11-04 harness research), so no file belongs to one.
     subagentTranscript: () => null,
+    // Not established: no Grok session ran when this was written (2027-01-02), so nothing is changed for it.
+    pathFromSnapshot: false,
     honoursBareGlobQualifier: true,
     shellMarkers: [],
     // 🛑 Grok cannot show a diff. Observed 2026-09-22 on a real PostToolUse message: it prints the escape sequences as

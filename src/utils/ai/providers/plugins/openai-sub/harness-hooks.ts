@@ -16,6 +16,8 @@ export const codexHooks: HookFacts = {
     currentModel: codexCurrentModel,
     // A Codex subagent thread writes its own rollout, which the thread id in its shell (CODEX_THREAD_ID) finds.
     subagentTranscript: () => null,
+    // Each command is a login shell (`/bin/zsh -lc`, rollouts of 2027-01-02), which reads the shell files again.
+    pathFromSnapshot: false,
     honoursBareGlobQualifier: true,
     shellMarkers: ["CODEX_SHELL", "CODEX_CI"],
     rendersAnsiDiffs: true,

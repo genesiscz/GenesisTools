@@ -17,6 +17,7 @@ import { evaluateGuard } from "../lib/hooks/guard";
 import { settleGuardVerdict } from "../lib/hooks/guard-metrics";
 import { logDecision, setDiagLogPath, setMaxLogBytes } from "../lib/hooks/log";
 import { isDiffedTool, normalizeEvent, parseHookPayload } from "../lib/hooks/payload";
+import { inputWithPool } from "../lib/hooks/pool-path";
 
 if (env.agents.areHooksDisabled()) {
     process.exit(0);
@@ -96,12 +97,14 @@ if (!denied && diff.enabled) {
 }
 
 const shown = await settleGuardVerdict({ payload, verdict, config });
+// Only a PATH in front of the same command, for a session that started before the pool (`tools pool`) was on.
+const updatedInput = denied || config.shadow ? null : inputWithPool(payload);
 
-if (!shown) {
+if (!shown && !updatedInput) {
     process.exit(0);
 }
 
-if (shown.outcome === "block") {
+if (shown?.outcome === "block") {
     process.stdout.write(
         SafeJSON.stringify({
             hookSpecificOutput: {
@@ -117,7 +120,11 @@ if (shown.outcome === "block") {
 // `systemMessage` is the only field the USER sees; `additionalContext` is model-only.
 process.stdout.write(
     SafeJSON.stringify({
-        ...(shown.outcome === "warn" ? { systemMessage: shown.userMessage } : {}),
-        hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: shown.message },
+        ...(shown?.outcome === "warn" ? { systemMessage: shown.userMessage } : {}),
+        hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            ...(shown ? { additionalContext: shown.message } : {}),
+            ...(updatedInput ? { updatedInput } : {}),
+        },
     })
 );
