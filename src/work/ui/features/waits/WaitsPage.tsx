@@ -166,11 +166,11 @@ function PersonRow({
             )}
             <ul className="mt-1.5 flex flex-col">
                 {person.items.map((item) => (
-                    <li key={item.ref} className="flex min-w-0 items-baseline gap-2 text-[0.8125rem]">
+                    <li key={item.ref} className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[0.8125rem]">
                         <Link
                             to="/item/$ref"
                             params={{ ref: item.ref }}
-                            className="min-w-0 truncate rounded-sm hover:underline"
+                            className="min-w-0 max-w-full truncate rounded-sm hover:underline"
                             title={item.title}
                         >
                             {item.title}

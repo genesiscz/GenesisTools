@@ -44,7 +44,7 @@ export function ReaderSetting(props: {
     return (
         <div className="flex flex-col gap-2 text-[0.8125rem]" data-integration-reader={ai.reader.by}>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="min-w-0 flex-1">Who reads {label}</span>
+                <span className="min-w-36 flex-1">Who reads {label}</span>
                 <select
                     className={`${CONTROL_CLASS} max-w-full`}
                     aria-label={`Who reads ${label}`}
@@ -77,7 +77,7 @@ export function ReaderSetting(props: {
             </div>
             {asked !== null && (
                 <div className="work-tone-warn flex flex-wrap items-center gap-x-3 gap-y-1" role="alert">
-                    <span className="min-w-0 flex-1">
+                    <span className="min-w-56 flex-1">
                         {asked.title} costs money for each call. {asked.note}
                     </span>
                     <Button

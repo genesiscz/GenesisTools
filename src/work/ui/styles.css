@@ -669,3 +669,22 @@ body[data-grip-resizing] .work-item-record {
     flex: 1 1 0%;
     min-width: 0;
 }
+
+/* The path in an item's bar is one line: each name is cut with dots when the bar is narrow, and none of them wraps
+   under the next one. */
+.work-crumb-line ol {
+    flex-wrap: nowrap;
+}
+.work-crumb-line ol > li {
+    min-width: 0;
+}
+.work-crumb-line ol > li > :is(a, button, span) {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+/* The hidden label that holds the width of the medium weight stays under the name, not behind it in the line. */
+.work-crumb-line ol > li > :is(a, button, span)::after {
+    display: block;
+}

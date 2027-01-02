@@ -137,7 +137,7 @@ function ItemPage() {
                         {project}
                     </Link>
                 )}
-                <div className="min-w-0 flex-1 overflow-hidden text-xs" data-field="ancestors">
+                <div className="work-crumb-line min-w-0 flex-1 overflow-hidden text-xs" data-field="ancestors">
                     <Breadcrumb items={[...above, { label: cut(title) }]} ariaLabel="Path above this item" />
                 </div>
                 {at >= 0 && (

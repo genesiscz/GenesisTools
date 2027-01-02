@@ -817,7 +817,7 @@ function RowActions({ row, busy, duplicateOf, onAccept, onConfirm, onRelease, on
         row.group === "spotted" || row.group === "spotted-in-finished" || row.group === "found-untouched";
 
     return (
-        <span className="flex flex-none items-center gap-0.5" data-row-actions>
+        <span className="flex flex-none items-center gap-0.5 max-sm:ms-auto" data-row-actions>
             {row.group === "awaits-owner" && (
                 <Button variant="ghost" size="sm" disabled={busy} onClick={onConfirm} data-row-confirm>
                     Confirm
@@ -868,6 +868,19 @@ function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }
     const spotter = spotterLabel(row);
     // The line under the title already says which integration found it.
     const who = row.worker ?? (row.origin === undefined ? spotter : undefined);
+    const person =
+        row.group === "spotted-in-finished" && row.spottedIn !== undefined ? (
+            <ItemLink
+                itemRef={row.spottedIn.ref}
+                onOpen={onOpen}
+                className="min-w-0 truncate hover:underline"
+                title={`Spotted in ${row.spottedIn.title} (${row.spottedIn.ref})`}
+            >
+                in {row.spottedIn.title}
+            </ItemLink>
+        ) : who !== undefined ? (
+            <WorkerName who={who} />
+        ) : null;
     const facts = detail !== undefined || row.where !== undefined || row.origin !== undefined;
 
     return (
@@ -877,6 +890,7 @@ function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }
                 "work-row max-sm:h-auto max-sm:flex-wrap max-sm:py-2",
                 // A row with facts grows to hold them under its title (X-14).
                 facts && "h-auto min-h-[var(--work-row-h)] py-1",
+                person !== null && "max-lg:h-auto max-lg:min-h-[var(--work-row-h)] max-lg:py-1",
                 pending && "opacity-50",
                 open && "bg-[var(--work-selected,var(--accent))]"
             )}
@@ -900,7 +914,7 @@ function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }
             <span className="work-glyph" title={labelWords("type", row.type)}>
                 <LabelIcon kind="type" value={row.type} />
             </span>
-            <span className="work-ref">{row.ref}</span>
+            <span className="work-ref max-sm:hidden">{row.ref}</span>
             <span className="flex min-w-0 flex-1 flex-col max-sm:order-first max-sm:basis-full">
                 <span className="flex min-w-0 items-center gap-2">
                     <ItemLink
@@ -915,6 +929,10 @@ function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }
                     <ChecksChip checks={row.checks} />
                 </span>
                 <OriginLine origin={row.origin} link className="text-[0.75rem]" />
+                {/* A narrower window has no column for the person, and beside the title it took the title's room. */}
+                {person !== null && (
+                    <span className="flex min-w-0 text-[0.75rem] text-muted-foreground lg:hidden">{person}</span>
+                )}
                 {/* What a user sees and where, on a line of their own under the title: they take the page's width,
                     wrap to two lines at most and keep their whole text on hover (X-14). */}
                 {(detail !== undefined || row.where !== undefined) && (
@@ -943,29 +961,18 @@ function TriageLine({ row, ordered, pending, open, duplicates, onOpen, actions }
                     {duplicates.length > 1 ? ` +${duplicates.length - 1}` : ""}
                 </ItemLink>
             )}
-            {/* From a wide window on, the severity and the person keep a column of their own, so the eye goes straight down. */}
-            <span className={cn("flex flex-none lg:w-[5.5rem]", row.severity === undefined && "max-lg:hidden")}>
+            {/* The severity keeps a column of its own, and in a wide window the person too, so the eye goes straight down. */}
+            <span className={cn("flex flex-none sm:w-[5.5rem]", row.severity === undefined && "max-sm:hidden")}>
                 {row.severity !== undefined && <LabelChip kind="severity" value={row.severity} />}
             </span>
-            <span className="flex min-w-0 max-w-40 shrink text-[0.75rem] text-muted-foreground empty:max-lg:hidden lg:w-40">
-                {row.group === "spotted-in-finished" && row.spottedIn !== undefined ? (
-                    <ItemLink
-                        itemRef={row.spottedIn.ref}
-                        onOpen={onOpen}
-                        className="min-w-0 truncate hover:underline"
-                        title={`Spotted in ${row.spottedIn.title} (${row.spottedIn.ref})`}
-                    >
-                        in {row.spottedIn.title}
-                    </ItemLink>
-                ) : (
-                    who !== undefined && <WorkerName who={who} />
-                )}
+            <span className="flex w-40 min-w-0 shrink text-[0.75rem] text-muted-foreground max-lg:hidden">
+                {person}
             </span>
             {/* One age: when it was said, for a find; its own row is younger and says nothing more. */}
             <EventTime
                 at={row.origin?.at ?? row.createdTs}
                 label={row.origin !== undefined ? "Said" : row.state === "spotted" ? "Spotted" : "Created"}
-                className="work-count min-w-16 text-end"
+                className="work-count text-end sm:min-w-16"
             />
             {actions}
         </div>
