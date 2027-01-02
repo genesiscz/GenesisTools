@@ -154,8 +154,8 @@ final class RecorderTransitionsPageTests: XCTestCase {
     func testANumberForAllChangesEveryLook() {
         let (model, link) = model(project())
         model.changeTransition(.all) { transition, _ in transition.ms = 1000 }
-        XCTAssertEqual(model.joins.map(\.transition.ms), [1000, 1000, 1000])
-        XCTAssertEqual(model.joins.map(\.transition.lookID), ["crossfade", "crossfade", "whip"])
+        XCTAssertEqual(model.seenJoins.map(\.transition.ms), [1000, 1000], "the split between them plays nothing")
+        XCTAssertEqual(model.seenJoins.map(\.transition.lookID), ["crossfade", "whip"])
         model.finishGesture()
         XCTAssertEqual(link.sentTags, ["transition", "transition"])
     }
