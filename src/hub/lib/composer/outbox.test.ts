@@ -3,7 +3,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import * as files from "node:fs/promises";
-import { mkdir, mkdtemp, readdir, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rmdir, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DeliveryUnknownError } from "@app/question/lib/decisions/deliver";
@@ -5332,6 +5332,11 @@ test("incoming answer, Decision and pending-form writes wake the Widget without 
             await subscriptions[0].notify(`${database}-shm`);
             await subscriptions[0].notify(join(directory, "question", "unrelated.json"));
             expect(emitted).toBe(before + 1);
+            // A link to itself: the store cannot be stamped any more, which is never read as "nothing changed".
+            await symlink(wal, wal);
+            const unstamped = emitted;
+            await subscriptions[0].notify(wal);
+            expect(emitted).toBeGreaterThan(unstamped);
         } finally {
             controller.abort();
             await withTimeout(worker, 3000);

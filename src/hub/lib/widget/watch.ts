@@ -187,7 +187,7 @@ export async function watchWidget({
             };
             /** The stores as they were when the last snapshot began to read them. */
             let storesRead: string | undefined;
-            let storesNow: () => string = () => "";
+            let storesNow: () => string | undefined = () => "";
             const refresh = async () => {
                 storesRead = storesNow();
                 const state = await readWidgetState(directory);
@@ -505,12 +505,24 @@ export async function watchWidget({
                 );
                 const stores = [paths.database, ...(paths.work !== null ? [paths.work] : [])];
                 const walFiles = new Set(stores.map((path) => `${path}-wal`));
-                storesNow = () => stores.map(databaseStamp).join("|");
+                // A store that cannot be stamped is not "unchanged": the snapshot is built and names what it cannot read.
+                storesNow = () => {
+                    try {
+                        return stores.map(databaseStamp).join("|");
+                    } catch (error) {
+                        logger.debug({ error }, "Widget stores cannot be stamped");
+                        return undefined;
+                    }
+                };
                 // Every process that opens and closes a store makes and removes its WAL, also with nothing to write. The
                 // inbox polls of the open sessions do that about seven times a minute, and each one built a snapshot.
                 const inboxChanged = (events: { path: string }[]) => {
-                    if (events.every((event) => walFiles.has(event.path)) && storesNow() === storesRead) {
-                        return;
+                    if (events.every((event) => walFiles.has(event.path))) {
+                        const stamp = storesNow();
+
+                        if (stamp !== undefined && stamp === storesRead) {
+                            return;
+                        }
                     }
 
                     return requestRefresh();
