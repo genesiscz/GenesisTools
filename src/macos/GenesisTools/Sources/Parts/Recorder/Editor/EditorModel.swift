@@ -22,6 +22,10 @@ final class EditorModel {
     private(set) var layerRowIDs: [String] = []
     private(set) var rowClips: [TimelineMap.Placed] = []
     private(set) var layersByID: [String: EditorLayerRow] = [:]
+    /// The pictures and movies over the recording whose file is gone.
+    private(set) var lostLayers: Set<String> = []
+    @ObservationIgnored private var layerFiles: [String: String] = [:]
+    @ObservationIgnored private var layerFilesLook: Task<Void, Never>?
     private(set) var soundRows: [EditorSoundRow] = []
     @ObservationIgnored private var overviewRows: [EditorSoundRow] = []
     private(set) var overviewPeaks: [Float] = []
@@ -366,6 +370,29 @@ extension EditorModel {
         layerRowIDs = layerRows.map(\.id)
         layersByID = Dictionary(uniqueKeysWithValues: layerRows.map { ($0.id, $0) })
         if case let .layer(id) = selection, layersByID[id] == nil { selection = .none }
+        let files = layerRows.reduce(into: [String: String]()) { all, row in
+            if let media = row.media, media.source != .movie { all[row.id] = path(of: media) }
+        }
+        if files != layerFiles {
+            layerFiles = files
+            lookForLayerFiles()
+        }
+    }
+
+    /// The file of a layer stands beside the movie, or it has its whole path.
+    func path(of layer: EditProject.MediaLayer) -> String {
+        URL(fileURLWithPath: layer.file, relativeTo: URL(fileURLWithPath: project.source.video).deletingLastPathComponent()).path
+    }
+
+    /// Which files of the layers are gone, read on a background queue: such a file can lie on a slow volume.
+    func lookForLayerFiles() {
+        layerFilesLook?.cancel()
+        let files = layerFiles
+        layerFilesLook = Task { [weak self] in
+            let gone = await Task.detached(priority: .utility) { Set(files.filter { !FileManager.default.fileExists(atPath: $0.value) }.keys) }.value
+            guard let self, !Task.isCancelled, gone != lostLayers else { return }
+            lostLayers = gone
+        }
     }
 
     var inspectedLayer: EditorLayerRow? {

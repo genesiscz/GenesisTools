@@ -397,6 +397,17 @@ final class ClipsEditorTests: ClipsWindowCase {
         XCTAssertEqual(card.stage, .planned, "only its posts can change that")
     }
 
+    func testAPictureWhoseFileIsGoneIsOneOfTheThingsToLookAt() async throws {
+        let model = try await openWindow(try fixture(), clip: "the-bridge"), desk = DeskFake()
+        model.desk = desk
+        let check = try XCTUnwrap(model.toolTable.shown(model.context).first { $0.id == .check })
+        XCTAssertEqual(check.badge(model.context), "1", "only the warning about the cut")
+        desk.lost = [DeskLoss(ref: ItemRef(kind: "layer", id: "l1"), name: "logo.png")]
+        XCTAssertEqual(model.toLookAt, 2)
+        XCTAssertEqual(check.badge(model.context), "2")
+        XCTAssertEqual(check.says(model.context), "2 things to look at")
+    }
+
     func testTheQuestionsAndTheWarningsAreNoBlocksOfTheTimeline() async throws {
         let model = try await openWindow(try fixture(), clip: "the-bridge")
         let content = try XCTUnwrap(model.content)

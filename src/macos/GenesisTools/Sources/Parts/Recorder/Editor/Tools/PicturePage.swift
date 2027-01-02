@@ -117,20 +117,14 @@ private struct LayerFile: View {
     let model: EditorModel
     let layer: EditProject.MediaLayer
     let picture: CGImage?
-    @State private var isMissing = false
-
-    /// The file of a layer stands beside the movie, or it has its whole path.
-    private var path: String {
-        URL(fileURLWithPath: layer.file, relativeTo: URL(fileURLWithPath: model.project.source.video).deletingLastPathComponent()).path
-    }
 
     var body: some View {
         let _ = RenderProbe.hit("recorder.layerFile")
         ToolSection(layer.displayName) {
-            if isMissing, layer.source != .movie {
+            if model.lostLayers.contains(layer.id) {
                 Label("The file is gone, so nothing of it is seen in the movie. Choose it again, or another one.", systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 12)).foregroundStyle(Color.red).fixedSize(horizontal: false, vertical: true)
-                    .instantTooltip(path).accessibilityIdentifier("recorder.layers.missing")
+                    .instantTooltip(model.path(of: layer)).accessibilityIdentifier("recorder.layers.missing")
             }
             if let picture, layer.behind != .person || layer.source != .movie {
                 PictureCrop(picture: picture, crop: layer.crop, set: { crop in model.changeLayer(layer.id) { $0.crop = crop } }, drop: { model.finishGesture() }).frame(maxWidth: .infinity, maxHeight: 190)
@@ -145,7 +139,7 @@ private struct LayerFile: View {
                 }
             }
         }
-        .fileMissing(path, into: $isMissing)
+        .onAppear { model.lookForLayerFiles() }
     }
 }
 

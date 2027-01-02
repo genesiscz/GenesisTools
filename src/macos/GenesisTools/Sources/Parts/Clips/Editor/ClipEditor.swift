@@ -159,6 +159,11 @@ extension ClipsWindowModel {
 
     var warned: [ClipsProposal] { (clip.value?.proposals ?? []).filter { $0.state != .dropped && Self.warnings.contains($0.effect) } }
 
+    /// Pictures that somebody put over the clip, and whose file is gone since.
+    var lost: [DeskLoss] { desk?.lost ?? [] }
+    /// How many things the tool Check asks a person to look at.
+    var toLookAt: Int { warned.count + lost.count }
+
     /// The sound of the movie itself when it was read, else the one of the card.
     func sound(of card: ClipCard?) -> [Double] {
         media.prepareHill()

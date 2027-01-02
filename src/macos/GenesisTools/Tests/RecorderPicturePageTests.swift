@@ -17,6 +17,26 @@ final class RecorderPicturePageTests: XCTestCase {
 
     private func layer(_ model: EditorModel) throws -> EditProject.MediaLayer { try XCTUnwrap(model.project.layers?.media.first) }
 
+    /// The window of a clip named a lost picture nowhere but on its own page.
+    func testADeskNamesThePicturesWhoseFileIsGoneUntilTheyAreBack() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lost-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data().write(to: folder.appendingPathComponent("here.png"))
+        let (model, _) = link { project in
+            project.source.video = folder.appendingPathComponent("movie.mp4").path
+            project.layers = .init(media: [.init(id: "here", kind: .image, file: "here.png", startUs: 0, endUs: 1_000_000),
+                                           .init(id: "gone", kind: .image, file: "gone.png", startUs: 0, endUs: 1_000_000)])
+        }
+        let desk = RecorderDesk(model)
+        try await until("the look at the files") { !desk.lost.isEmpty }
+        XCTAssertEqual(desk.lost.map(\.id), ["gone"])
+        XCTAssertEqual(desk.lost.first?.name, "gone.png")
+        try Data().write(to: folder.appendingPathComponent("gone.png"))
+        desk.lookForFiles()
+        try await until("the file that is back") { desk.lost.isEmpty }
+    }
+
     // MARK: Places
 
     func testAPlaceKeepsItsRoomOnAWideAndOnAnUprightPicture() throws {
