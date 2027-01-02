@@ -343,6 +343,8 @@ export interface QueuedCaller {
     /** When it came, and when it stops waiting (epoch ms). */
     at: number;
     until: number;
+    /** It has the lock now: its ticket stays past the deadline of its wait. Absent in a ticket of older code. */
+    holds?: boolean;
     /** Somebody put it in front of the others (`putNext`). */
     isNext: boolean;
     /** For a list: where it runs and what. Absent in a ticket of older code. */
@@ -378,6 +380,7 @@ function parseTicket(raw: string): Omit<QueuedCaller, "isNext"> | null {
                 until,
                 ...("cwd" in parsed && typeof parsed.cwd === "string" ? { cwd: parsed.cwd } : {}),
                 ...("command" in parsed && typeof parsed.command === "string" ? { command: parsed.command } : {}),
+                ...("holds" in parsed && parsed.holds === true ? { holds: true } : {}),
             };
         }
     } catch (error) {
@@ -425,7 +428,15 @@ function waitingCaller(queue: string, name: string): QueuedCaller | null {
     const ticket = parseTicket(raw);
 
     // A process that started after its ticket was written is another program on a recycled pid.
-    if (!ticket || !isProcessAliveSince(ticket.pid, ticket.at) || Date.now() > ticket.until + QUEUE_TICKET_GRACE_MS) {
+    if (!ticket || !isProcessAliveSince(ticket.pid, ticket.at)) {
+        return null;
+    }
+
+    // The deadline is that of a wait. Who has the lock keeps its ticket for as long as the lock names it.
+    const hasLock = (): boolean =>
+        ticket.holds === true && readPidRecord(queue.slice(0, -".queue".length))?.pid === ticket.pid;
+
+    if (Date.now() > ticket.until + QUEUE_TICKET_GRACE_MS && !hasLock()) {
         return null;
     }
 
@@ -513,11 +524,12 @@ export async function withQueuedFileLock<T>(
     // Written whole under a hidden name first, so a reader never meets half a ticket.
     const draft = join(queue, `.${name}`);
     const command = process.argv.slice(1).join(" ").slice(0, 300);
-    writeFileSync(
-        draft,
-        SafeJSON.stringify({ pid: process.pid, at: started, until: deadline, cwd: process.cwd(), command })
-    );
-    renameSync(draft, ticket);
+    const writeOwnTicket = (holds: boolean): void => {
+        const content = { pid: process.pid, at: started, until: deadline, cwd: process.cwd(), command };
+        writeFileSync(draft, SafeJSON.stringify(holds ? { ...content, holds } : content));
+        renameSync(draft, ticket);
+    };
+    writeOwnTicket(false);
     let told = false;
 
     try {
@@ -537,7 +549,8 @@ export async function withQueuedFileLock<T>(
                 told = true;
                 const holder = readPidRecord(lockPath);
                 const before = ticketsBefore(queue, name).flatMap((one) => waitingCaller(queue, one) ?? []);
-                onWait(holder, before.filter((caller) => caller.pid !== holder?.pid).length);
+                // By the ticket and not by the pid: one process can hold the lock and wait for it a second time.
+                onWait(holder, before.filter((caller) => !caller.holds).length);
             }
 
             await sleep(Math.min(QUEUE_POLL_MS, left));
@@ -547,6 +560,13 @@ export async function withQueuedFileLock<T>(
         try {
             // A caller that gave up while the lock was being taken never starts its locked work.
             signal?.throwIfAborted();
+
+            try {
+                writeOwnTicket(true);
+            } catch (error) {
+                logger.debug({ err: error, ticket }, "file-lock queue: the ticket does not say that it holds");
+            }
+
             return await fn();
         } finally {
             await releaseLock(lockPath);

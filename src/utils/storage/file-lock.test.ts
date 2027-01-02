@@ -1,5 +1,5 @@
 // biome-ignore-all lint/plugin: test fixture intentionally uses /tmp/ string literals — production plugins do not apply to test code
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -363,6 +363,44 @@ describe("file-lock: the arrival-order queue", () => {
             // The dead one left a ticket and a mark; the next caller removed both.
             expect(readdirSync(`${lockPath}.queue`)).toEqual([]);
         });
+
+        it("who has the lock stays in the line after the deadline of its wait", async () => {
+            other.kill();
+            await other.exited;
+            await withQueuedFileLock(
+                lockPath,
+                async () => {
+                    const later = spyOn(Date, "now").mockReturnValue(Date.now() + 5 * 60_000);
+
+                    try {
+                        expect(queuedCallers(lockPath)).toMatchObject([{ pid: process.pid, holds: true }]);
+                    } finally {
+                        later.mockRestore();
+                    }
+                },
+                10_000
+            );
+        });
+
+        it("a process that holds and waits a second time counts between the holder and the next one", async () => {
+            other.kill();
+            await other.exited;
+            let between: number | undefined;
+            const release = Promise.withResolvers<void>();
+            const holder = withQueuedFileLock(lockPath, () => release.promise, 20_000);
+            await Bun.sleep(100);
+            const second = withQueuedFileLock(lockPath, async () => {}, 20_000);
+            await Bun.sleep(100);
+            const third = withQueuedFileLock(lockPath, async () => {}, {
+                timeoutMs: 20_000,
+                onWait: (_, count) => {
+                    between = count;
+                    release.resolve();
+                },
+            });
+            await Promise.all([holder, second, third]);
+            expect(between).toBe(1);
+        }, 30_000);
 
         it("a process that does not wait is not put in front, and a list removes nothing", async () => {
             const queue = `${lockPath}.queue`;
