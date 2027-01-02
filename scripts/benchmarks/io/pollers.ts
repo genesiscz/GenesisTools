@@ -13,7 +13,7 @@ import { commandLabel } from "@app/benchmark/lib";
 import { runTool } from "@genesiscz/utils/cli";
 import { readLinesSync } from "@genesiscz/utils/fs/read-lines";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { out } from "@genesiscz/utils/logger";
+import { logger, out } from "@genesiscz/utils/logger";
 import { dayLogPath } from "@genesiscz/utils/logger/day-logs";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { createBoxTable, truncateDisplay } from "@genesiscz/utils/table";
@@ -39,6 +39,7 @@ interface LogLine {
 }
 
 const COMMAND_CHARS = 80;
+const { log } = logger.scoped("benchmark-pollers");
 
 function add(rows: Map<string, Row>, key: string, line: LogLine): void {
     const row = rows.get(key) ?? { runs: 0, ms: null, maxMs: 0, alone: 0 };
@@ -66,8 +67,9 @@ function count(path: string | undefined, keyOf: (line: LogLine) => string | null
         let line: LogLine;
         try {
             line = SafeJSON.parse(text, { strict: true });
-        } catch {
-            // A line that a killed process left half written.
+        } catch (err) {
+            // Most often a line that a killed process left half written.
+            log.debug({ err, path }, "a log line does not parse");
             continue;
         }
 
