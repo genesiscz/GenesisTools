@@ -63,7 +63,7 @@ struct ClipsLevel: Decodable, Equatable {
     /// What the window shows before the service answers.
     static func person(_ level: ClipsLevelName) -> ClipsLevel { ClipsLevel(level: level, by: .person, say: "you said \(level.rawValue)") }
 
-    /// The line under the keys of the stage.
+    /// The line over the keys of the stage.
     var line: String {
         if by == .person { return "You said \(level.title)." }
         return say.isEmpty ? "The Mac says \(level.rawValue)." : "The Mac says \(level.rawValue): \(say)"
